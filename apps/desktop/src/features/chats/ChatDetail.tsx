@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ArrowRight,
   ArrowUpRight,
   Check,
   ChevronDown,
@@ -1305,7 +1306,7 @@ function Conversation({
           <ReadingContext value={reading}>
             <div
               ref={root}
-              className="chat-scroll"
+              className="chat-scroll q-scroll"
               tabIndex={0}
               aria-label="Conversation"
               onScroll={(event) => {
@@ -1772,6 +1773,7 @@ export function ChatDetail({
   returnLabel = "Chats",
   visible = true,
   besideTicket,
+  ticketToggle,
   onInspectingChange,
 }: {
   id: string;
@@ -1800,6 +1802,11 @@ export function ChatDetail({
   visible?: boolean;
   /** Ticket opened from this Chat to render in the right Artifact Inspector. */
   besideTicket?: BesideTicketProps | undefined;
+  ticketToggle?: {
+    reference: string;
+    pressed: boolean;
+    onToggle: () => void;
+  };
   onInspectingChange?: ((inspecting: boolean) => void) | undefined;
 }) {
   const client = useChatClient();
@@ -2027,6 +2034,10 @@ export function ChatDetail({
       ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
   const compactHeader = showLinkedStrip;
+  const headerTicketToggle =
+    !view && !compactHeader && chat && chat.retention !== "trashed"
+      ? ticketToggle
+      : undefined;
   const findInActions =
     compactHeader && !view && chat && chat.retention !== "trashed";
   const contextInStrip =
@@ -2320,12 +2331,27 @@ export function ChatDetail({
               }
             />
           )}
+          {headerTicketToggle && (
+            <button
+              type="button"
+              className="chat-beside-ticket-toggle"
+              data-chat-ticket-toggle=""
+              data-beside-open={headerTicketToggle.pressed ? "" : undefined}
+              aria-label={"Open " + headerTicketToggle.reference}
+              aria-pressed={headerTicketToggle.pressed}
+              onClick={headerTicketToggle.onToggle}
+            >
+              {headerTicketToggle.reference}
+              {!headerTicketToggle.pressed && <ArrowRight aria-hidden />}
+            </button>
+          )}
           {!view && chat && !contextInStrip && (
             <ChatContext
               chat={chat}
               asOf={lastAsk(snapshot?.items ?? [])}
               onFailure={setFailure}
               compact={showLinkedStrip}
+              ticketShown={headerTicketToggle?.reference}
             />
           )}
           {snapshot && !findInActions && (

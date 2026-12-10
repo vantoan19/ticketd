@@ -1,0 +1,98 @@
+.detail-header.ui-pane-header > .detail-title-group {
+  height: 100%;
+}
+@media (pointer: fine) {
+  .detail-header.ui-pane-header[data-slot="pane-header"] {
+    gap: 10px;
+    padding-inline: 20px 12px;
+  }
+  /* Adjacent headers use the shared 48px lane; a standalone Ticket uses v11. */
+  .detail-header.ui-pane-header:has(> [data-ticket-standalone]),
+  :where(
+      .ticket-workspace[data-narrow].narrow-detail,
+      .chat-beside[data-beside="stacked"]
+    )
+    .detail-header.ui-pane-header {
+    height: 46px;
+  }
+  :where(.ticket-detail[data-width~="max-480"])
+    .detail-header.ui-pane-header[data-slot="pane-header"] {
+    gap: 6px;
+    padding-inline: 12px 8px;
+  }
+  .detail-header.ui-pane-header:has(.shell-nav) {
+    padding-inline-start: 8px;
+  }
+}
+.ticket-header-reference,
+[data-ticket-reference-copy] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.detail-header [data-ticket-reference-copy] svg {
+  width: var(--text-code);
+  height: var(--text-code);
+}
+.detail-header.ui-pane-header .list-position {
+  height: 28px;
+  padding-inline: 9px 3px;
+  gap: 1px;
+}
+.detail-header.ui-pane-header .list-position > .ui-button[data-size] {
+  width: 22px;
+  height: 22px;
+}
+.ticket-header-divider {
+  width: 1px;
+  height: 14px;
+  margin-inline: 2px;
+  flex: none;
+}
+
+:where(.ticket-detail[data-width~="max-400"])
+  .detail-header.ui-pane-header
+  .list-position {
+  padding-inline-start: 3px;
+}
+:where(.ticket-detail[data-width~="max-400"])
+  .detail-header.ui-pane-header
+  .list-position-text {
+  min-width: 0;
+  padding: 0;
+}
+:where(.ticket-detail[data-width~="max-400"]) .ticket-position-count {
+  display: none;
+}
+/* Keep the reference and actions in separate rows when they cannot fit. */
+:where(.ticket-detail[data-width~="max-400"])
+  .detail-header.ui-pane-header[data-slot="pane-header"] {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 46px;
+  padding-block: 6px;
+
+  & > .detail-title-group {
+    flex: 0 1 max-content;
+    flex-wrap: wrap;
+    max-inline-size: 100%;
+    height: auto;
+  }
+  & > .ui-pane-header-actions {
+    margin-inline-start: auto;
+    justify-content: flex-end;
+  }
+}
+:where(.ticket-detail[data-width~="max-300"])
+  .detail-header.ui-pane-header
+  > .ui-pane-header-actions {
+  flex-basis: 100%;
+}
+@media (pointer: coarse) {
+  .detail-header.ui-pane-header .list-position {
+    height: 44px;
+  }
+  :where(.ticket-detail[data-width~="max-400"]) [data-ticket-reference-copy] {
+    display: none;
+  }
+}

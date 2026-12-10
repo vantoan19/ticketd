@@ -2,6 +2,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -9,7 +10,14 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ArrowRight, Check, ListChecks, Undo2 } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ListChecks,
+  Undo2,
+} from "lucide-react";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -28,14 +36,16 @@ import { TicketReviewProof } from "./TicketReviewProof";
 import { TicketReply } from "./TicketReply";
 import { TicketSendBackForm } from "./TicketSendBackForm";
 import { DraftRecoveryGate } from "@/lib/draft-recovery-context";
-import type {
-  NextReview,
-  TicketReviewDecision,
+import {
+  reviewDoneButtonVariant,
+  unresolvedPrerequisiteBlockers,
+  type NextReview,
+  type TicketReviewDecision,
 } from "./use-ticket-review-decision";
 import { SourceLink } from "./SourceLink";
+import { StatusIcon } from "./StatusIcon";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
-import { Clamp } from "@/components/ui/disclosure";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Time } from "@/components/ui/time";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
@@ -58,6 +68,8 @@ import { NewUpdateDot } from "./NewUpdateDot";
 import { RecordOriginLine } from "./RecordOriginLine";
 import { updateAuthor } from "./record-origin";
 import { isNewUpdate } from "./ticket-seen-time";
+import { useClampedFocus } from "@/components/ui/use-clamped-focus";
+import { revealFocusedInDetail } from "./detail-scroll";
 import "./ticket-decision-card.css";
 
 export type DecisionFocus = { element: Element | null; moved: boolean };
@@ -129,6 +141,10 @@ export function TicketDecisionCard({
     () => (review ? acceptanceSection(withoutBom(ticket.body)) : null),
     [review, ticket.body],
   );
+  const effectiveBlockerCount = Math.max(
+    blockerCount,
+    review ? unresolvedPrerequisiteBlockers(ticket).length : 0,
+  );
   const criteria = ((acceptance?.total ?? 0) > 0 || blockers) && (
     <div className="ticket-decision-row ticket-report-meta">
       {acceptance && acceptance.total > 0 && (
@@ -136,14 +152,20 @@ export function TicketDecisionCard({
           type="button"
           variant="ghost"
           size="compact"
+          aria-label={`Acceptance ${acceptance.done} of ${acceptance.total}`}
           onClick={() => onAcceptance(acceptance.start)}
         >
           <ListChecks aria-hidden="true" data-icon="inline-start" />
-          Acceptance {acceptance.done} of {acceptance.total}
+          <span className="ticket-acceptance-long">
+            Acceptance {acceptance.done} of {acceptance.total}
+          </span>
+          <span className="ticket-acceptance-short" aria-hidden="true">
+            {acceptance.done}/{acceptance.total}
+          </span>
         </Button>
       )}
       {acceptance && acceptance.total > 0 && blockers && (
-        <span aria-hidden="true">·</span>
+        <span className="ticket-meta-sep" aria-hidden="true" />
       )}
       {blockers}
     </div>
@@ -202,7 +224,7 @@ export function TicketDecisionCard({
         "input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox]",
       ) ||
       document.querySelector(
-        "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-slot=popover-content]",
+        '[role=dialog]:not([data-state="closed"]), [role=alertdialog]:not([data-state="closed"]), [role=menu]:not([data-state="closed"]), [role=listbox]:not([data-state="closed"], [data-state="closed"] *), [data-slot=popover-content]:not([data-state="closed"])',
       )
     )
       return;
@@ -245,16 +267,20 @@ export function TicketDecisionCard({
     restoreSendFocus.current = false;
   }, [active, decisionFocusRef, resultShown, writingBack]);
 
+  const hasLatestContent =
+    latestReport !== null || Boolean(latestUpdate.failure);
   const latest =
     !ticket.trashed &&
     !review &&
     (ticket.status === "In progress" || agent?.dismissedWork) &&
-    (agent?.reference !== reference || agent.ready);
+    (agent?.reference !== reference || agent.ready) &&
+    hasLatestContent;
   useLayoutEffect(() => {
-    if (restoreWorkFocus.current && active && card.current) {
-      restoreWorkFocus.current = false;
-      card.current.focus({ preventScroll: true });
-    }
+    if (!restoreWorkFocus.current || !active) return;
+    restoreWorkFocus.current = false;
+    if (card.current) card.current.focus({ preventScroll: true });
+    else
+      document.getElementById("detail-heading")?.focus({ preventScroll: true });
   }, [active, agentState, latest]);
   let panel: ReactNode = null;
   const representedUpdate =
@@ -283,30 +309,36 @@ export function TicketDecisionCard({
   if (resultShown && decision) {
     panel = (
       <DecisionPanel state={decision.kind === "done" ? "Done" : "Sent back"}>
-        <p className="ticket-decision-title">
-          {decision.kind === "done" ? "Done · just now · by you" : "Sent back"}
-        </p>
-        {decision.kind === "sent back" && (
-          <>
-            <blockquote className="ticket-decision-report whitespace-pre-wrap">
-              {decision.brief}
-            </blockquote>
-            {decision.delivery && (
-              <ReviewHandoffNote
-                delivery={decision.delivery}
-                onOpen={openHandoffChat}
-                onRetry={retryHandoff}
-              />
-            )}
-          </>
-        )}
-        <NextReviewAction
-          review={decision.nextReview}
-          anchor={next}
-          message={queueMessage}
-          replaceNextReview={replaceNextReview}
-          select={select}
-        />
+        <div className="ticket-decision-sheet">
+          <p className="ticket-decision-title">
+            {decision.kind === "done"
+              ? "Done · just now · by you"
+              : "Sent back"}
+          </p>
+          {decision.kind === "sent back" && (
+            <>
+              <blockquote className="ticket-decision-report whitespace-pre-wrap">
+                {decision.brief}
+              </blockquote>
+              {decision.delivery && (
+                <ReviewHandoffNote
+                  delivery={decision.delivery}
+                  onOpen={openHandoffChat}
+                  onRetry={retryHandoff}
+                />
+              )}
+            </>
+          )}
+        </div>
+        <div className="ticket-decision-lip">
+          <NextReviewAction
+            review={decision.nextReview}
+            anchor={next}
+            message={queueMessage}
+            replaceNextReview={replaceNextReview}
+            select={select}
+          />
+        </div>
       </DecisionPanel>
     );
   } else if (agentState && !alongsideReview) {
@@ -327,40 +359,47 @@ export function TicketDecisionCard({
         variant={review ? "summary" : "well"}
         cardRef={card}
       >
-        {alongsideReview && agentState && (
-          <div
-            className="ticket-review-ribbon"
-            role="region"
-            aria-label={agentCardName(agentState)}
-          >
-            {agentContent}
+        <div className="ticket-decision-sheet">
+          {alongsideReview && agentState && (
+            <div
+              className="ticket-review-ribbon"
+              role="region"
+              aria-label={agentCardName(agentState)}
+            >
+              {agentContent}
+            </div>
+          )}
+          <TicketReport
+            ticketReference={reference}
+            review={review}
+            select={select}
+            update={update}
+            loading={latestUpdate.value === undefined && !latestUpdate.failure}
+            failure={
+              reviewReport.failure ??
+              (reviewReport.value ? null : latestUpdate.failure)
+            }
+            retry={
+              reviewReport.failure ? reviewReport.retry : latestUpdate.retry
+            }
+            newUpdate={update !== null && isNewUpdate(update, seenTime)}
+            onEvidence={onEvidence}
+          />
+        </div>
+        {latest && (
+          <div className="ticket-decision-lip">
+            <DraftRecoveryGate>
+              <TicketReply active={active} disabled={opening || blocked} />
+            </DraftRecoveryGate>
           </div>
         )}
-        <TicketReport
-          review={review}
-          select={select}
-          update={update}
-          loading={latestUpdate.value === undefined && !latestUpdate.failure}
-          failure={
-            reviewReport.failure ??
-            (reviewReport.value ? null : latestUpdate.failure)
-          }
-          retry={reviewReport.failure ? reviewReport.retry : latestUpdate.retry}
-          newUpdate={update !== null && isNewUpdate(update, seenTime)}
-          onEvidence={onEvidence}
-        />
-        {latest && (
-          <DraftRecoveryGate>
-            <TicketReply active={active} disabled={opening || blocked} />
-          </DraftRecoveryGate>
-        )}
         {review && draft && (
-          <>
-            {criteria}
+          <div className="ticket-decision-lip" data-form="">
             <TicketSendBackForm
               field={field}
               brief={draft.brief}
               sourceName={owner?.provider_name}
+              meta={criteria}
               pending={pending}
               disabled={!canSend}
               onChange={updateDraft}
@@ -370,64 +409,66 @@ export function TicketDecisionCard({
                 cancelSendBack();
               }}
             />
-          </>
+          </div>
         )}
         {review && !draft && (
-          <CardFooter
-            size="wide"
-            leading={
-              owner ? (
+          <div className="ticket-decision-lip">
+            <CardFooter
+              size="wide"
+              leading={
+                owner ? (
+                  <>
+                    <Button asChild variant="ghost" size="compact">
+                      <SourceLink url={owner.url}>
+                        Open on {owner.provider_name}
+                      </SourceLink>
+                    </Button>
+                    {criteria}
+                  </>
+                ) : (
+                  criteria
+                )
+              }
+              trailing={
                 <>
-                  <Button asChild variant="ghost" size="compact">
-                    <SourceLink url={owner.url}>
-                      Open on {owner.provider_name}
-                    </SourceLink>
-                  </Button>
-                  {criteria}
-                </>
-              ) : (
-                criteria
-              )
-            }
-            trailing={
-              <>
-                <Button
-                  ref={sendButton}
-                  type="button"
-                  variant="outline"
-                  size="compact"
-                  disabled={!canSend || pending}
-                  onClick={openSendBack}
-                  aria-keyshortcuts={ariaKeyShortcuts(
-                    "ticket-review-send-back",
-                  )}
-                >
-                  <Undo2 aria-hidden="true" data-icon="inline-start" />
-                  Send back
-                  <ButtonKeyHint>
-                    {shortcutLabel("ticket-review-send-back")}
-                  </ButtonKeyHint>
-                </Button>
-                {!owner && (
                   <Button
+                    ref={sendButton}
                     type="button"
+                    variant={owner ? "paper" : "ghost"}
                     size="compact"
-                    variant={blockerCount ? "outline" : "default"}
-                    disabled={!canMove}
-                    busy={pending}
-                    onClick={startMove}
-                    aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
+                    disabled={!canSend || pending}
+                    onClick={openSendBack}
+                    aria-keyshortcuts={ariaKeyShortcuts(
+                      "ticket-review-send-back",
+                    )}
                   >
-                    <Check aria-hidden="true" data-icon="inline-start" />
-                    Move to Done
+                    <Undo2 aria-hidden="true" data-icon="inline-start" />
+                    Send back
                     <ButtonKeyHint>
-                      {shortcutLabel("ticket-review-done")}
+                      {shortcutLabel("ticket-review-send-back")}
                     </ButtonKeyHint>
                   </Button>
-                )}
-              </>
-            }
-          />
+                  {!owner && (
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant={reviewDoneButtonVariant(effectiveBlockerCount)}
+                      disabled={!canMove}
+                      busy={pending}
+                      onClick={startMove}
+                      aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
+                    >
+                      <Check aria-hidden="true" data-icon="inline-start" />
+                      Move to Done
+                      <ButtonKeyHint>
+                        {shortcutLabel("ticket-review-done")}
+                      </ButtonKeyHint>
+                    </Button>
+                  )}
+                </>
+              }
+            />
+          </div>
         )}
       </DecisionPanel>
     );
@@ -546,7 +587,7 @@ function NextReviewAction({
   return (
     <>
       <div className="ticket-decision-row">
-        <Button asChild variant="outline" size="compact" busy={busy}>
+        <Button asChild variant="paper" size="compact" busy={busy}>
           <a
             ref={anchor}
             className="ticket-review-focus"
@@ -648,7 +689,7 @@ function ReviewHandoffNote({
           {chatId && (
             <Button
               ref={openChat}
-              variant="outline"
+              variant="paper"
               size="compact"
               onClick={() => onOpen(chatId)}
             >
@@ -657,7 +698,7 @@ function ReviewHandoffNote({
           )}
           {canRetry && (
             <Button
-              variant="outline"
+              variant="paper"
               size="compact"
               onClick={(event) => {
                 restoreRetryFocus.current =
@@ -704,7 +745,86 @@ export function DecisionPanel({
   );
 }
 
+const reportMaxHeight = 120;
+
+function ReportClamp({
+  reportKey,
+  children,
+}: {
+  reportKey: string;
+  children: ReactNode;
+}) {
+  const proseId = useId();
+  const proseRef = useRef<HTMLDivElement>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [overflows, setOverflows] = useState(false);
+  const expanded = expandedKey === reportKey;
+  const clamped = overflows && !expanded;
+  const onProseFocus = useClampedFocus(
+    proseRef,
+    clamped,
+    () => setExpandedKey(reportKey),
+    revealFocusedInDetail,
+  );
+
+  useLayoutEffect(() => {
+    const node = proseRef.current;
+    if (!node) {
+      setOverflows(false);
+      return;
+    }
+    const measure = () => {
+      setOverflows(node.scrollHeight > reportMaxHeight + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [reportKey]);
+
+  return (
+    <div className="ticket-report-clamp">
+      <div
+        id={proseId}
+        ref={proseRef}
+        className="ticket-decision-prose"
+        data-clamped={clamped ? "" : undefined}
+        data-overflows={overflows ? "" : undefined}
+        style={clamped ? { maxHeight: reportMaxHeight } : undefined}
+        onFocus={onProseFocus}
+      >
+        {children}
+      </div>
+      {overflows && (
+        <div className="ticket-report-toggle">
+          <Button
+            type="button"
+            variant="ghost"
+            size="quiet-disclosure"
+            aria-expanded={expanded}
+            aria-controls={proseId}
+            onClick={() =>
+              setExpandedKey((current) =>
+                current === reportKey ? null : reportKey,
+              )
+            }
+          >
+            {expanded ? (
+              <ChevronUp aria-hidden="true" />
+            ) : (
+              <ChevronDown aria-hidden="true" />
+            )}
+            {expanded ? "Show less" : "Show full report"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TicketReport({
+  ticketReference,
   review,
   select,
   update,
@@ -714,6 +834,7 @@ function TicketReport({
   newUpdate,
   onEvidence,
 }: {
+  ticketReference: string;
   review: boolean;
   select: (reference: string) => void;
   update: LatestUpdate | null;
@@ -759,7 +880,7 @@ function TicketReport({
               name={name}
               decorative
             />
-            <span className="text-foreground">{name}</span>
+            <span className="font-medium text-foreground">{name}</span>
             <span aria-hidden="true">·</span>
             <Time value={update.reported_at} />
             {newUpdate && <NewUpdateDot />}
@@ -772,7 +893,11 @@ function TicketReport({
               : "ticket-report-state ms-auto"
           }
         >
-          {reviewWithoutReport && <StatusDot tone="attention" />}
+          {reviewWithoutReport ? (
+            <StatusDot tone="attention" />
+          ) : (
+            review && <StatusIcon status="In review" decorative />
+          )}
           {state}
         </h3>
         {reviewWithoutReport && !failure && (
@@ -785,9 +910,9 @@ function TicketReport({
       {update ? (
         <div className="ticket-decision-report">
           {source?.trim() && (
-            <Clamp key={update.activity_id} lines={4}>
+            <ReportClamp reportKey={`${ticketReference}:${update.activity_id}`}>
               <MarkdownDocument source={source} select={select} />
-            </Clamp>
+            </ReportClamp>
           )}
           {full.failure && (
             <FailureState
@@ -805,6 +930,7 @@ function TicketReport({
         !failure && <p className="ticket-decision-byline">{reportNotice}</p>
       )}
       <TicketReviewProof
+        key={update?.activity_id ?? ticketReference}
         onEvidence={onEvidence}
         review={review}
         openChecks={reviewChecks?.checks ?? []}

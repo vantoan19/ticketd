@@ -98,11 +98,26 @@
   --outline-scroll-margin: 24px;
   /* The width of a scrollbar (the rule near the end of this file), for layouts that give it back. */
   --scrollbar-size: 10px;
+  --scrollbar-thumb-idle: transparent;
+  --scrollbar-thumb-hover: color-mix(
+    in srgb,
+    var(--foreground) 16%,
+    transparent
+  );
+  --scrollbar-thumb-active: color-mix(
+    in srgb,
+    var(--foreground) 28%,
+    transparent
+  );
   --text-doc: 15px;
   --text-doc-line: 24px;
-  --text-ticket-title: 26px;
-  --text-ticket-title-line: 34px;
-  --text-ticket-title-tracking: -0.6px;
+  --text-ticket-title: 25px;
+  --text-ticket-title-line: 32px;
+  --text-ticket-title-tracking: -0.024em;
+  --text-ticket-title-compact: 21px;
+  --text-ticket-title-compact-line: 28px;
+  --text-ticket-report: 14.5px;
+  --text-ticket-report-line: 23px;
   --text-doc-title: 28px;
   --text-doc-title-line: 36px;
   --text-doc-title-tracking: -0.84px;
@@ -114,9 +129,14 @@
   background: var(--background);
   color-scheme: light;
   --background: #fafafa;
+  --stage-background: #f1f1f2;
   --card: #ffffff;
   --card-hover: #fbfbfb;
   --well: #f5f5f5;
+  --well-tray: #f5f5f5;
+  --well-ring: #0000000f;
+  --sheet: #ffffff;
+  --sheet-ring: #00000012;
   --track: #e8e8e8;
   --faint: #8f8f8f;
   /* Workspace ticket tag markers, tinted fills and shared solid fills. */
@@ -146,6 +166,13 @@
   --shadow-card: 0 0 0 1px #0000000f, 0 1px 2px #0000000d;
   --shadow-card-lift:
     0 0 0 1px #00000014, 0 12px 28px -8px #00000033, 0 4px 8px -4px #0000001a;
+  --shadow-tray: inset 0 0 0 1px var(--well-ring);
+  --shadow-sheet: 0 0 0 1px var(--sheet-ring), 0 1px 2px #00000007;
+  --shadow-sheet-hover: 0 0 0 1px #00000020, 0 4px 12px -4px #00000012;
+  --shadow-paper-button: 0 0 0 1px #0000001b, 0 1px 2px #0000000a;
+  --hairline: #0000000e;
+  --spine: #00000016;
+  --chip-well: #0000000b;
   --surface: #fff;
   --recessed: #f2f2f2;
   --segmented-track: var(--recessed);
@@ -197,7 +224,9 @@
   --header-control-height: 28px;
   --icon-stroke: 1.75;
   --radius-segment: 4px;
+  --radius-sheet: 10px;
   --radius-panel: 12px;
+  --radius-tray: 14px;
   --radius-pill: 9999px;
   --font-mono:
     "Geist Mono", ui-monospace, SFMono-Regular, "Roboto Mono", monospace;
@@ -471,19 +500,35 @@
 :root[data-theme="dark"],
 [data-theme-preview="dark"] {
   color-scheme: dark;
-  --background: #0a0a0a;
-  --card: #1f1f1f;
-  --card-hover: #242424;
-  --well: #1b1b1b;
-  --track: #2e2e2e;
-  --faint: #5c5c5c;
-  --seg-done: #ededed;
-  --seg-review: #8f8f8f;
-  --seg-progress: #4f4f4f;
-  --shadow-panel: 0 0 0 1px #ffffff17;
-  --shadow-card: 0 0 0 1px #ffffff12, 0 1px 2px #00000066;
+  --background: #111111;
+  --stage-background: #0c0c0c;
+  --card: #252525;
+  --card-hover: #2c2c2c;
+  --well: #1e1e1e;
+  --well-tray: #1c1c1c;
+  --well-ring: #ffffff1d;
+  --sheet: #252525;
+  --sheet-ring: #ffffff25;
+  --track: #343434;
+  --faint: #8e8e8e;
+  --seg-done: #f5f5f5;
+  --seg-review: #a3a3a3;
+  --seg-progress: #595959;
+  --shadow-panel: 0 0 0 1px #ffffff1f;
+  --shadow-card:
+    0 0 0 1px #ffffff1c, inset 0 1px 0 #ffffff12, 0 2px 6px -2px #00000066;
   --shadow-card-lift:
-    0 0 0 1px #ffffff24, 0 16px 32px -8px #000000b3, 0 4px 10px -4px #00000080;
+    0 0 0 1px #ffffff2e, 0 16px 32px -8px #000000b3, 0 4px 10px -4px #00000080;
+  --shadow-tray: inset 0 0 0 1px var(--well-ring);
+  --shadow-sheet:
+    0 0 0 1px var(--sheet-ring), inset 0 1px 0 #ffffff14,
+    0 2px 8px -2px #00000073;
+  --shadow-sheet-hover:
+    0 0 0 1px #ffffff38, inset 0 1px 0 #ffffff1a, 0 6px 16px -4px #0000008c;
+  --shadow-paper-button: 0 0 0 1px #ffffff2e, inset 0 1px 0 #ffffff14;
+  --hairline: #ffffff1c;
+  --spine: #ffffff2e;
+  --chip-well: #ffffff16;
   --tag-red-mark: #ff6166;
   --tag-red-tint: #472020;
   --tag-orange-mark: #ff7a33;
@@ -496,45 +541,45 @@
   --tag-teal-tint: #03362f;
   --tag-purple-mark: #bf89ec;
   --tag-purple-tint: #362545;
-  --surface: #171717;
-  --popover: #1f1f1f;
+  --surface: #151515;
+  --popover: #2f2f2f;
   --scrim-soft: #00000066;
   --scrim-blur: 8px;
-  --hover: #1f1f1f;
+  --hover: #2d2d2d;
   --tooltip: #2e2e2e;
-  --tooltip-foreground: #ededed;
-  --link-foreground: #52aeff;
-  --recessed: #1a1a1a;
-  --segmented-track: #212121;
-  --segmented-thumb: #333333;
-  --footer-band: #1b1b1b;
-  --shadow-segmented-thumb: 0 0 0 1px #ffffff14;
-  --workspace-band: #1d1d1d;
-  --foreground: #ededed;
-  --muted-foreground: #a1a1a1;
-  --disabled-foreground: #8a8a8a;
-  --primary: #ededed;
-  --primary-foreground: #171717;
-  --primary-hover: #d4d4d4;
-  --secondary: #1a1a1a;
-  --secondary-foreground: #a1a1a1;
-  --accent: #262626;
-  --accent-foreground: #ededed;
-  --muted: #1a1a1a;
-  /* Board K: pane and section dividers are white at 12% (#272727 on the rail,
-     #333333 on the list); rings and inputs stay at 14% via --shadow-border-base. */
-  --border: #ffffff1f;
-  --group-hairline: #ffffff14;
-  --input: #ffffff24;
-  --header-boundary: #ffffff1f;
-  --control-boundary: #6b6b6b;
-  --error-surface: #2b1414;
-  --error-foreground: #fecaca;
-  /* Destructive labels on neutral surfaces: 6.2:1 on #171717, 5.6:1 on the
-     #1f1f1f popover. Text on --error-surface keeps --error-foreground. */
-  --destructive: #ff6166;
+  --tooltip-foreground: #f5f5f5;
+  --link-foreground: #58b4ff;
+  --recessed: #1c1c1c;
+  --segmented-track: #1c1c1c;
+  --segmented-thumb: #2f2f2f;
+  --footer-band: #1e1e1e;
+  --shadow-segmented-thumb: 0 0 0 1px #ffffff1c, inset 0 1px 0 #ffffff14;
+  --workspace-band: #1e1e1e;
+  --foreground: #f5f5f5;
+  --muted-foreground: #c6c6c6;
+  --disabled-foreground: #a3a3a3;
+  --primary: #f5f5f5;
+  --primary-foreground: #151515;
+  --primary-hover: #dcdcdc;
+  --secondary: #222222;
+  --secondary-foreground: #c6c6c6;
+  --accent: #2d2d2d;
+  --accent-foreground: #f5f5f5;
+  --muted: #222222;
+  /* Calm elevation ladder (#151515 -> #1a1a1a -> #1c1c1c -> #252525 -> #2f2f2f)
+     with WCAG AA/AAA ink contrast and crisp hairline/input boundaries. */
+  --border: #ffffff24;
+  --group-hairline: #ffffff1c;
+  --input: #ffffff29;
+  --header-boundary: #ffffff24;
+  --control-boundary: #8e8e8e;
+  --error-surface: #36191b;
+  --error-foreground: #ffd4d6;
+  /* Destructive labels on neutral surfaces: 6.91:1 on #1a1a1a, 5.32:1 on the
+     #2f2f2f popover. Text on --error-surface keeps --error-foreground. */
+  --destructive: #ff7a7f;
   --shadow-border-base: 0 0 0 1px #ffffff24;
-  /* The reference's black-alpha drop layers vanish on #0a0a0a and #171717, so
+  /* The reference's black-alpha drop layers vanish on #151515 and #1a1a1a, so
      dark overlays carry deeper ones. The 14% ring comes from
      --shadow-border-base (and gives the dark tooltip chip its edge). */
   --shadow-tooltip:
@@ -552,11 +597,11 @@
   --status-ready: #45a557;
   --status-checked: #45a557;
   --status-blocked: #ff990a;
-  --status-unread: #0062d1;
+  --status-unread: #58b4ff;
   --status-neutral: var(--disabled-foreground);
-  --icon-positive: #5cd675;
-  --icon-caution: #f5b14c;
-  --violet: #bf89ec;
+  --icon-positive: #5ce09e;
+  --icon-caution: #ffbe55;
+  --violet: #cf9eff;
   --teal: #45dec5;
   --pink: #ea3e83;
   --syntax-keyword: #d2a8ff;
@@ -625,6 +670,8 @@
   }
   body {
     margin: 0;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
   /* Prose wraps without one-word last lines; short headings balance. Only the
      style longhand is set, so nowrap and truncation are left alone. */
@@ -771,6 +818,31 @@
   line-height: var(--text-caption-line);
   font-weight: 400;
 }
+.ui-button-quiet,
+.ui-button-icon-quiet {
+  min-height: 26px;
+}
+.ui-button.ui-button-quiet {
+  gap: 5px;
+  font-size: var(--text-caption);
+  line-height: var(--text-preview-line);
+  font-weight: 500;
+}
+.ui-button.ui-button-quiet-disclosure {
+  min-height: 22px;
+  gap: 4px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+@media (pointer: coarse) {
+  .ui-button.ui-button-quiet-disclosure {
+    min-height: 44px;
+  }
+}
+.ui-button-icon-quiet {
+  min-width: 26px;
+}
 .ui-button-primary {
   color: var(--primary-foreground);
   background: var(--primary);
@@ -783,9 +855,25 @@
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
 }
+.ui-button-paper {
+  color: var(--foreground);
+  background: var(--segmented-thumb);
+  box-shadow: var(--shadow-paper-button);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.ui-button-paper:hover {
+  background: color-mix(in srgb, var(--segmented-thumb), var(--foreground) 4%);
+}
 .ui-button-outline:hover,
 .ui-button-ghost:hover {
   color: var(--foreground);
+  background: var(--hover);
+}
+.ui-button-ghost:where(
+    .ui-button-quiet,
+    .ui-button-icon-quiet,
+    .ui-button-quiet-disclosure
+  ):hover {
   background: var(--hover);
 }
 .ui-button-secondary {
@@ -822,8 +910,11 @@
 /* Pressed toggles and open triggers use the accent fill. An outline trigger
    can retain its surface while open (DESIGN.md section 11). */
 .ui-button-outline[aria-pressed="true"],
+.ui-button-paper[aria-pressed="true"],
 .ui-button-ghost[aria-pressed="true"],
 .ui-button-outline[data-state="open"]:where(:not([data-open-fill="surface"])),
+.ui-button-paper[data-state="open"]:where(:not([data-open-fill="surface"])),
+.ui-button-paper:active,
 .ui-button-ghost[data-state="open"] {
   color: var(--foreground);
   background: var(--accent);
@@ -856,6 +947,21 @@
 .ui-button-link:disabled {
   background: transparent;
   box-shadow: none;
+}
+@media (forced-colors: active) {
+  .ui-button-paper {
+    border: 1px solid ButtonText;
+  }
+  .ui-button-paper:is(:disabled, [aria-disabled="true"]) {
+    border-color: GrayText;
+  }
+}
+@media (pointer: coarse) {
+  /* Paper actions may also be anchors via asChild. */
+  a.ui-button-paper {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 .ui-button[data-readonly]:disabled,
 .ui-select[data-readonly]:disabled {
@@ -960,6 +1066,51 @@
 .ui-segmented .ui-glide {
   background: var(--segmented-thumb);
   box-shadow: var(--shadow-segmented-thumb);
+}
+.ui-segmented[data-variant="section"] {
+  display: inline-flex;
+  max-width: 100%;
+  border-radius: var(--radius-card);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+}
+.ui-segmented[data-variant="section"] > [role="radio"] {
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+}
+.ui-segmented[data-variant="section"]:not([data-icon-only]) > [role="radio"] {
+  padding-inline: 8px;
+}
+.ui-segmented[data-variant="section"][data-icon-only] > [role="radio"] {
+  width: 28px;
+}
+.ui-segmented[data-variant="section"] > [role="radio"] > svg {
+  width: 14px;
+  height: 14px;
+}
+.ui-segmented[data-variant="section"]
+  > [role="radio"]:enabled:is([data-state="checked"], :hover) {
+  color: var(--foreground);
+}
+.ui-segmented[data-variant="section"] > [role="radio"]:disabled {
+  color: var(--disabled-foreground);
+}
+@media (forced-colors: active) {
+  .ui-segmented[data-variant="section"] .ui-glide {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+@media (pointer: fine) {
+  .ui-segmented[data-variant="section"] {
+    height: 26px;
+  }
+  .ui-segmented[data-variant="section"] > [role="radio"] {
+    height: 22px;
+  }
 }
 .ui-segmented[data-variant="plain"] {
   padding: 0;
@@ -1945,12 +2096,13 @@ body:has([data-slot="dialog-overlay"])
 }
 /* One line at any width: the meta truncates, the actions keep their slot (DB-12). */
 .ui-comment-row-header {
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   justify-content: space-between;
   gap: 4px 8px;
-  min-height: 28px;
+  min-height: 24px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -1962,6 +2114,14 @@ body:has([data-slot="dialog-overlay"])
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-comment-row-time {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .ui-comment-row-header strong {
@@ -2085,12 +2245,74 @@ body:has([data-slot="dialog-overlay"])
   line-height: 20px;
   letter-spacing: -0.28px;
 }
+.detail-document .ui-section-header > h2 {
+  font-size: var(--text-doc);
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: -0.22px;
+}
+:is(
+    .detail-document .ui-section-header > h2,
+    .ui-section-header[data-variant="compact"] > :is(h1, h2, h3, h4)
+  )
+  > [data-slot="count"] {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  margin-inline-start: 8px;
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
 .ui-section-header > h1 {
   font-size: var(--text-doc-title);
   font-weight: 600;
   line-height: var(--text-doc-title-line);
   letter-spacing: var(--text-doc-title-tracking);
   text-wrap: balance;
+}
+.ui-section-header[data-variant="compact"] {
+  column-gap: 10px;
+  min-height: 26px;
+}
+.ui-section-header[data-variant="compact"] > :is(h1, h2, h3, h4) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-ui);
+  font-weight: 600;
+  line-height: var(--text-ui-line);
+  letter-spacing: -0.015em;
+}
+.ui-section-header[data-variant="compact"]
+  > :is(h1, h2, h3, h4)
+  > [data-slot="count"] {
+  margin-inline-start: 0;
+}
+.ui-section-header[data-variant="compact"]
+  > [data-slot="section-header-actions"] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+@media (pointer: coarse) {
+  .ui-section-header[data-variant="compact"]
+    > [data-slot="section-header-actions"]
+    :is(.ui-button, button) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .ui-section-header[data-variant="compact"]
+    > [data-slot="section-header-actions"]
+    > [data-slot="segmented-control"] {
+    height: auto;
+  }
 }
 /* bar: the panel header, 44px with a hairline under it. */
 .ui-section-header[data-bar] {
@@ -2162,6 +2384,30 @@ body:has([data-slot="dialog-overlay"])
 ::-webkit-scrollbar-thumb:hover {
   border-width: 2px;
   background-color: color-mix(in srgb, var(--foreground) 32%, transparent);
+}
+/* Quiet overlay-style scrollbars: transparent thumb at rest, revealed on
+   hover or active scroll (uses WebKit rules only; scrollbar-width would turn
+   these off in Chromium). */
+.q-scroll::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+.q-scroll::-webkit-scrollbar-track,
+.q-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.q-scroll::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--scrollbar-thumb-idle) padding-box;
+}
+.q-scroll:hover::-webkit-scrollbar-thumb,
+.q-scroll.is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-hover) padding-box;
+}
+.q-scroll::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background: var(--scrollbar-thumb-active) padding-box;
 }
 /* The in-app title bar (WindowBar), where the native one is off: it sits on
    the canvas above the shell, which gives up its height. */
@@ -2807,7 +3053,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -2873,9 +3119,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 .detail-document {
   min-width: 0;
-  padding: 32px 32px 96px;
+  padding: 26px 32px 84px;
   width: 100%;
-  max-width: 680px;
+  max-width: 704px;
   margin-inline: auto;
 }
 
@@ -2892,7 +3138,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .editor-title textarea {
   display: block;
   width: 100%;
-  min-height: 32px;
+  min-height: var(--text-ticket-title-line);
   resize: none;
   overflow: hidden;
   padding: 0;
@@ -2905,7 +3151,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-weight: 600;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
-  text-wrap: balance;
+  text-wrap: pretty;
 }
 .editor-title textarea:focus-visible {
   outline: 2px solid var(--ring);
@@ -2928,7 +3174,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-weight: 600;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
-  text-wrap: balance;
+  text-wrap: pretty;
 }
 .split-handle {
   cursor: col-resize;
@@ -3151,6 +3397,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :is(.markdown-document, .rich-document) :not(pre) > code {
   background: var(--recessed);
   border-radius: var(--radius-segment);
+  box-shadow: var(--shadow-tray);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   padding: 1px 5px;
 }
 :is(.markdown-document, .rich-document) pre,
@@ -3569,6 +3818,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   }
 }
 :where(.ticket-detail[data-width~="max-480"]) .detail-document {
+  --text-ticket-title: var(--text-ticket-title-compact);
+  --text-ticket-title-line: var(--text-ticket-title-compact-line);
+  padding-block: 18px 76px;
   padding-inline: 16px;
 }
 @media (max-width: 440px) {
@@ -5191,6 +5443,13 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   align-items: center;
   width: 28px;
   height: 28px;
+}
+.ui-button-attention {
+  color: var(--icon-caution);
+  font-weight: 500;
+}
+.ui-button-attention:hover {
+  color: var(--icon-caution);
 }
 .ui-button-attention svg {
   color: var(--icon-caution);

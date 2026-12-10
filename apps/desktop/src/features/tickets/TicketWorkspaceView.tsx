@@ -56,7 +56,7 @@ import { Visibility } from "@/lib/workspace-reads";
 const DETAIL_PANEL_STYLE = {
   display: "flex",
   flexDirection: "column",
-  overflow: "hidden",
+  overflow: "clip",
 } as const;
 /** Split mode is measured on the content panel; below 880px the ticket replaces its list. */
 const STACK_MIN_WIDTH = 880;
@@ -514,8 +514,17 @@ export function TicketWorkspaceView({
         (!inDetail && !escapeAnywhere) ||
         target.isContentEditable ||
         target.closest(
-          "input, textarea, select, [role=combobox], [role=menu], [role=dialog], [role=alertdialog], [data-slot=popover-content]",
-        )
+          'input, textarea, select, [role=combobox], [role=menu]:not([data-state="closed"], [data-state="closed"] *), [role=dialog]:not([data-state="closed"], [data-state="closed"] *), [role=alertdialog]:not([data-state="closed"], [data-state="closed"] *), [data-slot=popover-content]:not([data-state="closed"], [data-state="closed"] *)',
+        ) ||
+        (event.key === "Escape" &&
+          Boolean(
+            workspaceRef.current?.querySelector(
+              ".detail-content:not([hidden], [data-leaving]) .ticket-editor[data-ticket-editing-body]",
+            ),
+          ) &&
+          !document.querySelector(
+            '[role=dialog]:not([data-state="closed"], [data-state="closed"] *), [role=alertdialog]:not([data-state="closed"], [data-state="closed"] *), [role=menu]:not([data-state="closed"], [data-state="closed"] *), [role=listbox]:not([data-state="closed"], [data-state="closed"] *), [data-slot=popover-content]:not([data-state="closed"], [data-state="closed"] *)',
+          ))
       )
         return;
       event.preventDefault();

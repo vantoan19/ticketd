@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, Circle } from "lucide-react";
+import { Check, LoaderCircle, Circle, Pencil } from "lucide-react";
 import { ticketDraftKey } from "./ticket-draft";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -18,6 +18,7 @@ import { chatSource } from "@/features/chats/quotes";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -125,8 +126,23 @@ function restore(
   return { draft: current, saved: current };
 }
 
+const ACTIVE_OVERLAYS = [
+  "[role=dialog]",
+  "[role=alertdialog]",
+  "[role=menu]",
+  "[role=listbox]",
+  "[data-slot=popover-content]",
+]
+  .map(
+    (selector) =>
+      `${selector}:not([data-state="closed"], [data-state="closed"] *)`,
+  )
+  .join(", ");
+
 type TicketEditorProps = {
   ticket: Ticket;
+  /** False when cached in a background or leaving TicketPage. */
+  active?: boolean;
   /** Keep the saved copy's geometry while a fresh read is pending. */
   readOnly?: boolean;
   onSaved: (ticket: Ticket) => void;
@@ -149,6 +165,7 @@ export function TicketEditor(props: TicketEditorProps) {
 
 function RecoveredTicketEditor({
   ticket,
+  active = true,
   readOnly = false,
   onSaved,
   children,
@@ -249,10 +266,11 @@ function RecoveredTicketEditor({
   const immediate = useRef(false);
   const [bodyFocus, setBodyFocus] = useState(0);
   const [bodyCaret, setBodyCaret] = useState<string | undefined>();
-  const [bodyMode, setBodyMode] = useState<"unopened" | "editing" | "reading">(
-    "unopened",
-  );
-  const editingBody = bodyMode === "editing";
+  const [bodyMode, setBodyMode] = useState<
+    "unopened" | "editing" | "editing-from-action" | "reading"
+  >("unopened");
+  const editingBody =
+    bodyMode === "editing" || bodyMode === "editing-from-action";
   // The rail's Documents offer "Edit description" for a Document the description mentions.
   const reference = ticket.reference;
   useEffect(() => {
@@ -270,20 +288,23 @@ function RecoveredTicketEditor({
     return () => window.removeEventListener("ticketd:edit-description", edit);
   }, [reference, blockedReason]);
   const editButton = useRef<HTMLElement>(null);
+  const visibleEditButton = useRef<HTMLButtonElement>(null);
   // E edits the description of the ticket in view, unless typing or another dialog has focus.
   useEffect(() => {
+    if (!active) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "e" || event.metaKey || event.ctrlKey || event.altKey)
         return;
       const button = editButton.current;
       // A hidden page, or one the dependency graph covers, is not in view.
-      if (!button || button.closest("[hidden], [data-graph]")) return;
+      if (!button || button.closest("[hidden], [inert], [data-graph]")) return;
       const target = event.target;
       if (
-        target instanceof Element &&
-        target.closest(
-          "input, textarea, select, [contenteditable], [role=dialog], [role=menu], [role=listbox]",
-        )
+        (target instanceof Element &&
+          target.closest(
+            `input, textarea, select, [contenteditable], ${ACTIVE_OVERLAYS}`,
+          )) ||
+        document.querySelector(ACTIVE_OVERLAYS)
       )
         return;
       event.preventDefault();
@@ -291,7 +312,7 @@ function RecoveredTicketEditor({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [blockedReason]);
+  }, [active, blockedReason]);
   const inFlight = useRef(false);
   const [saving, setSaving] = useState(false);
   // Which field the last save carried, so the status line names it.
@@ -337,7 +358,7 @@ function RecoveredTicketEditor({
     // Judge the mention against the saved body the core computed it from.
     setShown({ mention, body: ticket.body });
     // The rendered description is hidden while editing; a mention returns to it.
-    if (bodyMode === "editing") setBodyMode("reading");
+    if (editingBody) setBodyMode("reading");
   } else if (shown && (!mention || editingBody || shown.body !== ticket.body)) {
     setShown(null);
   }
@@ -647,17 +668,73 @@ function RecoveredTicketEditor({
   }
   function finishEditing() {
     const previousFocus = document.activeElement;
+    const preferVisibleEdit = bodyMode === "editing-from-action";
     setBodyMode("reading");
+    // A control outside Description editing can keep focus, including a Send back form.
+    if (
+      previousFocus !== document.body &&
+      !bodyRef.current?.contains(previousFocus) &&
+      !previousFocus?.closest(".floating-edit-position")
+    )
+      return;
     window.requestAnimationFrame(() => {
       // Closing hides the editor and can leave focus on the body. Respect any
       // newer focus choice, and keep the pane at its current reading position.
       if (
         document.activeElement === document.body ||
         document.activeElement === previousFocus
-      )
-        editButton.current?.focus({ preventScroll: true });
+      ) {
+        const target =
+          (preferVisibleEdit ? visibleEditButton.current : null) ??
+          editButton.current;
+        target?.focus({ preventScroll: true });
+      }
     });
   }
+  const onEscapeEditing = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.isComposing ||
+      event.keyCode === 229
+    )
+      return;
+    const body = bodyRef.current;
+    if (!body || body.closest("[hidden], [inert], [data-graph]")) return;
+    const pane =
+      body.closest(".ticket-detail") ??
+      body.closest("#detail") ??
+      body.closest(".ticket-editor");
+    if (!pane) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const inPane =
+      pane.contains(target) ||
+      (target === document.body &&
+        Boolean(
+          pane.closest(
+            ".ticket-workspace.expanded, .ticket-workspace[data-peek], .ticket-workspace[data-chat-beside]",
+          ),
+        ));
+    if (!inPane) return;
+    // Markdown needs to flush changes and dismiss its own caret menu first.
+    if (body.contains(target) && target.closest(".markdown-editor")) return;
+    if (
+      target.closest(ACTIVE_OVERLAYS) ||
+      document.querySelector(ACTIVE_OVERLAYS)
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    finishEditing();
+  });
+  useEffect(() => {
+    if (!active || !editingBody) return;
+    // While Description is editing, lower Ticket forms receive the next Escape.
+    document.addEventListener("keydown", onEscapeEditing, true);
+    return () => document.removeEventListener("keydown", onEscapeEditing, true);
+  }, [active, editingBody]);
   const saveState = saving
     ? "Saving…"
     : conflict
@@ -670,7 +747,10 @@ function RecoveredTicketEditor({
             ? `${savedField} saved`
             : (adopted ?? "");
   return (
-    <div className="ticket-editor">
+    <div
+      className="ticket-editor"
+      data-ticket-editing-body={active && editingBody ? "" : undefined}
+    >
       <h1 className="editor-title" aria-label={draft.title}>
         <span className="sr-only">Title</span>
         <textarea
@@ -716,6 +796,7 @@ function RecoveredTicketEditor({
       </div>
       {(editingBody || state === "failed") && (
         <FloatingEditBar
+          active={active}
           controlsRef={setSessionHost}
           onDone={finishEditing}
           status={
@@ -760,6 +841,7 @@ function RecoveredTicketEditor({
       )}
       <div
         className="editor-body"
+        data-conflict={bodyConflict ? "true" : undefined}
         ref={bodyRef}
         tabIndex={-1}
         role="group"
@@ -777,138 +859,160 @@ function RecoveredTicketEditor({
         <span id={`body-${ticket.id}`} className="sr-only">
           Description
         </span>
-        {bodyConflict && (
-          <div className="conflict-block">
-            <p className="conflict-block-label">Saved text</p>
-            <div className="markdown-preview description-document">
-              {ticket.body.trim() ? (
-                <MarkdownDocument
-                  source={withoutBom(ticket.body)}
-                  select={select}
-                  revision={revision}
-                />
-              ) : (
-                <EmptyState size="hint" title="No description." />
-              )}
-            </div>
-          </div>
-        )}
-        {bodyConflict && (
-          <p className="conflict-block-label conflict-block">
-            Your unsaved draft
-          </p>
-        )}
-        {bodyMode !== "unopened" && (
-          <div hidden={!editingBody}>
-            <LazyMarkdownEditor
-              value={draft.body}
-              readOnly={Boolean(blockedReason)}
-              recoveryOwner={recoveryOwner}
-              attachmentTicketReference={ticket.reference}
-              onChange={(body) => edit({ ...draft, body })}
-              onPendingChange={setEditorPending}
-              label="Description"
-              placeholder="Add a description — type / for blocks"
-              chrome="floating"
-              chromeHost={editingBody ? sessionHost : null}
-              onEscape={finishEditing}
-              autoFocus={editingBody}
-              focusRequest={bodyFocus}
-              {...(bodyCaret ? { focusLink: bodyCaret } : {})}
-            />
-          </div>
-        )}
-        {!editingBody &&
-          (rendered.trim() ? (
-            <Tooltip content={blockedReason ?? "Edit description"} shortcut="E">
-              <div
-                className="description-reading"
-                ref={(element) => {
-                  editButton.current = element;
-                }}
-                role="group"
-                tabIndex={0}
-                aria-label="Read description"
-                aria-keyshortcuts="E"
-                aria-disabled={Boolean(blockedReason)}
-                onKeyDown={(event) => {
-                  if (
-                    event.target === event.currentTarget &&
-                    (event.key === "Enter" || event.key === " ")
-                  ) {
-                    event.preventDefault();
-                    if (!blockedReason) setBodyMode("editing");
-                  }
-                }}
-                onClick={(event) => {
-                  if (
-                    blockedReason ||
-                    !event.currentTarget.contains(event.target as Node) ||
-                    window.getSelection()?.toString()
-                  )
-                    return;
-                  if (
-                    event.target instanceof Element &&
-                    event.target.closest("a, button, input, [role=search]")
-                  )
-                    return;
-                  setBodyMode("editing");
-                }}
-              >
-                <div
-                  ref={documentRef}
-                  className={`markdown-preview description-document${bodyConflict ? " conflict-draft" : ""}`}
-                  {...chatSource(`${ticket.reference} · Description`, {
-                    kind: "ticket",
-                    id: ticket.id,
-                  })}
-                >
-                  <TicketDescription
-                    ticketId={ticket.id}
-                    source={rendered}
-                    {...(!blockedReason && {
-                      onChange: (body: string) =>
-                        edit({
-                          ...draft,
-                          body: draft.body.startsWith("\uFEFF")
-                            ? `\uFEFF${body}`
-                            : body,
-                        }),
-                    })}
+        <div className={bodyConflict ? "conflict-dock" : undefined}>
+          {bodyConflict && (
+            <div className="conflict-block conflict-saved">
+              <p className="conflict-block-label">Saved text</p>
+              <div className="markdown-preview description-document">
+                {ticket.body.trim() ? (
+                  <MarkdownDocument
+                    source={withoutBom(ticket.body)}
                     select={select}
                     revision={revision}
-                    mention={mark}
                   />
-                </div>
+                ) : (
+                  <EmptyState size="hint" title="No description." />
+                )}
               </div>
-            </Tooltip>
-          ) : (
-            // One quiet line that becomes the editor in place (detA DS-06).
-            <Tooltip
-              content={blockedReason ?? "Edit description"}
-              {...(!blockedReason && { shortcut: "E" })}
-            >
-              <span
-                className="description-edit-control"
-                tabIndex={blockedReason ? 0 : undefined}
-                aria-disabled={blockedReason ? true : undefined}
-              >
-                <button
-                  disabled={Boolean(blockedReason)}
-                  type="button"
-                  ref={(element) => {
-                    editButton.current = element;
-                  }}
-                  className="description-add"
-                  aria-keyshortcuts={blockedReason ? undefined : "E"}
-                  onClick={() => setBodyMode("editing")}
+            </div>
+          )}
+          <div
+            className={
+              bodyConflict ? "conflict-block conflict-draft-section" : undefined
+            }
+          >
+            {bodyConflict ? (
+              <p className="conflict-block-label">Your unsaved draft</p>
+            ) : null}
+            {bodyMode !== "unopened" && (
+              <div key="body-editor" hidden={!editingBody}>
+                <LazyMarkdownEditor
+                  value={draft.body}
+                  readOnly={Boolean(blockedReason)}
+                  recoveryOwner={recoveryOwner}
+                  attachmentTicketReference={ticket.reference}
+                  onChange={(body) => edit({ ...draft, body })}
+                  onPendingChange={setEditorPending}
+                  label="Description"
+                  placeholder="Add a description — type / for blocks"
+                  chrome="floating"
+                  chromeHost={editingBody ? sessionHost : null}
+                  onEscape={finishEditing}
+                  autoFocus={editingBody}
+                  focusRequest={bodyFocus}
+                  {...(bodyCaret ? { focusLink: bodyCaret } : {})}
+                />
+              </div>
+            )}
+            {!editingBody &&
+              (rendered.trim() ? (
+                <Tooltip
+                  content={blockedReason ?? "Edit description"}
+                  shortcut="E"
                 >
-                  Add a description
-                  {!blockedReason && <Kbd aria-hidden="true">E</Kbd>}
-                </button>
-              </span>
-            </Tooltip>
-          ))}
+                  <div
+                    className="description-reading"
+                    ref={(element) => {
+                      editButton.current = element;
+                    }}
+                    role="group"
+                    tabIndex={0}
+                    aria-label="Read description"
+                    aria-keyshortcuts="E"
+                    aria-disabled={Boolean(blockedReason)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.target === event.currentTarget &&
+                        (event.key === "Enter" || event.key === " ")
+                      ) {
+                        event.preventDefault();
+                        if (!blockedReason) setBodyMode("editing");
+                      }
+                    }}
+                    onClick={(event) => {
+                      if (
+                        blockedReason ||
+                        !event.currentTarget.contains(event.target as Node) ||
+                        window.getSelection()?.toString()
+                      )
+                        return;
+                      if (
+                        event.target instanceof Element &&
+                        event.target.closest("a, button, input, [role=search]")
+                      )
+                        return;
+                      setBodyMode("editing");
+                    }}
+                  >
+                    <div
+                      ref={documentRef}
+                      className={`markdown-preview description-document${bodyConflict ? " conflict-draft" : ""}`}
+                      {...chatSource(`${ticket.reference} · Description`, {
+                        kind: "ticket",
+                        id: ticket.id,
+                      })}
+                    >
+                      <TicketDescription
+                        ticketId={ticket.id}
+                        source={rendered}
+                        {...(!blockedReason && {
+                          editAction: (
+                            <Button
+                              type="button"
+                              ref={visibleEditButton}
+                              variant="ghost"
+                              size="quiet"
+                              aria-label="Edit description"
+                              onClick={() => setBodyMode("editing-from-action")}
+                            >
+                              <Pencil aria-hidden="true" />
+                              Edit
+                            </Button>
+                          ),
+                          onChange: (body: string) =>
+                            edit({
+                              ...draft,
+                              body: draft.body.startsWith("\uFEFF")
+                                ? `\uFEFF${body}`
+                                : body,
+                            }),
+                        })}
+                        select={select}
+                        revision={revision}
+                        mention={mark}
+                      />
+                    </div>
+                  </div>
+                </Tooltip>
+              ) : (
+                // One quiet line that becomes the editor in place (detA DS-06).
+                <Tooltip
+                  content={blockedReason ?? "Edit description"}
+                  {...(!blockedReason && { shortcut: "E" })}
+                >
+                  <span
+                    className="description-edit-control"
+                    tabIndex={blockedReason ? 0 : undefined}
+                    aria-disabled={blockedReason ? true : undefined}
+                  >
+                    <button
+                      disabled={Boolean(blockedReason)}
+                      type="button"
+                      ref={(element) => {
+                        editButton.current = element;
+                      }}
+                      className="description-add"
+                      aria-keyshortcuts={blockedReason ? undefined : "E"}
+                      onClick={() => setBodyMode("editing")}
+                    >
+                      Add a description
+                      {!blockedReason && <Kbd aria-hidden="true">E</Kbd>}
+                    </button>
+                  </span>
+                </Tooltip>
+              ))}
+          </div>
+        </div>
       </div>
       {state === "failed" && error && (
         <div className="ticket-save-error">

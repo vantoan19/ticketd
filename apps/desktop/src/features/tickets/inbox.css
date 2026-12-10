@@ -130,23 +130,65 @@
 }
 
 .inbox-triage-document {
-  max-width: 680px;
+  max-width: 704px;
   width: 100%;
   margin-inline: auto;
   align-self: center;
-  padding: 24px 40px 0;
+  padding: 26px 32px 0;
+}
+:where(.ticket-detail[data-width~="max-480"]) .inbox-triage-document {
+  padding: 18px 16px 0;
+}
+.inbox-triage-document .ui-card-triage {
+  padding: 4px;
 }
 .inbox-triage-card {
-  padding: 16px 20px;
+  padding: 12px 14px;
+}
+.inbox-triage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.inbox-triage-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  margin-inline-start: auto;
+  flex-shrink: 0;
 }
 .inbox-triage-card > p {
   max-width: 64ch;
 }
+.inbox-triage-summary {
+  margin: 6px 0 0;
+  max-width: 64ch;
+}
+.inbox-triage-summary[data-review] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] {
+  padding: 6px 6px 4px 8px;
+  gap: 6px 8px;
+}
 .inbox-triage-document [data-slot="card-footer"] {
-  gap: 8px;
+  gap: 6px 8px;
+}
+.inbox-triage-lip .ui-footer-leading,
+.inbox-triage-lip .ui-footer-trailing {
+  gap: 4px;
 }
 .inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
-  padding-inline: 9px;
+  padding-inline: 7px;
+  gap: 5px;
 }
 .inbox-triage-context {
   display: flex;
@@ -204,16 +246,38 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
+  gap: 6px;
   margin-top: 10px;
   overflow: hidden;
 }
-.inbox-triage-evidence-item {
+[data-triage-evidence-item] {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  gap: 5px;
   min-width: 0;
   max-width: 100%;
+}
+.inbox-triage-evidence[data-review] {
+  gap: 4px;
+  min-width: 0;
+  margin-top: 0;
+  overflow: visible;
+}
+.inbox-triage-evidence[data-review] [data-triage-evidence-item] {
+  height: 22px;
+  max-width: 116px;
+}
+.inbox-triage-meta [data-triage-blockers] {
+  height: 22px;
+  padding-inline: 7px;
+}
+@media (pointer: coarse) {
+  .inbox-triage-evidence > .ui-button,
+  .inbox-triage-meta [data-triage-blockers] {
+    min-height: 44px;
+  }
 }
 .inbox-loading {
   pointer-events: none;

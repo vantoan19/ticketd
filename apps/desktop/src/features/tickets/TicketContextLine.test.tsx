@@ -169,3 +169,75 @@ test("Project and Plan menu gives both choices leading icons and replaces raw Kb
   expect(shortcuts).toHaveLength(1);
   expect(shortcuts[0]?.textContent).toBe("L");
 });
+
+test("rail properties cap visible tags at 4 and open a portal 2-column tags popover on +N", async () => {
+  const tags = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
+  const ticket = makeTicket({
+    project_id: "p1",
+    plan_id: "pl1",
+    tags,
+    prerequisites: [
+      {
+        reference: "T-KQ9",
+        title: "Wait for DB",
+        status: "Todo",
+        trashed: false,
+        unresolved: true,
+      },
+    ],
+  });
+  const work = makeWork(ticket);
+
+  render(
+    <TestOpenTicket ticket={ticket}>
+      <StatusLineRegion>
+        <TicketContextLine
+          rail
+          projects={projects}
+          plans={plans}
+          work={work}
+          select={vi.fn()}
+          onOpenSubtickets={vi.fn()}
+          subtickets={
+            <div className="linked-work-disclosure">
+              <button
+                type="button"
+                className="ui-disclosure-trigger"
+                aria-expanded="false"
+              >
+                <svg className="ticket-subtickets-chevron" aria-hidden="true" />
+                <svg className="ticket-subtickets-ring" aria-hidden="true" />
+                <span>0 of 2</span>
+              </button>
+            </div>
+          }
+        />
+      </StatusLineRegion>
+    </TestOpenTicket>,
+  );
+
+  const rail = screen.getByRole("group", { name: "Ticket properties" });
+  expect(rail.classList.contains("ticket-rail-properties")).toBe(true);
+  for (const visible of ["alpha", "beta", "gamma", "delta"]) {
+    expect(within(rail).getByText(visible)).toBeTruthy();
+  }
+  expect(within(rail).queryByText("epsilon")).toBeNull();
+  expect(within(rail).queryByText("zeta")).toBeNull();
+
+  // All rail rows keep a leading icon/dot marker in the first visual slot.
+  expect(
+    within(rail)
+      .getByRole("button", { name: /^Blocked by T-KQ9/ })
+      .querySelector("[data-slot='status-dot'], svg"),
+  ).not.toBeNull();
+
+  // Interactive +2 button opens a portal 2-column popover with all 6 tags.
+  const more = within(rail).getByRole("button", { name: "Show all 6 tags" });
+  fireEvent.click(more);
+  const popover = await screen.findByRole("dialog", { name: "All tags" });
+  expect(popover.closest(".ticket-rail-properties")).toBeNull();
+  expect(popover.getAttribute("data-tag-columns")).toBe("2");
+  for (const tag of tags) {
+    expect(within(popover).getByText(tag)).toBeTruthy();
+  }
+});

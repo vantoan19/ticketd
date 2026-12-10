@@ -1,9 +1,9 @@
-import { RotateCcw } from "lucide-react";
+import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import "./notices.css";
 import {
   useContext,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -43,7 +43,10 @@ import {
 } from "@/features/automations/TicketRuns";
 import { useTicketRuns } from "@/features/automations/use-ticket-runs";
 import { PublicationNotice } from "@/features/tickets/PublishToSource";
-import { externalSource } from "@/features/tickets/ticket-source";
+import {
+  externalSource,
+  unavailableNotice,
+} from "@/features/tickets/ticket-source";
 import { TicketEditor } from "@/features/tickets/TicketEditor";
 import { useTicketTrash } from "@/features/tickets/use-ticket-trash";
 import type { Project } from "@/lib/api/client";
@@ -55,7 +58,8 @@ import {
 } from "./use-ticket-review-decision";
 import { useTicketSeenTime } from "./ticket-seen-time";
 import { revealTicketDescription } from "./description-navigation";
-import { plural } from "@/lib/format";
+import { StatusDot } from "@/components/ui/status-dot";
+import { noun, plural } from "@/lib/format";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Plan } from "@/lib/api/plans";
 import type { LatestUpdate } from "@/lib/api/progress";
@@ -66,9 +70,9 @@ type NoteTarget = { id: string; key: number };
 /** The ticket document with its properties and linked work. */
 export function TicketPage({
   active,
-  expanded = false,
   openFromPeek,
   rail = false,
+  suppressDecisionCard = false,
   swap = false,
   leaving = false,
   reading = active && !leaving,
@@ -82,9 +86,10 @@ export function TicketPage({
 }: {
   /** Only the selected ticket reads its links, evidence, and backlinks. */
   active: boolean;
-  expanded?: boolean;
   openFromPeek?: (() => void) | undefined;
   rail?: boolean;
+  /** True while an active Inbox triage review card handles decision controls. */
+  suppressDecisionCard?: boolean;
   /** Shown after another open ticket: its document fades up once that one has left. */
   swap?: boolean;
   /** Not the open ticket any more, kept on screen for one exit while it fades out. */
@@ -160,48 +165,92 @@ export function TicketPage({
   const source = externalSource(ticket);
   // The source owns the title and description, so they are read, never edited.
   const contentLocked = Boolean(source?.content_locked);
+  const [conflictState, setConflictState] = useState<{
+    id: string;
+    present: boolean;
+  }>({ id: ticket.id, present: false });
+  const hasConflict =
+    active && conflictState.id === ticket.id && conflictState.present;
+  const [noticesState, setNoticesState] = useState<{
+    id: string;
+    open: boolean;
+  }>({ id: ticket.id, open: false });
+  const noticesExpanded = noticesState.id === ticket.id && noticesState.open;
+  const unavailable = active && source ? unavailableNotice(source) : null;
+  const hasUnresolvedPublication =
+    active && ticket.publication?.state === "unresolved";
+  const waitingRuns = active
+    ? ticketRuns.runs.filter((run) => run.needs_you)
+    : [];
+  const activeNotices: Array<{ key: string; label: string }> = [
+    ...(hasConflict ? [{ key: "conflict", label: "Sync conflict" }] : []),
+    ...(hasUnresolvedPublication
+      ? [{ key: "publication", label: "Publish outcome unknown" }]
+      : []),
+    ...(unavailable ? [{ key: "unavailable", label: unavailable.title }] : []),
+    ...waitingRuns.map((run) => ({
+      key: `run:${run.id}`,
+      label: run.automation_name.trim() || "Automation run",
+    })),
+    ...(ticket.trashed ? [{ key: "trash", label: "In Trash" }] : []),
+  ];
+  const totalNotices = activeNotices.length;
+  const foldNotices = totalNotices >= 2;
+  const primaryNoticeKey = activeNotices[0]?.key;
+  const hiddenNotices =
+    foldNotices && !noticesExpanded ? activeNotices.slice(1) : [];
+  const hiddenPreview =
+    hiddenNotices
+      .slice(0, 2)
+      .map((item) => item.label)
+      .join(", ") + (hiddenNotices.length > 2 ? "…" : "");
+  const conflictHidden =
+    foldNotices && !noticesExpanded && primaryNoticeKey !== "conflict";
+  const publicationHidden =
+    foldNotices && !noticesExpanded && primaryNoticeKey !== "publication";
+  const unavailableHidden =
+    foldNotices && !noticesExpanded && primaryNoticeKey !== "unavailable";
+  const visibleRunsCount =
+    !foldNotices || noticesExpanded
+      ? waitingRuns.length
+      : primaryNoticeKey?.startsWith("run:")
+        ? 1
+        : 0;
+  const trashVisible =
+    ticket.trashed &&
+    (!foldNotices || noticesExpanded || primaryNoticeKey === "trash");
   const linked = useRef<HTMLDivElement>(null);
+  const [subticketSection, setSubticketSection] =
+    useState<HTMLDivElement | null>(null);
   const linkedWork = useRef<LinkedWorkHandle>(null);
-  const linkedFocus = useRef<LinkedWorkRowFocus | null>(null);
-  const watchLinkedLayout = useCallback((node: HTMLElement | null) => {
-    if (!node) return;
-    return () => {
-      const focused = document.activeElement;
-      const row = focused?.closest<HTMLElement>(".reference-row");
-      const { kind, reference } = row?.dataset ?? {};
-      if (node.contains(focused) && kind && reference) {
-        linkedFocus.current = {
-          kind,
-          reference,
-          action: Boolean(focused?.closest(".reference-row-action")),
-        };
-      }
-    };
-  }, []);
-  const watchLinkedColumn = useCallback(
-    (node: HTMLDivElement | null) => {
-      linked.current = node;
-      const capture = watchLinkedLayout(node);
-      return () => {
-        capture?.();
-        linked.current = null;
-      };
-    },
-    [watchLinkedLayout],
-  );
+  const linkedFocus = useRef<
+    (LinkedWorkRowFocus & { element: HTMLElement }) | null
+  >(null);
   useLayoutEffect(() => {
     const focus = linkedFocus.current;
-    linkedFocus.current = null;
-    if (focus && active && !leaving && page.current)
+    if (
+      focus &&
+      !focus.element.isConnected &&
+      active &&
+      !leaving &&
+      page.current
+    ) {
+      linkedFocus.current = null;
       linkedWork.current?.restoreRowFocus(focus, page.current);
+    }
   }, [active, leaving, rail]);
   const parentRow = work.rows.find((row) => row.kind === "parent");
   const parent = work.current?.links ? parentRow : ticket.parent;
+  function openUpdate(id: string) {
+    setUpdateTarget({ id, key: Date.now() });
+    openFromPeek?.();
+  }
   const files = active && (
     <TicketFiles
       key={ticket.reference}
-      onOpenUpdate={(id) => setUpdateTarget({ id, key: Date.now() })}
-      expanded={expanded}
+      onOpenUpdate={openUpdate}
+      canEditDescription={!peeking && !contentLocked}
+      wide={rail}
       addRequest={fileAddRequest}
       hideEmpty
       addTrigger={addTrigger}
@@ -211,9 +260,9 @@ export function TicketPage({
   const blockerCount = orderBlockers(work).filter(
     (row) => row.unresolved,
   ).length;
-  const properties = (subtickets?: ReactNode) => (
+  const properties = (subtickets?: ReactNode, forceInline?: boolean) => (
     <TicketContextLine
-      rail={rail}
+      rail={forceInline ? false : rail}
       subtickets={subtickets}
       projects={projects}
       plans={plans}
@@ -248,7 +297,10 @@ export function TicketPage({
       }
       onOpenSubtickets={() => {
         linkedWork.current?.openSubtickets();
-        linked.current?.scrollIntoView({ block: "start" });
+        const heading =
+          linked.current?.querySelector<HTMLElement>(".subtickets h2");
+        heading?.focus({ preventScroll: true });
+        (heading ?? linked.current)?.scrollIntoView({ block: "start" });
       }}
     />
   );
@@ -280,7 +332,7 @@ export function TicketPage({
       decisionFocusRef.current = null;
     };
   }, [active, leaving]);
-  const decisionCard = (
+  const decisionCard = suppressDecisionCard ? null : (
     <TicketDecisionCard
       active={active && !leaving}
       seenTime={seenTime}
@@ -294,18 +346,22 @@ export function TicketPage({
             work={work}
             select={select}
             trigger={
-              <Button variant="attention" size="compact">
-                {plural(blockerCount, "blocker")} still open
+              <Button
+                variant="attention"
+                size="compact"
+                aria-label={`${plural(blockerCount, "blocker")} still open`}
+              >
+                <StatusDot tone="attention" size={6} />
+                <span className="ticket-blocker-text">
+                  {plural(blockerCount, "blocker")}
+                </span>
               </Button>
             }
           />
         ) : null
       }
       doneFallback={<TicketClosingLine />}
-      onOpenUpdate={(id) => {
-        setUpdateTarget({ id, key: Date.now() });
-        openFromPeek?.();
-      }}
+      onOpenUpdate={openUpdate}
       onEvidence={() => {
         if (openFromPeek) {
           showEvidenceOnExpand.current = true;
@@ -322,6 +378,122 @@ export function TicketPage({
       {decisionCard}
     </>
   );
+  const notices = (
+    <div className="ticket-notices">
+      {active && (
+        <NeedsReviewNotice
+          kind="ticket"
+          id={ticket.id}
+          primary={primaryNoticeKey === "conflict"}
+          hidden={conflictHidden}
+          onPresenceChange={(present) =>
+            setConflictState({ id: ticket.id, present })
+          }
+        />
+      )}
+      {active && (
+        <PublicationNotice
+          ticket={ticket}
+          refresh={changed}
+          primary={primaryNoticeKey === "publication"}
+          hidden={publicationHidden}
+        />
+      )}
+      {active && (
+        <SourceUnavailableNotice
+          ticket={ticket}
+          refresh={changed}
+          primary={primaryNoticeKey === "unavailable"}
+          hidden={unavailableHidden}
+        />
+      )}
+      {active && (
+        <RunNotices
+          {...ticketRuns}
+          primary={primaryNoticeKey?.startsWith("run:") ?? false}
+          visibleCount={visibleRunsCount}
+        />
+      )}
+      {trashVisible && (
+        <Alert role="status">
+          <AlertDescription>In Trash. Relationships are kept.</AlertDescription>
+          <AlertActions
+            trailing={
+              <Button
+                size="compact"
+                variant={primaryNoticeKey === "trash" ? "default" : "paper"}
+                disabled={trash.pending}
+                onClick={() => void trash.setTrashed(ticket.reference, false)}
+              >
+                <RotateCcw aria-hidden="true" />
+                Restore
+              </Button>
+            }
+          />
+        </Alert>
+      )}
+      {foldNotices && (
+        <button
+          type="button"
+          className="ticket-notices-fold"
+          aria-expanded={noticesExpanded}
+          onClick={() =>
+            setNoticesState({ id: ticket.id, open: !noticesExpanded })
+          }
+        >
+          <span className="ticket-notices-fold-lead">
+            {noticesExpanded ? (
+              <ChevronUp aria-hidden="true" />
+            ) : (
+              <ChevronDown aria-hidden="true" />
+            )}
+            <span className="truncate">
+              {noticesExpanded
+                ? "Collapse extra notices"
+                : `+${hiddenNotices.length} more ${noun(hiddenNotices.length, "notice")} · ${hiddenPreview}`}
+            </span>
+          </span>{" "}
+          <span className="ticket-notices-fold-total">
+            {totalNotices} total
+          </span>
+        </button>
+      )}
+    </div>
+  );
+  const parentLine = parent && (
+    <TicketParentLine
+      parent={parent}
+      select={select}
+      {...(!rail &&
+        parentRow &&
+        !ticket.trashed &&
+        !work.pending && { onRemove: () => void work.remove(parentRow) })}
+    />
+  );
+  const linkedColumn = (
+    <RailPlacement value="column">
+      <div ref={linked} className="detail-connected">
+        {active && (
+          <LinkedWork
+            ref={linkedWork}
+            work={work}
+            select={select}
+            onMention={onMention}
+            inlineSubtickets={!openFromPeek}
+          />
+        )}
+      </div>
+    </RailPlacement>
+  );
+  const evidence = active && (
+    <Evidence
+      trashed={ticket.trashed}
+      folded
+      addRequest={evidenceRequest}
+      showRequest={showEvidenceRequest}
+      addTrigger={addTrigger}
+    />
+  );
   if (openFromPeek) {
     return (
       <div
@@ -335,7 +507,25 @@ export function TicketPage({
         data-leaving={leaving || undefined}
       >
         {active && !ticket.trashed && <LinkedWorkDialogs work={work} />}
-        <TicketPeek select={select} revision={revision} onOpen={openFromPeek}>
+        <TicketPeek
+          select={select}
+          revision={revision}
+          onOpen={openFromPeek}
+          properties={properties(undefined, true)}
+          beforeTitle={
+            <>
+              {notices}
+              {parentLine}
+            </>
+          }
+          sections={
+            <>
+              {linkedColumn}
+              {evidence}
+              <div className="detail-connected">{files}</div>
+            </>
+          }
+        >
           {decisionCard}
         </TicketPeek>
       </div>
@@ -353,49 +543,45 @@ export function TicketPage({
       data-leaving={leaving || undefined}
       data-trashed={ticket.trashed || undefined}
       data-rail={rail || undefined}
+      onFocusCapture={(event) => {
+        const element = event.target;
+        const row = element.closest<HTMLElement>(".reference-row");
+        const { kind, reference } = row?.dataset ?? {};
+        linkedFocus.current =
+          kind && reference
+            ? {
+                element,
+                kind,
+                reference,
+                action: Boolean(element.closest(".reference-row-action")),
+              }
+            : null;
+      }}
+      onBlurCapture={(event) => {
+        if (
+          event.relatedTarget &&
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          linkedFocus.current = null;
+      }}
     >
       {/* Mounted here, not inside the rail or the narrow layout, so crossing
           the breakpoint never remounts an open review and drops its state. */}
-      {active && !ticket.trashed && <LinkedWorkDialogs work={work} />}
+      {active && !ticket.trashed && (
+        <LinkedWorkDialogs
+          work={work}
+          linkFallback={(opener) =>
+            (opener.hasAttribute("data-add-subticket") &&
+              readingColumn.current?.querySelector<HTMLButtonElement>(
+                "[data-add-subticket]",
+              )) ||
+            addTrigger
+          }
+        />
+      )}
       <div className="detail-document" ref={readingColumn}>
-        {/* One notice for the whole state; the header and rail keep their shape. */}
-        {ticket.trashed && (
-          <Alert role="status" className="mb-6">
-            <AlertDescription>
-              In Trash. Relationships are kept.
-            </AlertDescription>
-            <AlertActions
-              trailing={
-                <Button
-                  size="sm"
-                  disabled={trash.pending}
-                  onClick={() => void trash.setTrashed(ticket.reference, false)}
-                >
-                  <RotateCcw aria-hidden="true" />
-                  Restore
-                </Button>
-              }
-            />
-          </Alert>
-        )}
-        {active && (
-          <NeedsReviewNotice kind="ticket" id={ticket.id} className="mb-6" />
-        )}
-        {active && (
-          <SourceUnavailableNotice ticket={ticket} refresh={changed} />
-        )}
-        {active && <PublicationNotice ticket={ticket} refresh={changed} />}
-        {active && <RunNotices {...ticketRuns} />}
-        {parent && (
-          <TicketParentLine
-            parent={parent}
-            select={select}
-            {...(!rail &&
-              parentRow &&
-              !ticket.trashed &&
-              !work.pending && { onRemove: () => void work.remove(parentRow) })}
-          />
-        )}
+        {notices}
+        {parentLine}
         {ticket.trashed || contentLocked ? (
           <>
             {source && contentLocked ? (
@@ -435,6 +621,7 @@ export function TicketPage({
         ) : (
           <TicketEditor
             ticket={ticket}
+            active={active && !leaving}
             readOnly={opening}
             onSaved={changed}
             select={select}
@@ -444,29 +631,12 @@ export function TicketPage({
             {context}
           </TicketEditor>
         )}
-        {!rail && (
-          <RailPlacement value="column">
-            <div ref={watchLinkedColumn} className="detail-connected">
-              {active && (
-                <LinkedWork
-                  ref={linkedWork}
-                  work={work}
-                  select={select}
-                  onMention={onMention}
-                />
-              )}
-            </div>
-          </RailPlacement>
+        {rail ? (
+          <div ref={setSubticketSection} className="detail-connected" />
+        ) : (
+          linkedColumn
         )}
-        {active && (
-          <Evidence
-            trashed={ticket.trashed}
-            folded
-            addRequest={evidenceRequest}
-            showRequest={showEvidenceRequest}
-            addTrigger={addTrigger}
-          />
-        )}
+        {evidence}
         {
           <RailPlacement value="column">
             <div className="detail-connected">
@@ -499,23 +669,20 @@ export function TicketPage({
           foldEmpty
           composeOnOpen={composer.requested}
           latestNoteId={ticket.latest_update?.activity_id}
-          representedUpdate={representedUpdate}
+          representedUpdate={suppressDecisionCard ? null : representedUpdate}
           seenTime={seenTime}
           sourceName={source?.provider_name}
         />
       </div>
       {rail && (
-        <aside
-          ref={watchLinkedLayout}
-          className="ticket-detail-rail"
-          aria-label="Ticket details"
-        >
+        <aside className="ticket-detail-rail" aria-label="Ticket details">
           {active ? (
             <LinkedWork
               ref={linkedWork}
               work={work}
               select={select}
               onMention={onMention}
+              subticketSection={subticketSection}
               railLead={(subtickets) => (
                 <>
                   {properties(subtickets)}

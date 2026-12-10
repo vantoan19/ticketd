@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { attachQuietScroll } from "@/features/tickets/detail-scroll";
 
 /** Within this many pixels of the end counts as being at the bottom. */
 const BOTTOM = 8;
@@ -217,6 +218,7 @@ export function useTranscriptScroll(
   useEffect(() => {
     const box = root.current;
     if (!box) return;
+    const detachQuietScroll = attachQuietScroll(box);
     const mark = () => {
       input.current = performance.now();
       awaitingHistoryLayout.current = false;
@@ -245,6 +247,7 @@ export function useTranscriptScroll(
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
     return () => {
+      detachQuietScroll();
       box.removeEventListener("wheel", wheel);
       box.removeEventListener("touchmove", mark);
       box.removeEventListener("keydown", mark);

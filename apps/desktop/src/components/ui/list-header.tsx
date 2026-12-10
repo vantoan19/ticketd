@@ -246,6 +246,7 @@ export function ReturnCrumb({
   label = `Back to ${origin}`,
   arrow = true,
   separator = true,
+  iconOnly = false,
 }: {
   origin: string;
   onReturn: () => void;
@@ -255,14 +256,29 @@ export function ReturnCrumb({
   arrow?: boolean;
   /** The trailing "/" that opens a path; off when the origin is a place. */
   separator?: boolean;
+  /** Show the destination in the Back arrow's tooltip in compact headers. */
+  iconOnly?: boolean;
 }) {
   return (
     <span data-slot="return-crumb" className="ui-return-crumb">
-      <Button variant="ghost" size="sm" aria-label={label} onClick={onReturn}>
-        {arrow && <ArrowLeft aria-hidden="true" />}
-        <span className="ui-return-crumb-origin">{origin}</span>
-      </Button>
-      {separator && <span aria-hidden="true">/</span>}
+      {iconOnly ? (
+        <IconButton label={label} onClick={onReturn}>
+          <ArrowLeft aria-hidden="true" />
+        </IconButton>
+      ) : (
+        <>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={label}
+            onClick={onReturn}
+          >
+            {arrow && <ArrowLeft aria-hidden="true" />}
+            <span className="ui-return-crumb-origin">{origin}</span>
+          </Button>
+          {separator && <span aria-hidden="true">/</span>}
+        </>
+      )}
     </span>
   );
 }

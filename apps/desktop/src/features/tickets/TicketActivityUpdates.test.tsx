@@ -8,6 +8,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ActivityFeedEntry, Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -65,6 +66,14 @@ let workspace: string;
 
 beforeEach(() => {
   localStorage.clear();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   workspace = "my-workspace";
   record = ticket;
   updates = [update("old", "Previous report", 21, "codex")];
@@ -113,6 +122,7 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   await Promise.resolve();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   bridge.invoke.mockReset();
   expect(unknownCommands.splice(0)).toEqual([]);
@@ -168,13 +178,21 @@ function addNewUpdates() {
 const card = () =>
   within(screen.getByRole("region", { name: "Latest update" }));
 const activity = () => within(screen.getByRole("region", { name: "Activity" }));
-const stub = /^↑ Latest update,/;
+const stub = /Latest update.*shown above/;
 
-test("uses a stub only while the card shows the update", async () => {
+test("uses a spine-aligned node only while the card shows the update and jumps back to the decision card", async () => {
   render(<Detail />);
-  await screen.findByRole("region", { name: "Latest update" });
+  const decisionCard = await screen.findByRole("region", {
+    name: "Latest update",
+  });
   expect(await card().findByText("Previous report")).toBeTruthy();
-  expect(await activity().findByText(stub)).toBeTruthy();
+  const stubButton = (await activity().findByText(stub)).closest("button")!;
+  expect(
+    stubButton.closest('[data-slot="timeline"]')?.getAttribute("data-variant"),
+  ).toBe("spine");
+  expect(stubButton.closest('[data-slot="spine-row"]')).not.toBeNull();
+  fireEvent.click(stubButton);
+  expect(document.activeElement).toBe(decisionCard);
   expect(activity().queryByText("Previous report")).toBeNull();
   expect(screen.queryByRole("img", { name: "New" })).toBeNull();
 
@@ -185,6 +203,95 @@ test("uses a stub only while the card shows the update", async () => {
   expect(await activity().findByText("Previous report")).toBeTruthy();
   expect(activity().queryByText(stub)).toBeNull();
 });
+
+test.each([0, 40])(
+  "reveals a clipped update link on tab with a scroll offset of %i",
+  async (scrollTop) => {
+    record = { ...ticket, status: "Todo" };
+    updates = [
+      update(
+        "long",
+        [
+          "[First link](https://example.test/first)",
+          "",
+          "Additional update text.",
+          "",
+          "| Evidence |",
+          "| --- |",
+          "| [Clipped link](https://example.test/last) |",
+        ].join("\n"),
+        21,
+        "codex",
+      ),
+    ];
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains("ui-clamp-body") ? 100 : 0;
+      },
+    );
+    const computedStyle = window.getComputedStyle;
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      (element, pseudo) => {
+        const style = computedStyle(element, pseudo);
+        if (element.classList.contains("ui-clamp-body"))
+          style.lineHeight = "20px";
+        if (element.classList.contains("markdown-table-scroll"))
+          style.overflowY = "auto";
+        return style;
+      },
+    );
+    const user = userEvent.setup();
+    render(<Detail />);
+
+    const panel = within(
+      await screen.findByRole("region", { name: "Activity" }),
+    );
+    const more = await panel.findByRole("button", {
+      name: "Show full update",
+      expanded: false,
+    });
+    const brief = document.getElementById(more.getAttribute("aria-controls")!)!;
+    const firstLink = within(brief).getByRole("link", { name: "First link" });
+    const clippedLink = within(brief).getByRole("link", {
+      name: "Clipped link",
+    });
+    const table = clippedLink.closest<HTMLElement>(".markdown-table-scroll")!;
+    const scroller = brief.closest<HTMLElement>(".detail-scroll")!;
+    vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(100);
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 80, 240, 100),
+    );
+    vi.spyOn(brief, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 100, 240, 80),
+    );
+    vi.spyOn(firstLink, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 100, 60, 20),
+    );
+    vi.spyOn(clippedLink, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(
+          0,
+          180 - (brief.hasAttribute("data-clamped") ? brief.scrollTop : 0),
+          60,
+          20,
+        ),
+    );
+
+    act(() => firstLink.focus());
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(scroller.scrollTop).toBe(0);
+
+    act(() => more.focus());
+    brief.scrollTop = scrollTop;
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(clippedLink);
+    expect(
+      panel.getByRole("button", { name: "Show less", expanded: true }),
+    ).toBe(more);
+    expect(table.scrollTop).toBe(0);
+    expect(scroller.scrollTop).toBe(60);
+  },
+);
 
 function fillFirstPageWithChanges() {
   automatic = Array.from({ length: 50 }, (_, id) => ({
@@ -279,9 +386,13 @@ test.each(["close", "switch", "quit"] as const)(
     await screen.findByRole("region", { name: "Latest update" });
     await card().findByText("Most recent report");
     expect(await card().findByRole("img", { name: "New" })).toBeTruthy();
+    const divider = await activity().findByText("New since you last looked");
+    expect(divider).toBeTruthy();
     expect(
-      await activity().findByText("New since you last looked"),
-    ).toBeTruthy();
+      divider
+        .closest(".activity-new-divider")
+        ?.classList.contains("activity-muted"),
+    ).toBe(false);
     const anotherReport = activity().getByRole("article", {
       name: "Update by claude",
     });

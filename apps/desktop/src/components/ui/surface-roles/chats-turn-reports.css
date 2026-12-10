@@ -133,6 +133,8 @@ div.chat-file-main .chat-file-path {
   border-radius: var(--radius-segment);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--group-hairline);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 .chat-pane .chat-you .file-line-chip {
   background: var(--surface);

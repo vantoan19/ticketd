@@ -23,11 +23,18 @@ const options = [
   { value: "graph", label: "Graph", disabled: true, title: "Needs a project" },
 ];
 
-function Harness({ onChange }: { onChange: (value: string) => void }) {
+function Harness({
+  onChange,
+  variant,
+}: {
+  onChange: (value: string) => void;
+  variant?: "section";
+}) {
   const [value, setValue] = useState("list");
   return (
     <SegmentedControl
       aria-label="View"
+      {...(variant && { variant })}
       value={value}
       options={options}
       onValueChange={(next) => {
@@ -57,16 +64,19 @@ test("keeps the selection when the selected option is pressed again", () => {
   expect(option("List").getAttribute("aria-checked")).toBe("true");
 });
 
-test("arrow keys move the selection, and a disabled option shows its reason", async () => {
-  render(<Harness onChange={vi.fn()} />);
-  option("List").focus();
-  fireEvent.keyDown(option("List"), { key: "ArrowRight" });
-  await waitFor(() =>
-    expect(option("Board").getAttribute("aria-checked")).toBe("true"),
-  );
-  expect(option("Graph").disabled).toBe(true);
-  expect(option("Graph").title).toBe("Needs a project");
-});
+test.each([{}, { variant: "section" }] as const)(
+  "arrow keys move the selection and keep disabled options (%j)",
+  async (props) => {
+    render(<Harness onChange={vi.fn()} {...props} />);
+    option("List").focus();
+    fireEvent.keyDown(option("List"), { key: "ArrowRight" });
+    await waitFor(() =>
+      expect(option("Board").getAttribute("aria-checked")).toBe("true"),
+    );
+    expect(option("Graph").disabled).toBe(true);
+    expect(option("Graph").title).toBe("Needs a project");
+  },
+);
 
 const thumbIn = (element: HTMLElement) =>
   element.querySelector('[data-slot="glide"]');

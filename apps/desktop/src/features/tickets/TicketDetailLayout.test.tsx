@@ -51,6 +51,7 @@ const page = (items: object[] = []) => ({ items, next_offset: null });
 let following = false;
 let reminder: string | null = null;
 let children: object[] = [];
+let childPageSize = 0;
 let prerequisites: object[] = [];
 let parent: object | null = null;
 let blocking: object[] = [];
@@ -64,6 +65,7 @@ beforeEach(() => {
   following = false;
   reminder = null;
   children = [];
+  childPageSize = 0;
   prerequisites = [];
   parent = null;
   blocking = [];
@@ -95,13 +97,20 @@ beforeEach(() => {
       const base = bridgeDefault(command) as {
         relationships: Record<string, unknown>;
       };
+      const offset = (args as { offset?: number })?.offset ?? 0;
+      const childEnd = offset + childPageSize;
       return {
         relationships: {
           ...base.relationships,
           parent,
           blocking: page(blocking),
           related: page(related),
-          children: page(children),
+          children: childPageSize
+            ? {
+                items: children.slice(offset, childEnd),
+                next_offset: childEnd < children.length ? childEnd : null,
+              }
+            : page(children),
           prerequisites: page(prerequisites),
           children_progress: {
             total: children.length,
@@ -207,7 +216,7 @@ test("full width shows one set of labelled properties and returns them to the co
   ).toBeTruthy();
 });
 
-test("wide ticket relationships open from their rail rows and return to Linked below the description at one column", async () => {
+test("wide ticket relationships open from the rail and Subtickets keep their own section at one column", async () => {
   const row = (reference: string, title: string) => ({
     reference,
     title: { text: title },
@@ -244,11 +253,15 @@ test("wide ticket relationships open from their rail rows and return to Linked b
   const properties = rail.getByRole("group", { name: "Ticket properties" });
   const subtickets = await within(properties).findByRole("button", {
     name: "Subtickets 0 of 1",
-    expanded: false,
   });
   fireEvent.click(subtickets);
+  const subticketSection = screen.getByRole("region", { name: "Subtickets" });
+  expect(properties.contains(subticketSection)).toBe(false);
+  expect(document.activeElement).toBe(
+    within(subticketSection).getByRole("heading", { name: /Subtickets/ }),
+  );
   expect(
-    within(properties).getByRole("button", { name: /Child ticket/ }),
+    within(subticketSection).getByRole("button", { name: /Child ticket/ }),
   ).toBeTruthy();
   fireEvent.click(rail.getByRole("button", { name: "Blocked by T-KQ3" }));
   const blockers = screen.getByRole("dialog", { name: "Blockers" });
@@ -258,9 +271,28 @@ test("wide ticket relationships open from their rail rows and return to Linked b
   fireEvent.keyDown(blockers, { key: "Escape" });
 
   const linked = within(rail.getByRole("region", { name: "Linked" }));
+  expect(linked.getByRole("heading", { name: "Linked" }).textContent).toBe(
+    "Linked (4)",
+  );
+  const linkTicket = linked.getByRole("button", { name: "Link ticket" });
+  act(() => linkTicket.focus());
+  fireEvent.click(linkTicket);
+  const linkDialog = await screen.findByRole("dialog", {
+    name: "Link a ticket",
+  });
+  expect(
+    within(linkDialog).getByRole("combobox", {
+      name: "Relationship: is related to",
+    }),
+  ).toBeTruthy();
+  fireEvent.keyDown(linkDialog, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(linkTicket));
+  expect(
+    linked.getByRole("button", { name: /^Blocks/, expanded: true }),
+  ).toBeTruthy();
+  expect(linked.getByText("Dependent ticket")).toBeTruthy();
   for (const [name, text] of [
     [/^Parent/, "Parent ticket"],
-    [/^Blocks/, "Dependent ticket"],
     [/^Related/, "Related ticket"],
     [/^1 ticket$/, "Mentioning ticket"],
   ] as const) {
@@ -269,12 +301,41 @@ test("wide ticket relationships open from their rail rows and return to Linked b
   }
   expect(screen.getAllByRole("heading", { name: "Linked" })).toHaveLength(1);
 
+  fireEvent.click(linkTicket);
+  const resizingDialog = await screen.findByRole("dialog", {
+    name: "Link a ticket",
+  });
   resizePane(900);
+  expect(linkTicket.isConnected).toBe(false);
+  fireEvent.keyDown(resizingDialog, { key: "Escape" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Add ticket property" }),
+    ),
+  );
   const columnLinks = screen.getByRole("region", { name: "Linked" });
   expect(
-    within(columnLinks).getByRole("button", {
-      name: /Subtickets/,
-      expanded: true,
+    within(columnLinks).queryByRole("button", { name: "Link ticket" }),
+  ).toBeNull();
+  expect(within(columnLinks).queryByRole("progressbar")).toBeNull();
+  const columnSubtickets = within(
+    screen.getByRole("region", { name: "Subtickets" }),
+  );
+  expect(
+    columnSubtickets.getByRole("button", { name: /Child ticket/ }),
+  ).toBeTruthy();
+  expect(
+    columnSubtickets.getByRole("heading", { name: "Subtickets 0 / 1" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    columnSubtickets.getByRole("button", { name: "Add subticket" }),
+  );
+  const subticketDialog = await screen.findByRole("dialog", {
+    name: "Link a ticket",
+  });
+  expect(
+    within(subticketDialog).getByRole("combobox", {
+      name: "Relationship: is the parent of",
     }),
   ).toBeTruthy();
   expect(
@@ -282,6 +343,13 @@ test("wide ticket relationships open from their rail rows and return to Linked b
       .getByText("A description to read.")
       .compareDocumentPosition(columnLinks) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+  resizePane(1240);
+  fireEvent.keyDown(subticketDialog, { key: "Escape" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Add subticket" }),
+    ),
+  );
 });
 
 test("Linked work keeps the focused row and action as it moves between panes", async () => {
@@ -320,6 +388,36 @@ test("Linked work keeps the focused row and action as it moves between panes", a
   title.focus();
   resizePane(1100);
   expect(document.activeElement).toBe(title);
+});
+
+test("wide Subtickets loads subsequent pages and preserves a focused finished row when resized", async () => {
+  children = Array.from({ length: 6 }, (_, index) => ({
+    reference: `T-KQ${index + 3}`,
+    title: { text: `Part ${index + 1}` },
+    status: index === 0 ? "In progress" : "Done",
+    trashed: false,
+    unresolved: index === 0,
+  }));
+  childPageSize = 3;
+  renderDetails({ ...ticket, id: "subticket-resize" }, true);
+  resizePane(1100);
+
+  const section = await screen.findByRole("region", { name: "Subtickets" });
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("contextual_relationships", {
+      reference: ticket.reference,
+      offset: 3,
+    }),
+  );
+  fireEvent.click(within(section).getByRole("radio", { name: "All 6" }));
+  fireEvent.click(within(section).getByRole("button", { name: /^5 done/ }));
+  const finished = { name: /Part 6/ };
+  (await within(section).findByRole("button", finished)).focus();
+
+  resizePane(900);
+  expect(document.activeElement).toBe(screen.getByRole("button", finished));
+  resizePane(1100);
+  expect(document.activeElement).toBe(screen.getByRole("button", finished));
 });
 
 test("the full-width outline starts at three headings and can jump into a folded section", async () => {
@@ -381,7 +479,9 @@ test("all property chips stay above the description and linked context stays bel
     within(bar).getByRole("button", { name: "Status: In progress" }),
   ).toBeTruthy();
   expect(within(bar).queryByRole("button", { name: /^Project/ })).toBeNull();
-  const linked = await screen.findByRole("heading", { name: "Linked" });
+  const linked = await screen.findByRole("heading", {
+    name: "Subtickets 0 / 1",
+  });
   expect(bar.contains(linked)).toBe(false);
   expect(
     screen.getByText("A description to read.").compareDocumentPosition(linked) &
@@ -528,7 +628,9 @@ test("the description owns its shortcut, and E starts editing", async () => {
   renderDetails({ ...ticket, body: "Some text" });
   const edit = await screen.findByRole("group", { name: "Read description" });
   expect(edit.getAttribute("aria-keyshortcuts")).toBe("E");
-  expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  expect(
+    within(edit).getByRole("button", { name: "Edit description" }),
+  ).toBeTruthy();
   fireEvent.keyDown(document.body, { key: "e" });
   expect(
     await screen.findByRole("button", { name: "Done editing" }),
@@ -571,40 +673,51 @@ test("showing another ticket starts its rail and document at the top", async () 
     onAdjacent: vi.fn(),
   };
   // jsdom never scrolls: store the offset so a reset is observable.
-  const offsets = new WeakMap<Element, number>();
-  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (
-    this: Element,
-  ) {
-    return offsets.get(this) ?? 0;
-  });
-  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (
-    this: Element,
-    value: number,
-  ) {
-    offsets.set(this, value);
-  });
-  const details = (selected: string) => (
-    <TestReads primed={{ ticket: [ticket, other] }}>
-      <TicketDetails
-        {...props}
-        opened={["T-KQ1", "T-KQ2"]}
-        selected={selected}
-      />
-    </TestReads>
+  const scrollTopDescriptor = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollTop",
   );
-  const view = render(details("T-KQ2"));
-  await screen.findAllByRole("group", { hidden: true });
-  const scrollers = () => {
-    const [shown] = document.querySelectorAll<HTMLElement>(".detail-content");
-    return [
-      document.querySelector<HTMLElement>(".detail-scroll")!,
-      shown!.querySelector<HTMLElement>(".detail-document")!,
-    ];
-  };
-  for (const node of scrollers()) node.scrollTop = 120;
-  view.rerender(details("T-KQ1"));
-  for (const node of scrollers()) expect(node.scrollTop).toBe(0);
-  vi.restoreAllMocks();
+  const offsets = new WeakMap<Element, number>();
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    configurable: true,
+    get() {
+      return offsets.get(this as Element) ?? 0;
+    },
+    set(value: number) {
+      offsets.set(this as Element, value);
+    },
+  });
+  try {
+    const details = (selected: string) => (
+      <TestReads primed={{ ticket: [ticket, other] }}>
+        <TicketDetails
+          {...props}
+          opened={["T-KQ1", "T-KQ2"]}
+          selected={selected}
+        />
+      </TestReads>
+    );
+    const view = render(details("T-KQ2"));
+    await screen.findAllByRole("group", { hidden: true });
+    const scrollers = () => {
+      const [shown] = document.querySelectorAll<HTMLElement>(".detail-content");
+      return [
+        document.querySelector<HTMLElement>(".detail-scroll")!,
+        shown!.querySelector<HTMLElement>(".detail-document")!,
+      ];
+    };
+    for (const node of scrollers()) node.scrollTop = 120;
+    view.rerender(details("T-KQ1"));
+    for (const node of scrollers()) expect(node.scrollTop).toBe(0);
+  } finally {
+    if (scrollTopDescriptor) {
+      Object.defineProperty(
+        Element.prototype,
+        "scrollTop",
+        scrollTopDescriptor,
+      );
+    }
+  }
 });
 
 test("the context line reads Status, Project / Plan, blockers, subtickets, tags, reminder, then add", async () => {
@@ -646,14 +759,34 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
     "Blocked by T-KQ4 +1",
     "1 of 2 subtickets",
     "Tags: release, frontend, urgent, review",
+    "Show all 4 tags",
     expect.stringMatching(/^Manage reminder, scheduled/),
     "Add ticket property",
   ]);
+  expect(
+    within(bar).getByRole("button", { name: "1 of 2 subtickets" }).textContent,
+  ).toBe("1/2");
+  expect(within(bar).getByText("release")).toBeTruthy();
+  expect(within(bar).getByText("frontend")).toBeTruthy();
+  expect(within(bar).getByText("urgent")).toBeTruthy();
+  expect(within(bar).queryByText("review")).toBeNull();
+  const moreTags = within(bar).getByRole("button", { name: "Show all 4 tags" });
+  fireEvent.click(moreTags);
+  const tagPopover = await screen.findByRole("dialog", { name: "All tags" });
+  expect(tagPopover.getAttribute("data-tag-columns")).toBe("2");
+  expect(within(tagPopover).getByText("review")).toBeTruthy();
+  fireEvent.keyDown(tagPopover, { key: "Escape" });
+
+  resizePane(480);
   expect(within(bar).getByText("release")).toBeTruthy();
   expect(within(bar).getByText("frontend")).toBeTruthy();
   expect(within(bar).queryByText("urgent")).toBeNull();
-  expect(within(bar).getByText("+2")).toBeTruthy();
+  expect(
+    within(bar).getByRole("button", { name: "Show all 4 tags" }),
+  ).toBeTruthy();
   const parentLink = screen.getByRole("link", { name: "T-KQ2 Parent outcome" });
+  expect(within(parentLink).getByText("T-KQ2")).toBeTruthy();
+  expect(within(parentLink).getByText("Parent outcome")).toBeTruthy();
   const title = screen.getByRole("heading", { level: 1, name: ticket.title });
   expect(
     parentLink.compareDocumentPosition(title) &
@@ -818,7 +951,7 @@ test.each([false, true])(
   },
 );
 
-test("Files previews three beside the list and four in the expanded ticket, with a header disclosure", async () => {
+test("Files shows one preview row before and after crossing the rail breakpoint", async () => {
   const files = ["report", "logs", "results", "patch", "runbook"].map(
     (name) => ({
       id: name,
@@ -872,14 +1005,10 @@ test("Files previews three beside the list and four in the expanded ticket, with
       .getAllByRole("button", { name: /\.txt$/ })
       .map((card) => card.getAttribute("aria-label"));
   await within(filesList).findByRole("button", { name: "report.txt" });
-  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
+  expect(names()).toEqual(["report.txt", "logs.txt"]);
   fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
-  expect(names()).toEqual([
-    "report.txt",
-    "logs.txt",
-    "results.txt",
-    "patch.txt",
-  ]);
+  resizePane(1100);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   const section = within(screen.getByRole("region", { name: "Files 5" }));
   const more = section.getByRole("button", { name: "Show all 5" });
   expect(
@@ -897,10 +1026,71 @@ test("Files previews three beside the list and four in the expanded ticket, with
     "runbook.txt",
   ]);
   fireEvent.click(section.getByRole("button", { name: "Show less" }));
-  expect(names()).toEqual([
-    "report.txt",
-    "logs.txt",
-    "results.txt",
-    "patch.txt",
-  ]);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
+  resizePane(480);
+  expect(names()).toEqual(["report.txt", "logs.txt"]);
+});
+
+test("tall expanded rail updates smart-sticky top bi-directionally as the single scroller moves", async () => {
+  current = {
+    id: "sticky-rail",
+    reference: "T-110",
+    title: "Tall rail smart sticky",
+    status: "Todo",
+    trashed: false,
+    body: "## Overview\n\nLong enough ticket",
+    project_id: null,
+    plan_id: null,
+    availability: null,
+    tags: [],
+    parent: null,
+    children: [],
+    prerequisites: [],
+  };
+  render(
+    <TestReads primed={{ ticket: current }}>
+      <TicketDetails
+        selected="T-110"
+        mention={null}
+        expanded
+        onExpand={vi.fn()}
+        onReturn={vi.fn()}
+        setSelected={vi.fn()}
+        opened={["T-110"]}
+        onMentionReady={vi.fn()}
+        onClearMention={vi.fn()}
+        projects={[]}
+        plans={[]}
+      />
+    </TestReads>,
+  );
+  resizePane(1200);
+  const scroller = document.querySelector<HTMLElement>(".detail-scroll")!;
+  const rail = await waitFor(() =>
+    document.querySelector<HTMLElement>(".ticket-detail-rail")!,
+  );
+  Object.defineProperty(scroller, "clientHeight", {
+    configurable: true,
+    value: 500,
+  });
+  Object.defineProperty(rail, "offsetHeight", {
+    configurable: true,
+    value: 900,
+  });
+
+  // Trigger initial ResizeObserver measurement for smart-sticky
+  resizePane(1200);
+  expect(rail.style.top).toBe("20px");
+
+  scroller.scrollTop = 200;
+  fireEvent.scroll(scroller);
+  expect(rail.style.top).toBe("-180px");
+
+  scroller.scrollTop = 600;
+  fireEvent.scroll(scroller);
+  expect(rail.style.top).toBe("-420px");
+
+  scroller.scrollTop = 500;
+  fireEvent.scroll(scroller);
+  expect(rail.style.top).toBe("-320px");
 });

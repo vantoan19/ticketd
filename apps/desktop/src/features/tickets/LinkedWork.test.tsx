@@ -154,20 +154,30 @@ function bridge(
     return bridgeDefault(command, args as { reference?: string });
   });
 }
-function Sections() {
+function Sections({ rail = false }: { rail?: boolean }) {
   const work = useLinkedWork();
   return (
     <>
       <TicketContextLine
+        rail={rail}
         projects={[]}
         plans={[]}
         work={work}
         select={vi.fn()}
         onOpenSubtickets={vi.fn()}
       />
-      <RailPlacement value="column">
-        <LinkedWork work={work} select={vi.fn()} onMention={vi.fn()} />
-      </RailPlacement>
+      {rail ? (
+        <LinkedWork
+          work={work}
+          select={vi.fn()}
+          onMention={vi.fn()}
+          railLead={() => null}
+        />
+      ) : (
+        <RailPlacement value="column">
+          <LinkedWork work={work} select={vi.fn()} onMention={vi.fn()} />
+        </RailPlacement>
+      )}
       <LinkedWorkDialogs work={work} />
     </>
   );
@@ -175,14 +185,16 @@ function Sections() {
 function Section({
   ticket,
   signal,
+  rail = false,
 }: {
   ticket: Ticket;
   signal?: ChangeSignal;
+  rail?: boolean;
 }) {
   return (
     <TestOpenTicket ticket={ticket} {...(signal && { signal })}>
       <StatusLineRegion>
-        <Sections />
+        <Sections rail={rail} />
       </StatusLineRegion>
     </TestOpenTicket>
   );
@@ -251,6 +263,10 @@ test("Linked prioritizes open groups and keeps finished work folded", async () =
   expect(
     within(linked).getByRole("button", { name: "Open blocker" }),
   ).toBeTruthy();
+  expect(
+    within(linked).getByRole("button", { name: "Remove T-KQ4 from Blocks" })
+      .dataset.size,
+  ).toBe("icon-xs");
   expect(
     within(linked).queryByRole("button", { name: "Completed child" }),
   ).toBeNull();
@@ -443,10 +459,11 @@ test("subtickets show seven in review, in progress and Todo, with named folds", 
       title: `Done task ${index + 1}`,
       status: "Done",
     })),
+    { reference: "T-C1", title: "Canceled task", status: "Canceled" },
   ];
   bridge({ children });
   renderSection(base);
-  await screen.findByText("3 of 11 done");
+  await screen.findByText("3 of 12 done");
   const linked = within(screen.getByRole("region", { name: "Linked" }));
   expect(
     linked.getByRole("button", {
@@ -468,11 +485,33 @@ test("subtickets show seven in review, in progress and Todo, with named folds", 
     "Todo task 5",
   ]);
   fireEvent.click(linked.getByRole("button", { name: "1 more open: T-T6" }));
+  expect(linked.queryByRole("button", { name: /3 done:/ })).toBeNull();
+  const filterGroup = within(
+    linked.getByRole("radiogroup", { name: "Filter subtickets" }),
+  );
+  const open = filterGroup.getByRole("radio", {
+    name: "Open 8",
+    checked: true,
+  });
+  expect(
+    linked.getByRole("progressbar", { name: "Subticket completion" }),
+  ).toBeTruthy();
+  act(() => open.focus());
+  fireEvent.keyDown(open, { key: "ArrowRight" });
+  const all = await filterGroup.findByRole("radio", {
+    name: "All 12",
+    checked: true,
+  });
+  fireEvent.keyUp(all, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(all);
   fireEvent.click(
     linked.getByRole("button", { name: "3 done: T-D1, T-D2 +1" }),
   );
-  expect(linked.getByRole("button", { name: "Todo task 6" })).toBeTruthy();
-  expect(linked.getByRole("button", { name: "Done task 3" })).toBeTruthy();
+  for (const name of ["Review task", "Todo task 6", "Done task 3"]) {
+    expect(
+      linked.getByRole("button", { name }).closest("li")?.dataset.density,
+    ).toBe("list");
+  }
 });
 
 test("a partial list of finished subtickets does not count Canceled as open", async () => {
@@ -530,6 +569,9 @@ test("loaded open subtickets beyond seven remain reachable before paging complet
   const overflow = await screen.findByRole("button", {
     name: "1 more open: T-S21",
   });
+  expect(
+    screen.getByRole("radio", { name: "Open", checked: true }),
+  ).toBeTruthy();
   fireEvent.click(overflow);
   expect(
     screen.getByRole("button", { name: "New open subticket" }),
@@ -904,4 +946,51 @@ test("a source-closed duplicate shows its external, resolved or unknown target w
     await screen.findByText("The source did not name an accessible original."),
   ).toBeTruthy();
   expect(screen.getByText("Unknown")).toBeTruthy();
+});
+
+test("rail linked defaults Blocks open, keeps Related and Duplicates of this ticket collapsed on standard Disclosure chrome, and renders single-line rows", async () => {
+  bridge({
+    blocking: [{ reference: "T-B1", title: "Active blocker", status: "Todo" }],
+    related: [{ reference: "T-R1", title: "Related note", status: "Todo" }],
+    duplicates: [
+      { reference: "T-D1", title: "Dup one", status: "Done" },
+      { reference: "T-D2", title: "Dup two", status: "Done" },
+    ],
+  });
+  render(<Section key="rail-linked" ticket={base} rail />);
+
+  const linked = within(await screen.findByRole("region", { name: "Linked" }));
+  expect(
+    linked.getByRole("button", { name: /^Blocks/, expanded: true }),
+  ).toBeTruthy();
+  expect(
+    linked.getByRole("button", { name: "Active blocker" }).closest("li")
+      ?.dataset.density,
+  ).toBe("rail");
+  expect(
+    linked.getByRole("button", { name: "Remove T-B1 from Blocks" }).dataset
+      .size,
+  ).toBe("icon-row-action");
+
+  const relatedBtn = linked.getByRole("button", {
+    name: /^Related/,
+    expanded: false,
+  });
+  expect(relatedBtn.getAttribute("class")).toContain("ui-disclosure-trigger");
+
+  const dupBtn = linked.getByRole("button", {
+    name: /^Duplicates of this ticket/,
+    expanded: false,
+  });
+  expect(dupBtn.getAttribute("class")).toContain("ui-disclosure-trigger");
+  expect(dupBtn.querySelector('[data-slot="count"]')?.textContent).toBe("2");
+
+  fireEvent.click(dupBtn);
+  expect(dupBtn.getAttribute("aria-expanded")).toBe("true");
+  expect(linked.getByRole("button", { name: "Dup one" })).toBeTruthy();
+  expect(
+    linked.getByRole("button", {
+      name: "Remove T-D1 from Duplicates of this ticket",
+    }).dataset.size,
+  ).toBe("icon-row-action");
 });

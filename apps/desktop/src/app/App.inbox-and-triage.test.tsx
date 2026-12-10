@@ -1051,7 +1051,7 @@ test("Linked shows a blocking subticket once and the scrolled title reuses its h
   fireEvent.scroll(scroller, { target: { scrollTop: 300 } });
   expect(
     within(header).getByText(/A long outcome to keep in view/).textContent,
-  ).toBe(`· ${current.title}`);
+  ).toBe(current.title);
   expect(reference.closest("header")).toBe(header);
   fireEvent.scroll(scroller, { target: { scrollTop: 0 } });
   expect(

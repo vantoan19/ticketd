@@ -74,15 +74,17 @@ export function SegmentedTab({
 
 /**
  * An exclusive choice among a few options. Never empty; arrow keys move the
- * selection. Segments are an equal-width grid that never wraps: a long
- * label truncates inside its segment instead of pushing the row. An
- * unavailable option stays, disabled.
+ * selection. The default grid uses equal-width segments. The section variant
+ * fits short labels beside a heading. Long labels truncate and disabled
+ * options remain visible.
  */
 export function SegmentedControl<T extends string>({
   value,
   onValueChange,
   options,
   className,
+  iconOnly = false,
+  variant,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledby,
 }: {
@@ -92,7 +94,10 @@ export function SegmentedControl<T extends string>({
   "aria-label"?: string;
   "aria-labelledby"?: string;
   className?: string;
-  /** Kept for callers; every segmented control uses the shared 28px density. */
+  iconOnly?: boolean;
+  /** Short, content-sized options beside a section heading. */
+  variant?: "section";
+  /** Kept for callers of the default 28px treatment. */
   compact?: boolean;
 }) {
   const highlight = useId();
@@ -102,6 +107,8 @@ export function SegmentedControl<T extends string>({
       onValueChange={(next) => onValueChange(next as T)}
       orientation="horizontal"
       data-slot="segmented-control"
+      data-variant={variant}
+      data-icon-only={iconOnly || undefined}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledby}
       className={cn(frame, className)}
@@ -111,12 +118,14 @@ export function SegmentedControl<T extends string>({
           key={option.value}
           value={option.value}
           disabled={option.disabled ?? false}
-          title={option.title}
-          className={segment}
+          title={option.title ?? (iconOnly ? option.label : undefined)}
+          className={cn(segment, iconOnly && "px-1.5 gap-0")}
         >
           {option.value === value && <Glide id={highlight} />}
           {option.icon}
-          <span className="truncate">{option.label}</span>{" "}
+          <span className={iconOnly ? "sr-only" : "truncate"}>
+            {option.label}
+          </span>{" "}
           {option.count !== undefined && <Count>{option.count}</Count>}
           {option.unread && (
             <>

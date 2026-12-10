@@ -1271,3 +1271,30 @@ test("publishing from Actions opens the same exact preview before sending", asyn
     bridge.invoke.mock.calls.some(([command]) => command === "publish_ticket"),
   ).toBe(false);
 });
+
+test("PublicationNotice with primary={false} renders no primary button variant", async () => {
+  reviewAnswers(
+    review({
+      attempt: attempt({
+        issue: {
+          identity: { provider: "github", id: "5" },
+          locator: "acme/api#5",
+          display: "acme/api#5",
+          url: "https://github.com/acme/api/issues/5",
+        },
+      }),
+    }),
+  );
+  render(
+    <PublicationNotice
+      primary={false}
+      ticket={ticket({ publication: attempt() })}
+      refresh={vi.fn(async () => {})}
+    />,
+  );
+  const panel = screen.getByRole("region", { name: "Publish outcome unknown" });
+  await within(panel).findByRole("button", { name: "Link this issue" });
+  expect(
+    panel.querySelectorAll('[data-slot="button"][data-variant="default"]'),
+  ).toHaveLength(0);
+});

@@ -1,0 +1,191 @@
+/* Dense description ergonomics: bounded horizontal table/code scrollers,
+   pure-CSS token scroll shadows (Light & Dark), and acceptance folding. */
+
+.ticket-description {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.ticket-description .markdown-table-scroll,
+.ticket-description .doc-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: var(--radius-sheet);
+  background:
+    linear-gradient(to right, var(--sheet) 30%, transparent),
+    linear-gradient(to left, var(--sheet) 30%, transparent),
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--foreground) 10%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      farthest-side at 100% 50%,
+      color-mix(in srgb, var(--foreground) 10%, transparent),
+      transparent
+    );
+  background-color: var(--sheet);
+  background-position:
+    left center,
+    right center,
+    left center,
+    right center;
+  background-repeat: no-repeat;
+  background-size:
+    28px 100%,
+    28px 100%,
+    10px 100%,
+    10px 100%;
+  background-attachment: local, local, scroll, scroll;
+  box-shadow: var(--shadow-sheet);
+}
+
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .ticket-description
+  :is(.markdown-table-scroll, .doc-table-wrap) {
+  background:
+    linear-gradient(to right, var(--sheet) 30%, transparent),
+    linear-gradient(to left, var(--sheet) 30%, transparent),
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--background) 65%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      farthest-side at 100% 50%,
+      color-mix(in srgb, var(--background) 65%, transparent),
+      transparent
+    );
+  background-color: var(--sheet);
+  background-position:
+    left center,
+    right center,
+    left center,
+    right center;
+  background-repeat: no-repeat;
+  background-size:
+    28px 100%,
+    28px 100%,
+    10px 100%,
+    10px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+.ticket-description :is(.markdown-table-scroll, .doc-table-wrap) table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-meta);
+  line-height: 18px;
+}
+.ticket-description :is(.markdown-table-scroll, .doc-table-wrap) :is(th, td) {
+  padding: 8px 14px;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.ticket-description :is(.markdown-table-scroll, .doc-table-wrap) th {
+  padding-top: 9px;
+  background: var(--well-tray);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+  white-space: nowrap;
+}
+.ticket-description
+  :is(.markdown-table-scroll, .doc-table-wrap)
+  tbody
+  tr
+  + tr
+  td {
+  border-top: 1px solid var(--hairline);
+}
+.ticket-description :is(.markdown-table-scroll, .doc-table-wrap) td {
+  max-width: 260px;
+  box-shadow: none;
+  overflow-wrap: break-word;
+}
+
+.ticket-description .markdown-code-block {
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sheet);
+  background: var(--well-tray);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+}
+
+.ticket-description .markdown-code-block pre,
+.ticket-description .doc-code-pre {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background:
+    linear-gradient(to right, var(--well-tray) 30%, transparent),
+    linear-gradient(to left, var(--well-tray) 30%, transparent),
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--foreground) 9%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      farthest-side at 100% 50%,
+      color-mix(in srgb, var(--foreground) 9%, transparent),
+      transparent
+    );
+  background-color: var(--well-tray);
+  background-position:
+    left center,
+    right center,
+    left center,
+    right center;
+  background-repeat: no-repeat;
+  background-size:
+    24px 100%,
+    24px 100%,
+    10px 100%,
+    10px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .ticket-description
+  :is(.markdown-code-block pre, .doc-code-pre) {
+  background:
+    linear-gradient(to right, var(--well-tray) 30%, transparent),
+    linear-gradient(to left, var(--well-tray) 30%, transparent),
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--background) 60%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      farthest-side at 100% 50%,
+      color-mix(in srgb, var(--background) 60%, transparent),
+      transparent
+    );
+  background-color: var(--well-tray);
+  background-position:
+    left center,
+    right center,
+    left center,
+    right center;
+  background-repeat: no-repeat;
+  background-size:
+    24px 100%,
+    24px 100%,
+    10px 100%,
+    10px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+.ticket-acceptance-toggle {
+  margin-top: 8px;
+}
+
+.ticket-acceptance-toggle > .ui-button {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}

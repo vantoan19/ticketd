@@ -1,7 +1,6 @@
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CommentRow, EventRow, Timeline } from "@/components/ui/timeline";
-import { SectionHeader } from "@/components/ui/section-header";
 import { FailureState } from "@/components/ui/failure-alert";
 import {
   describeFailure,
@@ -9,6 +8,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { Fragment, useEffect, useState } from "react";
 import {
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   MessageSquare,
@@ -23,7 +23,8 @@ import { SourceLink } from "@/features/tickets/SourceLink";
 import { client } from "@/lib/api/client";
 import type { ConversationEntry, TicketSource } from "@/lib/api/client";
 import { useNow } from "@/lib/use-now";
-import { relativeDateTime, formatDateTime } from "@/lib/format";
+import { relativeDateTime, formatDateTime, plural } from "@/lib/format";
+import { freshness } from "./ticket-source";
 import { statusIcons } from "./status-icons";
 import "./source-conversation.css";
 
@@ -126,6 +127,7 @@ export function SourceConversation({
   const [entries, setEntries] = useState<ConversationEntry[] | null>(null);
   const [error, setError] = useState<FailureDescription | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [expanded, setExpanded] = useState(false);
   const [commentsExpanded, setCommentsExpanded] = useState(false);
   const refreshedAt = source.last_refreshed_at;
   useEffect(() => {
@@ -153,105 +155,140 @@ export function SourceConversation({
     return null;
   return (
     <section
-      className="source-conversation"
+      className="source-conversation source-conversation-card"
       aria-label={`Conversation on ${name}`}
     >
-      <SectionHeader
-        level={2}
-        title={`${name} conversation`}
-        count={comments.length}
-        actions={
-          owned &&
-          !source.unavailable && (
+      <div className="source-conversation-header">
+        <h2 className="source-conversation-heading">
+          <button
+            type="button"
+            className="source-conversation-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {expanded ? (
+              <ChevronDown aria-hidden="true" />
+            ) : (
+              <ChevronRight aria-hidden="true" />
+            )}
+            <span className="source-conversation-title">
+              <strong>{name} conversation</strong>{" "}
+              {entries !== null && (
+                <span> · {plural(comments.length, "comment")}</span>
+              )}
+              {!owned && (
+                <span className="source-caption">
+                  {" "}
+                  · archive · no longer refreshed
+                </span>
+              )}
+            </span>{" "}
+            {source.last_refreshed_at && (
+              <span className="source-conversation-freshness">
+                {freshness(source, now)}
+              </span>
+            )}
+          </button>
+        </h2>
+        {owned && !source.unavailable && (
+          <span className="source-conversation-actions">
             <SourceLink url={source.url}>Comment on {name}</SourceLink>
-          )
-        }
-      >
-        {!owned && (
-          <span className="source-caption">archive · no longer refreshed</span>
+          </span>
         )}
-      </SectionHeader>
+      </div>
       {error && (
-        <FailureState
-          size="inline"
-          failure={error}
-          onRetry={() => setAttempt((value) => value + 1)}
-        />
+        <div className="source-conversation-error">
+          <FailureState
+            size="inline"
+            failure={error}
+            onRetry={() => setAttempt((value) => value + 1)}
+          />
+        </div>
       )}
-      {entries && entries.length === 0 && !error && (
-        <EmptyState
-          size="inline"
-          plain
-          description={
-            source.unavailable
-              ? "No comments in the last synced copy."
-              : `No comments on ${name} yet.`
-          }
-        />
-      )}
-      {entries && entries.length > 0 && (
-        <Timeline aria-label="Conversation">
-          {entries.map((entry) => {
-            const key = `${entry.type}-${entry.id}`;
-            if (entry.type === "event")
-              return (
-                <SourceEvent key={key} entry={entry} name={name} now={now} />
-              );
+      {expanded && (
+        <div className="source-conversation-body">
+          {entries && entries.length === 0 && !error && (
+            <EmptyState
+              size="inline"
+              plain
+              description={
+                source.unavailable
+                  ? "No comments in the last synced copy."
+                  : `No comments on ${name} yet.`
+              }
+            />
+          )}
+          {entries && entries.length > 0 && (
+            <Timeline aria-label="Conversation">
+              {entries.map((entry) => {
+                const key = `${entry.type}-${entry.id}`;
+                if (entry.type === "event")
+                  return (
+                    <SourceEvent
+                      key={key}
+                      entry={entry}
+                      name={name}
+                      now={now}
+                    />
+                  );
 
-            const showComment =
-              !firstHiddenComment ||
-              commentsExpanded ||
-              entry === comments[0] ||
-              entry === comments.at(-1);
-            return (
-              <Fragment key={key}>
-                {entry === firstHiddenComment && (
-                  <li className="source-conversation-fold">
-                    <button
-                      type="button"
-                      className="ui-disclosure-trigger"
-                      aria-expanded={commentsExpanded}
-                      onClick={() => setCommentsExpanded((open) => !open)}
-                    >
-                      <ChevronRight aria-hidden="true" />
-                      <span>{comments.length - 2} more comments</span>
-                    </button>
-                  </li>
-                )}
-                {showComment && (
-                  <CommentRow
-                    icon={MessageSquare}
-                    label={`Comment by ${entry.author} on ${name}`}
-                    header={
-                      <span>
-                        <strong>{entry.author}</strong> commented on {name} ·{" "}
-                        <Tooltip content={formatDateTime(entry.created_at)}>
-                          <time dateTime={entry.created_at} tabIndex={0}>
-                            {relativeDateTime(entry.created_at, now)}
-                          </time>
-                        </Tooltip>
-                        {entry.edited_at && (
-                          <>
-                            {" "}
-                            · <span>edited</span>
-                          </>
-                        )}
-                      </span>
-                    }
-                  >
-                    <div className="markdown-preview description-document">
-                      <MarkdownDocument
-                        source={entry.body}
-                        select={select}
-                        revision={revision}
-                      />
-                    </div>
-                  </CommentRow>
-                )}
-              </Fragment>
-            );
-          })}
-        </Timeline>
+                const showComment =
+                  !firstHiddenComment ||
+                  commentsExpanded ||
+                  entry === comments[0] ||
+                  entry === comments.at(-1);
+                return (
+                  <Fragment key={key}>
+                    {entry === firstHiddenComment && (
+                      <li className="source-conversation-fold">
+                        <button
+                          type="button"
+                          className="ui-disclosure-trigger"
+                          aria-expanded={commentsExpanded}
+                          onClick={() => setCommentsExpanded((open) => !open)}
+                        >
+                          <ChevronRight aria-hidden="true" />
+                          <span>{comments.length - 2} more comments</span>
+                        </button>
+                      </li>
+                    )}
+                    {showComment && (
+                      <CommentRow
+                        icon={MessageSquare}
+                        label={`Comment by ${entry.author} on ${name}`}
+                        header={
+                          <span>
+                            <strong>{entry.author}</strong> commented on {name}{" "}
+                            ·{" "}
+                            <Tooltip content={formatDateTime(entry.created_at)}>
+                              <time dateTime={entry.created_at} tabIndex={0}>
+                                {relativeDateTime(entry.created_at, now)}
+                              </time>
+                            </Tooltip>
+                            {entry.edited_at && (
+                              <>
+                                {" "}
+                                · <span>edited</span>
+                              </>
+                            )}
+                          </span>
+                        }
+                      >
+                        <div className="markdown-preview description-document">
+                          <MarkdownDocument
+                            source={entry.body}
+                            select={select}
+                            revision={revision}
+                          />
+                        </div>
+                      </CommentRow>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </Timeline>
+          )}
+        </div>
       )}
     </section>
   );

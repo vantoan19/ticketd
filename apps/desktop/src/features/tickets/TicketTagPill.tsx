@@ -1,8 +1,17 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { TagChoiceIcon } from "./TagChoiceIcon";
-import { ticketTagLabel, type TicketTagDisplay } from "./ticket-tag-display";
+import {
+  ticketTagLabel,
+  useTicketTagDisplay,
+  type TicketTagDisplay,
+} from "./ticket-tag-display";
 
 export type TagIconSurface = "list" | "board" | "navigator";
 
@@ -65,7 +74,9 @@ export function TicketTagPill({
   }
   const labelContents = (
     <>
-      {(tag.icon || (look !== "quiet" && look !== "solid")) && (
+      {(tag.icon ||
+        size === "property" ||
+        (look !== "quiet" && look !== "solid")) && (
         <TagChoiceIcon color={tag.color} icon={tag.icon} size="pill" />
       )}
       <span
@@ -112,4 +123,51 @@ export function TicketTagPill({
   );
   if (!named || (!tag.group && !tag.description)) return pill;
   return <Tooltip content={detail}>{pill}</Tooltip>;
+}
+
+/** Show all tags in a two-column popover with room for large sets. */
+export function TicketTagsOverflowPopover({
+  tags,
+  hiddenCount,
+}: {
+  tags: readonly string[];
+  hiddenCount: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const { tagsFor: display } = useTicketTagDisplay(open);
+  if (hiddenCount <= 0) return null;
+  const items = display(tags);
+  const label = `Show all ${tags.length} tags`;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip content={label}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="ticket-tags-overflow-btn"
+            aria-label={label}
+          >
+            +{hiddenCount}
+          </button>
+        </PopoverTrigger>
+      </Tooltip>
+      <PopoverContent
+        variant="tag-overflow"
+        data-tag-columns="2"
+        aria-label="All tags"
+        align="start"
+        sideOffset={6}
+      >
+        <div className="ticket-tag-overflow-header">Tags ({tags.length})</div>
+        <ul>
+          {items.map((tag) => (
+            <li key={tag.name}>
+              <TagChoiceIcon color={tag.color} icon={tag.icon} size="small" />
+              <span>{tag.name}</span>
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
 }

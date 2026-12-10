@@ -21,7 +21,7 @@ function RecordLink({
 }: React.ComponentProps<"button"> & {
   reference?: string;
   gone?: boolean;
-  /** Row for structured records, context for a muted line that truncates. */
+  /** Row for structured records, context for a compact breadcrumb. */
   variant?: "prose" | "row" | "context";
 }) {
   const content = (

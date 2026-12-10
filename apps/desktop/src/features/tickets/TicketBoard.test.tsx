@@ -406,6 +406,10 @@ test("an open card peeks over the board, which keeps its width, and the list spl
   expect(
     document.querySelector(".ticket-workspace")?.hasAttribute("data-peek"),
   ).toBe(true);
+  expect(screen.getByRole("button", { name: "Back to Board" })).toBeTruthy();
+  expect(
+    screen.queryByRole("group", { name: "Position in the list" }),
+  ).toBeNull();
   // Escape closes the peek (a first one may close an open tooltip).
   for (let press = 0; press < 2; press++)
     fireEvent.keyDown(document.getElementById("detail-heading")!, {
@@ -476,6 +480,81 @@ test("the board peek shows the review card and folds the description before open
   ).toBeTruthy();
 });
 
+test("a Document in the Board Peek opens the update that mentions it", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
+  const activity = {
+    id: "update-1",
+    ticket_id: "1",
+    brief: "The update that mentions the rollout notes.",
+    reported_at: "2026-11-25T10:00:00Z",
+    updated_at: "2026-11-25T10:00:00Z",
+    editing_agent: null,
+  };
+  const documentLink = {
+    source_id: "1",
+    source_kind: "ticket",
+    target_kind: "document",
+    passage: "",
+    source_label: "T-KQ1",
+    source_trashed: false,
+    target_trashed: false,
+    explicit: false,
+  };
+  const invoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "document_context_links") {
+      return [
+        [
+          {
+            ...documentLink,
+            target_id: "d-update",
+            target_label: "Rollout notes",
+            activity_id: activity.id,
+          },
+          {
+            ...documentLink,
+            target_id: "d-body",
+            target_label: "Setup guide",
+          },
+        ],
+        [],
+      ];
+    }
+    if (command === "activity_feed") return [{ type: "authored", activity }];
+    if (command === "get_activity") return activity;
+    if (command === "show_document") {
+      return {
+        id: args?.id,
+        title: null,
+        body: "Preview text",
+        created_at: activity.reported_at,
+        updated_at: activity.updated_at,
+        trashed: false,
+      };
+    }
+    return invoke(command, args);
+  });
+  render(<App />);
+  await settle();
+  await showBoard();
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1 Todo.*Ticket 1/ }));
+  await settle();
+
+  expect(screen.getByRole("button", { name: "Open ticket" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Setup guide" })).toBeTruthy();
+  expect(
+    screen.queryByRole("button", {
+      name: "Edit description to remove Setup guide",
+    }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Go to the update" }));
+  await settle(50);
+
+  const selected = screen.getByRole("listitem", { name: "Selected update" });
+  expect(within(selected).getByText(activity.brief)).toBeTruthy();
+  expect(document.activeElement).toBe(selected);
+});
+
 test("R opens the full ticket's update composer when the board peek has no Reply", async () => {
   await import("@/features/markdown/MarkdownEditor");
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
@@ -501,10 +580,26 @@ test("R opens the full ticket's update composer when the board peek has no Reply
 
 test("R recovers a card reply after the ticket leaves and returns to In progress", async () => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
-  const active = ticket(2, "In progress");
+  const active: Ticket = {
+    ...ticket(2, "In progress"),
+    progress_summary: {
+      activity_id: "active-work-2",
+      brief: { text: "Implementing board reply retention", truncated: false },
+      reported_at: "2026-11-16T00:00:00Z",
+      updated_at: "2026-11-16T00:00:00Z",
+      editing_agent: "claude",
+      supporting_document_id: null,
+    },
+  };
   saved = [active];
   const fallback = bridge.invoke.getMockImplementation()!;
   bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "latest_update") {
+      const ref = (args as { reference?: string } | undefined)?.reference;
+      return (
+        saved.find((item) => item.reference === ref)?.progress_summary ?? null
+      );
+    }
     if (command === "draft_retentions") return [];
     if (command === "draft_cutover_pending") return false;
     if (command === "retain_draft") {

@@ -2,11 +2,19 @@ import { useInboxTriage } from "./inbox-triage-context";
 import { InboxTriageCard } from "./InboxTriageCard";
 import { TicketAgentSession } from "./TicketAgent";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
-import { memo, useCallback, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
-import { useContext, useEffect } from "react";
+import { useContext } from "react";
+import { attachQuietScroll, attachSmartStickyRail } from "./detail-scroll";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { ReadingPlaceContext } from "./reading-place";
 import { type Project, type Ticket } from "@/lib/api/client";
@@ -29,8 +37,8 @@ type InboxTarget = { reference: string; id: string; key: number };
 
 /** Hidden pages kept besides the selected one; any page holding a draft is kept too. */
 const RECENT_PAGES = 3;
-// The 680px column, 32px gap, 248px rail, and two 32px gutters.
-const TICKET_RAIL_MIN_WIDTH = 1024;
+// Keeps the 232px smart-sticky rail on Tight 1024px windows (after the folded sidebar).
+const TICKET_RAIL_MIN_WIDTH = 920;
 
 /** Two ways to arrive at a note (the Inbox, a backlink); the later one wins. */
 function newest(
@@ -48,6 +56,7 @@ export function TicketDetails({
   mention,
   inboxTarget,
   expanded,
+  docked = false,
   onExpand,
   onReturn,
   setSelected,
@@ -86,6 +95,7 @@ export function TicketDetails({
   mention: FollowedMention | null;
   inboxTarget?: { reference: string; id: string; key: number } | null;
   expanded: boolean;
+  docked?: boolean;
   onExpand: () => void;
   onReturn: () => void;
   setSelected: (value: string | null, mention?: MentionTarget) => void;
@@ -123,10 +133,47 @@ export function TicketDetails({
     setBoundary(node);
   }, []);
   const narrowHeader = useNarrowPane(pane, 560);
-  const compactCopy = useNarrowPane(pane, 480);
-  const scroller = useRef<HTMLDivElement>(null);
+  const compactHeader = useNarrowPane(pane, 481);
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const [scrollerNode, setScrollerNode] = useState<HTMLDivElement | null>(null);
+  const setScroller = useCallback((node: HTMLDivElement | null) => {
+    scroller.current = node;
+    setScrollerNode(node);
+  }, []);
+  useLayoutEffect(() => {
+    if (!scrollerNode) return;
+    const measureGutter = () => {
+      // This borderless scroller reserves the same gutter on both sides.
+      const gutter = `${(scrollerNode.offsetWidth - scrollerNode.clientWidth) / 2}px`;
+      if (
+        scrollerNode.style.getPropertyValue("--ticket-scrollbar-gutter") !==
+        gutter
+      )
+        scrollerNode.style.setProperty("--ticket-scrollbar-gutter", gutter);
+    };
+    measureGutter();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureGutter);
+    observer.observe(scrollerNode);
+    return () => observer.disconnect();
+  }, [scrollerNode]);
+  const smartStickyRef = useRef<{ sync: () => void } | null>(null);
+  useEffect(() => {
+    if (!scrollerNode) return;
+    const stopQuiet = attachQuietScroll(scrollerNode);
+    const sticky = attachSmartStickyRail(scrollerNode);
+    smartStickyRef.current = sticky;
+    return () => {
+      smartStickyRef.current = null;
+      stopQuiet();
+      sticky.destroy();
+    };
+  }, [scrollerNode]);
   const place = useContext(ReadingPlaceContext);
   const narrow = useNarrowPane(scroller, TICKET_RAIL_MIN_WIDTH, true);
+  useLayoutEffect(() => {
+    smartStickyRef.current?.sync();
+  }, [selected, expanded, narrow, hidden]);
   const [scrolledReference, setScrolledReference] = useState<string | null>(
     null,
   );
@@ -196,8 +243,10 @@ export function TicketDetails({
                 {...(embedded && { embedded })}
                 scrolled={selected !== null && scrolledReference === selected}
                 narrow={narrowHeader}
-                compactCopy={compactCopy}
+                compact={compactHeader}
                 expanded={expanded}
+                peek={peek}
+                docked={docked}
                 onExpand={onExpand}
                 onReturn={onReturn}
                 onClose={() => open(null)}
@@ -210,8 +259,8 @@ export function TicketDetails({
                 {...(onAdjacent && { onAdjacent })}
               />
               <div
-                ref={scroller}
-                className="detail-scroll"
+                ref={setScroller}
+                className="detail-scroll q-scroll"
                 onScroll={(event) => {
                   const scroller = event.currentTarget;
                   const title = scroller.querySelector<HTMLElement>(
@@ -250,31 +299,43 @@ export function TicketDetails({
                     }
                   />
                 )}
-                {pages.map((reference) => (
-                  <OpenedPage
-                    key={reference}
-                    reference={reference}
-                    active={reference === selected}
-                    reading={reference === selected && !hidden && !leaving}
-                    expanded={expanded}
-                    openFromPeek={peek ? pageActions.expand : undefined}
-                    rail={expanded && !narrow}
-                    hidden={hidden || reference !== selected}
-                    swap={swap.swapped && reference === selected}
-                    leaving={reference === swap.leaving}
-                    seed={reference === selected ? preview : undefined}
-                    readReviewQueue={
-                      reference === selected ? readReviewQueue : undefined
-                    }
-                    projects={projects}
-                    plans={plans}
-                    inboxTarget={
-                      inboxTarget?.reference === reference ? inboxTarget : null
-                    }
-                    mention={mention?.reference === reference ? mention : null}
-                    actions={pageActions}
-                  />
-                ))}
+                {pages.map((reference) => {
+                  const suppressDecisionCard = Boolean(
+                    triage?.selection?.kind === "entry" &&
+                    triage.selection.entry.reference === reference &&
+                    triage.selection.entry.kind === "status" &&
+                    triage.selection.entry.to_value === "In review",
+                  );
+                  return (
+                    <OpenedPage
+                      key={reference}
+                      reference={reference}
+                      active={reference === selected}
+                      reading={reference === selected && !hidden && !leaving}
+                      openFromPeek={peek ? pageActions.expand : undefined}
+                      rail={expanded && !narrow}
+                      suppressDecisionCard={suppressDecisionCard}
+                      hidden={hidden || reference !== selected}
+                      swap={swap.swapped && reference === selected}
+                      leaving={reference === swap.leaving}
+                      seed={reference === selected ? preview : undefined}
+                      readReviewQueue={
+                        reference === selected ? readReviewQueue : undefined
+                      }
+                      projects={projects}
+                      plans={plans}
+                      inboxTarget={
+                        inboxTarget?.reference === reference
+                          ? inboxTarget
+                          : null
+                      }
+                      mention={
+                        mention?.reference === reference ? mention : null
+                      }
+                      actions={pageActions}
+                    />
+                  );
+                })}
               </div>
             </>
           )}
@@ -298,9 +359,9 @@ const OpenedPage = memo(function OpenedPage({
   reference,
   active,
   reading,
-  expanded,
   openFromPeek,
   rail,
+  suppressDecisionCard,
   hidden,
   swap,
   leaving,
@@ -315,9 +376,9 @@ const OpenedPage = memo(function OpenedPage({
   reference: string;
   active: boolean;
   reading: boolean;
-  expanded: boolean;
   openFromPeek: (() => void) | undefined;
   rail: boolean;
+  suppressDecisionCard: boolean;
   hidden: boolean;
   swap: boolean;
   leaving: boolean;
@@ -336,9 +397,9 @@ const OpenedPage = memo(function OpenedPage({
       <TicketPage
         active={active}
         reading={reading}
-        expanded={expanded}
         openFromPeek={openFromPeek}
         rail={rail}
+        suppressDecisionCard={suppressDecisionCard}
         swap={swap}
         leaving={leaving}
         projects={projects}

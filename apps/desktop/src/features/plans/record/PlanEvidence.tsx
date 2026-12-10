@@ -411,7 +411,7 @@ export function PlanEvidence({
                 ref={trigger}
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="quiet"
                 onClick={startAdding}
               >
                 <Plus data-icon="inline-start" aria-hidden="true" />

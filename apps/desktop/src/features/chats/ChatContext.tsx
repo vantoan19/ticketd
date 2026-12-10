@@ -674,12 +674,14 @@ export function ChatContext({
   onFailure,
   compact = false,
   inStrip = false,
+  ticketShown,
 }: {
   chat: ChatState;
   asOf?: string | undefined;
   onFailure?: (failure: ChatFailureNotice | null) => void;
   compact?: boolean | undefined;
   inStrip?: boolean;
+  ticketShown?: string | undefined;
 }) {
   const { folder, links } = chat;
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -703,6 +705,8 @@ export function ChatContext({
     : primaryWords
       ? `${primaryWords}${extra > 0 ? `, +${extra} more` : ""}, ${contextLabel(chat)}`
       : contextLabel(chat);
+  const showCount =
+    primary?.kind === "ticket" && primary.reference === ticketShown;
   const tip = primaryText ? `${primaryText} · ${folder.path}` : folder.path;
 
   return (
@@ -729,6 +733,12 @@ export function ChatContext({
                 `+${additionalCount}`
               ) : (
                 "Context"
+              )
+            ) : showCount ? (
+              extra > 0 && (
+                <span className="chat-context-extra tabular-nums">
+                  +{extra}
+                </span>
               )
             ) : primary ? (
               <>

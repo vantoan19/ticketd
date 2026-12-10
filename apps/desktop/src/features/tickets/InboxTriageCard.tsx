@@ -17,15 +17,24 @@ import {
 } from "react";
 import {
   Check,
-  CheckCircle2,
+  ListChecks,
   Circle,
   GitPullRequest,
   MessageSquare,
 } from "lucide-react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
+import { StatusDot } from "@/components/ui/status-dot";
+import {
+  Popover,
+  PopoverBody,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { client, type Evidence, type Ticket } from "@/lib/api/client";
+import { classifyGithubPullRequest } from "@/lib/api/github-pull-requests";
+import { ofTotal, plural } from "@/lib/format";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { inboxClient } from "@/lib/api/inbox";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
@@ -37,11 +46,23 @@ import {
   matchesShortcut,
   ariaKeyShortcuts,
 } from "@/lib/shortcuts";
+import { reviewCheckSummary } from "./acceptance-section";
 import { Snooze } from "./Inbox";
 import { useInboxTriage } from "./inbox-triage-context";
 import { useInboxAttention } from "./use-inbox-attention";
+import { TicketNavigation } from "./navigation";
 import { progressBrief } from "./progress-brief";
 import { requestTicketUpdate } from "./activity-composer-request";
+import { RailRow } from "./RailSection";
+import { StatusIcon } from "./StatusIcon";
+import {
+  completeTicketReview,
+  openBlockersLabel,
+  orderPrerequisiteBlockers,
+  reviewDoneButtonVariant,
+  unresolvedPrerequisiteBlockers,
+  type ReviewPrerequisite,
+} from "./use-ticket-review-decision";
 import {
   summarize,
   snoozeInstant,
@@ -52,6 +73,7 @@ import {
 export function InboxTriageCard() {
   const triage = useInboxTriage();
   const attention = useInboxAttention();
+  const openTicket = useContext(TicketNavigation);
   const editingHarness = useEditingHarness();
   const agentContext = useContext(AgentContext);
   const blocked = editingBlockedReason(useWorkspaceState());
@@ -104,9 +126,11 @@ export function InboxTriageCard() {
       : { brief: latestBrief, markdown: markdownBrief !== null };
   // Reply quotes the brief as written.
   const brief = shown.brief;
+  const isReview = entry?.kind === "status" && entry.to_value === "In review";
   const [evidenceState, setEvidenceState] = useState<{
     reference: string;
     items: Evidence[];
+    reviewPrNumber: number | null;
     error: FailureDescription | null;
   } | null>(null);
   const [evidenceAttempt, setEvidenceAttempt] = useState(0);
@@ -114,16 +138,22 @@ export function InboxTriageCard() {
     if (!reference) return;
     let active = true;
     void client.evidence(reference, 0).then(
-      (items) => {
+      async (items) => {
+        if (!active) return;
+        const reviewPr = isReview
+          ? items.find((item) => item.kind === "pull_request")
+          : undefined;
+        const key = reviewPr
+          ? await classifyGithubPullRequest(reviewPr.value).catch(() => null)
+          : null;
         if (active)
           setEvidenceState({
             reference,
-            items: items
-              .filter(
-                (item) =>
-                  item.kind === "pull_request" || item.kind === "verification",
-              )
-              .slice(0, 2),
+            items: items.filter(
+              (item) =>
+                item.kind === "pull_request" || item.kind === "verification",
+            ),
+            reviewPrNumber: key?.number ?? null,
             error: null,
           });
       },
@@ -132,6 +162,7 @@ export function InboxTriageCard() {
           setEvidenceState({
             reference,
             items: [],
+            reviewPrNumber: null,
             error: describeFailure(reason, "load the evidence"),
           });
       },
@@ -139,9 +170,25 @@ export function InboxTriageCard() {
     return () => {
       active = false;
     };
-  }, [reference, evidenceAttempt]);
-  const isReview = entry?.kind === "status" && entry.to_value === "In review";
+  }, [reference, isReview, evidenceAttempt]);
   const isReminder = entry?.kind === "reminder";
+  const activeReview = Boolean(
+    isReview && !ticket?.trashed && ticket?.status === "In review",
+  );
+  const orderedBlockers = activeReview ? orderPrerequisiteBlockers(record) : [];
+  const openBlockers = activeReview
+    ? unresolvedPrerequisiteBlockers(record)
+    : [];
+  const openBlockerCount = openBlockers.length;
+  const summaryBrief =
+    isReview && shown.markdown
+      ? reviewCheckSummary(brief).summary.trim()
+      : brief;
+  const previewText = summaryBrief
+    ? shown.markdown
+      ? progressBrief(summaryBrief)
+      : summaryBrief
+    : "";
   // The one report of a write, with the Ticket the write returned.
   async function reload(returned?: Ticket) {
     attention?.reload();
@@ -197,19 +244,30 @@ export function InboxTriageCard() {
     const id = crypto.randomUUID();
     const undoId = crypto.randomUUID();
     if (isReview) {
-      let before: string | undefined;
+      if (!ticket) return;
+      const reviewNumber = ticket.status_history_number ?? 0;
+      let completionNumber = 0;
       void perform(
         `Moved ${reference} to Done`,
         async () => {
-          before ??= (await client.showTicket(reference)).status;
-          return client.changeTicket(reference, { status: "Done" }, id);
+          const updated = await completeTicketReview(
+            reference,
+            reviewNumber,
+            id,
+          );
+          completionNumber = updated.status_history_number ?? 0;
+          return updated;
         },
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
         // that this review needs you again follows, and fails on its own.
         () =>
           client.changeTicket(
             reference,
-            { status: before ?? "In review" },
+            {
+              status: "In review",
+              expected_status: "Done",
+              expected_status_history_number: completionNumber,
+            },
             undoId,
           ),
         undefined,
@@ -307,24 +365,147 @@ export function InboxTriageCard() {
   const hasEvidence =
     evidenceState?.reference === reference &&
     (evidenceState.error !== null || evidenceState.items.length > 0);
+  const proofInHeader = isReview && hasEvidence && !evidenceState.error;
+  const reviewPrLabel = evidenceState?.reviewPrNumber
+    ? `#${evidenceState.reviewPrNumber}`
+    : "PR";
+  const reviewVerifications = proofInHeader
+    ? evidenceState.items.filter((item) => item.kind === "verification")
+    : [];
+  const previewItems = proofInHeader
+    ? evidenceState.items
+        .filter((item) => item.kind === "pull_request")
+        .slice(0, 1)
+    : (evidenceState?.items.slice(0, 2) ?? []);
+  const evidencePreview = hasEvidence && (
+    <div
+      className="inbox-triage-evidence"
+      data-slot="triage-evidence"
+      data-review={proofInHeader || undefined}
+      role={proofInHeader ? "group" : undefined}
+      aria-label={proofInHeader ? "Review evidence" : undefined}
+    >
+      {evidenceState.error ? (
+        <>
+          <span>{evidenceState.error.title}</span>
+          <Button
+            variant="link"
+            size="inline"
+            onClick={() => setEvidenceAttempt((n) => n + 1)}
+          >
+            Retry
+          </Button>
+        </>
+      ) : (
+        <>
+          {previewItems.map((item) => (
+            <Tooltip key={item.id} content={`${item.name}: ${item.value}`}>
+              {item.kind === "pull_request" ? (
+                <Button
+                  variant="link"
+                  size="inline"
+                  aria-label={
+                    proofInHeader
+                      ? `${reviewPrLabel} · ${item.name || item.value}`
+                      : undefined
+                  }
+                  data-triage-evidence-item=""
+                  onClick={() =>
+                    void workspaceClient
+                      .openLink(item.value)
+                      .catch((reason: unknown) =>
+                        setEvidenceState({
+                          ...evidenceState,
+                          error: describeFailure(reason, "open the evidence"),
+                        }),
+                      )
+                  }
+                >
+                  <GitPullRequest
+                    className="size-3.5 shrink-0 text-icon-positive"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {proofInHeader ? reviewPrLabel : item.name || item.value}
+                  </span>
+                </Button>
+              ) : (
+                <span data-triage-evidence-item="">
+                  <ListChecks
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {`${item.name}: ${item.value}`}
+                  </span>
+                </span>
+              )}
+            </Tooltip>
+          ))}
+          {reviewVerifications.length > 0 && (
+            <Tooltip
+              content={reviewVerifications.slice(0, 2).map((item) => (
+                <div key={item.id}>{`${item.name}: ${item.value}`}</div>
+              ))}
+            >
+              <span
+                data-triage-evidence-item=""
+                role="group"
+                aria-label={plural(
+                  reviewVerifications.length,
+                  "verification record",
+                )}
+                tabIndex={0}
+              >
+                <ListChecks
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                {reviewVerifications.length}
+              </span>
+            </Tooltip>
+          )}
+        </>
+      )}
+    </div>
+  );
   const primaryShortcut = "inbox-primary" as const;
   const PrimaryIcon = Check;
   return (
     <div className="inbox-triage-document" key={selection.entry.id}>
       <Card variant="triage" aria-label="Inbox triage" role="region">
         <div className="inbox-triage-card">
-          <div className="inbox-triage-context" data-slot="triage-context">
-            {harness && (
-              <HarnessMark harness={harness} name={agent ?? ""} decorative />
+          <div className="inbox-triage-header">
+            <div className="inbox-triage-context" data-slot="triage-context">
+              {harness && (
+                <HarnessMark harness={harness} name={agent ?? ""} decorative />
+              )}
+              <span className="font-medium">
+                {agent ?? (isReminder ? "Your reminder" : "Ticket update")}
+              </span>
+              {activeReview && <span aria-hidden="true">·</span>}
+              <span>
+                {activeReview
+                  ? "In review"
+                  : isReview
+                    ? "moved this to In review"
+                    : "brought this Ticket to your attention"}
+              </span>
+              <span>·</span>
+              <Time value={entry?.timestamp ?? ""} />
+            </div>
+            {((activeReview && openBlockerCount > 0) || proofInHeader) && (
+              <div className="inbox-triage-meta">
+                {activeReview && openBlockerCount > 0 && (
+                  <InboxBlockersPopover
+                    blockers={orderedBlockers}
+                    openCount={openBlockerCount}
+                    onOpenTicket={openTicket}
+                  />
+                )}
+                {proofInHeader && evidencePreview}
+              </div>
             )}
-            <span>{agent ?? "Your reminder"}</span>
-            <span>
-              {isReview
-                ? "moved this to In review"
-                : "brought this Ticket to your attention"}
-            </span>
-            <span>·</span>
-            <Time value={entry?.timestamp ?? ""} />
           </div>
           {(!ticket || !reference) && (
             <p>
@@ -333,162 +514,173 @@ export function InboxTriageCard() {
             </p>
           )}
           {ready ? (
-            <p>{shown.markdown ? progressBrief(brief) : brief}</p>
+            previewText && (
+              <p
+                className="inbox-triage-summary"
+                data-review={isReview ? "" : undefined}
+              >
+                {previewText}
+              </p>
+            )
           ) : (
             <Skeleton className="mt-2 h-12 w-full" />
           )}
-          {hasEvidence && (
-            <div className="inbox-triage-evidence" data-slot="triage-evidence">
-              {evidenceState.error ? (
-                <>
-                  <span>{evidenceState.error.title}</span>
-                  <Button
-                    variant="link"
-                    size="inline"
-                    onClick={() => setEvidenceAttempt((n) => n + 1)}
-                  >
-                    Retry
-                  </Button>
-                </>
-              ) : (
-                evidenceState.items.map((item) => (
-                  <Tooltip
-                    key={item.id}
-                    content={`${item.name}: ${item.value}`}
-                  >
-                    <span className="inbox-triage-evidence-item">
-                      {item.kind === "pull_request" ? (
-                        <>
-                          <GitPullRequest
-                            className="size-3.5 shrink-0 text-icon-positive"
-                            aria-hidden="true"
-                          />
-                          <Button
-                            variant="link"
-                            size="inline"
-                            className="min-w-0 shrink whitespace-normal wrap-anywhere"
-                            onClick={() =>
-                              void workspaceClient
-                                .openLink(item.value)
-                                .catch((reason: unknown) =>
-                                  setEvidenceState({
-                                    reference: evidenceState.reference,
-                                    items: evidenceState.items,
-                                    error: describeFailure(
-                                      reason,
-                                      "open the evidence",
-                                    ),
-                                  }),
-                                )
-                            }
-                          >
-                            {item.name || item.value}
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          {item.kind === "verification" && (
-                            <CheckCircle2
-                              className="size-3.5 shrink-0 text-icon-positive"
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span className="truncate">
-                            {`${item.name}: ${item.value}`}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                  </Tooltip>
-                ))
-              )}
-            </div>
-          )}
+          {!proofInHeader && evidencePreview}
           {ticketReason && (
             <p className="inbox-triage-reason" data-slot="triage-reason">
               {ticketReason}
             </p>
           )}
         </div>
-        <CardFooter
-          size="wide"
-          leading={
-            <Tooltip
-              content={blocked ?? (read ? "Mark unread" : "Mark read")}
-              shortcut={shortcutLabel("inbox-read")}
-            >
-              <span>
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  disabled={!!blocked || pending}
-                  aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
-                  onClick={() => mark(!read)}
+        <div className="inbox-triage-lip">
+          <CardFooter
+            size="wide"
+            leading={
+              isReview || isReminder || read ? (
+                <Tooltip
+                  content={blocked ?? (read ? "Mark unread" : "Mark read")}
+                  shortcut={shortcutLabel("inbox-read")}
                 >
-                  {read ? (
-                    <Circle aria-hidden="true" />
-                  ) : (
-                    <Check aria-hidden="true" />
-                  )}
-                  {read ? "Mark unread" : "Mark read"}
-                  <ButtonKeyHint>{shortcutLabel("inbox-read")}</ButtonKeyHint>
-                </Button>
-              </span>
-            </Tooltip>
-          }
-          trailing={
-            <>
-              <Snooze
-                entry={{ reference: reference ?? "Chat" }}
-                openRequest={snoozeRequest}
-                snooze={remind}
-                label={isReminder ? "Snooze" : "Remind"}
-                disabled={!!reminderReason || pending}
-                disabledReason={reminderReason}
-              />
-              <Tooltip
-                content={ticketReason ?? "Reply on this Ticket"}
-                shortcut={shortcutLabel("inbox-reply")}
-              >
-                <span>
-                  <Button
-                    variant="outline"
-                    size="compact"
-                    disabled={!!ticketReason || pending}
-                    aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
-                    onClick={reply}
-                  >
-                    <MessageSquare aria-hidden="true" />
-                    Reply
-                    <ButtonKeyHint>
-                      {shortcutLabel("inbox-reply")}
-                    </ButtonKeyHint>
-                  </Button>
-                </span>
-              </Tooltip>
-              <Tooltip
-                content={primaryReason ?? primaryLabel}
-                shortcut={shortcutLabel(primaryShortcut)}
-              >
-                <span>
-                  <Button
-                    size="compact"
-                    aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
-                    disabled={pending || !!primaryReason}
-                    onClick={primary}
-                  >
-                    <PrimaryIcon aria-hidden="true" />
-                    {pending ? "Saving…" : primaryLabel}
-                    <ButtonKeyHint>
-                      {shortcutLabel(primaryShortcut)}
-                    </ButtonKeyHint>
-                  </Button>
-                </span>
-              </Tooltip>
-            </>
-          }
-        />
+                  <span>
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      disabled={!!blocked || pending}
+                      aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
+                      onClick={() => mark(!read)}
+                    >
+                      {read ? (
+                        <Circle aria-hidden="true" />
+                      ) : (
+                        <Check aria-hidden="true" />
+                      )}
+                      {read ? "Mark unread" : "Mark read"}
+                      <ButtonKeyHint>
+                        {shortcutLabel("inbox-read")}
+                      </ButtonKeyHint>
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : null
+            }
+            trailing={
+              <>
+                <Snooze
+                  entry={{ reference: reference ?? "Chat" }}
+                  openRequest={snoozeRequest}
+                  snooze={remind}
+                  label={isReminder ? "Snooze" : "Remind"}
+                  disabled={!!reminderReason || pending}
+                  disabledReason={reminderReason}
+                />
+                <Tooltip
+                  content={ticketReason ?? "Reply on this Ticket"}
+                  shortcut={shortcutLabel("inbox-reply")}
+                >
+                  <span>
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      disabled={!!ticketReason || pending}
+                      aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
+                      onClick={reply}
+                    >
+                      <MessageSquare aria-hidden="true" />
+                      Reply
+                      <ButtonKeyHint>
+                        {shortcutLabel("inbox-reply")}
+                      </ButtonKeyHint>
+                    </Button>
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  content={
+                    primaryReason ??
+                    (activeReview && openBlockerCount > 0
+                      ? `${primaryLabel} (${openBlockersLabel(openBlockerCount)})`
+                      : primaryLabel)
+                  }
+                  shortcut={shortcutLabel(primaryShortcut)}
+                >
+                  <span>
+                    <Button
+                      size="compact"
+                      variant={
+                        isReview
+                          ? reviewDoneButtonVariant(openBlockerCount)
+                          : "default"
+                      }
+                      aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
+                      disabled={pending || !!primaryReason}
+                      onClick={primary}
+                    >
+                      <PrimaryIcon aria-hidden="true" />
+                      {pending ? "Saving…" : primaryLabel}
+                      <ButtonKeyHint>
+                        {shortcutLabel(primaryShortcut)}
+                      </ButtonKeyHint>
+                    </Button>
+                  </span>
+                </Tooltip>
+              </>
+            }
+          />
+        </div>
       </Card>
     </div>
+  );
+}
+
+function InboxBlockersPopover({
+  blockers,
+  openCount,
+  onOpenTicket,
+}: {
+  blockers: ReviewPrerequisite[];
+  openCount: number;
+  onOpenTicket: ((reference: string) => void) | null;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="attention"
+          size="compact-caption"
+          data-triage-blockers=""
+          aria-label={openBlockersLabel(openCount)}
+        >
+          <StatusDot tone="attention" size={6} />
+          {plural(openCount, "blocker")}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-label="Blockers" variant="form-footer">
+        <PopoverBody>
+          <ul className="ticket-blockers-list">
+            {blockers.map((row) => (
+              <li key={row.reference} className="ticket-blocker-row">
+                <RailRow
+                  icon={<StatusIcon status={row.status} decorative />}
+                  disabled={!onOpenTicket}
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenTicket?.(row.reference);
+                  }}
+                >
+                  <span>
+                    {row.reference} {row.title}
+                  </span>
+                  <span className="text-muted-foreground"> · {row.status}</span>
+                </RailRow>
+              </li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground">
+            {ofTotal(openCount, blockers.length)} still open
+          </p>
+        </PopoverBody>
+      </PopoverContent>
+    </Popover>
   );
 }

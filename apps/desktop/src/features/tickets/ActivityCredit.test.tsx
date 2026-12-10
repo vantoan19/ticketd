@@ -91,6 +91,10 @@ test("an update credited to a sub-agent keeps its author and opens the sub-agent
   expect(credit.closest(".activity-author")).toBe(
     author.closest(".activity-author"),
   );
+  const actions = screen.getByRole("button", {
+    name: /^Actions for update from/,
+  });
+  expect(actions.dataset.size).toBe("icon-row-action");
   fireEvent.click(credit);
   expect(
     JSON.parse(screen.getByLabelText("asked").textContent ?? "null"),

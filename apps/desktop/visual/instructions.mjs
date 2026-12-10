@@ -1095,8 +1095,7 @@ async function openTicketFromList(page) {
   await heading(page, "T-HL1").waitFor();
 }
 
-// Where the panes stack, the ticket replaced its origin: its header names it
-// ("← web-app"), and Back goes there. The crumb stays inside the window.
+// Where panes stack, the Back arrow names the origin and returns there.
 async function stackedWayBack(page, origin) {
   assert.equal(
     await page.locator(".plan-header").count(),
@@ -1112,9 +1111,18 @@ async function stackedWayBack(page, origin) {
     rect.x >= 0 && rect.x + rect.width <= width,
     "Way back fits the window",
   );
-  assert.equal((await back.innerText()).trim(), origin);
+  assert.equal(
+    (await back.innerText()).trim(),
+    "",
+    "Compact Back is icon-only",
+  );
+  await back.hover();
+  await page
+    .getByRole("tooltip")
+    .filter({ hasText: "Back to " + origin })
+    .waitFor();
   assert.equal(await button(page, "Return to ticket list").count(), 0);
-  await back.click();
+  await back.press("Enter");
   await page.locator("#detail").waitFor({ state: "hidden" });
 }
 

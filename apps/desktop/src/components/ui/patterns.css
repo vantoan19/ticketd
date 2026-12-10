@@ -618,21 +618,38 @@
   color: var(--muted-foreground);
   font-size: var(--text-code);
 }
-.ui-record-link[data-variant="row"] [data-slot="record-title"] {
+.ui-record-link:is([data-variant="row"], [data-variant="context"])
+  [data-slot="record-title"] {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .ui-record-link[data-variant="context"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 6px 2px 0;
+  border-radius: var(--radius);
   color: var(--muted-foreground);
-  text-decoration-color: currentColor;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  font-size: var(--text-meta);
+  line-height: var(--text-preview-line);
+  text-align: start;
+  text-decoration: none;
 }
 .ui-record-link[data-variant="context"]:hover {
-  color: var(--link-foreground);
+  color: var(--foreground);
+}
+.ui-record-link[data-variant="context"] .ui-reference {
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
 }
 .ui-record-link[data-gone] {
   color: var(--muted-foreground);

@@ -10,3 +10,56 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+
+.ticket-rail-chat-icon {
+  color: var(--muted-foreground);
+}
+
+.chat-beside[data-beside="split"] .chat-beside-chat,
+.chat-beside[data-beside="split"] .chat-beside-chat > .chat-pane {
+  background: var(--well-tray);
+}
+
+.chat-beside[data-beside="split"] .chat-beside-ticket {
+  background: var(--background);
+  border-inline-start: 1px solid var(--hairline);
+  box-shadow: -12px 0 28px -20px
+    color-mix(in srgb, var(--foreground) 18%, transparent);
+}
+
+.chat-beside[data-beside="stacked"] .chat-beside-ticket {
+  box-shadow: none;
+}
+
+.chat-beside-ticket-toggle {
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--sheet);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+  box-shadow: var(--shadow-sheet);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+
+.chat-beside-ticket-toggle[data-beside-open] {
+  background: var(--well-tray);
+  color: var(--muted-foreground);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
+}
+
+.chat-beside-ticket-toggle:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+.chat-beside-ticket-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}

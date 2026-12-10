@@ -976,11 +976,11 @@ test.each(["MacIntel", "Win32"])(
     });
     const uninstall = installNativeZoomBridge();
     try {
-      render(<App />);
-      await screen.findByRole("button", { name: "Settings" });
-      // The shell owns the real startup/focus repair lifecycle. Its native
-      // measurements are the independently observed Retina 100%/200% values.
+      // Keep the startup repair and both focus checks on the same clock.
       vi.useFakeTimers();
+      render(<App />);
+      await act(async () => {});
+      expect(screen.getByRole("button", { name: "Settings" })).toBeTruthy();
       fireEvent.focus(window);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);

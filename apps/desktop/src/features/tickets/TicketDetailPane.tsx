@@ -77,6 +77,8 @@ export function TicketDetailPane({
     },
     leaving,
   );
+  const hasAdjacent =
+    !beside && (!peek || workspace.layout !== "board" || Boolean(position));
   const resultTickets =
     workspace.layout === "board"
       ? workspace.board.columns.flatMap((column) => column.tickets)
@@ -116,7 +118,7 @@ export function TicketDetailPane({
         position={beside ? null : position}
         leaving={leaving}
         peek={peek}
-        {...(!beside && {
+        {...(hasAdjacent && {
           onAdjacent:
             context === "inbox"
               ? (triage?.adjacent ?? openAdjacent)

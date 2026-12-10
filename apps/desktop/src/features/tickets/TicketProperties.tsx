@@ -57,7 +57,7 @@ import { client, type Project, type Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { useSourcesConfigured } from "./use-publication-preview";
 import "./properties.css";
-import { TicketTagPill } from "./TicketTagPill";
+import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
 import { m } from "motion/react";
 import { CrossfadeText, Presence } from "@/components/ui/motion";
@@ -84,9 +84,9 @@ const PILL_GAP = 4;
  * hop to the line above (and leave its "+" behind) part-way through the exit.
  * The row keeps the width it had until the last leaving pill is gone.
  */
-function TagPills({ tags }: { tags: string[] }) {
+function TagPills({ tags, limit }: { tags: string[]; limit: number }) {
   const { tagsFor: display } = useTicketTagDisplay(tags.length > 0);
-  const listed = display(tags);
+  const listed = display(tags).slice(0, limit);
   const root = useRef<HTMLSpanElement>(null);
   const before = useRef(tags);
   const [kept, setKept] = useState<number | null>(null);
@@ -667,28 +667,38 @@ export function TicketProperties({
       }
     />,
   );
-  const pills = <TagPills tags={ticket.tags} />;
+  const tagLimit = strip ? 3 : 4;
+  const hiddenTagCount = Math.max(0, ticket.tags.length - tagLimit);
+  const pills = <TagPills tags={ticket.tags} limit={tagLimit} />;
   const tagsRow = property(
     "Tags",
-    <TicketCommandPicker
-      ticket={ticket}
-      projects={projects}
-      plans={plans}
-      refresh={async (returned) => (returned ? onSaved(returned) : refresh())}
-      scope="Tags"
-      trigger={
-        <RailRow
-          disabled={disabled}
-          readOnly={readOnly}
-          muted={!ticket.tags.length}
-          aria-label={`Tags: ${ticket.tags.join(", ") || "No tags"}`}
-          aria-keyshortcuts={ariaKeyShortcuts("ticket-tags")}
-          title={`Edit tags (${shortcutLabel("ticket-tags")})`}
-        >
-          {pills}
-        </RailRow>
-      }
-    />,
+    <div className="ticket-tags-row">
+      <TicketCommandPicker
+        ticket={ticket}
+        projects={projects}
+        plans={plans}
+        refresh={async (returned) => (returned ? onSaved(returned) : refresh())}
+        scope="Tags"
+        trigger={
+          <RailRow
+            disabled={disabled}
+            readOnly={readOnly}
+            muted={!ticket.tags.length}
+            aria-label={`Tags: ${ticket.tags.join(", ") || "No tags"}`}
+            aria-keyshortcuts={ariaKeyShortcuts("ticket-tags")}
+            title={`Edit tags (${shortcutLabel("ticket-tags")})`}
+          >
+            {pills}
+          </RailRow>
+        }
+      />
+      {hiddenTagCount > 0 && (
+        <TicketTagsOverflowPopover
+          tags={ticket.tags}
+          hiddenCount={hiddenTagCount}
+        />
+      )}
+    </div>,
   );
   // "Local" and the Source section appear only once a source is set up, or
   // when this ticket has (or had) one.

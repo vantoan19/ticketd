@@ -359,11 +359,19 @@ test("Show more evidence reads one more page and lists it after the first", asyn
     return { items, total: 51 };
   });
   render(<OpenEvidence reference="T-KQ9" />);
+  expect(
+    await screen.findByText("Verifications & Git artifacts (51)"),
+  ).toBeTruthy();
+  expect(screen.getByText("first-3")).toBeTruthy();
+  expect(screen.queryByText("first-4")).toBeNull();
   const fold = await screen.findByRole("button", {
-    name: "48 more: first-3, first-4 +46",
+    name: "Show 47 more artifacts",
   });
   fireEvent.click(fold);
   await screen.findByText("first-49");
+  expect(
+    screen.getByRole("button", { name: "Show fewer artifacts" }),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Show more evidence" }));
   await screen.findByText("second-0");
   expect(screen.getByText("first-0")).toBeTruthy();
@@ -373,4 +381,46 @@ test("Show more evidence reads one more page and lists it after the first", asyn
   expect(
     mock.mock.calls.filter(([command]) => command === "ticket_evidence_page"),
   ).toHaveLength(2);
+});
+
+test("caps Verifications & Git artifacts at 4 inside the unified Proof Tray and toggles Show N more artifacts", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const mock = vi.mocked(invoke);
+  mock.mockClear();
+  const record = (index: number) => ({
+    id: `ev-${index}`,
+    kind: index % 2 === 0 ? "verification" : "branch",
+    name: `Artifact ${index + 1}`,
+    value:
+      index % 2 === 0
+        ? `Passed check ${index + 1}`
+        : `feat/branch-${index + 1}`,
+    editing_agent: null,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  });
+  mock.mockImplementation(async (command) =>
+    command === "ticket_evidence_page"
+      ? { items: Array.from({ length: 6 }, (_, i) => record(i)), total: 6 }
+      : undefined,
+  );
+  const { container } = render(
+    <div className="ticket-detail" data-width="max-480">
+      <OpenEvidence reference="T-KQ10" />
+    </div>,
+  );
+  expect(
+    await screen.findByText("Verifications & Git artifacts (6)"),
+  ).toBeTruthy();
+  expect(container.querySelector(".evidence-proof-tray")).not.toBeNull();
+  expect(screen.getByText("Artifact 4")).toBeTruthy();
+  expect(screen.queryByText("Artifact 5")).toBeNull();
+  const toggle = screen.getByRole("button", { name: "Show 2 more artifacts" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("Artifact 5")).toBeTruthy();
+  expect(screen.getByText("Artifact 6")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show fewer artifacts" }));
+  expect(screen.queryByText("Artifact 5")).toBeNull();
 });

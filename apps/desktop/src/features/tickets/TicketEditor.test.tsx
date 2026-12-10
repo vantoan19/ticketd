@@ -11,6 +11,8 @@ import {
 } from "@testing-library/react";
 import { test, vi, expect, afterEach } from "vitest";
 import { TicketEditor } from "@/features/tickets/TicketEditor";
+import { TicketSendBackForm } from "@/features/tickets/TicketSendBackForm";
+import { revealTicketDescription } from "@/features/tickets/description-navigation";
 import type { Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
@@ -305,6 +307,49 @@ test("focuses the description on entry and reentry for rich and source documents
     expect(document.activeElement).toBe(editable);
     cleanup();
   }
+});
+
+test("the visible description edit action restores focus after editing", async () => {
+  vi.useFakeTimers();
+  render(
+    <TicketEditor
+      ticket={{ ...initial, body: "## Overview\n\nEditable description" }}
+      onSaved={vi.fn()}
+    />,
+  );
+  const edit = () => screen.getByRole("button", { name: "Edit description" });
+  fireEvent.click(edit());
+  await act(async () => {
+    await import("@/features/markdown/MarkdownEditor");
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Description rich text" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Done editing" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  expect(document.activeElement).toBe(edit());
+  expect(screen.getByRole("heading", { name: "Overview" })).toBeTruthy();
+
+  fireEvent.click(edit());
+  act(() => revealTicketDescription(initial.id, { headingOffset: 0 }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Overview" }),
+  );
+  await editDescription();
+  fireEvent.click(screen.getByRole("button", { name: "Done editing" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("group", { name: "Read description" }),
+  );
+  expect(bridge.invoke).not.toHaveBeenCalled();
 });
 
 test("navigates references in Markdown text while leaving code and links alone", async () => {
@@ -801,4 +846,140 @@ test("clicking the description starts editing in place", () => {
   fireEvent.click(screen.getByText("Some"));
   expect(screen.queryByRole("group", { name: "Read description" })).toBeNull();
   expect(screen.getByRole("button", { name: "Done editing" })).toBeTruthy();
+});
+
+test("T-UB728: Escape inside #detail outside contenteditable exits TicketEditor without bubbling to window, and respects open overlays", async () => {
+  const windowKey = vi.fn();
+  window.addEventListener("keydown", windowKey);
+  try {
+    render(
+      <div id="detail">
+        <div className="ticket-detail">
+          <h2 id="detail-heading" tabIndex={-1}>
+            T-KQ1
+          </h2>
+          <TicketEditor
+            ticket={{ ...initial, body: "Some text" }}
+            onSaved={vi.fn()}
+          />
+        </div>
+      </div>,
+    );
+
+    await editDescription();
+    const bold = await screen.findByRole("button", { name: "Bold" });
+    bold.focus();
+
+    fireEvent.keyDown(bold, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
+    expect(windowKey).not.toHaveBeenCalled();
+
+    // Open again and focus heading outside TicketEditor DOM subtree (still inside #detail).
+    await editDescription();
+    const heading = document.getElementById("detail-heading")!;
+    heading.focus();
+    fireEvent.keyDown(heading, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
+    expect(windowKey).not.toHaveBeenCalled();
+
+    await editDescription();
+    const title = screen.getByRole("textbox", { name: "Title" });
+    title.focus();
+    fireEvent.keyDown(title, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
+    expect(document.activeElement).toBe(title);
+    expect(windowKey).not.toHaveBeenCalled();
+
+    // When a portaled dialog/popover is open, Escape must NOT exit TicketEditor.
+    await editDescription();
+    const popover = document.createElement("div");
+    popover.setAttribute("data-slot", "popover-content");
+    popover.setAttribute("data-state", "open");
+    document.body.appendChild(popover);
+    try {
+      heading.focus();
+      fireEvent.keyDown(heading, { key: "Escape" });
+      expect(screen.getByRole("button", { name: "Done editing" })).toBeTruthy();
+    } finally {
+      popover.remove();
+    }
+  } finally {
+    window.removeEventListener("keydown", windowKey);
+  }
+});
+
+test("Escape finishes Description editing before dismissing the focused Send back form", async () => {
+  function ReviewEditor() {
+    const [brief, setBrief] = useState<string | null>("Send back draft");
+    return (
+      <div className="ticket-detail">
+        <TicketEditor ticket={initial} onSaved={vi.fn()}>
+          {brief !== null && (
+            <TicketSendBackForm
+              field={null}
+              brief={brief}
+              sourceName={undefined}
+              pending={false}
+              disabled={false}
+              onChange={setBrief}
+              onSubmit={vi.fn()}
+              onCancel={() => setBrief(null)}
+            />
+          )}
+        </TicketEditor>
+      </div>
+    );
+  }
+
+  render(<ReviewEditor />);
+  await editDescription();
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "What needs to change?",
+  });
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("Send back draft");
+
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("form", { name: "Send work back" })).toBeNull();
+});
+
+test("T-UB730: body conflict editing clears negative margins so Your unsaved draft never collides with editor focus border", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+
+  localStorage.setItem(
+    "ticketd:ticket-draft:1",
+    JSON.stringify({
+      title: "First",
+      body: "My unsaved words",
+      baseTitle: "First",
+      baseBody: "Old",
+    }),
+  );
+  render(
+    <TicketEditor
+      ticket={{ ...initial, body: "Agent saved text" }}
+      onSaved={vi.fn()}
+    />,
+  );
+  await editDescription();
+
+  const body = document.querySelector(".editor-body") as HTMLElement;
+  expect(body.getAttribute("data-conflict")).toBe("true");
+  const savedSection = body.querySelector(".conflict-saved");
+  const draftSection = body.querySelector(".conflict-draft-section");
+  expect(savedSection?.textContent).toContain("Saved text");
+  expect(draftSection?.textContent).toContain("Your unsaved draft");
+  expect(draftSection?.querySelector(".markdown-editor")).toBeTruthy();
+
+  const descriptionCss = readFileSync(
+    join(__dirname, "description.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(descriptionCss).toMatch(
+    /\.editor-body\[data-conflict\]\s*\.markdown-editor\[data-chrome="floating"\][^{]*\{[^}]*margin:\s*0\b/,
+  );
 });

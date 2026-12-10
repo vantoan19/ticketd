@@ -1,12 +1,26 @@
-.ticket-decision-card.ui-card-well {
-  box-shadow: inset 0 0 0 1px var(--border);
+.ticket-decision-card.ui-card,
+.ticket-decision-card.ui-card-well,
+.ticket-decision-card.ui-card-well[data-working],
+.ticket-decision-card.ui-card-summary {
+  border: 0;
+  border-radius: var(--radius-tray);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
 }
 
-.ticket-decision-card.ui-card-well[data-working] {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface);
+.ticket-decision-sheet {
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+
+.ticket-decision-lip,
+.ticket-decision-lip > .ui-card-footer {
+  background: transparent;
   box-shadow: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 
 .ticket-decision-title {
@@ -23,14 +37,22 @@
 }
 
 .ticket-report-byline {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  color: var(--disabled-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
 }
 
 .ticket-report-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+  font-weight: 500;
+  white-space: nowrap;
 }
+
 .ticket-report-review-heading {
   color: var(--foreground);
   font-size: var(--text-meta);
@@ -39,22 +61,39 @@
 }
 
 .ticket-report-meta .ui-button,
-.ticket-report-proof .ui-button,
+.ticket-report-proof .ui-button:not(.ui-button-quiet-disclosure),
 .ticket-review-ribbon-actions .ui-button,
-.ticket-decision-report .ui-clamp-toggle .ui-button {
+.ticket-decision-lip [data-slot="button"] {
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
 }
 
-.ticket-report-meta .ui-button,
+.ticket-report-meta .ui-button:not(.ui-button-attention),
 .ticket-review-ribbon-actions .ui-button {
   color: var(--foreground);
 }
 
+.ticket-meta-sep {
+  background: var(--hairline);
+}
+.ticket-report-proof[data-review] {
+  border-top: 1px solid var(--hairline);
+}
+.ticket-report-proof[data-review] > .ui-button {
+  font-size: var(--text-caption);
+  line-height: var(--text-preview-line);
+  font-weight: 500;
+}
+.ticket-open-checks {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-preview-line);
+}
+
 .ticket-review-ribbon {
   background: var(--well);
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   color: var(--muted-foreground);
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
@@ -70,13 +109,26 @@
   font-weight: 500;
 }
 
-.ticket-decision-report .ui-clamp-toggle .ui-button {
-  color: var(--muted-foreground);
+.ticket-decision-prose[data-clamped] {
+  --ticket-report-fade-start: 66%;
+  mask-image: linear-gradient(
+    to bottom,
+    black var(--ticket-report-fade-start),
+    transparent 100%
+  );
+}
+.ticket-decision-prose[data-clamped]:focus-within {
+  mask-image: none;
+}
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .ticket-decision-prose[data-clamped] {
+  --ticket-report-fade-start: 72%;
 }
 
 .ticket-decision-report .markdown-document {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-ticket-report);
+  line-height: var(--text-ticket-report-line);
+  letter-spacing: -0.008em;
 }
 
 .ticket-decision-card

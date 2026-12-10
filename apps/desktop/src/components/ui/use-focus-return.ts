@@ -34,7 +34,24 @@ export function useFocusReturn(
   resolveReturnFocus?: () => HTMLElement | null,
 ) {
   const opener = useRef<HTMLElement | null>(null);
+  function focusOpener(closing?: HTMLElement) {
+    const target =
+      resolveReturnFocus?.() ??
+      returnTo?.current ??
+      invocation ??
+      opener.current;
+    if (
+      !target?.isConnected ||
+      target === document.body ||
+      target.closest("[hidden], [inert]") ||
+      closing?.contains(target)
+    )
+      return false;
+    target.focus({ preventScroll: true });
+    return document.activeElement === target;
+  }
   return {
+    focusOpener,
     onOpenAutoFocus(event: Event) {
       const active = document.activeElement;
       opener.current =
@@ -45,19 +62,7 @@ export function useFocusReturn(
       handlers.onCloseAutoFocus?.(event);
       if (event.defaultPrevented) return;
       if (preserveNewerFocus(event)) return;
-      const target =
-        resolveReturnFocus?.() ??
-        returnTo?.current ??
-        invocation ??
-        opener.current;
-      if (
-        target?.isConnected &&
-        target !== document.body &&
-        !target.closest("[hidden], [inert]")
-      ) {
-        event.preventDefault();
-        target.focus({ preventScroll: true });
-      }
+      if (focusOpener()) event.preventDefault();
     },
   };
 }

@@ -445,7 +445,9 @@ test("a trashed ticket offers Restore without graph or duplicate actions", async
 test("shows the position in the list and moves to the neighboring ticket", () => {
   const onAdjacent = vi.fn();
   header({ position: { index: 1, total: 11 }, onAdjacent });
-  expect(screen.getByText("1 of 11 todo")).toBeTruthy();
+  const position = screen.getByRole("group", { name: "Position in the list" });
+  expect(within(position).getByText("1 / 11")).toBeTruthy();
+  expect(within(position).getByText("1 of 11 todo")).toBeTruthy();
   // The first ticket has nothing before it.
   expect(
     (
@@ -528,7 +530,9 @@ test("History… in the ticket actions opens the ticket's History", async () => 
   });
 });
 
-test("stacked return crumb shows the path slash and Copy reference stays visible beside Chat/Flow until compactCopy", () => {
+test("a compact stacked header keeps Back, reference copy, and the list position", async () => {
+  const onReturn = vi.fn();
+  const onAdjacent = vi.fn();
   const view = render(
     <TestReads>
       <StatusLineRegion>
@@ -537,10 +541,12 @@ test("stacked return crumb shows the path slash and Copy reference stays visible
           ticket={ticket}
           expanded={false}
           narrow
-          compactCopy={false}
+          compact={false}
           returnLabel="web-app"
+          position={{ index: 3, total: 14 }}
+          onAdjacent={onAdjacent}
           onExpand={vi.fn()}
-          onReturn={vi.fn()}
+          onReturn={onReturn}
           onClose={vi.fn()}
         />
       </StatusLineRegion>
@@ -561,16 +567,60 @@ test("stacked return crumb shows the path slash and Copy reference stays visible
           ticket={ticket}
           expanded={false}
           narrow
-          compactCopy
+          compact
           returnLabel="web-app"
+          position={{ index: 3, total: 14 }}
+          onAdjacent={onAdjacent}
           onExpand={vi.fn()}
-          onReturn={vi.fn()}
+          onReturn={onReturn}
           onClose={vi.fn()}
         />
       </StatusLineRegion>
     </TestReads>,
   );
-  expect(screen.queryByRole("button", { name: "Copy reference" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Copy reference" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("T-KQ1"));
+  const position = screen.getByRole("group", { name: "Position in the list" });
+  expect(within(position).getByText("3 / 14")).toBeTruthy();
+  expect(within(position).getByText("3 of 14 todo")).toBeTruthy();
+  fireEvent.click(
+    within(position).getByRole("button", { name: "Previous ticket" }),
+  );
+  expect(onAdjacent).toHaveBeenCalledWith(-1);
+  const back = screen.getByRole("button", { name: "Back to web-app" });
+  expect(crumb?.textContent).toBe("");
+  fireEvent.click(back);
+  expect(onReturn).toHaveBeenCalledOnce();
+});
+
+test("docked header beside Chat omits the redundant return-to-list breadcrumb while keeping Expand and Close", () => {
+  const onExpand = vi.fn();
+  const onClose = vi.fn();
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketHeader
+          selected="T-KQ1"
+          ticket={ticket}
+          expanded={false}
+          docked
+          returnLabel="Chats"
+          backTo="Discuss lease guard"
+          onExpand={onExpand}
+          onReturn={vi.fn()}
+          onClose={onClose}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  expect(document.querySelector(".return-to-list")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Back to Discuss lease guard/ }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  expect(onExpand).toHaveBeenCalledTimes(1);
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test("embedded omits only Close ticket details while keeping Expand ticket intact", () => {

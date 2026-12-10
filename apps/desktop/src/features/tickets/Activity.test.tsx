@@ -271,7 +271,7 @@ test("does not duplicate an unloaded target when its page is later loaded", asyn
   });
   await within(timeline).findByLabelText("Selected update");
   fireEvent.click(
-    await screen.findByRole("button", { name: "48 earlier updates" }),
+    await screen.findByRole("button", { name: "Show 48 earlier updates" }),
   );
   await waitFor(() =>
     expect(bridge.invoke).toHaveBeenCalledWith("activity_feed", {
@@ -1345,4 +1345,155 @@ test("deleting an update uses ConfirmPopover with safe Cancel focus, Escape retu
       ([command]) => command === "delete_activity",
     ),
   ).toHaveLength(2);
+});
+
+test("T-UB729: failed composer submission renders FailureAlert inline inside the composer without portaling across the right rail and preserves focus and draft", async () => {
+  let fail = true;
+  let saved: {
+    type: "authored";
+    activity: {
+      id: string;
+      ticket_id: string;
+      brief: string;
+      reported_at: string;
+      updated_at: string;
+      editing_agent: string | null;
+      supporting_document_id: string | null;
+    };
+  }[] = [];
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: { brief?: string }) => {
+      if (command === "activity_feed") return saved;
+      if (command === "ticket_history") return [];
+      if (command === "add_activity_with_details") {
+        if (fail) throw new Error("Workspace temporarily read-only");
+        const created = {
+          id: "posted-1",
+          ticket_id: "ticket-1",
+          brief: args?.brief ?? "",
+          reported_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          editing_agent: null,
+          supporting_document_id: null,
+        };
+        saved = [{ type: "authored", activity: created }];
+        return created;
+      }
+      throw new Error(`Unexpected ${command}`);
+    },
+  );
+
+  render(
+    <div className="ticket-detail">
+      <div className="detail-document">
+        <Activity reference="T-UB729" projects={[]} active trashed={false} />
+      </div>
+      <aside className="ticket-detail-rail" aria-label="Ticket details">
+        Rail
+      </aside>
+    </div>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Write an update…" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Markdown source" }),
+  );
+  const briefField = screen.getByRole("textbox", { name: "New update source" });
+  fireEvent.change(briefField, {
+    target: { value: "Signature rotation verified locally" },
+  });
+
+  fireEvent.pointerDown(
+    screen.getByRole("button", { name: "Add details or a Document" }),
+    { button: 0, ctrlKey: false },
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Add details" }));
+  const detailsRegion = await screen.findByRole("region", { name: "Details" });
+  fireEvent.focus(within(detailsRegion).getByRole("textbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Markdown source" }));
+  const detailsField = screen.getByRole("textbox", { name: "Details source" });
+  fireEvent.change(detailsField, {
+    target: { value: "cargo test -> 28 passed" },
+  });
+
+  briefField.focus();
+  fireEvent.click(screen.getByRole("button", { name: "Post update" }));
+
+  const alert = await screen.findByRole("alert");
+  const composer = document.querySelector(".activity-composer") as HTMLElement;
+  const rail = screen.getByRole("complementary", { name: "Ticket details" });
+
+  expect(composer.contains(alert)).toBe(true);
+  expect(alert.closest(".floating-edit-position")).toBeNull();
+  expect(document.querySelector(".floating-edit-feedback")).toBeNull();
+  expect(rail.contains(alert)).toBe(false);
+  expect(composer.querySelector(".activity-composer-row")).not.toBeNull();
+  expect(briefField).toHaveProperty(
+    "value",
+    "Signature rotation verified locally",
+  );
+  expect(detailsField).toHaveProperty("value", "cargo test -> 28 passed");
+  expect(composer.contains(document.activeElement)).toBe(true);
+
+  fail = false;
+  const retryButton = within(alert).getByRole("button", { name: "Retry" });
+  retryButton.focus();
+  fireEvent.click(retryButton);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("textbox", { name: "New update source" }),
+    ).toBeNull(),
+  );
+  expect(
+    await screen.findByText("Signature rotation verified locally"),
+  ).toBeTruthy();
+});
+
+test("T-UB729: restores composer focus when submitting via Post update drops button focus on failure", async () => {
+  let rejectPost: (reason: Error) => void = () => {};
+  bridge.invoke.mockImplementation((command: string) => {
+    if (command === "activity_feed" || command === "ticket_history")
+      return Promise.resolve([]);
+    if (command === "add_activity_with_details") {
+      return new Promise((_resolve, reject) => {
+        rejectPost = reject;
+      });
+    }
+    return Promise.resolve([]);
+  });
+
+  render(
+    <Activity reference="T-UB729-focus" projects={[]} active trashed={false} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Write an update…" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Markdown source" }),
+  );
+  const briefField = screen.getByRole("textbox", { name: "New update source" });
+  fireEvent.change(briefField, { target: { value: "Keep focus on failure" } });
+
+  const postButton = screen.getByRole("button", { name: "Post update" });
+  postButton.focus();
+  fireEvent.click(postButton);
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      "add_activity_with_details",
+      expect.anything(),
+    ),
+  );
+  // Real browsers blur a disabled submit button to document.body while pending;
+  // jsdom ignores .blur() on disabled buttons, so move focus off and detach.
+  const transient = document.createElement("button");
+  document.body.appendChild(transient);
+  transient.focus();
+  transient.remove();
+  expect(document.activeElement).toBe(document.body);
+  rejectPost(new Error("Read-only workspace"));
+  const alert = await screen.findByRole("alert");
+  const composer = document.querySelector(".activity-composer") as HTMLElement;
+  expect(composer.contains(alert)).toBe(true);
+  await waitFor(() =>
+    expect(composer.contains(document.activeElement)).toBe(true),
+  );
+  expect(document.activeElement).toBe(briefField);
 });

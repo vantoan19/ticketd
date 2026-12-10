@@ -20,81 +20,249 @@
      restyles a container's whole subtree each time it resizes. */
   contain: inline-size layout style;
 }
-:where(
-    .ticket-workspace:not([data-narrow], [data-peek])
-      .ticket-detail:not([data-width~="max-480"])
-  )
-  .detail-document {
-  padding-inline: 40px;
+.detail-scroll > .detail-content:not([data-rail]) > .detail-document {
+  --ticket-document-padding: max(
+    0px,
+    calc(
+      var(--ticket-document-gutter, 32px) - var(--ticket-scrollbar-gutter, 0px)
+    )
+  );
+  padding-inline: var(--ticket-document-padding);
+  max-width: calc(640px + 2 * var(--ticket-document-padding));
 }
-.ticket-workspace[data-peek] .detail-document {
-  padding-top: 28px;
+:where(.ticket-detail[data-width~="max-480"]) .detail-scroll {
+  --ticket-document-gutter: 16px;
 }
 .detail-content[data-rail] {
-  grid-template-columns: minmax(0, 640px) 248px;
+  --ticket-rail-inset: 32px;
+  --ticket-rail-bottom: 96px;
+  grid-template-columns: minmax(0, 640px) clamp(232px, 22vw, 260px);
   justify-content: center;
-  gap: 64px;
-  padding-inline: 32px;
+  gap: clamp(24px, 4vw, 56px);
+  padding-inline: clamp(20px, 3vw, 32px);
+}
+@media (max-width: 1180px) {
+  .detail-content[data-rail] {
+    --ticket-rail-inset: 28px;
+    --ticket-rail-bottom: 84px;
+    grid-template-columns: minmax(0, 640px) 232px;
+    gap: 28px;
+    padding-inline: 24px;
+  }
 }
 .detail-content[data-rail] .detail-document {
-  padding-top: 40px;
+  padding-block: var(--ticket-rail-inset) var(--ticket-rail-bottom);
   padding-inline: 0;
 }
 .ticket-detail-rail {
   position: sticky;
-  top: 48px;
+  top: 20px;
   align-self: start;
   display: grid;
-  gap: 28px;
+  gap: 16px;
   min-width: 0;
-  max-height: calc(100dvh - 128px);
-  margin-top: 48px;
-  padding: 2px;
-  overflow: auto;
-  scrollbar-width: thin;
+  margin-top: var(--ticket-rail-inset);
+  padding: 0 2px 2px;
+  overflow: visible;
 }
 .ticket-rail-properties {
   display: grid;
+  gap: 1px;
+  padding: 8px 8px 6px;
 }
 .ticket-rail-property {
   display: grid;
-  grid-template-columns: 80px minmax(0, 1fr);
+  grid-template-columns: 74px minmax(0, 1fr);
   align-items: start;
   min-width: 0;
+  padding-inline: 2px;
 }
 .ticket-rail-label {
   display: flex;
   align-items: center;
-  min-height: 32px;
+  min-height: 28px;
 }
 .ticket-rail-property .rail-row {
-  min-height: 32px;
+  min-height: 28px;
   width: 100%;
   margin: 0;
-  padding-inline: 8px;
+  padding-inline: 7px;
+  gap: 6px;
   text-align: start;
   white-space: nowrap;
 }
+.ticket-rail-property .rail-row svg,
+.ticket-rail-property .rail-row .ticket-rail-icon-slot {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+}
+.ticket-tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ticket-rail-property .ticket-tags-row {
+  width: 100%;
+  padding-inline-start: 7px;
+}
+.ticket-rail-property .ticket-tags-row > .ticket-command-anchor {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+.ticket-rail-property .rail-row:has(.ticket-context-tags) {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  padding-block: 3px;
+  padding-inline: 0;
+  white-space: normal;
+}
+.ticket-rail-chat-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+.ticket-context-line .ticket-rail-chat-row {
+  width: auto;
+}
+.ticket-rail-chat-icon {
+  position: absolute;
+  inset-inline-start: 7px;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+.ticket-rail-property
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 28px;
+  gap: 6px;
+  padding-inline: 27px 7px;
+}
+.ticket-rail-property
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"]
+  > svg:last-child {
+  margin-inline-start: auto;
+  width: 14px;
+  height: 14px;
+}
+.ticket-context-line .ticket-rail-chat-icon {
+  inset-inline-start: 8px;
+}
+.ticket-context-line
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"] {
+  height: 26px;
+  min-height: 26px;
+  gap: 5px;
+  padding-inline: 26px 8px;
+}
+.ticket-context-line
+  .ticket-rail-chat-row
+  > [data-slot="dropdown-menu-trigger"]
+  > svg:last-child {
+  display: none;
+}
 .ticket-rail-add {
   display: flex;
-  margin-inline-start: 80px;
+  margin-top: 6px;
+  padding-top: 5px;
+  margin-inline-start: 0;
 }
-.ticket-rail-property:has(> .linked-work-disclosure) > * {
-  grid-row: 1;
+.ticket-rail-add > button {
+  width: 100%;
+  justify-content: start;
+  height: 26px;
+  padding-inline: 7px;
+  gap: 5px;
 }
 .ticket-rail-property > .ticket-rail-label {
   grid-column: 1;
 }
-.ticket-rail-property > .linked-work-disclosure {
-  grid-column: 1 / -1;
+.ticket-rail-property > [data-ticket-rail-subtickets] {
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding-inline: 7px;
 }
-.ticket-rail-property > .linked-work-disclosure .ui-disclosure-trigger {
-  width: calc(100% - 80px);
-  margin-inline-start: 80px;
+[data-ticket-rail-subtickets] > [data-icon="inline-end"] {
+  margin-inline-start: auto;
+}
+@media (pointer: fine) {
+  .ticket-rail-property [data-ticket-rail-subtickets],
+  .ticket-rail-property
+    .ticket-rail-chat-row
+    > [data-slot="dropdown-menu-trigger"] {
+    height: 28px;
+    min-height: 28px;
+  }
 }
 .ticket-detail-rail .reference-row[data-density="rail"] {
   margin-inline: 0;
   padding-inline-start: 0;
+}
+.ticket-detail-rail > :is(.ticket-outline, .linked-work) {
+  min-width: 0;
+  padding-inline: 4px;
+}
+.ticket-detail-rail .linked-work > .ui-section-header {
+  min-height: 24px;
+  margin-block-end: 8px;
+}
+.ticket-detail-rail
+  .linked-work
+  :is(.linked-work-disclosure, .linked-work-fold) {
+  > [data-slot="disclosure"] > .ui-disclosure-trigger {
+    min-height: 24px;
+    gap: 5px;
+
+    @media (pointer: coarse) {
+      min-height: 44px;
+    }
+  }
+
+  > [data-slot="disclosure"] > .ui-disclosure-trigger > svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  &.linked-work-disclosure
+    > [data-slot="disclosure"]
+    > .ui-expand
+    > .ui-expand-body
+    > .ui-disclosure-body {
+    padding-inline-start: 0;
+  }
+}
+.ticket-detail-rail .linked-work .linked-work-note {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.ticket-outline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .ticket-outline ul {
   display: grid;
@@ -102,19 +270,30 @@
   padding-inline-start: 0;
   list-style-type: none;
 }
+.ticket-outline li {
+  position: relative;
+}
 .ticket-outline li[data-subsection] .ui-button {
-  padding-inline-start: 24px;
+  padding-inline-start: 20px;
 }
 .ticket-outline .ui-button {
-  display: flex;
+  display: block;
   width: 100%;
-  justify-content: start;
   height: auto;
-  min-height: 28px;
-  padding: 5px 12px;
+  min-height: 24px;
+  padding: 3px 8px 3px 11px;
   text-align: start;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticket-outline > .ui-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  margin-top: 4px;
+  padding: 3px 6px;
 }
 .ticket-blocker-row {
   display: flex;
@@ -135,27 +314,38 @@
 }
 .ticket-parent-line {
   min-width: 0;
-  margin-bottom: 8px;
-}
-.ticket-parent-line > button {
-  display: block;
-  max-width: 100%;
-  line-height: 20px;
-  text-align: start;
+  margin-bottom: 10px;
 }
 .ticket-context-line {
-  --context-gap: 2px;
-  --context-add-width: calc(var(--spacing) * 7);
+  --context-gap: 6px;
+  --context-add-width: 27px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--context-gap);
-  margin: 12px 0 0 -8px;
+  margin: 14px 0 0;
+}
+@media (pointer: coarse) {
+  .ticket-context-line {
+    /* Match the shared touch target when budgeting room on the last chip. */
+    --context-add-width: 44px;
+  }
 }
 .ticket-context-property {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
+}
+/* Leave room for status and blockers when the assignment name runs long. */
+:where(.ticket-detail[data-width~="max-480"])
+  .ticket-context-line:has([data-linked-work-blockers])
+  .ticket-context-property:has(.ticket-context-assignment) {
+  max-width: 40%;
+}
+.ticket-context-property
+  .ticket-command-anchor
+  > span:has(.ticket-context-assignment) {
+  min-width: 0;
 }
 /* Count Add's width on the preceding chip so both wrap together. */
 .ticket-context-property:has(+ .ticket-context-add) {
@@ -169,27 +359,63 @@
     -1 * (var(--context-add-width) + var(--context-gap))
   );
 }
+.ticket-context-property:has(.ticket-tags-row) + .ticket-context-add {
+  align-self: flex-end;
+}
+.ticket-context-add [data-slot="dropdown-menu-trigger"] {
+  height: 26px;
+  width: var(--context-add-width);
+  padding-inline: 7px;
+  gap: 5px;
+}
+.ticket-context-add [data-slot="dropdown-menu-trigger"] > svg {
+  width: 13px;
+  height: 13px;
+}
 .ticket-context-line .rail-row {
   width: auto;
   max-width: 100%;
-  height: 28px;
-  min-height: 28px;
+  height: 26px;
+  min-height: 26px;
   margin: 0;
   padding-inline: 8px;
-  gap: 6px;
+  gap: 5px;
   white-space: nowrap;
+}
+.ticket-context-line .rail-row:has(.ticket-context-tags) {
+  height: auto;
+  padding: 0;
+}
+.ticket-context-line .rail-row-value:has(.ticket-context-tags) {
+  display: flex;
+  overflow: visible;
+}
+.ticket-context-line .rail-row svg,
+.ticket-context-line .rail-row .ticket-rail-icon-slot {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
 }
 .ticket-context-tags {
   display: inline-flex;
+  flex-wrap: wrap;
   max-width: 100%;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+}
+.ticket-context-line .ticket-tags-row {
+  gap: var(--context-gap);
 }
 .ticket-context-tags > [data-slot="badge"] {
   min-width: 0;
   flex-shrink: 1;
 }
 .ticket-subtickets-ring {
+  width: 14px;
+  height: 14px;
+  flex: none;
   fill: none;
   stroke-width: 2;
 }
@@ -228,7 +454,13 @@
 .list-position {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  height: 26px;
+  padding: 0 2px 0 8px;
+}
+.list-position > .ui-button {
+  width: 22px;
+  height: 22px;
 }
 .list-position-text {
   min-width: 3ch;
@@ -318,6 +550,8 @@
 
 .ticket-header-title {
   min-width: 0;
+  margin-inline-start: 4px;
+  padding-inline-start: 10px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
