@@ -108,6 +108,7 @@
 }
 .ticket-rail-property .ticket-tags-row {
   width: 100%;
+  padding-inline-start: 7px;
 }
 .ticket-rail-property .ticket-tags-row > .ticket-command-anchor {
   min-width: 0;
@@ -119,7 +120,7 @@
   max-width: 100%;
   height: auto;
   padding-block: 3px;
-  padding-inline: 2px;
+  padding-inline: 0;
   white-space: normal;
 }
 .ticket-rail-chat-row {
@@ -357,6 +358,9 @@
   margin-inline-start: calc(
     -1 * (var(--context-add-width) + var(--context-gap))
   );
+}
+.ticket-context-property:has(.ticket-tags-row) + .ticket-context-add {
+  align-self: flex-end;
 }
 .ticket-context-add [data-slot="dropdown-menu-trigger"] {
   height: 26px;

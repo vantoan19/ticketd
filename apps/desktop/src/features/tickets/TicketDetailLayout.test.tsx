@@ -628,7 +628,9 @@ test("the description owns its shortcut, and E starts editing", async () => {
   renderDetails({ ...ticket, body: "Some text" });
   const edit = await screen.findByRole("group", { name: "Read description" });
   expect(edit.getAttribute("aria-keyshortcuts")).toBe("E");
-  expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  expect(
+    within(edit).getByRole("button", { name: "Edit description" }),
+  ).toBeTruthy();
   fireEvent.keyDown(document.body, { key: "e" });
   expect(
     await screen.findByRole("button", { name: "Done editing" }),

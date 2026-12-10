@@ -459,10 +459,11 @@ test("subtickets show seven in review, in progress and Todo, with named folds", 
       title: `Done task ${index + 1}`,
       status: "Done",
     })),
+    { reference: "T-C1", title: "Canceled task", status: "Canceled" },
   ];
   bridge({ children });
   renderSection(base);
-  await screen.findByText("3 of 11 done");
+  await screen.findByText("3 of 12 done");
   const linked = within(screen.getByRole("region", { name: "Linked" }));
   expect(
     linked.getByRole("button", {
@@ -498,7 +499,7 @@ test("subtickets show seven in review, in progress and Todo, with named folds", 
   act(() => open.focus());
   fireEvent.keyDown(open, { key: "ArrowRight" });
   const all = await filterGroup.findByRole("radio", {
-    name: "All 11",
+    name: "All 12",
     checked: true,
   });
   fireEvent.keyUp(all, { key: "ArrowRight" });
@@ -568,6 +569,9 @@ test("loaded open subtickets beyond seven remain reachable before paging complet
   const overflow = await screen.findByRole("button", {
     name: "1 more open: T-S21",
   });
+  expect(
+    screen.getByRole("radio", { name: "Open", checked: true }),
+  ).toBeTruthy();
   fireEvent.click(overflow);
   expect(
     screen.getByRole("button", { name: "New open subticket" }),

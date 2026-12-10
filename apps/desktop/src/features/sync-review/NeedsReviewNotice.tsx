@@ -45,6 +45,16 @@ export function NeedsReviewNotice({
   useLayoutEffect(() => {
     reportPresence(hasConflict);
   }, [hasConflict]);
+  const message = conflict && (
+    <>
+      <AlertTitle>Needs review</AlertTitle>
+      <AlertDescription>
+        {fieldList(kind, conflict.fields, conflict.field_labels)}{" "}
+        {conflict.fields.length > 1 ? "were" : "was"} changed on two desktops.
+        This desktop’s version is shown until you choose.
+      </AlertDescription>
+    </>
+  );
   return (
     <>
       {conflict && !hidden && (
@@ -54,17 +64,16 @@ export function NeedsReviewNotice({
           aria-label="Needs review"
           className={className}
         >
-          <AlertTitle>Needs review</AlertTitle>
-          <AlertDescription>
-            {fieldList(kind, conflict.fields, conflict.field_labels)}{" "}
-            {conflict.fields.length > 1 ? "were" : "was"} changed on two
-            desktops. This desktop’s version is shown until you choose.
-          </AlertDescription>
+          {kind === "ticket" ? (
+            <div data-ticket-notice-message="">{message}</div>
+          ) : (
+            message
+          )}
           <AlertActions
             trailing={
               <Button
                 size="compact"
-                variant={primary ? "default" : "paper"}
+                variant={primary && kind !== "ticket" ? "default" : "paper"}
                 onClick={() => setReviewing(conflict)}
               >
                 <GitCompare aria-hidden="true" />

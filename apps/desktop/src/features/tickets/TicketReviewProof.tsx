@@ -80,7 +80,7 @@ export function TicketReviewProof({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="compact"
+                  size="quiet-disclosure"
                   aria-expanded={showAllChecks}
                   aria-controls={openCheckListId}
                   onClick={() => setShowAllChecks((was) => !was)}

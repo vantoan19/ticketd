@@ -1172,7 +1172,11 @@ function RecoveredActivity({
             actions={
               !trashed &&
               edit?.id !== item.note.id && (
-                <UpdateActions {...updateActions} note={item.note} />
+                <UpdateActions
+                  {...updateActions}
+                  note={item.note}
+                  directReply
+                />
               )
             }
           >
@@ -1609,8 +1613,8 @@ function UpdateClamp({
       {(overflows || expanded) && (
         <div className="ui-clamp-toggle ticket-update-clamp-toggle">
           <Button
-            variant="link"
-            size="inline"
+            variant="ghost"
+            size="quiet-disclosure"
             aria-expanded={expanded}
             aria-controls={id}
             onClick={() => setExpanded(!expanded)}
@@ -1683,13 +1687,14 @@ export type UpdateActionsNote = Pick<
 >;
 
 /**
- * An update's "…" (Reply, Edit update, Delete update), revealed on row hover
- * and focus. Delete asks in a small popover anchored to the same "…" (P7).
+ * An update's actions, revealed on row hover and focus. Delete asks in a
+ * small popover anchored to the More button (P7).
  */
 export function UpdateActions<Note extends UpdateActionsNote>({
   note,
   disabled,
   editing,
+  directReply = false,
   confirmingId,
   failure,
   onReply,
@@ -1701,6 +1706,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
   note: Note;
   disabled: boolean;
   editing: boolean;
+  directReply?: boolean;
   confirmingId: string | null;
   failure: FailureDescription | null;
   onReply: (brief: string) => void;
@@ -1719,6 +1725,21 @@ export function UpdateActions<Note extends UpdateActionsNote>({
       className="activity-row-actions"
       data-retained={retainingTrigger || undefined}
     >
+      {directReply && (
+        <IconButton
+          type="button"
+          size="icon-row-action"
+          tooltipSide="top"
+          disabled={disabled || editing}
+          label={`Reply to update from ${formatDateTime(note.reported_at)}`}
+          onClick={() => {
+            onReply(note.brief);
+            focusReplied();
+          }}
+        >
+          <Reply />
+        </IconButton>
+      )}
       <DropdownMenu>
         <ConfirmPopover
           open={confirmingId === note.id}

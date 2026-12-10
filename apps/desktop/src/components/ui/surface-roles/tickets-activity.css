@@ -136,11 +136,6 @@
 .ticket-detail .activity-note .ui-clamp-body[data-overflows]:focus-within {
   mask-image: none;
 }
-.activity-note .ui-clamp-toggle .ui-button {
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-}
 .activity-row-actions {
   opacity: 0;
   transition: opacity var(--dur-2) var(--ease-out);

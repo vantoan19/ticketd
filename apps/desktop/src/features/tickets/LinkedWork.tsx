@@ -782,10 +782,6 @@ function RelationshipGroup({
   const showSubticketControls = kind === "subticket" && total > 5;
   const hasSubticketFilter = showSubticketControls && openRows.length > 0;
   const showAll = !hasSubticketFilter || filter?.[0];
-  const openFilterCount =
-    kind === "subticket"
-      ? Math.max(openRows.length, total - doneCount)
-      : openCount;
   const progressBar = showSubticketControls && (
     <Progress aria-label="Subticket completion" value={doneCount} max={total} />
   );
@@ -796,7 +792,7 @@ function RelationshipGroup({
       value={showAll ? "all" : "open"}
       onValueChange={(value) => filter[1](value === "all")}
       options={[
-        { value: "open", label: `Open ${openFilterCount}` },
+        { value: "open", label: partial ? "Open" : `Open ${openCount}` },
         { value: "all", label: `All ${total}` },
       ]}
     />

@@ -207,10 +207,10 @@
   margin-top: 8px;
 }
 
-/* An update's "…" waits in its slot until the row is hovered, focused or
-   open, so the timeline is not a column of identical icons (DB-16). */
+/* Keep the row actions quiet until the row is hovered, focused or open. */
 .activity-row-actions {
   display: inline-flex;
+  gap: 2px;
   pointer-events: none;
 }
 .activity [data-slot="spine-row"][data-update-id]:hover .activity-row-actions,
@@ -303,12 +303,8 @@
   margin: -2px;
   padding: 2px;
 }
-.ticket-update-clamp-toggle .ui-button {
-  gap: 4px;
-}
-.ticket-update-clamp-toggle .ui-button svg {
-  width: 12px;
-  height: 12px;
+.ticket-update-clamp-toggle {
+  margin-inline-start: -6px;
 }
 
 /* 5D 1px Spine-Aligned Timeline layout. */

@@ -45,20 +45,22 @@ export function SourceUnavailableNotice({
       aria-label={notice.title}
       className="mb-6"
     >
-      <AlertTitle>
-        {notice.canRetry === false && source.provider_icon_svg && (
-          <SourceIcon svg={source.provider_icon_svg} size={16} />
-        )}
-        {notice.title}
-      </AlertTitle>
-      <AlertDescription>
-        {notice.detail.split(source.display).map((part, index) => (
-          <span key={index}>
-            {index > 0 && <code>{source.display}</code>}
-            {part}
-          </span>
-        ))}
-      </AlertDescription>
+      <div data-ticket-notice-message="">
+        <AlertTitle>
+          {notice.canRetry === false && source.provider_icon_svg && (
+            <SourceIcon svg={source.provider_icon_svg} size={16} />
+          )}
+          {notice.title}
+        </AlertTitle>
+        <AlertDescription>
+          {notice.detail.split(source.display).map((part, index) => (
+            <span key={index}>
+              {index > 0 && <code>{source.display}</code>}
+              {part}
+            </span>
+          ))}
+        </AlertDescription>
+      </div>
       <AlertActions
         leading={
           <>

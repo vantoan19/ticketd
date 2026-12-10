@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, Circle } from "lucide-react";
+import { Check, LoaderCircle, Circle, Pencil } from "lucide-react";
 import { ticketDraftKey } from "./ticket-draft";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -266,10 +266,11 @@ function RecoveredTicketEditor({
   const immediate = useRef(false);
   const [bodyFocus, setBodyFocus] = useState(0);
   const [bodyCaret, setBodyCaret] = useState<string | undefined>();
-  const [bodyMode, setBodyMode] = useState<"unopened" | "editing" | "reading">(
-    "unopened",
-  );
-  const editingBody = bodyMode === "editing";
+  const [bodyMode, setBodyMode] = useState<
+    "unopened" | "editing" | "editing-from-action" | "reading"
+  >("unopened");
+  const editingBody =
+    bodyMode === "editing" || bodyMode === "editing-from-action";
   // The rail's Documents offer "Edit description" for a Document the description mentions.
   const reference = ticket.reference;
   useEffect(() => {
@@ -287,6 +288,7 @@ function RecoveredTicketEditor({
     return () => window.removeEventListener("ticketd:edit-description", edit);
   }, [reference, blockedReason]);
   const editButton = useRef<HTMLElement>(null);
+  const visibleEditButton = useRef<HTMLButtonElement>(null);
   // E edits the description of the ticket in view, unless typing or another dialog has focus.
   useEffect(() => {
     if (!active) return;
@@ -356,7 +358,7 @@ function RecoveredTicketEditor({
     // Judge the mention against the saved body the core computed it from.
     setShown({ mention, body: ticket.body });
     // The rendered description is hidden while editing; a mention returns to it.
-    if (bodyMode === "editing") setBodyMode("reading");
+    if (editingBody) setBodyMode("reading");
   } else if (shown && (!mention || editingBody || shown.body !== ticket.body)) {
     setShown(null);
   }
@@ -666,6 +668,7 @@ function RecoveredTicketEditor({
   }
   function finishEditing() {
     const previousFocus = document.activeElement;
+    const preferVisibleEdit = bodyMode === "editing-from-action";
     setBodyMode("reading");
     window.requestAnimationFrame(() => {
       // Closing hides the editor and can leave focus on the body. Respect any
@@ -673,8 +676,12 @@ function RecoveredTicketEditor({
       if (
         document.activeElement === document.body ||
         document.activeElement === previousFocus
-      )
-        editButton.current?.focus({ preventScroll: true });
+      ) {
+        const target =
+          (preferVisibleEdit ? visibleEditButton.current : null) ??
+          editButton.current;
+        target?.focus({ preventScroll: true });
+      }
     });
   }
   const onEscapeEditing = useEffectEvent((event: KeyboardEvent) => {
@@ -946,6 +953,19 @@ function RecoveredTicketEditor({
                         ticketId={ticket.id}
                         source={rendered}
                         {...(!blockedReason && {
+                          editAction: (
+                            <Button
+                              type="button"
+                              ref={visibleEditButton}
+                              variant="ghost"
+                              size="quiet"
+                              aria-label="Edit description"
+                              onClick={() => setBodyMode("editing-from-action")}
+                            >
+                              <Pencil aria-hidden="true" />
+                              Edit
+                            </Button>
+                          ),
                           onChange: (body: string) =>
                             edit({
                               ...draft,

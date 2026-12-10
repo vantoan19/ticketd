@@ -815,6 +815,18 @@
   line-height: var(--text-preview-line);
   font-weight: 500;
 }
+.ui-button.ui-button-quiet-disclosure {
+  min-height: 22px;
+  gap: 4px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+@media (pointer: coarse) {
+  .ui-button.ui-button-quiet-disclosure {
+    min-height: 44px;
+  }
+}
 .ui-button-icon-quiet {
   min-width: 26px;
 }
@@ -846,7 +858,11 @@
   color: var(--foreground);
   background: var(--accent);
 }
-.ui-button-ghost:where(.ui-button-quiet, .ui-button-icon-quiet):hover {
+.ui-button-ghost:where(
+    .ui-button-quiet,
+    .ui-button-icon-quiet,
+    .ui-button-quiet-disclosure
+  ):hover {
   background: var(--hover);
 }
 .ui-button-secondary {

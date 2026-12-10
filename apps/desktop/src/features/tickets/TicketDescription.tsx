@@ -30,6 +30,7 @@ type Props = Pick<
 > & {
   ticketId: string;
   peek?: boolean;
+  editAction?: ReactNode;
   mention?:
     (NonNullable<MarkdownProps["mention"]> & { key: number }) | undefined;
 };
@@ -129,7 +130,12 @@ function descriptionSearch(
   };
 }
 
-function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
+function TicketDescriptionReading({
+  ticketId,
+  peek,
+  editAction,
+  ...markdown
+}: Props) {
   const { source, mention } = markdown;
   const { acceptance, folds } = useMemo(
     () => describeTicketMarkdown(source, peek),
@@ -416,6 +422,9 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
           </Button>
         </div>
       )}
+      {editAction && (
+        <div className="ticket-description-edit">{editAction}</div>
+      )}
       <MarkdownDocument
         {...markdown}
         ranges={ranges}
@@ -432,7 +441,7 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="compact-wrap"
+                    size="quiet-disclosure"
                     aria-expanded={showCompletedCriteria}
                     onClick={() => setShowCompletedCriteria((open) => !open)}
                   >

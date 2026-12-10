@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -743,36 +744,49 @@ test("an empty composer offers Cancel and says why Post is disabled", async () =
   expect(screen.getByRole("button", { name: "Write an update…" })).toBeTruthy();
 });
 
-test("Reply starts a new update with a quote of the one it answers", async () => {
-  bridge.invoke.mockImplementation(async (command: string) => {
-    if (command === "activity_feed")
-      return [
-        {
-          type: "authored",
-          activity: {
-            ...note,
-            brief: "Found the cause. More detail follows.",
-            editing_agent: null,
+test.each(["row", "menu"] as const)(
+  "Reply from the %s starts a new update with the original quote",
+  async (entryPoint) => {
+    bridge.invoke.mockImplementation(async (command: string) => {
+      if (command === "activity_feed")
+        return [
+          {
+            type: "authored",
+            activity: {
+              ...note,
+              brief: "Found the cause. More detail follows.",
+              editing_agent: null,
+            },
           },
-        },
-      ];
-    if (command === "ticket_history") return [];
-    throw new Error(`Unexpected ${command}`);
-  });
-  render(<Activity {...props} reference="T-KQ24" />);
-  await screen.findByText("Found the cause. More detail follows.");
-  fireEvent.pointerDown(
-    screen.getByRole("button", { name: /Actions for update from/ }),
-    { button: 0, ctrlKey: false },
-  );
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Reply" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Edit Markdown source" }),
-  );
-  expect(
-    screen.getByRole("textbox", { name: "New update source" }),
-  ).toHaveProperty("value", expect.stringContaining("> Re: Found the cause"));
-});
+        ];
+      if (command === "ticket_history") return [];
+      throw new Error(`Unexpected ${command}`);
+    });
+    render(<Activity {...props} reference="T-KQ24" />);
+    await screen.findByText("Found the cause. More detail follows.");
+    if (entryPoint === "row") {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Reply to update from/ }),
+      );
+      const composer = await screen.findByRole("textbox", {
+        name: "New update rich text",
+      });
+      await waitFor(() => expect(document.activeElement).toBe(composer));
+    } else {
+      fireEvent.pointerDown(
+        screen.getByRole("button", { name: /Actions for update from/ }),
+        { button: 0, ctrlKey: false },
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Reply" }));
+    }
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit Markdown source" }),
+    );
+    expect(
+      screen.getByRole("textbox", { name: "New update source" }),
+    ).toHaveProperty("value", expect.stringContaining("> Re: Found the cause"));
+  },
+);
 
 test("changes made together share one row, and Updates hides the rows", async () => {
   const added = (name: string, id: number) => ({

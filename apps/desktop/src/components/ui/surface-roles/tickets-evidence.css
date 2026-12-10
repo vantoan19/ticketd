@@ -254,6 +254,41 @@
   border-block-start: 1px solid var(--hairline);
 }
 
+.ticket-detail
+  .evidence-proof-tray
+  :is(
+    .pull-request-check-row,
+    .pull-request-check-list + .pull-request-check-summary
+  ) {
+  border-block-start: 0;
+}
+
+.ticket-detail
+  .evidence-proof-tray
+  :is(
+    .pull-request-check-header,
+    .pull-request-check-header > [data-slot="button"],
+    .pull-request-check-row,
+    .pull-request-check-row > [data-slot="button"],
+    .pull-request-check-summary
+  ) {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.ticket-detail
+  .evidence-proof-tray
+  .pull-request-check-row
+  > [data-slot="button"] {
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+.ticket-detail .evidence-proof-tray .pull-request-check-status {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .pull-request-check-icon {
   color: var(--muted-foreground);
 }

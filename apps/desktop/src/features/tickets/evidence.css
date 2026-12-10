@@ -442,6 +442,12 @@
   padding: 0;
 }
 
+.ticket-detail .evidence-proof-tray .pull-request-check-list {
+  display: grid;
+  row-gap: 5px;
+  margin-block-end: 6px;
+}
+
 .pull-request-check-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -450,9 +456,34 @@
   min-height: 30px;
 }
 
+.ticket-detail .evidence-proof-tray .pull-request-check-row {
+  min-height: 0;
+}
+
+.ticket-detail
+  .evidence-proof-tray
+  .pull-request-check-row
+  > [data-slot="button"] {
+  gap: 6px;
+}
+
 .pull-request-check-summary {
   justify-content: space-between;
   min-height: 28px;
+}
+
+@media (pointer: coarse) {
+  .ticket-detail
+    .evidence-proof-tray
+    :is(
+      .pull-request-check-header,
+      .pull-request-check-row,
+      .pull-request-check-fold
+    )
+    > [data-slot="button"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .pull-request-check-other {

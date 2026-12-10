@@ -39,6 +39,36 @@
   min-height: 48px;
   overflow-wrap: anywhere;
 }
+.ticket-description-edit {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-end: 4px;
+}
+.ticket-acceptance-toggle {
+  margin-block-start: 8px;
+  margin-inline-start: -6px;
+}
+@media (pointer: fine) {
+  .ticket-description:has(> .ticket-description-edit) {
+    display: flow-root;
+  }
+  .ticket-description:has(
+      > .markdown-document > :is(h1, h2, h3, h4, h5, h6):first-child
+    )
+    > .ticket-description-edit {
+    float: inline-end;
+    margin-block-end: 0;
+    margin-inline-start: 8px;
+  }
+  .ticket-description-edit .ui-button {
+    min-height: 24px;
+  }
+}
+@media (pointer: coarse) {
+  .ticket-description-edit .ui-button {
+    min-height: 44px;
+  }
+}
 .editor-body {
   --text-editor: var(--text-doc);
   --text-editor-line: var(--text-doc-line);

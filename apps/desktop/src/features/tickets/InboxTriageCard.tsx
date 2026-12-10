@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { client, type Evidence, type Ticket } from "@/lib/api/client";
+import { classifyGithubPullRequest } from "@/lib/api/github-pull-requests";
 import { ofTotal, plural } from "@/lib/format";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { inboxClient } from "@/lib/api/inbox";
@@ -124,9 +125,11 @@ export function InboxTriageCard() {
       : { brief: latestBrief, markdown: markdownBrief !== null };
   // Reply quotes the brief as written.
   const brief = shown.brief;
+  const isReview = entry?.kind === "status" && entry.to_value === "In review";
   const [evidenceState, setEvidenceState] = useState<{
     reference: string;
     items: Evidence[];
+    reviewPrNumber: number | null;
     error: FailureDescription | null;
   } | null>(null);
   const [evidenceAttempt, setEvidenceAttempt] = useState(0);
@@ -134,7 +137,14 @@ export function InboxTriageCard() {
     if (!reference) return;
     let active = true;
     void client.evidence(reference, 0).then(
-      (items) => {
+      async (items) => {
+        if (!active) return;
+        const reviewPr = isReview
+          ? items.find((item) => item.kind === "pull_request")
+          : undefined;
+        const key = reviewPr
+          ? await classifyGithubPullRequest(reviewPr.value).catch(() => null)
+          : null;
         if (active)
           setEvidenceState({
             reference,
@@ -142,6 +152,7 @@ export function InboxTriageCard() {
               (item) =>
                 item.kind === "pull_request" || item.kind === "verification",
             ),
+            reviewPrNumber: key?.number ?? null,
             error: null,
           });
       },
@@ -150,6 +161,7 @@ export function InboxTriageCard() {
           setEvidenceState({
             reference,
             items: [],
+            reviewPrNumber: null,
             error: describeFailure(reason, "load the evidence"),
           });
       },
@@ -157,8 +169,7 @@ export function InboxTriageCard() {
     return () => {
       active = false;
     };
-  }, [reference, evidenceAttempt]);
-  const isReview = entry?.kind === "status" && entry.to_value === "In review";
+  }, [reference, isReview, evidenceAttempt]);
   const isReminder = entry?.kind === "reminder";
   const activeReview = Boolean(
     isReview && !ticket?.trashed && ticket?.status === "In review",
@@ -343,6 +354,9 @@ export function InboxTriageCard() {
     evidenceState?.reference === reference &&
     (evidenceState.error !== null || evidenceState.items.length > 0);
   const proofInHeader = isReview && hasEvidence && !evidenceState.error;
+  const reviewPrLabel = evidenceState?.reviewPrNumber
+    ? `#${evidenceState.reviewPrNumber}`
+    : "PR";
   const reviewVerifications = proofInHeader
     ? evidenceState.items.filter((item) => item.kind === "verification")
     : [];
@@ -378,14 +392,18 @@ export function InboxTriageCard() {
                 <Button
                   variant="link"
                   size="inline"
+                  aria-label={
+                    proofInHeader
+                      ? `${reviewPrLabel} · ${item.name || item.value}`
+                      : undefined
+                  }
                   data-triage-evidence-item=""
                   onClick={() =>
                     void workspaceClient
                       .openLink(item.value)
                       .catch((reason: unknown) =>
                         setEvidenceState({
-                          reference: evidenceState.reference,
-                          items: evidenceState.items,
+                          ...evidenceState,
                           error: describeFailure(reason, "open the evidence"),
                         }),
                       )
@@ -395,7 +413,9 @@ export function InboxTriageCard() {
                     className="size-3.5 shrink-0 text-icon-positive"
                     aria-hidden="true"
                   />
-                  <span className="truncate">{item.name || item.value}</span>
+                  <span className="truncate">
+                    {proofInHeader ? reviewPrLabel : item.name || item.value}
+                  </span>
                 </Button>
               ) : (
                 <span data-triage-evidence-item="">

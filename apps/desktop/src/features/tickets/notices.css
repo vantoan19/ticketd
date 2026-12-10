@@ -148,3 +148,56 @@
     margin-inline-start: 0;
   }
 }
+
+.ticket-notices .ui-notice:has(> [data-ticket-notice-message]) {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ticket-notices [data-ticket-notice-message] {
+  position: relative;
+  flex: 1 1 230px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ticket-notices
+  [data-ticket-notice-message]:has(
+    > .ui-notice-title > [data-slot="status-dot"]
+  ) {
+  padding-inline-start: 18px;
+}
+.ticket-notices
+  [data-ticket-notice-message]
+  .ui-notice-title
+  > [data-slot="status-dot"] {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-start: 0;
+}
+.ticket-notices
+  [data-ticket-notice-message]
+  :is(.ui-notice-title, .ui-notice-description) {
+  display: inline;
+  white-space: normal;
+}
+.ticket-notices [data-ticket-notice-message] .ui-notice-title > svg {
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline-end: 5px;
+}
+.ticket-notices
+  .ui-notice:has(> [data-ticket-notice-message])
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.ticket-notices .ui-footer-leading {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .ticket-notices .ui-footer-trailing .ui-button {
+    min-height: 44px;
+  }
+}

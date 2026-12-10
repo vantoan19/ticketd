@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { test, vi, expect, afterEach } from "vitest";
 import { TicketEditor } from "@/features/tickets/TicketEditor";
+import { revealTicketDescription } from "@/features/tickets/description-navigation";
 import type { Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
@@ -305,6 +306,49 @@ test("focuses the description on entry and reentry for rich and source documents
     expect(document.activeElement).toBe(editable);
     cleanup();
   }
+});
+
+test("the visible description edit action restores focus after editing", async () => {
+  vi.useFakeTimers();
+  render(
+    <TicketEditor
+      ticket={{ ...initial, body: "## Overview\n\nEditable description" }}
+      onSaved={vi.fn()}
+    />,
+  );
+  const edit = () => screen.getByRole("button", { name: "Edit description" });
+  fireEvent.click(edit());
+  await act(async () => {
+    await import("@/features/markdown/MarkdownEditor");
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Description rich text" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Done editing" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  expect(document.activeElement).toBe(edit());
+  expect(screen.getByRole("heading", { name: "Overview" })).toBeTruthy();
+
+  fireEvent.click(edit());
+  act(() => revealTicketDescription(initial.id, { headingOffset: 0 }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Overview" }),
+  );
+  await editDescription();
+  fireEvent.click(screen.getByRole("button", { name: "Done editing" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("group", { name: "Read description" }),
+  );
+  expect(bridge.invoke).not.toHaveBeenCalled();
 });
 
 test("navigates references in Markdown text while leaving code and links alone", async () => {

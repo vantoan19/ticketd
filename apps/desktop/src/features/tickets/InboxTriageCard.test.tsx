@@ -180,13 +180,15 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
         {
           id: "ev-1",
           kind: "pull_request",
-          name: "PR #42",
+          name: "Restore ownership checks on workflow updates",
           value: "https://github.com/acme/repo/pull/42",
           created_at: "2026-12-01T10:00:00Z",
           updated_at: "2026-12-01T10:00:00Z",
           editing_agent: "claude-code",
         },
       ];
+    if (command === "classify_github_pull_request")
+      return { repository: "acme/repo", number: 42 };
     if (command === "show_ticket") return reviewTicket;
     if (command === "change_ticket") return { ...reviewTicket, status: "Done" };
     return undefined;
@@ -209,14 +211,13 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
 
     const region = screen.getByRole("region", { name: "Inbox triage" });
     const prButton = await within(region).findByRole("button", {
-      name: "PR #42",
+      name: "#42 · Restore ownership checks on workflow updates",
     });
+    expect(prButton.textContent).toBe("#42");
     const proof = within(region).getByRole("group", {
       name: "Review evidence",
     });
-    expect(within(proof).getByRole("button", { name: "PR #42" })).toBe(
-      prButton,
-    );
+    expect(proof.contains(prButton)).toBe(true);
     const verificationTrigger = within(proof).getByRole("group", {
       name: "2 verification records",
     });

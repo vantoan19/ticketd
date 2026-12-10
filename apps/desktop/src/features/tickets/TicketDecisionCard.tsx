@@ -782,7 +782,7 @@ function ReportClamp({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="quiet-disclosure"
             aria-expanded={expanded}
             aria-controls={proseId}
             onClick={() =>

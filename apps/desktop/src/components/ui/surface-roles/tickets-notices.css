@@ -15,7 +15,20 @@
 .ticket-notices .ui-notice.ui-notice-error {
   background: var(--error-surface);
   color: var(--error-foreground);
-  box-shadow: inset 0 0 0 1px var(--destructive);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--destructive) 18%, transparent);
+}
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .ticket-notices
+  .ui-notice.ui-notice-error {
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--destructive) 34%, transparent);
+}
+.ticket-notices [data-ticket-notice-message] .ui-notice-title::after {
+  content: " · ";
+  white-space: pre;
+  color: var(--muted-foreground);
+  font-weight: 400;
 }
 .ticket-notices .ui-notice-title {
   color: var(--foreground);

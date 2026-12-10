@@ -92,7 +92,7 @@
   .ticket-rail-chat-row
   > [data-slot="dropdown-menu-trigger"][data-state="open"] {
   background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
+  box-shadow: var(--shadow-tray);
 }
 .ticket-rail-property .rail-row:has(.ticket-context-tags),
 .ticket-rail-property
@@ -136,7 +136,7 @@
 .ticket-rail-add > button:hover {
   background: var(--sheet);
   color: var(--foreground);
-  box-shadow: var(--shadow-sheet);
+  box-shadow: var(--shadow-tray);
 }
 .ticket-context-line .rail-row:not(:has(.ticket-context-tags)),
 .ticket-context-add [data-slot="dropdown-menu-trigger"],

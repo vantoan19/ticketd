@@ -61,9 +61,8 @@
 }
 
 .ticket-report-meta .ui-button,
-.ticket-report-proof .ui-button,
+.ticket-report-proof .ui-button:not(.ui-button-quiet-disclosure),
 .ticket-review-ribbon-actions .ui-button,
-.ticket-open-checks-toggle .ui-button,
 .ticket-decision-lip [data-slot="button"] {
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
@@ -80,9 +79,7 @@
 .ticket-report-proof[data-review] {
   border-top: 1px solid var(--hairline);
 }
-.ticket-report-proof[data-review] > .ui-button,
-.ticket-report-toggle .ui-button,
-.ticket-report-proof .ticket-open-checks-toggle .ui-button {
+.ticket-report-proof[data-review] > .ui-button {
   font-size: var(--text-caption);
   line-height: var(--text-preview-line);
   font-weight: 500;
@@ -126,11 +123,6 @@
 :is(:root[data-theme="dark"], [data-theme-preview="dark"])
   .ticket-decision-prose[data-clamped] {
   --ticket-report-fade-start: 72%;
-}
-
-.ticket-report-toggle .ui-button,
-.ticket-open-checks-toggle .ui-button {
-  color: var(--muted-foreground);
 }
 
 .ticket-decision-report .markdown-document {
