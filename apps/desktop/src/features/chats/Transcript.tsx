@@ -466,7 +466,7 @@ function UserMessage({
           <Button
             variant="ghost"
             size="inline"
-            className="chat-you-more"
+            data-chat-you-more=""
             aria-expanded={more}
             onClick={() => setMore(!more)}
           >

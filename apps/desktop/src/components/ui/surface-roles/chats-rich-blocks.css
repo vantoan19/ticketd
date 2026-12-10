@@ -136,7 +136,9 @@
   line-height: var(--text-caption-line);
   font-weight: 400;
   cursor: pointer;
-  transition: color var(--dur-1) var(--ease-out);
+  transition:
+    color var(--dur-1) var(--ease-out),
+    background var(--dur-1) var(--ease-out);
 }
 
 .rich-card-view-btn:hover {
@@ -144,6 +146,7 @@
 }
 
 .rich-card-view-btn[aria-pressed="true"] {
+  background: var(--accent);
   color: var(--foreground);
   font-weight: 500;
 }

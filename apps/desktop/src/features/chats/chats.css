@@ -604,7 +604,7 @@
 .chat-you code.inline-code {
   padding: 1px 4px;
 }
-.chat-you-more {
+[data-chat-you-more] {
   padding: 1px 4px;
 }
 /* Copy sits in the free space at the bubble's left, on its bottom line, so the
@@ -696,7 +696,7 @@
 }
 @media (pointer: coarse) {
   .turn-actions-bar > [data-slot="button"],
-  .chat-you-more {
+  [data-chat-you-more] {
     min-width: 44px;
     min-height: 44px;
   }

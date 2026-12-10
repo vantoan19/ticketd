@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, ChartNoAxesColumn } from "lucide-react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -345,7 +345,10 @@ export function InlineVisualCard({
     <section className="rich-card" aria-label={data.title}>
       <div className="rich-card-head">
         <div className="rich-card-head-text">
-          <div className="rich-card-title">{data.title}</div>
+          <div className="rich-card-title rich-chart-title">
+            <ChartNoAxesColumn aria-hidden size={14} />
+            <span>{data.title}</span>
+          </div>
           {data.subtitle && (
             <div className="rich-card-subtitle">{data.subtitle}</div>
           )}

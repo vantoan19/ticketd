@@ -170,13 +170,13 @@
   line-height: var(--text-doc-line);
   white-space: pre-wrap;
 }
-.chat-you-more.ui-button {
+[data-chat-you-more].ui-button {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   border-radius: var(--radius-segment);
 }
-.chat-you-more.ui-button:hover {
+[data-chat-you-more].ui-button:hover {
   color: var(--foreground);
   background: var(--accent);
 }
