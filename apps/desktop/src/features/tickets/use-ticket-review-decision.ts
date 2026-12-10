@@ -55,6 +55,22 @@ export function openBlockersLabel(openBlockerCount: number): string {
   return `${plural(openBlockerCount, "blocker")} still open`;
 }
 
+export function completeTicketReview(
+  reference: string,
+  reviewNumber: number,
+  requestId: string,
+) {
+  return client.changeTicket(
+    reference,
+    {
+      status: "Done",
+      expected_status: "In review",
+      expected_status_history_number: reviewNumber,
+    },
+    requestId,
+  );
+}
+
 type ReviewQueue = readonly Pick<Ticket, "reference" | "status">[];
 export type ReadReviewQueue = (fresh?: boolean) => Promise<ReviewQueue>;
 
@@ -335,15 +351,7 @@ export function useTicketReviewDecision(
           : undefined;
         let updated =
           sent?.ticket ??
-          (await client.changeTicket(
-            reference,
-            {
-              status: "Done",
-              expected_status: "In review",
-              expected_status_history_number: reviewNumber,
-            },
-            request,
-          ));
+          (await completeTicketReview(reference, reviewNumber, request));
         if (mayReplay) {
           // An identical retry can return an earlier receipt after the ticket
           // moves on. Confirm that receipt before showing it as the outcome.

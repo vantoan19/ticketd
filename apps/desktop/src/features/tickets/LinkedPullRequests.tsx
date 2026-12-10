@@ -1,4 +1,12 @@
-import { useContext, useId, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowUpRight,
   ChevronDown,
@@ -56,10 +64,36 @@ export function LinkedPullRequests({
   const listId = useId();
   const [showFolded, setShowFolded] = useState(false);
   const navigateSettings = useContext(SettingsNavigation);
+  const foldButton = useRef<HTMLButtonElement>(null);
+  const removedFocusedRow = useRef<string | null>(null);
+  const trackRowFocus = useCallback((row: HTMLLIElement | null) => {
+    if (!row) return;
+    return () => {
+      const document = row.ownerDocument;
+      if (document.hasFocus() && row.contains(document.activeElement)) {
+        removedFocusedRow.current = row.dataset.pullRequestId ?? null;
+      }
+    };
+  }, []);
+  const { primary, folded, foldLabel, hideLabel, allMerged } =
+    partitionPullRequests(links, watches);
+  useLayoutEffect(() => {
+    const removed = removedFocusedRow.current;
+    removedFocusedRow.current = null;
+    const button = foldButton.current;
+    // Observations can move a focused row into the closed disclosure.
+    if (
+      removed &&
+      button &&
+      !button.closest("[hidden], [inert]") &&
+      button.ownerDocument.activeElement === button.ownerDocument.body &&
+      folded.some((link) => pullRequestId(link.key) === removed)
+    ) {
+      button.focus();
+    }
+  }, [folded]);
   if (links.length === 0) return null;
 
-  const { primary, folded, foldLabel, hideLabel, allClosed } =
-    partitionPullRequests(links, watches);
   const shown = showFolded ? [...primary, ...folded] : primary;
 
   function renderPullRequestRow(link: LinkedPullRequest) {
@@ -85,7 +119,13 @@ export function LinkedPullRequests({
     const githubUrl = `https://${githubHost}/${link.key.repository}/pull/${link.key.number}`;
     const stateKey = observation?.state ?? "unknown";
     return (
-      <li key={rowId} className="pull-request-row" aria-busy={loading}>
+      <li
+        key={rowId}
+        ref={trackRowFocus}
+        data-pull-request-id={rowId}
+        className="pull-request-row"
+        aria-busy={loading}
+      >
         {problem && (
           <PullRequestNotice
             problem={problem}
@@ -209,6 +249,7 @@ export function LinkedPullRequests({
       </ul>
       {folded.length > 1 && (
         <button
+          ref={foldButton}
           type="button"
           className="evidence-tray-fold"
           aria-expanded={showFolded}
@@ -223,10 +264,10 @@ export function LinkedPullRequests({
             )}
             <span>{showFolded ? hideLabel : foldLabel}</span>
           </span>
-          {allClosed ? (
-            <StatusDot tone="neutral" size={6} />
-          ) : (
+          {allMerged ? (
             <span className="pull-request-merged-dot" aria-hidden="true" />
+          ) : (
+            <StatusDot tone="neutral" size={6} />
           )}
         </button>
       )}

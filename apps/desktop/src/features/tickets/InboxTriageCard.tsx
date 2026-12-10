@@ -56,6 +56,7 @@ import { requestTicketUpdate } from "./activity-composer-request";
 import { RailRow } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
 import {
+  completeTicketReview,
   openBlockersLabel,
   orderPrerequisiteBlockers,
   reviewDoneButtonVariant,
@@ -243,19 +244,30 @@ export function InboxTriageCard() {
     const id = crypto.randomUUID();
     const undoId = crypto.randomUUID();
     if (isReview) {
-      let before: string | undefined;
+      if (!ticket) return;
+      const reviewNumber = ticket.status_history_number ?? 0;
+      let completionNumber = 0;
       void perform(
         `Moved ${reference} to Done`,
         async () => {
-          before ??= (await client.showTicket(reference)).status;
-          return client.changeTicket(reference, { status: "Done" }, id);
+          const updated = await completeTicketReview(
+            reference,
+            reviewNumber,
+            id,
+          );
+          completionNumber = updated.status_history_number ?? 0;
+          return updated;
         },
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
         // that this review needs you again follows, and fails on its own.
         () =>
           client.changeTicket(
             reference,
-            { status: before ?? "In review" },
+            {
+              status: "In review",
+              expected_status: "Done",
+              expected_status_history_number: completionNumber,
+            },
             undoId,
           ),
         undefined,

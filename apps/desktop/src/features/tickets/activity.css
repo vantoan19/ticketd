@@ -303,7 +303,9 @@
   margin: -2px;
   padding: 2px;
 }
-.ticket-update-clamp-toggle {
+.activity-note
+  [data-slot="clamp"][data-variant="quiet-disclosure"]
+  > .ui-clamp-toggle {
   margin-inline-start: -6px;
 }
 

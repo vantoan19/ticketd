@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { test, vi, expect, afterEach } from "vitest";
 import { TicketEditor } from "@/features/tickets/TicketEditor";
+import { TicketSendBackForm } from "@/features/tickets/TicketSendBackForm";
 import { revealTicketDescription } from "@/features/tickets/description-navigation";
 import type { Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -881,6 +882,14 @@ test("T-UB728: Escape inside #detail outside contenteditable exits TicketEditor 
     expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
     expect(windowKey).not.toHaveBeenCalled();
 
+    await editDescription();
+    const title = screen.getByRole("textbox", { name: "Title" });
+    title.focus();
+    fireEvent.keyDown(title, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
+    expect(document.activeElement).toBe(title);
+    expect(windowKey).not.toHaveBeenCalled();
+
     // When a portaled dialog/popover is open, Escape must NOT exit TicketEditor.
     await editDescription();
     const popover = document.createElement("div");
@@ -897,6 +906,44 @@ test("T-UB728: Escape inside #detail outside contenteditable exits TicketEditor 
   } finally {
     window.removeEventListener("keydown", windowKey);
   }
+});
+
+test("Escape finishes Description editing before dismissing the focused Send back form", async () => {
+  function ReviewEditor() {
+    const [brief, setBrief] = useState<string | null>("Send back draft");
+    return (
+      <div className="ticket-detail">
+        <TicketEditor ticket={initial} onSaved={vi.fn()}>
+          {brief !== null && (
+            <TicketSendBackForm
+              field={null}
+              brief={brief}
+              sourceName={undefined}
+              pending={false}
+              disabled={false}
+              onChange={setBrief}
+              onSubmit={vi.fn()}
+              onCancel={() => setBrief(null)}
+            />
+          )}
+        </TicketEditor>
+      </div>
+    );
+  }
+
+  render(<ReviewEditor />);
+  await editDescription();
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "What needs to change?",
+  });
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("Send back draft");
+
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("form", { name: "Send work back" })).toBeNull();
 });
 
 test("T-UB730: body conflict editing clears negative margins so Your unsaved draft never collides with editor focus border", async () => {

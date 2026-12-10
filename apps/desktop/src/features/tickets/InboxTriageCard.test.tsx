@@ -23,6 +23,7 @@ import { AgentContext } from "./ticket-agent-context";
 import type { Entry } from "./inboxModel";
 import { onTicketUpdate } from "./activity-composer-request";
 import { ariaKeyShortcuts } from "@/lib/shortcuts";
+import type { StatusLine } from "@/components/ui/use-status-line";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 const opener = vi.hoisted(() => ({
@@ -71,6 +72,7 @@ function card(
   selected: Entry,
   record: Ticket,
   update: LatestUpdate | null = null,
+  show: StatusLine["show"] = () => {},
 ): ReactNode {
   const selection: TriageSelection = { kind: "entry", entry: selected };
   return (
@@ -88,7 +90,7 @@ function card(
         <InboxTriageContext
           value={{
             selection,
-            line: { show: () => {}, dismiss: () => {} },
+            line: { show, dismiss: () => {} },
             chatId: null,
             position: null,
             setPosition: () => {},
@@ -155,7 +157,10 @@ test("the triage card reads an Activity's Markdown brief as plain text", async (
 });
 
 test("an In review triage card uses Quiet Footer Flow with Mark read leading, Remind/Reply/Move to Done trailing, evidence links, and shortcuts", async () => {
-  const reviewTicket = ticket(false, { status: "In review" });
+  const reviewTicket = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "list_evidence")
       return [
@@ -275,7 +280,11 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
         "change_ticket",
         expect.objectContaining({
           reference: "T-KQ1",
-          patch: { status: "Done" },
+          patch: {
+            status: "Done",
+            expected_status: "In review",
+            expected_status_history_number: 42,
+          },
         }),
       ),
     );
@@ -317,6 +326,44 @@ test("an already-resolved review disables Move to Done while keeping Reply and M
     (screen.getByRole("button", { name: "Mark read" }) as HTMLButtonElement)
       .disabled,
   ).toBe(false);
+});
+
+test("Undo of Inbox completion is guarded by the returned completion revision", async () => {
+  const review = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
+  const done = { ...review, status: "Done", status_history_number: 50 };
+  const show = vi.fn<StatusLine["show"]>();
+  bridge.invoke.mockImplementation(
+    async (command: string, input?: { patch?: { status: string } }) => {
+      if (command === "show_ticket") return done;
+      if (command === "change_ticket") {
+        return input?.patch?.status === "Done" ? done : review;
+      }
+      return [];
+    },
+  );
+  render(
+    card(entry({ kind: "status", to_value: "In review" }), review, null, show),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Move to Done" }));
+  await vi.waitFor(() => expect(show).toHaveBeenCalled());
+  const undo = show.mock.lastCall?.[0].undo;
+  expect(undo).toBeTypeOf("function");
+  await act(async () => undo?.());
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "change_ticket",
+    expect.objectContaining({
+      reference: "T-KQ1",
+      patch: {
+        status: "In review",
+        expected_status: "Done",
+        expected_status_history_number: 50,
+      },
+    }),
+  );
 });
 
 test("T-UB731: In review entry uses paper for Move to Done while blockers remain and promotes once resolved", async () => {

@@ -86,7 +86,7 @@ export interface PullRequestPartition<
   folded: T[];
   foldLabel: string;
   hideLabel: string;
-  allClosed: boolean;
+  allMerged: boolean;
 }
 
 /**
@@ -122,7 +122,7 @@ export function partitionPullRequests<
       folded: [],
       foldLabel: "",
       hideLabel: "",
-      allClosed: false,
+      allMerged: false,
     };
   }
   const refs = candidateFold.map((link) => `#${link.key.number}`).join(", ");
@@ -131,14 +131,18 @@ export function partitionPullRequests<
       watches.get(pullRequestWatchKey(link.key))?.observation?.state ===
       "merged",
   ).length;
-  const allClosed = mergedCount === 0;
-  const noun = allClosed ? "closed" : "merged";
+  const allMerged = mergedCount === candidateFold.length;
+  const stateLabel = allMerged
+    ? "merged"
+    : mergedCount > 0
+      ? "merged or closed"
+      : "closed";
   return {
     primary,
     folded: candidateFold,
-    foldLabel: `+${candidateFold.length} ${noun} PRs (${refs})`,
-    hideLabel: allClosed ? "Hide closed PRs" : "Hide merged PRs",
-    allClosed,
+    foldLabel: `+${candidateFold.length} ${stateLabel} PRs (${refs})`,
+    hideLabel: `Hide ${stateLabel} PRs`,
+    allMerged,
   };
 }
 

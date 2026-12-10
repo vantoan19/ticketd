@@ -2164,13 +2164,14 @@ test("T-UB732: rapid overlay Escape -> P opens Project palette even while a clos
       name: /New ticket/i,
     });
     expect(createDialog.getAttribute("data-state")).toBe("open");
-    fireEvent.keyDown(createDialog, { key: "Escape" });
+    expect(createDialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await waitFor(() =>
       expect(createDialog.getAttribute("data-state")).toBe("closed"),
     );
     expect(createDialog.isConnected).toBe(true);
 
-    fireEvent.keyDown(document.body, { key: "p" });
+    fireEvent.keyDown(document.activeElement!, { key: "p" });
     expect(await screen.findByText("Project of T-FV1")).toBeTruthy();
 
     finishExit(createDialog);
@@ -2220,19 +2221,24 @@ test("T-UB732: rapid overlay Escape -> P opens Project palette even while a clos
     finishExit(nextDialog);
     await waitFor(() => expect(nextDialog.isConnected).toBe(false));
 
-    fireEvent.keyDown(document.body, { key: "s" });
+    const heading = document.getElementById("detail-heading")!;
+    heading.focus();
+    fireEvent.keyDown(heading, { key: "s" });
     expect(await screen.findByText("Status of T-FV1")).toBeTruthy();
     const statusInput = await screen.findByRole("combobox", {
       name: "Search tickets and destinations",
     });
+    expect(document.activeElement).toBe(statusInput);
     const statusDialog = statusInput.closest('[role="dialog"]')!;
     fireEvent.keyDown(statusInput, { key: "Escape" });
     await waitFor(() =>
       expect(statusDialog.getAttribute("data-state")).toBe("closed"),
     );
     expect(statusDialog.isConnected).toBe(true);
-    fireEvent.keyDown(document.body, { key: "p" });
+    expect(document.activeElement).toBe(heading);
+    fireEvent.keyDown(document.activeElement!, { key: "p" });
     expect(await screen.findByText("Project of T-FV1")).toBeTruthy();
+    expect(document.activeElement).toBe(statusInput);
   } finally {
     restore();
   }

@@ -921,92 +921,121 @@ test("an open pull request becomes historical when its cached observation expire
   ).toBeTruthy();
 });
 
-test("keeps open PRs primary inside the unified tray and folds multiple older merged PRs behind +N merged PRs", async () => {
-  const time = "2026-11-29T10:00:00Z";
-  const makeLink = (number: number) => ({
-    key: { repository: "upstream/repo", number },
-    evidence: [
-      {
-        id: `pr-${number}`,
-        kind: "pull_request",
-        name: `PR ${number}`,
-        value: `https://github.com/upstream/repo/pull/${number}`,
-        editing_agent: null,
-        created_at: time,
-        updated_at: time,
+test.each([
+  { lastState: "merged", label: "merged", focusFold: true },
+  { lastState: "closed", label: "merged or closed", focusFold: false },
+] as const)(
+  "folds $label PRs as observations arrive and keeps focus reachable",
+  async ({ lastState, label, focusFold }) => {
+    const time = "2026-11-29T10:00:00Z";
+    const makeLink = (number: number) => ({
+      key: { repository: "upstream/repo", number },
+      evidence: [
+        {
+          id: `pr-${number}`,
+          kind: "pull_request",
+          name: `PR ${number}`,
+          value: `https://github.com/upstream/repo/pull/${number}`,
+          editing_agent: null,
+          created_at: time,
+          updated_at: time,
+        },
+      ],
+    });
+    const makeWatch = (
+      number: number,
+      state: "open" | "merged" | "closed",
+      title: string,
+    ) => ({
+      key: { repository: "upstream/repo", number },
+      observation: {
+        title,
+        state,
+        ended_at: state === "open" ? null : time,
+        last_checked_at: time,
+        review: {
+          decision: "approved",
+          reviewer: "alice",
+          submitted_at: time,
+          url: null,
+        },
+        checks: {
+          status: "passed",
+          head_sha: "abc1234",
+          revision: null,
+          items: [],
+        },
       },
-    ],
-  });
-  const makeWatch = (
-    number: number,
-    state: "open" | "merged",
-    title: string,
-  ) => ({
-    key: { repository: "upstream/repo", number },
-    observation: {
-      title,
-      state,
-      ended_at: state === "merged" ? time : null,
-      last_checked_at: time,
-      review: {
-        decision: "approved",
-        reviewer: "alice",
-        submitted_at: time,
-        url: null,
+      problem: null,
+      login: "reader",
+    });
+    let finishCheck: (items: ReturnType<typeof makeWatch>[]) => void = () => {};
+    const observations = new Promise<ReturnType<typeof makeWatch>[]>(
+      (resolve) => {
+        finishCheck = resolve;
       },
-      checks: {
-        status: "passed",
-        head_sha: "abc1234",
-        revision: null,
-        items: [],
-      },
-    },
-    problem: null,
-    login: "reader",
-  });
-  bridge.invoke.mockImplementation((command) => {
-    if (command === "ticket_evidence_page") {
-      return Promise.resolve({
-        total: 3,
-        ordinary_total: 0,
-        items: [],
-        pull_requests: [makeLink(101), makeLink(102), makeLink(103)],
-      });
-    }
-    if (command === "ticket_pull_requests") {
-      return Promise.resolve([
+    );
+    bridge.invoke.mockImplementation(async (command, args) => {
+      if (command === "ticket_evidence_page") {
+        return {
+          total: 3,
+          ordinary_total: 0,
+          items: [],
+          pull_requests: [makeLink(101), makeLink(102), makeLink(103)],
+        };
+      }
+      if (command === "ticket_pull_requests") {
+        return args.mode === "cached" ? [] : observations;
+      }
+      return null;
+    });
+
+    const { container } = render(
+      <>
+        <button type="button">Outside Evidence</button>
+        <OpenEvidence reference="T-KQ9" />
+      </>,
+    );
+    const authored = await screen.findByRole("button", {
+      name: "Open PR 102 on GitHub",
+    });
+    act(() => authored.focus());
+    const outside = screen.getByRole("button", { name: "Outside Evidence" });
+    if (!focusFold) act(() => outside.focus());
+    await act(async () => {
+      finishCheck([
         makeWatch(101, "open", "Primary active fix"),
         makeWatch(102, "merged", "Earlier prep PR"),
-        makeWatch(103, "merged", "First cleanup PR"),
+        makeWatch(103, lastState, "First cleanup PR"),
       ]);
-    }
-    return Promise.resolve(null);
-  });
+    });
+    expect(
+      await screen.findByRole("button", {
+        name: "Open Primary active fix on GitHub",
+      }),
+    ).toBeTruthy();
+    expect(container.querySelector(".evidence-proof-tray")).not.toBeNull();
+    expect(screen.queryByText("Earlier prep PR")).toBeNull();
+    expect(screen.queryByText("First cleanup PR")).toBeNull();
 
-  const { container } = render(<OpenEvidence reference="T-KQ9" />);
-  expect(
-    await screen.findByRole("button", {
-      name: "Open Primary active fix on GitHub",
-    }),
-  ).toBeTruthy();
-  expect(container.querySelector(".evidence-proof-tray")).not.toBeNull();
-  expect(screen.queryByText("Earlier prep PR")).toBeNull();
-  expect(screen.queryByText("First cleanup PR")).toBeNull();
+    const fold = screen.getByRole("button", {
+      name: `+2 ${label} PRs (#102, #103)`,
+    });
+    expect(document.activeElement).toBe(focusFold ? fold : outside);
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(fold);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Open Earlier prep PR on GitHub" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Open First cleanup PR on GitHub" }),
+    ).toBeTruthy();
 
-  const fold = screen.getByRole("button", { name: /\+2 merged PRs/ });
-  expect(fold.getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(fold);
-  expect(fold.getAttribute("aria-expanded")).toBe("true");
-  expect(
-    screen.getByRole("button", { name: "Open Earlier prep PR on GitHub" }),
-  ).toBeTruthy();
-  expect(
-    screen.getByRole("button", { name: "Open First cleanup PR on GitHub" }),
-  ).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("button", { name: "Hide merged PRs" }));
-  expect(screen.queryByText("Earlier prep PR")).toBeNull();
-});
+    fireEvent.click(screen.getByRole("button", { name: `Hide ${label} PRs` }));
+    expect(screen.queryByText("Earlier prep PR")).toBeNull();
+  },
+);
 
 test("caps expanded PR failing CI checks at 3 behind +N more failed", async () => {
   const time = "2026-11-29T10:00:00Z";

@@ -7,11 +7,12 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { Expand } from "@/components/ui/motion";
 import { renderedLines } from "@/components/ui/rendered-lines";
+import { useClampedFocus, type RevealClampedFocus } from "./use-clamped-focus";
 import "./disclosure.css";
 import "./patterns.css";
 
@@ -116,14 +117,26 @@ export function Clamp({
   lines = 8,
   className,
   children,
+  variant,
+  expandLabel = "Show more",
+  revealFocused,
 }: {
   lines?: number;
   className?: string;
   children: ReactNode;
+  variant?: "quiet-disclosure";
+  expandLabel?: string;
+  revealFocused?: RevealClampedFocus;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const onBodyFocus = useClampedFocus(
+    box,
+    overflows && !expanded,
+    () => setExpanded(true),
+    revealFocused,
+  );
   useLayoutEffect(() => {
     const element = box.current;
     if (!element || expanded) return;
@@ -135,8 +148,10 @@ export function Clamp({
     return () => observer.disconnect();
   }, [expanded, children, lines]);
   const id = useId();
+  const quiet = variant === "quiet-disclosure";
+  const Chevron = expanded ? ChevronUp : ChevronDown;
   return (
-    <div data-slot="clamp" className={className}>
+    <div data-slot="clamp" data-variant={variant} className={className}>
       <div
         ref={box}
         id={id}
@@ -144,19 +159,21 @@ export function Clamp({
         data-clamped={expanded ? undefined : ""}
         data-overflows={overflows && !expanded ? "" : undefined}
         style={{ "--clamp-lines": lines } as React.CSSProperties}
+        onFocus={onBodyFocus}
       >
         {children}
       </div>
       {(overflows || expanded) && (
         <div className="ui-clamp-toggle">
           <Button
-            variant="link"
-            size="inline"
+            variant={quiet ? "ghost" : "link"}
+            size={quiet ? "quiet-disclosure" : "inline"}
             aria-expanded={expanded}
             aria-controls={id}
             onClick={() => setExpanded(!expanded)}
           >
-            {expanded ? "Show less" : "Show more"}
+            {quiet && <Chevron aria-hidden="true" />}
+            {expanded ? "Show less" : expandLabel}
           </Button>
         </div>
       )}

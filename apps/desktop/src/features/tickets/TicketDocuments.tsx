@@ -43,6 +43,7 @@ function documentCaption(link: DocumentLink) {
 export function DocumentRow({
   link,
   readOnly,
+  canEditDescription,
   onUnlink,
   onOpenUpdate,
   onPreview,
@@ -52,6 +53,7 @@ export function DocumentRow({
 }: {
   link: DocumentLink;
   readOnly: boolean;
+  canEditDescription: boolean;
   onUnlink: () => void;
   onOpenUpdate?: ((activityId: string) => void) | undefined;
   onPreview?: ((link: DocumentLink) => void) | undefined;
@@ -102,7 +104,7 @@ export function DocumentRow({
     >
       <MessageSquareText aria-hidden="true" />
     </IconButton>
-  ) : readOnly ? null : (
+  ) : readOnly || !canEditDescription ? null : (
     <IconButton
       label={`Edit description to remove ${link.target_label}`}
       tooltipSide="top"

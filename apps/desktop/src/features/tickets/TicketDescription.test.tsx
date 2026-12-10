@@ -427,3 +427,41 @@ test("folds completed acceptance criteria when more than 6 criteria exist and ke
     screen.queryByRole("button", { name: /completed criteria/i }),
   ).toBeNull();
 });
+
+test("folded acceptance criteria keep unfinished descendants and their parents visible", () => {
+  const source = [
+    "## Acceptance criteria",
+    "- [ ] Pending parent",
+    "  - [x] Completed child",
+    "  - [ ] Pending sibling",
+    "- [x] Completed parent",
+    "  - [x] Second completed child",
+    "  - [ ] Pending descendant",
+    "- [x] Completed leaf",
+  ].join("\n");
+  render(<TicketDescription ticketId="nested-criteria" source={source} />);
+
+  for (const title of [
+    "Pending parent",
+    "Pending sibling",
+    "Completed parent",
+    "Pending descendant",
+  ]) {
+    expect(isInaccessible(screen.getByText(title)), title).toBe(false);
+  }
+  for (const title of [
+    "Completed child",
+    "Second completed child",
+    "Completed leaf",
+  ]) {
+    expect(isInaccessible(screen.getByText(title)), title).toBe(true);
+  }
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show 3 completed criteria" }),
+  );
+  expect(isInaccessible(screen.getByText("Completed child"))).toBe(false);
+  expect(isInaccessible(screen.getByText("Second completed child"))).toBe(
+    false,
+  );
+});

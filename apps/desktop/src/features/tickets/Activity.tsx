@@ -25,7 +25,6 @@ import {
   useSyncExternalStore,
   type FormEvent,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
@@ -35,7 +34,7 @@ import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Card } from "@/components/ui/card";
 import { Kbd } from "@/components/ui/kbd";
-import { renderedLines } from "@/components/ui/rendered-lines";
+import { Clamp } from "@/components/ui/disclosure";
 import { Time } from "@/components/ui/time";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -60,7 +59,6 @@ import {
   ArrowUpRight,
   Bot,
   ChevronDown,
-  ChevronUp,
   FileText,
   History,
   Link2,
@@ -98,13 +96,12 @@ import type { CreditedSubAgent } from "@/lib/api/credit";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { formatDateTime, plural } from "@/lib/format";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
-import { revealInDetail } from "./detail-scroll";
+import { revealFocusedInDetail, revealInDetail } from "./detail-scroll";
 import { ActivityScrollSection } from "./ActivityScrollSection";
 import { z } from "zod";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
 import { updateClampLines } from "./update-clamp";
-import { useClampedFocus } from "./use-clamped-focus";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { LatestUpdateSpineNode } from "./LatestUpdate";
 import { isNewUpdate } from "./ticket-seen-time";
@@ -1191,14 +1188,19 @@ function RecoveredActivity({
                 })}
               >
                 <div className="markdown-preview activity-note">
-                  <UpdateClamp lines={updateClampLines(item.note.brief, 4)}>
+                  <Clamp
+                    lines={updateClampLines(item.note.brief, 4)}
+                    variant="quiet-disclosure"
+                    expandLabel="Show full update"
+                    revealFocused={revealFocusedInDetail}
+                  >
                     <MarkdownDocument
                       source={item.note.brief}
                       select={select}
                       revision={revision}
                       attachmentCards
                     />
-                  </UpdateClamp>
+                  </Clamp>
                 </div>
               </div>
             )}
@@ -1570,65 +1572,6 @@ function RecoveredActivity({
         />
       )}
     </ActivityScrollSection>
-  );
-}
-
-function UpdateClamp({
-  lines = 4,
-  children,
-}: {
-  lines?: number;
-  children: ReactNode;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  const [overflows, setOverflows] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const onBodyFocus = useClampedFocus(box, overflows && !expanded, () =>
-    setExpanded(true),
-  );
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (!element || expanded) return;
-    const measure = () => setOverflows(renderedLines(element) > lines);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [expanded, children, lines]);
-  const id = useId();
-  return (
-    <div data-slot="clamp">
-      <div
-        ref={box}
-        id={id}
-        className="ui-clamp-body"
-        data-clamped={expanded ? undefined : ""}
-        data-overflows={overflows && !expanded ? "" : undefined}
-        style={{ "--clamp-lines": lines } as React.CSSProperties}
-        onFocus={onBodyFocus}
-      >
-        {children}
-      </div>
-      {(overflows || expanded) && (
-        <div className="ui-clamp-toggle ticket-update-clamp-toggle">
-          <Button
-            variant="ghost"
-            size="quiet-disclosure"
-            aria-expanded={expanded}
-            aria-controls={id}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? (
-              <ChevronUp aria-hidden="true" />
-            ) : (
-              <ChevronDown aria-hidden="true" />
-            )}
-            {expanded ? "Show less" : "Show full update"}
-          </Button>
-        </div>
-      )}
-    </div>
   );
 }
 

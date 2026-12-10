@@ -349,6 +349,16 @@ export function CommandPalette({
     }
   }
   const navigated = useRef(false);
+  useEffect(() => {
+    if (!open) return;
+    navigated.current = false;
+    // A fast reopen can reuse the mounted dialog, so Radix skips its mount autofocus.
+    queueMicrotask(() => {
+      const field = input.current;
+      if (field?.closest('[data-slot="dialog-content"][data-state="open"]'))
+        field.focus({ preventScroll: true });
+    });
+  }, [open]);
   const search = useTicketSearch(
     query,
     open && !commandsOnly && !scope,

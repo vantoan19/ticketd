@@ -241,10 +241,15 @@ export function TicketPage({
   }, [active, leaving, rail]);
   const parentRow = work.rows.find((row) => row.kind === "parent");
   const parent = work.current?.links ? parentRow : ticket.parent;
+  function openUpdate(id: string) {
+    setUpdateTarget({ id, key: Date.now() });
+    openFromPeek?.();
+  }
   const files = active && (
     <TicketFiles
       key={ticket.reference}
-      onOpenUpdate={(id) => setUpdateTarget({ id, key: Date.now() })}
+      onOpenUpdate={openUpdate}
+      canEditDescription={!peeking && !contentLocked}
       wide={rail}
       addRequest={fileAddRequest}
       hideEmpty
@@ -356,10 +361,7 @@ export function TicketPage({
         ) : null
       }
       doneFallback={<TicketClosingLine />}
-      onOpenUpdate={(id) => {
-        setUpdateTarget({ id, key: Date.now() });
-        openFromPeek?.();
-      }}
+      onOpenUpdate={openUpdate}
       onEvidence={() => {
         if (openFromPeek) {
           showEvidenceOnExpand.current = true;
@@ -667,7 +669,7 @@ export function TicketPage({
           foldEmpty
           composeOnOpen={composer.requested}
           latestNoteId={ticket.latest_update?.activity_id}
-          representedUpdate={representedUpdate}
+          representedUpdate={suppressDecisionCard ? null : representedUpdate}
           seenTime={seenTime}
           sourceName={source?.provider_name}
         />

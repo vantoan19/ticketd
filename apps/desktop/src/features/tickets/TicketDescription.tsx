@@ -151,6 +151,7 @@ function TicketDescriptionReading({
   const [openedForJump, setOpenedForJump] = useState<string>();
   const [collapsedMentionKey, setCollapsedMentionKey] = useState<number>();
   const [showCompletedCriteria, setShowCompletedCriteria] = useState(false);
+  const [foldableCriteriaCount, setFoldableCriteriaCount] = useState(0);
   const foldCompletedAcceptance =
     acceptance !== null && acceptance.total > 6 && acceptance.done > 0;
   const acceptanceRange = useMemo(
@@ -301,15 +302,29 @@ function TicketDescriptionReading({
     if (!section) return;
     const hideCompleted =
       foldCompletedAcceptance && !showCompletedCriteria && search === null;
-    for (const item of section.querySelectorAll<HTMLElement>(
-      "li.task-list-item",
-    )) {
-      const checked = Boolean(
-        item.querySelector(".markdown-check[data-checked]"),
+    const items = Array.from(section.querySelectorAll<HTMLElement>("li"));
+    const requiredParents = new Set<Element>();
+    let foldable = 0;
+    // Decide from the leaves up so an unfinished item keeps its ancestors.
+    for (const item of items.reverse()) {
+      const checked = item.querySelector(
+        ":scope > .markdown-check[data-checked], :scope > p > .markdown-check[data-checked]",
       );
-      item.hidden = hideCompleted && checked;
+      const canFold =
+        checked !== null &&
+        !requiredParents.has(item) &&
+        !item.matches("[data-mention-target]") &&
+        !item.querySelector("[data-mention-target]");
+      if (canFold) {
+        foldable += 1;
+      } else {
+        const parent = item.parentElement?.closest("li");
+        if (parent) requiredParents.add(parent);
+      }
+      item.hidden = hideCompleted && canFold;
     }
-  }, [source, foldCompletedAcceptance, showCompletedCriteria, search]);
+    setFoldableCriteriaCount(foldable);
+  }, [source, mention, foldCompletedAcceptance, showCompletedCriteria, search]);
 
   function find(query: string, direction = 0) {
     if (!root.current) return;
@@ -430,32 +445,31 @@ function TicketDescriptionReading({
         ranges={ranges}
         renderRange={(start, children) => {
           if (acceptanceRange && start === acceptanceRange.start) {
-            const doneCount = acceptance?.done ?? 0;
             return (
-              <div
-                className="ticket-acceptance-section"
-                data-hide-done-criteria={!showCompletedCriteria || undefined}
-              >
+              <div className="ticket-acceptance-section">
                 {children}
-                <div className="ticket-acceptance-toggle">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="quiet-disclosure"
-                    aria-expanded={showCompletedCriteria}
-                    onClick={() => setShowCompletedCriteria((open) => !open)}
-                  >
-                    {showCompletedCriteria ? (
-                      <ChevronUp aria-hidden="true" />
-                    ) : (
-                      <ChevronDown aria-hidden="true" />
-                    )}
-                    <span>
-                      {showCompletedCriteria ? "Hide" : "Show"} {doneCount}{" "}
-                      completed {doneCount === 1 ? "criterion" : "criteria"}
-                    </span>
-                  </Button>
-                </div>
+                {foldableCriteriaCount > 0 && (
+                  <div className="ticket-acceptance-toggle">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="quiet-disclosure"
+                      aria-expanded={showCompletedCriteria}
+                      onClick={() => setShowCompletedCriteria((open) => !open)}
+                    >
+                      {showCompletedCriteria ? (
+                        <ChevronUp aria-hidden="true" />
+                      ) : (
+                        <ChevronDown aria-hidden="true" />
+                      )}
+                      <span>
+                        {showCompletedCriteria ? "Hide" : "Show"}{" "}
+                        {foldableCriteriaCount} completed{" "}
+                        {foldableCriteriaCount === 1 ? "criterion" : "criteria"}
+                      </span>
+                    </Button>
+                  </div>
+                )}
               </div>
             );
           }

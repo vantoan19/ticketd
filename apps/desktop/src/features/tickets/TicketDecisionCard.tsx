@@ -63,7 +63,8 @@ import { NewUpdateDot } from "./NewUpdateDot";
 import { RecordOriginLine } from "./RecordOriginLine";
 import { updateAuthor } from "./record-origin";
 import { isNewUpdate } from "./ticket-seen-time";
-import { useClampedFocus } from "./use-clamped-focus";
+import { useClampedFocus } from "@/components/ui/use-clamped-focus";
+import { revealFocusedInDetail } from "./detail-scroll";
 import "./ticket-decision-card.css";
 
 export type DecisionFocus = { element: Element | null; moved: boolean };
@@ -744,8 +745,11 @@ function ReportClamp({
   const [overflows, setOverflows] = useState(false);
   const expanded = expandedKey === reportKey;
   const clamped = overflows && !expanded;
-  const onProseFocus = useClampedFocus(proseRef, clamped, () =>
-    setExpandedKey(reportKey),
+  const onProseFocus = useClampedFocus(
+    proseRef,
+    clamped,
+    () => setExpandedKey(reportKey),
+    revealFocusedInDetail,
   );
 
   useLayoutEffect(() => {

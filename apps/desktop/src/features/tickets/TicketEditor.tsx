@@ -670,6 +670,13 @@ function RecoveredTicketEditor({
     const previousFocus = document.activeElement;
     const preferVisibleEdit = bodyMode === "editing-from-action";
     setBodyMode("reading");
+    // A control outside Description editing can keep focus, including a Send back form.
+    if (
+      previousFocus !== document.body &&
+      !bodyRef.current?.contains(previousFocus) &&
+      !previousFocus?.closest(".floating-edit-position")
+    )
+      return;
     window.requestAnimationFrame(() => {
       // Closing hides the editor and can leave focus on the body. Respect any
       // newer focus choice, and keep the pane at its current reading position.
@@ -711,13 +718,8 @@ function RecoveredTicketEditor({
           ),
         ));
     if (!inPane) return;
-    if (
-      target.closest(
-        'input, textarea, select, [role="combobox"], [contenteditable]:not([contenteditable="false"])',
-      ) &&
-      !body.contains(target)
-    )
-      return;
+    // Markdown needs to flush changes and dismiss its own caret menu first.
+    if (body.contains(target) && target.closest(".markdown-editor")) return;
     if (
       target.closest(ACTIVE_OVERLAYS) ||
       document.querySelector(ACTIVE_OVERLAYS)
@@ -729,8 +731,9 @@ function RecoveredTicketEditor({
   });
   useEffect(() => {
     if (!active || !editingBody) return;
-    document.addEventListener("keydown", onEscapeEditing);
-    return () => document.removeEventListener("keydown", onEscapeEditing);
+    // While Description is editing, lower Ticket forms receive the next Escape.
+    document.addEventListener("keydown", onEscapeEditing, true);
+    return () => document.removeEventListener("keydown", onEscapeEditing, true);
   }, [active, editingBody]);
   const saveState = saving
     ? "Saving…"

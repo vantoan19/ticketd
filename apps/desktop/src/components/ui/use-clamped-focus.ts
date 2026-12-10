@@ -4,13 +4,18 @@ import {
   type FocusEvent,
   type RefObject,
 } from "react";
-import { revealInDetail } from "./detail-scroll";
 
-/** Expand a clipped report or update before revealing its focused link. */
+export type RevealClampedFocus = (
+  body: HTMLDivElement,
+  target: HTMLElement,
+) => void;
+
+/** Expand clipped content before asking its container to reveal the focused item. */
 export function useClampedFocus(
   bodyRef: RefObject<HTMLDivElement | null>,
   clamped: boolean,
   expand: () => void,
+  revealFocused?: RevealClampedFocus,
 ) {
   const focusAfterExpand = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -18,18 +23,11 @@ export function useClampedFocus(
     const body = bodyRef.current;
     if (clamped || !target || !body) return;
     focusAfterExpand.current = null;
-    if (target !== body.ownerDocument.activeElement) return;
+    if (target === body.ownerDocument.activeElement)
+      revealFocused?.(body, target);
+  }, [bodyRef, clamped, revealFocused]);
 
-    const scroller = body.closest<HTMLElement>(".detail-scroll");
-    if (!scroller) return;
-    const item = target.getBoundingClientRect();
-    const bounds = scroller.getBoundingClientRect();
-    if (item.top < bounds.top || item.bottom > bounds.bottom) {
-      // The focused link may be inside a horizontally scrolling table.
-      revealInDetail(body, item);
-    }
-  }, [bodyRef, clamped]);
-
+  if (!revealFocused) return;
   return ({ currentTarget, target }: FocusEvent<HTMLDivElement>) => {
     if (!clamped || !currentTarget.contains(target)) return;
     // The browser can scroll the clamped body before the focus event arrives.

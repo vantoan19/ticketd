@@ -30,6 +30,7 @@ export type FileAddRequest = { kind: "file" | "document"; key: number };
 /** A compact preview of a ticket's Documents and attachments. */
 export function TicketFiles({
   onOpenUpdate,
+  canEditDescription = true,
   wide = false,
   hideEmpty = false,
   addRequest,
@@ -37,6 +38,7 @@ export function TicketFiles({
 }: {
   /** Shows the update that mentions a Document. */
   onOpenUpdate?: (activityId: string) => void;
+  canEditDescription?: boolean;
   wide?: boolean;
   hideEmpty?: boolean;
   addRequest?: FileAddRequest | null;
@@ -91,6 +93,7 @@ export function TicketFiles({
         key={link.target_id}
         link={link}
         readOnly={readOnly}
+        canEditDescription={canEditDescription}
         ticketReference={ticket.reference}
         onUnlink={() => void docs.unlink(link)}
         onOpenUpdate={onOpenUpdate}
@@ -220,6 +223,7 @@ export function TicketFiles({
                       key={link.target_id}
                       link={link}
                       readOnly={readOnly}
+                      canEditDescription={canEditDescription}
                       ticketReference={ticket.reference}
                       onUnlink={() => void docs.unlink(link)}
                       onOpenUpdate={onOpenUpdate}

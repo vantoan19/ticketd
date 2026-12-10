@@ -161,6 +161,17 @@ export function revealInDetail(
   scroller.scrollTop += item.top - bounds.top - offset;
 }
 
+export function revealFocusedInDetail(body: HTMLElement, target: HTMLElement) {
+  const scroller = body.closest<HTMLElement>(".detail-scroll");
+  if (!scroller) return;
+  const item = target.getBoundingClientRect();
+  const bounds = scroller.getBoundingClientRect();
+  if (item.top < bounds.top || item.bottom > bounds.bottom) {
+    // Start from the body so a horizontally scrolling table cannot intercept the reveal.
+    revealInDetail(body, item);
+  }
+}
+
 /** Scroll smoothly inside `.detail-scroll` while respecting reduced-motion settings. */
 export function scrollDetailToElement(
   scroller: HTMLElement,

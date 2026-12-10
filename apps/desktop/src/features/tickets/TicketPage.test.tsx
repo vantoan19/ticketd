@@ -325,6 +325,54 @@ test("Board Peek opens the linked subtickets from its context chip", async () =>
   expect(subtickets.getAttribute("aria-expanded")).toBe("true");
 });
 
+test("shows the update in Activity when Inbox triage takes over the same ticket", async () => {
+  const review = { ...ticket, status: "In review" };
+  const activity = {
+    id: "review-report",
+    ticket_id: review.id,
+    brief: "The rollout checks passed.",
+    reported_at: "2026-11-25T10:00:00Z",
+    updated_at: "2026-11-25T10:00:00Z",
+    editing_agent: null,
+  };
+  const invoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "latest_review_report") {
+      return {
+        activity_id: activity.id,
+        brief: { text: activity.brief, truncated: false },
+        reported_at: activity.reported_at,
+        updated_at: activity.updated_at,
+        editing_agent: null,
+        supporting_document_id: null,
+      };
+    }
+    if (command === "activity_feed") return [{ type: "authored", activity }];
+    return invoke(command, args);
+  });
+  const page = (triaging: boolean) => (
+    <TestOpenTicket ticket={review}>
+      <TicketPage
+        active
+        suppressDecisionCard={triaging}
+        projects={[]}
+        plans={[]}
+        select={vi.fn()}
+        noteTarget={null}
+        mention={null}
+        onMention={vi.fn()}
+      />
+    </TestOpenTicket>
+  );
+  const { rerender } = render(page(false));
+  await screen.findByRole("button", { name: /Latest update.*shown above/ });
+
+  rerender(page(true));
+  const timeline = within(screen.getByRole("region", { name: "Activity" }));
+  expect(timeline.getByText(activity.brief)).toBeTruthy();
+  expect(timeline.queryByRole("button", { name: /shown above/ })).toBeNull();
+});
+
 test("Evidence previews the newest records inside the proof tray and expands behind the fold", async () => {
   const items = [
     "Deploy check",
