@@ -668,6 +668,7 @@ export function ChatMarkdown({
         chunkStarts={chunkStarts}
         attachmentCards
         entityCards
+        titledCallouts
         richMedia
         select={openTicket ?? undefined}
         renderUnattachedImage={renderImage}
@@ -690,7 +691,13 @@ export function TranscriptMarkdown({
 }) {
   const { chatId, folderPath, preview } = useContext(ChatFilesContext);
   if (!chatId || !preview)
-    return <MarkdownDocument source={source} chunkStarts={chunkStarts} />;
+    return (
+      <MarkdownDocument
+        source={source}
+        chunkStarts={chunkStarts}
+        titledCallouts
+      />
+    );
   return (
     <ChatMarkdown
       chatId={chatId}

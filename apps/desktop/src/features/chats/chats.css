@@ -488,8 +488,7 @@
 }
 /* The turn's rhythm (DESIGN.md section 15): 16px under your message, 12px
    between the parts of a turn (work line, answer, what changed), 40px between
-   turns. A turn's reply actions show in the 40px after it, so the column ends
-   with that much room too and a finished turn never moves the end. */
+   turns without an action row. */
 .chat-col {
   position: relative;
   flex: none;
@@ -605,7 +604,9 @@
 .chat-you code.inline-code {
   padding: 1px 4px;
 }
-/* Show more sits right under the bubble, on its edge (STATIC-17): set on the Button. */
+.chat-you-more {
+  padding: 1px 4px;
+}
 /* Copy sits in the free space at the bubble's left, on its bottom line, so the
    16px under your message holds nothing. */
 .chat-you-actions {
@@ -665,8 +666,7 @@
 .chat-turn > * {
   gap: 8px;
 }
-/* A turn: its parts 12px apart. Its reply actions sit in the 40px after it,
-   outside the unit's height, so nothing is reserved for them. */
+/* The action row wraps in flow and stays clear of the next turn. */
 .chat-turn-unit {
   position: relative;
   display: flex;
@@ -677,19 +677,48 @@
 .chat-turn-unit > * {
   min-width: 0;
 }
-.chat-turn-actions {
-  position: absolute;
-  top: 100%;
-  left: -8px;
+.turn-actions-bar {
   display: flex;
-  align-items: center;
-  gap: 2px;
-  /* The pointer travels from the answer to the actions without leaving the turn. */
-  padding-top: 4px;
-}
-.chat-turn-actions.turn-actions-bar {
-  gap: 4px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: -4px;
+}
+.chat-turn-unit:has(> .turn-actions-bar) + :is(.chat-part, .chat-turn-unit) {
+  margin-top: -24px;
+}
+.chat-turn-save-compact,
+:where(.chat-pane[data-width~="max-400"]) .chat-turn-save-label {
+  display: none;
+}
+:where(.chat-pane[data-width~="max-400"]) .chat-turn-save-compact {
+  display: inline;
+}
+@media (pointer: coarse) {
+  .turn-actions-bar > [data-slot="button"],
+  .chat-you-more {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@media (pointer: fine) {
+  .turn-actions-bar > [data-slot="button"] {
+    height: 24px;
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .turn-actions-bar > [data-slot="button"] > svg {
+    width: 12px;
+    height: 12px;
+  }
+  :where(.chat-pane[data-width~="max-400"]) .turn-actions-bar {
+    column-gap: 2px;
+  }
+  :where(.chat-pane[data-width~="max-400"])
+    .turn-actions-bar
+    > [data-slot="button"] {
+    padding-inline: 4px;
+  }
 }
 /* What the turn changed: rows 28px each, no gap between them. The 4px inside
    a 28px row is part of the 12px text to text, so the first row takes 8px. */
@@ -699,12 +728,18 @@
 .chat-changed + .chat-changed {
   margin-top: -12px;
 }
-/* Touch keeps the actions in a row of their own, with 44px targets. */
+.chat-files-summary.chat-steps {
+  align-items: center;
+  width: 100%;
+  margin-left: 0;
+  padding: 8px 12px;
+}
+.chat-files-summary .chat-chevron {
+  margin: 0 0 0 auto;
+}
 @media (pointer: coarse) {
-  .chat-turn-actions {
-    position: static;
-    margin-left: -8px;
-    padding-top: 0;
+  .chat-files-summary.chat-steps {
+    min-height: 44px;
   }
 }
 .chat-steps,
@@ -808,25 +843,18 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   min-height: 28px;
 }
 .chat-fold {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
   max-width: calc(100% + 16px);
   min-height: 28px;
   margin-left: -8px;
   padding: 4px 8px;
-}
-.chat-fold-meta {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
 }
 .chat-turn-steps {
   white-space: nowrap;
@@ -856,6 +884,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+:where(.chat-pane[data-width~="max-400"]) .chat-fold > span {
+  white-space: normal;
 }
 .chat-turnpart,
 .chat-turn-rows {

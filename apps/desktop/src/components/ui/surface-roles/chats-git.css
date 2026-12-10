@@ -89,8 +89,16 @@
 
 .git-commit-card {
   background: var(--surface);
-  border: 1px solid var(--border);
   border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+
+.git-commit-card-head {
+  border-bottom: 1px solid var(--group-hairline);
+}
+
+.git-commit-card-lead > svg {
+  color: var(--muted-foreground);
 }
 
 .git-sha-pill {
@@ -115,21 +123,20 @@
 }
 
 .git-commit-title {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
   font-weight: 500;
   color: var(--foreground);
 }
 
 .git-commit-body {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   font-weight: 400;
   color: var(--muted-foreground);
 }
 
-.git-commit-meta {
-  font-family: var(--font-mono);
+.git-commit-card-meta {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-weight: 400;
@@ -138,11 +145,7 @@
 }
 
 .git-commit-check {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
-  color: var(--muted-foreground);
-  white-space: nowrap;
+  color: var(--foreground);
 }
 
 .git-diff-add {

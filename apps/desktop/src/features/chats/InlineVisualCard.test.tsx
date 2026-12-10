@@ -137,9 +137,15 @@ test("renders raw <svg> fenced visual snapshot inside sandboxed StaticHtmlStage"
   expect(frame).not.toBeNull();
   expect(frame?.getAttribute("sandbox")).toBe("");
   expect(frame?.getAttribute("srcdoc")).toContain("<svg");
+  expect(screen.getByRole("region", { name: "SVG Visual" })).toBeTruthy();
+  expect(screen.queryByText("SVG Visual")).toBeNull();
+  expect(screen.queryByText('Follow up on "SVG Visual"')).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Send to Chat" }));
-  expect(onSendToChat).toHaveBeenCalledTimes(1);
+  expect(onSendToChat).toHaveBeenCalledExactlyOnceWith(
+    'Follow up on "SVG Visual"',
+    "SVG Visual",
+  );
 });
 
 test("falls back safely to code block with concise error note on malformed JSON without throwing", () => {

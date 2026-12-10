@@ -8,14 +8,11 @@
   color: var(--foreground);
   text-align: left;
   cursor: pointer;
-  transition:
-    box-shadow var(--dur-1) var(--ease-out),
-    background var(--dur-1) var(--ease-out);
+  transition: background var(--dur-1) var(--ease-out);
 }
 
 .rich-media-card:hover {
   background: var(--hover);
-  box-shadow: var(--shadow-card-lift);
 }
 
 .media-thumb-stage {
@@ -44,13 +41,9 @@
 }
 
 .rich-media-badge {
-  border-radius: var(--radius-segment);
-  background: var(--recessed);
   color: var(--muted-foreground);
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
-  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -80,6 +73,11 @@
 
 .rich-entity-meta {
   color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.chat-pane .rich-entity-meta > .ui-reference {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
@@ -118,8 +116,8 @@
 
 .rich-card-title {
   color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   font-weight: 500;
 }
 
@@ -127,11 +125,6 @@
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
-}
-
-.rich-card-views {
-  border-radius: var(--radius);
-  background: var(--recessed);
 }
 
 .rich-card-view-btn {
@@ -142,11 +135,8 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-weight: 400;
-  white-space: nowrap;
   cursor: pointer;
-  transition:
-    background var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out);
+  transition: color var(--dur-1) var(--ease-out);
 }
 
 .rich-card-view-btn:hover {
@@ -154,16 +144,12 @@
 }
 
 .rich-card-view-btn[aria-pressed="true"] {
-  background: var(--surface);
-  box-shadow: var(--shadow-segmented-thumb);
   color: var(--foreground);
   font-weight: 500;
 }
 
-.rich-kpi-item {
-  border-radius: var(--radius);
-  background: var(--well);
-  box-shadow: var(--shadow-border-base);
+.rich-kpi-grid {
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 
 .rich-kpi-label {
@@ -175,8 +161,9 @@
 
 .rich-kpi-val {
   color: var(--foreground);
+  font-family: var(--font-mono);
   font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  line-height: var(--text-ui-line);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }

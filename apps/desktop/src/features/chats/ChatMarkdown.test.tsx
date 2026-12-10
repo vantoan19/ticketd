@@ -68,6 +68,32 @@ test("Chat Markdown only draws an image accepted by the scoped host, with plain 
   );
 });
 
+test("uses a titled warning's first line as its heading and preserves its body links", () => {
+  const open = vi.fn();
+  render(
+    <ChatMarkdown
+      chatId="c1"
+      folder="/work/project"
+      source={[
+        "> [!WARNING] Set the workspace before starting",
+        "> Check src/storage.rs:43 before continuing.",
+      ].join("\n")}
+      onOpen={open}
+    />,
+  );
+
+  const warning = screen.getByRole("note", {
+    name: "Warning: Set the workspace before starting",
+  });
+  expect(warning.textContent).toBe(
+    "Set the workspace before startingCheck src/storage.rs:43 before continuing.",
+  );
+  fireEvent.click(
+    within(warning).getByRole("button", { name: "src/storage.rs:43" }),
+  );
+  expect(open).toHaveBeenCalledOnce();
+});
+
 test("renders clickable file:line chips in prose while preserving inline code and URLs", () => {
   const onOpen = vi.fn();
   render(

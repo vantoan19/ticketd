@@ -1,6 +1,8 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   ariaKeyShortcuts,
   shortcutLabel,
@@ -18,6 +20,7 @@ import { useCopy } from "@/components/ui/use-copy";
 export function CopyButton({
   text,
   label,
+  caption,
   subject,
   icon,
   className,
@@ -28,6 +31,8 @@ export function CopyButton({
 }: {
   text: string;
   label: string;
+  /** Shows a text button for action rows that spell out their controls. */
+  caption?: string;
   /**
    * What is copied, added to the accessible name only ("Copy path
    * /work/app"), so several buttons in a list stay distinct.
@@ -44,27 +49,46 @@ export function CopyButton({
   const { copied, error, copy } = useCopy();
   // The tooltip keeps the short label; the name tells rows apart.
   const name: object = subject ? { "aria-label": `${label} ${subject}` } : {};
+  const stateLabel = copied ? "Copied" : error ? "Copy unavailable" : label;
+  const glyph = copied ? <Check aria-hidden /> : (icon ?? <Copy aria-hidden />);
+  const buttonProps = {
+    type: "button" as const,
+    ...name,
+    ...(shortcutId && { "aria-keyshortcuts": ariaKeyShortcuts(shortcutId) }),
+    className,
+    disabled,
+    "data-copied": copied ? "" : undefined,
+    onMouseDown,
+    // useCopy names what is copied ("path"), not the button ("Copy path").
+    onClick: () => void copy(label.replace(/^copy\s+/i, ""), text),
+  };
   return (
     <>
-      <IconButton
-        type="button"
-        size={size}
-        disabled={disabled}
-        onMouseDown={onMouseDown}
-        label={copied ? "Copied" : error ? "Copy unavailable" : label}
-        {...(shortcutId && {
-          "aria-keyshortcuts": ariaKeyShortcuts(shortcutId),
-          ...(!copied && !error && { shortcut: shortcutLabel(shortcutId) }),
-        })}
-        {...name}
-        data-copied={copied ? "" : undefined}
-        {...(className && { className })}
-        // useCopy names what is copied ("path"), not the button ("Copy
-        // path"), so a failure reads "Couldn't copy path: …".
-        onClick={() => void copy(label.replace(/^copy\s+/i, ""), text)}
-      >
-        {copied ? <Check /> : (icon ?? <Copy />)}
-      </IconButton>
+      {caption ? (
+        <Tooltip content={error || null}>
+          <Button
+            variant="ghost"
+            size="compact-caption"
+            aria-label={stateLabel}
+            {...buttonProps}
+          >
+            {glyph} {copied ? "Copied" : caption}
+          </Button>
+        </Tooltip>
+      ) : (
+        <IconButton
+          size={size}
+          label={stateLabel}
+          {...(shortcutId &&
+            !copied &&
+            !error && {
+              shortcut: shortcutLabel(shortcutId),
+            })}
+          {...buttonProps}
+        >
+          {glyph}
+        </IconButton>
+      )}
       <span className="sr-only" role="status">
         {copied ? "Copied" : error}
       </span>

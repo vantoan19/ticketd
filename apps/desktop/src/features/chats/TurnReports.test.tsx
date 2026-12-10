@@ -573,9 +573,9 @@ test("honors useTranscriptDetail() Summary / Standard / Verbose and excludes con
 
     const fold = screen.getByRole("button", { name: "Worked for 30s" });
     expect(fold.getAttribute("aria-expanded")).toBe("false");
-    expect(document.querySelector(".chat-turn-steps")?.textContent).toBe(
-      "2 steps",
-    );
+    const count = fold.querySelector(".chat-turn-steps");
+    expect(count?.textContent).toBe("2 steps");
+    expect(fold.getAttribute("aria-describedby")).toBe(count?.id);
     expect(screen.queryByText("Checked limiter bounds.")).toBeNull();
 
     // Error failure banner stays visible & expanded in every density mode.

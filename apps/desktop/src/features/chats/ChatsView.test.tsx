@@ -3714,8 +3714,10 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(count()).toEqual([1, 1]);
   // The actions sit at the end of the turn, below everything it shows.
-  const unit = button("Copy response").closest(".chat-turn-unit")!;
-  expect(unit.lastElementChild?.contains(button("Copy response"))).toBe(true);
+  const copy = button("Copy response");
+  expect(copy.textContent?.trim()).toBe("Copy");
+  const unit = copy.closest(".chat-turn-unit")!;
+  expect(unit.lastElementChild?.contains(copy)).toBe(true);
 });
 
 test("a turn still running offers no reply actions", async () => {

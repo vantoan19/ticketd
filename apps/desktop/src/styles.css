@@ -3021,9 +3021,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-size: var(--text-doc);
   line-height: var(--text-doc-line);
 }
-/* Reply headings (DESIGN 15): h1-h3 at the reading size, h4-h6 and a paragraph
-   that is only bold (boldOnly) at the body size; both 600 on the body's line
-   height. A heading groups with what follows: space above, little below. */
+/* Reply headings use the conversation's reading measure and gain emphasis
+   through weight. An expanded Chat gives the top heading more room. */
 .chat-ai .markdown-document :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
   color: var(--foreground);
   font-size: var(--text-doc);
@@ -3031,13 +3030,10 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   line-height: var(--text-doc-line);
   letter-spacing: normal;
 }
-.chat-ai .markdown-document :is(h1, h2, h3) {
-  font-size: var(--text-reading);
-}
-.chat-ai .markdown-document > * + :is(h1, h2, h3) {
-  margin-top: 24px;
-}
-.chat-ai .markdown-document > * + :is(h4, h5, h6, p[data-bold-only]) {
+.chat-ai
+  .markdown-document
+  > *
+  + :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
   margin-top: 20px;
 }
 .chat-ai .markdown-document > :is(h1, h2, h3) + * {
@@ -3045,6 +3041,12 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 .chat-ai .markdown-document > :is(h4, h5, h6, p[data-bold-only]) + * {
   margin-top: 4px;
+}
+.chat-ai
+  .markdown-document
+  > :is(h1, h2, h3, h4, h5, h6)
+  + .markdown-table-scroll {
+  margin-top: 16px;
 }
 .chat-pane[data-expanded] .chat-ai .markdown-document {
   font-size: var(--text-reading);
@@ -3054,11 +3056,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .chat-pane[data-expanded]
   .chat-ai
   .markdown-document
-  :is(h4, h5, h6, p[data-bold-only]) {
+  :is(h2, h3, h4, h5, h6, p[data-bold-only]) {
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
 }
-.chat-pane[data-expanded] .chat-ai .markdown-document :is(h1, h2, h3) {
+.chat-pane[data-expanded] .chat-ai .markdown-document h1 {
   font-size: var(--text-reading-heading);
   line-height: var(--text-reading-heading-line);
 }
@@ -3218,6 +3220,29 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   align-items: center;
   gap: 2px;
 }
+.chat-ai .markdown-code-block {
+  box-shadow: var(--shadow-border-base);
+}
+.chat-ai .markdown-code-block > .markdown-block-toolbar {
+  padding-inline: 12px 8px;
+  border-bottom: 1px solid var(--group-hairline);
+  font-family: var(--font-mono);
+}
+.chat-ai .markdown-document .markdown-code-block pre {
+  padding: 10px 16px;
+}
+.chat-ai
+  .markdown-code-block
+  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.chat-ai .markdown-code-block :is(.hljs-title, .hljs-function, .hljs-number) {
+  color: var(--foreground);
+}
+.chat-ai .markdown-code-block :is(.hljs-string, .hljs-attr, .hljs-comment) {
+  color: var(--muted-foreground);
+}
 .markdown-check {
   display: inline-flex;
   align-items: center;
@@ -3360,6 +3385,25 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :is(.markdown-document, .rich-document) td {
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
+.chat-ai .markdown-table-scroll {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+.chat-ai .markdown-table-scroll table {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.chat-ai .markdown-table-scroll :is(th, td) {
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+.chat-ai .markdown-table-scroll th {
+  background: var(--well);
+  line-height: var(--text-meta-line);
+}
+.chat-ai .markdown-table-scroll tbody tr:last-child > td {
+  box-shadow: none;
+}
 /* A done item's words are muted and struck. A tight item's line is a
    background that draws from the start of the text (text-decoration cannot be
    drawn); the transition sits on the done state, so only checking moves and
@@ -3408,6 +3452,36 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .mermaid-block > .markdown-block-toolbar {
   background: var(--recessed);
   box-shadow: 0 1px 0 0 var(--border);
+}
+.chat-ai .mermaid-block {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+.chat-ai .mermaid-block > .markdown-block-toolbar {
+  min-height: 40px;
+  padding-inline: 12px 8px;
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+.chat-ai .mermaid-block > .mermaid-viewer {
+  padding-block: 12px;
+}
+.chat-ai .mermaid-block > .markdown-block-toolbar .ui-button {
+  width: 24px;
+  height: 24px;
+}
+.chat-ai .mermaid-block > .markdown-block-toolbar .ui-button svg {
+  width: 12px;
+  height: 12px;
+}
+@media (pointer: coarse) {
+  .chat-ai
+    :is(.mermaid-block, .markdown-code-block)
+    > .markdown-block-toolbar
+    .ui-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 .mermaid-canvas {
   width: 100%;

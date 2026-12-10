@@ -159,11 +159,22 @@ div.chat-file-main .chat-file-path {
 .chat-pane .chat-steps [data-outcome] {
   font-weight: 500;
 }
-.chat-pane .chat-turn-steps {
-  color: var(--disabled-foreground);
+button.chat-files-summary.chat-steps {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
-  font-variant-numeric: tabular-nums;
+}
+button.chat-files-summary.chat-steps:hover {
+  background: var(--hover);
+}
+.chat-files-summary-label {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.chat-files-summary.chat-steps .chat-chevron {
+  opacity: 1;
 }
 .step-detail-box {
   border-radius: var(--radius-card);

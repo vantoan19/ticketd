@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ArrowUp } from "lucide-react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -65,6 +66,7 @@ type ParsedVisual =
   | {
       kind: "html";
       title: string;
+      showTitle: boolean;
       subtitle?: string | undefined;
       html: string;
       prompt?: string | undefined;
@@ -97,6 +99,7 @@ function parseVisualPayload(source: string): ParsedVisual {
       return {
         kind: "html",
         title: htmlCandidate.data.title ?? "Visual Snapshot",
+        showTitle: htmlCandidate.data.title !== undefined,
         html: htmlCandidate.data.html,
         ...(htmlCandidate.data.subtitle !== undefined && {
           subtitle: htmlCandidate.data.subtitle,
@@ -125,6 +128,7 @@ function parseVisualPayload(source: string): ParsedVisual {
     return {
       kind: "html",
       title: /^<svg\b/i.test(trimmed) ? "SVG Visual" : "Visual Snapshot",
+      showTitle: false,
       html: trimmed,
     };
   }
@@ -157,10 +161,16 @@ function BarChart({ title, bars }: { title: string; bars: BarItem[] }) {
   const height = Math.max(ROW_STEP, bars.length * ROW_STEP);
 
   return (
-    <div className="rich-chart-wrap">
+    <div
+      className="rich-chart-wrap"
+      tabIndex={0}
+      role="region"
+      aria-label="Scrollable chart"
+    >
       <svg
         className="rich-chart-svg"
         viewBox={`0 0 ${CHART_WIDTH} ${height}`}
+        style={{ minWidth: CHART_WIDTH }}
         role="img"
         aria-label={`${title} bar chart`}
       >
@@ -252,19 +262,24 @@ export function InlineVisualCard({
   }
 
   if (parsed.kind === "html") {
-    const prompt = parsed.prompt?.trim() || `Follow up on "${parsed.title}"`;
+    const explicitPrompt = parsed.prompt?.trim();
+    const prompt = explicitPrompt || `Follow up on "${parsed.title}"`;
     const actionLabel = parsed.actionLabel?.trim() || "Send to Chat";
 
     return (
       <section className="rich-card" aria-label={parsed.title}>
-        <div className="rich-card-head">
-          <div className="rich-card-head-text">
-            <div className="rich-card-title">{parsed.title}</div>
-            {parsed.subtitle && (
-              <div className="rich-card-subtitle">{parsed.subtitle}</div>
-            )}
+        {(parsed.showTitle || parsed.subtitle) && (
+          <div className="rich-card-head">
+            <div className="rich-card-head-text">
+              {parsed.showTitle && (
+                <div className="rich-card-title">{parsed.title}</div>
+              )}
+              {parsed.subtitle && (
+                <div className="rich-card-subtitle">{parsed.subtitle}</div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
         <div className="rich-visual-frame">
           <StaticHtmlStage
             title={parsed.title}
@@ -278,13 +293,15 @@ export function InlineVisualCard({
         </div>
         {(onSendToChat || onOpenPreview) && (
           <div className="rich-card-footer">
-            <span className="rich-card-footer-note">{prompt}</span>
+            {onSendToChat && explicitPrompt && (
+              <span className="rich-card-footer-note">{explicitPrompt}</span>
+            )}
             <div className="rich-card-footer-actions">
               {onOpenPreview && (
                 <Button
                   type="button"
-                  variant="outline"
-                  size="compact"
+                  variant="ghost"
+                  size="compact-caption"
                   onClick={() => onOpenPreview(source, parsed.title)}
                 >
                   Open in Preview
@@ -293,10 +310,10 @@ export function InlineVisualCard({
               {onSendToChat && (
                 <Button
                   type="button"
-                  variant="outline"
-                  size="compact"
+                  size="compact-caption"
                   onClick={() => onSendToChat(prompt, parsed.title)}
                 >
+                  <ArrowUp aria-hidden />
                   {actionLabel}
                 </Button>
               )}
@@ -313,9 +330,9 @@ export function InlineVisualCard({
     views.find((view) => view.id === selectedViewId) ?? views[0];
   const kpis = activeView?.kpis ?? data.kpis ?? [];
   const bars = activeView?.bars ?? data.bars ?? [];
+  const explicitPrompt = activeView?.prompt?.trim() || data.prompt?.trim();
   const prompt =
-    activeView?.prompt?.trim() ||
-    data.prompt?.trim() ||
+    explicitPrompt ||
     (activeView
       ? `Follow up on "${data.title}" (${activeView.label})`
       : `Follow up on "${data.title}"`);
@@ -380,14 +397,16 @@ export function InlineVisualCard({
 
       {onSendToChat && (
         <div className="rich-card-footer">
-          <span className="rich-card-footer-note">{prompt}</span>
+          {explicitPrompt && (
+            <span className="rich-card-footer-note">{explicitPrompt}</span>
+          )}
           <div className="rich-card-footer-actions">
             <Button
               type="button"
-              variant="outline"
-              size="compact"
+              size="compact-caption"
               onClick={() => onSendToChat(prompt, data.title)}
             >
+              <ArrowUp aria-hidden />
               {actionLabel}
             </Button>
           </div>

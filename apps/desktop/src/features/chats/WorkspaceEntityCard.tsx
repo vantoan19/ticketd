@@ -63,7 +63,7 @@ function WorkspaceEntityCardView({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="compact-caption"
             aria-label={`Open ${reference}`}
             onClick={() => open?.(reference)}
           >

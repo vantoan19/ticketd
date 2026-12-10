@@ -398,19 +398,18 @@ export function FilesSummary({
   const more = item.files.length - shown.length;
   return (
     <div className="chat-files">
-      {/* A plain row, not a Button: the design draws the whole step line as the target. */}
       <button
         type="button"
-        className="chat-steps chat-report-row"
+        className="chat-steps chat-report-row chat-files-summary"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}
       >
         <span className="chat-row-icon" aria-hidden="true">
-          <FileDiff size={16} />
+          <FileDiff size={14} />
         </span>
         <span className="chat-step-words">
-          {summary.text}
+          <span className="chat-files-summary-label">{summary.text}</span>
           {summary.counts && (
             <>
               <span aria-hidden> · </span>

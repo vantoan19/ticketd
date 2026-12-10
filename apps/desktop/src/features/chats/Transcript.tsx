@@ -35,9 +35,9 @@ import {
   Globe,
   Info,
   LoaderCircle,
+  MessageSquare,
   MessageSquareText,
   Pencil,
-  Quote,
   CornerDownRight,
   RotateCcw,
   Search,
@@ -465,8 +465,8 @@ function UserMessage({
         {long && (
           <Button
             variant="ghost"
-            size="xs"
-            className="-mt-1 -mr-2"
+            size="inline"
+            className="chat-you-more"
             aria-expanded={more}
             onClick={() => setMore(!more)}
           >
@@ -509,9 +509,7 @@ const Response = memo(function Response({
 });
 
 /**
- * Copy and Save as Document for a turn's final response. They sit in the 40px gap
- * after the turn, shown on hover or focus without taking space (coarse pointers
- * keep them in a row). A progress note has none.
+ * The action row belongs to the final response. Progress notes have no actions.
  */
 const ChatQuoteContext = createContext<{
   chatId: string;
@@ -530,21 +528,24 @@ function ReplyActions({
   const quoteTarget = useContext(ChatQuoteContext);
   if (item.state !== "complete") return null;
   return (
-    <div className="chat-turn-actions turn-actions-bar">
-      <CopyButton text={item.text} label="Copy response" />
+    <div className="turn-actions-bar">
+      <CopyButton text={item.text} label="Copy response" caption="Copy" />
       {!readOnly && (
         <Button
           variant="ghost"
-          size="xs"
+          size="compact-caption"
+          aria-label="Save as Document"
           onClick={() => actions.saveAsDocument(item)}
         >
-          <FilePlus2 aria-hidden /> Save as Document
+          <FilePlus2 aria-hidden />
+          <span className="chat-turn-save-label">Save as Document</span>
+          <span className="chat-turn-save-compact">Save Document</span>
         </Button>
       )}
       {!readOnly && quoteTarget && (
         <Button
           variant="ghost"
-          size="xs"
+          size="compact-caption"
           onClick={() =>
             addQuote(quoteTarget.chatId, {
               source: quoteTarget.source,
@@ -553,7 +554,7 @@ function ReplyActions({
             })
           }
         >
-          <Quote aria-hidden /> Quote
+          <MessageSquare aria-hidden /> Quote
         </Button>
       )}
     </div>
@@ -1629,6 +1630,7 @@ const TurnView = memo(function TurnView({
   const rowButton = useRef<HTMLButtonElement>(null);
   const bodyId = useId();
   const rowId = useId();
+  const stepCountId = useId();
   // A turn that ends in view of someone reading, or with focus inside, stays open
   // until it leaves the view.
   const kept = useKeptOpen(
@@ -1722,8 +1724,7 @@ const TurnView = memo(function TurnView({
   // A turn that shows nothing of its work (only its answer) has no work part.
   const work = summaryOnly ? hasKeptWork : showRow || visibleRows.length > 0;
   return (
-    // One unit: its parts sit 12px apart, and 40px separates it from what
-    // follows, where its reply actions show.
+    // One unit includes work, the response, changes, and its action row.
     <div
       className="chat-turn-unit"
       data-chat-jump={turn.key}
@@ -1750,23 +1751,27 @@ const TurnView = memo(function TurnView({
                 data-fresh={endsHere ? "" : undefined}
                 aria-expanded={open}
                 aria-controls={open ? bodyId : undefined}
+                aria-describedby={stepCount > 0 ? stepCountId : undefined}
                 onClick={toggle}
               >
-                <span>{turn.label}</span>
+                <span>
+                  {turn.label}
+                  {stepCount > 0 && (
+                    <span aria-hidden>
+                      {" · "}
+                      <span className="chat-turn-steps" id={stepCountId}>
+                        {stepCount} {stepCount === 1 ? "step" : "steps"}
+                      </span>
+                    </span>
+                  )}
+                </span>
                 {open ? (
-                  <ChevronDown size={14} aria-hidden />
+                  <ChevronDown size={13} aria-hidden />
                 ) : (
-                  <ChevronRight size={14} aria-hidden />
+                  <ChevronRight size={13} aria-hidden />
                 )}
               </button>
-              <span className="chat-fold-meta">
-                {stepCount > 0 && (
-                  <span className="chat-turn-steps">
-                    {stepCount} {stepCount === 1 ? "step" : "steps"}
-                  </span>
-                )}
-                <TurnTime turn={turn} />
-              </span>
+              <TurnTime turn={turn} />
             </div>
           )}
           {!summaryOnly && open ? (

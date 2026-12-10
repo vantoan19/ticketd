@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Check, Copy, GitCommitHorizontal, GitPullRequest } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
@@ -60,6 +61,7 @@ export function ChatGitCommitCard({
 }: ChatGitCommitCardProps) {
   const client = useChatClient();
   const { copied, copy } = useCopy();
+  const copiedSha = copied === "Commit SHA";
   const [openingPr, setOpeningPr] = useState(false);
   const [prFailure, setPrFailure] = useState<FailureDescription | null>(null);
 
@@ -100,6 +102,7 @@ export function ChatGitCommitCard({
     >
       <div className="git-commit-card-head">
         <div className="git-commit-card-lead">
+          <GitCommitHorizontal size={14} aria-hidden />
           <span className="git-sha-pill">{commit.shortSha}</span>
           {branchLabel && (
             <span className="git-commit-branch">
@@ -108,36 +111,12 @@ export function ChatGitCommitCard({
           )}
           {ahead > 0 && <span className="chat-git-ahead">{`↑${ahead}`}</span>}
         </div>
-        {commit.check && (
-          <span className="git-commit-check">
-            <StatusDot tone={checkStatusTone(commit.check.status)} size={6} />
-            <span>{commit.check.label}</span>
-          </span>
-        )}
-      </div>
-
-      <p className="git-commit-title">{commit.title}</p>
-      {commit.body && <p className="git-commit-body">{commit.body}</p>}
-
-      <div className="git-commit-card-foot">
-        <div>
-          {showDiffStats && (
-            <span className="git-commit-meta">
-              {commit.filesChanged !== null
-                ? `${commit.filesChanged} ${commit.filesChanged === 1 ? "file" : "files"} (`
-                : "("}
-              <span className="git-diff-add">{`+${commit.added}`}</span>{" "}
-              <span className="git-diff-del">{`\u2212${commit.removed}`}</span>
-              {")"}
-            </span>
-          )}
-        </div>
         <div className="git-commit-card-actions">
           {diffTarget && onOpenDiff && (
             <Button
               type="button"
               variant="ghost"
-              size="compact"
+              size="compact-caption"
               onClick={() => onOpenDiff(diffTarget)}
             >
               View diff
@@ -146,25 +125,55 @@ export function ChatGitCommitCard({
           <Button
             type="button"
             variant="ghost"
-            size="compact"
+            size="compact-caption"
             onClick={() => void copy("Commit SHA", commit.sha)}
           >
-            {copied === "Commit SHA" ? "Copied" : "Copy SHA"}
+            {copiedSha ? <Check aria-hidden /> : <Copy aria-hidden />}
+            <span>{copiedSha ? "Copied" : "Copy SHA"}</span>
           </Button>
           {canOpenPr && (
             <Button
               type="button"
-              variant="outline"
-              size="compact"
+              variant="ghost"
+              size="compact-caption"
               disabled={openingPr}
               onClick={() => void handleOpenPr()}
             >
-              Open PR ↗
+              <GitPullRequest aria-hidden />
+              <span>Open PR ↗</span>
             </Button>
           )}
         </div>
       </div>
 
+      <div className="git-commit-card-body">
+        <p className="git-commit-title">{commit.title}</p>
+        {commit.body && <p className="git-commit-body">{commit.body}</p>}
+        {(showDiffStats || commit.check) && (
+          <div className="git-commit-card-meta">
+            {showDiffStats && (
+              <span className="git-commit-meta">
+                {commit.filesChanged !== null
+                  ? `${commit.filesChanged} ${commit.filesChanged === 1 ? "file" : "files"} (`
+                  : "("}
+                <span className="git-diff-add">{`+${commit.added}`}</span>{" "}
+                <span className="git-diff-del">{`\u2212${commit.removed}`}</span>
+                {")"}
+              </span>
+            )}
+            {showDiffStats && commit.check && <span aria-hidden>·</span>}
+            {commit.check && (
+              <span className="git-commit-check">
+                <StatusDot
+                  tone={checkStatusTone(commit.check.status)}
+                  size={6}
+                />
+                <span>{commit.check.label}</span>
+              </span>
+            )}
+          </div>
+        )}
+      </div>
       {prFailure && <FailureAlert size="compact" failure={prFailure} />}
     </article>
   );

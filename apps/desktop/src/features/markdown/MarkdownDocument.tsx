@@ -187,6 +187,7 @@ export function InlineCodeChip({
 
 const CALLOUT_MARKER_RE =
   /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\n?|[ \t]+)?/i;
+const TitledCallouts = createContext(false);
 
 type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
 
@@ -200,7 +201,8 @@ const CALLOUT_META: Record<CalloutKind, { label: string; icon: LucideIcon }> = {
 
 function parseCalloutChildren(
   children: ReactNode,
-): { kind: CalloutKind; body: ReactNode[] } | null {
+  titled: boolean,
+): { kind: CalloutKind; title: string | undefined; body: ReactNode[] } | null {
   const list = Children.toArray(children).filter(
     (node) => typeof node !== "string" || node.trim().length > 0,
   );
@@ -212,7 +214,14 @@ function parseCalloutChildren(
   const match = CALLOUT_MARKER_RE.exec(head);
   if (!match?.[1]) return null;
   const kind = match[1].toLowerCase() as CalloutKind;
-  const trimmedHead = head.slice(match[0].length);
+  const afterMarker = head.slice(match[0].length);
+  const titleLine =
+    titled && /[ \t]$/.test(match[0])
+      ? /^([^\r\n]+)\r?\n/.exec(afterMarker)
+      : null;
+  const title = titleLine?.[1]?.trim() || undefined;
+  const trimmedHead =
+    title && titleLine ? afterMarker.slice(titleLine[0].length) : afterMarker;
   const nextFirstChildren = [
     ...(trimmedHead ? [trimmedHead] : []),
     ...firstChildren.slice(1),
@@ -226,7 +235,7 @@ function parseCalloutChildren(
   const body = hasFirstContent
     ? [cloneElement(first, undefined, ...nextFirstChildren), ...rest]
     : rest;
-  return { kind, body };
+  return { kind, title, body };
 }
 
 function decorateFileLineNodes(children: ReactNode): ReactNode {
@@ -993,6 +1002,7 @@ function mentionBlock(tag: string) {
     const anchors = useContext(HeadingAnchors);
     const folding = useContext(Folding);
     const openFileLine = useContext(FileLineOpener);
+    const titledCallouts = useContext(TitledCallouts);
     const ticketCards = useContext(TicketCardOptions);
     const { select } = useContext(TicketNavigation);
     const labelId = useId();
@@ -1102,7 +1112,10 @@ function mentionBlock(tag: string) {
 
     // A card is a block: it cannot sit inside a paragraph, so its row is a div.
     if (!alone && tag === "blockquote") {
-      const callout = parseCalloutChildren(children as ReactNode);
+      const callout = parseCalloutChildren(
+        children as ReactNode,
+        titledCallouts,
+      );
       if (callout) {
         const { label, icon: CalloutIcon } = CALLOUT_META[callout.kind];
         return (
@@ -1111,11 +1124,11 @@ function mentionBlock(tag: string) {
             className="md-callout"
             data-callout={callout.kind}
             role="note"
-            aria-label={label}
+            aria-label={callout.title ? `${label}: ${callout.title}` : label}
           >
             <div className="md-callout-head">
               <CalloutIcon size={14} aria-hidden="true" />
-              <span>{label}</span>
+              <span>{callout.title ?? label}</span>
             </div>
             <div className="md-callout-body">
               {openFileLine
@@ -1364,6 +1377,7 @@ export function MarkdownDocument({
   chunkStarts,
   attachmentCards = false,
   entityCards = false,
+  titledCallouts = false,
   richMedia = false,
   renderUnattachedImage,
   renderTicketCard,
@@ -1389,6 +1403,8 @@ export function MarkdownDocument({
   attachmentCards?: boolean | undefined;
   /** Show standalone `ticketd://ticket/...` block links as compact entity cards. */
   entityCards?: boolean | undefined;
+  /** A plain title on the callout marker line can head a Chat warning or note. */
+  titledCallouts?: boolean;
   /** Group 2+ consecutive/paired image or PDF proofs into a 2-up `.rich-media-grid`. */
   richMedia?: boolean | undefined;
   /** Resolve Markdown image paths before any non-attachment image draws. */
@@ -1555,7 +1571,9 @@ export function MarkdownDocument({
                                   <UnattachedImage
                                     value={renderUnattachedImage}
                                   >
-                                    {rendered}
+                                    <TitledCallouts value={titledCallouts}>
+                                      {rendered}
+                                    </TitledCallouts>
                                   </UnattachedImage>
                                 </RichMediaRenderer.Provider>
                               </VisualActions.Provider>

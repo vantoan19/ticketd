@@ -117,7 +117,6 @@ function ChatWorkspaceImageCard({
             {!picture?.loaded && (
               <div className="rich-media-tile">
                 <FileIcon family="image" />
-                <span className="rich-media-fallback">{title}</span>
               </div>
             )}
           </div>
@@ -211,7 +210,8 @@ function ChatSentProofCard({
   const target = { kind: "sent", title: name, file } as const;
   const type = fileType(name, media_type);
   const isPdf = type.family === "pdf" || media_type === "application/pdf";
-  const badge = isPdf ? "PDF" : extensionLabel(name) || "IMG";
+  const ext = extensionLabel(name);
+  const badge = isPdf ? "PDF" : ext === "FILE" ? "IMG" : ext;
   const ariaLabel =
     type.family === "image" ? `Open image ${name}` : `Open ${name}`;
 
@@ -235,9 +235,6 @@ function ChatSentProofCard({
           ) : (
             <div className="rich-media-tile">
               <FileIcon family={type.family} />
-              <span className="rich-media-fallback">
-                {isPdf ? "PDF document" : type.word}
-              </span>
             </div>
           )}
         </div>
