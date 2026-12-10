@@ -1128,7 +1128,11 @@ function mentionBlock(tag: string) {
           >
             <div className="md-callout-head">
               <CalloutIcon size={14} aria-hidden="true" />
-              <span>{callout.title ?? label}</span>
+              <span>
+                {callout.title && openFileLine
+                  ? decorateFileLineNodes(callout.title)
+                  : (callout.title ?? label)}
+              </span>
             </div>
             <div className="md-callout-body">
               {openFileLine

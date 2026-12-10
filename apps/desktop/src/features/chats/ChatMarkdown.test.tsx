@@ -68,14 +68,14 @@ test("Chat Markdown only draws an image accepted by the scoped host, with plain 
   );
 });
 
-test("uses a titled warning's first line as its heading and preserves its body links", () => {
+test("uses a titled warning's first line as its heading and keeps title and body links", () => {
   const open = vi.fn();
   render(
     <ChatMarkdown
       chatId="c1"
       folder="/work/project"
       source={[
-        "> [!WARNING] Set the workspace before starting",
+        "> [!WARNING] Set the workspace in src/storage.rs:42",
         "> Check src/storage.rs:43 before continuing.",
       ].join("\n")}
       onOpen={open}
@@ -83,15 +83,18 @@ test("uses a titled warning's first line as its heading and preserves its body l
   );
 
   const warning = screen.getByRole("note", {
-    name: "Warning: Set the workspace before starting",
+    name: "Warning: Set the workspace in src/storage.rs:42",
   });
   expect(warning.textContent).toBe(
-    "Set the workspace before startingCheck src/storage.rs:43 before continuing.",
+    "Set the workspace in src/storage.rs:42Check src/storage.rs:43 before continuing.",
+  );
+  fireEvent.click(
+    within(warning).getByRole("button", { name: "src/storage.rs:42" }),
   );
   fireEvent.click(
     within(warning).getByRole("button", { name: "src/storage.rs:43" }),
   );
-  expect(open).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledTimes(2);
 });
 
 test("renders clickable file:line chips in prose while preserving inline code and URLs", () => {
