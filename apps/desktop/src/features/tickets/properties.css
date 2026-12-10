@@ -284,6 +284,15 @@
   gap: 48px;
   margin-top: 48px;
 }
+/* Hover rows can extend into the reading gutter up to its scrollbar edge. */
+.detail-connected .reference-row[data-density="list"] {
+  --relationship-row-gutter: min(8px, var(--ticket-document-padding, 8px));
+  margin-inline: calc(-1 * var(--relationship-row-gutter));
+  padding-inline-start: var(--relationship-row-gutter);
+}
+.detail-connected .reference-row[data-density="list"]:not([data-action]) {
+  padding-inline-end: var(--relationship-row-gutter);
+}
 .rail-section-column {
   gap: 8px;
 }

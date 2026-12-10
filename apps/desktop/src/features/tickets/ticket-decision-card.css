@@ -250,10 +250,13 @@
 .ticket-report-toggle .ui-button,
 .ticket-open-checks-toggle .ui-button {
   padding-inline: 6px;
-}
-.ticket-open-checks-toggle .ui-button {
   height: 22px;
   gap: 4px;
+}
+@media (pointer: coarse) {
+  :is(.ticket-report-toggle, .ticket-open-checks-toggle) .ui-button {
+    min-height: 44px;
+  }
 }
 
 .ticket-reply,

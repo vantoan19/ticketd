@@ -116,6 +116,7 @@ export function TicketFiles({
             titleId={id}
             level={2}
             count={loaded ? total || undefined : undefined}
+            variant="compact"
             focusTarget
             actions={
               total > 0 ? (

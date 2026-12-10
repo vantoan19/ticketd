@@ -521,6 +521,7 @@ export function Evidence({
         titleId="ticket-evidence-heading"
         level={2}
         count={total || undefined}
+        variant="compact"
         focusTarget
         actions={
           pullRequests.length > 0 || (!trashed && total > 0) ? (

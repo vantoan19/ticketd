@@ -616,6 +616,19 @@ export function ChatsView({
       (chip ?? document.getElementById("chat-heading"))?.focus();
     }
   }, [showsBeside]);
+  // A resize can hide the focused Chat without opening a new Ticket.
+  useLayoutEffect(() => {
+    if (
+      active &&
+      showsBeside &&
+      stacked &&
+      chatContainerRef.current?.contains(document.activeElement)
+    ) {
+      workspaceRef.current
+        ?.querySelector<HTMLElement>("#detail-heading")
+        ?.focus({ preventScroll: true });
+    }
+  }, [active, showsBeside, stacked]);
   // Opening a Chat moves focus to its title where the list is no longer beside it.
   const focusDetail = useRef(false);
   const focusedOpen = useRef(seenOpen);

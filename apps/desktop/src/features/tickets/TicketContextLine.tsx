@@ -280,10 +280,10 @@ export function TicketContextLine({
   const firstBlocker = unresolved[0] ?? (rail ? blockers[0] : undefined);
   const progress = work.current?.links?.children_progress;
   const chips: ReactElement[] = [];
-  const addRow = (label: string, control: ReactElement) => {
+  const addRow = (label: string, control: ReactElement, tone?: "muted") => {
     chips.push(
       rail ? (
-        <div key={label} className="ticket-rail-property">
+        <div key={label} className="ticket-rail-property" data-tone={tone}>
           <span className="ticket-rail-label" aria-hidden="true">
             {label}
           </span>
@@ -339,6 +339,7 @@ export function TicketContextLine({
             </RailRow>
           }
         />,
+        scope === "Plan" ? "muted" : undefined,
       );
     }
   } else if (assignmentName) {
@@ -422,7 +423,7 @@ export function TicketContextLine({
     ) : (
       chatsNode
     );
-  if (rail && chatsRow) addRow("Chats", chatsRow);
+  if (rail && chatsRow) addRow("Chats", chatsRow, "muted");
   if (firstBlocker) {
     const more = (rail ? blockers.length : unresolved.length) - 1;
     const blockerIcon =
@@ -461,7 +462,7 @@ export function TicketContextLine({
     );
   }
   if (rail && subtickets) {
-    addRow("Subtickets", <>{subtickets}</>);
+    addRow("Subtickets", <>{subtickets}</>, "muted");
   } else if (!rail && progress?.total) {
     addRow(
       "Subtickets",
@@ -552,6 +553,7 @@ export function TicketContextLine({
           </RailRow>
         }
       />,
+      "muted",
     );
   }
   const missing: TicketCommandScope[] = [];

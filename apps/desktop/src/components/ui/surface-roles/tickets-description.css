@@ -19,9 +19,9 @@
 :is(.editor-body, .ticket-description)
   :is(.markdown-document, .rich-document)
   :is(h1, h2) {
-  font-size: var(--text-reading-subsection);
-  line-height: var(--text-reading-subsection-line);
-  letter-spacing: var(--text-reading-subsection-tracking);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  letter-spacing: -0.015em;
   font-weight: 600;
 }
 /* The rich editor wraps each text leaf. A fully bold paragraph has no
@@ -32,8 +32,8 @@
 .editor-body
   .rich-document
   > p:has(strong):not(:has([data-slate-string]:not(strong *))) {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   letter-spacing: normal;
   font-weight: 600;
 }

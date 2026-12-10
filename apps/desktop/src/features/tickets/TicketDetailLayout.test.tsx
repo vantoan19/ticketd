@@ -216,7 +216,7 @@ test("full width shows one set of labelled properties and returns them to the co
   ).toBeTruthy();
 });
 
-test("wide ticket relationships open from their rail rows and return to Linked below the description at one column", async () => {
+test("wide ticket relationships open from the rail and Subtickets keep their own section at one column", async () => {
   const row = (reference: string, title: string) => ({
     reference,
     title: { text: title },
@@ -317,10 +317,25 @@ test("wide ticket relationships open from their rail rows and return to Linked b
   expect(
     within(columnLinks).queryByRole("button", { name: "Link ticket" }),
   ).toBeNull();
+  expect(within(columnLinks).queryByRole("progressbar")).toBeNull();
+  const columnSubtickets = within(
+    screen.getByRole("region", { name: "Subtickets" }),
+  );
   expect(
-    within(columnLinks).getByRole("button", {
-      name: /Subtickets/,
-      expanded: true,
+    columnSubtickets.getByRole("button", { name: /Child ticket/ }),
+  ).toBeTruthy();
+  expect(
+    columnSubtickets.getByRole("heading", { name: "Subtickets 0 / 1" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    columnSubtickets.getByRole("button", { name: "Add subticket" }),
+  );
+  const subticketDialog = await screen.findByRole("dialog", {
+    name: "Link a ticket",
+  });
+  expect(
+    within(subticketDialog).getByRole("combobox", {
+      name: "Relationship: is the parent of",
     }),
   ).toBeTruthy();
   expect(
@@ -328,6 +343,13 @@ test("wide ticket relationships open from their rail rows and return to Linked b
       .getByText("A description to read.")
       .compareDocumentPosition(columnLinks) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+  resizePane(1240);
+  fireEvent.keyDown(subticketDialog, { key: "Escape" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Add subticket" }),
+    ),
+  );
 });
 
 test("Linked work keeps the focused row and action as it moves between panes", async () => {
@@ -457,7 +479,9 @@ test("all property chips stay above the description and linked context stays bel
     within(bar).getByRole("button", { name: "Status: In progress" }),
   ).toBeTruthy();
   expect(within(bar).queryByRole("button", { name: /^Project/ })).toBeNull();
-  const linked = await screen.findByRole("heading", { name: "Linked" });
+  const linked = await screen.findByRole("heading", {
+    name: "Subtickets 0 / 1",
+  });
   expect(bar.contains(linked)).toBe(false);
   expect(
     screen.getByText("A description to read.").compareDocumentPosition(linked) &

@@ -204,13 +204,13 @@
   :is(.markdown-document, .rich-document, .ticket-description-fold-content)
   > :is(h1, h2)
   + * {
-  margin-block-start: 6px;
+  margin-block-start: var(--reading-space-after-heading);
 }
 :is(.editor-body, .ticket-description)
   :is(.markdown-document, .rich-document, .ticket-description-fold-content)
   > *
   + :is(h1, h2) {
-  margin-block-start: 32px;
+  margin-block-start: 26px;
 }
 :is(.editor-body, .ticket-description)
   :is(.markdown-document, .rich-document, .ticket-description-fold-content)
@@ -220,7 +220,13 @@
   .rich-document
   > *
   + p:has(strong):not(:has([data-slate-string]:not(strong *))) {
-  margin-block-start: 24px;
+  margin-block-start: 18px;
+}
+:is(.editor-body, .ticket-description)
+  :is(.markdown-document, .rich-document, .ticket-description-fold-content)
+  > :is(h3, h4, h5, h6, p[data-bold-only])
+  + p {
+  margin-block-start: 6px;
 }
 
 :is(.editor-body, .ticket-description)

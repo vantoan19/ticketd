@@ -1,7 +1,11 @@
 /* Shared visual roles for ticket notice stack. Loaded with notices.css. */
 
-.ticket-notices .ui-notice {
+.ticket-notices .ui-notice,
+.ticket-notices
+  .ui-notice:has(> [data-slot="alert-actions"][data-layout="footer"]) {
   border-radius: var(--radius-sheet);
+}
+.ticket-notices .ui-notice {
   background: var(--well-tray);
   box-shadow: var(--shadow-tray);
   color: var(--muted-foreground);

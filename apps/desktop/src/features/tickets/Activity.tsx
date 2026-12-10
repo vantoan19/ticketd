@@ -104,6 +104,7 @@ import { z } from "zod";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
 import { updateClampLines } from "./update-clamp";
+import { useClampedFocus } from "./use-clamped-focus";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { LatestUpdateSpineNode } from "./LatestUpdate";
 import { isNewUpdate } from "./ticket-seen-time";
@@ -1296,6 +1297,7 @@ function RecoveredActivity({
       <SectionHeader
         level={2}
         title="Activity"
+        variant="compact"
         // The read gives no total, so while more is waiting the count only
         // says how many updates are loaded so far.
         count={
@@ -1575,9 +1577,11 @@ function UpdateClamp({
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const focusAfterExpand = useRef<HTMLElement | null>(null);
   const [overflows, setOverflows] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const onBodyFocus = useClampedFocus(box, overflows && !expanded, () =>
+    setExpanded(true),
+  );
   useLayoutEffect(() => {
     const element = box.current;
     if (!element || expanded) return;
@@ -1588,22 +1592,6 @@ function UpdateClamp({
     observer.observe(element);
     return () => observer.disconnect();
   }, [expanded, children, lines]);
-  useLayoutEffect(() => {
-    const target = focusAfterExpand.current;
-    const body = box.current;
-    if (!expanded || !target || !body) return;
-    focusAfterExpand.current = null;
-    if (target !== document.activeElement) return;
-
-    const scroller = body.closest<HTMLElement>(".detail-scroll");
-    if (!scroller) return;
-    const item = target.getBoundingClientRect();
-    const bounds = scroller.getBoundingClientRect();
-    if (item.top < bounds.top || item.bottom > bounds.bottom) {
-      // The focused link may be inside a horizontally scrolling table.
-      revealInDetail(body, item);
-    }
-  }, [expanded]);
   const id = useId();
   return (
     <div data-slot="clamp">
@@ -1614,18 +1602,7 @@ function UpdateClamp({
         data-clamped={expanded ? undefined : ""}
         data-overflows={overflows && !expanded ? "" : undefined}
         style={{ "--clamp-lines": lines } as React.CSSProperties}
-        onFocus={({ currentTarget, target }) => {
-          if (expanded || !overflows || !currentTarget.contains(target)) return;
-          // The browser may scroll the clamped body to reveal focused content.
-          if (
-            currentTarget.scrollTop > 0 ||
-            target.getBoundingClientRect().bottom >
-              currentTarget.getBoundingClientRect().bottom
-          ) {
-            focusAfterExpand.current = target;
-            setExpanded(true);
-          }
-        }}
+        onFocus={onBodyFocus}
       >
         {children}
       </div>

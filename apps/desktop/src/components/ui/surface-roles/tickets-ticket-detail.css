@@ -60,21 +60,27 @@
   background: var(--well-tray);
   box-shadow: inset 0 0 0 1px var(--well-ring);
 }
+.ticket-rail-property[data-tone="muted"] {
+  --ticket-rail-value-ink: var(--muted-foreground);
+  --ticket-rail-value-weight: 400;
+}
 .ticket-rail-property .rail-row,
 .ticket-rail-property > .linked-work-disclosure .ui-disclosure-trigger,
+.ticket-rail-property [data-ticket-rail-subtickets],
 .ticket-rail-property
   .ticket-rail-chat-row
   > [data-slot="dropdown-menu-trigger"] {
   border-radius: var(--radius);
-  color: var(--foreground);
+  color: var(--ticket-rail-value-ink, var(--foreground));
   font-size: var(--text-meta);
-  font-weight: 500;
+  font-weight: var(--ticket-rail-value-weight, 500);
   transition:
     background-color var(--dur-1) var(--ease-out),
     box-shadow var(--dur-1) var(--ease-out);
 }
 .ticket-rail-property .rail-row:hover,
 .ticket-rail-property .rail-row[data-state="open"],
+.ticket-rail-property [data-ticket-rail-subtickets]:hover,
 .ticket-rail-property > .linked-work-disclosure .ui-disclosure-trigger:hover,
 .ticket-rail-property
   > .linked-work-disclosure
@@ -98,6 +104,7 @@
   > .linked-work-disclosure
   .ui-disclosure-trigger
   > svg:first-child,
+.ticket-rail-property [data-ticket-rail-subtickets] > [data-icon="inline-end"],
 .ticket-rail-property
   .ticket-rail-chat-row
   > [data-slot="dropdown-menu-trigger"]
@@ -109,6 +116,9 @@
   > .linked-work-disclosure
   .ui-disclosure-trigger:hover
   > svg:first-child,
+.ticket-rail-property
+  [data-ticket-rail-subtickets]:hover
+  > [data-icon="inline-end"],
 .ticket-rail-property
   .ticket-rail-chat-row
   > [data-slot="dropdown-menu-trigger"]:hover

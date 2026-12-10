@@ -407,6 +407,9 @@ test("an open card peeks over the board, which keeps its width, and the list spl
     document.querySelector(".ticket-workspace")?.hasAttribute("data-peek"),
   ).toBe(true);
   expect(screen.getByRole("button", { name: "Back to Board" })).toBeTruthy();
+  expect(
+    screen.queryByRole("group", { name: "Position in the list" }),
+  ).toBeNull();
   // Escape closes the peek (a first one may close an open tooltip).
   for (let press = 0; press < 2; press++)
     fireEvent.keyDown(document.getElementById("detail-heading")!, {

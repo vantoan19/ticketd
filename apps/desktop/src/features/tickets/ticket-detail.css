@@ -191,7 +191,7 @@
 .ticket-rail-property > .ticket-rail-label {
   grid-column: 1;
 }
-[data-ticket-rail-subtickets] {
+.ticket-rail-property > [data-ticket-rail-subtickets] {
   justify-content: flex-start;
   gap: 6px;
   min-width: 0;
@@ -199,6 +199,15 @@
 }
 [data-ticket-rail-subtickets] > [data-icon="inline-end"] {
   margin-inline-start: auto;
+}
+@media (pointer: fine) {
+  .ticket-rail-property [data-ticket-rail-subtickets],
+  .ticket-rail-property
+    .ticket-rail-chat-row
+    > [data-slot="dropdown-menu-trigger"] {
+    height: 28px;
+    min-height: 28px;
+  }
 }
 .ticket-detail-rail .reference-row[data-density="rail"] {
   margin-inline: 0;

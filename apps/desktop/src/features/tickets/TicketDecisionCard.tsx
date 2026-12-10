@@ -63,6 +63,7 @@ import { NewUpdateDot } from "./NewUpdateDot";
 import { RecordOriginLine } from "./RecordOriginLine";
 import { updateAuthor } from "./record-origin";
 import { isNewUpdate } from "./ticket-seen-time";
+import { useClampedFocus } from "./use-clamped-focus";
 import "./ticket-decision-card.css";
 
 export type DecisionFocus = { element: Element | null; moved: boolean };
@@ -742,6 +743,10 @@ function ReportClamp({
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [overflows, setOverflows] = useState(false);
   const expanded = expandedKey === reportKey;
+  const clamped = overflows && !expanded;
+  const onProseFocus = useClampedFocus(proseRef, clamped, () =>
+    setExpandedKey(reportKey),
+  );
 
   useLayoutEffect(() => {
     const node = proseRef.current;
@@ -765,11 +770,10 @@ function ReportClamp({
         id={proseId}
         ref={proseRef}
         className="ticket-decision-prose"
-        data-clamped={overflows && !expanded ? "" : undefined}
+        data-clamped={clamped ? "" : undefined}
         data-overflows={overflows ? "" : undefined}
-        style={
-          overflows && !expanded ? { maxHeight: reportMaxHeight } : undefined
-        }
+        style={clamped ? { maxHeight: reportMaxHeight } : undefined}
+        onFocus={onProseFocus}
       >
         {children}
       </div>

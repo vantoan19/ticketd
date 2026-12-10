@@ -138,12 +138,10 @@ export function InboxTriageCard() {
         if (active)
           setEvidenceState({
             reference,
-            items: items
-              .filter(
-                (item) =>
-                  item.kind === "pull_request" || item.kind === "verification",
-              )
-              .slice(0, 2),
+            items: items.filter(
+              (item) =>
+                item.kind === "pull_request" || item.kind === "verification",
+            ),
             error: null,
           });
       },
@@ -345,6 +343,14 @@ export function InboxTriageCard() {
     evidenceState?.reference === reference &&
     (evidenceState.error !== null || evidenceState.items.length > 0);
   const proofInHeader = isReview && hasEvidence && !evidenceState.error;
+  const reviewVerifications = proofInHeader
+    ? evidenceState.items.filter((item) => item.kind === "verification")
+    : [];
+  const previewItems = proofInHeader
+    ? evidenceState.items
+        .filter((item) => item.kind === "pull_request")
+        .slice(0, 1)
+    : (evidenceState?.items.slice(0, 2) ?? []);
   const evidencePreview = hasEvidence && (
     <div
       className="inbox-triage-evidence"
@@ -365,55 +371,69 @@ export function InboxTriageCard() {
           </Button>
         </>
       ) : (
-        evidenceState.items.map((item) => (
-          <Tooltip key={item.id} content={`${item.name}: ${item.value}`}>
-            <span
-              className="inbox-triage-evidence-item"
-              tabIndex={
-                proofInHeader && item.kind !== "pull_request" ? 0 : undefined
-              }
-            >
+        <>
+          {previewItems.map((item) => (
+            <Tooltip key={item.id} content={`${item.name}: ${item.value}`}>
               {item.kind === "pull_request" ? (
-                <>
+                <Button
+                  variant="link"
+                  size="inline"
+                  data-triage-evidence-item=""
+                  onClick={() =>
+                    void workspaceClient
+                      .openLink(item.value)
+                      .catch((reason: unknown) =>
+                        setEvidenceState({
+                          reference: evidenceState.reference,
+                          items: evidenceState.items,
+                          error: describeFailure(reason, "open the evidence"),
+                        }),
+                      )
+                  }
+                >
                   <GitPullRequest
                     className="size-3.5 shrink-0 text-icon-positive"
                     aria-hidden="true"
                   />
-                  <Button
-                    variant="link"
-                    size="inline"
-                    className="min-w-0 shrink whitespace-normal wrap-anywhere"
-                    onClick={() =>
-                      void workspaceClient
-                        .openLink(item.value)
-                        .catch((reason: unknown) =>
-                          setEvidenceState({
-                            reference: evidenceState.reference,
-                            items: evidenceState.items,
-                            error: describeFailure(reason, "open the evidence"),
-                          }),
-                        )
-                    }
-                  >
-                    {item.name || item.value}
-                  </Button>
-                </>
+                  <span className="truncate">{item.name || item.value}</span>
+                </Button>
               ) : (
-                <>
-                  {item.kind === "verification" && (
-                    <ListChecks
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  )}
+                <span data-triage-evidence-item="">
+                  <ListChecks
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
                   <span className="truncate">
                     {`${item.name}: ${item.value}`}
                   </span>
-                </>
+                </span>
               )}
-            </span>
-          </Tooltip>
-        ))
+            </Tooltip>
+          ))}
+          {reviewVerifications.length > 0 && (
+            <Tooltip
+              content={reviewVerifications.slice(0, 2).map((item) => (
+                <div key={item.id}>{`${item.name}: ${item.value}`}</div>
+              ))}
+            >
+              <span
+                data-triage-evidence-item=""
+                role="group"
+                aria-label={plural(
+                  reviewVerifications.length,
+                  "verification record",
+                )}
+                tabIndex={0}
+              >
+                <ListChecks
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                {reviewVerifications.length}
+              </span>
+            </Tooltip>
+          )}
+        </>
       )}
     </div>
   );
@@ -595,7 +615,8 @@ function InboxBlockersPopover({
         <Button
           type="button"
           variant="attention"
-          size="compact"
+          size="compact-caption"
+          data-triage-blockers=""
           aria-label={openBlockersLabel(openCount)}
         >
           <StatusDot tone="attention" size={6} />

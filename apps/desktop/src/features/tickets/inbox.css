@@ -250,7 +250,7 @@
   margin-top: 10px;
   overflow: hidden;
 }
-.inbox-triage-evidence-item {
+[data-triage-evidence-item] {
   display: inline-flex;
   align-items: center;
   height: 24px;
@@ -265,14 +265,19 @@
   margin-top: 0;
   overflow: visible;
 }
-.inbox-triage-evidence[data-review] .inbox-triage-evidence-item {
+.inbox-triage-evidence[data-review] [data-triage-evidence-item] {
+  height: 22px;
   max-width: 116px;
 }
-.inbox-triage-evidence[data-review] .ui-button-link {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.inbox-triage-meta [data-triage-blockers] {
+  height: 22px;
+  padding-inline: 7px;
+}
+@media (pointer: coarse) {
+  .inbox-triage-evidence > .ui-button,
+  .inbox-triage-meta [data-triage-blockers] {
+    min-height: 44px;
+  }
 }
 .inbox-loading {
   pointer-events: none;

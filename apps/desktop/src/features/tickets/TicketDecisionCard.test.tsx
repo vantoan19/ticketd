@@ -593,6 +593,71 @@ Fifth paragraph.`);
   }
 });
 
+test("tabbing to a clipped report link expands the report and reveals the focused link", async () => {
+  latest = update(
+    "[First link](https://example.test/first)\n\nAdditional report text.\n\n[Deep link](https://example.test/deep)",
+  );
+  const height = vi
+    .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+    .mockReturnValue(240);
+  try {
+    const user = userEvent.setup();
+    const { container } = render(
+      <div className="detail-scroll">{ticketView(vi.fn(), [ticket])}</div>,
+    );
+    const card = within(
+      await screen.findByRole("region", { name: "Ready for review" }),
+    );
+    const toggle = await card.findByRole("button", {
+      name: "Show full report",
+    });
+    const prose = document.getElementById(
+      toggle.getAttribute("aria-controls")!,
+    )!;
+    const scroller = container.querySelector<HTMLElement>(".detail-scroll")!;
+    const first = within(prose).getByRole("link", { name: "First link" });
+    const deep = within(prose).getByRole("link", { name: "Deep link" });
+    vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(160);
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 50, 320, 160),
+    );
+    vi.spyOn(prose, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 80, 320, 120),
+    );
+    vi.spyOn(first, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 80, 80, 20),
+    );
+    vi.spyOn(deep, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(
+          0,
+          250 - (prose.hasAttribute("data-clamped") ? prose.scrollTop : 0),
+          80,
+          20,
+        ),
+    );
+
+    act(() => first.focus());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(scroller.scrollTop).toBe(0);
+
+    // Chromium can scroll overflow:hidden before the focus event reaches React.
+    prose.scrollTop = 100;
+    await user.tab();
+    expect(document.activeElement).toBe(deep);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(scroller.scrollTop).toBe(130);
+
+    await user.tab();
+    expect(document.activeElement).toBe(toggle);
+    await user.keyboard("{Enter}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(prose.scrollTop).toBe(0);
+  } finally {
+    height.mockRestore();
+  }
+});
+
 test("empty In progress tickets suppress the decision card when zero updates and no live agent or error exist", async () => {
   latest = null;
   ticket = { ...review, status: "In progress" };

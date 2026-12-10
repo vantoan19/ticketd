@@ -2217,6 +2217,9 @@
   z-index: 2;
   overflow: hidden;
 }
+.chat-beside[data-beside="split"] > .chat-beside-ticket {
+  flex: 0 0 clamp(520px, min(54%, calc(100% - 480px)), 760px);
+}
 .chat-beside-ticket-toggle {
   display: inline-flex;
   flex: none;

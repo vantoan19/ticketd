@@ -1,6 +1,8 @@
 @import "../../components/ui/surface-roles/tickets-notices.css";
 
 .ticket-notices {
+  --ticket-notice-gap: 6px 10px;
+  --ticket-notice-padding: 5px 8px 5px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -16,10 +18,14 @@
   flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
   min-height: 36px;
   margin-bottom: 0;
-  padding: 5px 8px 5px 12px;
+}
+.ticket-notices .ui-notice,
+.ticket-notices
+  .ui-notice:has(> [data-slot="alert-actions"][data-layout="footer"]) {
+  gap: var(--ticket-notice-gap);
+  padding: var(--ticket-notice-padding);
   overflow: visible;
 }
 .ticket-notices .ui-notice-title {
@@ -71,10 +77,10 @@
 
 /* Publication notices with inline resolution panels stay stacked vertically. */
 .ticket-notices .ui-notice:has(.publication-candidate-panel) {
+  --ticket-notice-padding: 10px 12px;
+  --ticket-notice-gap: 8px;
   flex-direction: column;
   align-items: stretch;
-  padding: 10px 12px;
-  gap: 8px;
 }
 .ticket-notices
   .ui-notice:has(.publication-candidate-panel)
@@ -108,9 +114,9 @@
 }
 
 :where(.ticket-detail[data-width~="max-480"]) .ticket-notices .ui-notice {
+  --ticket-notice-padding: 8px 10px;
   flex-wrap: wrap;
   align-items: flex-start;
-  padding: 8px 10px;
 }
 :where(.ticket-detail[data-width~="max-480"])
   .ticket-notices
@@ -127,9 +133,9 @@
 }
 @media (max-width: 480px) {
   .ticket-notices .ui-notice {
+    --ticket-notice-padding: 8px 10px;
     flex-wrap: wrap;
     align-items: flex-start;
-    padding: 8px 10px;
   }
   .ticket-notices .ui-notice-description {
     white-space: normal;

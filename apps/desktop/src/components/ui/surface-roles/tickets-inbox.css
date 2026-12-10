@@ -136,7 +136,7 @@
 .inbox-triage-evidence {
   white-space: nowrap;
 }
-.inbox-triage-evidence-item {
+[data-triage-evidence-item] {
   border-radius: var(--radius);
   background: var(--well-tray);
   box-shadow: var(--shadow-tray);
@@ -144,15 +144,19 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-.inbox-triage-evidence-item .ui-button-link {
-  height: auto;
-  padding: 0;
+[data-triage-evidence-item].ui-button-link {
   color: var(--foreground);
-  font-size: var(--text-caption);
   font-weight: 500;
-  line-height: var(--text-caption-line);
   text-decoration: none;
 }
-.inbox-triage-evidence-item .ui-button-link:hover {
+[data-triage-evidence-item].ui-button-link:hover {
   text-decoration: underline;
+}
+.inbox-triage-meta [data-triage-blockers] {
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+
+  &:is(:hover, [data-state="open"]) {
+    background: var(--hover);
+  }
 }

@@ -39,11 +39,18 @@ let details: DetailsProps;
 vi.mock("@/features/tickets/TicketDetails", () => ({
   TicketDetails: (props: DetailsProps) => {
     details = props;
-    return null;
+    return (
+      <h2 id="detail-heading" tabIndex={-1}>
+        {props.selected}
+      </h2>
+    );
   },
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const target: MentionTarget = {
   reference: "T-KQ2",
@@ -183,6 +190,29 @@ test("ChatTicketPane renders on the right beside container and forwards docked s
 });
 
 test("ChatsView renders a clickable Chat header ticket toggle pill that opens and closes the right-side ChatTicketPane", async () => {
+  const workspaceObservers = new Set<ResizeObserverCallback>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.classList.contains("plan-workspace"))
+          workspaceObservers.add(this.report);
+      }
+      unobserve() {}
+      disconnect() {
+        workspaceObservers.delete(this.report);
+      }
+    },
+  );
+  const resizeWorkspace = (width: number) =>
+    act(() => {
+      for (const report of workspaceObservers)
+        report(
+          [{ contentRect: { width } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+    });
   const client = createMockChatClient({
     chats: [
       {
@@ -237,6 +267,18 @@ test("ChatsView renders a clickable Chat header ticket toggle pill that opens an
   expect(details.selected).toBe("T-14");
   expect(details.docked).toBe(true);
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+  const composer = within(children[0] as HTMLElement).getByRole("textbox", {
+    name: /^Message/,
+  });
+  act(() => composer.focus());
+  resizeWorkspace(999);
+  expect(beside.getAttribute("data-beside")).toBe("stacked");
+  const ticketHeading = screen.getByRole("heading", { name: "T-14" });
+  expect(document.activeElement).toBe(ticketHeading);
+  resizeWorkspace(1000);
+  expect(beside.getAttribute("data-beside")).toBe("split");
+  expect(document.activeElement).toBe(ticketHeading);
 
   fireEvent.click(toggle);
   expect(document.querySelector(".chat-beside-ticket")).toBeNull();

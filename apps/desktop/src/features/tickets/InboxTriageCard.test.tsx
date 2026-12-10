@@ -160,12 +160,12 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     if (command === "list_evidence")
       return [
         {
-          id: "ev-1",
-          kind: "pull_request",
-          name: "PR #42",
-          value: "https://github.com/acme/repo/pull/42",
-          created_at: "2026-12-01T10:00:00Z",
-          updated_at: "2026-12-01T10:00:00Z",
+          id: "ev-3",
+          kind: "verification",
+          name: "Lint",
+          value: "Clean",
+          created_at: "2026-12-01T10:10:00Z",
+          updated_at: "2026-12-01T10:10:00Z",
           editing_agent: "claude-code",
         },
         {
@@ -175,6 +175,15 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
           value: "42 passed",
           created_at: "2026-12-01T10:05:00Z",
           updated_at: "2026-12-01T10:05:00Z",
+          editing_agent: "claude-code",
+        },
+        {
+          id: "ev-1",
+          kind: "pull_request",
+          name: "PR #42",
+          value: "https://github.com/acme/repo/pull/42",
+          created_at: "2026-12-01T10:00:00Z",
+          updated_at: "2026-12-01T10:00:00Z",
           editing_agent: "claude-code",
         },
       ];
@@ -208,14 +217,16 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     expect(within(proof).getByRole("button", { name: "PR #42" })).toBe(
       prButton,
     );
-    const verification = within(proof).getByText("Vitest: 42 passed");
-    const verificationTrigger = verification.parentElement!;
+    const verificationTrigger = within(proof).getByRole("group", {
+      name: "2 verification records",
+    });
+    expect(within(verificationTrigger).getByText("2")).toBeTruthy();
     expect(verificationTrigger.tabIndex).toBe(0);
     fireEvent.keyDown(document.body, { key: "Tab" });
     verificationTrigger.focus();
-    expect((await screen.findByRole("tooltip")).textContent).toBe(
-      "Vitest: 42 passed",
-    );
+    const verificationDetails = within(await screen.findByRole("tooltip"));
+    expect(verificationDetails.getByText("Vitest: 42 passed")).toBeTruthy();
+    expect(verificationDetails.getByText("Lint: Clean")).toBeTruthy();
     fireEvent.click(prButton);
     await vi.waitFor(() =>
       expect(opener.openUrl).toHaveBeenCalledWith(

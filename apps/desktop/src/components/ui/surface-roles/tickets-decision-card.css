@@ -63,7 +63,6 @@
 .ticket-report-meta .ui-button,
 .ticket-report-proof .ui-button,
 .ticket-review-ribbon-actions .ui-button,
-.ticket-report-toggle .ui-button,
 .ticket-open-checks-toggle .ui-button,
 .ticket-decision-lip [data-slot="button"] {
   font-size: var(--text-meta);
@@ -82,6 +81,7 @@
   border-top: 1px solid var(--hairline);
 }
 .ticket-report-proof[data-review] > .ui-button,
+.ticket-report-toggle .ui-button,
 .ticket-report-proof .ticket-open-checks-toggle .ui-button {
   font-size: var(--text-caption);
   line-height: var(--text-preview-line);
@@ -119,6 +119,9 @@
     black var(--ticket-report-fade-start),
     transparent 100%
   );
+}
+.ticket-decision-prose[data-clamped]:focus-within {
+  mask-image: none;
 }
 :is(:root[data-theme="dark"], [data-theme-preview="dark"])
   .ticket-decision-prose[data-clamped] {

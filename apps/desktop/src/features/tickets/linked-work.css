@@ -209,6 +209,30 @@
   width: 64px;
   height: 4px;
 }
+.subtickets .ui-section-header [data-slot="progress"] {
+  width: 56px;
+  height: 5px;
+}
+.subtickets .ui-section-header {
+  margin-block-end: 12px;
+}
+.detail-connected:has(> .subtickets) {
+  row-gap: 38px;
+}
+.subtickets .reference-row[data-density="list"] {
+  grid-template-columns:
+    16px minmax(54px, max-content) minmax(0, 1fr)
+    auto max-content;
+  min-height: 32px;
+}
+.subtickets .reference-row[data-density="list"]:not([data-action]) {
+  grid-template-columns: 16px minmax(54px, max-content) minmax(0, 1fr) auto;
+}
+@media (pointer: coarse) {
+  .subtickets .reference-row[data-density="list"] {
+    min-height: 44px;
+  }
+}
 .linked-work-subtickets-filter {
   display: inline-flex;
   align-items: center;

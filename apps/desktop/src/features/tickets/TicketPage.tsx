@@ -292,7 +292,10 @@ export function TicketPage({
       }
       onOpenSubtickets={() => {
         linkedWork.current?.openSubtickets();
-        linked.current?.scrollIntoView({ block: "start" });
+        const heading =
+          linked.current?.querySelector<HTMLElement>(".subtickets h2");
+        heading?.focus({ preventScroll: true });
+        (heading ?? linked.current)?.scrollIntoView({ block: "start" });
       }}
     />
   );
@@ -474,6 +477,7 @@ export function TicketPage({
             work={work}
             select={select}
             onMention={onMention}
+            inlineSubtickets={!openFromPeek}
           />
         )}
       </div>
@@ -562,7 +566,16 @@ export function TicketPage({
       {/* Mounted here, not inside the rail or the narrow layout, so crossing
           the breakpoint never remounts an open review and drops its state. */}
       {active && !ticket.trashed && (
-        <LinkedWorkDialogs work={work} linkFallback={addTrigger} />
+        <LinkedWorkDialogs
+          work={work}
+          linkFallback={(opener) =>
+            (opener.hasAttribute("data-add-subticket") &&
+              readingColumn.current?.querySelector<HTMLButtonElement>(
+                "[data-add-subticket]",
+              )) ||
+            addTrigger
+          }
+        />
       )}
       <div className="detail-document" ref={readingColumn}>
         {notices}

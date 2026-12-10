@@ -2213,7 +2213,11 @@ body:has([data-slot="dialog-overlay"])
   line-height: 22px;
   letter-spacing: -0.22px;
 }
-.detail-document .ui-section-header > h2 > [data-slot="count"] {
+:is(
+    .detail-document .ui-section-header > h2,
+    .ui-section-header[data-variant="compact"] > :is(h1, h2, h3, h4)
+  )
+  > [data-slot="count"] {
   display: inline-flex;
   align-items: center;
   height: 20px;
@@ -2234,6 +2238,43 @@ body:has([data-slot="dialog-overlay"])
   line-height: var(--text-doc-title-line);
   letter-spacing: var(--text-doc-title-tracking);
   text-wrap: balance;
+}
+.ui-section-header[data-variant="compact"] {
+  column-gap: 10px;
+  min-height: 26px;
+}
+.ui-section-header[data-variant="compact"] > :is(h1, h2, h3, h4) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-ui);
+  font-weight: 600;
+  line-height: var(--text-ui-line);
+  letter-spacing: -0.015em;
+}
+.ui-section-header[data-variant="compact"]
+  > :is(h1, h2, h3, h4)
+  > [data-slot="count"] {
+  margin-inline-start: 0;
+}
+.ui-section-header[data-variant="compact"]
+  > [data-slot="section-header-actions"] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+@media (pointer: coarse) {
+  .ui-section-header[data-variant="compact"]
+    > [data-slot="section-header-actions"]
+    :is(.ui-button, button) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .ui-section-header[data-variant="compact"]
+    > [data-slot="section-header-actions"]
+    > [data-slot="segmented-control"] {
+    height: auto;
+  }
 }
 /* bar: the panel header, 44px with a hairline under it. */
 .ui-section-header[data-bar] {

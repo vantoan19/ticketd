@@ -52,6 +52,14 @@
 .linked-work-subtickets-progress [data-slot="progress-indicator"] {
   background: var(--icon-positive);
 }
+.subtickets .ui-section-header [data-slot="progress"] {
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+}
+.subtickets .ui-section-header [data-slot="progress-indicator"] {
+  background: var(--foreground);
+  opacity: 0.72;
+}
 .linked-work-subtickets-filter {
   border-radius: var(--radius-segment);
   background: var(--chip-well);

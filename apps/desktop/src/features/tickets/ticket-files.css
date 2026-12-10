@@ -8,15 +8,20 @@
 
 :where(.ticket-detail)
   .detail-document
-  > :is(.evidence-section, .detail-connected:has(> .ticket-files), .activity) {
-  margin-block-start: calc(var(--spacing) * 10);
+  > :is(
+    .subtickets,
+    .evidence-section,
+    .detail-connected:has(> :is(.subtickets, .ticket-files)),
+    .activity
+  ) {
+  margin-block-start: 38px;
 }
-:where(.detail-document, .plan-record-column)
+:where(.plan-record-column)
   :is(.evidence-section, .ticket-files, .activity)
   > [data-slot="section-header"] {
   min-height: 26px;
 }
-:where(.detail-document, .plan-record-column)
+:where(.plan-record-column)
   :is(.evidence-section, .ticket-files, .activity)
   > [data-slot="section-header"]
   > [data-slot="section-header-actions"] {
