@@ -482,7 +482,7 @@ test("ActivityDock focusTarget auto-selects and focuses card #2+ when matched", 
   expect(document.activeElement).toBe(heading);
 });
 
-test("approval card command well is single-line horizontally scrollable on --recessed with F2 8px 16px footer", async () => {
+test("approval card command well is single-line and horizontally scrollable with an inset tray and F2 footer", async () => {
   const approvalWithCommand: TranscriptItem = {
     ...approval,
     command: "npm test -- src/features/chats/ComposerCalm.test.tsx --run",
@@ -501,7 +501,7 @@ test("approval card command well is single-line horizontally scrollable on --rec
   expect(document.querySelector('[data-slot="approval-footer"]')).toBeTruthy();
 
   expect(chatsRoles).toMatch(
-    /\.chat-approval-command\s*\{[^}]*background:\s*var\(--recessed\);[^}]*box-shadow:\s*var\(--shadow-border-base\);/,
+    /\.chat-approval-command\s*\{[^}]*background:\s*var\(--well-tray\);[^}]*box-shadow:\s*var\(--shadow-tray\);/,
   );
   expect(chatsRoles).toMatch(
     /\.chat-approval-command > \.chat-out\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*white-space:\s*pre;/,

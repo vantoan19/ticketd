@@ -273,7 +273,7 @@ export function HarnessPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
-  const compact = useCompactChatPicker();
+  const compact = useCompactChatPicker("harness");
   const [composerForm, setComposerForm] = useState<HTMLFormElement | null>(
     null,
   );

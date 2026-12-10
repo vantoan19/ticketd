@@ -289,8 +289,8 @@ export function ProblemNotice({
     leadingActions.length > 0 ||
     trailingActions.length > 0 ||
     Boolean(alternativeAction || error);
-  return (
-    <Alert tone={notice.tone} flat={flat}>
+  const content = (
+    <>
       <AlertTitle>{notice.title}</AlertTitle>
       <AlertDescription>
         <NoticeText
@@ -314,6 +314,15 @@ export function ProblemNotice({
             <span>{copied ? "Copied" : copyLabel}</span>
           </Button>
         </div>
+      )}
+    </>
+  );
+  return (
+    <Alert tone={notice.tone} flat={flat}>
+      {inPicker ? (
+        <div className="chat-harness-notice-content">{content}</div>
+      ) : (
+        content
       )}
       {hasFooter && (
         <AlertActions

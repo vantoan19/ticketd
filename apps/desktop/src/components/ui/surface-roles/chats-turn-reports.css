@@ -176,9 +176,6 @@ button.chat-files-summary.chat-steps:hover {
   color: var(--foreground);
   font-weight: 500;
 }
-.chat-files-summary.chat-steps .chat-chevron {
-  opacity: 1;
-}
 .step-detail-box {
   border-radius: var(--radius-card);
   background: var(--surface);

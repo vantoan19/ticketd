@@ -2,23 +2,12 @@
 
 .rich-media-card {
   border: 0;
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
   color: var(--foreground);
   text-align: left;
   cursor: pointer;
-  transition: background var(--dur-1) var(--ease-out);
-}
-
-.rich-media-card:hover {
-  background: var(--hover);
 }
 
 .media-thumb-stage {
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
-  background: var(--well);
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
   color: var(--muted-foreground);
 }
 
@@ -36,8 +25,6 @@
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
   font-weight: 500;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .rich-media-badge {

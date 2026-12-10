@@ -406,3 +406,33 @@ test("HarnessPicker CSS pads sections internally so hairlines span full-bleed in
     /\.chat-picker-body > \[data-slot="alert"\]\s*\{\s*padding-inline:\s*0/,
   );
 });
+
+test("a picker sign-in notice keeps recovery actions outside its scrollable command and instructions", () => {
+  const onAction = vi.fn();
+  render(
+    <ProblemNotice
+      flat
+      inPicker
+      harness="Codex"
+      problem={{
+        kind: "not_signed_in",
+        title: "Codex isn't signed in",
+        blocks_send: true,
+        command: "codex login",
+      }}
+      onAction={onAction}
+    />,
+  );
+
+  const notice = screen.getByRole("alert");
+  const content = notice.querySelector<HTMLElement>(
+    ".chat-harness-notice-content",
+  )!;
+  expect(
+    within(content).getByRole("button", { name: "Copy command" }),
+  ).toBeTruthy();
+  const check = within(notice).getByRole("button", { name: "Check again" });
+  expect(content.contains(check)).toBe(false);
+  fireEvent.click(check);
+  expect(onAction).toHaveBeenCalledWith("check");
+});

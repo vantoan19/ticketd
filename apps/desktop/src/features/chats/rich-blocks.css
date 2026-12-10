@@ -33,7 +33,7 @@
   flex-direction: column;
   width: 100%;
   min-width: 0;
-  padding: 0;
+  padding: 4px 4px 0;
   overflow: hidden;
 }
 
@@ -93,7 +93,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  padding: 8px 12px;
+  padding: 8px;
 }
 
 .rich-media-meta-row {
@@ -105,9 +105,13 @@
 }
 
 .rich-media-title {
+  display: -webkit-box;
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .rich-media-badge {

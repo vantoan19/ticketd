@@ -21,6 +21,7 @@ export function CopyButton({
   text,
   label,
   caption,
+  iconCaption,
   subject,
   icon,
   className,
@@ -33,6 +34,8 @@ export function CopyButton({
   label: string;
   /** Shows a text button for action rows that spell out their controls. */
   caption?: string;
+  /** Optional caption for the icon button, shown by the caller’s layout. */
+  iconCaption?: string;
   /**
    * What is copied, added to the accessible name only ("Copy path
    * /work/app"), so several buttons in a list stay distinct.
@@ -87,6 +90,11 @@ export function CopyButton({
           {...buttonProps}
         >
           {glyph}
+          {iconCaption && (
+            <span data-slot="copy-caption" aria-hidden="true">
+              {copied ? "Copied" : iconCaption}
+            </span>
+          )}
         </IconButton>
       )}
       <span className="sr-only" role="status">

@@ -3706,6 +3706,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   box-shadow: 0 1px 0 0 var(--border);
 }
 .chat-ai .mermaid-block {
+  container: mermaid-block / inline-size;
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-border-base);
 }
@@ -3721,6 +3722,29 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .chat-ai .mermaid-block > .markdown-block-toolbar .ui-button {
   width: 24px;
   height: 24px;
+}
+.mermaid-block :is(.mermaid-caption, [data-slot="copy-caption"]) {
+  display: none;
+}
+@container mermaid-block (min-width: 300px) {
+  .chat-ai
+    .mermaid-block
+    > .markdown-block-toolbar
+    .ui-button:has(> :is(.mermaid-caption, [data-slot="copy-caption"])) {
+    width: auto;
+    min-inline-size: 68px;
+    gap: 4px;
+    padding-inline: 6px;
+    font-size: var(--text-caption);
+    line-height: var(--text-caption-line);
+    font-weight: 400;
+  }
+  .chat-ai
+    .mermaid-block
+    > .markdown-block-toolbar
+    :is(.mermaid-caption, [data-slot="copy-caption"]) {
+    display: inline;
+  }
 }
 .chat-ai .mermaid-block > .markdown-block-toolbar .ui-button svg {
   width: 12px;

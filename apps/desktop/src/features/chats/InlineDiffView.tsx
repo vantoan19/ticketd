@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -14,6 +15,7 @@ import {
   highlightedCode,
   useSyntaxHighlighting,
 } from "@/features/markdown/use-syntax-highlighting";
+import { attachQuietScroll } from "@/features/tickets/detail-scroll";
 import type { ChatFileDiff } from "./client";
 import {
   addReviewComment,
@@ -217,6 +219,15 @@ export function InlineDiffView({
 }) {
   const reviewEnabled = Boolean(chatId) && canReview;
   const containerRef = useRef<HTMLDivElement>(null);
+  const attachScroller = useCallback((element: HTMLDivElement | null) => {
+    containerRef.current = element;
+    if (!element) return;
+    const detachQuietScroll = attachQuietScroll(element);
+    return () => {
+      detachQuietScroll();
+      containerRef.current = null;
+    };
+  }, []);
   const draftInputRef = useRef<HTMLTextAreaElement>(null);
   const gutterRefs = useRef(new Map<string, HTMLButtonElement>());
   const [draft, setDraft] = useState<OpenDraft | null>(null);
@@ -379,8 +390,8 @@ export function InlineDiffView({
     );
   return (
     <div
-      ref={containerRef}
-      className="diff-review-scroller min-h-0 min-w-0 flex-1 overflow-auto"
+      ref={attachScroller}
+      className="diff-review-scroller q-scroll min-h-0 min-w-0 flex-1 overflow-auto"
       data-reviewable={reviewEnabled ? "" : undefined}
       role="region"
       aria-label={`Unified diff for ${diff.path}`}

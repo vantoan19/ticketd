@@ -142,8 +142,11 @@ export function MermaidDiagram({ source }: { source: string }) {
             onClick={() => setShowSource((value) => !value)}
           >
             <Code aria-hidden="true" />
+            <span className="mermaid-caption" aria-hidden="true">
+              Source
+            </span>
           </IconButton>
-          <CopyButton label="Copy" text={source} />
+          <CopyButton label="Copy" iconCaption="Copy" text={source} />
           <DialogTrigger asChild>
             <IconButton type="button" label="Expand" disabled={!current?.svg}>
               <Maximize2 aria-hidden="true" />

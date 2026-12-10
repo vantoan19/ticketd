@@ -50,6 +50,10 @@
 .chat-row:hover {
   background: var(--hover);
 }
+:where([data-theme="dark"])
+  .chat-row:not([aria-current="true"]):is(:hover, :focus-within) {
+  background: var(--recessed);
+}
 .chat-row[aria-current="true"] {
   background: var(--accent);
 }
@@ -237,7 +241,7 @@
   font-variant-numeric: tabular-nums;
 }
 button.chat-steps:hover {
-  background: var(--accent);
+  background: var(--hover);
   color: var(--foreground);
 }
 .chat-steps:focus-visible,
@@ -263,12 +267,7 @@ button.chat-steps:hover {
   text-align: center;
 }
 .chat-steps .chat-chevron {
-  opacity: 0;
-}
-.chat-steps:hover .chat-chevron,
-.chat-steps:focus-visible .chat-chevron,
-.chat-steps[aria-expanded="true"] .chat-chevron {
-  opacity: 1;
+  color: var(--muted-foreground);
 }
 .chat-steps .ui-reference {
   color: var(--foreground);
@@ -403,8 +402,8 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-approval-command {
   border-radius: var(--radius);
-  background: var(--recessed);
-  box-shadow: var(--shadow-border-base);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
 }
 .chat-approval-command > .chat-out {
   border-radius: 0;
@@ -412,7 +411,7 @@ button.chat-steps:hover .chat-step-command {
   box-shadow: none;
   white-space: pre;
   font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  line-height: var(--text-preview-line);
 }
 .chat-composer {
   border-radius: var(--radius-panel);
