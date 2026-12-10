@@ -278,6 +278,20 @@
 
 .ticket-detail
   .evidence-proof-tray
+  :is(
+    .pull-request-check-header,
+    .pull-request-check-row,
+    .pull-request-check-summary
+  ) {
+  color: var(--muted-foreground);
+}
+
+.ticket-detail .evidence-proof-tray .pull-request-check-revision code {
+  color: var(--foreground);
+}
+
+.ticket-detail
+  .evidence-proof-tray
   .pull-request-check-row
   > [data-slot="button"] {
   font-family: var(--font-mono);
