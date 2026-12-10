@@ -204,6 +204,39 @@
   margin-inline: 0;
   padding-inline-start: 0;
 }
+.ticket-detail-rail > :is(.ticket-outline, .linked-work) {
+  min-width: 0;
+  padding-inline: 4px;
+}
+.ticket-detail-rail .linked-work > .ui-section-header {
+  min-height: 24px;
+  margin-block-end: 8px;
+}
+.ticket-detail-rail
+  .linked-work
+  :is(.linked-work-disclosure, .linked-work-fold) {
+  > [data-slot="disclosure"] > .ui-disclosure-trigger {
+    min-height: 24px;
+    gap: 5px;
+
+    @media (pointer: coarse) {
+      min-height: 44px;
+    }
+  }
+
+  > [data-slot="disclosure"] > .ui-disclosure-trigger > svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  &.linked-work-disclosure
+    > [data-slot="disclosure"]
+    > .ui-expand
+    > .ui-expand-body
+    > .ui-disclosure-body {
+    padding-inline-start: 0;
+  }
+}
 .ticket-detail-rail .linked-work .linked-work-note {
   position: absolute;
   width: 1px;

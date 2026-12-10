@@ -561,7 +561,9 @@ export function TicketPage({
     >
       {/* Mounted here, not inside the rail or the narrow layout, so crossing
           the breakpoint never remounts an open review and drops its state. */}
-      {active && !ticket.trashed && <LinkedWorkDialogs work={work} />}
+      {active && !ticket.trashed && (
+        <LinkedWorkDialogs work={work} linkFallback={addTrigger} />
+      )}
       <div className="detail-document" ref={readingColumn}>
         {notices}
         {parentLine}

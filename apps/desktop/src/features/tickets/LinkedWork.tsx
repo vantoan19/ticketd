@@ -10,7 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
-import { ChevronRight, MoreHorizontal, Unlink, X } from "lucide-react";
+import { ChevronRight, MoreHorizontal, Plus, Unlink, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
@@ -55,7 +55,13 @@ import { scrollDetailToElement } from "./detail-scroll";
 import "./linked-work.css";
 
 /** The dialogs the relationship actions open; one instance serves the rail and Subtickets. */
-export function LinkedWorkDialogs({ work }: { work: LinkedWorkState }) {
+export function LinkedWorkDialogs({
+  work,
+  linkFallback = null,
+}: {
+  work: LinkedWorkState;
+  linkFallback?: HTMLButtonElement | null;
+}) {
   const { ticket, changed } = work;
   return (
     <>
@@ -63,6 +69,10 @@ export function LinkedWorkDialogs({ work }: { work: LinkedWorkState }) {
         ticket={ticket}
         open={work.linking !== null}
         {...(work.linking && { initialKind: work.linking })}
+        resolveReturnFocus={() => {
+          const opener = work.linkOpener.current;
+          return opener && (opener.isConnected ? opener : linkFallback);
+        }}
         onOpenChange={(open) => {
           if (!open) work.closeLink();
         }}
@@ -496,14 +506,26 @@ export function LinkedWork({
       aria-labelledby={titleId}
     >
       <SectionHeader
-        title="Linked"
+        title={
+          <>
+            Linked
+            {railLinkedTotal > 0 && (
+              <span aria-hidden="true"> ({railLinkedTotal})</span>
+            )}
+          </>
+        }
         titleId={titleId}
         level={2}
         actions={
-          rail && railLinkedTotal > 0 ? (
-            <span className="ticket-outline-count" aria-hidden="true">
-              {railLinkedTotal}
-            </span>
+          rail && !readOnly ? (
+            <IconButton
+              size="icon-row-action"
+              label="Link ticket"
+              disabled={pending}
+              onClick={(event) => work.openLink("related", event.currentTarget)}
+            >
+              <Plus aria-hidden="true" />
+            </IconButton>
           ) : undefined
         }
       >

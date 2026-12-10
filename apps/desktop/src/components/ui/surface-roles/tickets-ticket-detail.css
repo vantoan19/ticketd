@@ -169,10 +169,32 @@
 }
 .ticket-rail-heading,
 .ticket-detail-rail .linked-work .ui-section-header > h2 {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.ticket-detail-rail
+  .linked-work
+  :is(.linked-work-disclosure, .linked-work-fold)
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger {
+  border-radius: var(--radius);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-weight: 500;
+
+  &:hover {
+    background: var(--hover);
+    color: var(--foreground);
+  }
+  & > [data-slot="count"] {
+    color: var(--disabled-foreground);
+    font-family: var(--font-mono);
+    font-weight: 400;
+  }
 }
 .ticket-detail [data-linked-work-blockers][data-unresolved] {
   color: var(--icon-caution);
@@ -180,6 +202,7 @@
 }
 .ticket-outline-count {
   color: var(--disabled-foreground);
+  font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;

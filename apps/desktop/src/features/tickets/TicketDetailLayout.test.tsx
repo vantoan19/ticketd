@@ -271,6 +271,22 @@ test("wide ticket relationships open from their rail rows and return to Linked b
   fireEvent.keyDown(blockers, { key: "Escape" });
 
   const linked = within(rail.getByRole("region", { name: "Linked" }));
+  expect(linked.getByRole("heading", { name: "Linked" }).textContent).toBe(
+    "Linked (4)",
+  );
+  const linkTicket = linked.getByRole("button", { name: "Link ticket" });
+  act(() => linkTicket.focus());
+  fireEvent.click(linkTicket);
+  const linkDialog = await screen.findByRole("dialog", {
+    name: "Link a ticket",
+  });
+  expect(
+    within(linkDialog).getByRole("combobox", {
+      name: "Relationship: is related to",
+    }),
+  ).toBeTruthy();
+  fireEvent.keyDown(linkDialog, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(linkTicket));
   expect(
     linked.getByRole("button", { name: /^Blocks/, expanded: true }),
   ).toBeTruthy();
@@ -285,8 +301,22 @@ test("wide ticket relationships open from their rail rows and return to Linked b
   }
   expect(screen.getAllByRole("heading", { name: "Linked" })).toHaveLength(1);
 
+  fireEvent.click(linkTicket);
+  const resizingDialog = await screen.findByRole("dialog", {
+    name: "Link a ticket",
+  });
   resizePane(900);
+  expect(linkTicket.isConnected).toBe(false);
+  fireEvent.keyDown(resizingDialog, { key: "Escape" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Add ticket property" }),
+    ),
+  );
   const columnLinks = screen.getByRole("region", { name: "Linked" });
+  expect(
+    within(columnLinks).queryByRole("button", { name: "Link ticket" }),
+  ).toBeNull();
   expect(
     within(columnLinks).getByRole("button", {
       name: /Subtickets/,
