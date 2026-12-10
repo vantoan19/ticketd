@@ -40,7 +40,8 @@
   border-radius: var(--radius-pill);
   background: var(--recessed);
   color: var(--muted-foreground);
-  font-size: var(--text-code);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   text-align: left;
 }
 .chat-plan-pill:hover,
@@ -128,7 +129,7 @@ div.chat-file-main .chat-file-path {
   font-variant-ligatures: none;
   font-size: var(--text-code);
   font-weight: 400;
-  line-height: var(--text-ui-line);
+  line-height: inherit;
   border-radius: var(--radius-segment);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--group-hairline);

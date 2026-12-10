@@ -2253,7 +2253,7 @@ export function JumpToLatest({
             <Button
               type="button"
               variant="outline"
-              size="sm"
+              size="compact"
               // A click from the keyboard has no pointer position.
               onClick={(event) => onJump(event.detail === 0)}
             >

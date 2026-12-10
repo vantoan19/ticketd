@@ -192,14 +192,15 @@
 
 .rich-chart-svg text {
   font-size: var(--text-caption);
-  fill: var(--foreground);
+  font-weight: 400;
+  fill: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
 .rich-chart-svg .rich-chart-value {
-  fill: var(--muted-foreground);
+  fill: var(--foreground);
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
+  font-weight: 500;
 }
 
 .rich-chart-track {

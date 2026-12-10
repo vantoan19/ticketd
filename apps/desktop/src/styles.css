@@ -3021,6 +3021,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-size: var(--text-doc);
   line-height: var(--text-doc-line);
 }
+.chat-ai .markdown-document code.inline-code {
+  line-height: inherit;
+}
 /* Reply headings use the conversation's reading measure and gain emphasis
    through weight. An expanded Chat gives the top heading more room. */
 .chat-ai .markdown-document :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
@@ -3028,7 +3031,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-size: var(--text-doc);
   font-weight: 600;
   line-height: var(--text-doc-line);
-  letter-spacing: normal;
+  letter-spacing: -0.01em;
 }
 .chat-ai
   .markdown-document

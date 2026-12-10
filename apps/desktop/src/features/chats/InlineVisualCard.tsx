@@ -170,7 +170,7 @@ function BarChart({ title, bars }: { title: string; bars: BarItem[] }) {
       <svg
         className="rich-chart-svg"
         viewBox={`0 0 ${CHART_WIDTH} ${height}`}
-        style={{ minWidth: CHART_WIDTH }}
+        width={CHART_WIDTH}
         role="img"
         aria-label={`${title} bar chart`}
       >

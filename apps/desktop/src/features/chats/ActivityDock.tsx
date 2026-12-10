@@ -432,7 +432,7 @@ function Request({
         )}
       </h3>
       {!question && (
-        <span className="chat-request-age shrink-0 text-xs text-muted-foreground">
+        <span className="chat-request-age shrink-0">
           Asked{" "}
           <Time
             value={request.at}
@@ -588,7 +588,7 @@ function Request({
                 </div>
               ) : (
                 request.reason && (
-                  <p id={reasonId} className="chat-request-reason text-xs">
+                  <p id={reasonId} className="chat-request-reason">
                     <CodeSpans text={request.reason} />
                   </p>
                 )

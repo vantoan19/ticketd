@@ -481,6 +481,17 @@
   height: 0;
   visibility: hidden;
 }
+@media (pointer: coarse) {
+  .chat-jump[data-shown] {
+    height: 52px;
+  }
+  .chat-jump [data-slot="button"] {
+    min-height: 44px;
+  }
+  .chat-reading:has(.chat-jump[data-shown])::after {
+    bottom: 52px;
+  }
+}
 .chat-new-marker {
   display: inline-flex;
   align-items: center;
@@ -1482,10 +1493,27 @@ button.web-source-pill {
   gap: 8px;
   padding: 12px 16px;
 }
-/* Every effort the harness lists shows, in equal segments that never wrap. */
 .chat-picker-effort > [data-slot="segmented-control"] {
   display: grid;
   min-width: 0;
+}
+@media (max-width: 340px) {
+  .chat-picker-effort > [data-slot="segmented-control"] {
+    grid-auto-columns: auto;
+  }
+  .chat-picker
+    .chat-picker-effort
+    > [data-slot="segmented-control"]
+    > [role="radio"] {
+    padding-inline: 1px;
+  }
+}
+@media (max-width: 340px) and (pointer: coarse) {
+  .chat-picker-effort > [data-slot="segmented-control"] {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    height: auto;
+  }
 }
 .chat-picker-body > .chat-picker-label {
   flex: none;

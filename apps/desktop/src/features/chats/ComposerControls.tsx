@@ -417,7 +417,10 @@ export function HarnessPicker({
             />
             {availability ? (
               <span className="chat-control-label">
-                {harness?.name} · {availability}
+                <span className="chat-control-harness-name">
+                  {harness?.name}
+                </span>{" "}
+                · {availability}
               </span>
             ) : modelLabel ? (
               <span className="chat-control-label">{modelLabel}</span>
