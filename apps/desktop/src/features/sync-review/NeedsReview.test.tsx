@@ -54,6 +54,9 @@ test("a record changed on two desktops says so and opens the comparison", async 
     '[data-slot="alert-actions-trailing"]',
   );
   expect(reviewButton?.textContent).toBe("Review changes");
+  expect(
+    screen.getByRole("button", { name: "Review changes" }).dataset.variant,
+  ).toBe("paper");
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(screen.getByRole("dialog", { name: "Review changes" })).toBeTruthy();
   expect(syncReview.conflict).toHaveBeenCalledWith({

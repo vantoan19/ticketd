@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
@@ -12,15 +18,21 @@ function activate(bars: EditBars, owner: HTMLElement) {
   bars.active = owner;
   for (const [anchor, show] of bars.bars) show(anchor === owner);
 }
+function hasHiddenAncestor(element: HTMLElement | null): boolean {
+  return Boolean(element?.parentElement?.closest("[hidden]"));
+}
 
 /** Editing controls float inside the visible pane, outside its scrolling prose. */
 export function FloatingEditBar({
+  active: activeProp = true,
   status,
   controlsRef,
   onDone,
   feedback,
   actions,
 }: {
+  /** Inactive or hidden ticket pages suppress their portaled edit bar. */
+  active?: boolean;
   status: ReactNode;
   controlsRef: (element: HTMLSpanElement | null) => void;
   onDone?: () => void;
@@ -28,11 +40,40 @@ export function FloatingEditBar({
   actions?: ReactNode;
 }) {
   const [pane, setPane] = useState<Element | null>(null);
-  const anchor = useRef<HTMLSpanElement>(null);
+  const [owner, setOwner] = useState<HTMLSpanElement | null>(null);
+  const anchor = useRef<HTMLSpanElement | null>(null);
+  const [ancestorHidden, setAncestorHidden] = useState(false);
   const [active, setActive] = useState(true);
+  const enabled = activeProp && !ancestorHidden;
+
+  const setAnchor = useCallback((element: HTMLSpanElement | null) => {
+    anchor.current = element;
+    setOwner(element);
+    if (element) {
+      setAncestorHidden(hasHiddenAncestor(element));
+      setPane(
+        element.closest(
+          ".ticket-detail, .document-workspace, .context-view-wrapper",
+        ) ?? element.parentElement,
+      );
+    } else {
+      setPane(null);
+    }
+  }, []);
+
   useLayoutEffect(() => {
-    const owner = anchor.current;
-    if (!pane || !owner) return;
+    if (!owner) return;
+    const syncVisibility = () => setAncestorHidden(hasHiddenAncestor(owner));
+    syncVisibility();
+    const observer = new MutationObserver(syncVisibility);
+    for (let node = owner.parentElement; node; node = node.parentElement) {
+      observer.observe(node, { attributes: true, attributeFilter: ["hidden"] });
+    }
+    return () => observer.disconnect();
+  }, [owner]);
+
+  useLayoutEffect(() => {
+    if (!pane || !owner || !enabled) return;
     let bars = paneBars.get(pane);
     if (!bars) {
       bars = { active: null, bars: new Map() };
@@ -58,27 +99,20 @@ export function FloatingEditBar({
         else paneBars.delete(pane);
       }
     };
-  }, [pane]);
+  }, [pane, owner, enabled]);
+
+  const effectiveActive = enabled && active;
+
   return (
     <>
-      <span
-        hidden
-        ref={(element) => {
-          anchor.current = element;
-          if (element)
-            setPane(
-              element.closest(
-                ".ticket-detail, .document-workspace, .context-view-wrapper",
-              ) ?? element.parentElement,
-            );
-        }}
-      />
-      {pane &&
+      <span hidden ref={setAnchor} />
+      {enabled &&
+        pane &&
         createPortal(
           <div
             className="floating-edit-position"
-            hidden={!active && !feedback}
-            data-inactive={!active || undefined}
+            hidden={!effectiveActive && !feedback}
+            data-inactive={!effectiveActive || undefined}
           >
             {feedback && (
               <div className="floating-edit-feedback">{feedback}</div>

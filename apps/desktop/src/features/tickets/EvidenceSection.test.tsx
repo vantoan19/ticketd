@@ -80,6 +80,73 @@ test("copies any evidence value and keeps Edit and Delete in the row menu", asyn
   Reflect.deleteProperty(navigator, "clipboard");
 });
 
+test("the populated Evidence section opens the existing editor from its header", async () => {
+  bridge.invoke.mockResolvedValue({
+    total: 1,
+    items: [
+      {
+        id: "verification",
+        kind: "verification",
+        name: "Layout comparison",
+        value: "Passed",
+        editing_agent: null,
+        created_at: "2026-10-31T10:00:00Z",
+        updated_at: "2026-10-31T10:00:00Z",
+      },
+    ],
+  });
+  render(<OpenEvidence reference="T-KQ6" folded />);
+  await screen.findByText("Layout comparison");
+
+  const evidence = screen.getByRole("region", { name: "Evidence" });
+  const add = within(evidence).getByRole("button", { name: "Add evidence" });
+  await userEvent.click(add);
+  await screen.findByRole("dialog", { name: "Add evidence" });
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(add));
+});
+
+test("shows the full pull request title on keyboard focus when the text is clipped", async () => {
+  const title = "A long pull request title for a narrow ticket pane";
+  const time = "2026-11-29T10:00:00Z";
+  bridge.invoke.mockImplementation(async (command) => {
+    if (command !== "ticket_evidence_page") return [];
+    return {
+      items: [],
+      total: 1,
+      ordinary_total: 0,
+      pull_requests: [
+        {
+          key: { repository: "upstream/repo", number: 5 },
+          evidence: [
+            {
+              id: "a",
+              kind: "pull_request",
+              name: title,
+              value: "https://github.com/upstream/repo/pull/5",
+              editing_agent: null,
+              created_at: time,
+              updated_at: time,
+            },
+          ],
+        },
+      ],
+    };
+  });
+  render(<OpenEvidence reference="T-KQ8" />);
+  const button = await screen.findByRole("button", {
+    name: `Open ${title} on GitHub`,
+  });
+  const text = within(button).getByText(title);
+  Object.defineProperties(text, {
+    clientWidth: { value: 80 },
+    scrollWidth: { value: 240 },
+  });
+  fireEvent.keyDown(document, { key: "Tab" });
+  act(() => button.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe(title);
+});
+
 test("keeps authored PR evidence usable when access is lost during a refresh", async () => {
   const time = "2026-11-29T10:00:00Z";
   const primary = {
@@ -186,7 +253,10 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
   expect(
     await screen.findByRole("heading", { name: "Evidence 3" }),
   ).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Pull requests 1" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Refresh pull requests" }),
+  ).toBeTruthy();
+  expect(screen.getByText("Verifications & Git artifacts (1)")).toBeTruthy();
   expect(
     await screen.findByRole("button", {
       name: "Open Verified private title on GitHub",
@@ -510,7 +580,13 @@ test.each([
 
     render(<OpenEvidence reference="T-KQ9" />);
     await screen.findByRole("button", { name: "Open Cached five on GitHub" });
-    await screen.findByText("Refresh", { selector: "button" });
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: "Refresh pull requests" })
+          .getAttribute("aria-busy"),
+      ).not.toBe("true"),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Refresh pull requests" }),
     );
@@ -843,4 +919,203 @@ test("an open pull request becomes historical when its cached observation expire
   expect(
     screen.getByRole("button", { name: "Open Cached pull request on GitHub" }),
   ).toBeTruthy();
+});
+
+test.each([
+  { lastState: "merged", label: "merged", focusFold: true },
+  { lastState: "closed", label: "merged or closed", focusFold: false },
+] as const)(
+  "folds $label PRs as observations arrive and keeps focus reachable",
+  async ({ lastState, label, focusFold }) => {
+    const time = "2026-11-29T10:00:00Z";
+    const makeLink = (number: number) => ({
+      key: { repository: "upstream/repo", number },
+      evidence: [
+        {
+          id: `pr-${number}`,
+          kind: "pull_request",
+          name: `PR ${number}`,
+          value: `https://github.com/upstream/repo/pull/${number}`,
+          editing_agent: null,
+          created_at: time,
+          updated_at: time,
+        },
+      ],
+    });
+    const makeWatch = (
+      number: number,
+      state: "open" | "merged" | "closed",
+      title: string,
+    ) => ({
+      key: { repository: "upstream/repo", number },
+      observation: {
+        title,
+        state,
+        ended_at: state === "open" ? null : time,
+        last_checked_at: time,
+        review: {
+          decision: "approved",
+          reviewer: "alice",
+          submitted_at: time,
+          url: null,
+        },
+        checks: {
+          status: "passed",
+          head_sha: "abc1234",
+          revision: null,
+          items: [],
+        },
+      },
+      problem: null,
+      login: "reader",
+    });
+    let finishCheck: (items: ReturnType<typeof makeWatch>[]) => void = () => {};
+    const observations = new Promise<ReturnType<typeof makeWatch>[]>(
+      (resolve) => {
+        finishCheck = resolve;
+      },
+    );
+    bridge.invoke.mockImplementation(async (command, args) => {
+      if (command === "ticket_evidence_page") {
+        return {
+          total: 3,
+          ordinary_total: 0,
+          items: [],
+          pull_requests: [makeLink(101), makeLink(102), makeLink(103)],
+        };
+      }
+      if (command === "ticket_pull_requests") {
+        return args.mode === "cached" ? [] : observations;
+      }
+      return null;
+    });
+
+    const { container } = render(
+      <>
+        <button type="button">Outside Evidence</button>
+        <OpenEvidence reference="T-KQ9" />
+      </>,
+    );
+    const authored = await screen.findByRole("button", {
+      name: "Open PR 102 on GitHub",
+    });
+    act(() => authored.focus());
+    const outside = screen.getByRole("button", { name: "Outside Evidence" });
+    if (!focusFold) act(() => outside.focus());
+    await act(async () => {
+      finishCheck([
+        makeWatch(101, "open", "Primary active fix"),
+        makeWatch(102, "merged", "Earlier prep PR"),
+        makeWatch(103, lastState, "First cleanup PR"),
+      ]);
+    });
+    expect(
+      await screen.findByRole("button", {
+        name: "Open Primary active fix on GitHub",
+      }),
+    ).toBeTruthy();
+    expect(container.querySelector(".evidence-proof-tray")).not.toBeNull();
+    expect(screen.queryByText("Earlier prep PR")).toBeNull();
+    expect(screen.queryByText("First cleanup PR")).toBeNull();
+
+    const fold = screen.getByRole("button", {
+      name: `+2 ${label} PRs (#102, #103)`,
+    });
+    expect(document.activeElement).toBe(focusFold ? fold : outside);
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(fold);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Open Earlier prep PR on GitHub" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Open First cleanup PR on GitHub" }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: `Hide ${label} PRs` }));
+    expect(screen.queryByText("Earlier prep PR")).toBeNull();
+  },
+);
+
+test("caps expanded PR failing CI checks at 3 behind +N more failed", async () => {
+  const time = "2026-11-29T10:00:00Z";
+  const url = "https://github.com/upstream/repo/pull/9";
+  const key = { repository: "upstream/repo", number: 9 };
+  bridge.invoke.mockImplementation((command) => {
+    if (command === "ticket_evidence_page") {
+      return Promise.resolve({
+        total: 1,
+        ordinary_total: 0,
+        items: [],
+        pull_requests: [
+          {
+            key,
+            evidence: [
+              {
+                id: "pr-9",
+                kind: "pull_request",
+                name: "PR 9",
+                value: url,
+                editing_agent: null,
+                created_at: time,
+                updated_at: time,
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (command === "ticket_pull_requests") {
+      return Promise.resolve([
+        {
+          key,
+          observation: {
+            title: "Heavy failing PR",
+            state: "open",
+            ended_at: null,
+            last_checked_at: time,
+            checks: {
+              status: "failed",
+              head_sha: "abc1234",
+              revision: { sha: "abc1234", source: "head" },
+              items: [1, 2, 3, 4, 5].map((n) => ({
+                id: `chk-${n}`,
+                name: `Check ${n}`,
+                state: "failed",
+                url: `${url}/checks?check_run_id=${n}`,
+              })),
+            },
+          },
+          problem: null,
+          login: "reader",
+        },
+      ]);
+    }
+    return Promise.resolve(null);
+  });
+
+  render(<OpenEvidence reference="T-KQ9" />);
+  const toggleChecks = await screen.findByRole("button", {
+    name: "5 checks failed",
+  });
+  fireEvent.click(toggleChecks);
+  const reported = within(
+    await screen.findByRole("list", { name: "Reported checks" }),
+  );
+  expect(reported.getAllByRole("listitem")).toHaveLength(3);
+  expect(reported.getByText("Check 1")).toBeTruthy();
+  expect(reported.getByText("Check 3")).toBeTruthy();
+  expect(reported.queryByText("Check 4")).toBeNull();
+
+  const moreFailed = screen.getByRole("button", { name: "+2 more failed" });
+  expect(moreFailed.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(moreFailed);
+  expect(moreFailed.getAttribute("aria-expanded")).toBe("true");
+  expect(reported.getAllByRole("listitem")).toHaveLength(5);
+  expect(reported.getByText("Check 4")).toBeTruthy();
+  expect(reported.getByText("Check 5")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+  expect(reported.getAllByRole("listitem")).toHaveLength(3);
+  expect(reported.queryByText("Check 4")).toBeNull();
 });

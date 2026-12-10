@@ -4,7 +4,11 @@ import {
   type StatusLine,
 } from "@/components/ui/use-status-line";
 import type { Ticket } from "@/lib/api/client";
-import { describeFailure } from "@/lib/api/describe-failure";
+import { toFailure } from "@/lib/api/bridge-failure";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 
 /** One outcome surface, with the original operation retained for an explicit Retry. */
 export function useInboxAction(
@@ -16,6 +20,19 @@ export function useInboxAction(
   const line = sharedLine ?? paneLine;
   const busy = useRef(0);
   const [pending, setPending] = useState(false);
+  function showFailure(
+    failure: FailureDescription,
+    retry: () => Promise<void>,
+  ) {
+    line.show({
+      tone: "error",
+      message: `${failure.title}. ${failure.sentence}`,
+      details: failure.details,
+      ...(failure.action === "retry" && {
+        action: { label: "Retry", run: retry },
+      }),
+    });
+  }
   async function perform(
     message: string,
     action: () => Promise<Ticket | void>,
@@ -31,13 +48,7 @@ export function useInboxAction(
       try {
         await afterUndo.run();
       } catch (reason) {
-        const failure = describeFailure(reason, afterUndo.action);
-        line.show({
-          tone: "error",
-          message: `${failure.title}. ${failure.sentence}`,
-          details: failure.details,
-          action: { label: "Retry", run: followUp },
-        });
+        showFailure(describeFailure(reason, afterUndo.action), followUp);
       }
     };
     const retry = async () => {
@@ -49,18 +60,19 @@ export function useInboxAction(
           line.show({
             message,
             undo: async () => {
-              await reload((await undo()) ?? undefined);
+              try {
+                await reload((await undo()) ?? undefined);
+              } catch (reason) {
+                if (toFailure(reason).kind === "conflict") await reload();
+                throw reason;
+              }
               await followUp();
             },
           });
       } catch (reason) {
         const failure = describeFailure(reason, failureAction);
-        line.show({
-          tone: "error",
-          message: `${failure.title}. ${failure.sentence}`,
-          details: failure.details,
-          action: { label: "Retry", run: retry },
-        });
+        if (failure.code === "conflict") await reload();
+        showFailure(failure, retry);
       } finally {
         busy.current -= 1;
         setPending(busy.current > 0);

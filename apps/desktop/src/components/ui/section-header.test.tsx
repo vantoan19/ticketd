@@ -11,6 +11,7 @@ it("renders the title and its count as one heading, then controls and actions in
       title="Evidence"
       level={2}
       count={4}
+      variant="compact"
       actions={<button type="button">Add evidence</button>}
     >
       <button type="button">Mode</button>

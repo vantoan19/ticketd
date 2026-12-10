@@ -1,38 +1,45 @@
 import { useId, useMemo, useState, type CSSProperties } from "react";
+import { LayoutGrid, List, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { SectionHeader } from "@/components/ui/section-header";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Popover,
   PopoverAnchor,
   PopoverContent,
 } from "@/components/ui/popover";
+import type { DocumentLink } from "@/features/documents/api";
 import type { Attachment } from "@/lib/api/attachments";
 import { useOpenTicket } from "./open-ticket";
 import { DocumentPicker } from "./DocumentPicker";
-import { AttachmentDialogs } from "./TicketAttachments";
+import { AttachmentDialogs, AttachmentListRows } from "./TicketAttachments";
 import { useAttachmentItems } from "./use-attachment-items";
 import { useTicketAttachments } from "./use-ticket-attachments";
-import { DocumentRow } from "./TicketDocuments";
+import { DocumentLightbox, DocumentRow } from "./TicketDocuments";
 import { useTicketDocuments } from "./use-ticket-documents";
 import "./ticket-files.css";
 
-const cardWidth = 140;
+const cardWidth = 184;
+const listPreviewLimit = 5;
 
+export type FilesView = "grid" | "list";
 export type FileAddRequest = { kind: "file" | "document"; key: number };
 
 /** A compact preview of a ticket's Documents and attachments. */
 export function TicketFiles({
   onOpenUpdate,
-  expanded = false,
+  canEditDescription = true,
+  wide = false,
   hideEmpty = false,
   addRequest,
   addTrigger,
 }: {
   /** Shows the update that mentions a Document. */
   onOpenUpdate?: (activityId: string) => void;
-  expanded?: boolean;
+  canEditDescription?: boolean;
+  wide?: boolean;
   hideEmpty?: boolean;
   addRequest?: FileAddRequest | null;
   addTrigger?: HTMLElement | null;
@@ -43,6 +50,8 @@ export function TicketFiles({
   const [picker, setPicker] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<Attachment | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<DocumentLink | null>(null);
+  const [view, setView] = useState<FilesView>("grid");
   const [all, setAll] = useState(false);
   const [lastAddRequest, setLastAddRequest] = useState(addRequest);
   const id = useId();
@@ -66,31 +75,41 @@ export function TicketFiles({
     !docs.error &&
     !files.error &&
     (readOnly || hideEmpty);
-  const limit = expanded ? 4 : 3;
-  const fileItems = useAttachmentItems(
-    files.found ?? [],
-    (file) => {
-      files.setError(null);
-      setSelected(file);
-    },
+  const limit = view === "list" ? listPreviewLimit : wide ? 3 : 2;
+  const openAttachment = (file: Attachment) => {
+    files.setError(null);
+    setSelected(file);
+  };
+  const attachedFiles = files.found ?? [];
+  const docLinks = docs.links ?? [];
+  const fileCardItems = useAttachmentItems(
+    attachedFiles,
+    openAttachment,
     cardWidth,
   );
-  const cards = [
-    ...(docs.links ?? []).map((link) => (
+  const gridItems = [
+    ...docLinks.map((link) => (
       <DocumentRow
         key={link.target_id}
         link={link}
         readOnly={readOnly}
+        canEditDescription={canEditDescription}
         ticketReference={ticket.reference}
         onUnlink={() => void docs.unlink(link)}
         onOpenUpdate={onOpenUpdate}
+        onPreview={setPreviewDoc}
         cardWidth={cardWidth}
+        view="grid"
       />
     )),
-    ...fileItems,
+    ...fileCardItems,
   ];
   const hasMore = total > limit;
   const showAll = all && hasMore;
+  const visibleDocLinks = showAll ? docLinks : docLinks.slice(0, limit);
+  const visibleAttachments = showAll
+    ? attachedFiles
+    : attachedFiles.slice(0, Math.max(0, limit - visibleDocLinks.length));
   return (
     <>
       {!hidden && (
@@ -100,19 +119,55 @@ export function TicketFiles({
             titleId={id}
             level={2}
             count={loaded ? total || undefined : undefined}
+            variant="compact"
             focusTarget
             actions={
-              hasMore && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={showAll}
-                  aria-controls={gridId}
-                  onClick={() => setAll(!showAll)}
-                >
-                  {showAll ? "Show less" : `Show all ${total}`}
-                </Button>
-              )
+              total > 0 ? (
+                <>
+                  <SegmentedControl<FilesView>
+                    value={view}
+                    onValueChange={setView}
+                    iconOnly
+                    aria-label="Files view"
+                    variant="section"
+                    options={[
+                      {
+                        value: "grid",
+                        label: "Grid",
+                        icon: <LayoutGrid aria-hidden="true" />,
+                      },
+                      {
+                        value: "list",
+                        label: "List",
+                        icon: <List aria-hidden="true" />,
+                      },
+                    ]}
+                  />
+                  {hasMore && (
+                    <Button
+                      variant="ghost"
+                      size="quiet"
+                      aria-expanded={showAll}
+                      aria-controls={gridId}
+                      onClick={() => setAll(!showAll)}
+                    >
+                      {showAll ? "Show less" : `Show all ${total}`}
+                    </Button>
+                  )}
+                  {!readOnly && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="quiet"
+                      aria-label="Add files"
+                      onClick={() => setPicker(true)}
+                    >
+                      <Plus aria-hidden="true" data-icon="inline-start" />
+                      Add
+                    </Button>
+                  )}
+                </>
+              ) : undefined
             }
           />
           {!loaded && !failed && <Skeleton className="h-8" />}
@@ -129,14 +184,26 @@ export function TicketFiles({
           {total > 0 && (
             <ul
               id={gridId}
-              className="file-grid ticket-files-grid"
+              className={
+                view === "list"
+                  ? "ticket-files-list"
+                  : "file-grid ticket-files-grid"
+              }
               aria-label="Files"
+              data-ticket-files=""
+              data-wide={wide || undefined}
+              data-view={view}
               data-show-all={showAll || undefined}
               style={
-                { "--ticket-file-width": `${cardWidth}px` } as CSSProperties
+                view === "grid"
+                  ? ({
+                      "--ticket-file-width": `${cardWidth}px`,
+                    } as CSSProperties)
+                  : undefined
               }
               onFocus={(event) => {
                 if (
+                  view === "grid" &&
                   !showAll &&
                   event.target.matches(":focus-visible") &&
                   event.currentTarget.scrollWidth >
@@ -149,7 +216,32 @@ export function TicketFiles({
                 }
               }}
             >
-              {showAll ? cards : cards.slice(0, limit)}
+              {view === "list" ? (
+                <>
+                  {visibleDocLinks.map((link) => (
+                    <DocumentRow
+                      key={link.target_id}
+                      link={link}
+                      readOnly={readOnly}
+                      canEditDescription={canEditDescription}
+                      ticketReference={ticket.reference}
+                      onUnlink={() => void docs.unlink(link)}
+                      onOpenUpdate={onOpenUpdate}
+                      onPreview={setPreviewDoc}
+                      cardWidth={cardWidth}
+                      view="list"
+                    />
+                  ))}
+                  <AttachmentListRows
+                    files={visibleAttachments}
+                    onOpen={openAttachment}
+                  />
+                </>
+              ) : showAll ? (
+                gridItems
+              ) : (
+                gridItems.slice(0, limit)
+              )}
             </ul>
           )}
           {docs.error && <FailureAlert size="compact" failure={docs.error} />}
@@ -182,6 +274,7 @@ export function TicketFiles({
           </PopoverContent>
         </Popover>
       )}
+      <DocumentLightbox link={previewDoc} onClose={() => setPreviewDoc(null)} />
       <AttachmentDialogs
         ticket={ticket}
         state={files}

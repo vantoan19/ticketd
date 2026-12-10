@@ -2598,7 +2598,8 @@ test("Activity R focuses the single composer and failed posting retains its requ
   fireEvent.keyDown(source, { key: "Enter", ctrlKey: true });
   const error = await screen.findByRole("alert");
   expect(error.textContent).toContain("Couldn't post the update");
-  expect(error.closest(".floating-edit-position")).toBeTruthy();
+  expect(error.closest(".activity-composer-feedback")).toBeTruthy();
+  expect(error.closest(".floating-edit-position")).toBeNull();
   expect(source).toHaveProperty("value", "Retry retained authored outcome");
   expect(screen.getAllByRole("button", { name: "Post update" })).toHaveLength(
     1,
@@ -2694,7 +2695,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   );
 });
 
-test("Ticket description and update draft share one visible floating bar and follow field focus", async () => {
+test("Ticket description uses the floating bar while update draft keeps its inline sheet composer and retains errors across field focus", async () => {
   const ticket = bulkTicket(1, {
     id: "shared-editor-bars",
     body: "Description beside an update draft",
@@ -2714,9 +2715,7 @@ test("Ticket description and update draft share one visible floating bar and fol
     name: "New update rich text",
   });
   await vi.waitFor(() => expect(document.activeElement).toBe(update));
-  expect(screen.getAllByRole("group", { name: "Edit controls" })).toHaveLength(
-    1,
-  );
+  expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Edit Markdown source" }));
   const source = await screen.findByRole("textbox", {
     name: "New update source",
@@ -2736,19 +2735,26 @@ test("Ticket description and update draft share one visible floating bar and fol
     1,
   );
   expect(screen.getByRole("button", { name: "Done editing" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Post update" })).toBeNull();
-  expect(screen.getByRole("alert").textContent).toContain(
-    "Couldn't post the update",
-  );
+  expect(screen.getByRole("button", { name: "Post update" })).toBeTruthy();
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("Couldn't post the update");
+  expect(alert.closest(".activity-composer-feedback")).toBeTruthy();
+  expect(alert.closest(".floating-edit-position")).toBeNull();
   await act(
     async () =>
       new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
   screen.getByRole("textbox", { name: "New update rich text" }).focus();
+  expect(screen.getByRole("button", { name: "Post update" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Done editing" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Done editing" }));
   await vi.waitFor(() =>
     expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull(),
   );
   expect(screen.getByRole("button", { name: "Post update" })).toBeTruthy();
+  expect(
+    screen.getByRole("alert").closest(".activity-composer-feedback"),
+  ).toBeTruthy();
   expect(
     screen.getAllByRole("button", { name: "Edit Markdown source" }),
   ).toHaveLength(1);

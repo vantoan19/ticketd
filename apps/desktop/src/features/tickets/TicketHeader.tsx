@@ -74,6 +74,7 @@ import type { TicketListPosition } from "./useTicketWorkspace";
 import { useTicketTrash } from "./use-ticket-trash";
 import { useTicketChanged } from "./open-ticket";
 import "./ticket-detail.css";
+import "./ticket-header.css";
 
 /** The shell command an agent runs to read this ticket's context. */
 function contextCommand(reference: string): string {
@@ -90,6 +91,8 @@ export function TicketHeader({
   selected,
   ticket,
   expanded,
+  peek = false,
+  docked = false,
   onExpand,
   onReturn,
   onClose,
@@ -102,7 +105,7 @@ export function TicketHeader({
   backTo = returnLabel,
   scrolled = false,
   narrow = false,
-  compactCopy = narrow,
+  compact = narrow,
 }: {
   /** The name of the list the ticket was opened from, for the return crumb. */
   returnLabel?: string;
@@ -113,8 +116,8 @@ export function TicketHeader({
   backTo?: string;
   scrolled?: boolean;
   narrow?: boolean;
-  /** Hides the header Copy button below 480px even when no list position is shown. */
-  compactCopy?: boolean;
+  /** At 480px or narrower, use the Back arrow and omit the scrolling title. */
+  compact?: boolean;
   /** For the Project folder a Chat about the ticket is offered. */
   projects?: Project[];
   /** The selected ticket's place in the visible list, across pages. */
@@ -125,6 +128,8 @@ export function TicketHeader({
   selected: string | null;
   ticket: Ticket | undefined;
   expanded: boolean;
+  peek?: boolean;
+  docked?: boolean;
   onExpand: () => void;
   onReturn: () => void;
   onClose: () => void;
@@ -279,40 +284,59 @@ export function TicketHeader({
         hideTitle
         variant="ticket"
         leading={
-          <div className="detail-title-group">
+          <div
+            className="detail-title-group"
+            data-ticket-standalone={expanded || peek || undefined}
+          >
             {selected && <ShellLeading navOnly />}
 
-            {selected && expanded && (
-              // The place it came from, by name (P14), not a hard-coded "All tickets".
-              <ReturnCrumb origin={backTo} onReturn={onReturn} />
+            {selected && peek && (
+              <ReturnCrumb
+                origin="Board"
+                onReturn={onClose}
+                iconOnly={compact}
+              />
             )}
-            {selected && !expanded && (
+            {selected && expanded && !peek && (
+              // The place it came from, by name (P14), not a hard-coded "All tickets".
+              <ReturnCrumb
+                origin={backTo}
+                onReturn={onReturn}
+                iconOnly={compact}
+              />
+            )}
+            {selected && !expanded && !docked && !peek && (
               // Shown only where the ticket replaced a pane (styles.css): names
               // the list or origin the ticket belongs to ("← web-app / T-BI1").
               <span className="return-to-list">
-                <ReturnCrumb origin={backTo} onReturn={onReturn} />
+                <ReturnCrumb
+                  origin={backTo}
+                  onReturn={onReturn}
+                  iconOnly={compact}
+                />
               </span>
             )}
-            <h2
-              id="detail-heading"
-              tabIndex={-1}
-              className={selected ? "detail-reference" : "sr-only"}
-            >
-              {selected ?? "Ticket details"}
-            </h2>
-            {selected && (!narrow || (!onAdjacent && !compactCopy)) && (
-              <CopyButton
-                label="Copy reference"
-                text={selected}
-                shortcutId="ticket-copy-reference"
-              />
-            )}
-            {scrolled && ticket && (
-              <Tooltip content={ticket.title} overflowOnly>
-                <span className="ticket-header-title">
-                  <span aria-hidden="true">· </span>
-                  {ticket.title}
+            <div className="ticket-header-reference">
+              <h2
+                id="detail-heading"
+                tabIndex={-1}
+                className={selected ? "detail-reference" : "sr-only"}
+              >
+                {selected ?? "Ticket details"}
+              </h2>
+              {selected && (
+                <span data-ticket-reference-copy="">
+                  <CopyButton
+                    label="Copy reference"
+                    text={selected}
+                    shortcutId="ticket-copy-reference"
+                  />
                 </span>
+              )}
+            </div>
+            {scrolled && ticket && !compact && (
+              <Tooltip content={ticket.title} overflowOnly>
+                <span className="ticket-header-title">{ticket.title}</span>
               </Tooltip>
             )}
             {selected && <TicketAgentHeader reference={selected} />}
@@ -354,17 +378,27 @@ export function TicketHeader({
                     role="group"
                     aria-label="Position in the list"
                   >
-                    {!narrow && (
-                      <Tooltip content={positionReason}>
-                        <span
-                          className="list-position-text"
-                          tabIndex={positionReason ? 0 : undefined}
-                          aria-label={positionReason}
-                        >
-                          {positionText}
-                        </span>
-                      </Tooltip>
-                    )}
+                    <Tooltip content={positionReason ?? positionText}>
+                      <span
+                        className="list-position-text"
+                        tabIndex={positionReason ? 0 : undefined}
+                        aria-label={positionReason}
+                      >
+                        {group ? (
+                          <>
+                            <span
+                              className="ticket-position-count"
+                              aria-hidden="true"
+                            >
+                              {group.index} / {group.total}
+                            </span>
+                            <span className="sr-only">{positionText}</span>
+                          </>
+                        ) : (
+                          "–"
+                        )}
+                      </span>
+                    </Tooltip>
                     <IconButton
                       label={previousLabel}
                       shortcut="K"
@@ -396,6 +430,9 @@ export function TicketHeader({
                       <ChevronDown />
                     </IconButton>
                   </div>
+                )}
+                {onAdjacent && !compact && (
+                  <span className="ticket-header-divider" aria-hidden="true" />
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -614,6 +651,9 @@ export function TicketHeader({
             )}
             {selected && (
               <div className="detail-actions">
+                {ticket && !compact && (
+                  <span className="ticket-header-divider" aria-hidden="true" />
+                )}
                 {expanded ? (
                   <IconButton label="Show beside the list" onClick={onReturn}>
                     <Minimize2 />

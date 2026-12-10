@@ -21,9 +21,12 @@ import { externalSource, unavailableNotice } from "./ticket-source";
 export function SourceUnavailableNotice({
   ticket,
   refresh,
+  hidden = false,
 }: {
   ticket: Ticket;
   refresh: () => Promise<void>;
+  primary?: boolean;
+  hidden?: boolean;
 }) {
   const {
     running: retrying,
@@ -32,7 +35,7 @@ export function SourceUnavailableNotice({
   } = useTicketRefresh(ticket.reference, refresh);
   const source = externalSource(ticket);
   const notice = source ? unavailableNotice(source) : null;
-  if (!source || !notice) return null;
+  if (!source || !notice || hidden) return null;
   const name = source.provider_name;
   return (
     <Alert
@@ -42,20 +45,22 @@ export function SourceUnavailableNotice({
       aria-label={notice.title}
       className="mb-6"
     >
-      <AlertTitle>
-        {notice.canRetry === false && source.provider_icon_svg && (
-          <SourceIcon svg={source.provider_icon_svg} size={16} />
-        )}
-        {notice.title}
-      </AlertTitle>
-      <AlertDescription>
-        {notice.detail.split(source.display).map((part, index) => (
-          <span key={index}>
-            {index > 0 && <code>{source.display}</code>}
-            {part}
-          </span>
-        ))}
-      </AlertDescription>
+      <div data-ticket-notice-message="">
+        <AlertTitle>
+          {notice.canRetry === false && source.provider_icon_svg && (
+            <SourceIcon svg={source.provider_icon_svg} size={16} />
+          )}
+          {notice.title}
+        </AlertTitle>
+        <AlertDescription>
+          {notice.detail.split(source.display).map((part, index) => (
+            <span key={index}>
+              {index > 0 && <code>{source.display}</code>}
+              {part}
+            </span>
+          ))}
+        </AlertDescription>
+      </div>
       <AlertActions
         leading={
           <>
@@ -70,14 +75,11 @@ export function SourceUnavailableNotice({
         }
         trailing={
           <>
-            <TakeOwnership
-              ticket={ticket}
-              refresh={refresh}
-              variant="outline"
-            />
+            <TakeOwnership ticket={ticket} refresh={refresh} variant="paper" />
             {notice.canRetry !== false && (
               <Button
-                size="sm"
+                size="compact"
+                variant="paper"
                 disabled={retrying}
                 onClick={() => void retry(true)}
               >

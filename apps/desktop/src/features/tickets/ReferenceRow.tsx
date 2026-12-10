@@ -11,9 +11,8 @@ import { StatusIcon } from "./StatusIcon";
  *
  * - `list` (the reading column): one 36px line, [status icon] [reference]
  *   [title, cut with a tooltip] [caption] [action].
- * - `rail`: two lines in the rail's width: [status icon] [reference]
- *   [caption] [action] over the title, clamped to two lines, so a row is
- *   never more than three lines tall.
+ * - `rail`: one compact line with the status icon, reference, clipped title
+ *   and action. The status icon still carries its accessible label.
  *
  * `action` (a remove IconButton) sits in a reserved slot, revealed on hover
  * and focus, always visible on touch.

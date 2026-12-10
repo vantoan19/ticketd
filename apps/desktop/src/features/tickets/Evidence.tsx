@@ -3,7 +3,6 @@ import { evidenceOriginParts } from "./record-origin";
 import { useSources } from "@/features/settings/sources/use-sources";
 import type { SourceEntry } from "@/lib/api/sources";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { Disclosure } from "@/components/ui/disclosure";
 import { Pager } from "@/components/ui/pager";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -25,7 +24,16 @@ import {
 } from "@/components/ui/select";
 import { Time } from "@/components/ui/time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Link2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Link2,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
@@ -60,7 +68,10 @@ import {
 } from "@/lib/api/client";
 import { useOpenTicket } from "@/features/tickets/open-ticket";
 import { LinkedPullRequests } from "./LinkedPullRequests";
+import { useLinkedPullRequests } from "./use-linked-pull-requests";
 import {
+  ARTIFACT_PREVIEW_CAP,
+  artifactFoldLabel,
   evidenceIcons,
   isGithubLink,
   saveFailure,
@@ -111,11 +122,17 @@ export function Evidence({
   const items = read.value?.items ?? noItems;
   const total = read.value?.total ?? 0;
   const pullRequests = read.value?.pullRequests ?? noPullRequests;
+  const pullRequestState = useLinkedPullRequests(
+    reference,
+    record.project_id,
+    pullRequests,
+  );
   const allLoaded = [
     ...items,
     ...pullRequests.flatMap((link) => link.evidence),
   ];
   const [expanded, setExpanded] = useState(false);
+  const artifactsId = useId();
   const section = useRef<HTMLElement>(null);
   const show = useRef(showRequest);
   useLayoutEffect(() => {
@@ -257,8 +274,8 @@ export function Evidence({
       current.value !== editing.value ||
       current.name !== editing.name ||
       current.kind !== editing.kind);
-  function startAdding() {
-    returnFocus.current = addTrigger ?? null;
+  function startAdding(trigger = addTrigger) {
+    returnFocus.current = trigger ?? null;
     setDialogError(null);
     if (editing) {
       suggestForValue.current = null;
@@ -283,12 +300,20 @@ export function Evidence({
     draft.kind === "pull_request" && !githubCandidate
       ? presentPullRequest(draftValue.trim(), sources)
       : null;
-  const hiddenCount = (read.value?.ordinaryTotal ?? 0) - 3;
-  const hiddenNames = items
-    .slice(3, 5)
-    .map((item) => item.name)
-    .join(", ");
-  const remainingNames = hiddenCount > 2 ? ` +${hiddenCount - 2}` : "";
+  const ordinaryTotal = read.value?.ordinaryTotal ?? items.length;
+  const visibleItems = expanded ? items : items.slice(0, ARTIFACT_PREVIEW_CAP);
+  const hiddenCount = Math.max(0, ordinaryTotal - ARTIFACT_PREVIEW_CAP);
+  let latestCheckedAt: string | null = null;
+  for (const watch of pullRequestState.watches.values()) {
+    const checkedAt = watch.observation?.last_checked_at;
+    if (!checkedAt) continue;
+    if (
+      !latestCheckedAt ||
+      Date.parse(checkedAt) > Date.parse(latestCheckedAt)
+    ) {
+      latestCheckedAt = checkedAt;
+    }
+  }
   function startEditing(item: EvidenceRecord, trigger: string) {
     // The menu closes as the dialog opens, so name the control focus returns to.
     returnFocus.current = menuTriggers.current.get(trigger) ?? null;
@@ -444,12 +469,17 @@ export function Evidence({
           item={item}
           onOpenFailed={openFailed}
         />
-        <span className="evidence-item-meta">
+        <span className="evidence-item-meta evidence-hide-on-hover">
           <Time value={item.created_at} />
         </span>
         <span className="evidence-item-actions">
           <span className="evidence-reveal">
-            <CopyButton label="Copy" subject={item.name} text={item.value} />
+            <CopyButton
+              label="Copy"
+              subject={item.name}
+              text={item.value}
+              size="icon-row-action"
+            />
           </span>
           {!trashed && (
             <span className="evidence-reveal">
@@ -462,6 +492,7 @@ export function Evidence({
                     }}
                     tooltipSide="top"
                     type="button"
+                    size="icon-row-action"
                     disabled={pending}
                     label={`Actions for ${item.name}`}
                   >
@@ -490,7 +521,57 @@ export function Evidence({
         titleId="ticket-evidence-heading"
         level={2}
         count={total || undefined}
+        variant="compact"
         focusTarget
+        actions={
+          pullRequests.length > 0 || (!trashed && total > 0) ? (
+            <>
+              {pullRequests.length > 0 && (
+                <>
+                  {(pullRequestState.checking || latestCheckedAt) && (
+                    <span className="evidence-freshness">
+                      {pullRequestState.checking ? (
+                        "Checking…"
+                      ) : (
+                        <>
+                          Checked <Time value={latestCheckedAt!} />
+                        </>
+                      )}
+                    </span>
+                  )}
+                  <IconButton
+                    label="Refresh pull requests"
+                    size="icon-quiet"
+                    busy={pullRequestState.checking}
+                    onClick={pullRequestState.refresh}
+                    tooltipSide="top"
+                  >
+                    <RefreshCw
+                      aria-hidden="true"
+                      className={
+                        pullRequestState.checking
+                          ? "evidence-refresh-spinning"
+                          : undefined
+                      }
+                    />
+                  </IconButton>
+                </>
+              )}
+              {!trashed && total > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="quiet"
+                  aria-label="Add evidence"
+                  onClick={(event) => startAdding(event.currentTarget)}
+                >
+                  <Plus aria-hidden="true" data-icon="inline-start" />
+                  Add
+                </Button>
+              )}
+            </>
+          ) : undefined
+        }
       />
       {!loaded && !error && (
         <div role="status" aria-label="Loading evidence">
@@ -531,31 +612,49 @@ export function Evidence({
           }}
         />
       )}
-      <LinkedPullRequests
-        reference={reference}
-        projectId={record.project_id}
-        links={pullRequests}
-        openLink={(url) => void workspaceClient.openLink(url).catch(openFailed)}
-        actions={pullRequestActions}
-      />
-      {items.length > 0 && (
-        <ol className="evidence-list">{items.slice(0, 3).map(evidenceRow)}</ol>
-      )}
-      {hiddenCount > 0 && (
-        <Disclosure
-          label={`${hiddenCount} more: ${hiddenNames}${remainingNames}`}
-          open={expanded}
-          onOpenChange={setExpanded}
-        >
-          {expanded && (
+      {(pullRequests.length > 0 || items.length > 0) && (
+        <div className="evidence-proof-tray">
+          <LinkedPullRequests
+            projectId={record.project_id}
+            links={pullRequests}
+            state={pullRequestState}
+            openLink={(url) =>
+              void workspaceClient.openLink(url).catch(openFailed)
+            }
+            actions={pullRequestActions}
+          />
+          {items.length > 0 && (
             <>
-              <ol className="evidence-list" start={4}>
-                {items.slice(3).map(evidenceRow)}
+              <div className="evidence-tray-subheading">
+                Verifications &amp; Git artifacts ({ordinaryTotal})
+              </div>
+              <ol id={artifactsId} className="evidence-list">
+                {visibleItems.map(evidenceRow)}
               </ol>
-              {read.more && <Pager noun="evidence" onMore={read.showMore} />}
+              {expanded && read.more && (
+                <Pager noun="evidence" onMore={read.showMore} />
+              )}
+              {hiddenCount > 0 && items.length > ARTIFACT_PREVIEW_CAP && (
+                <button
+                  type="button"
+                  className="evidence-tray-fold"
+                  aria-expanded={expanded}
+                  aria-controls={artifactsId}
+                  onClick={() => setExpanded((open) => !open)}
+                >
+                  <span className="evidence-tray-fold-label">
+                    {expanded ? (
+                      <ChevronUp aria-hidden="true" />
+                    ) : (
+                      <ChevronDown aria-hidden="true" />
+                    )}
+                    <span>{artifactFoldLabel(hiddenCount, expanded)}</span>
+                  </span>
+                </button>
+              )}
             </>
           )}
-        </Disclosure>
+        </div>
       )}
       <DialogShell
         open={!trashed && composing}

@@ -95,8 +95,11 @@ it("the radius tokens match DESIGN.md section 4", () => {
   const radius = (name: string) =>
     new RegExp(name + ": *([^;]+);").exec(root)?.[1]?.trim();
   expect(radius("--radius")).toBe("6px");
+  expect(radius("--radius-card")).toBe("8px");
   expect(radius("--radius-segment")).toBe("4px");
   expect(radius("--radius-panel")).toBe("12px");
+  expect(radius("--radius-tray")).toBe("14px");
+  expect(radius("--radius-sheet")).toBe("10px");
   expect(radius("--radius-pill")).toBe("9999px");
 });
 
@@ -357,5 +360,70 @@ it("semantic icon ink tokens meet WCAG contrast across card, surface, popover, a
         `dark ${icon} (${darkInk}) on ${surface} (${darkBg})`,
       ).toBeGreaterThanOrEqual(4.5);
     }
+  }
+});
+
+it("dark ink tokens meet WCAG contrast across background, recessed, surface, card, and popover, and dark surfaces rise with elevation", () => {
+  const css = readFileSync(join(srcDir, "styles.css"), "utf8");
+  const light = parseTokenBlock(css, "[data-theme-preview] {");
+  const dark = parseTokenBlock(css, '[data-theme-preview="dark"] {');
+
+  const surfaces = [
+    "--background",
+    "--recessed",
+    "--surface",
+    "--card",
+    "--popover",
+  ] as const;
+  const inks = [
+    "--foreground",
+    "--muted-foreground",
+    "--disabled-foreground",
+    "--link-foreground",
+    "--destructive",
+  ] as const;
+
+  for (const ink of inks) {
+    const darkInk = resolveHex(ink, dark);
+    for (const surface of surfaces) {
+      const darkBg = resolveHex(surface, dark, light);
+      expect(
+        contrastRatio(darkInk, darkBg),
+        `dark ${ink} (${darkInk}) on ${surface} (${darkBg})`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+
+  const lum = (token: string) =>
+    relativeLuminance(resolveHex(token, dark, light));
+  expect(lum("--background")).toBeLessThan(lum("--surface"));
+  expect(lum("--surface")).toBeLessThan(lum("--recessed"));
+  expect(lum("--recessed")).toBeLessThan(lum("--well"));
+  expect(lum("--well")).toBeLessThan(lum("--card"));
+  expect(lum("--card")).toBeLessThan(lum("--popover"));
+
+  for (const token of [
+    "--stage-background",
+    "--well-tray",
+    "--well-ring",
+    "--sheet",
+    "--sheet-ring",
+    "--shadow-tray",
+    "--shadow-sheet",
+    "--shadow-sheet-hover",
+    "--shadow-paper-button",
+    "--hairline",
+    "--spine",
+    "--chip-well",
+  ]) {
+    expect(light.get(token), `light ${token}`).toBeDefined();
+    expect(dark.get(token), `dark ${token}`).toBeDefined();
+  }
+  for (const token of [
+    "--scrollbar-thumb-idle",
+    "--scrollbar-thumb-hover",
+    "--scrollbar-thumb-active",
+  ]) {
+    expect(light.get(token), `light ${token}`).toBeDefined();
   }
 });

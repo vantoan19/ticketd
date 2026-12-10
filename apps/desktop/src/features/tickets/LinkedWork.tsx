@@ -8,8 +8,9 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
-import { MoreHorizontal, Unlink, X } from "lucide-react";
+import { ChevronRight, MoreHorizontal, Plus, Unlink, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
@@ -24,6 +25,7 @@ import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { RecordLink } from "@/components/ui/record-link";
 import { Reference } from "@/components/ui/reference";
 import { SectionHeader } from "@/components/ui/section-header";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SourceLink } from "@/features/tickets/SourceLink";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
@@ -50,10 +52,17 @@ import { RailPlacement } from "@/features/tickets/rail-placement";
 import { ReferenceRow } from "@/features/tickets/ReferenceRow";
 import { Presence } from "@/components/ui/motion";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
+import { scrollDetailToElement } from "./detail-scroll";
 import "./linked-work.css";
 
 /** The dialogs the relationship actions open; one instance serves the rail and Subtickets. */
-export function LinkedWorkDialogs({ work }: { work: LinkedWorkState }) {
+export function LinkedWorkDialogs({
+  work,
+  linkFallback,
+}: {
+  work: LinkedWorkState;
+  linkFallback?: (opener: HTMLButtonElement) => HTMLButtonElement | null;
+}) {
   const { ticket, changed } = work;
   return (
     <>
@@ -61,6 +70,13 @@ export function LinkedWorkDialogs({ work }: { work: LinkedWorkState }) {
         ticket={ticket}
         open={work.linking !== null}
         {...(work.linking && { initialKind: work.linking })}
+        resolveReturnFocus={() => {
+          const opener = work.linkOpener.current;
+          return (
+            opener &&
+            (opener.isConnected ? opener : (linkFallback?.(opener) ?? null))
+          );
+        }}
         onOpenChange={(open) => {
           if (!open) work.closeLink();
         }}
@@ -157,12 +173,16 @@ export function LinkedWork({
   select,
   onMention,
   railLead,
+  subticketSection,
+  inlineSubtickets = false,
   ref,
 }: {
   work: LinkedWorkState;
   select: (reference: string) => void;
   onMention: (target: MentionTarget) => void;
   railLead?: (subtickets: ReactNode) => ReactNode;
+  subticketSection?: HTMLElement | null;
+  inlineSubtickets?: boolean;
   ref?: Ref<LinkedWorkHandle>;
 }) {
   const { ticket, reference, current, pending } = work;
@@ -172,6 +192,7 @@ export function LinkedWork({
   const placement = use(RailPlacement);
   const density = placement === "column" ? "list" : "rail";
   const rail = railLead !== undefined;
+  const separateSubtickets = rail || inlineSubtickets;
   const readOnly = ticket.trashed;
   const links = current?.links;
   const related = work.rows.filter((row) => relatedKinds.includes(row.kind));
@@ -246,6 +267,11 @@ export function LinkedWork({
     "subticket",
     !rail && subtickets.some(isOpen),
   );
+  const subticketFilter = useLinkedGroup(
+    ticket.id,
+    "show-all-subtickets",
+    false,
+  );
   const [parentOpen, setParentOpen] = useLinkedGroup(
     ticket.id,
     "parent",
@@ -254,12 +280,22 @@ export function LinkedWork({
   const [blockingOpen, setBlockingOpen] = useLinkedGroup(
     ticket.id,
     "blocks",
-    !rail && blocking.some(isOpen),
+    blocking.some(isOpen),
   );
   const [relatedOpen, setRelatedOpen] = useLinkedGroup(
     ticket.id,
     "related",
     !rail && related.some(isOpen),
+  );
+  const [duplicateOfOpen, setDuplicateOfOpen] = useLinkedGroup(
+    ticket.id,
+    "duplicate_of",
+    true,
+  );
+  const [duplicatesOpen, setDuplicatesOpen] = useLinkedGroup(
+    ticket.id,
+    "duplicates",
+    false,
   );
   const disclosures = [
     [blockersOpen, setBlockersOpen],
@@ -297,19 +333,24 @@ export function LinkedWork({
       row?.querySelector<HTMLElement>(
         ".reference-row-action button:not(:disabled)",
       );
-    const target =
-      action || row?.querySelector<HTMLElement>(".reference-row-title");
-    if (target && !target.closest("[hidden], [inert]")) target.focus();
-    else if (focus.kind === "parent")
+    const target = row?.querySelector<HTMLElement>(".reference-row-title");
+    if (target && !target.closest("[hidden], [inert]")) {
+      target.focus();
+      if (action) action.focus();
+    } else if (focus.kind === "parent")
       page
         .querySelector<HTMLElement>(".ticket-parent-line [role=link]")
         ?.focus();
     else if (focus.kind === "blocked_by")
       page.querySelector<HTMLElement>("[data-linked-work-blockers]")?.focus();
-  }, [focusRestore]);
+  }, [focusRestore, subticketSection]);
 
   const { loadingMore, moreFailure, showMore } = work;
+  const pagingInlineSubtickets =
+    (inlineSubtickets || (rail && subticketSection != null)) &&
+    subticketPartial;
   const needsPage =
+    pagingInlineSubtickets ||
     groups.some(
       (group, index) =>
         (!rail || group.kind !== "blocked_by") &&
@@ -318,7 +359,8 @@ export function LinkedWork({
           (group.kind !== "blocked_by" &&
             (group.kind !== "subticket" || group.total !== group.doneTotal) &&
             !group.rows.some(isOpen))),
-    ) || links?.duplicates.next_offset != null;
+    ) ||
+    links?.duplicates.next_offset != null;
   useEffect(() => {
     if (needsPage && !loadingMore && !moreFailure) showMore();
   }, [needsPage, loadingMore, moreFailure, showMore, links]);
@@ -326,7 +368,7 @@ export function LinkedWork({
   const external = externalDuplicateTarget(ticket);
   const isGitHubOwned = externalSource(ticket)?.provider === "github";
   const order = work.rows.map((row) => `${row.kind}-${row.reference}`).join();
-  function renderRow(row: LinkRow) {
+  function renderRow(row: LinkRow, rowDensity: "list" | "rail" = density) {
     const blocker =
       row.kind === "subticket"
         ? blockersByReference.get(row.reference)
@@ -334,13 +376,14 @@ export function LinkedWork({
     const caption = blocker
       ? `${statusText(row)} · blocks this`
       : statusText(row);
+    const actionSize = rowDensity === "rail" ? "icon-row-action" : "icon-xs";
     return (
       <ReferenceRow
         key={`${row.kind}-${row.reference}`}
         kind={row.kind}
         animated
         layoutDependency={order}
-        density={density}
+        density={rowDensity}
         reference={row.reference}
         title={row.title}
         status={row.status}
@@ -353,6 +396,7 @@ export function LinkedWork({
               <RemoveDuplicate
                 row={row}
                 ticket={reference}
+                size={actionSize}
                 disabled={pending}
                 onRemove={() => work.remove(row)}
               />
@@ -367,7 +411,7 @@ export function LinkedWork({
           ) : (
             <IconButton
               label={`Remove ${row.reference} from ${linkLabel(row.kind)}`}
-              size="icon-xs"
+              size={actionSize}
               tooltipSide="top"
               disabled={pending}
               onClick={() => void work.remove(row)}
@@ -388,31 +432,80 @@ export function LinkedWork({
     (rail && parent.length > 0) ||
     groups.some(
       (group) =>
-        (!rail ||
-          (group.kind !== "blocked_by" && group.kind !== "subticket")) &&
+        (!rail || group.kind !== "blocked_by") &&
+        (!separateSubtickets || group.kind !== "subticket") &&
         (group.total > 0 || group.partial),
     );
+  const hasSubtickets = total > 0 || subticketPartial;
+  const subticketNote = isGitHubOwned
+    ? "Subtickets stay local; publishing never includes them."
+    : undefined;
   const railBeforeLinked = railLead?.(
-    total > 0 || subticketPartial ? (
-      <RelationshipGroup
-        {...groups[1]}
-        triggerLabel={
-          <>
-            <span className="sr-only">Subtickets {ofTotal(done, total)}</span>
-            <span aria-hidden="true">{ofTotal(done, total)}</span>
-          </>
-        }
-        open={subticketsOpen}
-        onOpenChange={setSubticketsOpen}
-        renderRow={renderRow}
-        focusRestore={focusRestore?.focus}
-        note={
-          isGitHubOwned
-            ? "Subtickets stay local; publishing never includes them."
-            : undefined
-        }
-      />
+    hasSubtickets ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="compact"
+        data-ticket-rail-subtickets
+        aria-label={`Subtickets ${ofTotal(done, total)}`}
+        onClick={() => {
+          setSubticketsOpen(true);
+          const heading = subticketSection?.querySelector<HTMLElement>("h2");
+          const scroller = heading?.closest<HTMLElement>(".detail-scroll");
+          heading?.focus({ preventScroll: true });
+          if (scroller && heading) scrollDetailToElement(scroller, heading, 24);
+        }}
+      >
+        <svg
+          className="ticket-subtickets-ring"
+          viewBox="0 0 16 16"
+          aria-hidden="true"
+        >
+          <circle
+            cx="8"
+            cy="8"
+            r="6"
+            stroke="currentColor"
+            strokeOpacity="0.2"
+          />
+          <circle
+            cx="8"
+            cy="8"
+            r="6"
+            stroke="currentColor"
+            pathLength="1"
+            strokeDasharray={`${total > 0 ? done / total : 0} 1`}
+            transform="rotate(-90 8 8)"
+          />
+        </svg>
+        <span aria-hidden="true">{ofTotal(done, total)}</span>
+        <ChevronRight aria-hidden="true" data-icon="inline-end" />
+      </Button>
     ) : null,
+  );
+  const railLinkedTotal = rail
+    ? parent.length +
+      blocking.length +
+      related.length +
+      duplicates.length +
+      (mentions.value?.total ?? 0) +
+      (documentLinks.value?.total ?? 0)
+    : 0;
+  const pagingStatus = (
+    <>
+      {loadingMore && (
+        <span className="linked-work-note" role="status">
+          Loading more relationships…
+        </span>
+      )}
+      {moreFailure && (
+        <FailureState
+          size="inline"
+          failure={moreFailure}
+          onRetry={work.retry}
+        />
+      )}
+    </>
   );
   const linkedSection = (
     <section
@@ -420,8 +513,32 @@ export function LinkedWork({
       id={`linked-work-${reference}`}
       aria-labelledby={titleId}
     >
-      <SectionHeader title="Linked" titleId={titleId} level={2}>
-        {!rail && total > 0 && (
+      <SectionHeader
+        title={
+          <>
+            Linked
+            {railLinkedTotal > 0 && (
+              <span aria-hidden="true"> ({railLinkedTotal})</span>
+            )}
+          </>
+        }
+        titleId={titleId}
+        level={2}
+        variant={inlineSubtickets ? "compact" : undefined}
+        actions={
+          rail && !readOnly ? (
+            <IconButton
+              size="icon-row-action"
+              label="Link ticket"
+              disabled={pending}
+              onClick={(event) => work.openLink("related", event.currentTarget)}
+            >
+              <Plus aria-hidden="true" />
+            </IconButton>
+          ) : undefined
+        }
+      >
+        {!separateSubtickets && total > 0 && (
           <div className="linked-work-progress">
             <Progress
               aria-label="Subticket progress"
@@ -473,7 +590,8 @@ export function LinkedWork({
         if (
           !disclosure ||
           (group.total === 0 && !group.partial) ||
-          (rail && (group.kind === "subticket" || group.kind === "blocked_by"))
+          (rail && group.kind === "blocked_by") ||
+          (separateSubtickets && group.kind === "subticket")
         )
           return null;
         const [open, setOpen] = disclosure;
@@ -485,11 +603,8 @@ export function LinkedWork({
             onOpenChange={setOpen}
             renderRow={renderRow}
             focusRestore={focusRestore?.focus}
-            note={
-              group.kind === "subticket" && isGitHubOwned
-                ? "Subtickets stay local; publishing never includes them."
-                : undefined
-            }
+            note={group.kind === "subticket" ? subticketNote : undefined}
+            filter={group.kind === "subticket" ? subticketFilter : undefined}
           />
         );
       })}
@@ -502,14 +617,27 @@ export function LinkedWork({
       {(["duplicate_of", "duplicates"] as const).map((kind) => {
         const rows = duplicates.filter((row) => row.kind === kind);
         if (rows.length === 0) return null;
+        const isDuplicateOf = kind === "duplicate_of";
         return (
-          <section aria-label={linkLabel(kind)} key={kind}>
-            <div className="linked-work-group">{linkLabel(kind)}</div>
-            <ul className="reference-rows">
-              <Presence initial={false} mode="popLayout">
-                {rows.map(renderRow)}
-              </Presence>
-            </ul>
+          <section
+            aria-label={linkLabel(kind)}
+            className="linked-work-disclosure"
+            key={kind}
+          >
+            <Disclosure
+              label={linkLabel(kind)}
+              count={rows.length}
+              open={isDuplicateOf ? duplicateOfOpen : duplicatesOpen}
+              onOpenChange={
+                isDuplicateOf ? setDuplicateOfOpen : setDuplicatesOpen
+              }
+            >
+              <ul className="reference-rows">
+                <Presence initial={false} mode="popLayout">
+                  {rows.map((row) => renderRow(row))}
+                </Presence>
+              </ul>
+            </Disclosure>
           </section>
         );
       })}
@@ -527,18 +655,7 @@ export function LinkedWork({
           </Button>
         </p>
       )}
-      {loadingMore && (
-        <span className="linked-work-note" role="status">
-          Loading more relationships…
-        </span>
-      )}
-      {moreFailure && (
-        <FailureState
-          size="inline"
-          failure={moreFailure}
-          onRetry={work.retry}
-        />
-      )}
+      {!pagingInlineSubtickets && pagingStatus}
       {work.error && <FailureAlert size="compact" failure={work.error} />}
     </section>
   );
@@ -548,10 +665,47 @@ export function LinkedWork({
     mentions.failure ||
     documentLinks.value?.total ||
     documentLinks.failure;
+  const subticketsBlock = separateSubtickets && hasSubtickets && (
+    <section className="subtickets" aria-label="Subtickets">
+      <RelationshipGroup
+        {...groups[1]}
+        inline
+        inlineAction={
+          !readOnly && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="quiet"
+              aria-label="Add subticket"
+              data-add-subticket=""
+              disabled={pending}
+              onClick={(event) =>
+                work.openLink("subticket", event.currentTarget)
+              }
+            >
+              <Plus aria-hidden="true" />
+              Add
+            </Button>
+          )
+        }
+        open={subticketsOpen}
+        onOpenChange={setSubticketsOpen}
+        renderRow={(row) => renderRow(row, "list")}
+        focusRestore={focusRestore?.focus}
+        note={subticketNote}
+        filter={subticketFilter}
+      />
+      {pagingInlineSubtickets && pagingStatus}
+    </section>
+  );
   return (
     <>
       {railBeforeLinked}
+      {!rail && subticketsBlock}
       {showLinked ? linkedSection : null}
+      {rail &&
+        subticketSection &&
+        createPortal(subticketsBlock, subticketSection)}
     </>
   );
 }
@@ -576,6 +730,9 @@ function RelationshipGroup({
   renderRow,
   note,
   focusRestore,
+  inline = false,
+  inlineAction,
+  filter,
 }: {
   kind: string;
   label: string;
@@ -590,6 +747,9 @@ function RelationshipGroup({
   renderRow: (row: LinkRow) => ReactNode;
   note?: string | undefined;
   focusRestore?: LinkedWorkRowFocus | undefined;
+  inline?: boolean;
+  inlineAction?: ReactNode;
+  filter?: ReturnType<typeof useLinkedGroup> | undefined;
 }) {
   const active = (row: LinkRow) => kind === "parent" || isOpen(row);
   const openRows = rows.filter(active).sort((a, b) => {
@@ -619,48 +779,109 @@ function RelationshipGroup({
   }
   const unknownTotal = partial && kind !== "subticket" && kind !== "blocked_by";
   if (unknownTotal && !openCount) summary = "loading links";
+  const showSubticketControls = kind === "subticket" && total > 5;
+  const hasSubticketFilter = showSubticketControls && openRows.length > 0;
+  const showAll = !hasSubticketFilter || filter?.[0];
+  const progressBar = showSubticketControls && (
+    <Progress aria-label="Subticket completion" value={doneCount} max={total} />
+  );
+  const filterActions = hasSubticketFilter && filter && (
+    <SegmentedControl
+      aria-label="Filter subtickets"
+      variant="section"
+      value={showAll ? "all" : "open"}
+      onValueChange={(value) => filter[1](value === "all")}
+      options={[
+        { value: "open", label: partial ? "Open" : `Open ${openCount}` },
+        { value: "all", label: `All ${total}` },
+      ]}
+    />
+  );
+  const content = (
+    <>
+      {note && <p className="linked-work-note">{note}</p>}
+      {!inline && showSubticketControls && (
+        <div className="linked-work-subtickets-controls">
+          <div className="linked-work-subtickets-progress">
+            {progressBar}
+            <span className="linked-work-note">
+              {doneCount} / {total}
+            </span>
+          </div>
+          {filterActions}
+        </div>
+      )}
+      <ul className="reference-rows">
+        <Presence initial={false} mode="popLayout">
+          {openRows.slice(0, openLimit).map((row) => renderRow(row))}
+        </Presence>
+      </ul>
+      <RelationshipFold
+        label="more open"
+        count={Math.max(0, openCount - openLimit)}
+        rows={openRows.slice(openLimit)}
+        renderRow={renderRow}
+        focusRestore={focusRestore}
+      />
+      {showAll && (
+        <>
+          <RelationshipFold
+            label="done"
+            count={doneCount}
+            rows={doneRows}
+            renderRow={renderRow}
+            focusRestore={focusRestore}
+          />
+          <RelationshipFold
+            label="finished"
+            count={otherFinished.length}
+            rows={otherFinished}
+            renderRow={renderRow}
+            focusRestore={focusRestore}
+          />
+        </>
+      )}
+    </>
+  );
   return (
     <div className="linked-work-disclosure">
-      <Disclosure
-        label={
-          triggerLabel ?? (
-            <>
-              {label} <span className="linked-work-note">{summary}</span>
-            </>
-          )
-        }
-        {...(!triggerLabel && { count: unknownTotal ? `${total}+` : total })}
-        open={open}
-        onOpenChange={onOpenChange}
-      >
-        {note && <p className="linked-work-note">{note}</p>}
-        <ul className="reference-rows">
-          <Presence initial={false} mode="popLayout">
-            {openRows.slice(0, openLimit).map(renderRow)}
-          </Presence>
-        </ul>
-        <RelationshipFold
-          label="more open"
-          count={Math.max(0, openCount - openLimit)}
-          rows={openRows.slice(openLimit)}
-          renderRow={renderRow}
-          focusRestore={focusRestore}
-        />
-        <RelationshipFold
-          label="done"
-          count={doneCount}
-          rows={doneRows}
-          renderRow={renderRow}
-          focusRestore={focusRestore}
-        />
-        <RelationshipFold
-          label="finished"
-          count={otherFinished.length}
-          rows={otherFinished}
-          renderRow={renderRow}
-          focusRestore={focusRestore}
-        />
-      </Disclosure>
+      {inline ? (
+        <>
+          <SectionHeader
+            title={label}
+            level={2}
+            count={`${doneCount} / ${total}`}
+            variant="compact"
+            focusTarget
+            actions={
+              (filterActions || inlineAction) && (
+                <>
+                  {filterActions}
+                  {inlineAction}
+                </>
+              )
+            }
+          >
+            {progressBar}
+          </SectionHeader>
+          {content}
+        </>
+      ) : (
+        <Disclosure
+          label={
+            triggerLabel ?? (
+              <>
+                {label} <span className="linked-work-note">{summary}</span>
+              </>
+            )
+          }
+          {...(!triggerLabel && { count: unknownTotal ? `${total}+` : total })}
+          open={open}
+          onOpenChange={onOpenChange}
+        >
+          {content}
+        </Disclosure>
+      )}
     </div>
   );
 }
@@ -696,7 +917,7 @@ function RelationshipFold({
       >
         <ul className="reference-rows">
           <Presence initial={false} mode="popLayout">
-            {rows.map(renderRow)}
+            {rows.map((row) => renderRow(row))}
           </Presence>
         </ul>
       </Disclosure>
@@ -743,11 +964,13 @@ function ExternalTarget({
 function RemoveDuplicate({
   row,
   ticket,
+  size,
   disabled,
   onRemove,
 }: {
   row: LinkRow;
   ticket: string;
+  size: "icon-row-action" | "icon-xs";
   disabled: boolean;
   onRemove: () => Promise<FailureDescription | null | undefined>;
 }) {
@@ -765,7 +988,7 @@ function RemoveDuplicate({
       trigger={
         <IconButton
           label={`Remove ${row.reference} from ${linkLabel(row.kind)}`}
-          size="icon-xs"
+          size={size}
           tooltipSide="top"
           disabled={disabled}
         >

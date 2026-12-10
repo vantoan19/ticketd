@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffectEvent, useLayoutEffect, useState } from "react";
 import { GitCompare } from "lucide-react";
 import {
   Alert,
@@ -20,10 +20,16 @@ export function NeedsReviewNotice({
   kind,
   id,
   className,
+  primary = true,
+  hidden = false,
+  onPresenceChange,
 }: {
   kind: RecordKind;
   id: string;
   className?: string;
+  primary?: boolean;
+  hidden?: boolean;
+  onPresenceChange?: (present: boolean) => void;
 }) {
   const { conflicts, reload } = useConflicts();
   // Kept while its comparison is open: a conflict that sync withdraws meanwhile
@@ -32,24 +38,44 @@ export function NeedsReviewNotice({
   const conflict = conflicts.find(
     (item) => item.kind === kind && item.id === id,
   );
+  const hasConflict = Boolean(conflict);
+  const reportPresence = useEffectEvent((present: boolean) => {
+    onPresenceChange?.(present);
+  });
+  useLayoutEffect(() => {
+    reportPresence(hasConflict);
+  }, [hasConflict]);
+  const message = conflict && (
+    <>
+      <AlertTitle>Needs review</AlertTitle>
+      <AlertDescription>
+        {fieldList(kind, conflict.fields, conflict.field_labels)}{" "}
+        {conflict.fields.length > 1 ? "were" : "was"} changed on two desktops.
+        This desktop’s version is shown until you choose.
+      </AlertDescription>
+    </>
+  );
   return (
     <>
-      {conflict && (
+      {conflict && !hidden && (
         <Alert
           tone="attention"
           role="region"
           aria-label="Needs review"
           className={className}
         >
-          <AlertTitle>Needs review</AlertTitle>
-          <AlertDescription>
-            {fieldList(kind, conflict.fields, conflict.field_labels)}{" "}
-            {conflict.fields.length > 1 ? "were" : "was"} changed on two
-            desktops. This desktop’s version is shown until you choose.
-          </AlertDescription>
+          {kind === "ticket" ? (
+            <div data-ticket-notice-message="">{message}</div>
+          ) : (
+            message
+          )}
           <AlertActions
             trailing={
-              <Button size="sm" onClick={() => setReviewing(conflict)}>
+              <Button
+                size="compact"
+                variant={primary && kind !== "ticket" ? "default" : "paper"}
+                onClick={() => setReviewing(conflict)}
+              >
                 <GitCompare aria-hidden="true" />
                 Review changes
               </Button>

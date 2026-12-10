@@ -657,6 +657,7 @@ test.each(["Ticket", "Document", "New ticket", "Capture"])(
 );
 
 test("description editing keeps its state row and floats controls outside the prose", async () => {
+  const user = userEvent.setup();
   bridge.invoke.mockImplementation((command: string) => {
     if (command === "find_tickets")
       return [bulkTicket(1, { id: "description-only", body: "A description" })];
@@ -681,7 +682,8 @@ test("description editing keeps its state row and floats controls outside the pr
     bar.contains(screen.getByRole("button", { name: "Done editing" })),
   ).toBe(true);
   expect(bar.closest(".editor-body")).toBeNull();
-  fireEvent.keyDown(editor, { key: "Escape" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor));
+  await user.keyboard("{Escape}");
   expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull();
   expect(
     within(screen.getByRole("group", { name: "Read description" })).getByText(

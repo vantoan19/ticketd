@@ -1,13 +1,35 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
 import type { FollowedMention } from "@/features/tickets/useTicketWorkspace";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { ChatClientContext } from "./client";
+import { ChatProvider } from "./ChatProvider";
 import { ChatTicketPane } from "./ChatTicketPane";
+import { ChatsView } from "./ChatsView";
+import { chatState, createMockChatClient } from "./mock-client";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
+Element.prototype.scrollIntoView ??= () => {};
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
 type DetailsProps = {
   selected: string;
+  docked?: boolean;
   mention: FollowedMention | null;
   setSelected: (value: string | null, mention?: MentionTarget) => void;
   onMentionReady: (reference: string) => void;
@@ -17,11 +39,18 @@ let details: DetailsProps;
 vi.mock("@/features/tickets/TicketDetails", () => ({
   TicketDetails: (props: DetailsProps) => {
     details = props;
-    return null;
+    return (
+      <h2 id="detail-heading" tabIndex={-1}>
+        {props.selected}
+      </h2>
+    );
   },
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const target: MentionTarget = {
   reference: "T-KQ2",
@@ -125,4 +154,133 @@ test("Escape closes the ticket even when focus is in the Chat pane, unless hidde
   );
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("ChatTicketPane renders on the right beside container and forwards docked state", () => {
+  const view = render(
+    <ChatTicketPane
+      reference="T-KQ1"
+      chatTitle="Discuss the ticket"
+      docked
+      projects={[]}
+      plans={[]}
+      onSelect={vi.fn()}
+      onExpand={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(
+    view.container.firstElementChild?.classList.contains("chat-beside-ticket"),
+  ).toBe(true);
+  expect(details.docked).toBe(true);
+
+  view.rerender(
+    <ChatTicketPane
+      reference="T-KQ1"
+      chatTitle="Discuss the ticket"
+      docked={false}
+      projects={[]}
+      plans={[]}
+      onSelect={vi.fn()}
+      onExpand={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(details.docked).toBe(false);
+});
+
+test("ChatsView renders a clickable Chat header ticket toggle pill that opens and closes the right-side ChatTicketPane", async () => {
+  const workspaceObservers = new Set<ResizeObserverCallback>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.classList.contains("plan-workspace"))
+          workspaceObservers.add(this.report);
+      }
+      unobserve() {}
+      disconnect() {
+        workspaceObservers.delete(this.report);
+      }
+    },
+  );
+  const resizeWorkspace = (width: number) =>
+    act(() => {
+      for (const report of workspaceObservers)
+        report(
+          [{ contentRect: { width } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+    });
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-1",
+          title: "Lease guard chat",
+          links: [
+            {
+              kind: "ticket",
+              id: "t14",
+              reference: "T-14",
+              title: "Guard lease",
+              status: "In progress",
+            },
+          ],
+        }),
+      },
+    ],
+  });
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Lease guard chat/ }),
+  );
+  await screen.findByRole("heading", { name: "Lease guard chat" });
+
+  const header = document.querySelector<HTMLElement>(
+    ".chat-beside-chat .detail-header",
+  )!;
+  const toggle = await within(header).findByRole("button", {
+    name: "Open T-14",
+  });
+  expect(toggle.hasAttribute("data-chat-ticket-toggle")).toBe(true);
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+  fireEvent.click(toggle);
+  const beside = document.querySelector(".chat-beside")!;
+  expect(beside.getAttribute("data-beside")).toBe("split");
+  const children = [...beside.children];
+  expect(children[0]?.classList.contains("chat-beside-chat")).toBe(true);
+  expect(children[1]?.classList.contains("chat-beside-ticket")).toBe(true);
+  expect(details.selected).toBe("T-14");
+  expect(details.docked).toBe(true);
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+  const composer = within(children[0] as HTMLElement).getByRole("textbox", {
+    name: /^Message/,
+  });
+  act(() => composer.focus());
+  resizeWorkspace(999);
+  expect(beside.getAttribute("data-beside")).toBe("stacked");
+  const ticketHeading = screen.getByRole("heading", { name: "T-14" });
+  expect(document.activeElement).toBe(ticketHeading);
+  resizeWorkspace(1000);
+  expect(beside.getAttribute("data-beside")).toBe("split");
+  expect(document.activeElement).toBe(ticketHeading);
+
+  fireEvent.click(toggle);
+  expect(document.querySelector(".chat-beside-ticket")).toBeNull();
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
 });

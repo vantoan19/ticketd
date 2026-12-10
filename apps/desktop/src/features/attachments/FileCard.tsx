@@ -1,29 +1,28 @@
 import {
   useId,
-  useMemo,
   type CSSProperties,
   type MouseEventHandler,
   type ReactNode,
   type Ref,
 } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
-import { breakable, fitName } from "./file-name";
 import "./file-card.css";
 
 const defaultWidth = 176;
 
 /**
- * One file or Document as a card (DESIGN.md sections 7 and 10), with one
- * button that opens it. A 16:10 frame holds a labeled tile (the family glyph over
- * the extension) with the `still`, once there is one, fading in over it, so
- * nothing moves when it arrives. The name takes up to two lines and keeps its
- * end; the caption is the app's own type word and the size. `tooltip` is the full
- * name, shown only when there is something more to say.
+ * One file or Document as a mat-framed card (10px sheet -> 4px mat -> 6px
+ * preview frame), with one button that opens it. A 16:10 frame holds a labeled
+ * tile (the family glyph over the extension) with the `still`, once there is
+ * one, fading in over it, so nothing moves when it arrives. The name wraps
+ * cleanly up to two lines via `overflow-wrap: anywhere` instead of awkward
+ * middle truncation; `tooltip` shows the full name when different or clipped.
  */
 export function FileCard({
   name,
   tooltip,
   caption,
+  meta,
   glyph,
   label,
   still,
@@ -35,6 +34,8 @@ export function FileCard({
   name: string;
   tooltip?: string | undefined;
   caption: ReactNode;
+  /** Optional internal footer metadata line (for example, Document origin). */
+  meta?: ReactNode;
   glyph: ReactNode;
   /** The tile's word: the extension, or "DOC". */
   label: string;
@@ -46,21 +47,8 @@ export function FileCard({
   width?: number | undefined;
 }) {
   const captionId = useId();
-  const fitted = useMemo(
-    () => fitName(name, undefined, width - 22),
-    [name, width],
-  );
-  const nameLine = (
-    <span
-      className="file-card-name"
-      data-measured={fitted.lines ? "" : undefined}
-    >
-      {fitted.lines
-        ? fitted.lines.map((line, index) => <span key={index}>{line}</span>)
-        : breakable(fitted.text)}
-    </span>
-  );
-  const shown = tooltip ?? (fitted.cut ? name : undefined);
+  const nameLine = <span className="file-card-name">{name}</span>;
+  const tooltipContent = tooltip ?? name;
   return (
     <div
       ref={ref}
@@ -78,14 +66,25 @@ export function FileCard({
         <span className="file-card-frame">
           <span className="file-card-tile" aria-hidden="true">
             {glyph}
-            <span className="file-card-label">{label}</span>
+            <span className="file-card-label sr-only">{label}</span>
           </span>
           {still}
+          <span className="file-card-badge" aria-hidden="true">
+            {label}
+          </span>
         </span>
         <span className="file-card-band">
-          <Tooltip content={shown}>{nameLine}</Tooltip>
+          <Tooltip content={tooltipContent} overflowOnly={!tooltip}>
+            {nameLine}
+          </Tooltip>
           <small id={captionId} className="file-card-caption">
-            {caption}
+            <span>{caption}</span>
+            {meta && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span>{meta}</span>
+              </>
+            )}
           </small>
         </span>
       </button>

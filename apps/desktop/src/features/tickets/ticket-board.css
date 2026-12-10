@@ -313,6 +313,13 @@
 .ticket-workspace[data-peek] {
   position: relative;
 }
+.ticket-workspace[data-peek]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+}
 .ticket-workspace[data-peek] :is(#detail, [data-view-id="detail"]) {
   /* The panel library supplies flex inline; an overlay owns its own width. */
   display: flex;

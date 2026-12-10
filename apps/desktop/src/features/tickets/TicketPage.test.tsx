@@ -275,7 +275,105 @@ test("a checklist in Trash shows its state without editing the ticket", async ()
   );
 });
 
-test("Evidence previews the newest three and names the records behind the fold", async () => {
+test("Board Peek opens the linked subtickets from its context chip", async () => {
+  const child = {
+    reference: "T-KQ2",
+    title: { text: "Finish the related work" },
+    status: "Done" as const,
+    trashed: false,
+    unresolved: false,
+  };
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    const fallback = bridgeDefault(command, args as { reference?: string });
+    if (command !== "contextual_relationships") return fallback;
+    return {
+      relationships: {
+        parent: null,
+        children: { items: [child], next_offset: null },
+        children_progress: { total: 1, done: 1 },
+        prerequisites: { items: [], next_offset: null },
+        blocking: { items: [], next_offset: null },
+        related: { items: [], next_offset: null },
+        discovered_while: { items: [], next_offset: null },
+        discoveries: { items: [], next_offset: null },
+        duplicate_of: null,
+        duplicates: { items: [], next_offset: null },
+      },
+    };
+  });
+  render(
+    <TestOpenTicket ticket={ticket}>
+      <TicketPage
+        active
+        openFromPeek={vi.fn()}
+        projects={[]}
+        plans={[]}
+        select={vi.fn()}
+        noteTarget={null}
+        mention={null}
+        onMention={vi.fn()}
+      />
+    </TestOpenTicket>,
+  );
+
+  const linked = await screen.findByRole("region", { name: "Linked" });
+  const subtickets = within(linked).getByRole("button", {
+    name: /^Subtickets/,
+    expanded: false,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "1 of 1 subtickets" }));
+  expect(subtickets.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("shows the update in Activity when Inbox triage takes over the same ticket", async () => {
+  const review = { ...ticket, status: "In review" };
+  const activity = {
+    id: "review-report",
+    ticket_id: review.id,
+    brief: "The rollout checks passed.",
+    reported_at: "2026-11-25T10:00:00Z",
+    updated_at: "2026-11-25T10:00:00Z",
+    editing_agent: null,
+  };
+  const invoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "latest_review_report") {
+      return {
+        activity_id: activity.id,
+        brief: { text: activity.brief, truncated: false },
+        reported_at: activity.reported_at,
+        updated_at: activity.updated_at,
+        editing_agent: null,
+        supporting_document_id: null,
+      };
+    }
+    if (command === "activity_feed") return [{ type: "authored", activity }];
+    return invoke(command, args);
+  });
+  const page = (triaging: boolean) => (
+    <TestOpenTicket ticket={review}>
+      <TicketPage
+        active
+        suppressDecisionCard={triaging}
+        projects={[]}
+        plans={[]}
+        select={vi.fn()}
+        noteTarget={null}
+        mention={null}
+        onMention={vi.fn()}
+      />
+    </TestOpenTicket>
+  );
+  const { rerender } = render(page(false));
+  await screen.findByRole("button", { name: /Latest update.*shown above/ });
+
+  rerender(page(true));
+  const timeline = within(screen.getByRole("region", { name: "Activity" }));
+  expect(timeline.getByText(activity.brief)).toBeTruthy();
+  expect(timeline.queryByRole("button", { name: /shown above/ })).toBeNull();
+});
+
+test("Evidence previews the newest records inside the proof tray and expands behind the fold", async () => {
   const items = [
     "Deploy check",
     "Main build",
@@ -312,17 +410,20 @@ test("Evidence previews the newest three and names the records behind the fold",
     await screen.findByRole("region", { name: "Evidence" }),
   );
   const fold = await section.findByRole("button", {
-    name: "2 more: Smoke run, First check",
+    name: "Show 1 more artifact",
   });
   const rows = () =>
     section
       .getAllByRole("listitem")
       .map((row) => within(row).getByText(/Outcome \d/).textContent);
-  expect(rows()).toEqual(["Outcome 0", "Outcome 1", "Outcome 2"]);
+  expect(rows()).toEqual(["Outcome 0", "Outcome 1", "Outcome 2", "Outcome 3"]);
   expect(fold.getAttribute("aria-expanded")).toBe("false");
-  expect(section.queryByRole("button", { name: "Add evidence" })).toBeNull();
+  expect(section.getAllByRole("button", { name: "Add evidence" })).toHaveLength(
+    1,
+  );
   fireEvent.click(fold);
   expect(fold.getAttribute("aria-expanded")).toBe("true");
+  expect(fold.textContent).toContain("Show fewer artifacts");
   expect(rows()).toEqual([
     "Outcome 0",
     "Outcome 1",
@@ -370,4 +471,261 @@ test("saving a property reports the write once", async () => {
   );
   for (let turn = 0; turn < 6; turn += 1) await act(async () => {});
   expect(signal.catchUps).toBe(1);
+});
+
+test("T-UB727: cached background TicketPage does not leak FloatingEditBar onto an active read-only ticket", async () => {
+  const localTicket: Ticket = {
+    ...ticket,
+    id: "local-1",
+    reference: "T-KQ1",
+    title: "Local editable",
+    body: "Draft body",
+    source: null,
+  };
+  const externalTicket: Ticket = {
+    ...ticket,
+    id: "ext-2",
+    reference: "T-EXT2",
+    title: "GitHub RO ticket",
+    body: "Owned by GitHub",
+    source: {
+      provider: "github",
+      provider_name: "GitHub",
+      place: "acme/api",
+      number: "#418",
+      status_choices: ["Todo", "In progress"],
+      id: "418",
+      locator: "acme/api#418",
+      display: "acme/api#418",
+      url: "https://github.com/acme/api/issues/418",
+      origin: "imported",
+      ownership: "external",
+      state: { category: "open", name: "Open" },
+      closure_unrecognized: false,
+      last_refreshed_at: "2026-02-01T00:00:00Z",
+      last_attempt_at: "2026-02-01T00:00:00Z",
+      last_error: null,
+      content_locked: true,
+      status_locked: false,
+      duplicate_target: null,
+    },
+  };
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: { reference?: string }) => {
+      if (command === "show_ticket")
+        return args?.reference === "T-EXT2" ? externalTicket : localTicket;
+      if (command === "is_following") return false;
+      if (command === "reminder") return null;
+      return bridgeDefault(command, args);
+    },
+  );
+
+  const renderCached = (activeRef: "T-KQ1" | "T-EXT2") => (
+    <section className="ticket-detail">
+      <div className="detail-scroll">
+        <TestOpenTicket ticket={localTicket}>
+          <TicketPage
+            active={activeRef === "T-KQ1"}
+            projects={[]}
+            plans={[]}
+            select={vi.fn()}
+            noteTarget={null}
+            mention={null}
+            onMention={vi.fn()}
+          />
+        </TestOpenTicket>
+        <TestOpenTicket ticket={externalTicket}>
+          <TicketPage
+            active={activeRef === "T-EXT2"}
+            projects={[]}
+            plans={[]}
+            select={vi.fn()}
+            noteTarget={null}
+            mention={null}
+            onMention={vi.fn()}
+          />
+        </TestOpenTicket>
+      </div>
+    </section>
+  );
+
+  const { rerender } = render(renderCached("T-KQ1"));
+  fireEvent.click(
+    await screen.findByRole("group", { name: "Read description" }),
+  );
+  expect(
+    await screen.findByRole("group", { name: "Edit controls" }),
+  ).toBeTruthy();
+
+  rerender(renderCached("T-EXT2"));
+  await waitFor(() =>
+    expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull(),
+  );
+  expect(screen.queryByRole("button", { name: "Done editing" })).toBeNull();
+
+  rerender(renderCached("T-KQ1"));
+  expect(
+    await screen.findByRole("group", { name: "Edit controls" }),
+  ).toBeTruthy();
+});
+
+test("6D notices fold behind one harmonized toggle when >= 2 notices exist and keep at most 1 primary button", async () => {
+  const conflictTicket: Ticket = {
+    ...ticket,
+    id: "conflict-1",
+    trashed: true,
+    publication: {
+      id: "pub-1",
+      reference: "T-KQ1",
+      provider: "github",
+      destination: "acme/api",
+      title: "Ship the rail",
+      body: "A description to read.",
+      state: "unresolved",
+      started_at: "2026-02-01T00:00:00Z",
+      updated_at: "2026-02-01T00:00:00Z",
+      failure: { code: "unavailable", message: "timeout" },
+      issue: null,
+    },
+    source: {
+      provider: "github",
+      provider_name: "GitHub",
+      place: "acme/api",
+      number: "#98",
+      status_choices: ["Todo"],
+      id: "98",
+      locator: "acme/api#98",
+      display: "acme/api#98",
+      url: "https://github.com/acme/api/issues/98",
+      origin: "imported",
+      ownership: "external",
+      state: { category: "open", name: "Open" },
+      closure_unrecognized: false,
+      last_refreshed_at: "2026-02-01T00:00:00Z",
+      last_attempt_at: "2026-02-01T00:00:00Z",
+      last_error: { code: "unavailable", message: "down" },
+      unavailable: {
+        code: "unavailable",
+        message: "down",
+        since: "2026-02-01T00:00:00Z",
+      },
+      content_locked: true,
+      status_locked: false,
+      duplicate_target: null,
+    },
+  };
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "show_ticket") return conflictTicket;
+    if (command === "review_publication")
+      return {
+        attempt: conflictTicket.publication,
+        provider_name: "GitHub",
+        known: [],
+        unknown: "whether GitHub created an issue.",
+        note: "Publishing again is blocked.",
+        actions: [],
+        candidates: [],
+        other_recent: [],
+        search_ready_at: null,
+        candidates_complete: true,
+        lookup_failure: null,
+      };
+    if (command === "sync_conflicts")
+      return [
+        {
+          kind: "ticket",
+          id: "conflict-1",
+          reference: "T-KQ1",
+          title: "Ship the rail",
+          fields: ["body"],
+          detected_at: "2026-02-01T00:00:00Z",
+          read: false,
+        },
+      ];
+    if (command === "automation_run_list_for_ticket")
+      return [
+        {
+          id: "run-1",
+          automation_id: "auto-1",
+          automation_name: "Nightly check",
+          status: "needs_attention",
+          reason: "Exited with code 1",
+          needs_you: true,
+          answer: null,
+          automation_deleted: false,
+          ticket: {
+            id: "conflict-1",
+            reference: "T-KQ1",
+            title: "Ship the rail",
+          },
+          created_at: new Date().toISOString(),
+        },
+      ];
+    return bridgeDefault(command, args as { reference?: string });
+  });
+
+  render(
+    <TestOpenTicket ticket={conflictTicket}>
+      <TicketPage
+        active
+        projects={[]}
+        plans={[]}
+        select={vi.fn()}
+        noteTarget={null}
+        mention={null}
+        onMention={vi.fn()}
+      />
+    </TestOpenTicket>,
+  );
+
+  // Highest-priority notice (#1: Needs review) renders inline; remaining 4 fold behind toggle.
+  expect(
+    await screen.findByRole("region", { name: "Needs review" }),
+  ).toBeTruthy();
+  const stack = document.querySelector(".ticket-notices") as HTMLElement;
+  expect(stack).toBeTruthy();
+  expect(
+    within(stack).queryByRole("region", { name: "Source unavailable" }),
+  ).toBeNull();
+  expect(
+    within(stack).queryByText("In Trash. Relationships are kept."),
+  ).toBeNull();
+
+  const toggle = within(stack).getByRole("button", {
+    name: /\+4 more notices.*5 total/i,
+    expanded: false,
+  });
+  expect(
+    stack.querySelectorAll('[data-slot="button"][data-variant="default"]')
+      .length,
+  ).toBeLessThanOrEqual(1);
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(
+    within(stack).getByRole("region", { name: "Publish outcome unknown" }),
+  ).toBeTruthy();
+  expect(
+    within(stack).getByRole("region", { name: "Source unavailable" }),
+  ).toBeTruthy();
+  expect(
+    within(stack).getByRole("region", {
+      name: "Nightly check needs attention",
+    }),
+  ).toBeTruthy();
+  expect(
+    within(stack).getByText("In Trash. Relationships are kept."),
+  ).toBeTruthy();
+
+  // At most 1 primary button across the entire expanded notice stack.
+  expect(
+    stack.querySelectorAll('[data-slot="button"][data-variant="default"]')
+      .length,
+  ).toBeLessThanOrEqual(1);
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    within(stack).queryByRole("region", { name: "Source unavailable" }),
+  ).toBeNull();
 });

@@ -3,8 +3,18 @@ import { matchesShortcut } from "@/lib/shortcuts";
 
 const typing =
   "input, textarea, select, [contenteditable]:not([contenteditable=false])";
-const overlays =
-  "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-slot=popover-content]";
+const overlays = [
+  "[role=dialog]",
+  "[role=alertdialog]",
+  "[role=menu]",
+  "[role=listbox]",
+  "[data-slot=popover-content]",
+]
+  .map(
+    (selector) =>
+      `${selector}:not([data-state="closed"], [data-state="closed"] *)`,
+  )
+  .join(", ");
 
 /**
  * `R` writes a Plan update: a window listener while `active`. App's own ticket

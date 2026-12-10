@@ -24,6 +24,7 @@ export function LinkTicketDialog({
   onOpenChange,
   onLinked,
   initialKind,
+  resolveReturnFocus,
 }: {
   ticket: Ticket;
   /** The relationship the dialog opens on, such as Add subticket's. */
@@ -31,6 +32,7 @@ export function LinkTicketDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onLinked: () => Promise<void>;
+  resolveReturnFocus?: () => HTMLElement | null;
 }) {
   const [kind, setKind] = useState<AddableKind>("related");
   const [query, setQuery] = useState("");
@@ -96,6 +98,7 @@ export function LinkTicketDialog({
       // Neutral: the sentence below says which relationship, and it can change.
       title="Link a ticket"
       size="sm"
+      {...(resolveReturnFocus && { resolveReturnFocus })}
       primaryLabel={pending ? "Linking…" : "Link ticket"}
       blockedReason={
         pending ? "Linking…" : chosen ? null : "Choose a ticket to link"
