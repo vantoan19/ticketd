@@ -485,16 +485,24 @@ test("subtickets show seven in review, in progress and Todo, with named folds", 
   ]);
   fireEvent.click(linked.getByRole("button", { name: "1 more open: T-T6" }));
   expect(linked.queryByRole("button", { name: /3 done:/ })).toBeNull();
-  const filterGroup = linked.getByRole("group", { name: "Filter subtickets" });
-  expect(
-    within(filterGroup)
-      .getByRole("button", { name: "Open 8" })
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
+  const filterGroup = within(
+    linked.getByRole("radiogroup", { name: "Filter subtickets" }),
+  );
+  const open = filterGroup.getByRole("radio", {
+    name: "Open 8",
+    checked: true,
+  });
   expect(
     linked.getByRole("progressbar", { name: "Subticket completion" }),
   ).toBeTruthy();
-  fireEvent.click(within(filterGroup).getByRole("button", { name: "All 11" }));
+  act(() => open.focus());
+  fireEvent.keyDown(open, { key: "ArrowRight" });
+  const all = await filterGroup.findByRole("radio", {
+    name: "All 11",
+    checked: true,
+  });
+  fireEvent.keyUp(all, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(all);
   fireEvent.click(
     linked.getByRole("button", { name: "3 done: T-D1, T-D2 +1" }),
   );

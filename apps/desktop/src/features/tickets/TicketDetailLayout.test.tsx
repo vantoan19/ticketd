@@ -409,7 +409,7 @@ test("wide Subtickets loads subsequent pages and preserves a focused finished ro
       offset: 3,
     }),
   );
-  fireEvent.click(within(section).getByRole("button", { name: "All 6" }));
+  fireEvent.click(within(section).getByRole("radio", { name: "All 6" }));
   fireEvent.click(within(section).getByRole("button", { name: /^5 done/ }));
   const finished = { name: /Part 6/ };
   (await within(section).findByRole("button", finished)).focus();

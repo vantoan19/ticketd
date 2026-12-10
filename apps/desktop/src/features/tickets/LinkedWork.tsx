@@ -25,6 +25,7 @@ import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { RecordLink } from "@/components/ui/record-link";
 import { Reference } from "@/components/ui/reference";
 import { SectionHeader } from "@/components/ui/section-header";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SourceLink } from "@/features/tickets/SourceLink";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
@@ -789,26 +790,16 @@ function RelationshipGroup({
     <Progress aria-label="Subticket completion" value={doneCount} max={total} />
   );
   const filterActions = hasSubticketFilter && filter && (
-    <div
-      className="linked-work-subtickets-filter"
-      role="group"
+    <SegmentedControl
       aria-label="Filter subtickets"
-    >
-      <button
-        type="button"
-        aria-pressed={!showAll}
-        onClick={() => filter[1](false)}
-      >
-        Open {openFilterCount}
-      </button>
-      <button
-        type="button"
-        aria-pressed={showAll}
-        onClick={() => filter[1](true)}
-      >
-        All {total}
-      </button>
-    </div>
+      variant="section"
+      value={showAll ? "all" : "open"}
+      onValueChange={(value) => filter[1](value === "all")}
+      options={[
+        { value: "open", label: `Open ${openFilterCount}` },
+        { value: "all", label: `All ${total}` },
+      ]}
+    />
   );
   const content = (
     <>

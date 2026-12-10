@@ -1068,9 +1068,11 @@
 .ui-segmented[data-variant="section"] > [role="radio"]:disabled {
   color: var(--disabled-foreground);
 }
-.ui-segmented[data-variant="section"] .ui-glide {
-  background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
+@media (forced-colors: active) {
+  .ui-segmented[data-variant="section"] .ui-glide {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }
 @media (pointer: fine) {
   .ui-segmented[data-variant="section"] {

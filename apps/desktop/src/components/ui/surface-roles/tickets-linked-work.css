@@ -60,37 +60,6 @@
   background: var(--foreground);
   opacity: 0.72;
 }
-.linked-work-subtickets-filter {
-  border-radius: var(--radius-segment);
-  background: var(--chip-well);
-}
-.linked-work-subtickets-filter > button {
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  line-height: var(--text-caption-line);
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out),
-    box-shadow var(--dur-1) var(--ease-out);
-}
-.linked-work-subtickets-filter > button:hover {
-  color: var(--foreground);
-}
-.linked-work-subtickets-filter > button[aria-pressed="true"] {
-  background: var(--sheet);
-  color: var(--foreground);
-  box-shadow: var(--shadow-sheet);
-}
-.linked-work-subtickets-filter > button:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
 .linked-work-group {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
