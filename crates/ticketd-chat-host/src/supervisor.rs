@@ -87,6 +87,10 @@ const FINISHED_REPORT_LIMIT: usize = 1_500;
 
 const QUEUE_READ_RETRY: Duration = Duration::from_millis(250);
 const ADMISSION_RETRY: Duration = Duration::from_millis(125);
+/// Bounded busy wait for saving a person's Chat input so brief same-process writes
+/// (such as another Chat's `synchronous = FULL` journal commit on Windows) settle
+/// cleanly while prolonged external Workspace locks still fail promptly.
+const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(150);
 const LINK_CONTEXT_RETRY: Duration = Duration::from_secs(1);
 const MAX_PENDING_CONTEXTS: usize = 64;
 const TEXT_CHECKPOINT_BYTES: usize = 64 * 1024;
@@ -335,6 +339,8 @@ fn is_wake(attempt: &str) -> bool {
 struct ContextTransfer {
     attempt_id: String,
     link_context: Option<Arc<str>>,
+    /// `chats.silent_link_change_seq` captured when `link_context` was read.
+    silent_link_seq: Option<i64>,
     workflow_guide_title: Option<String>,
 }
 
@@ -584,6 +590,8 @@ pub(crate) struct Supervisor {
     preamble: Option<String>,
     /// Link context installed for the next eligible new turn.
     session_context: Option<Arc<str>>,
+    /// `chats.silent_link_change_seq` captured when `session_context` was read.
+    session_context_silent_link_seq: Option<i64>,
     /// Unconfirmed link context and workflow guide transfers, in dispatch order.
     pending_contexts: VecDeque<ContextTransfer>,
     text: Vec<TextBuffer>,
@@ -757,6 +765,7 @@ impl Supervisor {
             resend: None,
             preamble: None,
             session_context: None,
+            session_context_silent_link_seq: None,
             pending_contexts: VecDeque::new(),
             text: Vec::new(),
             pending_tools: Vec::new(),
@@ -990,8 +999,23 @@ impl Supervisor {
         &mut self,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        self.write_input_within(Duration::ZERO, call)
+    }
+
+    fn write_user_input<T>(
+        &mut self,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.write_input_within(SEND_INPUT_BUSY_TIMEOUT, call)
+    }
+
+    fn write_input_within<T>(
+        &mut self,
+        timeout: Duration,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         self.unpublished = true;
-        let result = self.core(|workspace| workspace.try_chat_write(call));
+        let result = self.core(|workspace| workspace.try_chat_write_within(timeout, call));
         if let Err(error) = &result
             && error.kind() != FailureKind::WorkspaceLocked
             && !is_refusal(error)
@@ -1906,10 +1930,15 @@ impl Supervisor {
     }
 
     fn pending_link_context(&self) -> Option<&Arc<str>> {
+        self.pending_link_context_transfer()
+            .and_then(|transfer| transfer.link_context.as_ref())
+    }
+
+    fn pending_link_context_transfer(&self) -> Option<&ContextTransfer> {
         self.pending_contexts
             .iter()
             .rev()
-            .find_map(|transfer| transfer.link_context.as_ref())
+            .find(|transfer| transfer.link_context.is_some())
     }
 
     /// The link context the session was last given or is about to be given.
@@ -1920,7 +1949,7 @@ impl Supervisor {
             .or_else(|| self.runtime.as_ref()?.link_context.as_deref())
     }
 
-    fn set_session_context(&mut self, context: String) {
+    fn set_session_context(&mut self, context: String, silent_link_seq: Option<i64>) {
         let retained = self
             .pending_contexts
             .iter()
@@ -1928,6 +1957,7 @@ impl Supervisor {
             .find(|text| text.as_ref() == context)
             .cloned();
         self.session_context = Some(retained.unwrap_or_else(|| Arc::from(context)));
+        self.session_context_silent_link_seq = silent_link_seq;
     }
 
     fn attach(
@@ -2096,7 +2126,7 @@ impl Supervisor {
                 return Err(refusal.attachment_error().into());
             }
         }
-        let (receipt, linked) = self.write_input(|core| {
+        let (receipt, linked) = self.write_user_input(|core| {
             core.save_chat_input_with_change(command_id, &chat, text, attachments, change)
         })?;
         if linked {
@@ -4385,13 +4415,18 @@ impl Supervisor {
         } else {
             None
         };
-        let link_context = if carries_context {
+        let (link_context, link_context_silent_seq) = if carries_context {
             // A written turn can time out without having received its context.
-            self.session_context
-                .take()
-                .or_else(|| self.pending_link_context().cloned())
+            match self.session_context.take() {
+                Some(context) => (Some(context), self.session_context_silent_link_seq.take()),
+                None => self
+                    .pending_link_context_transfer()
+                    .map_or((None, None), |transfer| {
+                        (transfer.link_context.clone(), transfer.silent_link_seq)
+                    }),
+            }
         } else {
-            None
+            (None, None)
         };
         let (guide_title, guide_text) = match guide {
             Some(guide) => {
@@ -4448,6 +4483,7 @@ impl Supervisor {
             self.pending_contexts.push_back(ContextTransfer {
                 attempt_id: attempt.clone(),
                 link_context,
+                silent_link_seq: link_context_silent_seq,
                 workflow_guide_title: guide_title,
             });
         }
@@ -4655,13 +4691,15 @@ impl Supervisor {
                         if self.link_context_given() != Some(context.as_str())
                             || silent_change_pending =>
                     {
-                        if let Some(runtime) = &mut self.runtime {
+                        let silent_link_seq = self.runtime.as_mut().and_then(|runtime| {
                             runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
-                        }
-                        self.set_session_context(context);
+                            runtime.refresh_silent_link_seq
+                        });
+                        self.set_session_context(context, silent_link_seq);
                     }
                     Ok(None) => {
                         self.session_context = None;
+                        self.session_context_silent_link_seq = None;
                         if let Some(runtime) = &mut self.runtime {
                             runtime.link_context = None;
                             runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
@@ -4794,29 +4832,27 @@ impl Supervisor {
                 // as absent, so context is sent again.
                 let previous_context = if opening.origin == ChatSessionOrigin::NativeResume {
                     self.core(|core| {
-                        core.chat_latest_tool_input_with_position(
-                            &self.chat_id,
-                            CONTEXT_RECORD_NAME,
-                        )
+                        core.chat_latest_context_record(&self.chat_id, CONTEXT_RECORD_NAME)
                     })
                     .ok()
                     .flatten()
                 } else {
                     None
                 };
-                let previous_context_position =
-                    previous_context.as_ref().map(|(_, position)| *position);
-                let previous_context_text = previous_context.map(|(text, _)| text);
+                let silent_changed_since_context =
+                    match (&previous_context, opening.silent_link_seq) {
+                        (Some(previous), Some(seq)) => {
+                            let baseline = previous.silent_link_seq.unwrap_or(previous.position);
+                            seq > baseline
+                        }
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                let previous_context_text = previous_context.map(|previous| previous.input);
                 let workflow_guide_given = previous_context_text.is_some();
                 let link_context: Option<Arc<str>> = previous_context_text
                     .filter(|text| !text.is_empty())
                     .map(Arc::from);
-                let silent_changed_since_context =
-                    match (previous_context_position, opening.silent_link_seq) {
-                        (Some(position), Some(seq)) => seq > position,
-                        (Some(_), None) => true,
-                        _ => false,
-                    };
                 self.runtime = Some(Runtime {
                     generation,
                     worktree_use: opening.worktree_use,
@@ -4850,8 +4886,10 @@ impl Supervisor {
                         if opening.origin == ChatSessionOrigin::NativeResume
                             && !silent_changed_since_context
                             && self.link_context_given() == Some(context.as_str()) => {}
-                    Ok(Some(context)) => self.set_session_context(context),
+                    Ok(Some(context)) => self.set_session_context(context, opening.silent_link_seq),
                     Ok(None) => {
+                        self.session_context = None;
+                        self.session_context_silent_link_seq = None;
                         if let Some(runtime) = &mut self.runtime {
                             runtime.link_context = None;
                         }
@@ -5144,6 +5182,7 @@ impl Supervisor {
             && self.session_context.is_none()
         {
             self.session_context = Some(link_context);
+            self.session_context_silent_link_seq = transfer.silent_link_seq;
         }
     }
 
@@ -5247,8 +5286,9 @@ impl Supervisor {
             }
             if link_context.is_some() || !runtime.workflow_guide_given {
                 runtime.workflow_guide_given = true;
+                let tool_id = format!("{turn_id}:ticketd-context");
                 observations.push(ChatObservation::Tool {
-                    tool_id: format!("{turn_id}:ticketd-context"),
+                    tool_id: tool_id.clone(),
                     turn_id: Some(turn_id.clone()),
                     owner: ChatOwner::Main,
                     name: CONTEXT_RECORD_NAME.to_owned(),
@@ -5256,6 +5296,14 @@ impl Supervisor {
                     state: ChatToolState::Completed,
                     output: transfer.workflow_guide_title,
                 });
+                if link_context.is_some()
+                    && let Some(silent_link_seq) = transfer.silent_link_seq
+                {
+                    observations.push(ChatObservation::LinkContextRecorded {
+                        tool_id,
+                        silent_link_seq,
+                    });
+                }
             }
         }
         observations.push(ChatObservation::SubmissionProcessing {
@@ -7761,7 +7809,7 @@ mod tests {
         tokio::time::advance(DELIVERY_CONFIRMATION_TIMEOUT).await;
         supervisor.on_timer();
         supervisor.wait_for_save().await.unwrap();
-        supervisor.set_session_context("edited links".to_owned());
+        supervisor.set_session_context("edited links".to_owned(), None);
         supervisor
             .send(None, "second", SendMode::Auto, &[], None)
             .unwrap();

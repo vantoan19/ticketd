@@ -945,6 +945,16 @@ pub struct ChatTool {
     pub started_at: Option<String>,
 }
 
+/// The latest persisted context tool record for a Chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatContextRecord {
+    pub input: String,
+    pub position: i64,
+    /// The `chats.silent_link_change_seq` snapshot captured when this context was read.
+    /// `None` for legacy records written before the boundary was recorded.
+    pub silent_link_seq: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatInteractionKind {
@@ -1159,6 +1169,12 @@ pub enum ChatObservation {
         tool_id: String,
         #[serde(default)]
         writes: Vec<ChatPlannedWrite>,
+    },
+    /// Records the `chats.silent_link_change_seq` captured when the context tool `tool_id`
+    /// was read, so native resume compares against causal link state rather than async drain position.
+    LinkContextRecorded {
+        tool_id: String,
+        silent_link_seq: i64,
     },
     InteractionRequested {
         interaction_id: String,
@@ -2781,6 +2797,17 @@ fn observe(
         ChatObservation::ShellStep { tool_id, writes } => {
             credit::open_window(connection, chat_id, &tool_id, &writes)
         }
+        ChatObservation::LinkContextRecorded {
+            tool_id,
+            silent_link_seq,
+        } => {
+            if !owned(connection, "chat_tools", chat_id, &tool_id)? {
+                return Err(invalid(format!(
+                    "tool '{tool_id}' was not recorded for this Chat"
+                )));
+            }
+            receipt::record_context_silent_link_seq(connection, chat_id, &tool_id, silent_link_seq)
+        }
         ChatObservation::InteractionRequested {
             interaction_id,
             turn_id,
@@ -3324,6 +3351,17 @@ impl Workspace {
         operation: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
         self.with_chat_busy_timeout(std::time::Duration::ZERO, operation)
+    }
+
+    /// Like [`Self::try_chat_write`], but waits up to `timeout` for a brief competing
+    /// Workspace writer (such as another Chat's journal commit) before returning
+    /// [`FailureKind::WorkspaceLocked`].
+    pub fn try_chat_write_within<T>(
+        &mut self,
+        timeout: std::time::Duration,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.with_chat_busy_timeout(timeout, operation)
     }
 
     pub(crate) fn with_chat_busy_timeout<T>(
@@ -5417,14 +5455,35 @@ impl Workspace {
         chat_id: &str,
         name: &str,
     ) -> Result<Option<(String, i64)>, Error> {
+        Ok(self
+            .chat_latest_context_record(chat_id, name)?
+            .map(|record| (record.input, record.position)))
+    }
+
+    /// The Chat's latest recorded context tool, including its `chat_changes` position and
+    /// the causal `chats.silent_link_change_seq` captured when that context was read.
+    pub fn chat_latest_context_record(
+        &self,
+        chat_id: &str,
+        name: &str,
+    ) -> Result<Option<ChatContextRecord>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            Ok(connection
+            let Some((tool_id, input, position)) = connection
                 .query_row(
-                    "SELECT input, position FROM chat_tools WHERE chat_id = ?1 AND name = ?2 ORDER BY position DESC LIMIT 1",
+                    "SELECT id, input, position FROM chat_tools WHERE chat_id = ?1 AND name = ?2 ORDER BY position DESC LIMIT 1",
                     params![chat_id, name],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)),
                 )
-                .optional()?)
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            let silent_link_seq = receipt::context_silent_link_seq(connection, chat_id, &tool_id)?;
+            Ok(Some(ChatContextRecord {
+                input,
+                position,
+                silent_link_seq,
+            }))
         })
     }
 
