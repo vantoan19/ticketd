@@ -503,7 +503,7 @@ export function AttachmentPicker({
     void run();
   }
   /** Settings, from inside the dialog: close it first, then open the page. */
-  const openSettings = openSettingsPage
+  const openSettings = openSettingsPage && !preventDismiss
     ? (page: "files") => () => {
         changeOpen(false);
         openSettingsPage(page);
