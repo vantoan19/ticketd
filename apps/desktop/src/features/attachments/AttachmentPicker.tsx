@@ -503,12 +503,13 @@ export function AttachmentPicker({
     void run();
   }
   /** Settings, from inside the dialog: close it first, then open the page. */
-  const openSettings = openSettingsPage && !preventDismiss
-    ? (page: "files") => () => {
-        changeOpen(false);
-        openSettingsPage(page);
-      }
-    : undefined;
+  const openSettings =
+    openSettingsPage && !preventDismiss
+      ? (page: "files") => () => {
+          changeOpen(false);
+          openSettingsPage(page);
+        }
+      : undefined;
   async function insertExisting() {
     if (single && existing.length !== 1) {
       setError(
