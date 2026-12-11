@@ -62,6 +62,14 @@ pub enum Report {
 fn absolute(path: &str, folder: &str) -> String {
     if path.starts_with(['/', '\\']) || path.get(1..2) == Some(":") || folder.is_empty() {
         path.to_owned()
+    } else if folder.starts_with(r"\\?\") {
+        // Verbatim Windows paths require backslashes. Preserve path components
+        // for the Chat filesystem checks rather than normalizing traversals.
+        format!(
+            "{}\\{}",
+            folder.trim_end_matches(['/', '\\']),
+            path.replace('/', "\\")
+        )
     } else {
         format!("{}/{path}", folder.trim_end_matches(['/', '\\']))
     }
@@ -512,6 +520,25 @@ mod tests {
         let in_full = view("full");
         assert!(in_full.changeable, "a Chat in Full access can leave it");
         assert_eq!(in_full.reason, None);
+    }
+
+    #[test]
+    fn relative_report_paths_use_windows_verbatim_separators() {
+        let folder = r"\\?\C:\work\checkout";
+        assert_eq!(
+            absolute("fixture.txt", folder),
+            r"\\?\C:\work\checkout\fixture.txt"
+        );
+        assert_eq!(
+            absolute("src/fixture.txt", folder),
+            r"\\?\C:\work\checkout\src\fixture.txt"
+        );
+        assert_eq!(
+            absolute("src/../fixture.txt", folder),
+            r"\\?\C:\work\checkout\src\..\fixture.txt"
+        );
+        let already_absolute = r"C:\work\checkout\fixture.txt";
+        assert_eq!(absolute(already_absolute, folder), already_absolute);
     }
 
     #[test]

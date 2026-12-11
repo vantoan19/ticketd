@@ -267,7 +267,7 @@ export function AttachmentPreview({
   const preview = usePreview(target, warm);
   const { file } = preview;
   const presence = useDialogPresence(onClose);
-  const [picking, setPicking] = useState(false);
+  const [picker, setPicker] = useState<"open" | "closing" | null>(null);
   const [fullWindow, setFullWindow] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [commands, setCommands] = useState<AttachmentPreviewCommands | null>(
@@ -361,22 +361,28 @@ export function AttachmentPreview({
     )
       stage.current?.focus({ preventScroll: true });
   }, [shownId, at, fading, sheet]);
-  const replacementRequest = useRef<AbortController | null>(null);
+  const replacementRequest = useRef<{
+    controller: AbortController;
+    committed: boolean;
+  } | null>(null);
   const openSettings = useContext(SettingsNavigation);
-  useEffect(() => () => replacementRequest.current?.abort(), []);
+  useEffect(() => () => replacementRequest.current?.controller.abort(), []);
   function close() {
-    replacementRequest.current?.abort();
+    replacementRequest.current?.controller.abort();
     presence.close();
   }
   const replace =
     onReplace && fromOpeningReference
       ? () => {
-          replacementRequest.current?.abort();
-          replacementRequest.current = new AbortController();
-          setPicking(true);
+          replacementRequest.current?.controller.abort();
+          replacementRequest.current = {
+            controller: new AbortController(),
+            committed: false,
+          };
+          setPicker("open");
         }
       : undefined;
-  const replacing = picking && onReplace !== undefined && file !== null;
+  const replacing = picker !== null && onReplace !== undefined && file !== null;
   useRecordAttachmentOpen(
     preview.workspace,
     file?.id ?? shownId,
@@ -389,26 +395,37 @@ export function AttachmentPreview({
   if (replacing)
     return (
       <AttachmentPicker
-        open
+        open={picker === "open"}
         single
         replacing={file.display_name}
+        onExitComplete={onClose}
+        resolveReturnFocus={() =>
+          picker === "closing" ? (fallbackFocus?.() ?? origin.focus) : null
+        }
         onOpenChange={(open) => {
-          if (open) return;
-          replacementRequest.current?.abort();
-          setPicking(false);
+          if (open || picker === "closing") return;
+          if (replacementRequest.current?.committed) {
+            // The picker finishes insertion and its upload journal before it closes.
+            setPicker("closing");
+            return;
+          }
+          replacementRequest.current?.controller.abort();
+          replacementRequest.current = null;
+          setPicker(null);
         }}
         onPick={async (replacement, requestId) => {
           if (replacement.id === file.id)
             throw new Error(
               "That file is already attached here. Choose a different file.",
             );
-          const signal = replacementRequest.current?.signal;
-          if (!signal)
+          const request = replacementRequest.current;
+          if (!request)
             throw new Error("Select the reference again before replacing it.");
+          const { signal } = request.controller;
           signal.throwIfAborted();
           await onReplace(replacement, requestId, signal);
-          // The picker replaced the viewer dialog, so there is no viewer exit to wait for.
-          onClose();
+          signal.throwIfAborted();
+          request.committed = true;
         }}
       />
     );

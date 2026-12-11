@@ -74,6 +74,8 @@ function isCanceled(row: UploadAttempt) {
 export function AttachmentPicker({
   open,
   onOpenChange,
+  onExitComplete,
+  resolveReturnFocus,
   onPick,
   capture,
   ticketReference = null,
@@ -87,6 +89,8 @@ export function AttachmentPicker({
   /** The name of the file a replacement swaps out: titles "Replace notes.txt". */
   replacing?: string | undefined;
   onOpenChange: (open: boolean) => void;
+  onExitComplete?: () => void;
+  resolveReturnFocus?: () => HTMLElement | null;
   /** In store mode, reports a completed upload even after the picker closes. */
   onPick: (
     file: Attachment,
@@ -679,6 +683,8 @@ export function AttachmentPicker({
     <DialogShell
       open={open}
       onOpenChange={changeOpen}
+      {...(onExitComplete && { onExitComplete })}
+      {...(resolveReturnFocus && { resolveReturnFocus })}
       title={title}
       {...(description && { description })}
       primaryLabel={footer.primaryLabel}

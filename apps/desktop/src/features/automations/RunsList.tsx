@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Item } from "@/components/ui/item";
 import {
   CircleCheck,
   Clock,
@@ -71,65 +72,67 @@ function RunRow({
 }) {
   return (
     <li>
-      <button
-        type="button"
-        className="chat-row"
-        aria-current={current ? "true" : undefined}
-        onClick={() => onOpen(run.id)}
-        {...(run.needs_you && { "data-attention": "" })}
-      >
-        <span className="chat-row-mark">
-          <RunMark run={run} />
-        </span>
-        <Tooltip
-          overflowOnly
-          content={
-            run.ticket
-              ? `${run.ticket.reference} ${run.ticket.title}`
-              : "No ticket"
-          }
+      <Item asChild variant="navigator">
+        <button
+          type="button"
+          className="chat-row"
+          aria-current={current ? "true" : undefined}
+          onClick={() => onOpen(run.id)}
+          {...(run.needs_you && { "data-attention": "" })}
         >
-          <span className="chat-row-title">
-            {run.ticket ? (
-              <>
-                <span className="auto-ref">{run.ticket.reference}</span>{" "}
-                {run.ticket.title}
-              </>
-            ) : (
-              "No ticket"
-            )}
+          <span className="chat-row-mark">
+            <RunMark run={run} />
           </span>
-        </Tooltip>
-        <time className="chat-row-time" dateTime={run.created_at}>
-          {chatTime(run.created_at)}
-        </time>
-        <span className="chat-row-sub">
-          <span>
-            {run.needs_you ? (
-              <strong>{runStatusText(run)}</strong>
+          <Tooltip
+            overflowOnly
+            content={
+              run.ticket
+                ? `${run.ticket.reference} ${run.ticket.title}`
+                : "No ticket"
+            }
+          >
+            <span className="chat-row-title">
+              {run.ticket ? (
+                <>
+                  <span className="auto-ref">{run.ticket.reference}</span>{" "}
+                  {run.ticket.title}
+                </>
+              ) : (
+                "No ticket"
+              )}
+            </span>
+          </Tooltip>
+          <time className="chat-row-time" dateTime={run.created_at}>
+            {chatTime(run.created_at)}
+          </time>
+          <span className="chat-row-sub">
+            <span>
+              {run.needs_you ? (
+                <strong>{runStatusText(run)}</strong>
+              ) : (
+                runStatusText(run)
+              )}
+            </span>
+            {automationName === undefined ? (
+              run.reason && (
+                <Tooltip overflowOnly content={run.reason}>
+                  <span>{run.reason}</span>
+                </Tooltip>
+              )
             ) : (
-              runStatusText(run)
-            )}
-          </span>
-          {automationName === undefined ? (
-            run.reason && (
-              <Tooltip overflowOnly content={run.reason}>
-                <span>{run.reason}</span>
+              <Tooltip
+                overflowOnly
+                content={automationName.trim() || "New Automation"}
+              >
+                <span className="auto-row-start">
+                  <Workflow size={12} aria-hidden />
+                  {automationName.trim() || "New Automation"}
+                </span>
               </Tooltip>
-            )
-          ) : (
-            <Tooltip
-              overflowOnly
-              content={automationName.trim() || "New Automation"}
-            >
-              <span className="auto-row-start">
-                <Workflow size={12} aria-hidden />
-                {automationName.trim() || "New Automation"}
-              </span>
-            </Tooltip>
-          )}
-        </span>
-      </button>
+            )}
+          </span>
+        </button>
+      </Item>
     </li>
   );
 }

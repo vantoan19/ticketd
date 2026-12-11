@@ -17,6 +17,7 @@ import { useState } from "react";
 import { TicketFiles, type FileAddRequest } from "./TicketFiles";
 import type { Ticket } from "@/lib/api/client";
 import { TestOpenTicket } from "@/features/tickets/open-ticket/testing";
+import { UploadRecovery } from "@/features/attachments/upload-recovery";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -138,76 +139,113 @@ test("the direct attachment rail distinguishes uploaded copies", async () => {
   expect(screen.queryByText("Google Drive · External reference")).toBeNull();
 });
 
-test("a direct preview replaces its selected association and the replacement opens in the same ticket pane", async () => {
-  const replacement = { ...file, id: "new-file", display_name: "New trace" };
-  let replaced = false;
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === "attachment_upload_destination") return { kind: "local" };
-    if (command === "begin_attachment_upload")
-      return (args as { explicit?: unknown })?.explicit ?? { kind: "local" };
-    if (command === "attachment_workspace_id") return "workspace-test";
-    if (command === "attachment_upload_limit") return 104857600;
-    if (command === "ticket_attachments")
-      return replaced ? [replacement] : [file];
-    if (command === "attachment_preview")
-      return {
-        attachment: replaced ? replacement : file,
-        status: "missing",
-        media_type: null,
-        message: "Stored bytes are missing",
-        can_open: false,
-        usage: { total: 0, entries: [], legacy_drafts_pending: false },
-      };
-    if (command === "search_attachments")
-      return [replacement].map((attachment) => ({
-        attachment,
-        related: false,
-        usage: {
-          eligible: true,
-          legacy_drafts_pending: false,
-          protections: [],
-        },
-      }));
-    if (command === "inspect_attachment") return replacement;
-    if (command === "replace_ticket_attachment") {
-      replaced = true;
+test.each(["Existing files", "Upload"] as const)(
+  "replacing from %s returns keyboard focus to Files and allows reopening",
+  async (source) => {
+    const user = userEvent.setup();
+    const replacement = { ...file, id: "new-file", display_name: "New trace" };
+    let replaced = false;
+    vi.mocked(open).mockResolvedValue("C:/replacement.log");
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "attachment_upload_destination") return { kind: "local" };
+      if (command === "begin_attachment_upload")
+        return (args as { explicit?: unknown })?.explicit ?? { kind: "local" };
+      if (command === "attachment_workspace_id") return "workspace-test";
+      if (command === "attachment_upload_limit") return 104857600;
+      if (command === "ticket_attachments")
+        return replaced ? [replacement] : [file];
+      if (command === "attachment_preview")
+        return {
+          attachment: replaced ? replacement : file,
+          status: "missing",
+          media_type: null,
+          message: "Stored bytes are missing",
+          can_open: false,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      if (command === "search_attachments")
+        return [replacement].map((attachment) => ({
+          attachment,
+          related: false,
+          usage: {
+            eligible: true,
+            legacy_drafts_pending: false,
+            protections: [],
+          },
+        }));
+      if (command === "inspect_attachment") return replacement;
+      if (command === "import_attachment") return replacement;
+      if (command === "replace_ticket_attachment") {
+        replaced = true;
+        return null;
+      }
       return null;
+    });
+    render(
+      <TestOpenTicket ticket={ticket}>
+        <TicketAttachments expanded />
+      </TestOpenTicket>,
+    );
+    (await screen.findByRole("button", { name: "Trace" })).focus();
+    await user.keyboard("{Enter}");
+    await screen.findByText("Missing from this computer");
+    screen.getByRole("button", { name: "Replace file…" }).focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("dialog", { name: "Replace Trace" });
+    await user.keyboard("{Escape}");
+    await screen.findByRole("dialog", { name: "Trace" });
+    expect(invoke).not.toHaveBeenCalledWith(
+      "replace_ticket_attachment",
+      expect.anything(),
+    );
+    screen.getByRole("button", { name: "Replace file…" }).focus();
+    await user.keyboard("{Enter}");
+    if (source === "Existing files") {
+      await user.click(screen.getByRole("radio", { name: source }));
+      await user.click(
+        await screen.findByRole("radio", { name: "Select New trace" }),
+      );
+      screen.getByRole("button", { name: "Insert selected" }).focus();
+    } else {
+      screen.getByRole("button", { name: "Choose file" }).focus();
     }
-    return null;
-  });
-  render(
-    <TestOpenTicket ticket={ticket}>
-      <TicketAttachments expanded />
-    </TestOpenTicket>,
-  );
-  fireEvent.click(await screen.findByRole("button", { name: "Trace" }));
-  await screen.findByText("Missing from this computer");
-  fireEvent.click(screen.getByRole("button", { name: "Replace file…" }));
-  fireEvent.click(screen.getByRole("radio", { name: "Existing files" }));
-  fireEvent.click(
-    await screen.findByRole("radio", { name: "Select New trace" }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Insert selected" }));
-  const replacementButton = await screen.findByRole("button", {
-    name: "New trace",
-  });
-  expect(invoke).toHaveBeenCalledWith("replace_ticket_attachment", {
-    reference: "T-KQ1",
-    previousId: "f1",
-    replacementId: "new-file",
-    requestId: expect.any(String),
-  });
-  expect(invoke).not.toHaveBeenCalledWith(
-    "set_ticket_attachment",
-    expect.anything(),
-  );
+    await user.keyboard("{Enter}");
+    const replacementButton = await screen.findByRole("button", {
+      name: "New trace",
+    });
+    expect(invoke).toHaveBeenCalledWith("replace_ticket_attachment", {
+      reference: "T-KQ1",
+      previousId: "f1",
+      replacementId: "new-file",
+      requestId: expect.any(String),
+    });
+    expect(invoke).not.toHaveBeenCalledWith(
+      "set_ticket_attachment",
+      expect.anything(),
+    );
 
-  await waitFor(() => {
-    expect(screen.queryByRole("dialog", { name: "Replace Trace" })).toBeNull();
-  });
-  fireEvent.click(replacementButton);
-  expect(await screen.findByRole("dialog", { name: "New trace" })).toBeTruthy();
-});
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Replace Trace" }),
+      ).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Files" }),
+      );
+    });
+    if (source === "Upload") {
+      const journal = await UploadRecovery.open();
+      try {
+        expect(await journal.list()).toEqual([]);
+      } finally {
+        journal.close();
+      }
+    }
+    fireEvent.click(replacementButton);
+    expect(
+      await screen.findByRole("dialog", { name: "New trace" }),
+    ).toBeTruthy();
+  },
+);
 
 test("the rail uploads through the native picker, then associates the stored snapshot", async () => {
   vi.mocked(open).mockResolvedValue("C:/trace.log");
