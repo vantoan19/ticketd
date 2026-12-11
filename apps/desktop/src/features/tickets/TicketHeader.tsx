@@ -90,6 +90,7 @@ function contextCommand(reference: string): string {
 export function TicketHeader({
   selected,
   ticket,
+  embedded = false,
   expanded,
   peek = false,
   docked = false,
@@ -107,6 +108,8 @@ export function TicketHeader({
   narrow = false,
   compact = narrow,
 }: {
+  /** Embedded inside the Chat Artifact inspector: omit the duplicate close button. */
+  embedded?: boolean;
   /** The name of the list the ticket was opened from, for the return crumb. */
   returnLabel?: string;
   /**
@@ -665,14 +668,16 @@ export function TicketHeader({
                     </IconButton>
                   </span>
                 )}
-                <IconButton
-                  label="Close ticket details"
-                  shortcut="Esc"
-                  aria-keyshortcuts="Escape"
-                  onClick={onClose}
-                >
-                  <X />
-                </IconButton>
+                {!embedded && (
+                  <IconButton
+                    label="Close ticket details"
+                    shortcut="Esc"
+                    aria-keyshortcuts="Escape"
+                    onClick={onClose}
+                  >
+                    <X />
+                  </IconButton>
+                )}
               </div>
             )}
           </>

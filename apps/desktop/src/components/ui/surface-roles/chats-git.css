@@ -1,0 +1,157 @@
+/* Shared visual roles for chat Git telemetry, inline commit drawer, and commit receipt cards. */
+
+.chat-git-ahead {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--icon-positive);
+  white-space: nowrap;
+}
+
+.chat-git-dirty {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.git-inspect-bar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--group-hairline);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.git-inspect-branch {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.git-inspect-meta {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.git-inspect-committed {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  color: var(--icon-positive);
+  white-space: nowrap;
+}
+
+.git-commit-drawer {
+  background: var(--surface);
+  border-bottom: 1px solid var(--group-hairline);
+}
+
+.git-commit-input {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--foreground);
+  background: var(--well);
+  border: 1px solid var(--control-boundary);
+  border-radius: var(--radius);
+  transition: border-color var(--dur-1) var(--ease-out);
+}
+
+.git-commit-input:focus-visible {
+  outline: 2px solid var(--ring);
+  border-color: var(--input-focus);
+}
+
+.git-commit-input::placeholder {
+  color: var(--disabled-foreground);
+}
+
+.git-commit-summary {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+
+.git-commit-card {
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+
+.git-commit-card-head {
+  border-bottom: 1px solid var(--group-hairline);
+}
+
+.git-commit-card-lead > svg {
+  color: var(--muted-foreground);
+}
+
+.git-sha-pill {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+  background: var(--recessed);
+  border: 1px solid var(--group-hairline);
+  border-radius: var(--radius-segment);
+  white-space: nowrap;
+}
+
+.git-commit-branch {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.git-commit-title {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.git-commit-body {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.git-commit-card-meta {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+
+.git-commit-check {
+  color: var(--foreground);
+}
+
+.git-diff-add {
+  color: var(--icon-positive);
+}
+
+.git-diff-del {
+  color: var(--destructive);
+}

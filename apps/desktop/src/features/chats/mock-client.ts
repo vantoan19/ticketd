@@ -2,6 +2,8 @@ import { validateChatTitle } from "./chat-title";
 import {
   ChatError,
   chatChangeSchema,
+  chatGitCommitResultSchema,
+  chatGitStatusSchema,
   chatSnapshotSchema,
   chatStateSchema,
   chatSummarySchema,
@@ -11,6 +13,8 @@ import {
   rankSchema,
   type ChatChange,
   type ChatClient,
+  type ChatGitCommitResult,
+  type ChatGitStatus,
   type ChatOverview,
   type ChatState,
   type ChatStatus,
@@ -467,6 +471,12 @@ export type MockChatClient = ChatClient & {
   openedFiles: string[];
   /** What the next folder dialog returns. */
   nextFolder: string | null;
+  /** Overrides Git status telemetry for a Chat in tests. */
+  setGitStatus(chatId: string, status: Partial<ChatGitStatus> | null): void;
+  /** Commits made through `gitCommit`, in order. */
+  gitCommits: { chatId: string; message: string }[];
+  /** Pull request URLs opened through `gitOpenPr`, in order. */
+  openedPrUrls: string[];
 };
 
 const option = (
@@ -607,6 +617,8 @@ export function createMockChatClient(
     ticketAgents?: Record<string, TicketAgentInput[]>;
     /** Ticket links held by specific sub-agents (without linking the parent Chat). */
     subAgentLinks?: { chatId: string; subAgentId: string; ticketId: string }[];
+    /** Per-Chat Git status overrides for tests. */
+    gitStatus?: Record<string, Partial<ChatGitStatus>>;
   } = {},
 ): MockChatClient {
   const now = seed.now ?? "2026-11-10T10:00:00Z";
@@ -632,6 +644,10 @@ export function createMockChatClient(
   const marked = new Set<string>();
   const suppressedSubAgentLinks = new Set<string>();
   const knownSubAgentTickets = new Map<string, SubAgentLinkedTicket>();
+  const gitOverrides = new Map<string, Partial<ChatGitStatus>>(
+    Object.entries(seed.gitStatus ?? {}),
+  );
+  let gitCommitSeq = 0;
   const store = (entry: MockChat) =>
     chats.set(entry.chat.id, {
       chat: entry.chat,
@@ -1268,6 +1284,12 @@ export function createMockChatClient(
     runsGoing: 0,
     savedDocuments: [],
     openedFiles: [],
+    gitCommits: [],
+    openedPrUrls: [],
+    setGitStatus(chatId, next) {
+      if (next === null) gitOverrides.delete(chatId);
+      else gitOverrides.set(chatId, next);
+    },
     options: new Map(
       (seed.options ?? HARNESS_OPTIONS).map((entry) => [
         entry.harness_id,
@@ -2101,6 +2123,129 @@ export function createMockChatClient(
     },
     async openFolder(id) {
       client.openedFiles.push(get(id).chat.folder.path);
+    },
+    async gitStatus(id) {
+      const entry = get(id);
+      const branch = entry.chat.folder.branch;
+      const base: ChatGitStatus =
+        !branch || entry.chat.folder.missing
+          ? {
+              is_git_repo: false,
+              branch: null,
+              detached: false,
+              ahead: 0,
+              behind: 0,
+              dirty_count: 0,
+              staged_count: 0,
+              dirty_added: 0,
+              dirty_removed: 0,
+              pr_url: null,
+            }
+          : {
+              is_git_repo: true,
+              branch: branch.name ?? null,
+              detached: branch.kind === "detached",
+              ahead: 0,
+              behind: 0,
+              dirty_count: 0,
+              staged_count: 0,
+              dirty_added: 0,
+              dirty_removed: 0,
+              pr_url:
+                branch.name && branch.kind !== "detached"
+                  ? `https://github.com/example/repo/compare/${encodeURIComponent(branch.name)}?expand=1`
+                  : null,
+            };
+      const override = gitOverrides.get(id);
+      if (!override) return base;
+      const impliedRepo =
+        override.is_git_repo === undefined &&
+        (override.branch !== undefined ||
+          override.ahead !== undefined ||
+          override.behind !== undefined ||
+          override.dirty_count !== undefined ||
+          override.dirty_added !== undefined ||
+          override.dirty_removed !== undefined ||
+          override.pr_url !== undefined);
+      return chatGitStatusSchema.parse({
+        ...base,
+        ...override,
+        ...(impliedRepo ? { is_git_repo: true } : {}),
+      });
+    },
+    async gitCommit(id, message) {
+      const trimmed = message.trim();
+      if (!trimmed) {
+        throw new ChatError("failed", "Commit message cannot be empty.");
+      }
+      const status = await client.gitStatus(id);
+      if (!status.is_git_repo) {
+        throw new ChatError("failed", "This folder is not a Git repository.");
+      }
+      if (status.dirty_count === 0) {
+        throw new ChatError("failed", "There are no changes to commit.");
+      }
+      gitCommitSeq += 1;
+      const suffix = gitCommitSeq.toString(16).padStart(7, "0");
+      const shortSha = `a4f${suffix}`.slice(0, 7);
+      const sha = `${shortSha}${"0".repeat(33)}`;
+      const entry = get(id);
+      const filesItem = [...entry.items]
+        .reverse()
+        .find((item): item is Extract<TranscriptItem, { kind: "files" }> => {
+          return item.kind === "files";
+        });
+      const added =
+        filesItem?.files.reduce(
+          (sum, file) => sum + (file.added_lines ?? 0),
+          0,
+        ) ?? 0;
+      const removed =
+        filesItem?.files.reduce(
+          (sum, file) => sum + (file.removed_lines ?? 0),
+          0,
+        ) ?? 0;
+      const nextStatus: ChatGitStatus = {
+        ...status,
+        ahead: status.ahead + 1,
+        dirty_count: 0,
+        staged_count: 0,
+        dirty_added: 0,
+        dirty_removed: 0,
+      };
+      gitOverrides.set(id, nextStatus);
+      client.gitCommits.push({ chatId: id, message: trimmed });
+      const summaryLine = trimmed.split(/\r?\n/, 1)[0] ?? trimmed;
+      return chatGitCommitResultSchema.parse({
+        sha,
+        short_sha: shortSha,
+        summary: summaryLine,
+        files_changed: status.dirty_count,
+        added,
+        removed,
+        status: nextStatus,
+      } satisfies ChatGitCommitResult);
+    },
+    async gitOpenPr(id, branch) {
+      const status = await client.gitStatus(id);
+      if (!status.is_git_repo) {
+        throw new ChatError("failed", "This folder is not a Git repository.");
+      }
+      let url = status.pr_url;
+      if (branch && url && url.includes("/compare/")) {
+        url = url.replace(
+          /\/compare\/[^?]+/,
+          `/compare/${encodeURIComponent(branch)}`,
+        );
+      }
+      if (!url || !url.startsWith("https://")) {
+        throw new ChatError(
+          "failed",
+          "No hosted pull request URL is available for this repository.",
+        );
+      }
+      client.openedPrUrls.push(url);
+      return url;
     },
     async openFile(id, path) {
       // As the host: only inside the Chat's folder, relative or absolute.

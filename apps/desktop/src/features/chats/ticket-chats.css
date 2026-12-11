@@ -359,3 +359,9 @@ blockquote.chat-quote {
     transition: none;
   }
 }
+
+@media (forced-colors: active) {
+  .chat-composer-mirror {
+    visibility: hidden;
+  }
+}

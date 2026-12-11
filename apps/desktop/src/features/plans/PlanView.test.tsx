@@ -360,7 +360,7 @@ test.each([
     prompt: "Break the Plan Launch into tickets",
   },
 ])(
-  "$view starts an editable Plan draft and waits for Send",
+  "$view starts an editable Plan draft and waits for Start Chat",
   async ({ view, spec, prompt }) => {
     tickets = [];
     if (spec) documents = [spec];
@@ -395,7 +395,7 @@ test.each([
     fireEvent.change(draft, { target: { value: message } });
     expect(draft.value).toBe(message);
     const send = within(newChat).getByRole<HTMLButtonElement>("button", {
-      name: /^Send/,
+      name: "Start Chat",
     });
     await waitFor(() => expect(send.disabled).toBe(false));
     expect(calls.some(([command]) => command === "chat_create")).toBe(false);
@@ -479,7 +479,7 @@ test.each([
     fireEvent.change(draft, { target: { value: message } });
     expect(draft.value).toBe(message);
     const send = within(newChat).getByRole<HTMLButtonElement>("button", {
-      name: /^Send/,
+      name: "Start Chat",
     });
     await waitFor(() => expect(send.disabled).toBe(false));
     expect(calls.some(([command]) => command === "chat_create")).toBe(false);
@@ -502,7 +502,7 @@ test.each([
   },
 );
 
-test.each(["Send", "Retry"] as const)(
+test.each(["Start Chat", "Retry"] as const)(
   "starting from a Plan after a failed create keeps the Plan selected (%s)",
   async (action) => {
     setPreference("notifyChats", false);
@@ -525,7 +525,8 @@ test.each(["Send", "Retry"] as const)(
       within(draft()).getByRole("textbox", {
         name: "Describe a task or ask a question",
       });
-    const send = () => within(draft()).getByRole("button", { name: /^Send/ });
+    const send = () =>
+      within(draft()).getByRole("button", { name: "Start Chat" });
     await screen.findByRole("region", { name: "New Chat" });
     fireEvent.change(box(), { target: { value: "The earlier request" } });
     await waitFor(() => expect(send()).toHaveProperty("disabled", false));

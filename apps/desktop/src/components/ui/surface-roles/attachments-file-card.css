@@ -1,12 +1,14 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
-.file-card {
+.file-card,
+.rich-media-card {
   border-radius: var(--radius-sheet);
   background: var(--sheet);
   box-shadow: var(--shadow-sheet);
   transition: box-shadow var(--dur-2) var(--ease-out);
 }
-.file-card:hover {
+.file-card:hover,
+.rich-media-card:hover {
   box-shadow: var(--shadow-sheet-hover);
 }
 
@@ -20,12 +22,14 @@
   outline-offset: 1px;
 }
 
-.file-card-frame {
+.file-card-frame,
+.rich-media-card .media-thumb-stage {
   border-radius: var(--radius);
   background: var(--well-tray);
   box-shadow: inset 0 0 0 1px var(--well-ring);
 }
-:is(:root[data-theme="dark"], [data-theme-preview="dark"]) .file-card-frame {
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  :is(.file-card-frame, .rich-media-card .media-thumb-stage) {
   background: var(--surface);
 }
 .file-card-badge {

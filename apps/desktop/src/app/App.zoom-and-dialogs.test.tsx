@@ -705,7 +705,7 @@ test("Capture saves before its exit, retains the closing editor and reopens empt
   }
 });
 
-test("narrowing the window keeps Main Chat and its open file tabs usable", async () => {
+test("narrowing the window keeps Main Chat and the Artifact inspector usable alongside Navigation", async () => {
   await import("@/features/chats/ChatsView");
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
@@ -740,17 +740,22 @@ test("narrowing the window keeps Main Chat and its open file tabs usable", async
     await screen.findByRole("button", { name: /^Review the example/ }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "example.html" }));
-  fireEvent.click(screen.getByRole("tab", { name: "Main Chat" }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
 
   // The WebView can flush a render between media-query change callbacks.
   viewportState.narrowViewport = true;
   for (const listener of [...viewportListeners]) act(listener);
 
   expect(
-    screen.getByRole("tab", { name: "Main Chat", selected: true }),
+    screen.getByRole("region", { name: "Review the example" }),
   ).toBeTruthy();
   expect(
-    screen.getByRole("tab", { name: "example.html", selected: false }),
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
   const sheet = screen.getByRole("dialog", { name: "Navigation" });
@@ -758,9 +763,17 @@ test("narrowing the window keeps Main Chat and its open file tabs usable", async
     within(sheet).getByRole("button", { name: "Close navigation" }),
   );
   expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
-  fireEvent.click(screen.getByRole("tab", { name: "example.html" }));
+  const restoredInspector = screen.getByRole("complementary", {
+    name: "Artifact inspector",
+  });
   expect(
-    screen.getByRole("tab", { name: "example.html", selected: true }),
+    within(restoredInspector).getByRole("tab", {
+      name: "Preview",
+      selected: true,
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("region", { name: "Review the example" }),
   ).toBeTruthy();
 });
 

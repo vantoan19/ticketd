@@ -1,14 +1,26 @@
-.chat-pane ::highlight(chat-search-match) {
-  background-color: var(--accent);
-  color: var(--accent-foreground);
+@import "../../components/ui/surface-roles/chats-transcript-tools.css";
+
+.chat-outline-rail {
+  position: absolute;
+  top: 16px;
+  inset-inline-end: 4px;
+  z-index: 6;
 }
 
-.chat-pane ::highlight(chat-search-current) {
-  background-color: var(--foreground);
-  color: var(--background);
+.chat-outline-tick {
+  display: block;
+  width: var(--outline-tick-section);
+  height: var(--outline-tick-thickness);
 }
 
-.chat-pane [data-chat-active-match] {
-  outline: 1px solid var(--ring);
-  outline-offset: 2px;
+.chat-outline-tick[data-sub] {
+  width: var(--outline-tick-subsection);
+}
+
+@media (pointer: coarse) {
+  .chat-outline-trigger {
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

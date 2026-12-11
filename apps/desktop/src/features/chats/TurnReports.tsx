@@ -29,6 +29,7 @@ import { TranscriptMarkdown } from "./ChatMarkdown";
 import type { OpenChatFile } from "./chat-file-tabs";
 import type { ChangedFile, PlanStep, ItemOf } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
+import { useTranscriptDetail } from "@/features/chats/transcript-detail";
 import { PathText } from "@/features/chats/FileName";
 import {
   currentStep,
@@ -68,7 +69,9 @@ function useNow(running: boolean) {
 }
 
 export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
-  const [open, setOpen] = useState(false);
+  const detail = useTranscriptDetail();
+  const [toggled, setToggled] = useState<boolean>();
+  const open = toggled ?? detail === "verbose";
   const id = useId();
   const running = item.state === "running";
   const now = useNow(running);
@@ -110,7 +113,7 @@ export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-label={words.label}
-        onClick={() => setOpen(!open)}
+        onClick={() => setToggled(!open)}
       >
         {line}
         <Chevron open={open} />
@@ -255,7 +258,7 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
             <Chevron open={open} />
           </span>
           <span className="chat-plan-pill-count" aria-live="polite">
-            {count.text}
+            Plan {count.text}
           </span>
           {now && (
             <>
@@ -268,6 +271,8 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
         </button>
       </PopoverTrigger>
       <PopoverContent
+        side="top"
+        sideOffset={8}
         align="start"
         aria-label={`Plan, ${count.text}`}
         onOpenAutoFocus={(event) => event.preventDefault()}
@@ -393,19 +398,18 @@ export function FilesSummary({
   const more = item.files.length - shown.length;
   return (
     <div className="chat-files">
-      {/* A plain row, not a Button: the design draws the whole step line as the target. */}
       <button
         type="button"
-        className="chat-steps chat-report-row"
+        className="chat-steps chat-report-row chat-files-summary"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}
       >
         <span className="chat-row-icon" aria-hidden="true">
-          <FileDiff size={16} />
+          <FileDiff size={14} />
         </span>
         <span className="chat-step-words">
-          {summary.text}
+          <span className="chat-files-summary-label">{summary.text}</span>
           {summary.counts && (
             <>
               <span aria-hidden> · </span>

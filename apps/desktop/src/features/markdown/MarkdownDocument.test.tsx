@@ -5,12 +5,15 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
+import { TicketNavigation } from "@/features/tickets/navigation";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { MarkdownDocument } from "./MarkdownDocument";
 
 vi.mock("mermaid", () => ({
@@ -233,4 +236,149 @@ test("marks a paragraph that is only bold so a Chat can set it as a heading", ()
     (paragraph) => paragraph.textContent,
   );
   expect(marked).toEqual(["What the plan does:", "AlphaBeta", "Underscored"]);
+});
+
+test("renders GitHub-style callouts and leaves regular blockquotes unchanged", () => {
+  const { container } = render(
+    <MarkdownDocument
+      source={[
+        "> [!NOTE]\n> Helpful context for readers.",
+        "> [!TIP]\n> Try running fast checks first.",
+        "> [!IMPORTANT]\n> Always run migrations before release.",
+        "> [!WARNING]\n> Lock timeout may expire under load.",
+        "> [!CAUTION]\n> Destructive action cannot be undone.",
+        "> Plain regular blockquote.",
+      ].join("\n\n")}
+    />,
+  );
+
+  const callouts = [
+    ...container.querySelectorAll<HTMLElement>("[data-callout]"),
+  ];
+  expect(callouts.map((el) => el.dataset.callout)).toEqual([
+    "note",
+    "tip",
+    "important",
+    "warning",
+    "caution",
+  ]);
+  expect(
+    callouts.map((el) => el.querySelector(".md-callout-head")?.textContent),
+  ).toEqual(["Note", "Tip", "Important", "Warning", "Caution"]);
+  expect(callouts[0]?.getAttribute("role")).toBe("note");
+  expect(callouts[0]?.querySelector(".md-callout-body")?.textContent).toBe(
+    "Helpful context for readers.",
+  );
+  expect(callouts[3]?.querySelector(".md-callout-body")?.textContent).toBe(
+    "Lock timeout may expire under load.",
+  );
+
+  const plainQuotes = container.querySelectorAll("blockquote");
+  expect(plainQuotes).toHaveLength(1);
+  expect(plainQuotes[0]?.textContent?.trim()).toBe("Plain regular blockquote.");
+});
+
+test("wraps wide GFM tables in a locally scrollable region", () => {
+  render(
+    <MarkdownDocument
+      source={
+        "| Col A | Col B | Col C | Col D | Col E |\n| --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 |"
+      }
+    />,
+  );
+  const region = screen.getByRole("region", { name: "Table" });
+  expect(region.className).toContain("markdown-table-scroll");
+  expect(within(region).getByRole("table")).toBeTruthy();
+});
+
+test("renders visual and ticketd-visual fenced blocks via InlineVisualCard with Send to Chat and safe fallback", () => {
+  const onSendToChat = vi.fn();
+  const chartJson = JSON.stringify({
+    title: "Suite Pass Rate",
+    kpis: [{ label: "Passed", value: "218" }],
+    bars: [{ label: "Desktop", value: 218, display: "218" }],
+    prompt: "Summarize Desktop test results.",
+  });
+  const source = [
+    "```visual",
+    chartJson,
+    "```",
+    "",
+    "```ticketd-visual",
+    '<svg viewBox="0 0 80 24"><text x="4" y="16" font-size="12">99%</text></svg>',
+    "```",
+    "",
+    "```visual",
+    "{ bad json",
+    "```",
+  ].join("\n");
+
+  const { container } = render(
+    <MarkdownDocument source={source} onSendToChat={onSendToChat} />,
+  );
+
+  expect(screen.getByText("Suite Pass Rate")).toBeTruthy();
+  const frame = container.querySelector("iframe");
+  expect(frame?.getAttribute("sandbox")).toBe("");
+  expect(frame?.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(screen.getByRole("alert").textContent).toContain("visual");
+
+  const chartCard = screen.getByRole("region", { name: "Suite Pass Rate" });
+  fireEvent.click(
+    within(chartCard).getByRole("button", { name: "Send to Chat" }),
+  );
+  expect(onSendToChat).toHaveBeenCalledExactlyOnceWith(
+    "Summarize Desktop test results.",
+    "Suite Pass Rate",
+  );
+});
+
+test("renders standalone ticketd://ticket/ links as WorkspaceEntityCard when entityCards is enabled while keeping prose links inline", () => {
+  const select = vi.fn();
+  const source = [
+    "See [T-AB12](ticketd://ticket/T-AB12) for details.",
+    "",
+    "[Implement dark theme](ticketd://ticket/T-AB12)",
+  ].join("\n");
+
+  const { container } = render(
+    <TestReads>
+      <TicketNavigation.Provider value={select}>
+        <MarkdownDocument source={source} select={select} entityCards />
+      </TicketNavigation.Provider>
+    </TestReads>,
+  );
+
+  const card = container.querySelector(".rich-entity-card");
+  expect(card).not.toBeNull();
+  expect(
+    within(card as HTMLElement).getByText("Implement dark theme"),
+  ).toBeTruthy();
+  expect(within(card as HTMLElement).getByText("T-AB12")).toBeTruthy();
+
+  const openBtn = screen.getByRole("button", { name: "Open T-AB12" });
+  fireEvent.click(openBtn);
+  expect(select).toHaveBeenCalledWith("T-AB12");
+
+  const prose = container.querySelector("p");
+  expect(prose).not.toBeNull();
+  expect(prose?.textContent).toContain("See T-AB12 for details.");
+  expect(prose?.querySelector(".rich-entity-card")).toBeNull();
+});
+
+test("groups 2+ consecutive media and PDF proofs into a 2-up .rich-media-grid when richMedia is enabled", () => {
+  const source = [
+    "![Before](before.png)",
+    "",
+    "[Audit Report](docs/audit.pdf)",
+  ].join("\n");
+
+  const { container } = render(<MarkdownDocument source={source} richMedia />);
+
+  const grid = container.querySelector(".rich-media-group .rich-media-grid");
+  expect(grid).not.toBeNull();
+  expect(within(grid as HTMLElement).getByText("Before")).toBeTruthy();
+  expect(within(grid as HTMLElement).getByText("PNG")).toBeTruthy();
+  expect(within(grid as HTMLElement).getByText("Audit Report")).toBeTruthy();
+  expect(within(grid as HTMLElement).getByText("PDF")).toBeTruthy();
 });

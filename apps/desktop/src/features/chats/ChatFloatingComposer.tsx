@@ -1,0 +1,312 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { ContextCount } from "@/features/chats/ChatContext";
+import { Composer } from "@/features/chats/Composer";
+import type { ComposerMentions } from "@/features/chats/ComposerField";
+import { ComposerControls } from "@/features/chats/ComposerControls";
+import { ComposerQuotes } from "@/features/chats/ComposerQuote";
+import { liveTasks } from "@/features/chats/background-tasks";
+import {
+  useChatClient,
+  type ChatSnapshot,
+  type LinkRef,
+} from "@/features/chats/client";
+import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
+import { shownOf, useCodexCommands } from "@/features/chats/composer-settings";
+import { draftOf, type SaveResult } from "@/features/chats/drafts";
+import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
+import {
+  composerControls,
+  composerPlaceholder,
+  isLive,
+  steerableQueued,
+  stopWords,
+  turnRuns,
+} from "@/features/chats/model";
+import {
+  clearQuotes,
+  quoteLinks,
+  quotedMessage,
+  useQuotes,
+} from "@/features/chats/quotes";
+import { lastAsk } from "@/features/chats/reports";
+
+export type InspectorComposerBridge = {
+  onSend: (
+    text: string,
+    links: LinkRef[],
+    attachments?: ChatAttachmentInput[],
+  ) => Promise<SaveResult>;
+  onQueue: (
+    text: string,
+    links: LinkRef[],
+    attachments?: ChatAttachmentInput[],
+  ) => Promise<SaveResult>;
+  onStop?: (() => Promise<void> | void) | undefined;
+  onChangeSetting: (
+    setting: "model" | "effort" | "permission",
+    value: string,
+  ) => Promise<void> | void;
+  answering: boolean;
+  answeringQuestion?: string | undefined;
+  questionPending?: boolean | undefined;
+  denied: boolean;
+  stopping: boolean;
+};
+
+export type InspectorComposerBridgeStore = {
+  subscribe: (listener: () => void) => () => void;
+  snapshot: () => InspectorComposerBridge | null;
+};
+
+const noopSubscribe = () => () => {};
+const nullSnapshot = (): InspectorComposerBridge | null => null;
+
+/**
+ * Floating Main-Chat composer shown inside a maximized Artifact inspector.
+ * Reads live `answering`/stop/setting state from the main Conversation bridge
+ * and surfaces action errors locally when the center pane is inert.
+ */
+export function FloatingComposerPill({
+  snapshot,
+  bridgeStore,
+}: {
+  snapshot: ChatSnapshot;
+  bridgeStore?: InspectorComposerBridgeStore | undefined;
+}) {
+  const client = useChatClient();
+  const { chat, items } = snapshot;
+  const bridge = useSyncExternalStore(
+    bridgeStore?.subscribe ?? noopSubscribe,
+    bridgeStore?.snapshot ?? nullSnapshot,
+  );
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const retryRef = useRef<(() => void) | null>(null);
+  const [localFailure, setLocalFailure] = useState<ChatFailureNotice | null>(
+    null,
+  );
+
+  const draft = draftOf(client, chat.id);
+  const { quotes, remove: removeQuote } = useQuotes(chat.id);
+  const quoteCount = useRef(quotes.length);
+  useEffect(() => {
+    if (quotes.length > quoteCount.current) inputRef.current?.focus();
+    quoteCount.current = quotes.length;
+  }, [quotes.length]);
+  const { items: draftFiles } = useSyncExternalStore(
+    draft.subscribe,
+    draft.snapshot,
+  );
+  const hasImages = draftFiles.some(
+    (file) =>
+      file.state === "ready" && file.content.dataUrl.startsWith("data:image/"),
+  );
+  const codex = chat.harness.id === "codex";
+  const permission = chat.settings?.permission;
+  const { commands, openers } = useCodexCommands(
+    codex,
+    Boolean(permission?.changeable && shownOf(permission)),
+  );
+  const fallbackMentions = useMemo<ComposerMentions>(
+    () => ({
+      records: (query) => client.searchRecords(query),
+      linked: chat.links,
+      ...(!chat.folder.missing && {
+        folder: {
+          name: chat.folder.name,
+          files: (query: string) => client.folderFiles(chat.folder.path, query),
+        },
+      }),
+      commands: chat.commands.length ? chat.commands : commands,
+      ...(codex &&
+        !chat.folder.missing && {
+          skills: {
+            folder: chat.folder.path,
+            load: () => client.harnessSkills("codex", chat.folder.path),
+          },
+        }),
+      harness: chat.harness.id,
+    }),
+    [
+      chat.commands,
+      chat.folder,
+      chat.harness.id,
+      chat.links,
+      client,
+      commands,
+      codex,
+    ],
+  );
+
+  const runWithFailure = useCallback(
+    async <T,>(
+      name: string,
+      action: () => Promise<T>,
+      retry?: () => void,
+    ): Promise<T> => {
+      try {
+        const result = await action();
+        setLocalFailure(null);
+        return result;
+      } catch (reason: unknown) {
+        setLocalFailure(chatFailure(reason, name, retry));
+        throw reason;
+      }
+    },
+    [],
+  );
+
+  const submitDirect = useCallback(
+    async (
+      action: "send" | "queue",
+      text: string,
+      linksToSend: LinkRef[],
+      attachmentsToSend?: ChatAttachmentInput[],
+    ): Promise<SaveResult> => {
+      const outgoingText = quotedMessage(quotes, text);
+      const outgoingLinks = [...linksToSend, ...quoteLinks(quotes)];
+      if (attachmentsToSend) {
+        await client[action](
+          chat.id,
+          outgoingText,
+          outgoingLinks,
+          attachmentsToSend,
+        );
+      } else {
+        await client[action](chat.id, outgoingText, outgoingLinks);
+      }
+      clearQuotes(chat.id, quotes);
+      return undefined;
+    },
+    [chat.id, client, quotes],
+  );
+
+  const answering = bridge?.answering ?? false;
+  const answeringQuestion = bridge?.answeringQuestion;
+  const questionPending = bridge?.questionPending ?? false;
+  const denied = bridge?.denied ?? false;
+  const stopping = bridge?.stopping ?? chat.stopping;
+  const showStop =
+    Boolean(bridge?.onStop) ||
+    (!bridge &&
+      (isLive(chat) || chat.can_retry_stop || liveTasks(chat).length > 0));
+
+  const handleStop = () => {
+    void runWithFailure(
+      "stop the turn",
+      () =>
+        bridge?.onStop
+          ? Promise.resolve(bridge.onStop())
+          : client.stop(chat.id),
+      () => handleStop(),
+    ).catch(() => {});
+  };
+
+  const handleChangeSetting = (
+    setting: "model" | "effort" | "permission",
+    value: string,
+  ) => {
+    void runWithFailure(
+      "change the setting",
+      () =>
+        bridge
+          ? Promise.resolve(bridge.onChangeSetting(setting, value))
+          : client.changeSetting(chat.id, setting, value).then(() => undefined),
+      () => handleChangeSetting(setting, value),
+    ).catch(() => {});
+  };
+
+  return (
+    <div className="floating-composer-pill">
+      {localFailure && (
+        <div className="floating-composer-error">
+          <FailureAlert
+            size="compact"
+            failure={localFailure.failure}
+            {...(localFailure.retry && { onRetry: localFailure.retry })}
+          />
+        </div>
+      )}
+      <Composer
+        retryRef={retryRef}
+        key={`${chat.id}:floating`}
+        inputRef={inputRef}
+        placeholder={composerPlaceholder(chat, answering, denied, hasImages)}
+        draft={draft}
+        {...(quotes.length > 0 && {
+          above: <ComposerQuotes quotes={quotes} onRemove={removeQuote} />,
+        })}
+        {...(answeringQuestion !== undefined && { answeringQuestion })}
+        mentions={fallbackMentions}
+        controls={(text, currentAttachments) => {
+          const next = composerControls(
+            chat,
+            text,
+            answering,
+            currentAttachments,
+            hasImages,
+          );
+          return answering && questionPending
+            ? { ...next, enabled: false }
+            : next;
+        }}
+        onSend={(text, linksToSend, attachmentsToSend) =>
+          runWithFailure(
+            answering ? "send your answer" : "send the message",
+            () =>
+              bridge
+                ? bridge.onSend(text, linksToSend, attachmentsToSend)
+                : submitDirect("send", text, linksToSend, attachmentsToSend),
+            () => retryRef.current?.(),
+          )
+        }
+        onQueue={(text, linksToSend, attachmentsToSend) =>
+          runWithFailure(
+            "queue the message",
+            () =>
+              bridge
+                ? bridge.onQueue(text, linksToSend, attachmentsToSend)
+                : submitDirect("queue", text, linksToSend, attachmentsToSend),
+            () => retryRef.current?.(),
+          )
+        }
+        onSteerHead={() => {
+          const head = steerableQueued(chat);
+          if (!head || !turnRuns(chat)) return;
+          void runWithFailure("send the queued message", () =>
+            client.sendQueuedNow(chat.id, head.id),
+          ).catch(() => {});
+        }}
+        {...(showStop && { onStop: handleStop })}
+        stopLabel={stopWords(chat)}
+        stopKey={false}
+        stopping={stopping}
+        leading={
+          <ComposerControls
+            chat={chat}
+            inputRef={inputRef}
+            openers={openers}
+            onChange={handleChangeSetting}
+          />
+        }
+        {...(chat.context && {
+          beforeStop: (
+            <ContextCount
+              chat={chat}
+              context={chat.context}
+              asOf={lastAsk(items)}
+              returnTo={inputRef}
+            />
+          ),
+        })}
+      />
+    </div>
+  );
+}

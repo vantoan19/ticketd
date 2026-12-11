@@ -1,0 +1,629 @@
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import {
+  useChatClient,
+  type ChatClient,
+  type ChatGitCommitResult,
+  type ChatGitStatus,
+  type ChatState,
+} from "@/features/chats/client";
+import type { Turn } from "@/features/chats/model";
+
+export type TurnGitCommitCheck = {
+  status: "passed" | "failed" | "running";
+  label: string;
+};
+
+export type TurnGitCommit = {
+  key: string;
+  sha: string;
+  shortSha: string;
+  branch: string | null;
+  detached: boolean;
+  title: string;
+  body: string | null;
+  filesChanged: number | null;
+  added: number;
+  removed: number;
+  check: TurnGitCommitCheck | null;
+  diffTarget: { path: string; title: string; toolId?: string } | null;
+};
+
+export type GitStatusSnapshot = {
+  status: ChatGitStatus | null;
+  loading: boolean;
+  committedSha: string | null;
+};
+
+type GitChatRecord = {
+  snapshot: GitStatusSnapshot;
+  draft: string;
+  inflight?: Promise<void> | undefined;
+  generation: number;
+  commitVersion: number;
+  listeners: Set<() => void>;
+};
+
+const EMPTY_GIT_SNAPSHOT: GitStatusSnapshot = {
+  status: null,
+  loading: false,
+  committedSha: null,
+};
+
+const clientStores = new WeakMap<ChatClient, Map<string, GitChatRecord>>();
+
+function getStoreMap(client: ChatClient): Map<string, GitChatRecord> {
+  let map = clientStores.get(client);
+  if (!map) {
+    map = new Map();
+    clientStores.set(client, map);
+  }
+  return map;
+}
+
+function getRecord(client: ChatClient, chatId: string): GitChatRecord {
+  const map = getStoreMap(client);
+  let record = map.get(chatId);
+  if (!record) {
+    record = {
+      snapshot: EMPTY_GIT_SNAPSHOT,
+      draft: "",
+      generation: 0,
+      commitVersion: 0,
+      listeners: new Set(),
+    };
+    map.set(chatId, record);
+  }
+  return record;
+}
+
+function notifyRecord(record: GitChatRecord) {
+  for (const listener of record.listeners) listener();
+}
+
+export async function refreshChatGitStatus(
+  client: ChatClient,
+  chatId: string,
+): Promise<ChatGitStatus | null> {
+  if (typeof client.gitStatus !== "function") return null;
+  const record = getRecord(client, chatId);
+  if (record.inflight) {
+    await record.inflight;
+    return record.snapshot.status;
+  }
+  const generation = record.generation;
+  record.snapshot = { ...record.snapshot, loading: true };
+  notifyRecord(record);
+
+  const run = client.gitStatus(chatId).then(
+    (status) => {
+      if (record.generation !== generation) return;
+      record.snapshot = {
+        status,
+        loading: false,
+        committedSha:
+          status.dirty_count > 0 ? null : record.snapshot.committedSha,
+      };
+      notifyRecord(record);
+    },
+    () => {
+      if (record.generation !== generation) return;
+      record.snapshot = { ...record.snapshot, loading: false };
+      notifyRecord(record);
+    },
+  );
+  record.inflight = run.finally(() => {
+    if (record.inflight === run) {
+      record.inflight = undefined;
+    }
+  });
+  await record.inflight;
+  return record.snapshot.status;
+}
+
+export function recordChatGitCommit(
+  client: ChatClient,
+  chatId: string,
+  result: ChatGitCommitResult,
+) {
+  const record = getRecord(client, chatId);
+  record.generation += 1;
+  record.commitVersion += 1;
+  record.inflight = undefined;
+  record.draft = "";
+  record.snapshot = {
+    status: result.status,
+    loading: false,
+    committedSha: result.short_sha,
+  };
+  notifyRecord(record);
+}
+
+export function useChatGitCommitVersion(chatId: string): number {
+  const client = useChatClient();
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!chatId) return () => {};
+      const record = getRecord(client, chatId);
+      record.listeners.add(listener);
+      return () => {
+        record.listeners.delete(listener);
+      };
+    },
+    [client, chatId],
+  );
+  const getSnapshot = useCallback(
+    () => (chatId ? getRecord(client, chatId).commitVersion : 0),
+    [client, chatId],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot);
+}
+
+export function useChatGitCommitDraft(chatId: string) {
+  const client = useChatClient();
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const record = getRecord(client, chatId);
+      record.listeners.add(listener);
+      return () => {
+        record.listeners.delete(listener);
+      };
+    },
+    [client, chatId],
+  );
+  const getSnapshot = useCallback(
+    () => getRecord(client, chatId).draft,
+    [client, chatId],
+  );
+  const draft = useSyncExternalStore(subscribe, getSnapshot);
+  const setDraft = useCallback(
+    (next: string) => {
+      const record = getRecord(client, chatId);
+      if (record.draft === next) return;
+      record.draft = next;
+      notifyRecord(record);
+    },
+    [client, chatId],
+  );
+  return [draft, setDraft] as const;
+}
+
+export function useChatGitStatus(
+  chat: Pick<ChatState, "id" | "folder" | "activity"> | null | undefined,
+  refreshToken?: string | number,
+) {
+  const client = useChatClient();
+  const chatId = chat?.id ?? "";
+  const missing = chat?.folder.missing ?? true;
+  const branchKey = chat?.folder.branch
+    ? `${chat.folder.branch.kind}:${chat.folder.branch.name ?? ""}`
+    : "";
+  const folderPath = chat?.folder.path ?? "";
+  const activity = chat?.activity ?? "idle";
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!chatId) return () => {};
+      const record = getRecord(client, chatId);
+      record.listeners.add(listener);
+      return () => {
+        record.listeners.delete(listener);
+      };
+    },
+    [client, chatId],
+  );
+  const getSnapshot = useCallback(
+    () =>
+      chatId && !missing
+        ? getRecord(client, chatId).snapshot
+        : EMPTY_GIT_SNAPSHOT,
+    [client, chatId, missing],
+  );
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot);
+
+  useEffect(() => {
+    if (!chatId || missing) return;
+    void refreshChatGitStatus(client, chatId);
+  }, [client, chatId, missing, folderPath, branchKey, activity, refreshToken]);
+
+  const refresh = useCallback(
+    () =>
+      chatId && !missing
+        ? refreshChatGitStatus(client, chatId)
+        : Promise.resolve(null),
+    [client, chatId, missing],
+  );
+  const recordCommit = useCallback(
+    (result: ChatGitCommitResult) => {
+      if (chatId) recordChatGitCommit(client, chatId, result);
+    },
+    [client, chatId],
+  );
+
+  return {
+    ...snapshot,
+    refresh,
+    recordCommit,
+  };
+}
+
+/** Formats additions and removals with the typographic minus U+2212 (`−`). */
+export function formatDiffStat(added: number, removed: number): string {
+  return `+${added} \u2212${removed}`;
+}
+
+export function formatGitInspectMeta(
+  status: ChatGitStatus,
+  committedSha: string | null,
+): string {
+  const parts: string[] = [];
+  if (status.ahead > 0) parts.push(`↑${status.ahead}`);
+  if (status.behind > 0) parts.push(`↓${status.behind}`);
+  if (status.dirty_count > 0) {
+    parts.push(`${status.dirty_count} changed`);
+  } else {
+    parts.push("clean");
+  }
+  if (committedSha && status.dirty_count === 0 && parts.length === 0) {
+    return "clean";
+  }
+  return parts.join(" · ");
+}
+
+export function summarizePendingDiff(status: ChatGitStatus): {
+  fileCount: number;
+  added: number | null;
+  removed: number | null;
+} {
+  const hasCounts = status.dirty_added > 0 || status.dirty_removed > 0;
+  return {
+    fileCount: status.dirty_count,
+    added: hasCounts ? status.dirty_added : null,
+    removed: hasCounts ? status.dirty_removed : null,
+  };
+}
+
+function tokenizeShellArgs(input: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let hasToken = false;
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === undefined) break;
+
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      hasToken = true;
+      continue;
+    }
+
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === "\\" && i + 1 < input.length) {
+        const next = input[i + 1];
+        if (next === "n") current += "\n";
+        else if (next === "t") current += "\t";
+        else current += next ?? "";
+        i += 1;
+      } else {
+        current += ch;
+      }
+      hasToken = true;
+      continue;
+    }
+
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = "";
+        hasToken = false;
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+
+    if (ch === "\\" && i + 1 < input.length) {
+      current += input[i + 1] ?? "";
+      i += 1;
+      hasToken = true;
+      continue;
+    }
+
+    current += ch;
+    hasToken = true;
+  }
+
+  if (hasToken) tokens.push(current);
+  return tokens;
+}
+
+const VALUE_GIT_FLAGS = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+]);
+
+function splitCommandSegments(command: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (ch === undefined) break;
+    if (quote) {
+      current += ch;
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        current += command[i + 1] ?? "";
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === ";" || ch === "\n") {
+      segments.push(current);
+      current = "";
+      continue;
+    }
+    if (
+      (ch === "&" && command[i + 1] === "&") ||
+      (ch === "|" && command[i + 1] === "|")
+    ) {
+      segments.push(current);
+      current = "";
+      i += 1;
+      continue;
+    }
+    current += ch;
+  }
+  if (current) segments.push(current);
+  return segments;
+}
+
+function findGitCommitSegment(command: string): string[] | null {
+  for (const raw of splitCommandSegments(command)) {
+    const tokens = tokenizeShellArgs(raw);
+    let idx = 0;
+    while (idx < tokens.length) {
+      const tok = tokens[idx];
+      if (!tok || !/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) break;
+      idx += 1;
+    }
+    if (tokens[idx] === "sudo") idx += 1;
+    const bin = tokens[idx];
+    if (
+      !bin ||
+      (bin !== "git" && !bin.endsWith("/git") && !bin.endsWith("\\git"))
+    ) {
+      continue;
+    }
+    const rest = tokens.slice(idx + 1);
+    if (rest.includes("--dry-run")) continue;
+
+    for (let i = 0; i < rest.length; i += 1) {
+      const tok = rest[i];
+      if (!tok) continue;
+      if (VALUE_GIT_FLAGS.has(tok)) {
+        i += 1;
+        continue;
+      }
+      if (tok.startsWith("-")) continue;
+      if (tok === "commit") return rest.slice(i + 1);
+      break;
+    }
+  }
+  return null;
+}
+
+function extractBodyFromCommitArgs(args: string[]): string | null {
+  const messages: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!arg) continue;
+    if ((arg === "-m" || arg === "--message") && i + 1 < args.length) {
+      messages.push(args[i + 1] ?? "");
+      i += 1;
+    } else if (arg.startsWith("--message=")) {
+      messages.push(arg.slice("--message=".length));
+    } else if (arg.startsWith("-m") && arg.length > 2) {
+      messages.push(arg.slice(2));
+    }
+  }
+  if (messages.length > 1) {
+    const extra = messages
+      .slice(1)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join("\n\n");
+    return extra || null;
+  }
+  const single = messages[0];
+  if (!single) return null;
+  const normalized = single.replace(/\r\n/g, "\n");
+  const newlineAt = normalized.indexOf("\n");
+  if (newlineAt < 0) return null;
+  const body = normalized.slice(newlineAt + 1).trim();
+  return body || null;
+}
+
+function summarizeCheckCommand(raw: string): string {
+  const firstLine = raw.trim().split(/\r?\n/, 1)[0] ?? "";
+  const tokens = tokenizeShellArgs(firstLine);
+  const first = tokens[0] ?? "";
+  if (first === "./scripts/check" || first.endsWith("/scripts/check")) {
+    const sub = tokens[1];
+    return sub ? `check ${sub}` : "check";
+  }
+  if (
+    tokens.length >= 2 &&
+    (first === "cargo" || first === "npm" || first === "pnpm")
+  ) {
+    return `${first} ${tokens[1]}`;
+  }
+  return tokens.slice(0, 2).join(" ") || "Check";
+}
+
+function isCheckCandidateCommand(command: string): boolean {
+  const trimmed = command.trim();
+  if (!trimmed) return false;
+  if (findGitCommitSegment(trimmed)) return false;
+  return !/^\s*git\s+(?:status|add|diff|log|show|branch)\b/.test(trimmed);
+}
+
+function findTurnDiffTarget(turn: Turn) {
+  const firstFile = turn.files?.files[0];
+  if (firstFile) {
+    return {
+      path: firstFile.open_path,
+      title: firstFile.path,
+      ...(turn.files?.id ? { toolId: turn.files.id } : {}),
+    };
+  }
+  for (const row of turn.rows) {
+    if (
+      row.kind === "step" &&
+      (row.step.kind === "edit" || row.step.kind === "create")
+    ) {
+      const target = row.step.targets?.[0]?.text;
+      if (target) {
+        return {
+          path: target,
+          title: target,
+          ...(row.step.toolId ? { toolId: row.step.toolId } : {}),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+const COMMIT_HEADER_RE = /^\s*\[([^\]]+?)\s+([0-9a-f]{7,40})\]\s+(.+)$/gm;
+const NUMSTAT_SUMMARY_RE =
+  /^\s*(\d+)\s+files?\s+changed(?:,\s+(\d+)\s+insertions?\(\+\))?(?:,\s+(\d+)\s+deletions?\(-\))?/m;
+
+/**
+ * Pure parser extracting completed `git commit` cards from a Turn's executed `run` steps.
+ * Returns commits in chronological order within the Turn; never invents synthetic commits.
+ */
+export function extractTurnGitCommits(turn: Turn): TurnGitCommit[] {
+  const commits: TurnGitCommit[] = [];
+  const diffTarget = findTurnDiffTarget(turn);
+
+  for (let rowIndex = 0; rowIndex < turn.rows.length; rowIndex += 1) {
+    const row = turn.rows[rowIndex];
+    if (!row || row.kind !== "step" || row.step.kind !== "run") continue;
+
+    const step = row.step;
+    const state = step.state ?? "done";
+    if (state !== "done" || (step.exit_code != null && step.exit_code !== 0)) {
+      continue;
+    }
+
+    const command = step.command ?? step.target;
+    const commitArgs = findGitCommitSegment(command);
+    if (!commitArgs) continue;
+
+    const output = step.output ?? "";
+    const headers = [...output.matchAll(COMMIT_HEADER_RE)];
+    if (headers.length === 0) continue;
+
+    let check: TurnGitCommitCheck | null = null;
+    for (let nextIdx = turn.rows.length - 1; nextIdx > rowIndex; nextIdx -= 1) {
+      const later = turn.rows[nextIdx];
+      if (!later || later.kind !== "step" || later.step.kind !== "run")
+        continue;
+      const laterCmd = later.step.command ?? later.step.target;
+      if (!isCheckCandidateCommand(laterCmd)) continue;
+      const cmdLabel = summarizeCheckCommand(laterCmd);
+      const laterState = later.step.state ?? "done";
+      if (laterState === "running") {
+        check = { status: "running", label: `${cmdLabel} · running` };
+      } else if (
+        laterState === "failed" ||
+        (later.step.exit_code != null && later.step.exit_code !== 0)
+      ) {
+        const resultText = later.step.result?.trim() || "failed";
+        check = { status: "failed", label: `${cmdLabel} · ${resultText}` };
+      } else if (laterState === "done") {
+        const resultText = later.step.result?.trim() || "passed";
+        check = { status: "passed", label: `${cmdLabel} · ${resultText}` };
+      }
+      break;
+    }
+
+    const body = extractBodyFromCommitArgs(commitArgs);
+
+    for (let h = 0; h < headers.length; h += 1) {
+      const match = headers[h];
+      if (!match) continue;
+      const branchRaw = (match[1] ?? "")
+        .replace(/\s+\(root-commit\)$/, "")
+        .trim();
+      const detached = branchRaw === "detached HEAD";
+      const branch = detached ? null : branchRaw || null;
+      const sha = match[2] ?? "";
+      const shortSha = sha.slice(0, 7);
+      const title = (match[3] ?? "").trim();
+      const start = (match.index ?? 0) + match[0].length;
+      const end = headers[h + 1]?.index ?? output.length;
+      const slice = output.slice(start, end);
+      const numMatch = NUMSTAT_SUMMARY_RE.exec(slice);
+
+      let filesChanged: number | null = null;
+      let added = 0;
+      let removed = 0;
+      if (numMatch) {
+        filesChanged = Number(numMatch[1]);
+        added = Number(numMatch[2] ?? 0);
+        removed = Number(numMatch[3] ?? 0);
+      } else if (turn.files?.files.length) {
+        const confirmed = turn.files.files.filter((file) => file.confirmed);
+        filesChanged = turn.files.files.length;
+        added = confirmed.reduce(
+          (sum, file) => sum + (file.added_lines ?? 0),
+          0,
+        );
+        removed = confirmed.reduce(
+          (sum, file) => sum + (file.removed_lines ?? 0),
+          0,
+        );
+      }
+
+      commits.push({
+        key: `${row.key}:${sha}`,
+        sha,
+        shortSha,
+        branch,
+        detached,
+        title,
+        body,
+        filesChanged,
+        added,
+        removed,
+        check,
+        diffTarget,
+      });
+    }
+  }
+
+  return commits;
+}

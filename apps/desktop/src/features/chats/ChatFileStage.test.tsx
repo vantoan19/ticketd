@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,12 +9,18 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { attachments } from "@/lib/api/attachments";
+import { recordChatGitCommit } from "./chat-git";
+import { InlineDiffView } from "./InlineDiffView";
 import { ChatFileStage } from "./ChatFileStage";
 import { ChatClientContext, type ChatClient } from "./client";
+import { clearReviewComments } from "./diff-review-drafts";
 import { createMockChatClient } from "./mock-client";
+import { clearQuoteDrafts, quoteDraft } from "./quotes";
 import type { ChatFileTab } from "./chat-file-tabs";
 
 afterEach(() => {
+  clearReviewComments("current-chat");
+  clearQuoteDrafts();
   cleanup();
   vi.restoreAllMocks();
 });
@@ -90,6 +97,8 @@ test("a changed file displays an in-app unified diff with external open secondar
   const diff = screen.getByRole("region", {
     name: "Unified diff for src/app.ts",
   });
+  expect(screen.getByText("Added lines 1, removed lines 1")).toBeTruthy();
+  expect(diff.textContent).not.toContain("--- a/src/app.ts");
   expect(diff.textContent).toContain("+const updated = 2;");
   await waitFor(() => {
     expect(
@@ -133,4 +142,392 @@ test("reports a failed full command-output read and retries it", async () => {
     name: "Output of npm run build",
   });
   expect(output.textContent).toContain("line from the start");
+});
+
+test("marks and scrolls to target diff line across hunks and re-scrolls on repeated jumpId", async () => {
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
+
+  const fileDiff = vi.fn<ChatClient["fileDiff"]>().mockResolvedValue({
+    path: "src/app.ts",
+    binary: false,
+    hunks: [
+      {
+        old_start: 10,
+        old_count: 3,
+        new_start: 10,
+        new_count: 3,
+        lines: [
+          { kind: "context", text: "const a = 1;" },
+          { kind: "remove", text: "const oldVal = 2;" },
+          { kind: "add", text: "const newVal = 2;" },
+          { kind: "context", text: "const b = 3;" },
+        ],
+      },
+      {
+        old_start: 20,
+        old_count: 2,
+        new_start: 20,
+        new_count: 1,
+        lines: [
+          { kind: "remove", text: "const removedOnly = true;" },
+          { kind: "context", text: "return newVal;" },
+        ],
+      },
+    ],
+  });
+
+  const { rerender } = render(
+    <ChatClientContext value={{ ...createMockChatClient(), fileDiff }}>
+      <ChatFileStage
+        chatId="current-chat"
+        tab={{
+          key: "1",
+          kind: "diff",
+          title: "app.ts",
+          path: "src/app.ts",
+          line: 11,
+          jumpId: 1,
+        }}
+      />
+    </ChatClientContext>,
+  );
+
+  await screen.findByText("@@ -10,3 +10,3 @@");
+  const diff = screen.getByRole("region", {
+    name: "Unified diff for src/app.ts",
+  });
+  const lines = [...diff.querySelectorAll<HTMLElement>("[data-line]")];
+  expect(lines.map((el) => [el.dataset.kind, el.dataset.line])).toEqual([
+    ["context", "10"],
+    ["remove", "11"],
+    ["add", "11"],
+    ["context", "12"],
+    ["remove", "20"],
+    ["context", "20"],
+  ]);
+
+  // Prefers newLine === 11 on non-remove over the removed line at oldLine === 11.
+  const targets1 = [
+    ...diff.querySelectorAll<HTMLElement>("[data-target-line]"),
+  ];
+  expect(targets1).toHaveLength(1);
+  expect(targets1[0]?.dataset.kind).toBe("add");
+  expect(targets1[0]?.className).toContain("data-[target-line]:bg-accent");
+  await waitFor(() =>
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" }),
+  );
+  expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+  // Repeated jump with new jumpId re-scrolls, and falls back to oldLine on removed-only line.
+  rerender(
+    <ChatClientContext value={{ ...createMockChatClient(), fileDiff }}>
+      <ChatFileStage
+        chatId="current-chat"
+        tab={{
+          key: "1",
+          kind: "diff",
+          title: "app.ts",
+          path: "src/app.ts",
+          line: 20,
+          jumpId: 2,
+        }}
+      />
+    </ChatClientContext>,
+  );
+  await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
+  const targets2 = [
+    ...diff.querySelectorAll<HTMLElement>("[data-target-line]"),
+  ];
+  expect(targets2).toHaveLength(1);
+  expect(targets2[0]?.dataset.line).toBe("20");
+  // Line 20 has context newLine === 20 AND remove oldLine === 20; prefers non-remove newLine === 20.
+  expect(targets2[0]?.dataset.kind).toBe("context");
+});
+
+test("falls back to oldLine when targetLine only exists on a removed line", async () => {
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
+
+  const fileDiff = vi.fn<ChatClient["fileDiff"]>().mockResolvedValue({
+    path: "src/old.ts",
+    binary: false,
+    hunks: [
+      {
+        old_start: 5,
+        old_count: 2,
+        new_start: 5,
+        new_count: 1,
+        lines: [
+          { kind: "context", text: "const keep = 1;" },
+          { kind: "remove", text: "const gone = 2;" },
+        ],
+      },
+    ],
+  });
+
+  render(
+    <ChatClientContext value={{ ...createMockChatClient(), fileDiff }}>
+      <ChatFileStage
+        chatId="current-chat"
+        tab={{
+          key: "1",
+          kind: "diff",
+          title: "old.ts",
+          path: "src/old.ts",
+          line: 6,
+          jumpId: 1,
+        }}
+      />
+    </ChatClientContext>,
+  );
+
+  await screen.findByText("@@ -5,2 +5,1 @@");
+  const target = document.querySelector<HTMLElement>("[data-target-line]");
+  expect(target?.dataset.kind).toBe("remove");
+  expect(target?.dataset.line).toBe("6");
+  await waitFor(() =>
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" }),
+  );
+});
+
+test("the inspector diff shows line numbers and keeps added and removed lines separately reviewable", async () => {
+  const sampleDiff = {
+    path: "src/storage.rs",
+    binary: false,
+    hunks: [
+      {
+        old_start: 41,
+        old_count: 2,
+        new_start: 41,
+        new_count: 2,
+        lines: [
+          { kind: "context" as const, text: "let conn = open()?;" },
+          { kind: "remove" as const, text: "conn.execute(old_sql);" },
+          {
+            kind: "add" as const,
+            text: "conn.execute_batch(new_sql).unwrap();",
+          },
+        ],
+      },
+    ],
+  };
+
+  const { unmount } = render(<InlineDiffView diff={sampleDiff} />);
+  expect(
+    screen.queryByRole("button", { name: /Add review comment/i }),
+  ).toBeNull();
+  expect(screen.queryByText("41", { exact: true })).toBeNull();
+  unmount();
+
+  const fileDiff = vi
+    .fn<ChatClient["fileDiff"]>()
+    .mockResolvedValue(sampleDiff);
+  show(
+    {
+      key: "diff-storage",
+      kind: "diff",
+      title: "storage.rs",
+      path: "src/storage.rs",
+    },
+    { fileDiff },
+  );
+
+  const addLine42 = await screen.findByRole("button", {
+    name: "Add review comment on line 42",
+  });
+  const addRemovedLine42 = screen.getByRole("button", {
+    name: "Add review comment on line 42 (removed)",
+  });
+  expect(
+    addLine42.parentElement?.querySelector(".diff-line-number")?.textContent,
+  ).toBe("42");
+  expect(
+    addRemovedLine42.parentElement?.querySelector(".diff-line-number")
+      ?.textContent,
+  ).toBe("42");
+  expect(
+    screen.getByRole("button", { name: "Add review comment on line 41" }),
+  ).toBeTruthy();
+
+  // Open inline draft beneath line 42 (new).
+  fireEvent.click(addLine42);
+  const draft = document.querySelector<HTMLElement>(".diff-comment-draft")!;
+  expect(draft).toBeTruthy();
+  const textarea = screen.getByRole("textbox", {
+    name: "Review comment for line 42",
+  }) as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(textarea);
+
+  const addButton = screen.getByRole("button", {
+    name: "Add comment",
+  }) as HTMLButtonElement;
+  expect(addButton.disabled).toBe(true);
+
+  fireEvent.change(textarea, {
+    target: { value: "Return the SQLite error with context." },
+  });
+  expect(addButton.disabled).toBe(false);
+  fireEvent.click(addButton);
+
+  expect(document.querySelector(".diff-comment-draft")).toBeNull();
+  expect(document.activeElement).toBe(addLine42);
+
+  const thread = document.querySelector<HTMLElement>(".diff-review-thread")!;
+  expect(thread).toBeTruthy();
+  expect(thread.textContent).toContain("Return the SQLite error with context.");
+
+  // Also add a comment on the removed line 42, then remove only the first comment.
+  fireEvent.click(addRemovedLine42);
+  const removedTextarea = screen.getByRole("textbox", {
+    name: "Review comment for line 42 (removed)",
+  });
+  fireEvent.change(removedTextarea, {
+    target: { value: "Confirm old_sql is unused." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+
+  const threads = document.querySelectorAll(".diff-review-thread");
+  expect(threads).toHaveLength(2);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove review comment on line 42" }),
+  );
+  expect(document.querySelectorAll(".diff-review-thread")).toHaveLength(1);
+  expect(
+    screen.queryByText("Return the SQLite error with context."),
+  ).toBeNull();
+  expect(screen.getByText("Confirm old_sql is unused.")).toBeTruthy();
+});
+
+test("InlineDiffView supports one-click Quote in composer without typing a comment and isolates Escape to the draft", async () => {
+  const parentKeyDown = vi.fn();
+  const fileDiff = vi.fn<ChatClient["fileDiff"]>().mockResolvedValue({
+    path: "src/app.ts",
+    binary: false,
+    hunks: [
+      {
+        old_start: 8,
+        old_count: 1,
+        new_start: 8,
+        new_count: 2,
+        lines: [
+          { kind: "context" as const, text: "export function boot() {" },
+          { kind: "add" as const, text: "  return initSqlite();" },
+        ],
+      },
+    ],
+  });
+
+  render(
+    <div onKeyDown={parentKeyDown}>
+      <ChatClientContext value={{ ...createMockChatClient(), fileDiff }}>
+        <ChatFileStage
+          chatId="current-chat"
+          tab={{
+            key: "diff-app",
+            kind: "diff",
+            title: "app.ts",
+            path: "src/app.ts",
+          }}
+        />
+      </ChatClientContext>
+    </div>,
+  );
+
+  const addLine9 = await screen.findByRole("button", {
+    name: "Add review comment on line 9",
+  });
+  fireEvent.click(addLine9);
+
+  // Escape inside .diff-comment-draft dismisses only the draft and restores focus to +.
+  const textarea = screen.getByRole("textbox", {
+    name: "Review comment for line 9",
+  });
+  fireEvent.keyDown(textarea, { key: "Escape" });
+  expect(parentKeyDown).not.toHaveBeenCalled();
+  expect(document.querySelector(".diff-comment-draft")).toBeNull();
+  expect(document.activeElement).toBe(addLine9);
+
+  // One-click Quote in composer works even with an empty draft body.
+  fireEvent.click(addLine9);
+  fireEvent.click(screen.getByRole("button", { name: "Quote in composer" }));
+  expect(document.querySelector(".diff-comment-draft")).toBeNull();
+  expect(quoteDraft("current-chat")).toHaveLength(1);
+  expect(quoteDraft("current-chat")[0]).toMatchObject({
+    source: "src/app.ts:9",
+    text: "  return initSqlite();",
+    record: null,
+  });
+});
+
+test("DiffStage re-fetches fileDiff immediately when a git commit is recorded", async () => {
+  const fileDiff = vi
+    .fn<ChatClient["fileDiff"]>()
+    .mockResolvedValueOnce({
+      path: "src/app.ts",
+      binary: false,
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 1,
+          new_start: 1,
+          new_count: 2,
+          lines: [
+            { kind: "context", text: "export const a = 1;" },
+            { kind: "add", text: "export const b = 2;" },
+          ],
+        },
+      ],
+    })
+    .mockResolvedValueOnce({
+      path: "src/app.ts",
+      binary: false,
+      hunks: [],
+    });
+  const client = { ...createMockChatClient(), fileDiff };
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatFileStage
+        chatId="current-chat"
+        tab={{
+          key: "diff-app",
+          kind: "diff",
+          title: "app.ts",
+          path: "src/app.ts",
+        }}
+      />
+    </ChatClientContext>,
+  );
+
+  await screen.findByText("@@ -1,1 +1,2 @@");
+  expect(fileDiff).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    recordChatGitCommit(client, "current-chat", {
+      sha: "a4f0001000000000000000000000000000000000",
+      short_sha: "a4f0001",
+      summary: "feat: commit app.ts",
+      files_changed: 1,
+      added: 1,
+      removed: 0,
+      status: {
+        is_git_repo: true,
+        branch: "main",
+        detached: false,
+        ahead: 1,
+        behind: 0,
+        dirty_count: 0,
+        staged_count: 0,
+        dirty_added: 0,
+        dirty_removed: 0,
+        pr_url: null,
+      },
+    });
+  });
+
+  await waitFor(() => {
+    expect(fileDiff).toHaveBeenCalledTimes(2);
+  });
+  await screen.findByText("No textual changes to show.");
 });

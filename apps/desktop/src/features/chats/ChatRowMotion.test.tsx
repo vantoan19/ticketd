@@ -90,10 +90,11 @@ test("the rows share one layout dependency and remeasure when a group heading ch
   expect(
     [...list.children].map(
       (item) =>
+        item.querySelector(".chat-list-group-label")?.textContent ??
         item.querySelector(".chat-row-title")?.firstChild?.textContent ??
         item.textContent,
     ),
-  ).toEqual(["Pinned Chats", "Limiter", "Not working", "Retries"]);
+  ).toEqual(["Pinned", "Limiter", "Settled", "Retries"]);
   const changed = orders().filter((order) => order !== before);
   expect(changed.length).toBeGreaterThanOrEqual(2);
   expect([...new Set(changed)]).toEqual([expect.any(String)]);
@@ -145,15 +146,16 @@ test("Chats keep creation order within each group as attention and work change",
   const placement = () =>
     [...screen.getByRole("list", { name: "Chats" }).children].map(
       (item) =>
+        item.querySelector(".chat-list-group-label")?.textContent ??
         item.querySelector(".chat-row-title")?.firstChild?.textContent ??
         item.textContent,
     );
   const older = await screen.findByRole("button", { name: /^Older/ });
   expect(placement()).toEqual([
-    "Working",
+    "Needs you & Active",
     "Newer",
     "Older",
-    "Not working",
+    "Settled",
     "Newest",
   ]);
 
@@ -174,28 +176,28 @@ test("Chats keep creation order within each group as attention and work change",
   });
   expect(older.textContent).toContain("Approval needed");
   expect(placement()).toEqual([
-    "Working",
+    "Needs you & Active",
     "Newer",
     "Older",
-    "Not working",
+    "Settled",
     "Newest",
   ]);
 
   await act(async () => client.patch("newer", { activity: "idle" }));
   expect(placement()).toEqual([
-    "Working",
+    "Needs you & Active",
     "Older",
-    "Not working",
+    "Settled",
     "Newest",
     "Newer",
   ]);
 
   await act(async () => client.patch("newer", { activity: "working" }));
   expect(placement()).toEqual([
-    "Working",
+    "Needs you & Active",
     "Newer",
     "Older",
-    "Not working",
+    "Settled",
     "Newest",
   ]);
 });

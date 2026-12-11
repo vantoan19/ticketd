@@ -54,6 +54,7 @@ export function Composer({
   onText,
   answeringQuestion,
   mentions,
+  queue,
   above,
   onSend,
   onQueue,
@@ -88,6 +89,8 @@ export function Composer({
   onText?: (text: string, tokens: Token[]) => void;
   /** The `#`, `@` and `/` menus; without it the box is plain text. */
   mentions?: ComposerMentions | undefined;
+  /** Shown at the top of the box above quotes and the text input. */
+  queue?: ReactNode;
   /** Shown inside the box above the text, such as quotes added to the Chat. */
   above?: ReactNode;
   /**
@@ -108,7 +111,7 @@ export function Composer({
   stopKey?: boolean;
   /** Stop was asked for and has not finished: Stop waits. */
   stopping?: boolean;
-  /** Fixed before Stop, so Send leads: the context count. */
+  /** Context count or worktree control, before attachment and send actions. */
   beforeStop?: ReactNode;
   /** The row's start: the harness's model and permission triggers (#368). */
   leading?: ReactNode;
@@ -230,7 +233,7 @@ export function Composer({
       submit(onSend);
   });
   const primary = state.send === "queue" ? onQueue : onSend;
-  const queue = () => {
+  const submitQueue = () => {
     if (state.queues) submit(onQueue);
   };
   const addPickedFiles = (input: HTMLInputElement) => {
@@ -299,6 +302,7 @@ export function Composer({
         }
       }}
     >
+      {queue}
       {above}
       {items.length > 0 && (
         <ul
@@ -395,7 +399,7 @@ export function Composer({
             if (!state.steers) return;
             if (state.enabled) submit(onSend);
             else if (text.trim() === "" && items.length === 0) onSteerHead?.();
-          } else if (steerShortcut && state.queues !== undefined) queue();
+          } else if (steerShortcut && state.queues !== undefined) submitQueue();
           else if (state.enabled) submit(primary);
         }}
       />
@@ -405,6 +409,7 @@ export function Composer({
       <div className="chat-composer-row">
         {leading}
         <div className="chat-composer-end">
+          {beforeStop}
           {attachments !== NO_ATTACHMENTS && (
             <>
               <input
@@ -448,7 +453,6 @@ export function Composer({
               </IconButton>
             </>
           )}
-          {beforeStop}
           {onStop && (
             <IconButton
               type="button"
@@ -472,7 +476,7 @@ export function Composer({
             controls={state}
             busy={busy}
             onSteer={() => submit(onSend)}
-            onQueue={queue}
+            onQueue={submitQueue}
           />
         </div>
       </div>

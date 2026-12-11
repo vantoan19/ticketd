@@ -29,9 +29,11 @@ import type { LatestUpdate } from "@/lib/api/progress";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Elapsed, TicketAgentsLabel } from "./TicketAgentsLabel";
 import { originLocation } from "./record-origin";
+import { InspectingChatId } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import {
   agentTarget,
+  chatTarget,
   openAgentChat,
   useOpenTicketAgentChat,
   type TicketAgentState,
@@ -54,12 +56,24 @@ export function TicketAgentCard({
   onOpenUpdate: (id: string) => void;
   onDismiss: (id: string) => Promise<void>;
 }) {
+  const inspectingChatId = useContext(InspectingChatId);
   const first = state.kind === "working" ? state.agents[0] : undefined;
+  const primaryChatId = chatTarget(state)?.chatId;
+  const primaryIsInspecting = Boolean(
+    inspectingChatId && primaryChatId === inspectingChatId,
+  );
   const { openChat, setOrigin } = useOpenTicketAgentChat(
     state,
     reference,
-    active,
+    active && !primaryIsInspecting,
   );
+  const filterOthers = (items: TicketAgent[]) =>
+    inspectingChatId
+      ? items.filter(
+          (other) =>
+            other.chat_id !== inspectingChatId && other.id !== inspectingChatId,
+        )
+      : items;
   if (compact && state.kind !== "request") {
     return (
       <div ref={setOrigin} className="ticket-review-ribbon-body">
@@ -67,6 +81,8 @@ export function TicketAgentCard({
           state={state}
           reference={reference}
           report={report}
+          hideOpenChat={primaryIsInspecting}
+          filterOthers={filterOthers}
           openChat={openChat}
           onOpenUpdate={onOpenUpdate}
           onDismiss={onDismiss}
@@ -81,10 +97,10 @@ export function TicketAgentCard({
   if (tracked?.work) {
     const others =
       state.kind === "working" || state.kind === "interrupted"
-        ? [
+        ? filterOthers([
             ...state.agents.filter((agent) => agent.id !== tracked.id),
             ...(state.kind === "working" ? (state.interrupted ?? []) : []),
-          ]
+          ])
         : [];
     return (
       <div ref={setOrigin} className="ticket-agent-content">
@@ -95,6 +111,7 @@ export function TicketAgentCard({
           others={others}
           reference={reference}
           activityId={report?.activity_id ?? tracked.work.id}
+          hideOpenChat={primaryIsInspecting}
           openChat={openChat}
           onOpenUpdate={onOpenUpdate}
           onDismiss={onDismiss}
@@ -102,7 +119,7 @@ export function TicketAgentCard({
       </div>
     );
   }
-  const open = (
+  const open = primaryIsInspecting ? null : (
     <Button
       variant={state.kind === "request" ? "ghost" : "outline"}
       size="compact"
@@ -174,9 +191,11 @@ export function TicketAgentCard({
               </div>
             )
           )}
-          <div className="ticket-decision-lip">
-            <div className="ticket-decision-row">{open}</div>
-          </div>
+          {open && (
+            <div className="ticket-decision-lip">
+              <div className="ticket-decision-row">{open}</div>
+            </div>
+          )}
         </>
       )}
     </div>
@@ -187,6 +206,8 @@ function CompactReviewRibbon({
   state,
   reference,
   report,
+  hideOpenChat,
+  filterOthers,
   openChat,
   onOpenUpdate,
   onDismiss,
@@ -194,6 +215,8 @@ function CompactReviewRibbon({
   state: Exclude<TicketAgentState, { kind: "request" }>;
   reference: string;
   report: LatestUpdate | null;
+  hideOpenChat: boolean;
+  filterOthers: (items: TicketAgent[]) => TicketAgent[];
   openChat: () => void;
   onOpenUpdate: (id: string) => void;
   onDismiss: (id: string) => Promise<void>;
@@ -205,7 +228,7 @@ function CompactReviewRibbon({
     await onDismiss(id);
     setDismissing(null);
   }
-  const open = (
+  const open = hideOpenChat ? null : (
     <Button
       variant="ghost"
       size="compact"
@@ -221,10 +244,10 @@ function CompactReviewRibbon({
     if (tracked?.work) {
       const work = tracked.work;
       const interrupted = work.state === "interrupted";
-      const others = [
+      const others = filterOthers([
         ...state.agents.filter((agent) => agent.id !== tracked.id),
         ...(state.kind === "working" ? (state.interrupted ?? []) : []),
-      ];
+      ]);
       const activityId = report?.activity_id ?? work.id;
       return (
         <>
@@ -259,29 +282,31 @@ function CompactReviewRibbon({
                 {work.unidentified_sub_agent && " · Sub-agent unidentified"}
               </span>
             </div>
-            <div className="ticket-review-ribbon-actions">
-              {interrupted && (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  onClick={() => onOpenUpdate(activityId)}
-                >
-                  <History data-icon="inline-start" aria-hidden="true" />
-                  View Activity
-                </Button>
-              )}
-              {open}
-              {interrupted && (
-                <IconButton
-                  label="Dismiss"
-                  size="icon-sm"
-                  disabled={dismissing !== null}
-                  onClick={() => void dismiss(work.id)}
-                >
-                  <X aria-hidden="true" />
-                </IconButton>
-              )}
-            </div>
+            {(!hideOpenChat || interrupted) && (
+              <div className="ticket-review-ribbon-actions">
+                {interrupted && (
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    onClick={() => onOpenUpdate(activityId)}
+                  >
+                    <History data-icon="inline-start" aria-hidden="true" />
+                    View Activity
+                  </Button>
+                )}
+                {open}
+                {interrupted && (
+                  <IconButton
+                    label="Dismiss"
+                    size="icon-sm"
+                    disabled={dismissing !== null}
+                    onClick={() => void dismiss(work.id)}
+                  >
+                    <X aria-hidden="true" />
+                  </IconButton>
+                )}
+              </div>
+            )}
           </div>
           {others.map((other) => {
             const ended = other.work?.state === "interrupted" && other.work;
@@ -367,7 +392,7 @@ function CompactReviewRibbon({
           </div>
         )
       )}
-      <div className="ticket-review-ribbon-actions">{open}</div>
+      {open && <div className="ticket-review-ribbon-actions">{open}</div>}
     </div>
   );
 }
@@ -378,6 +403,7 @@ function TrackedWork({
   others,
   reference,
   activityId,
+  hideOpenChat,
   openChat,
   onOpenUpdate,
   onDismiss,
@@ -387,6 +413,7 @@ function TrackedWork({
   others: TicketAgent[];
   reference: string;
   activityId: string;
+  hideOpenChat: boolean;
   openChat: () => void;
   onOpenUpdate: (id: string) => void;
   onDismiss: (id: string) => Promise<void>;
@@ -469,39 +496,43 @@ function TrackedWork({
           );
         })}
       </div>
-      <div className="ticket-decision-lip">
-        <div className="ticket-decision-row">
-          <Button
-            variant="outline"
-            size="compact"
-            onClick={openChat}
-            aria-keyshortcuts={ariaKeyShortcuts("ticket-agent-chat")}
-          >
-            Open Chat
-            <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
-          </Button>
-          {interrupted && (
-            <div className="ticket-decision-row ticket-work-trailing">
+      {(!hideOpenChat || interrupted) && (
+        <div className="ticket-decision-lip">
+          <div className="ticket-decision-row">
+            {!hideOpenChat && (
               <Button
-                variant="ghost"
+                variant="outline"
                 size="compact"
-                onClick={() => onOpenUpdate(activityId)}
+                onClick={openChat}
+                aria-keyshortcuts={ariaKeyShortcuts("ticket-agent-chat")}
               >
-                <History data-icon="inline-start" aria-hidden="true" />
-                View Activity
+                Open Chat
+                <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
               </Button>
-              <IconButton
-                label="Dismiss"
-                size="icon-sm"
-                disabled={dismissing !== null}
-                onClick={() => void dismiss(work.id)}
-              >
-                <X aria-hidden="true" />
-              </IconButton>
-            </div>
-          )}
+            )}
+            {interrupted && (
+              <div className="ticket-decision-row ticket-work-trailing">
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  onClick={() => onOpenUpdate(activityId)}
+                >
+                  <History data-icon="inline-start" aria-hidden="true" />
+                  View Activity
+                </Button>
+                <IconButton
+                  label="Dismiss"
+                  size="icon-sm"
+                  disabled={dismissing !== null}
+                  onClick={() => void dismiss(work.id)}
+                >
+                  <X aria-hidden="true" />
+                </IconButton>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }

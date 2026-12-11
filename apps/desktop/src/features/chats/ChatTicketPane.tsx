@@ -19,6 +19,7 @@ export function ChatTicketPane({
   docked = true,
   projects,
   plans,
+  embedded = false,
   onSelect,
   onExpand,
   onClose,
@@ -30,6 +31,8 @@ export function ChatTicketPane({
   docked?: boolean;
   projects: readonly Project[];
   plans: Plan[];
+  /** True when mounted inside the unified Artifact Inspector (no duplicate border or global Escape). */
+  embedded?: boolean | undefined;
   /** Another ticket was opened from this one. */
   onSelect: (reference: string) => void;
   /** Take the ticket to the ticket workspace at full width. */
@@ -55,6 +58,7 @@ export function ChatTicketPane({
     closeRef.current = onClose;
   });
   useEffect(() => {
+    if (embedded) return;
     const onKey = (event: KeyboardEvent) => {
       if (!paneRef.current || paneRef.current.closest("[hidden]")) return;
       const target = event.target;
@@ -75,12 +79,17 @@ export function ChatTicketPane({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [embedded]);
   return (
-    <div className="chat-beside-ticket" ref={paneRef}>
+    <div
+      className="chat-beside-ticket"
+      ref={paneRef}
+      data-embedded={embedded ? "" : undefined}
+    >
       <StatusLineRegion>
         <TicketDetails
           selected={reference}
+          {...(embedded && { embedded })}
           mention={mention}
           expanded={false}
           docked={docked}

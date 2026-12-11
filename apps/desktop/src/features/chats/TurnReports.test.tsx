@@ -14,8 +14,13 @@ import {
   ChatClientContext,
   type TranscriptItem,
 } from "@/features/chats/client";
+import { draftOf } from "@/features/chats/drafts";
+import { ticketFor } from "@/features/tickets/open-ticket/parts/ticket-fixture";
+import { invoke } from "@tauri-apps/api/core";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { clearQuoteDrafts, quoteDraft } from "@/features/chats/quotes";
+import { setTranscriptDetail } from "@/features/chats/transcript-detail";
 import {
   chatState,
   createMockChatClient,
@@ -119,9 +124,9 @@ test("reasoning reads how long it took and opens its text; one without text leav
       reply,
     ],
   });
-  // Reasoning folds with the turn's steps.
+  // Reasoning folds with the turn's steps at one level under Worked.
   fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
-  fireEvent.click(document.querySelector<HTMLElement>(".chat-stretch-row")!);
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const row = screen.getByRole("button", {
     name: "Show reasoning, thought for 12 seconds",
   });
@@ -140,7 +145,15 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
     items: [you, plan("running")],
   });
   const pill = screen.getByRole("button", { name: /1 of 2 done/ });
+  expect(pill.textContent).toContain("Plan 1 of 2 done");
   expect(pill.textContent).toContain("Adding the limiter");
+  fireEvent.click(pill);
+  expect(
+    document
+      .querySelector('[data-slot="popover-content"]')
+      ?.getAttribute("data-side"),
+  ).toBe("top");
+  fireEvent.click(pill);
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
 
   client.push("c1", plan("ended"));
@@ -189,7 +202,7 @@ test("a finished plan is one row in its turn", async () => {
     ],
   });
   fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
-  fireEvent.click(document.querySelector<HTMLElement>(".chat-stretch-row")!);
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(screen.getByText("Plan · 2 of 2 done")).toBeTruthy();
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
 });
@@ -392,4 +405,882 @@ test("saving a merged final response sends all source IDs and joined text", asyn
       sourceIds: ["r1", "r2"],
     }),
   );
+});
+
+test("Find in Chat locates and highlights turn failure StopMarker text (T-UB710)", async () => {
+  await open({
+    chat: chatState({ id: "spend-cap-chat", title: "Spend Cap Repro" }),
+    items: [
+      { ...you, turn_id: "turn-1" },
+      {
+        id: "step-1",
+        at,
+        kind: "steps",
+        turn_id: "turn-1",
+        steps: [{ kind: "read", target: "src/app.ts", state: "done" }],
+      },
+      {
+        id: "fail-1",
+        at,
+        kind: "marker",
+        turn_id: "turn-1",
+        reason: "failed",
+        message: "You hit your spend cap.",
+      },
+    ],
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Find in Chat" }));
+  const search = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(search, { target: { value: "spend cap" } });
+
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  const stopLine = document.querySelector('[data-chat-search="fail-1"]');
+  expect(stopLine).not.toBeNull();
+  expect(stopLine?.textContent).toContain("You hit your spend cap.");
+  expect(stopLine?.hasAttribute("data-chat-active-match")).toBe(true);
+});
+
+test("user bubbles render inline code, file:line chips, and external Show more past 3 lines", async () => {
+  const watchers = new Map<Element, ResizeObserverCallback>();
+  const origObserver = window.ResizeObserver;
+  window.ResizeObserver = class {
+    #cb: ResizeObserverCallback;
+    constructor(cb: ResizeObserverCallback) {
+      this.#cb = cb;
+    }
+    observe(target: Element) {
+      watchers.set(target, this.#cb);
+    }
+    unobserve() {}
+    disconnect() {}
+  };
+  try {
+    await open({
+      chat: chatState({ id: "bubble-c", title: "User Bubble Check" }),
+      items: [
+        {
+          id: "u-chips",
+          at,
+          kind: "user",
+          text: "Wire `guard_dev_workspace()` into `storage.rs:43` and check src/tokens.ts:12 across lines.",
+          delivery: "delivered",
+        },
+      ],
+    });
+
+    const bubble = document.querySelector<HTMLElement>(".chat-you")!;
+    expect(bubble.querySelector("code.inline-code")?.textContent).toBe(
+      "guard_dev_workspace()",
+    );
+    expect(
+      within(bubble).getByRole("button", { name: "storage.rs:43" }),
+    ).toBeTruthy();
+    expect(
+      within(bubble).getByRole("button", { name: "src/tokens.ts:12" }),
+    ).toBeTruthy();
+
+    const clampBox = bubble.firstElementChild as HTMLElement;
+    clampBox.style.lineHeight = "24px";
+    Object.defineProperty(clampBox, "clientHeight", {
+      configurable: true,
+      value: 72,
+    });
+    Object.defineProperty(clampBox, "scrollHeight", {
+      configurable: true,
+      value: 72,
+    });
+    act(() => watchers.get(clampBox)?.([], {} as unknown as ResizeObserver));
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+    Object.defineProperty(clampBox, "scrollHeight", {
+      configurable: true,
+      value: 96,
+    });
+    act(() => watchers.get(clampBox)?.([], {} as unknown as ResizeObserver));
+    const more = screen.getByRole("button", { name: "Show more" });
+    expect(bubble.contains(more)).toBe(false);
+  } finally {
+    window.ResizeObserver = origObserver;
+  }
+});
+
+test("honors useTranscriptDetail() Summary / Standard / Verbose and excludes context-injection from step counts", async () => {
+  setTranscriptDetail("standard");
+  try {
+    await open({
+      chat: chatState({ id: "detail-density", title: "Density" }),
+      items: [
+        { ...you, turn_id: "turn-1" },
+        {
+          id: "turn-meta",
+          at,
+          kind: "turn",
+          turn_id: "turn-1",
+          outcome: "completed",
+          started_at: at,
+          ended_at: "2026-11-10T10:00:30Z",
+        },
+        {
+          id: "rs-density",
+          at,
+          kind: "reasoning",
+          turn_id: "turn-1",
+          state: "done",
+          started_at: 1_000,
+          ended_at: 5_000,
+          text: "Checked limiter bounds.",
+        },
+        {
+          id: "st-density",
+          at,
+          kind: "steps",
+          turn_id: "turn-1",
+          steps: [
+            {
+              kind: "other",
+              target: "context_injection",
+              description: "Injected frozen workflow guide",
+              state: "done",
+            },
+            {
+              kind: "read",
+              target: "src/app.ts",
+              targets: [{ text: "src/app.ts" }],
+              state: "done",
+            },
+            {
+              kind: "edit",
+              target: "src/app.ts",
+              targets: [{ text: "src/app.ts" }],
+              added_lines: 10,
+              removed_lines: 2,
+              state: "done",
+            },
+          ],
+        },
+        { ...reply, turn_id: "turn-1" },
+        {
+          id: "fail-density",
+          at,
+          kind: "marker",
+          turn_id: "turn-1",
+          reason: "failed",
+          message: "You hit your spend cap.",
+        },
+      ],
+    });
+
+    const fold = screen.getByRole("button", { name: "Worked for 30s" });
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    const count = fold.querySelector(".chat-turn-steps");
+    expect(count?.textContent).toBe("2 steps");
+    expect(fold.getAttribute("aria-describedby")).toBe(count?.id);
+    expect(screen.queryByText("Checked limiter bounds.")).toBeNull();
+
+    // Error failure banner stays visible & expanded in every density mode.
+    const errorBox = document.querySelector(".step-error-box");
+    expect(errorBox).not.toBeNull();
+    expect(errorBox?.textContent).toContain("You hit your spend cap.");
+
+    act(() => setTranscriptDetail("summary"));
+    expect(screen.queryByRole("button", { name: "Worked for 30s" })).toBeNull();
+    expect(
+      within(document.querySelector<HTMLElement>(".chat-col")!).getByText(
+        "Added the limiter.",
+      ),
+    ).toBeTruthy();
+    expect(document.querySelector(".step-error-box")).not.toBeNull();
+
+    act(() => setTranscriptDetail("verbose"));
+    expect(
+      screen
+        .getByRole("button", { name: "Worked for 30s" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(screen.getByText("Checked limiter bounds.")).toBeTruthy();
+  } finally {
+    setTranscriptDetail("standard");
+  }
+});
+
+test("expands edit inline diff sub-cards with typographic minus and single-row web citation pills", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "subcard-chat", title: "SubCards" }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            id: "st-subcards",
+            at,
+            kind: "steps",
+            turn_id: "turn-1",
+            steps: [
+              {
+                kind: "edit",
+                target: "src/storage.rs",
+                targets: [{ text: "src/storage.rs" }],
+                added_lines: 56,
+                removed_lines: 13,
+                state: "done",
+              },
+              {
+                kind: "web",
+                target: "WAL mode",
+                targets: [
+                  { text: "https://sqlite.org/wal.html", scope: "WAL mode" },
+                  { text: "https://docs.rs/rusqlite", scope: "busy_timeout" },
+                ],
+                state: "done",
+              },
+            ],
+          },
+          { ...reply, turn_id: "turn-1" },
+        ],
+      },
+    ],
+  });
+  vi.spyOn(client, "fileDiff").mockResolvedValue({
+    path: "src/storage.rs",
+    binary: false,
+    hunks: [
+      {
+        old_start: 40,
+        old_count: 1,
+        new_start: 40,
+        new_count: 2,
+        lines: [
+          { kind: "remove", text: "    run_migrations(path)?;" },
+          { kind: "add", text: "    guard_dev_workspace(path)?;" },
+          { kind: "add", text: "    run_migrations(path)?;" },
+        ],
+      },
+    ],
+  });
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^SubCards/ }));
+  await screen.findByRole("heading", { name: "SubCards" });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
+
+  const previewEditStep = screen.getByRole("button", {
+    name: /Preview Edited src\/storage\.rs, 56 lines added, 13 removed/,
+  });
+  const editStepRow = previewEditStep.closest(".chat-steps")!;
+  expect(editStepRow.textContent).toContain("+56 \u221213");
+  expect(editStepRow.textContent).not.toContain("+56 -13");
+
+  fireEvent.click(previewEditStep);
+  expect(
+    await screen.findByRole("region", {
+      name: "Unified diff for src/storage.rs",
+    }),
+  ).toBeTruthy();
+  const detailRegion =
+    document.querySelector(".step-detail-box")!.parentElement!;
+  expect(
+    within(detailRegion).queryByRole("button", { name: "Open src/storage.rs" }),
+  ).toBeNull();
+
+  const webStep = screen.getByRole("button", { name: /Searched/ });
+  fireEvent.click(webStep);
+  const pills = document.querySelectorAll(".web-source-pill");
+  expect(pills).toHaveLength(2);
+  expect(pills[0]?.textContent).toContain("sqlite.org");
+  expect(pills[1]?.textContent).toContain("docs.rs");
+
+  const fullDiffBtn = screen.getByRole("button", { name: /Open full diff/ });
+  fireEvent.click(fullDiffBtn);
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "Changes", selected: true }),
+  ).toBeTruthy();
+  expect(
+    within(inspector)
+      .getByRole("button", { name: "storage.rs" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  expect(
+    await within(inspector).findByRole("region", {
+      name: "Unified diff for src/storage.rs",
+    }),
+  ).toBeTruthy();
+});
+
+test("turn actions bar offers Copy, Save as Document, and Quote alongside flat ReceiptRow", async () => {
+  clearQuoteDrafts();
+  try {
+    await open({
+      chat: chatState({ id: "quote-chat", title: "Quote Check" }),
+      items: [
+        { ...you, turn_id: "turn-1" },
+        {
+          id: "rec-1",
+          at,
+          kind: "records",
+          turn_id: "turn-1",
+          changes: [
+            {
+              kind: "status",
+              reference: "T-UB717",
+              title: "Calm UI",
+              from: "In progress",
+              to: "Done",
+            },
+          ],
+        },
+        {
+          ...reply,
+          turn_id: "turn-1",
+          text: "Completed the limiter update cleanly.",
+        },
+      ],
+    });
+
+    const receiptRow = document.querySelector(".chat-records");
+    expect(receiptRow?.textContent).toContain("Moved T-UB717 to Done");
+
+    const bar = document.querySelector(".turn-actions-bar");
+    expect(bar).not.toBeNull();
+    expect(
+      within(bar as HTMLElement).getByRole("button", { name: "Copy response" }),
+    ).toBeTruthy();
+    expect(
+      within(bar as HTMLElement).getByRole("button", {
+        name: "Save as Document",
+      }),
+    ).toBeTruthy();
+
+    const quoteBtn = within(bar as HTMLElement).getByRole("button", {
+      name: "Quote",
+    });
+    fireEvent.click(quoteBtn);
+    expect(quoteDraft("quote-chat")).toHaveLength(1);
+    expect(quoteDraft("quote-chat")[0]?.text).toBe(
+      "Completed the limiter update cleanly.",
+    );
+  } finally {
+    clearQuoteDrafts();
+  }
+});
+
+test("context-injection-only turn omits empty Worked fold in standard density and reveals it in verbose", async () => {
+  setTranscriptDetail("standard");
+  try {
+    await open({
+      chat: chatState({ id: "ctx-only", title: "Context Only" }),
+      items: [
+        { ...you, turn_id: "turn-1" },
+        {
+          id: "ctx-step",
+          at,
+          kind: "steps",
+          turn_id: "turn-1",
+          steps: [
+            {
+              kind: "other",
+              target: "context_injection",
+              description: "Injected workspace context",
+              state: "done",
+            },
+          ],
+        },
+        { ...reply, turn_id: "turn-1" },
+      ],
+    });
+    expect(screen.queryByRole("button", { name: /^Worked/ })).toBeNull();
+
+    act(() => setTranscriptDetail("verbose"));
+    expect(screen.getByRole("button", { name: /^Worked/ })).toBeTruthy();
+  } finally {
+    setTranscriptDetail("standard");
+  }
+});
+
+test("Find in Chat reaches ReceiptRow and sub_agents_stopped marker anchors", async () => {
+  const client = await open({
+    chat: chatState({ id: "find-receipt-chat", title: "Receipt Search" }),
+    items: [
+      { ...you, turn_id: "turn-1" },
+      {
+        id: "rec-find",
+        at,
+        kind: "records",
+        turn_id: "turn-1",
+        changes: [
+          {
+            kind: "document",
+            document_id: "doc-reset",
+            title: "Reset guide",
+          },
+        ],
+      },
+      { ...reply, turn_id: "turn-1", text: "Done." },
+      {
+        id: "stop-sa-marker",
+        at,
+        kind: "marker",
+        reason: "sub_agents_stopped",
+        count: 2,
+      },
+    ],
+  });
+  expect(client).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Find in Chat" }));
+  const searchInput = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.change(searchInput, { target: { value: "Created Reset guide" } });
+  expect(
+    document.querySelector('[data-chat-search^="receipt-change:"]'),
+  ).not.toBeNull();
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+
+  fireEvent.change(searchInput, { target: { value: "2 sub-agents" } });
+  expect(
+    document.querySelector('[data-chat-search="stop-sa-marker"]'),
+  ).not.toBeNull();
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+});
+
+test("StepDetail reports fileDiff rejections, notes baseline_missing and binary diffs, and non-submit composer buttons have type=button", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "step-err-chat",
+          title: "Diff Notes",
+          activity: "working",
+          context: {
+            used: 124_000,
+            window: 200_000,
+            categories: [{ name: "Messages", tokens: 100_000 }],
+            compacts_at: 167_000,
+            at: Date.now(),
+          },
+        }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            id: "st-diffs",
+            at,
+            kind: "steps",
+            turn_id: "turn-1",
+            steps: [
+              {
+                kind: "edit",
+                target: "src/rejected.ts",
+                targets: [{ text: "src/rejected.ts" }],
+                state: "done",
+              },
+              {
+                kind: "create",
+                target: "src/new-file.ts",
+                targets: [{ text: "src/new-file.ts" }],
+                state: "done",
+              },
+              {
+                kind: "edit",
+                target: "assets/logo.png",
+                targets: [{ text: "assets/logo.png" }],
+                state: "done",
+              },
+            ],
+          },
+          { ...reply, turn_id: "turn-1" },
+        ],
+      },
+    ],
+  });
+  vi.spyOn(client, "fileDiff").mockImplementation(async (_id, path) => {
+    if (path === "src/rejected.ts") throw new Error("bridge timeout");
+    if (path === "src/new-file.ts")
+      return { path, binary: false, baseline_missing: true, hunks: [] };
+    if (path === "assets/logo.png")
+      return { path, binary: true, baseline_missing: false, hunks: [] };
+    return { path, binary: false, hunks: [] };
+  });
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Diff Notes/ }));
+  await screen.findByRole("heading", { name: "Diff Notes" });
+
+  // Non-submit buttons inside form.chat-composer carry explicit type="button".
+  const composerForm = document.querySelector("form.chat-composer")!;
+  expect(
+    composerForm.querySelector("[data-context-count]")?.getAttribute("type"),
+  ).toBe("button");
+  expect(
+    within(composerForm as HTMLElement)
+      .getByRole("button", { name: "More ways to send" })
+      .getAttribute("type"),
+  ).toBe("button");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edited 2 files and created 1 file" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Preview Edited src\/rejected\.ts/ }),
+  );
+  const alert = await screen.findByRole("alert");
+  expect(alert.className).toContain("chat-fine");
+  expect(alert.textContent).toContain("Couldn't load the diff");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Preview Created src\/new-file\.ts/ }),
+  );
+  expect(
+    await screen.findByText("No previous version is available for this diff."),
+  ).toBeTruthy();
+  expect(
+    screen.getAllByRole("button", { name: "Open src/new-file.ts" }),
+  ).toHaveLength(2);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Preview Edited assets\/logo\.png/ }),
+  );
+  expect(await screen.findByText("Binary file changed.")).toBeTruthy();
+  expect(
+    screen.getAllByRole("button", { name: "Open assets/logo.png" }),
+  ).toHaveLength(2);
+});
+
+test("renders compact WorkspaceEntityCard alongside ReceiptRow and opens ChatTicketPane in inspector", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "receipt-card-chat", title: "Receipt Card" }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            id: "rec-1",
+            at,
+            kind: "records",
+            turn_id: "turn-1",
+            changes: [
+              {
+                kind: "status",
+                reference: "T-UB692",
+                title: "Guard dev workspace DB",
+                from: "Todo",
+                to: "In review",
+              },
+            ],
+          },
+          { ...reply, turn_id: "turn-1" },
+        ],
+      },
+    ],
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "show_ticket") {
+      return ticketFor("T-UB692", {
+        title: "Guard dev workspace DB",
+        status: "In review",
+      });
+    }
+    return null;
+  });
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads
+          primed={{
+            ticket: ticketFor("T-UB692", {
+              title: "Guard dev workspace DB",
+              status: "In review",
+            }),
+          }}
+        >
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Receipt Card/ }));
+  await screen.findByRole("heading", { name: "Receipt Card" });
+
+  const recordsRow = document.querySelector(".chat-records");
+  expect(recordsRow?.textContent).toContain("Moved T-UB692 to In review");
+
+  const card = document.querySelector(".chat-records-group .rich-entity-card");
+  expect(card).not.toBeNull();
+  expect(
+    within(card as HTMLElement).getByText("Guard dev workspace DB"),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Open T-UB692" }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "T-UB692", selected: true }),
+  ).toBeTruthy();
+});
+
+test("visual card Send to Chat populates composer draft without auto-submitting", async () => {
+  const visualJson = JSON.stringify({
+    title: "Smoke Metrics",
+    kpis: [{ label: "Suites", value: "18" }],
+    prompt: "Run follow-up verification on T-UB692.",
+  });
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "visual-draft-chat", title: "Visual Draft" }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            ...reply,
+            turn_id: "turn-1",
+            text: ["```visual", visualJson, "```"].join("\n"),
+          },
+        ],
+      },
+    ],
+  });
+  const sendSpy = vi.spyOn(client, "send");
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Visual Draft/ }));
+  await screen.findByText("Smoke Metrics");
+
+  fireEvent.click(screen.getByRole("button", { name: "Send to Chat" }));
+  expect(draftOf(client, "visual-draft-chat").snapshot().text).toBe(
+    "Run follow-up verification on T-UB692.",
+  );
+  const input = document.querySelector<HTMLTextAreaElement>(
+    ".chat-composer textarea",
+  );
+  expect(input?.value).toBe("Run follow-up verification on T-UB692.");
+  expect(sendSpy).not.toHaveBeenCalled();
+});
+
+test("2-up PNG and PDF proof grid in assistant response opens Preview tab in Artifact inspector", async () => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "resolve_attachment_uri") {
+      const target = (args as { uri?: string }).uri ?? "";
+      if (target.endsWith("att-pdf")) {
+        return {
+          id: "att-pdf",
+          display_name: "audit-report.pdf",
+          original_filename: "audit-report.pdf",
+          size_bytes: 4096,
+          kind: "local_snapshot",
+          locator: "att-pdf/audit-report.pdf",
+        };
+      }
+    }
+    return null;
+  });
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "proof-chat", title: "Proof Grid" }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            ...reply,
+            turn_id: "turn-1",
+            text: [
+              "![Before](before.png)",
+              "",
+              "[Audit PDF](ticketd://attachment/workspace/att-pdf)",
+            ].join("\n"),
+          },
+        ],
+      },
+    ],
+  });
+  vi.spyOn(client, "readLocalImage").mockResolvedValue(
+    "data:image/png;base64,YmVmb3Jl",
+  );
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Proof Grid/ }));
+  await screen.findByRole("heading", { name: "Proof Grid" });
+
+  await waitFor(() => {
+    const grid = document.querySelector(".rich-media-group .rich-media-grid");
+    expect(grid).not.toBeNull();
+    expect(within(grid as HTMLElement).getByText("PNG")).toBeTruthy();
+    expect(
+      [...(grid as HTMLElement).querySelectorAll(".rich-media-badge")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["PNG", "PDF"]);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Open Audit PDF" }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
+});
+
+test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, opens Changes diff, and runs Open PR ↗", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-git-turn",
+          title: "Git Commit Card Chat",
+          folder: {
+            path: "/repo/ticketd",
+            missing: false,
+            managed: false,
+            branch: { kind: "branch", name: "chat-7277" },
+          },
+        }),
+        items: [
+          { ...you, turn_id: "turn-1" },
+          {
+            id: "steps-git",
+            at,
+            kind: "steps",
+            turn_id: "turn-1",
+            steps: [
+              {
+                kind: "edit",
+                state: "done",
+                target: "src/storage.rs",
+                targets: [{ text: "src/storage.rs" }],
+                added_lines: 42,
+                removed_lines: 8,
+              },
+              {
+                kind: "run",
+                state: "done",
+                target: 'git commit -m "perf: enable WAL checkpoint"',
+                command: 'git commit -m "perf: enable WAL checkpoint"',
+                output:
+                  "[chat-7277 a4f2c91] perf: enable WAL checkpoint\n 1 file changed, 42 insertions(+), 8 deletions(-)",
+                exit_code: 0,
+              },
+              {
+                kind: "run",
+                state: "done",
+                target: "cargo test",
+                command: "cargo test",
+                result: "passed",
+                exit_code: 0,
+              },
+            ],
+          },
+          {
+            id: "files-1",
+            at,
+            kind: "files",
+            turn_id: "turn-1",
+            state: "ended",
+            files: [
+              {
+                path: "src/storage.rs",
+                open_path: "/repo/ticketd/src/storage.rs",
+                kind: "modified",
+                confirmed: true,
+                added_lines: 42,
+                removed_lines: 8,
+              },
+            ],
+          },
+          { ...reply, turn_id: "turn-1" },
+        ],
+      },
+    ],
+    gitStatus: {
+      "c-git-turn": {
+        is_git_repo: true,
+        branch: "chat-7277",
+        detached: false,
+        ahead: 1,
+        behind: 0,
+        dirty_count: 0,
+        staged_count: 0,
+        pr_url: "https://github.com/org/repo/compare/chat-7277?expand=1",
+      },
+    },
+  });
+  vi.spyOn(client, "fileDiff").mockResolvedValue({
+    path: "/repo/ticketd/src/storage.rs",
+    binary: false,
+    hunks: [],
+  });
+  const openPrSpy = vi.spyOn(client, "gitOpenPr");
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Git Commit Card Chat/ }),
+  );
+  await screen.findByRole("heading", { name: "Git Commit Card Chat" });
+
+  const card = await screen.findByRole("article", { name: "Commit a4f2c91" });
+  expect(within(card).getByText("a4f2c91").className).toContain("git-sha-pill");
+  expect(within(card).getByText("perf: enable WAL checkpoint")).toBeTruthy();
+  expect(within(card).getByText("↑1")).toBeTruthy();
+  expect(card.querySelector(".git-commit-meta")?.textContent).toBe(
+    "1 file (+42 \u22128)",
+  );
+  expect(card.querySelector('[data-slot="status-dot"]')).toBeTruthy();
+  expect(within(card).getByText(/passed/)).toBeTruthy();
+
+  fireEvent.click(within(card).getByRole("button", { name: "Open PR ↗" }));
+  await waitFor(() => {
+    expect(openPrSpy).toHaveBeenCalledWith("c-git-turn", "chat-7277");
+  });
+
+  fireEvent.click(within(card).getByRole("button", { name: "View diff" }));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(within(inspector).getByRole("tab", { name: "Changes" })).toBeTruthy();
 });

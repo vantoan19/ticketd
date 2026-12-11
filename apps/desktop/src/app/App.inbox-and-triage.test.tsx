@@ -48,6 +48,9 @@ import { applyTokens } from "@/test/motion-tokens";
 import {
   bridge,
   bulkTicket,
+  findChatContextTrigger,
+  openChatContext,
+  openLinkedTicketFromHeader,
   renderBulk,
   setupAppTestLifecycle,
   viewportState,
@@ -376,7 +379,7 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
   expect(
     await within(pane).findByRole("button", { name: /Known Chat,/ }),
   ).toBeTruthy();
-  expect(within(pane).getByText("1")).toBeTruthy();
+  expect(within(within(pane).getByRole("banner")).getByText("1")).toBeTruthy();
   list.mockRejectedValueOnce(new Error("Synthetic read failure"));
   await act(async () => client.patch("known", { title: "Known Chat" }));
   expect(
@@ -385,7 +388,7 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
   expect(
     within(pane).getByRole("button", { name: /Known Chat,/ }),
   ).toBeTruthy();
-  expect(within(pane).getByText("1")).toBeTruthy();
+  expect(within(within(pane).getByRole("banner")).getByText("1")).toBeTruthy();
   fireEvent.click(within(pane).getByRole("button", { name: "Retry" }));
   await vi.waitFor(() =>
     expect(within(pane).queryByRole("button", { name: "Retry" })).toBeNull(),
@@ -395,7 +398,7 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
 test.each([
   { action: "Retry", edited: false },
   { action: "Retry", edited: true },
-  { action: "Send", edited: true },
+  { action: "Start Chat", edited: true },
 ])(
   "New Chat $action uses the intended creation request (edited: $edited)",
   async ({ action, edited }) => {
@@ -432,7 +435,7 @@ test.each([
     }
     fireEvent.click(screen.getByRole("button", { name: action }));
     await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
-    if (action === "Send") {
+    if (action === "Start Chat") {
       expect(create.mock.calls[1]?.[0].command_id).not.toBe(
         create.mock.calls[0]?.[0].command_id,
       );
@@ -2253,9 +2256,7 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
   fireEvent.click(
     await screen.findByRole("button", { name: /^Approve the first ticket/ }),
   );
-  const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
-  chip.focus();
-  fireEvent.click(chip);
+  const trigger = await openLinkedTicketFromHeader("T-KQ1", "First");
 
   const heading = await screen.findByRole("heading", { name: "T-KQ1" });
   expect(document.activeElement).toBe(heading);
@@ -2268,10 +2269,19 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
       ?.hasAttribute("data-chat-beside"),
   ).toBe(true);
   // The Chat never moves, so its transcript scroll, sub-agent views and
-  // pending state stay: the very same chip element is still mounted.
-  const sameChip = screen.getByRole("button", { name: "Open T-KQ1 First" });
-  expect(sameChip).toBe(chip);
-  expect(sameChip.getAttribute("aria-current")).toBe("true");
+  // pending state stay: the header context trigger stays mounted and its
+  // linked chip marks T-KQ1 as current.
+  expect(await findChatContextTrigger()).toBe(trigger);
+  const contextDialog = await openChatContext();
+  expect(
+    within(contextDialog)
+      .getByRole("button", { name: "Open T-KQ1 First" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  fireEvent.keyDown(contextDialog, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
+  );
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
   expect(

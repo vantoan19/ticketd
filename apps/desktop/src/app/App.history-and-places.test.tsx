@@ -23,7 +23,14 @@ vi.mock(
   async () => (await import("./app-test-mocks")).codeMirrorMock,
 );
 
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
@@ -35,7 +42,10 @@ import {
   bridge,
   bulkTicket,
   counted,
+  findChatContextTrigger,
   graphAvailability,
+  openChatContext,
+  openLinkedTicketFromHeader,
   projectForRemote,
   setupAppTestLifecycle,
   viewportState,
@@ -298,9 +308,7 @@ test("Chats keeps the open Chat, its unsent draft and the ticket beside it acros
   fireEvent.change(await screen.findByLabelText(/^Message /), {
     target: { value: "Unsent words" },
   });
-  await user.click(
-    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
-  );
+  await openLinkedTicketFromHeader("T-KQ1", "First");
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: "Files" }));
@@ -666,14 +674,22 @@ test("Back first closes a ticket beside its Chat, then leaves the Chat", async (
   fireEvent.click(
     await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
   );
-  const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
-  fireEvent.click(chip);
+  await openLinkedTicketFromHeader("T-KQ1", "First");
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
   fireEvent.keyDown(document.body, altBack);
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
   expect(chats.getAttribute("aria-current")).toBe("page");
-  expect(chip.getAttribute("aria-current")).toBeNull();
+  const contextAfterBack = await openChatContext();
+  expect(
+    within(contextAfterBack)
+      .getByRole("button", { name: "Open T-KQ1 First" })
+      .getAttribute("aria-current"),
+  ).toBeNull();
+  fireEvent.keyDown(contextAfterBack, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
+  );
 
   // Forward opens it again; Back twice leaves Chats for where it began.
   fireEvent.keyDown(document.body, altForward);
@@ -728,9 +744,7 @@ test("Escape closes a menu over a ticket beside a Chat first, and the ticket sta
   fireEvent.click(
     await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
-  );
+  await openLinkedTicketFromHeader("T-KQ1", "First");
   await screen.findByRole("heading", { name: "T-KQ1" });
 
   fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
@@ -1436,9 +1450,7 @@ test("Back never restores a ticket beside a different Chat opened meanwhile", as
   );
   await user.click(await screen.findByRole("button", { name: "Chats" }));
   await user.click(await screen.findByRole("button", { name: /^Chat Alpha/ }));
-  await user.click(
-    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
-  );
+  await openLinkedTicketFromHeader("T-KQ1", "First");
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: "Files" }));
@@ -1775,9 +1787,7 @@ test("Back and Forward step through a ticket opened from an Inbox Chat", async (
   fireEvent.click(
     await screen.findByRole("button", { name: /^Inbox history chat/ }),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Open T-KQ1 First" }),
-  );
+  await openLinkedTicketFromHeader("T-KQ1", "First");
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
   // Back closes the ticket beside the Inbox Chat.
@@ -1837,48 +1847,79 @@ test("a linked ticket takes the Chat details slot and gives it back on Escape or
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
+  const liveRadio = within(rail).getByRole("radio", { name: "Live" });
+  fireEvent.click(liveRadio);
+  expect(liveRadio.getAttribute("aria-checked")).toBe("true");
+  const conversation = screen.getByRole("region", { name: chat.chat.title });
+  const contextTrigger = await findChatContextTrigger(conversation);
+
+  contextTrigger.focus();
+  await openLinkedTicketFromHeader("T-AX215", "Linked ticket", conversation);
+  await screen.findByRole("heading", { name: "T-AX215" });
+  expect(
+    screen.queryByRole("complementary", { name: "Chat details" }),
+  ).toBeNull();
+  contextTrigger.focus();
+  fireEvent.keyDown(contextTrigger, { key: "Escape" });
+  expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull();
+  const restored = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  expect(
+    within(restored)
+      .getByRole("radio", { name: "Live" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(document.activeElement).toBe(contextTrigger);
+
+  // Embedded TicketHeader omits redundant Close ticket details; Back returns to Chat details and Close Artifact inspector dismisses both.
+  await openLinkedTicketFromHeader("T-AX215", "Linked ticket", conversation);
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).queryByRole("button", { name: "Close ticket details" }),
+  ).toBeNull();
   fireEvent.click(
-    within(rail).getByRole("button", {
-      name: "Collapse Review request scheduling",
+    within(inspector).getByRole("button", { name: "Back to Chat details" }),
+  );
+  expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull();
+  const backRail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  expect(
+    within(backRail)
+      .getByRole("radio", { name: "Live" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+
+  await openLinkedTicketFromHeader("T-AX215", "Linked ticket", conversation);
+  const inspectorAgain = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  fireEvent.click(
+    within(inspectorAgain).getByRole("button", {
+      name: "Close Artifact inspector",
     }),
   );
-  const conversation = screen.getByRole("region", { name: chat.chat.title });
-  const chip = within(conversation).getByRole("button", {
-    name: "Open T-AX215 Linked ticket",
+  expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull();
+  expect(
+    screen.queryByRole("complementary", { name: "Chat details" }),
+  ).toBeNull();
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Show Chat details/ }),
+  );
+  const reopenedRail = await screen.findByRole("complementary", {
+    name: "Chat details",
   });
-
-  for (const dismiss of [
-    () => {
-      chip.focus();
-      fireEvent.keyDown(chip, { key: "Escape" });
-    },
-    () =>
-      fireEvent.click(
-        screen.getByRole("button", { name: "Close ticket details" }),
-      ),
-  ]) {
-    chip.focus();
-    fireEvent.click(chip);
-    await screen.findByRole("heading", { name: "T-AX215" });
-    expect(
-      screen.queryByRole("complementary", { name: "Chat details" }),
-    ).toBeNull();
-    dismiss();
-    expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull();
-    const restored = await screen.findByRole("complementary", {
-      name: "Chat details",
-    });
-    expect(
-      within(restored).getByRole("button", {
-        name: "Expand Review request scheduling",
-      }),
-    ).toBeTruthy();
-    expect(document.activeElement).toBe(chip);
-  }
+  expect(
+    within(reopenedRail)
+      .getByRole("radio", { name: "Live" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
   expect(stop).not.toHaveBeenCalled();
 
-  chip.focus();
-  fireEvent.click(chip);
+  await openLinkedTicketFromHeader("T-AX215", "Linked ticket", conversation);
   await screen.findByRole("heading", { name: "T-AX215" });
   const composer = within(conversation).getByRole("textbox");
   composer.focus();

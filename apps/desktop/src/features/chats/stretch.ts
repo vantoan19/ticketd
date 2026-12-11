@@ -1,4 +1,19 @@
-import type { TurnRow } from "@/features/chats/model";
+import type { TurnRow, ViewStep } from "@/features/chats/model";
+
+const CONTEXT_INJECTION_PATTERN =
+  /context[_\s-]?inject(?:ion|ed|ing)?|inject(?:ed|ing)\s+(?:workspace\s+|harness\s+|system\s+)?context|frozen\s+workflow\s+guide/i;
+
+/** Internal context-injection and plan bookkeeping steps never count toward user tool totals. */
+export function isContextInjectionStep(step: ViewStep): boolean {
+  if (step.variant === "plan") return true;
+  if (step.kind !== "other") return false;
+  return (
+    CONTEXT_INJECTION_PATTERN.test(step.target) ||
+    Boolean(
+      step.description && CONTEXT_INJECTION_PATTERN.test(step.description),
+    )
+  );
+}
 
 /**
  * A stretch: the work between two progress notes (or a note and the turn's
@@ -99,6 +114,10 @@ export function stretchWords(rows: TurnRow[]): string {
       else note(change.reference, change.reference);
     } else if (row.kind === "step") {
       const step = row.step;
+      if (isContextInjectionStep(step)) {
+        if (step.kind === "run" && step.variant === "plan") planned = true;
+        continue;
+      }
       const named = (step.targets ?? []).map((target) => target.text);
       // A step with no target still counts once.
       const ids = named.length ? named : [row.key];

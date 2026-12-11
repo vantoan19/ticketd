@@ -648,12 +648,12 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
     },
   );
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+    expect(screen.getByRole("button", { name: "Start Chat" })).toHaveProperty(
       "disabled",
       false,
     ),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start Chat" }));
   expect(create).toHaveBeenCalledTimes(1);
 
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));

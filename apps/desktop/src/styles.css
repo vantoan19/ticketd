@@ -788,8 +788,21 @@
   font-weight: 400;
   line-height: 14px;
 }
-.ui-button[data-size="compact-wrap"] {
+.ui-button:is(
+  [data-size="compact"],
+  [data-size="compact-wrap"],
+  [data-size="compact-responsive"]
+) {
+  font-size: var(--text-meta);
   line-height: var(--text-ui-line);
+}
+.ui-button:where(
+  .ui-button-primary,
+  .ui-button-outline,
+  .ui-button-secondary,
+  .ui-button-ghost-destructive
+) {
+  font-weight: 500;
 }
 .ui-button:focus-visible {
   outline: 2px solid var(--ring);
@@ -833,7 +846,6 @@
 .ui-button-primary {
   color: var(--primary-foreground);
   background: var(--primary);
-  box-shadow: var(--shadow-small);
 }
 .ui-button-primary:hover {
   background: var(--primary-hover);
@@ -841,7 +853,7 @@
 .ui-button-outline {
   color: var(--foreground);
   background: var(--surface);
-  box-shadow: var(--shadow-small);
+  box-shadow: var(--shadow-border-base);
 }
 .ui-button-paper {
   color: var(--foreground);
@@ -853,10 +865,9 @@
   background: color-mix(in srgb, var(--segmented-thumb), var(--foreground) 4%);
 }
 .ui-button-outline:hover,
-.ui-button-secondary:hover,
 .ui-button-ghost:hover {
   color: var(--foreground);
-  background: var(--accent);
+  background: var(--hover);
 }
 .ui-button-ghost:where(
     .ui-button-quiet,
@@ -867,9 +878,12 @@
 }
 .ui-button-secondary {
   color: var(--foreground);
-  background: var(--recessed);
+  background: var(--secondary);
   /* Recessed matches a dark card surface, so the edge keeps it visible. */
   box-shadow: var(--shadow-border-base);
+}
+.ui-button-secondary:hover {
+  background: var(--accent);
 }
 .ui-button-ghost {
   color: var(--muted-foreground);
@@ -1187,7 +1201,12 @@
   overflow: clip;
   padding: 8px;
 }
-.ui-menu {
+.ui-menu,
+.ui-popover:is(
+  [data-variant="list"],
+  [data-variant="constrained-list"],
+  [data-variant="compact-list"]
+) {
   box-shadow: var(--shadow-menu);
 }
 /* Dark: the menu's ring falls on the black under-ring and vanishes against a
@@ -1404,7 +1423,8 @@ body:has([data-slot="dialog-overlay"])
 [data-slot="command-list"] {
   isolation: isolate;
 }
-:is(.ui-menu, .ui-popover, [data-slot="command-list"]) [data-slot="glide"] {
+:is(.ui-menu, .ui-popover, [data-slot="command-list"])
+  [data-slot="glide"]:not(:where([data-slot="segmented-control"] *)) {
   background: var(--accent);
 }
 /* Paper & Dot menu container, full-bleed 1px hairlines, and destructive hover. */
@@ -3247,23 +3267,22 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-size: var(--text-doc);
   line-height: var(--text-doc-line);
 }
-/* Reply headings (DESIGN 15): h1-h3 at the reading size, h4-h6 and a paragraph
-   that is only bold (boldOnly) at the body size; both 600 on the body's line
-   height. A heading groups with what follows: space above, little below. */
+.chat-ai .markdown-document code.inline-code {
+  line-height: inherit;
+}
+/* Reply headings use the conversation's reading measure and gain emphasis
+   through weight. An expanded Chat gives the top heading more room. */
 .chat-ai .markdown-document :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
   color: var(--foreground);
   font-size: var(--text-doc);
   font-weight: 600;
   line-height: var(--text-doc-line);
-  letter-spacing: normal;
+  letter-spacing: -0.01em;
 }
-.chat-ai .markdown-document :is(h1, h2, h3) {
-  font-size: var(--text-reading);
-}
-.chat-ai .markdown-document > * + :is(h1, h2, h3) {
-  margin-top: 24px;
-}
-.chat-ai .markdown-document > * + :is(h4, h5, h6, p[data-bold-only]) {
+.chat-ai
+  .markdown-document
+  > *
+  + :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
   margin-top: 20px;
 }
 .chat-ai .markdown-document > :is(h1, h2, h3) + * {
@@ -3271,6 +3290,12 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 .chat-ai .markdown-document > :is(h4, h5, h6, p[data-bold-only]) + * {
   margin-top: 4px;
+}
+.chat-ai
+  .markdown-document
+  > :is(h1, h2, h3, h4, h5, h6)
+  + .markdown-table-scroll {
+  margin-top: 16px;
 }
 .chat-pane[data-expanded] .chat-ai .markdown-document {
   font-size: var(--text-reading);
@@ -3280,11 +3305,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .chat-pane[data-expanded]
   .chat-ai
   .markdown-document
-  :is(h4, h5, h6, p[data-bold-only]) {
+  :is(h2, h3, h4, h5, h6, p[data-bold-only]) {
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
 }
-.chat-pane[data-expanded] .chat-ai .markdown-document :is(h1, h2, h3) {
+.chat-pane[data-expanded] .chat-ai .markdown-document h1 {
   font-size: var(--text-reading-heading);
   line-height: var(--text-reading-heading-line);
 }
@@ -3447,6 +3472,29 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   align-items: center;
   gap: 2px;
 }
+.chat-ai .markdown-code-block {
+  box-shadow: var(--shadow-border-base);
+}
+.chat-ai .markdown-code-block > .markdown-block-toolbar {
+  padding-inline: 12px 8px;
+  border-bottom: 1px solid var(--group-hairline);
+  font-family: var(--font-mono);
+}
+.chat-ai .markdown-document .markdown-code-block pre {
+  padding: 10px 16px;
+}
+.chat-ai
+  .markdown-code-block
+  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.chat-ai .markdown-code-block :is(.hljs-title, .hljs-function, .hljs-number) {
+  color: var(--foreground);
+}
+.chat-ai .markdown-code-block :is(.hljs-string, .hljs-attr, .hljs-comment) {
+  color: var(--muted-foreground);
+}
 .markdown-check {
   display: inline-flex;
   align-items: center;
@@ -3589,6 +3637,25 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :is(.markdown-document, .rich-document) td {
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
+.chat-ai .markdown-table-scroll {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+.chat-ai .markdown-table-scroll table {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.chat-ai .markdown-table-scroll :is(th, td) {
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+.chat-ai .markdown-table-scroll th {
+  background: var(--well);
+  line-height: var(--text-meta-line);
+}
+.chat-ai .markdown-table-scroll tbody tr:last-child > td {
+  box-shadow: none;
+}
 /* A done item's words are muted and struck. A tight item's line is a
    background that draws from the start of the text (text-decoration cannot be
    drawn); the transition sits on the done state, so only checking moves and
@@ -3637,6 +3704,60 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .mermaid-block > .markdown-block-toolbar {
   background: var(--recessed);
   box-shadow: 0 1px 0 0 var(--border);
+}
+.chat-ai .mermaid-block {
+  container: mermaid-block / inline-size;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+.chat-ai .mermaid-block > .markdown-block-toolbar {
+  min-height: 40px;
+  padding-inline: 12px 8px;
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+.chat-ai .mermaid-block > .mermaid-viewer {
+  padding-block: 12px;
+}
+.chat-ai .mermaid-block > .markdown-block-toolbar .ui-button {
+  width: 24px;
+  height: 24px;
+}
+.mermaid-block :is(.mermaid-caption, [data-slot="copy-caption"]) {
+  display: none;
+}
+@container mermaid-block (min-width: 300px) {
+  .chat-ai
+    .mermaid-block
+    > .markdown-block-toolbar
+    .ui-button:has(> :is(.mermaid-caption, [data-slot="copy-caption"])) {
+    width: auto;
+    min-inline-size: 68px;
+    gap: 4px;
+    padding-inline: 6px;
+    font-size: var(--text-caption);
+    line-height: var(--text-caption-line);
+    font-weight: 400;
+  }
+  .chat-ai
+    .mermaid-block
+    > .markdown-block-toolbar
+    :is(.mermaid-caption, [data-slot="copy-caption"]) {
+    display: inline;
+  }
+}
+.chat-ai .mermaid-block > .markdown-block-toolbar .ui-button svg {
+  width: 12px;
+  height: 12px;
+}
+@media (pointer: coarse) {
+  .chat-ai
+    :is(.mermaid-block, .markdown-code-block)
+    > .markdown-block-toolbar
+    .ui-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 .mermaid-canvas {
   width: 100%;

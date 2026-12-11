@@ -46,12 +46,22 @@ function Reading({
   columnKey?: string;
 }) {
   const [id] = useState(() => chatId ?? `c${++chatCount}`);
-  const { root, content, following, onScroll } = useTranscriptScroll(id);
+  const { root, content, following, onScroll, reading } =
+    useTranscriptScroll(id);
   return (
     <>
       <div ref={root} data-testid="box" onScroll={onScroll}>
         <div key={columnKey} ref={content} />
       </div>
+      <button
+        type="button"
+        onClick={() => {
+          const match = root.current?.firstElementChild;
+          if (match instanceof HTMLElement) reading.jump?.(match);
+        }}
+      >
+        Jump to match
+      </button>
       <p data-testid="state">{following ? "following" : "stopped"}</p>
     </>
   );
@@ -91,6 +101,20 @@ function wheelUp(box: HTMLElement, to: number) {
   box.scrollTop = to;
   fireEvent.scroll(box);
 }
+
+test.each([
+  { height: 200, content: 100, expected: "following" },
+  { height: 200, content: 1000, expected: "stopped" },
+])(
+  "jumping to a match leaves the transcript $expected",
+  ({ height, content, expected }) => {
+    const { box, column, state, view } = setup();
+    size(box, height, content);
+    resized(column);
+    fireEvent.click(view.getByRole("button", { name: "Jump to match" }));
+    expect(state()).toBe(expected);
+  },
+);
 
 test("content that grows before the scroll event lands keeps following", () => {
   const { box, column, state } = setup();

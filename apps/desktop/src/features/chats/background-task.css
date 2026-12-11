@@ -56,18 +56,19 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--background);
+  padding: 0 16px 12px;
+  background: var(--surface);
 }
 .task-log-gone {
-  padding: 16px var(--chat-gutter);
+  padding: 16px 0;
   color: var(--muted-foreground);
 }
 .task-log-head {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px var(--chat-gutter) 12px;
+  gap: 4px;
+  padding: 8px 0 6px;
 }
 .task-log-title-row {
   display: flex;
@@ -106,7 +107,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  padding-left: 24px;
+  padding-inline-start: 24px;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
@@ -121,6 +122,9 @@
   color: var(--faint);
 }
 .task-log-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: var(--foreground);
 }
 .task-log-state[data-outcome] {
@@ -129,13 +133,25 @@
 .task-log-clock {
   font-family: var(--font-mono);
 }
+.task-log-terminal {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 48px;
+  margin-top: 8px;
+  border: 1px solid var(--group-hairline);
+  border-radius: var(--radius-card);
+  background: var(--well);
+}
+.task-log-terminal:has(> .task-log-cmd) {
+  min-height: 80px;
+}
 .task-log-cmd {
   position: relative;
+  flex: none;
   margin: 0;
   padding: 6px 36px 6px 12px;
-  border-radius: var(--radius);
-  background: var(--recessed);
-  box-shadow: var(--shadow-border-base);
+  border-bottom: 1px solid var(--group-hairline);
   font-family: var(--font-mono);
   font-size: var(--text-code);
   line-height: var(--text-ui-line);
@@ -175,19 +191,17 @@
   display: flex;
   flex: none;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
-  height: 36px;
-  padding: 0 calc(var(--chat-gutter) - 10px);
-  box-shadow:
-    inset 0 1px 0 var(--group-hairline),
-    inset 0 -1px 0 var(--group-hairline);
+  min-height: 32px;
+  padding-block: 2px;
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 .task-log-follow {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px;
-  color: var(--foreground);
+  color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
@@ -196,21 +210,24 @@
 }
 .task-log-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .task-log-out {
-  flex: 1;
-  min-height: 0;
+  flex: 0 1 auto;
+  min-height: 44px;
   margin: 0;
   overflow: auto;
-  padding: 12px var(--chat-gutter);
-  background: var(--well);
+  padding: 10px 12px;
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: var(--text-code);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-preview-line);
   white-space: pre;
+}
+.task-log-out:focus-visible {
+  outline-offset: -2px;
 }
 .task-log-out[data-wrap] {
   white-space: pre-wrap;
@@ -230,19 +247,17 @@
 .task-log-foot {
   display: flex;
   flex: none;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px 8px;
   min-height: 32px;
-  padding: 6px var(--chat-gutter);
+  padding: 6px 0;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
-  box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .task-log-foot > span:first-child {
-  flex: none;
-  white-space: nowrap;
+  flex: 0 1 auto;
 }
 .task-log-path {
   flex: 0 1 auto;
@@ -256,14 +271,28 @@
   margin-left: auto;
   white-space: nowrap;
 }
-:where(.chat-pane[data-width~="max-509"]) .task-log-label {
-  display: none;
-}
-:where(.chat-pane[data-width~="max-509"]) .task-log-foot {
-  flex-wrap: wrap;
-}
-:where(.chat-pane[data-width~="max-509"]) .task-log-cap {
-  margin-left: 0;
+@media (max-width: 360px) {
+  .task-log-meta {
+    column-gap: 8px;
+  }
+
+  .task-log-meta > span {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .task-log-meta > span + span::before {
+    content: none;
+  }
+
+  .task-log-label {
+    display: none;
+  }
+
+  .task-log-cap {
+    margin-left: 0;
+  }
 }
 
 /* ---------- The per-Chat tab bar: 40px, a 2px underline under the current tab ---------- */

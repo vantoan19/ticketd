@@ -1,0 +1,52 @@
+@import "../../components/ui/surface-roles/markdown-markdown-document.css";
+
+.markdown-document :not(pre) > code.inline-code,
+.markdown-document .inline-code {
+  padding: 1px 4px;
+}
+
+.file-line-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 0;
+  vertical-align: baseline;
+}
+
+button.file-line-chip {
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  button.file-line-chip {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+.markdown-document .markdown-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown-document .md-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+}
+
+.markdown-document .md-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.markdown-document .md-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.markdown-document .md-callout-body > :last-child {
+  margin-bottom: 0;
+}

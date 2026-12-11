@@ -622,3 +622,11 @@ test("docked header beside Chat omits the redundant return-to-list breadcrumb wh
   expect(onExpand).toHaveBeenCalledTimes(1);
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+test("embedded omits only Close ticket details while keeping Expand ticket intact", () => {
+  header({ embedded: true });
+  expect(
+    screen.queryByRole("button", { name: "Close ticket details" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Expand ticket" })).toBeTruthy();
+});

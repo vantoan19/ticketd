@@ -13,8 +13,16 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import type { ComposerControls } from "@/features/chats/model";
 
-const WORD = { send: "Send", queue: "Queue" } as const;
-const ICON = { send: ArrowUp, queue: ListPlus } as const;
+const WORD = {
+  start: "Start Chat",
+  send: "Send",
+  queue: "Queue",
+} as const;
+const ICON = {
+  start: ArrowUp,
+  send: ArrowUp,
+  queue: ListPlus,
+} as const;
 
 /**
  * The composer's one send button: an icon and the word the turn sets. It submits
@@ -43,9 +51,10 @@ export function SendButton({
   const button = (
     <Button
       type="submit"
+      data-send-mode={send}
       size="compact"
-      // Solid only for Send; Steer and Queue are lighter while a turn runs (LIVE-15).
-      variant={send === "send" ? "default" : "secondary"}
+      // Queue stays lighter while a turn runs (LIVE-15).
+      variant={send === "queue" ? "secondary" : "default"}
       disabled={busy || !enabled}
       aria-keyshortcuts="Enter"
       {...(description && { "aria-description": description })}
@@ -65,6 +74,7 @@ export function SendButton({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
+              type="button"
               label="More ways to send"
               size="icon-compact"
               variant="secondary"

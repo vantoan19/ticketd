@@ -9,6 +9,7 @@ mod background_task_output;
 mod chat_clipboard;
 mod chat_commands;
 mod chat_drop;
+mod chat_git;
 mod chat_reports;
 mod chat_ticketd;
 mod chat_view;
@@ -3687,6 +3688,9 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_read_local_image,
             chat_commands::chat_file_diff,
             chat_commands::chat_open_folder,
+            chat_commands::chat_git_status,
+            chat_commands::chat_git_commit,
+            chat_commands::chat_git_open_pr,
             worktree_storage_commands::worktree_storage_list,
             worktree_storage_commands::worktree_storage_measure,
             worktree_storage_commands::worktree_storage_open_folder,

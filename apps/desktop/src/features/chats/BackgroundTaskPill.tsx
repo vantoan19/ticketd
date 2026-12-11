@@ -24,6 +24,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { StatusDot } from "@/components/ui/status-dot";
 import {
   agentDepth,
   isQuiet,
@@ -76,7 +77,14 @@ export function BackgroundTaskPill({
   const [first] = live;
   if (!first) return null;
   const quiet = live.every(isQuiet);
-  const Mark = quiet ? Activity : LoaderCircle;
+  const renderMark = () =>
+    quiet ? (
+      <span className="chat-plan-pill-mark inline-flex items-center justify-center">
+        <StatusDot tone="monitoring" size={6} />
+      </span>
+    ) : (
+      <LoaderCircle className="chat-spin chat-plan-pill-mark" />
+    );
   if (live.length === 1) {
     const time = isQuiet(first) ? "Monitoring" : taskClock(first, now);
     return (
@@ -89,11 +97,7 @@ export function BackgroundTaskPill({
         onClick={(event) => onOpen(first, event.currentTarget)}
       >
         <span className="chat-plan-pill-icon" aria-hidden="true">
-          <Mark
-            className={
-              quiet ? "chat-plan-pill-mark" : "chat-spin chat-plan-pill-mark"
-            }
-          />
+          {renderMark()}
           <ChevronRight className="chat-chevron" />
         </span>
         <span
@@ -230,14 +234,13 @@ export function BackgroundTaskPill({
           onMouseDown={(event) => event.preventDefault()}
         >
           <span className="chat-plan-pill-icon" aria-hidden="true">
-            <Mark
-              className={
-                quiet ? "chat-plan-pill-mark" : "chat-spin chat-plan-pill-mark"
-              }
-            />
+            {renderMark()}
             <ChevronUp className="chat-chevron" />
           </span>
-          <span className="chat-plan-pill-count" aria-live="polite">
+          <span
+            className="chat-plan-pill-count chat-task-summary"
+            aria-live="polite"
+          >
             <CrossfadeText>{kindCounts(live)}</CrossfadeText>
           </span>
         </button>

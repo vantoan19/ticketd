@@ -13,12 +13,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import { ChatClientContext } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { isMacPlatform } from "@/lib/platform";
 import type { Evidence, Ticket } from "@/lib/api/client";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TicketPage } from "./TicketPage";
+import { InspectingChatId } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import type { TicketAgentState } from "./ticket-agent-state";
 import { applyTokens, instantTokens, rootTokens } from "@/test/motion-tokens";
@@ -1908,6 +1910,124 @@ test("Undo restores the review when Chat delivery cannot be confirmed", async ()
     await screen.findByText(
       "Restored T-KQ1 to In review. Chat delivery could not be confirmed.",
     ),
+  ).toBeTruthy();
+});
+
+test("InspectingChatId suppresses redundant self-Chat Open Chat card while preserving other Chats", async () => {
+  const selfAgent = ticketAgentFixtures().one[0]!;
+  const sameChatAgent: TicketAgentState = {
+    kind: "working",
+    agents: [
+      {
+        ...selfAgent,
+        chat_id: "chat-self",
+        chat_title: "Working on T-KQ1",
+        retention: "active",
+        work: {
+          id: "w1",
+          task: "Editing tests",
+          state: "working",
+          unidentified_sub_agent: false,
+        },
+      },
+    ],
+  };
+
+  const view = render(
+    <InspectingChatId.Provider value="chat-self">
+      {ticketView(vi.fn(), [ticket], async () => [ticket], sameChatAgent)}
+    </InspectingChatId.Provider>,
+  );
+  await screen.findByRole("region", { name: "Ready for review" });
+  expect(screen.queryByRole("button", { name: "Open Chat" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Working" })).toBeNull();
+
+  view.rerender(
+    <InspectingChatId.Provider value="different-chat">
+      {ticketView(vi.fn(), [ticket], async () => [ticket], sameChatAgent)}
+    </InspectingChatId.Provider>,
+  );
+  expect(await screen.findByRole("button", { name: "Open Chat" })).toBeTruthy();
+
+  // Mixed-chat state preserves another Chat's work and hides self-Chat rows/Open Chat.
+  const mixedChatAgent: TicketAgentState = {
+    kind: "working",
+    agents: [
+      ...sameChatAgent.agents,
+      {
+        ...selfAgent,
+        id: "chat-other",
+        chat_id: "chat-other",
+        chat_title: "Other Chat",
+        model: null,
+        harness_name: "Parallel investigator",
+        retention: "active",
+        work: {
+          id: "w2",
+          task: "Auditing auth tokens",
+          state: "working",
+          unidentified_sub_agent: false,
+        },
+      },
+    ],
+  };
+  view.rerender(
+    <InspectingChatId.Provider value="chat-self">
+      {ticketView(vi.fn(), [ticket], async () => [ticket], mixedChatAgent)}
+    </InspectingChatId.Provider>,
+  );
+  const workingCard = await screen.findByRole("region", { name: "Working" });
+  expect(
+    within(workingCard).queryByRole("button", { name: "Open Chat" }),
+  ).toBeNull();
+  expect(
+    within(workingCard).getByRole("button", { name: "Parallel investigator" }),
+  ).toBeTruthy();
+  expect(within(workingCard).getByText("Auditing auth tokens")).toBeTruthy();
+});
+
+test("InspectingChatId suppresses TicketAgentHeader cue only when state belongs solely to inspectingChatId", async () => {
+  const { TicketAgentHeader } = await import("./TicketAgent");
+  const selfAgent = ticketAgentFixtures().one[0]!;
+  const requestSelf: TicketAgentState = {
+    kind: "request",
+    request: "approval",
+    target: { chatId: "chat-self", retention: "active" },
+    agent: { ...selfAgent, id: "chat-self", chat_id: "chat-self" },
+  };
+  const requestOther: TicketAgentState = {
+    kind: "request",
+    request: "approval",
+    target: { chatId: "chat-other", retention: "active" },
+    agent: { ...selfAgent, id: "chat-other", chat_id: "chat-other" },
+  };
+  const providerValue = (state: TicketAgentState) => ({
+    reference: ticket.reference,
+    ready: true,
+    openedWithCard: false,
+    state,
+    reportUnknownAnswer: vi.fn(),
+    update: null,
+  });
+
+  const view = render(
+    <InspectingChatId.Provider value="chat-self">
+      <AgentContext.Provider value={providerValue(requestSelf)}>
+        <TicketAgentHeader reference={ticket.reference} />
+      </AgentContext.Provider>
+    </InspectingChatId.Provider>,
+  );
+  expect(screen.queryByRole("button", { name: "Review request" })).toBeNull();
+
+  view.rerender(
+    <InspectingChatId.Provider value="chat-self">
+      <AgentContext.Provider value={providerValue(requestOther)}>
+        <TicketAgentHeader reference={ticket.reference} />
+      </AgentContext.Provider>
+    </InspectingChatId.Provider>,
+  );
+  expect(
+    await screen.findByRole("button", { name: "Review request" }),
   ).toBeTruthy();
 });
 

@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -29,6 +30,7 @@ window.ResizeObserver ??= class {
 
 type DetailsProps = {
   selected: string;
+  embedded?: boolean;
   docked?: boolean;
   mention: FollowedMention | null;
   setSelected: (value: string | null, mention?: MentionTarget) => void;
@@ -156,6 +158,35 @@ test("Escape closes the ticket even when focus is in the Chat pane, unless hidde
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
+test("embedded mode suppresses standalone window Escape listener and marks data-embedded", () => {
+  const onClose = vi.fn();
+  const { container, getByRole } = render(
+    <div>
+      <button type="button">Chat chip</button>
+      <ChatTicketPane
+        reference="T-KQ1"
+        chatTitle="Discuss the ticket"
+        projects={[]}
+        plans={[]}
+        embedded
+        onSelect={vi.fn()}
+        onExpand={vi.fn()}
+        onClose={onClose}
+      />
+    </div>,
+  );
+  expect(
+    container
+      .querySelector(".chat-beside-ticket")
+      ?.hasAttribute("data-embedded"),
+  ).toBe(true);
+  expect(details.embedded).toBe(true);
+  const chip = getByRole("button", { name: "Chat chip" });
+  chip.focus();
+  fireEvent.keyDown(chip, { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+});
+
 test("ChatTicketPane renders on the right beside container and forwards docked state", () => {
   const view = render(
     <ChatTicketPane
@@ -189,14 +220,14 @@ test("ChatTicketPane renders on the right beside container and forwards docked s
   expect(details.docked).toBe(false);
 });
 
-test("ChatsView renders a clickable Chat header ticket toggle pill that opens and closes the right-side ChatTicketPane", async () => {
+test("the Chat header toggle opens one embedded Ticket and preserves the composer across layout changes", async () => {
   const workspaceObservers = new Set<ResizeObserverCallback>();
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(private report: ResizeObserverCallback) {}
       observe(target: Element) {
-        if (target.classList.contains("plan-workspace"))
+        if (target.matches(".plan-workspace, .chat-layout"))
           workspaceObservers.add(this.report);
       }
       unobserve() {}
@@ -258,29 +289,54 @@ test("ChatsView renders a clickable Chat header ticket toggle pill that opens an
   expect(toggle.hasAttribute("data-chat-ticket-toggle")).toBe(true);
   expect(toggle.getAttribute("aria-pressed")).toBe("false");
 
+  const composer = within(
+    document.querySelector<HTMLElement>(".chat-beside-chat")!,
+  ).getByRole("textbox", {
+    name: /^Message/,
+  });
+  fireEvent.change(composer, { target: { value: "Keep this draft" } });
+  act(() => toggle.focus());
   fireEvent.click(toggle);
-  const beside = document.querySelector(".chat-beside")!;
-  expect(beside.getAttribute("data-beside")).toBe("split");
-  const children = [...beside.children];
-  expect(children[0]?.classList.contains("chat-beside-chat")).toBe(true);
-  expect(children[1]?.classList.contains("chat-beside-ticket")).toBe(true);
+
+  const ticket = await screen.findByRole("heading", { name: "T-14" });
+  expect(
+    ticket.closest(".chat-beside-ticket")?.hasAttribute("data-embedded"),
+  ).toBe(true);
+  expect(
+    document.querySelector(".chat-beside")?.hasAttribute("data-beside"),
+  ).toBe(false);
+  expect(document.querySelectorAll(".chat-beside-ticket")).toHaveLength(1);
   expect(details.selected).toBe("T-14");
   expect(details.docked).toBe(true);
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(ticket);
 
-  const composer = within(children[0] as HTMLElement).getByRole("textbox", {
-    name: /^Message/,
-  });
-  act(() => composer.focus());
-  resizeWorkspace(999);
-  expect(beside.getAttribute("data-beside")).toBe("stacked");
-  const ticketHeading = screen.getByRole("heading", { name: "T-14" });
-  expect(document.activeElement).toBe(ticketHeading);
-  resizeWorkspace(1000);
-  expect(beside.getAttribute("data-beside")).toBe("split");
-  expect(document.activeElement).toBe(ticketHeading);
+  resizeWorkspace(790);
+  expect(screen.getAllByRole("heading", { name: "T-14" })).toHaveLength(1);
+  expect(composer).toHaveProperty("value", "Keep this draft");
+  resizeWorkspace(1220);
 
   fireEvent.click(toggle);
   expect(document.querySelector(".chat-beside-ticket")).toBeNull();
   expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(document.activeElement).toBe(toggle);
+  expect(composer).toHaveProperty("value", "Keep this draft");
+
+  resizeWorkspace(480);
+  const linkedRecords = await screen.findByRole("group", {
+    name: "Linked records",
+  });
+  const compactTicket = within(linkedRecords).getByRole("button", {
+    name: "Open T-14 Guard lease",
+  });
+  expect(toggle.isConnected).toBe(false);
+  await waitFor(() => expect(document.activeElement).toBe(compactTicket));
+
+  resizeWorkspace(1220);
+  const wideToggle = await within(header).findByRole("button", {
+    name: "Open T-14",
+  });
+  await act(() => client.removeLink("c-1", { kind: "ticket", id: "t14" }));
+  await waitFor(() => expect(wideToggle.isConnected).toBe(false));
+  expect(composer).toHaveProperty("value", "Keep this draft");
 });

@@ -5,6 +5,8 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 import { App } from "@/app/App";
@@ -298,3 +300,39 @@ export const projectForRemote = {
 
 export const altBack = { key: "ArrowLeft", altKey: true };
 export const altForward = { key: "ArrowRight", altKey: true };
+
+export async function findChatContextTrigger(
+  scope?: HTMLElement,
+): Promise<HTMLElement> {
+  return waitFor(() => {
+    const candidates = [
+      ...(scope ?? document).querySelectorAll<HTMLElement>(
+        "[data-header-context]",
+      ),
+    ];
+    const trigger = candidates.find((element) => !element.closest("[hidden]"));
+    if (!trigger) throw new Error("Missing [data-header-context] trigger");
+    return trigger;
+  });
+}
+
+export async function openChatContext(
+  scope?: HTMLElement,
+): Promise<HTMLElement> {
+  fireEvent.click(await findChatContextTrigger(scope));
+  return screen.findByRole("dialog", { name: "Chat context" });
+}
+
+export async function openLinkedTicketFromHeader(
+  reference: string,
+  title: string,
+  scope?: HTMLElement,
+): Promise<HTMLElement> {
+  const trigger = await findChatContextTrigger(scope);
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "Chat context" });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: `Open ${reference} ${title}` }),
+  );
+  return trigger;
+}

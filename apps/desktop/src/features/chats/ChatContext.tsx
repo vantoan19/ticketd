@@ -13,9 +13,11 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FileText,
   Folder,
   FolderX,
   GitBranch,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -48,6 +50,11 @@ import type { Document } from "@/features/documents/api";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
 import { contextLabel, folderLabel } from "@/features/chats/model";
+import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { useChatGitStatus } from "@/features/chats/chat-git";
+import "./chat-git.css";
+import { chatFailure, type ChatFailureNotice } from "./failure";
 import {
   clockTime,
   contextWords,
@@ -81,13 +88,31 @@ function FolderLead({ chat }: { chat: ChatState }) {
 
 export function FolderGroup({ chat }: { chat: ChatState }) {
   const { copied, copy } = useCopy();
+  const { status: gitStatus } = useChatGitStatus(chat);
   const { folder } = chat;
-  const branch = folder.branch;
+  const branch =
+    folder.branch ??
+    (gitStatus?.is_git_repo && gitStatus.branch
+      ? {
+          kind: gitStatus.detached
+            ? ("detached" as const)
+            : ("branch" as const),
+          name: gitStatus.branch,
+        }
+      : undefined);
+  const showGitStats =
+    Boolean(gitStatus?.is_git_repo) &&
+    ((gitStatus?.ahead ?? 0) > 0 || (gitStatus?.dirty_count ?? 0) > 0);
   return (
     <section aria-label="Folder">
+      <span className="chat-pop-section-title">Folder &amp; Git</span>
       <div className="chat-pop-title">
-        <span className="chat-pop-truncate">{folderLabel(folder)}</span>
+        <span className="chat-pop-line">
+          <FolderLead chat={chat} />
+          <span className="chat-pop-truncate">{folderLabel(folder)}</span>
+        </span>
         <IconButton
+          size="icon-compact"
           label={copied ? "Copied" : "Copy path"}
           onClick={() => void copy("Path", folder.path)}
         >
@@ -107,6 +132,16 @@ export function FolderGroup({ chat }: { chat: ChatState }) {
             <span className="chat-pop-branch-name">
               <bdo dir="ltr">{branch.name}</bdo>
             </span>
+            {showGitStats && gitStatus && (
+              <span className="chat-git-branch-stats">
+                {gitStatus.ahead > 0 && (
+                  <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
+                )}
+                {gitStatus.dirty_count > 0 && (
+                  <span className="chat-git-dirty">{`${gitStatus.dirty_count} changed`}</span>
+                )}
+              </span>
+            )}
           </p>
         ) : (
           <small>Couldn’t read the branch</small>
@@ -443,21 +478,86 @@ function PlacesGroup({
   );
 }
 
+function LinkedRecordsGroup({
+  chat,
+  onFailure,
+  onNavigate,
+}: {
+  chat: ChatState;
+  onFailure?: ((failure: ChatFailureNotice | null) => void) | undefined;
+  onNavigate?: (() => void) | undefined;
+}) {
+  const client = useChatClient();
+  const links = chat.links;
+  const settle = (name: string, action: () => Promise<void>): void =>
+    void action().then(
+      () => onFailure?.(null),
+      (reason: unknown) =>
+        onFailure?.(chatFailure(reason, name, () => settle(name, action))),
+    );
+  return (
+    <div role="group" aria-label="Linked records" className="chat-pop-linked">
+      <div className="chat-pop-linked-head">
+        <span className="chat-pop-section-title">
+          Linked records{links.length > 0 && ` (${links.length})`}
+        </span>
+        <LinkPicker
+          linked={links}
+          onPick={(record) =>
+            settle(`link ${record.title}`, () =>
+              client.addLink(chat.id, { kind: record.kind, id: record.id }),
+            )
+          }
+        />
+      </div>
+      {links.length > 0 ? (
+        <ul className="chat-pop-linked-list">
+          {links.map((record) => (
+            <li key={`${record.kind}:${record.id}`}>
+              <RecordChip
+                record={record}
+                backLabel={`Back to ${chat.title}`}
+                chatTitle={chat.title}
+                onNavigate={onNavigate}
+                onRemove={() =>
+                  settle(`remove the link to ${record.title}`, () =>
+                    client.removeLink(chat.id, {
+                      kind: record.kind,
+                      id: record.id,
+                    }),
+                  )
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <small>No linked records</small>
+      )}
+    </div>
+  );
+}
+
 /** Both context entry points share the same panel and guide editor. */
 function ContextPopover({
   chat,
   asOf,
+  onFailure,
   children,
   returnTo,
   focusContext = false,
+  align = "end",
 }: {
   chat: ChatState;
   asOf?: string | undefined;
+  onFailure?: ((failure: ChatFailureNotice | null) => void) | undefined;
   children: ReactNode;
   returnTo: RefObject<HTMLElement | null>;
   focusContext?: boolean;
+  align?: "start" | "end";
 }) {
   const group = useRef<HTMLElement | null>(null);
+  const navigating = useRef(false);
   const guide = chat.workflow_guide;
   const [open, setOpen] = useState(false);
   const [editor, setEditor] = useState<Document | null>(null);
@@ -473,16 +573,17 @@ function ContextPopover({
       <Popover
         open={open}
         onOpenChange={(next) => {
-          if (!next) cancel();
+          if (next) navigating.current = false;
+          else cancel();
           setOpen(next);
         }}
       >
         {children}
         <PopoverContent
-          align="end"
+          align={align}
           aria-label="Chat context"
           variant="form-footer"
-          className="w-70"
+          className="w-75"
           tabIndex={-1}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
@@ -495,7 +596,8 @@ function ContextPopover({
             }
           }}
           onCloseAutoFocus={(event) => {
-            if (editor) {
+            if (editor || navigating.current) {
+              navigating.current = false;
               event.preventDefault();
             } else if (focusContext && returnTo.current?.isConnected) {
               event.preventDefault();
@@ -515,6 +617,16 @@ function ContextPopover({
                 context={chat.context}
                 asOf={asOf}
                 groupRef={group}
+              />
+            )}
+            {chat.retention !== "trashed" && (
+              <LinkedRecordsGroup
+                chat={chat}
+                onFailure={onFailure}
+                onNavigate={() => {
+                  navigating.current = true;
+                  setOpen(false);
+                }}
               />
             )}
           </div>
@@ -559,27 +671,110 @@ function ContextPopover({
 export function ChatContext({
   chat,
   asOf,
+  onFailure,
+  compact = false,
+  inStrip = false,
+  ticketShown,
 }: {
   chat: ChatState;
   asOf?: string | undefined;
+  onFailure?: (failure: ChatFailureNotice | null) => void;
+  compact?: boolean | undefined;
+  inStrip?: boolean;
+  ticketShown?: string | undefined;
 }) {
-  const { folder } = chat;
+  const { folder, links } = chat;
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const additionalCount = links.length - 1;
+  const primary = compact ? undefined : links[0];
+  const extra = compact ? 0 : links.length - 1;
+  const primaryText = primary
+    ? primary.kind === "ticket"
+      ? primary.reference
+      : primary.title
+    : null;
+  const primaryWords = primary
+    ? primary.kind === "ticket"
+      ? `${primary.reference} ${primary.title}`
+      : primary.title
+    : null;
+  const label = inStrip
+    ? additionalCount > 0
+      ? `${additionalCount} more linked ${additionalCount === 1 ? "record" : "records"}`
+      : `Chat context · ${contextLabel(chat)}`
+    : primaryWords
+      ? `${primaryWords}${extra > 0 ? `, +${extra} more` : ""}, ${contextLabel(chat)}`
+      : contextLabel(chat);
+  const showCount =
+    primary?.kind === "ticket" && primary.reference === ticketShown;
+  const tip = primaryText ? `${primaryText} · ${folder.path}` : folder.path;
+
   return (
-    <ContextPopover chat={chat} asOf={asOf} returnTo={trigger}>
-      <Tooltip content={folder.path}>
+    <ContextPopover
+      chat={chat}
+      asOf={asOf}
+      onFailure={onFailure}
+      returnTo={trigger}
+      align={inStrip ? "start" : "end"}
+    >
+      <Tooltip content={tip}>
         <PopoverTrigger asChild>
           <Button
             ref={trigger}
             variant="ghost"
-            size="sm"
+            size="compact-caption"
+            data-header-context={inStrip ? undefined : ""}
             data-context=""
             data-missing={folder.missing ? "" : undefined}
-            aria-label={contextLabel(chat)}
+            aria-label={label}
           >
-            <FolderLead chat={chat} />
-            <span className="chat-context-name">{folderLabel(folder)}</span>
-            <ChevronDown aria-hidden />
+            {inStrip ? (
+              additionalCount > 0 ? (
+                `+${additionalCount}`
+              ) : (
+                "Context"
+              )
+            ) : showCount ? (
+              extra > 0 && (
+                <span className="chat-context-extra tabular-nums">
+                  +{extra}
+                </span>
+              )
+            ) : primary ? (
+              <>
+                {primary.kind === "ticket" ? (
+                  <StatusIcon status={primary.status} decorative />
+                ) : primary.kind === "project" ? (
+                  <ProjectIcon
+                    project={{ id: primary.id, title: primary.title }}
+                  />
+                ) : primary.kind === "plan" ? (
+                  <Layers size={14} aria-hidden />
+                ) : (
+                  <FileText size={14} aria-hidden />
+                )}
+                <span
+                  className={
+                    primary.kind === "ticket"
+                      ? "font-mono chat-context-ref"
+                      : "chat-context-name"
+                  }
+                >
+                  {primaryText}
+                </span>
+                {extra > 0 && (
+                  <span className="chat-context-extra tabular-nums">
+                    +{extra}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <FolderLead chat={chat} />
+                <span className="chat-context-name">{folderLabel(folder)}</span>
+              </>
+            )}
+            {!inStrip && <ChevronDown aria-hidden />}
           </Button>
         </PopoverTrigger>
       </Tooltip>
@@ -608,6 +803,7 @@ export function ContextCount({
     <ContextPopover chat={chat} asOf={asOf} returnTo={returnTo} focusContext>
       <PopoverTrigger asChild>
         <Button
+          type="button"
           variant="ghost"
           size="xs"
           data-context-count=""

@@ -1,0 +1,86 @@
+/* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
+
+.markdown-document :not(pre) > code.inline-code,
+.markdown-document .inline-code {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: var(--text-code);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+  background: var(--well);
+  border-radius: var(--radius-segment);
+}
+
+.file-line-chip {
+  border-radius: var(--radius-segment);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--group-hairline);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+  color: var(--foreground);
+  transition: background var(--dur-1) var(--ease-out);
+}
+
+button.file-line-chip:hover {
+  background: var(--accent);
+}
+
+button.file-line-chip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.markdown-document .md-callout {
+  border-left: 2px solid var(--border);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--well);
+}
+
+.markdown-document .md-callout[data-callout="tip"] {
+  border-left-color: var(--icon-positive);
+}
+
+.markdown-document .md-callout[data-callout="important"] {
+  border-left-color: var(--interactive);
+}
+
+.markdown-document .md-callout[data-callout="warning"] {
+  border-left-color: var(--icon-caution);
+}
+
+.markdown-document .md-callout[data-callout="caution"] {
+  border-left-color: var(--error-foreground);
+  background: var(--error-surface);
+}
+
+.markdown-document .md-callout-head {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.markdown-document .md-callout[data-callout="tip"] .md-callout-head svg {
+  color: var(--icon-positive);
+}
+
+.markdown-document .md-callout[data-callout="important"] .md-callout-head svg {
+  color: var(--interactive);
+}
+
+.markdown-document .md-callout[data-callout="warning"] .md-callout-head svg {
+  color: var(--icon-caution);
+}
+
+.markdown-document .md-callout[data-callout="caution"] .md-callout-head svg {
+  color: var(--error-foreground);
+}
+
+.markdown-document .md-callout-body {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--foreground);
+}

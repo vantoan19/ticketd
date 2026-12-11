@@ -1349,14 +1349,12 @@ export function asStarting(
 }
 
 /**
- * The composer's send button. Its word is set by the turn, never by what is
- * typed or by a request: `send` with no turn running (or to answer an open
- * question from the message box), `queue` while a turn runs. Follow-ups queue
- * first; steering the running turn is the explicit choice, offered only where
- * `steers` is set.
+ * New Chat uses `start`. In a conversation the turn determines the primary
+ * action: `send` when idle or answering a question, `queue` during a turn.
+ * Steering is an explicit action, available when `steers` is true.
  */
 export type ComposerControls = {
-  send: "send" | "queue";
+  send: "start" | "send" | "queue";
   /** Enter, or a click, does what the word says. */
   enabled: boolean;
   /** The message can queue. Only while a turn runs. */
@@ -1473,12 +1471,22 @@ export function requestLabel(
   asker?: string,
 ) {
   if (request.request === "question") return request.subject || request.title;
-  const by = asker ? `${cutTitle(asker)} ` : "";
+  const heading = approvalTitleParts(request.title, asker)
+    .filter(Boolean)
+    .join(" ");
   if (request.ticketd?.length)
-    return `${by}${request.title} ${partsText(ticketdParts(request.ticketd, 2, name, true))}`;
-  return request.subject
-    ? `${by}${request.title} ${request.subject}`
-    : `${by}${request.title}`;
+    return `${heading} ${partsText(ticketdParts(request.ticketd, 2, name, true))}`;
+  return request.subject ? `${heading} ${request.subject}` : heading;
+}
+
+/** Keep the agent name and request separate so the name can remain a link. */
+export function approvalTitleParts(
+  title: string,
+  asker?: string,
+): [asker: string | undefined, title: string | undefined] {
+  if (!asker) return [undefined, title];
+  if (title.trim() === asker.trim()) return [title.trim(), undefined];
+  return [cutTitle(asker), title];
 }
 
 /** A sub-agent's title as a request names it: cut at about 40 characters. */
@@ -1964,4 +1972,16 @@ export function markerText(
     case "warning":
       return item.message ?? "";
   }
+}
+
+/** Shared stop/failure wording for StopMarker & Find in Chat across main and sub-agent views. */
+export function stopMarkerText(
+  item: ItemOf<"marker">,
+  harness: string,
+  detailShown: boolean,
+  inSubAgent = false,
+): string {
+  const words = markerText(item, harness, detailShown);
+  if (!inSubAgent || item.reason === "sub_agents_stopped") return words;
+  return words.replace("This turn failed.", "This sub-agent failed.");
 }

@@ -6,6 +6,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import type { OutlineAgent, OutlineTurn } from "./chat-transcript-tools";
+import "./chat-transcript-tools.css";
 
 export function ChatOutlineRail({
   turns,
@@ -61,7 +62,7 @@ function Outline({
     action();
   };
   return (
-    <nav className="absolute end-4 top-4" aria-label="Turn Outline">
+    <nav className="chat-outline-rail" aria-label="Turn Outline">
       <Popover
         open={mode !== null}
         onOpenChange={(open) => setMode(open ? "open" : null)}
@@ -70,7 +71,7 @@ function Outline({
           <button
             type="button"
             aria-label={`Turn Outline, ${ticks.length} turns`}
-            className="flex max-h-48 w-7 flex-col items-end gap-1 overflow-hidden rounded-md px-1.5 py-2 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            className="chat-outline-trigger flex max-h-48 w-7 flex-col items-end gap-1 overflow-y-auto rounded-md px-1.5 py-2 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             onPointerEnter={(event) => {
               if (event.pointerType === "touch") return;
               clearHover();
@@ -97,16 +98,14 @@ function Outline({
                 className="flex flex-col items-end gap-1"
               >
                 <span
-                  className={
-                    turn.id === current
-                      ? "h-0.5 w-4 rounded-full bg-foreground"
-                      : "h-0.5 w-4 rounded-full bg-muted-foreground"
-                  }
+                  className="chat-outline-tick"
+                  data-current={turn.id === current ? "" : undefined}
                 />
                 {turn.agents.map((agent) => (
                   <span
                     key={agent.anchor}
-                    className="h-0.5 w-2 rounded-full bg-muted-foreground"
+                    className="chat-outline-tick"
+                    data-sub=""
                   />
                 ))}
               </span>

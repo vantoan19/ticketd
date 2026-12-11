@@ -3,7 +3,6 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { emptyCopy } from "@/lib/empty-copy";
 import {
   Fragment,
-  useCallback,
   useContext,
   useEffect,
   useId,
@@ -11,14 +10,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { m } from "motion/react";
+import { usePanelRef } from "react-resizable-panels";
 import { glide } from "@/components/ui/row-motion";
 import {
   Activity,
   Archive,
   ArrowLeft,
-  ArrowRight,
   BellOff,
   ChevronDown,
   MessagesSquare,
@@ -29,7 +27,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { attachQuietScroll } from "@/features/tickets/detail-scroll";
 import { Button } from "@/components/ui/button";
 import { Reference } from "@/components/ui/reference";
 import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
@@ -72,7 +69,7 @@ import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { chatTime, emphasised, isLive } from "@/features/chats/model";
+import { chatTime, emphasised, isLive, needsYou } from "@/features/chats/model";
 import { NewChat } from "@/features/chats/NewChat";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
 
@@ -88,7 +85,7 @@ const EMPTY = {
   archived: "chats-archived",
   trashed: "chats-trash",
 } as const;
-/** The list pane's 300px plus the detail pane's 480px: below this one pane shows. */
+/** Below 780px the Chat workspace stacks to a single pane with a ReturnCrumb. */
 const STACK_MIN_WIDTH = 780;
 /** The Chat's 480px plus the ticket's 520px: below this the ticket replaces the Chat. */
 const BESIDE_MIN_WIDTH = 1000;
@@ -97,12 +94,14 @@ const PANEL_STYLE = {
   flexDirection: "column",
   overflow: "hidden",
 } as const;
-type ChatFilter = "all" | "working" | "unread";
+type ChatFilter = "all" | "needs_you" | "active" | "unread";
+const TRIAGE_GROUPS = ["Pinned", "Needs you & Active", "Settled"] as const;
 
 function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
+  if (chat.sub_agent) return false;
   if (
-    // Monitoring Chats are under Working too; their row says Monitoring.
-    (filter === "working" &&
+    (filter === "needs_you" && !needsYou(chat.status)) ||
+    (filter === "active" &&
       !isLive(chat) &&
       chat.status.rank !== "monitoring") ||
     (filter === "unread" && !chat.status.unseen)
@@ -398,10 +397,6 @@ export function ChatsView({
   // for the crumb back to a ticket and for Expand, which leave this view.
   const openInShell = useContext(TicketNavigation);
   const [ownBeside, setOwnBeside] = useState<string | null>(null);
-  const [lastBesideByChat, setLastBesideByChat] = useState<{
-    chatId: string;
-    reference: string;
-  } | null>(null);
   const beside = onBeside
     ? besideRecord && (!besideChat || openChatId === besideChat)
       ? besideRecord
@@ -411,16 +406,16 @@ export function ChatsView({
     reference: string | null,
     how: "open" | "close" = "open",
   ) => {
-    if (reference && openChatId) {
-      setLastBesideByChat({ chatId: openChatId, reference });
-    }
     if (onBeside) {
       onBeside(reference, how, how === "open" ? openChatId : null);
     } else {
       setOwnBeside(reference);
     }
   };
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useRef<{
+    element: HTMLElement;
+    directReference: string | undefined;
+  } | null>(null);
   const [seenRequest, setSeenRequest] = useState(0);
   /** Rises when New Chat is asked for: its message box takes focus. */
   const [newFocus, setNewFocus] = useState(0);
@@ -479,13 +474,20 @@ export function ChatsView({
     setNewFocus((count) => count + 1);
   }
   const list = useChatList(scope);
+  const rootChats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const term = query.trim().toLowerCase();
-  const placed = (list?.chats ?? [])
+  const placed = rootChats
     .filter((chat) => matchesChat(chat, term, filter))
     .map((chat) => {
       const group =
-        chat.pinned && chat.retention === "active" ? 0 : isLive(chat) ? 1 : 2;
-      return { chat, group: scope === "active" ? group : 2 };
+        chat.pinned && chat.retention === "active"
+          ? (0 as const)
+          : needsYou(chat.status) ||
+              isLive(chat) ||
+              chat.status.rank === "monitoring"
+            ? (1 as const)
+            : (2 as const);
+      return { chat, group: scope === "active" ? group : (2 as const) };
     })
     .sort(
       (a, b) =>
@@ -493,6 +495,9 @@ export function ChatsView({
         Date.parse(b.chat.created_at) - Date.parse(a.chat.created_at) ||
         a.chat.id.localeCompare(b.chat.id),
     );
+  const groupCounts = new Map<0 | 1 | 2, number>();
+  for (const item of placed)
+    groupCounts.set(item.group, (groupCounts.get(item.group) ?? 0) + 1);
   const order = placed.map(({ chat, group }) => `${chat.id}:${group}`).join();
   const tabId = placed.some(({ chat }) => chat.id === openChatId)
     ? openChatId
@@ -500,8 +505,49 @@ export function ChatsView({
   const now = useNow();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
+  const autoCollapseNarrow = useNarrowPane(workspaceRef, 1200);
+  const [inspecting, setInspecting] = useState(false);
+  const effectiveInspecting = open?.kind === "chat" && inspecting;
+  const shouldAutoCollapse = effectiveInspecting && autoCollapseNarrow;
+  const [inspectCollapseOverride, setInspectCollapseOverride] = useState<
+    boolean | null
+  >(null);
+  if (!shouldAutoCollapse && inspectCollapseOverride !== null) {
+    setInspectCollapseOverride(null);
+  }
+  const effectiveCollapsed = shouldAutoCollapse
+    ? (inspectCollapseOverride ?? true)
+    : listCollapsed;
   const single = narrow || expanded;
-  const rail = !single && !beside && listCollapsed;
+  const externalBeside = Boolean(beside && open?.kind !== "chat");
+  const rail = !single && !externalBeside && effectiveCollapsed;
+  const split = !single && !rail && !externalBeside;
+  const listPanel = usePanelRef();
+  const splitGroup = useRef<HTMLDivElement>(null);
+  const listWidth = useRef(248);
+  useEffect(() => {
+    const group = splitGroup.current;
+    if (!split || !group) return;
+    let frame = 0;
+    const restoreWidth = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const panel = listPanel.current;
+        if (panel && Math.abs(panel.getSize().inPixels - listWidth.current) > 1)
+          panel.resize(listWidth.current);
+      });
+    };
+    restoreWidth();
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(restoreWidth)
+        : null;
+    observer?.observe(group);
+    return () => {
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [split, listPanel]);
   const restoreToggleFocus = useRef(false);
   useLayoutEffect(() => {
     if (!restoreToggleFocus.current) return;
@@ -510,7 +556,8 @@ export function ChatsView({
   }, [rail]);
   const toggleList = () => {
     restoreToggleFocus.current = true;
-    setListCollapsed(!listCollapsed);
+    if (shouldAutoCollapse) setInspectCollapseOverride(!effectiveCollapsed);
+    else setListCollapsed(!listCollapsed);
   };
   const current = SCOPES.find((item) => item.id === scope) ?? SCOPES[0];
   const openKey = open?.kind === "chat" ? open.id : open?.kind;
@@ -548,61 +595,22 @@ export function ChatsView({
       onBeside(null, "close", null);
   });
   const stacked = useNarrowPane(workspaceRef, BESIDE_MIN_WIDTH);
-  const openChatSummary =
-    open?.kind === "chat"
-      ? list?.chats.find((item) => item.id === open.id)
-      : undefined;
-  const toggleReference =
-    open?.kind === "chat"
-      ? (beside ??
-        (lastBesideByChat?.chatId === open.id
-          ? lastBesideByChat.reference
-          : undefined) ??
-        openChatSummary?.tickets[0]?.reference)
-      : undefined;
-  const [ticketToggleHost, setTicketToggleHost] = useState<HTMLElement | null>(
-    null,
-  );
-  const chatContainerRef = useRef<HTMLDivElement | null>(null);
-  const updateToggleHost = useCallback(() => {
-    const next =
-      chatContainerRef.current?.querySelector<HTMLElement>(
-        ".detail-header .detail-title-group",
-      ) ?? null;
-    setTicketToggleHost((prev) => (prev === next ? prev : next));
-  }, []);
-  const setChatContainer = useCallback(
-    (node: HTMLDivElement | null) => {
-      chatContainerRef.current = node;
-      updateToggleHost();
-    },
-    [updateToggleHost],
-  );
-  useEffect(() => {
-    const node = chatContainerRef.current;
-    if (!node || typeof MutationObserver === "undefined") return;
-    const observer = new MutationObserver(updateToggleHost);
-    observer.observe(node, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [updateToggleHost]);
-  useEffect(() => {
-    if (!active) return;
-    const chatScroller = workspaceRef.current?.querySelector<HTMLElement>(
-      ".chat-beside-chat .chat-scroll",
-    );
-    if (!chatScroller) return;
-    chatScroller.classList.add("q-scroll");
-    return attachQuietScroll(chatScroller);
-  }, [active, openKey, beside]);
+  const chatContainerRef = useRef<HTMLDivElement>(null);
   const openBeside = (reference: string) => {
-    if (!beside && document.activeElement instanceof HTMLElement)
-      opener.current = document.activeElement;
-    if (openChatId) {
-      setLastBesideByChat({ chatId: openChatId, reference });
+    if (!beside && document.activeElement instanceof HTMLElement) {
+      const element = document.activeElement;
+      opener.current = {
+        element,
+        directReference: element.matches(
+          "[data-chat-ticket-toggle], .chat-linked [data-chat-ticket-link]",
+        )
+          ? reference
+          : undefined,
+      };
     }
     setBeside(reference);
   };
-  // Opening takes focus to the ticket; closing gives it back to the chip.
+  // Restore the chip or its Context trigger if the popover closed on navigation.
   const closingBeside = useRef(false);
   const showsBeside = beside !== null;
   useLayoutEffect(() => {
@@ -612,15 +620,40 @@ export function ChatsView({
         ?.focus({ preventScroll: true });
     } else if (closingBeside.current) {
       closingBeside.current = false;
-      const chip = opener.current?.isConnected ? opener.current : null;
-      (chip ?? document.getElementById("chat-heading"))?.focus();
+      const source = opener.current?.element;
+      const workspace = workspaceRef.current;
+      const reference = opener.current?.directReference;
+      // Inspection can replace the linked-record strip with the wide header.
+      const equivalent =
+        reference && workspace
+          ? [
+              ...workspace.querySelectorAll<HTMLElement>(
+                "[data-chat-ticket-toggle], .chat-linked [data-chat-ticket-link]",
+              ),
+            ].find(
+              (control) =>
+                (control.dataset.chatTicketLink ??
+                  control.dataset.chatTicketToggle) === reference &&
+                !control.closest("[hidden], [inert]"),
+            )
+          : undefined;
+      const chip =
+        source?.isConnected && !source.closest("[hidden], [inert]")
+          ? source
+          : (equivalent ??
+            workspace?.querySelector<HTMLElement>(
+              "[data-header-context], .chat-linked [data-context]",
+            ));
+      (chip ?? document.getElementById("chat-heading"))?.focus({
+        preventScroll: true,
+      });
     }
   }, [showsBeside]);
   // A resize can hide the focused Chat without opening a new Ticket.
   useLayoutEffect(() => {
     if (
       active &&
-      showsBeside &&
+      externalBeside &&
       stacked &&
       chatContainerRef.current?.contains(document.activeElement)
     ) {
@@ -628,7 +661,7 @@ export function ChatsView({
         ?.querySelector<HTMLElement>("#detail-heading")
         ?.focus({ preventScroll: true });
     }
-  }, [active, showsBeside, stacked]);
+  }, [active, externalBeside, stacked]);
   // Opening a Chat moves focus to its title where the list is no longer beside it.
   const focusDetail = useRef(false);
   const focusedOpen = useRef(seenOpen);
@@ -673,24 +706,11 @@ export function ChatsView({
     setQuery("");
     setSearchOpen(false);
   };
-  const workingCount = (list?.chats ?? []).filter(
-    (chat) => isLive(chat) || chat.status.rank === "monitoring",
-  ).length;
-  const unreadCount = (list?.chats ?? []).filter(
-    (chat) => chat.status.unseen,
-  ).length;
   const filterOptions: SegmentedOption<ChatFilter>[] = [
     { value: "all", label: "All" },
-    {
-      value: "working",
-      label: "Working",
-      ...(workingCount > 0 && { count: workingCount }),
-    },
-    {
-      value: "unread",
-      label: "Unread",
-      ...(unreadCount > 0 && { unread: `${unreadCount} unread` }),
-    },
+    { value: "needs_you", label: "Needs you" },
+    { value: "active", label: "Active" },
+    { value: "unread", label: "Unread" },
   ];
 
   const listPane = (
@@ -704,7 +724,7 @@ export function ChatsView({
         titleControl={(title) => (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm">
+              <Button data-chat-list-scope="" variant="ghost" size="compact">
                 <span className="truncate">{title}</span>
                 <ChevronDown aria-hidden />
               </Button>
@@ -854,10 +874,10 @@ export function ChatsView({
       {list?.error && !list.known && (
         <FailureState failure={list.error} onRetry={list.retry} />
       )}
-      {list && !list.error && list.chats.length === 0 && (
+      {list && !list.error && rootChats.length === 0 && (
         <ChatListEmpty scope={scope} />
       )}
-      {list && !list.error && list.chats.length > 0 && placed.length === 0 && (
+      {list && !list.error && rootChats.length > 0 && placed.length === 0 && (
         <EmptyState size="hint" className="my-12" title="No matching Chats" />
       )}
       <ul className="chat-rows" aria-label="Chats">
@@ -865,11 +885,11 @@ export function ChatsView({
           placed.map(({ chat, group }, index) => (
             <Fragment key={chat.id}>
               {scope === "active" && placed[index - 1]?.group !== group && (
-                <li
-                  className="chat-list-group text-xs text-muted-foreground"
-                  role="presentation"
-                >
-                  {["Pinned Chats", "Working", "Not working"][group]}
+                <li className="chat-list-group" role="presentation">
+                  <span className="chat-list-group-label">
+                    {TRIAGE_GROUPS[group]}
+                  </span>
+                  <Count>{groupCounts.get(group) ?? 0}</Count>
                 </li>
               )}
               <ChatRow
@@ -886,16 +906,38 @@ export function ChatsView({
       </ul>
     </section>
   );
+  const inspectorHasBeside = Boolean(open?.kind === "chat" && beside && active);
+  const besideTicket =
+    inspectorHasBeside && beside
+      ? {
+          reference: beside,
+          projects: projects ?? [],
+          plans,
+          onSelect: (reference: string) => setBeside(reference),
+          onExpand: () => {
+            setBeside(null, "close");
+            openInShell?.(beside);
+          },
+          onClose: (reason = "dismiss") => {
+            if (reason !== "back") closingBeside.current = true;
+            setBeside(null, "close");
+          },
+        }
+      : undefined;
+  const closeOpenChat = () => {
+    if (open?.kind === "chat") closed.current = open.id;
+    show(null);
+  };
   const paneProps = {
-    expanded: expanded && !beside,
+    expanded: expanded && !externalBeside,
     single,
     onExpand: () => setExpanded(true),
     onReturn: () => {
       // Expanded returns to the split; a narrow window returns to the list.
       if (expanded) setExpanded(false);
-      else show(null);
+      else closeOpenChat();
     },
-    onClose: () => show(null),
+    onClose: closeOpenChat,
   };
   const detailPane =
     open?.kind === "chat" ? (
@@ -905,11 +947,15 @@ export function ChatsView({
         title={list?.chats.find((item) => item.id === open.id)?.title}
         notice={takenOver}
         visible={active}
+        besideTicket={besideTicket}
+        {...(active && {
+          onToggleTicket: (reference: string) => {
+            if (besideTicket) besideTicket.onClose();
+            else openBeside(reference);
+          },
+        })}
+        onInspectingChange={setInspecting}
         {...paneProps}
-        onClose={() => {
-          closed.current = open.id;
-          show(null);
-        }}
         {...(open.from && {
           crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,
         })}
@@ -949,7 +995,7 @@ export function ChatsView({
       <div
         className="ticket-workspace chats-workspace"
         data-single={
-          beside || rail
+          externalBeside || rail
             ? "detail"
             : single
               ? open
@@ -959,7 +1005,7 @@ export function ChatsView({
         }
       >
         {rail && (
-          <div className="flex w-12 flex-none flex-col items-center gap-1 border-r pt-2">
+          <div className="chats-rail flex w-12 flex-none flex-col items-center gap-1 border-r pt-2">
             <IconButton
               ref={expandButton}
               label="Expand Chat list"
@@ -978,9 +1024,22 @@ export function ChatsView({
           orientation="horizontal"
           // The handle is hidden in single mode; left enabled, the panel
           // library would still claim presses near it.
-          disabled={single || rail}
+          disabled={!split}
+          elementRef={splitGroup}
+          onLayoutChanged={(layout, meta) => {
+            if (!meta.isUserInteraction || !split) return;
+            const share = layout["chat-list"];
+            const width = splitGroup.current?.clientWidth;
+            if (share && width) listWidth.current = (share / 100) * width;
+          }}
         >
-          <ResizablePanel id="chat-list" minSize={300} defaultSize={300}>
+          <ResizablePanel
+            id="chat-list"
+            minSize={248}
+            defaultSize={248}
+            groupResizeBehavior="preserve-pixel-size"
+            panelRef={listPanel}
+          >
             {listPane}
           </ResizablePanel>
           <ResizableHandle aria-label="Resize Chat list" />
@@ -992,40 +1051,13 @@ export function ChatsView({
                 <div
                   className="chat-beside"
                   data-beside={
-                    beside ? (stacked ? "stacked" : "split") : undefined
+                    externalBeside ? (stacked ? "stacked" : "split") : undefined
                   }
                 >
-                  <div ref={setChatContainer} className="chat-beside-chat">
+                  <div ref={chatContainerRef} className="chat-beside-chat">
                     {detailPane}
                   </div>
-                  {active &&
-                    open?.kind === "chat" &&
-                    ticketToggleHost &&
-                    toggleReference &&
-                    createPortal(
-                      <button
-                        type="button"
-                        className="chat-beside-ticket-toggle"
-                        data-chat-ticket-toggle=""
-                        data-beside-open={beside ? "" : undefined}
-                        aria-pressed={Boolean(beside)}
-                        onClick={() => {
-                          if (beside) {
-                            closingBeside.current = true;
-                            setBeside(null, "close");
-                          } else {
-                            openBeside(toggleReference);
-                          }
-                        }}
-                      >
-                        <span>
-                          {beside ? toggleReference : `Open ${toggleReference}`}
-                        </span>
-                        {!beside && <ArrowRight aria-hidden="true" />}
-                      </button>,
-                      ticketToggleHost,
-                    )}
-                  {beside && active && (
+                  {externalBeside && beside && active && (
                     <ChatTicketPane
                       reference={beside}
                       chatTitle={

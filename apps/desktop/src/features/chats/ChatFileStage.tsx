@@ -5,11 +5,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEventHandler,
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
+import { Tooltip } from "@/components/ui/tooltip";
+import { withoutVerbatim } from "@/lib/paths";
 import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
 import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
 import { ImageStage } from "@/features/attachments/ImageStage";
@@ -31,6 +34,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { BackgroundTaskStage } from "./BackgroundTaskStage";
+import { useChatGitCommitVersion } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { OutputBox } from "./OutputBox";
 import type { ChatFileTab } from "./chat-file-tabs";
@@ -38,6 +42,7 @@ import {
   chatImageSource,
   useChatClient,
   type ChatAttachmentPreview,
+  type ChatClient,
 } from "./client";
 import "@/features/attachments/attachment-preview.css";
 
@@ -79,14 +84,17 @@ function InsetStage({
   children,
   action,
   onKeyDown,
+  onSurface = false,
 }: {
   children: ReactNode;
   action?: ReactNode;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+  onSurface?: boolean;
 }) {
   return (
     <div
-      className="chat-file-stage flex min-h-0 min-w-0 flex-1 flex-col bg-(--recessed)"
+      className="chat-file-stage flex min-h-0 min-w-0 flex-1 flex-col bg-(--recessed) data-[surface]:bg-(--surface)"
+      data-surface={onSurface || undefined}
       onKeyDown={onKeyDown}
     >
       {action && (
@@ -99,17 +107,59 @@ function InsetStage({
   );
 }
 
+type ActionState = { busy: boolean; failure?: FailureDescription };
+const ACTION_IDLE: ActionState = { busy: false };
+
+const actionStores = new WeakMap<
+  ChatClient,
+  {
+    states: Map<string, ActionState>;
+    listeners: Set<() => void>;
+  }
+>();
+
+function actionStore(client: ChatClient) {
+  let store = actionStores.get(client);
+  if (!store) {
+    store = { states: new Map(), listeners: new Set() };
+    actionStores.set(client, store);
+  }
+  return store;
+}
+
+function setActionState(client: ChatClient, key: string, state: ActionState) {
+  const store = actionStore(client);
+  if (!state.busy && !state.failure) {
+    store.states.delete(key);
+  } else {
+    store.states.set(key, state);
+  }
+  for (const listener of store.listeners) listener();
+}
+
 function FileAction({
+  actionKey,
   label,
   verb,
   onClick,
 }: {
+  actionKey: string;
   label: string;
   verb: string;
   onClick: () => Promise<void>;
 }) {
-  const [failure, setFailure] = useState<FailureDescription>();
-  const [busy, setBusy] = useState(false);
+  const client = useChatClient();
+  const store = actionStore(client);
+  const { busy, failure } = useSyncExternalStore(
+    useCallback(
+      (listener) => {
+        store.listeners.add(listener);
+        return () => store.listeners.delete(listener);
+      },
+      [store],
+    ),
+    () => store.states.get(actionKey) ?? ACTION_IDLE,
+  );
   return (
     <div className="min-w-0">
       <Button
@@ -118,11 +168,15 @@ function FileAction({
         size="compact"
         disabled={busy}
         onClick={() => {
-          setBusy(true);
-          setFailure(undefined);
-          void onClick()
-            .catch((error: unknown) => setFailure(describeFailure(error, verb)))
-            .finally(() => setBusy(false));
+          setActionState(client, actionKey, { busy: true });
+          void onClick().then(
+            () => setActionState(client, actionKey, { busy: false }),
+            (error: unknown) =>
+              setActionState(client, actionKey, {
+                busy: false,
+                failure: describeFailure(error, verb),
+              }),
+          );
         }}
       >
         {label}
@@ -307,6 +361,7 @@ function SentStage({
     <InsetStage
       action={
         <FileAction
+          actionKey={`sent:${chatId}:${tab.key}`}
           label="Export…"
           verb={`export “${tab.file.name}”`}
           onClick={() => client.exportAttachment(chatId, tab.file)}
@@ -332,24 +387,59 @@ function SentStage({
 function DiffStage({
   chatId,
   tab,
+  canReview,
 }: {
   chatId: string;
   tab: Extract<ChatFileTab, { kind: "diff" }>;
+  canReview: boolean;
 }) {
   const client = useChatClient();
-  const read = useCallback(
-    () => client.fileDiff(chatId, tab.path, tab.toolId),
-    [client, chatId, tab.path, tab.toolId],
-  );
+  const commitVersion = useChatGitCommitVersion(chatId);
+  const read = useCallback(() => {
+    void commitVersion;
+    return client.fileDiff(chatId, tab.path, tab.toolId);
+  }, [client, chatId, tab.path, tab.toolId, commitVersion]);
   const { result, retry } = useStageRead(read, "show the diff");
+  const diff = result && "value" in result ? result.value : null;
+  const path = withoutVerbatim(diff?.path ?? tab.path);
+  let added = 0;
+  let removed = 0;
+  for (const hunk of diff?.hunks ?? []) {
+    for (const line of hunk.lines) {
+      if (line.kind === "add") added += 1;
+      if (line.kind === "remove") removed += 1;
+    }
+  }
   return (
     <InsetStage
+      onSurface
       action={
-        <FileAction
-          label="Open externally"
-          verb={`open “${tab.title}”`}
-          onClick={() => client.openFile(chatId, tab.path)}
-        />
+        <div className="diff-stage-header">
+          <Tooltip content={path}>
+            <bdo className="diff-stage-path" dir="ltr" tabIndex={0}>
+              {path}
+            </bdo>
+          </Tooltip>
+          {(added > 0 || removed > 0) && (
+            <span className="diff-stage-stats">
+              <span aria-hidden className="text-icon-positive">
+                +{added}
+              </span>
+              <span aria-hidden className="text-(--error-foreground)">
+                −{removed}
+              </span>
+              <span className="sr-only">
+                Added lines {added}, removed lines {removed}
+              </span>
+            </span>
+          )}
+          <FileAction
+            actionKey={`diff:${chatId}:${tab.key}`}
+            label="Open externally"
+            verb={`open “${tab.title}”`}
+            onClick={() => client.openFile(chatId, tab.path)}
+          />
+        </div>
       }
     >
       {!result ? (
@@ -357,7 +447,14 @@ function DiffStage({
       ) : "failure" in result ? (
         <FailureState failure={result.failure} onRetry={retry} />
       ) : (
-        <InlineDiffView diff={result.value} />
+        <InlineDiffView
+          diff={result.value}
+          showFileHeaders={false}
+          chatId={chatId}
+          canReview={canReview}
+          targetLine={tab.line}
+          jumpId={tab.jumpId}
+        />
       )}
     </InsetStage>
   );
@@ -433,10 +530,12 @@ export const ChatFileStage = memo(function ChatFileStage({
   chatId,
   tab,
   active = true,
+  canReview = true,
 }: {
   chatId: string;
   tab: ChatFileTab;
   active?: boolean;
+  canReview?: boolean;
 }) {
   switch (tab.kind) {
     case "attachment":
@@ -444,7 +543,14 @@ export const ChatFileStage = memo(function ChatFileStage({
     case "sent":
       return <SentStage key={tab.key} chatId={chatId} tab={tab} />;
     case "diff":
-      return <DiffStage key={tab.key} chatId={chatId} tab={tab} />;
+      return (
+        <DiffStage
+          key={tab.key}
+          chatId={chatId}
+          tab={tab}
+          canReview={canReview}
+        />
+      );
     case "output":
       return <OutputStage key={tab.key} chatId={chatId} tab={tab} />;
     case "background-task":

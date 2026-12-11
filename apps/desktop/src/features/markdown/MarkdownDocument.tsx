@@ -1,5 +1,7 @@
 import {
   Children,
+  cloneElement,
+  Fragment,
   isValidElement,
   createContext,
   createElement,
@@ -10,8 +12,11 @@ import {
   useRef,
   useLayoutEffect,
   useId,
+  type ComponentProps,
   type ReactNode,
 } from "react";
+import "./markdown-document.css";
+import "../chats/rich-blocks.css";
 import ReactMarkdown, {
   defaultUrlTransform,
   type Components,
@@ -42,9 +47,23 @@ import { cardGaps, cardLinks } from "./attachment-cards";
 import { attachmentOrder, type PlaceMentions } from "./attachment-order";
 import { AttachmentPlace } from "@/features/attachments/attachment-place";
 import { CopyButton } from "@/components/ui/copy-button";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Info,
+  Lightbulb,
+  type LucideIcon,
+} from "lucide-react";
 import { AttachmentImage as InlineAttachmentImage } from "./InlineImage";
 import { BlockHeader } from "./BlockHeader";
+import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
+import { extensionLabel, fileType } from "@/features/attachments/file-words";
+import { InlineVisualCard } from "@/features/chats/InlineVisualCard";
+import { WorkspaceEntityCard } from "@/features/chats/WorkspaceEntityCard";
+import { localChatImagePath } from "@/features/chats/files";
 import type { OutlineHeading } from "./outline";
 import type { ReferenceReplacement } from "@/features/attachments/AttachmentPreview";
 import { attachments, type Attachment } from "@/lib/api/attachments";
@@ -59,6 +78,198 @@ import {
 } from "@/features/tickets/mention-passage";
 
 const MarkdownSource = createContext("");
+export type FileLineOpenHandler = (
+  path: string,
+  line: number,
+  opener: HTMLElement,
+) => void;
+const FileLineOpener = createContext<FileLineOpenHandler | null>(null);
+
+const FILE_LINE_PATTERN =
+  /(?:https?:\/\/|ticketd:\/\/|file:\/\/)\S+|((?:[\w.~@-]+\/)+[\w.-]+|[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9}):(\d+(?::\d+)?(?:-\d+)?)(?=$|[\s)\].,;!?'"”’])/g;
+
+type FileLineRun =
+  { text: string } | { text: string; path: string; line: number };
+
+function splitFileLineRuns(text: string): FileLineRun[] {
+  FILE_LINE_PATTERN.lastIndex = 0;
+  const runs: FileLineRun[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(FILE_LINE_PATTERN)) {
+    const start = match.index ?? 0;
+    const raw = match[0];
+    const path = match[1];
+    const lineSpec = match[2];
+    const prev = start > 0 ? (text[start - 1] ?? "") : "";
+    const validBoundary = start === 0 || /[\s(["'’‘,]/.test(prev);
+    if (!path || !lineSpec || !validBoundary) continue;
+    const line = Number.parseInt(lineSpec, 10);
+    if (!Number.isFinite(line) || line <= 0) continue;
+    if (start > cursor) runs.push({ text: text.slice(cursor, start) });
+    runs.push({ text: raw, path, line });
+    cursor = start + raw.length;
+  }
+  if (cursor < text.length) runs.push({ text: text.slice(cursor) });
+  return runs;
+}
+
+function renderFileLineChip(
+  label: string,
+  path: string,
+  line: number,
+  open: FileLineOpenHandler | null,
+  key?: number,
+) {
+  return open ? (
+    <button
+      key={key}
+      type="button"
+      className="file-line-chip"
+      onClick={(event) => open(path, line, event.currentTarget)}
+    >
+      {label}
+    </button>
+  ) : (
+    <code key={key} className="file-line-chip">
+      {label}
+    </code>
+  );
+}
+
+/** Split plain prose into text runs and interactive `file:line` chips. */
+export function FileLineText({
+  text,
+  onOpen,
+}: {
+  text: string;
+  onOpen?: FileLineOpenHandler | undefined;
+}) {
+  const openFromContext = useContext(FileLineOpener);
+  const open = onOpen ?? openFromContext;
+  const runs = splitFileLineRuns(text);
+  if (runs.every((run) => !("path" in run))) return <>{text}</>;
+  return (
+    <>
+      {runs.map((run, index) =>
+        "path" in run ? (
+          renderFileLineChip(run.text, run.path, run.line, open, index)
+        ) : (
+          <Fragment key={index}>{run.text}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+function isFileLineRun(
+  run: FileLineRun | undefined,
+): run is { text: string; path: string; line: number } {
+  return Boolean(run && "path" in run);
+}
+
+/** Render an inline code span as a `file:line` chip when its full text is a file location. */
+export function InlineCodeChip({
+  text,
+  onOpen,
+}: {
+  text: string;
+  onOpen?: FileLineOpenHandler | undefined;
+}) {
+  const openFromContext = useContext(FileLineOpener);
+  const open = onOpen ?? openFromContext;
+  const runs = splitFileLineRuns(text);
+  const single = runs.length === 1 ? runs[0] : undefined;
+  if (isFileLineRun(single) && single.text === text) {
+    return renderFileLineChip(text, single.path, single.line, open);
+  }
+  return <code className="inline-code">{text}</code>;
+}
+
+const CALLOUT_MARKER_RE =
+  /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\n?|[ \t]+)?/i;
+const TitledCallouts = createContext(false);
+
+type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
+
+const CALLOUT_META: Record<CalloutKind, { label: string; icon: LucideIcon }> = {
+  note: { label: "Note", icon: Info },
+  tip: { label: "Tip", icon: Lightbulb },
+  important: { label: "Important", icon: AlertCircle },
+  warning: { label: "Warning", icon: AlertTriangle },
+  caution: { label: "Caution", icon: AlertCircle },
+};
+
+function parseCalloutChildren(
+  children: ReactNode,
+  titled: boolean,
+): { kind: CalloutKind; title: string | undefined; body: ReactNode[] } | null {
+  const list = Children.toArray(children).filter(
+    (node) => typeof node !== "string" || node.trim().length > 0,
+  );
+  const first = list[0];
+  if (!isValidElement<{ children?: ReactNode }>(first)) return null;
+  const firstChildren = Children.toArray(first.props.children);
+  const head = firstChildren[0];
+  if (typeof head !== "string") return null;
+  const match = CALLOUT_MARKER_RE.exec(head);
+  if (!match?.[1]) return null;
+  const kind = match[1].toLowerCase() as CalloutKind;
+  const afterMarker = head.slice(match[0].length);
+  const titleLine =
+    titled && /[ \t]$/.test(match[0])
+      ? /^([^\r\n]+)\r?\n/.exec(afterMarker)
+      : null;
+  const title = titleLine?.[1]?.trim() || undefined;
+  const trimmedHead =
+    title && titleLine ? afterMarker.slice(titleLine[0].length) : afterMarker;
+  const nextFirstChildren = [
+    ...(trimmedHead ? [trimmedHead] : []),
+    ...firstChildren.slice(1),
+  ].filter(
+    (node, idx) => !(idx === 0 && isValidElement(node) && node.type === "br"),
+  );
+  const rest = list.slice(1);
+  const hasFirstContent = nextFirstChildren.some((node) =>
+    typeof node === "string" ? node.trim().length > 0 : true,
+  );
+  const body = hasFirstContent
+    ? [cloneElement(first, undefined, ...nextFirstChildren), ...rest]
+    : rest;
+  return { kind, title, body };
+}
+
+function decorateFileLineNodes(children: ReactNode): ReactNode {
+  return Children.map(children, (child) => {
+    if (typeof child === "string") {
+      const runs = splitFileLineRuns(child);
+      return runs.some((run) => "path" in run) ? (
+        <FileLineText text={child} />
+      ) : (
+        child
+      );
+    }
+    if (!isValidElement<{ children?: ReactNode }>(child)) return child;
+    if (
+      child.type === DocumentLink ||
+      child.type === "a" ||
+      child.type === "button" ||
+      child.type === InlineCode ||
+      child.type === "code" ||
+      child.type === CodeBlock ||
+      child.type === "pre" ||
+      child.type === FileLineText ||
+      child.type === InlineCodeChip
+    ) {
+      return child;
+    }
+    if (child.props.children === undefined) return child;
+    return cloneElement(
+      child,
+      undefined,
+      decorateFileLineNodes(child.props.children),
+    );
+  });
+}
 const ChangeTaskMarker = createContext<
   ((start: number, end: number, checked: boolean) => Promise<void>) | null
 >(null);
@@ -138,6 +349,327 @@ export type SectionFolding = {
 const Folding = createContext<SectionFolding | null>(null);
 type RenderBlockRange = (start: number, children: ReactNode) => ReactNode;
 const BlockRangeRenderer = createContext<RenderBlockRange | null>(null);
+
+export type MarkdownProofItem =
+  | { kind: "image"; src: string; alt: string }
+  | { kind: "attachment"; uri: string; label: string | undefined }
+  | { kind: "pdf"; href: string; label: string | undefined };
+
+type RenderTicketCard = (
+  reference: string,
+  label: string | undefined,
+) => ReactNode;
+const TicketCardOptions = createContext<{
+  enabled: boolean;
+  render?: RenderTicketCard | undefined;
+}>({ enabled: false });
+
+const VisualActions = createContext<{
+  onSendToChat?: ((prompt: string, title?: string) => void) | undefined;
+  onOpenVisualPreview?: ((source: string, title: string) => void) | undefined;
+}>({});
+
+const RichMediaRenderer = createContext<
+  ((proofs: readonly MarkdownProofItem[]) => ReactNode) | undefined
+>(undefined);
+
+type HastNode = {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+  position?: Position;
+};
+
+function hastText(node: HastNode): string {
+  if (node.type === "text") return node.value ?? "";
+  return node.children?.map(hastText).join("") ?? "";
+}
+
+function isSafeProofLocalPath(raw: string): boolean {
+  const local = localChatImagePath(raw);
+  if (!local) return false;
+  if (local.split(/[/\\]/).includes("..")) return false;
+  return true;
+}
+
+function extractProofItemsFromParagraph(
+  node: HastNode,
+): MarkdownProofItem[] | null {
+  if (node.type !== "element" || node.tagName !== "p" || !node.children) {
+    return null;
+  }
+  const items: MarkdownProofItem[] = [];
+  for (const child of node.children) {
+    if (child.type === "text" && !(child.value ?? "").trim()) continue;
+    if (child.type === "element" && child.tagName === "br") continue;
+    if (child.type !== "element") return null;
+
+    if (child.tagName === "img") {
+      const src =
+        typeof child.properties?.dataOriginalSource === "string"
+          ? child.properties.dataOriginalSource
+          : typeof child.properties?.src === "string"
+            ? child.properties.src
+            : "";
+      if (!src) return null;
+      const isValid =
+        src.startsWith("ticketd://attachment/") || isSafeProofLocalPath(src);
+      if (!isValid) return null;
+      const alt =
+        typeof child.properties?.alt === "string" ? child.properties.alt : "";
+      items.push({ kind: "image", src, alt });
+      continue;
+    }
+
+    if (child.tagName === "a") {
+      const href =
+        typeof child.properties?.href === "string" ? child.properties.href : "";
+      if (!href) return null;
+      const label = hastText(child).trim();
+      const displayLabel = label && label !== href ? label : undefined;
+      if (href.startsWith("ticketd://attachment/")) {
+        items.push({ kind: "attachment", uri: href, label: displayLabel });
+        continue;
+      }
+      const cleanPath = href.split(/[?#]/)[0] ?? "";
+      if (isSafeProofLocalPath(href) && fileType(cleanPath).family === "pdf") {
+        items.push({ kind: "pdf", href, label: displayLabel });
+        continue;
+      }
+      return null;
+    }
+
+    return null;
+  }
+  return items.length ? items : null;
+}
+
+function groupProofBlocks() {
+  const walk = (parent: HastNode) => {
+    if (!parent.children) return;
+    if (
+      parent.type === "element" &&
+      (parent.tagName === "pre" ||
+        parent.tagName === "ul" ||
+        parent.tagName === "ol" ||
+        parent.tagName === "table")
+    ) {
+      return;
+    }
+    for (const child of parent.children) walk(child);
+
+    const next: HastNode[] = [];
+    const children = parent.children;
+    let i = 0;
+    while (i < children.length) {
+      const current = children[i];
+      if (!current) break;
+      const headItems = extractProofItemsFromParagraph(current);
+      if (!headItems) {
+        next.push(current);
+        i += 1;
+        continue;
+      }
+
+      const collected: MarkdownProofItem[] = [...headItems];
+      const consumed: HastNode[] = [current];
+      let j = i + 1;
+      while (j < children.length) {
+        const maybeGap = children[j];
+        if (!maybeGap) break;
+        if (maybeGap.type === "text" && !(maybeGap.value ?? "").trim()) {
+          const afterGap = children[j + 1];
+          const more = afterGap
+            ? extractProofItemsFromParagraph(afterGap)
+            : null;
+          if (more && afterGap) {
+            collected.push(...more);
+            consumed.push(maybeGap, afterGap);
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        const more = extractProofItemsFromParagraph(maybeGap);
+        if (more) {
+          collected.push(...more);
+          consumed.push(maybeGap);
+          j += 1;
+          continue;
+        }
+        break;
+      }
+
+      if (collected.length >= 2) {
+        next.push({
+          type: "element",
+          tagName: "rich-media-group",
+          properties: { dataProofs: JSON.stringify(collected) },
+          children: [],
+          ...(current.position && { position: current.position }),
+        });
+        i = j;
+      } else {
+        next.push(current);
+        i += 1;
+      }
+    }
+    parent.children = next;
+  };
+  return (tree: HastNode) => walk(tree);
+}
+
+const TICKET_LINK_PREFIX = "ticketd://ticket/";
+
+function extractStandaloneTicketLinks(
+  node: ExtraProps["node"],
+): Array<{ reference: string; label: string | undefined }> | null {
+  if (!node) return null;
+  const links: Array<{ reference: string; label: string | undefined }> = [];
+  for (const child of node.children) {
+    if (child.type === "text" && child.value.trim() === "") continue;
+    if (child.type === "element" && child.tagName === "br") continue;
+    const href =
+      child.type === "element" && child.tagName === "a"
+        ? child.properties.href
+        : undefined;
+    if (
+      child.type !== "element" ||
+      typeof href !== "string" ||
+      !href.startsWith(TICKET_LINK_PREFIX)
+    ) {
+      return null;
+    }
+    const reference = href.slice(TICKET_LINK_PREFIX.length);
+    if (!reference) return null;
+    const label = hastText(child as unknown as HastNode).trim();
+    links.push({
+      reference,
+      label: label && label !== href && label !== reference ? label : undefined,
+    });
+  }
+  return links.length ? links : null;
+}
+
+function DefaultRichMediaGroup({
+  proofs,
+}: {
+  proofs: readonly MarkdownProofItem[];
+}) {
+  const replacement = useContext(AttachmentReplacement);
+  return (
+    <div className="rich-media-group">
+      <ul className="rich-media-grid">
+        {proofs.map((item, index) => {
+          if (item.kind === "attachment") {
+            const label = item.label ?? "Attachment";
+            const fileMeta = fileType(label);
+            const badge =
+              fileMeta.family === "pdf"
+                ? "PDF"
+                : fileMeta.family === "image"
+                  ? extensionLabel(label)
+                  : "FILE";
+            return (
+              <li key={`${item.uri}-${index}`}>
+                <div className="rich-media-card" data-cards="">
+                  <AttachmentCardLink
+                    uri={item.uri}
+                    label={item.label}
+                    onReplace={replacement(undefined, item.uri)}
+                  />
+                  <div className="rich-media-meta">
+                    <div className="rich-media-meta-row">
+                      <span className="rich-media-title">{label}</span>
+                      <span className="rich-media-badge">{badge}</span>
+                    </div>
+                  </div>
+                </div>
+              </li>
+            );
+          }
+
+          if (item.kind === "pdf") {
+            const cleanPath = item.href.split(/[?#]/)[0] ?? item.href;
+            const fileName = cleanPath.split(/[/\\]/).at(-1) || item.href;
+            const title = item.label || fileName;
+            return (
+              <li key={`${item.href}-${index}`}>
+                <div className="rich-media-card">
+                  <div className="media-thumb-stage rich-media-tile">
+                    <FileIcon family="pdf" />
+                    <span className="rich-media-fallback">PDF document</span>
+                  </div>
+                  <div className="rich-media-meta">
+                    <div className="rich-media-meta-row">
+                      <span className="rich-media-title">{title}</span>
+                      <span className="rich-media-badge">PDF</span>
+                    </div>
+                    {item.label && item.label !== fileName && (
+                      <span className="rich-media-caption">{fileName}</span>
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          }
+
+          const cleanPath = item.src.split(/[?#]/)[0] ?? item.src;
+          const fileName = cleanPath.split(/[/\\]/).at(-1) || item.src;
+          const ext = extensionLabel(cleanPath);
+          const badge = ext === "FILE" ? "IMG" : ext;
+          const title = item.alt || fileName;
+          return (
+            <li key={`${item.src}-${index}`}>
+              <div className="rich-media-card">
+                <div className="media-thumb-stage">
+                  {item.src.startsWith("ticketd://attachment/") ? (
+                    <InlineAttachmentImage uri={item.src} alt={item.alt} />
+                  ) : (
+                    <img
+                      className="rich-media-thumb"
+                      src={item.src}
+                      alt={item.alt}
+                      loading="lazy"
+                    />
+                  )}
+                </div>
+                <div className="rich-media-meta">
+                  <div className="rich-media-meta-row">
+                    <span className="rich-media-title">{title}</span>
+                    <span className="rich-media-badge">{badge}</span>
+                  </div>
+                  {item.alt && item.alt !== fileName && (
+                    <span className="rich-media-caption">{fileName}</span>
+                  )}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function RichMediaGroup({ node }: ExtraProps) {
+  const customRender = useContext(RichMediaRenderer);
+  const raw = node?.properties.dataProofs;
+  const proofs = useMemo(() => {
+    if (typeof raw !== "string") return [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as MarkdownProofItem[]) : [];
+    } catch {
+      return [];
+    }
+  }, [raw]);
+  if (!proofs.length) return null;
+  if (customRender) return customRender(proofs);
+  return <DefaultRichMediaGroup proofs={proofs} />;
+}
 
 function BlockRange({ node, children }: ExtraProps & { children?: ReactNode }) {
   const render = useContext(BlockRangeRenderer);
@@ -314,8 +846,23 @@ function fenceSource(
   return closing ? body.slice(0, closing.index) : body;
 }
 
+function InlineCode({ children }: { children?: ReactNode } & ExtraProps) {
+  const open = useContext(FileLineOpener);
+  const raw =
+    typeof children === "string"
+      ? children
+      : Array.isArray(children) && children.every((c) => typeof c === "string")
+        ? children.join("")
+        : null;
+  if (open && raw !== null) {
+    return <InlineCodeChip text={raw} onOpen={open} />;
+  }
+  return <code>{children}</code>;
+}
+
 function CodeBlock({ node }: ExtraProps) {
   const source = useContext(MarkdownSource);
+  const { onSendToChat, onOpenVisualPreview } = useContext(VisualActions);
   const code = node?.children[0];
   const language =
     code?.type === "element"
@@ -328,8 +875,16 @@ function CodeBlock({ node }: ExtraProps) {
           .join("")
       : "";
   const content = fenceSource(source, node, text);
-  if (language.toLowerCase() === "mermaid")
-    return <MermaidDiagram source={content} />;
+  const langLower = language.toLowerCase();
+  if (langLower === "mermaid") return <MermaidDiagram source={content} />;
+  if (langLower === "visual" || langLower === "ticketd-visual")
+    return (
+      <InlineVisualCard
+        source={content}
+        onSendToChat={onSendToChat}
+        onOpenPreview={onOpenVisualPreview}
+      />
+    );
   return (
     <div className="markdown-code-block">
       <BlockHeader label={codeLanguageLabel(language) || "Code"}>
@@ -446,6 +1001,10 @@ function mentionBlock(tag: string) {
     const cards = useContext(AttachmentCards);
     const anchors = useContext(HeadingAnchors);
     const folding = useContext(Folding);
+    const openFileLine = useContext(FileLineOpener);
+    const titledCallouts = useContext(TitledCallouts);
+    const ticketCards = useContext(TicketCardOptions);
+    const { select } = useContext(TicketNavigation);
     const labelId = useId();
     const offset = (node as PositionedNode | undefined)?.position?.start.offset;
     const outlined =
@@ -505,6 +1064,10 @@ function mentionBlock(tag: string) {
     }
     const alone =
       cards && (tag === "p" || tag === "li") ? cardLinks(node) : null;
+    const standaloneTickets =
+      !alone && tag === "p" && (ticketCards.enabled || ticketCards.render)
+        ? extractStandaloneTicketLinks(node)
+        : null;
     const blockAttributes = {
       ...attributes,
       ...(marked && {
@@ -514,6 +1077,26 @@ function mentionBlock(tag: string) {
       }),
       ...(alone && { "data-cards": "" }),
     };
+    if (standaloneTickets) {
+      return (
+        <div {...blockAttributes} className="rich-entity-list">
+          {standaloneTickets.map((item, index) =>
+            ticketCards.render ? (
+              <Fragment key={`${item.reference}-${index}`}>
+                {ticketCards.render(item.reference, item.label)}
+              </Fragment>
+            ) : (
+              <WorkspaceEntityCard
+                key={`${item.reference}-${index}`}
+                reference={item.reference}
+                {...(item.label !== undefined && { title: item.label })}
+                {...(select !== undefined && { onOpen: select })}
+              />
+            ),
+          )}
+        </div>
+      );
+    }
     if (
       !alone &&
       tag === "li" &&
@@ -528,6 +1111,38 @@ function mentionBlock(tag: string) {
       );
 
     // A card is a block: it cannot sit inside a paragraph, so its row is a div.
+    if (!alone && tag === "blockquote") {
+      const callout = parseCalloutChildren(
+        children as ReactNode,
+        titledCallouts,
+      );
+      if (callout) {
+        const { label, icon: CalloutIcon } = CALLOUT_META[callout.kind];
+        return (
+          <div
+            {...blockAttributes}
+            className="md-callout"
+            data-callout={callout.kind}
+            role="note"
+            aria-label={callout.title ? `${label}: ${callout.title}` : label}
+          >
+            <div className="md-callout-head">
+              <CalloutIcon size={14} aria-hidden="true" />
+              <span>
+                {callout.title && openFileLine
+                  ? decorateFileLineNodes(callout.title)
+                  : (callout.title ?? label)}
+              </span>
+            </div>
+            <div className="md-callout-body">
+              {openFileLine
+                ? decorateFileLineNodes(callout.body)
+                : callout.body}
+            </div>
+          </div>
+        );
+      }
+    }
     return createElement(
       alone && tag === "p" ? "div" : tag,
       blockAttributes,
@@ -540,17 +1155,54 @@ function mentionBlock(tag: string) {
               onReplace={replacement(link.node as ExtraProps["node"], link.uri)}
             />
           ))
-        : (children as React.ReactNode),
+        : openFileLine
+          ? decorateFileLineNodes(children as ReactNode)
+          : (children as React.ReactNode),
     );
   };
+}
+
+const MentionBlockquote = mentionBlock("blockquote");
+
+function tableCell<T extends "td" | "th">(tag: T) {
+  return function TableCell({
+    node,
+    children,
+    ...props
+  }: ComponentProps<T> & ExtraProps) {
+    void node;
+    const openFileLine = useContext(FileLineOpener);
+    return createElement(
+      tag,
+      props,
+      openFileLine
+        ? decorateFileLineNodes(children as ReactNode)
+        : (children as ReactNode),
+    );
+  };
+}
+
+function CalloutBlockquote({
+  node,
+  children,
+  ...props
+}: ComponentProps<"blockquote"> & ExtraProps) {
+  return (
+    <MentionBlockquote node={node} {...(props as Record<string, unknown>)}>
+      {children}
+    </MentionBlockquote>
+  );
 }
 
 // React treats each component function as a type. Recreating these functions
 // during workspace polling would remount diagrams and discard their SVG/state.
 const components: Components = {
   a: DocumentLink,
+  code: InlineCode,
   img: AttachmentImage,
   input: CheckGlyph,
+  td: tableCell("td"),
+  th: tableCell("th"),
   table: ({ children }) => (
     <div
       className="markdown-table-scroll"
@@ -563,9 +1215,11 @@ const components: Components = {
   ),
   pre: CodeBlock,
   ...{ "markdown-block-range": BlockRange },
+  ...({ "rich-media-group": RichMediaGroup } as Components),
   ...Object.fromEntries(
     [...MENTION_BLOCKS].map((tag) => [tag, mentionBlock(tag)]),
   ),
+  blockquote: CalloutBlockquote,
 };
 
 function AttachmentImage({
@@ -726,11 +1380,19 @@ export function MarkdownDocument({
   onChange,
   chunkStarts,
   attachmentCards = false,
+  entityCards = false,
+  titledCallouts = false,
+  richMedia = false,
   renderUnattachedImage,
+  renderTicketCard,
+  renderProofGroup,
+  onSendToChat,
+  onOpenVisualPreview,
   headings,
   folding,
   ranges,
   renderRange,
+  onOpenFileLine,
 }: {
   source: string;
   select?: ((reference: string) => void) | undefined;
@@ -743,8 +1405,23 @@ export function MarkdownDocument({
   chunkStarts?: readonly number[] | undefined;
   /** Show an attachment link that stands alone on its line as a card. */
   attachmentCards?: boolean | undefined;
+  /** Show standalone `ticketd://ticket/...` block links as compact entity cards. */
+  entityCards?: boolean | undefined;
+  /** A plain title on the callout marker line can head a Chat warning or note. */
+  titledCallouts?: boolean;
+  /** Group 2+ consecutive/paired image or PDF proofs into a 2-up `.rich-media-grid`. */
+  richMedia?: boolean | undefined;
   /** Resolve Markdown image paths before any non-attachment image draws. */
   renderUnattachedImage?: RenderImage | undefined;
+  /** Custom renderer for standalone `ticketd://ticket/...` entity cards. */
+  renderTicketCard?: RenderTicketCard | undefined;
+  /** Custom renderer for 2-up proof groups in transcripts. */
+  renderProofGroup?:
+    ((proofs: readonly MarkdownProofItem[]) => ReactNode) | undefined;
+  /** Host-confirmed Send to Chat callback for `visual` / `ticketd-visual` cards. */
+  onSendToChat?: ((prompt: string, title?: string) => void) | undefined;
+  /** Optional callback to open an HTML/SVG visual card in preview. */
+  onOpenVisualPreview?: ((source: string, title: string) => void) | undefined;
   /** The Document's outline: each of these headings is rendered with its anchor as its `id`. */
   headings?: readonly OutlineHeading[] | undefined;
   /** Folds hide the sections named here and give each foldable heading its chevron. */
@@ -752,6 +1429,7 @@ export function MarkdownDocument({
   /** Group top-level blocks at these source offsets. */
   ranges?: readonly MarkdownBlockRange[] | undefined;
   renderRange?: RenderBlockRange | undefined;
+  onOpenFileLine?: FileLineOpenHandler | undefined;
 }) {
   const currentSource = useRef(source);
   const recovery = useDraftRecovery();
@@ -825,6 +1503,7 @@ export function MarkdownDocument({
   // Parsing is the cost (about 70 ms at 50 kB): cache the text and fade marks.
   // What a block needs besides its text reaches it through the providers below.
   const scopedImages = renderUnattachedImage !== undefined;
+  const groupProofs = richMedia || renderProofGroup !== undefined;
   const rendered = useMemo(
     () => (
       <ReactMarkdown
@@ -835,6 +1514,7 @@ export function MarkdownDocument({
         }
         rehypePlugins={[
           [attachmentOrder, mentions],
+          ...(groupProofs ? [groupProofBlocks] : []),
           ...(attachmentCards ? [cardGaps] : []),
           ...(ranges ? [[blockRanges, ranges] satisfies Pluggable] : []),
         ]}
@@ -844,7 +1524,15 @@ export function MarkdownDocument({
         {source}
       </ReactMarkdown>
     ),
-    [source, chunkStarts, mentions, attachmentCards, ranges, scopedImages],
+    [
+      source,
+      chunkStarts,
+      mentions,
+      groupProofs,
+      attachmentCards,
+      ranges,
+      scopedImages,
+    ],
   );
   const anchors = useMemo(
     () => headings && new Map(headings.map((h) => [h.offset, h])),
@@ -869,9 +1557,32 @@ export function MarkdownDocument({
                         <ChangeTaskMarker.Provider
                           value={onChange ? changeTaskMarker : null}
                         >
-                          <UnattachedImage value={renderUnattachedImage}>
-                            {rendered}
-                          </UnattachedImage>
+                          <FileLineOpener.Provider
+                            value={onOpenFileLine ?? null}
+                          >
+                            <TicketCardOptions.Provider
+                              value={{
+                                enabled: entityCards,
+                                render: renderTicketCard,
+                              }}
+                            >
+                              <VisualActions.Provider
+                                value={{ onSendToChat, onOpenVisualPreview }}
+                              >
+                                <RichMediaRenderer.Provider
+                                  value={renderProofGroup}
+                                >
+                                  <UnattachedImage
+                                    value={renderUnattachedImage}
+                                  >
+                                    <TitledCallouts value={titledCallouts}>
+                                      {rendered}
+                                    </TitledCallouts>
+                                  </UnattachedImage>
+                                </RichMediaRenderer.Provider>
+                              </VisualActions.Provider>
+                            </TicketCardOptions.Provider>
+                          </FileLineOpener.Provider>
                         </ChangeTaskMarker.Provider>
                       </BlockRangeRenderer.Provider>
                     </AttachmentPlace.Provider>
