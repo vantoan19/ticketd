@@ -571,7 +571,7 @@ enum Command {
     /// Export portable Markdown, referenced files and manifest into a fresh folder; inspect JSON status for omissions
     #[command(group(clap::ArgGroup::new("content").required(true).multiple(false).args(["ticket", "document", "markdown_file", "instructions"])))]
     ExportMarkdown {
-        /// Export this ticket (reference) with its Activities
+        /// Export the ticket's title, description, and direct attachments by reference
         #[arg(long)]
         ticket: Option<String>,
         /// Export this Document by ID

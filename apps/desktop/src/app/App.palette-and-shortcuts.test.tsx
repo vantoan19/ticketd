@@ -95,6 +95,28 @@ test("command palette opens with navigation and returns focus on Escape", async 
   await vi.waitFor(() => expect(document.activeElement).toBe(opener));
 });
 
+test("New Chat from the command palette puts typing focus in the compact composer", async () => {
+  viewportState.narrowViewport = true;
+  bridge.invoke.mockImplementation(bridgeDefault);
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByRole("main");
+  await user.keyboard("{Control>}k{/Control}");
+  const search = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  await user.type(search, "New Chat");
+  await screen.findByRole("option", { name: "New Chat" });
+  await user.keyboard("{Enter}");
+  const composer = await screen.findByRole("textbox", {
+    name: "Describe a task or ask a question",
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(composer));
+  await user.keyboard("Start here");
+  expect((composer as HTMLTextAreaElement).value).toBe("Start here");
+});
+
 test("the command palette finds Files by name and by its former name", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);

@@ -136,7 +136,7 @@
 }
 
 /* Preserve readable comparison columns on the narrow dialog. */
-@media (max-width: 600px) {
+@media (max-width: 720px) {
   .sync-history {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 128px minmax(0, 1fr);

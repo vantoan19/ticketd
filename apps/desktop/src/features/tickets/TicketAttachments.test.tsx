@@ -138,7 +138,7 @@ test("the direct attachment rail distinguishes uploaded copies", async () => {
   expect(screen.queryByText("Google Drive · External reference")).toBeNull();
 });
 
-test("a direct preview replaces only its selected ticket association through the atomic operation", async () => {
+test("a direct preview replaces its selected association and the replacement opens in the same ticket pane", async () => {
   const replacement = { ...file, id: "new-file", display_name: "New trace" };
   let replaced = false;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -151,7 +151,7 @@ test("a direct preview replaces only its selected ticket association through the
       return replaced ? [replacement] : [file];
     if (command === "attachment_preview")
       return {
-        attachment: file,
+        attachment: replaced ? replacement : file,
         status: "missing",
         media_type: null,
         message: "Stored bytes are missing",
@@ -188,7 +188,9 @@ test("a direct preview replaces only its selected ticket association through the
     await screen.findByRole("radio", { name: "Select New trace" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Insert selected" }));
-  await screen.findByRole("button", { name: "New trace" });
+  const replacementButton = await screen.findByRole("button", {
+    name: "New trace",
+  });
   expect(invoke).toHaveBeenCalledWith("replace_ticket_attachment", {
     reference: "T-KQ1",
     previousId: "f1",
@@ -199,6 +201,12 @@ test("a direct preview replaces only its selected ticket association through the
     "set_ticket_attachment",
     expect.anything(),
   );
+
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: "Replace Trace" })).toBeNull();
+  });
+  fireEvent.click(replacementButton);
+  expect(await screen.findByRole("dialog", { name: "New trace" })).toBeTruthy();
 });
 
 test("the rail uploads through the native picker, then associates the stored snapshot", async () => {

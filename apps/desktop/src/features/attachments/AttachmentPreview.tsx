@@ -407,7 +407,8 @@ export function AttachmentPreview({
             throw new Error("Select the reference again before replacing it.");
           signal.throwIfAborted();
           await onReplace(replacement, requestId, signal);
-          close();
+          // The picker replaced the viewer dialog, so there is no viewer exit to wait for.
+          onClose();
         }}
       />
     );

@@ -321,7 +321,8 @@
   flex: 0 1000 auto;
   min-width: 96px;
 }
-.document-bar .document-return[data-preferred] .ui-button {
+.document-bar .document-return .ui-button {
+  flex: 0 1 auto;
   min-width: 0;
 }
 .document-return .document-crumb-name {
