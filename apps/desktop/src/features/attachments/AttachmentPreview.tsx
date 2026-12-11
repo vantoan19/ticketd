@@ -207,6 +207,7 @@ export function AttachmentPreview({
   target: openingTarget,
   onClose,
   onReplace,
+  lockReplacementWhileWriting = false,
   menuItems,
   notice,
   fallbackFocus,
@@ -232,6 +233,8 @@ export function AttachmentPreview({
     note?: string;
   };
   onReplace?: ReferenceReplacement | undefined;
+  /** The owner cannot cancel its association write after it starts. */
+  lockReplacementWhileWriting?: boolean;
   /** Actions of the place that opened it, after a separator in "…" (Detach from ticket). */
   menuItems?: ReactNode;
   /** The last failure of one of those actions, shown above the stage. */
@@ -267,7 +270,9 @@ export function AttachmentPreview({
   const preview = usePreview(target, warm);
   const { file } = preview;
   const presence = useDialogPresence(onClose);
-  const [picker, setPicker] = useState<"open" | "closing" | null>(null);
+  const [picker, setPicker] = useState<
+    "open" | "committing" | "closing" | null
+  >(null);
   const [fullWindow, setFullWindow] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [commands, setCommands] = useState<AttachmentPreviewCommands | null>(
@@ -395,9 +400,10 @@ export function AttachmentPreview({
   if (replacing)
     return (
       <AttachmentPicker
-        open={picker === "open"}
+        open={picker !== "closing"}
         single
         replacing={file.display_name}
+        preventDismiss={picker === "committing"}
         onExitComplete={onClose}
         resolveReturnFocus={() =>
           picker === "closing" ? (fallbackFocus?.() ?? origin.focus) : null
@@ -409,6 +415,7 @@ export function AttachmentPreview({
             setPicker("closing");
             return;
           }
+          if (picker === "committing") return;
           replacementRequest.current?.controller.abort();
           replacementRequest.current = null;
           setPicker(null);
@@ -423,9 +430,15 @@ export function AttachmentPreview({
             throw new Error("Select the reference again before replacing it.");
           const { signal } = request.controller;
           signal.throwIfAborted();
-          await onReplace(replacement, requestId, signal);
-          signal.throwIfAborted();
-          request.committed = true;
+          if (lockReplacementWhileWriting) setPicker("committing");
+          try {
+            await onReplace(replacement, requestId, signal);
+            signal.throwIfAborted();
+            request.committed = true;
+          } catch (reason) {
+            if (lockReplacementWhileWriting) setPicker("open");
+            throw reason;
+          }
         }}
       />
     );

@@ -82,6 +82,7 @@ export function AttachmentPicker({
   purpose = "insert",
   single = false,
   replacing,
+  preventDismiss = false,
 }: {
   open: boolean;
   ticketReference?: string | null | undefined;
@@ -99,6 +100,7 @@ export function AttachmentPicker({
   ) => Promise<void>;
   capture?: { sources: CaptureSource[] } | undefined;
   single?: boolean;
+  preventDismiss?: boolean;
 }) {
   const store = purpose === "store";
   const [tab, setTab] = useState<"upload" | "existing" | "drive">("upload");
@@ -683,6 +685,7 @@ export function AttachmentPicker({
     <DialogShell
       open={open}
       onOpenChange={changeOpen}
+      preventDismiss={preventDismiss}
       {...(onExitComplete && { onExitComplete })}
       {...(resolveReturnFocus && { resolveReturnFocus })}
       title={title}

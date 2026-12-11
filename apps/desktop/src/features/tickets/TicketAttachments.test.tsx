@@ -144,6 +144,10 @@ test.each(["Existing files", "Upload"] as const)(
   async (source) => {
     const user = userEvent.setup();
     const replacement = { ...file, id: "new-file", display_name: "New trace" };
+    let finishReplacement: (() => void) | undefined;
+    const pendingReplacement = new Promise<void>((resolve) => {
+      finishReplacement = resolve;
+    });
     let replaced = false;
     vi.mocked(open).mockResolvedValue("C:/replacement.log");
     vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -176,6 +180,7 @@ test.each(["Existing files", "Upload"] as const)(
       if (command === "inspect_attachment") return replacement;
       if (command === "import_attachment") return replacement;
       if (command === "replace_ticket_attachment") {
+        await pendingReplacement;
         replaced = true;
         return null;
       }
@@ -210,6 +215,15 @@ test.each(["Existing files", "Upload"] as const)(
       screen.getByRole("button", { name: "Choose file" }).focus();
     }
     await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        "replace_ticket_attachment",
+        expect.anything(),
+      );
+    });
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Replace Trace" })).toBeTruthy();
+    await act(async () => finishReplacement?.());
     const replacementButton = await screen.findByRole("button", {
       name: "New trace",
     });
