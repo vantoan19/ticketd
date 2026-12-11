@@ -475,7 +475,7 @@ fn a_rate_limit_persists_a_hold_that_survives_a_restart() {
 }
 
 #[test]
-fn a_successful_refresh_honors_an_active_hold_renewed_to_the_same_deadline() {
+fn a_successful_refresh_clears_a_future_rate_limit_hold() {
     let mut f = Fixture::new();
     f.publish(issue(1, T0));
     f.refresh_at(T0);
@@ -486,43 +486,158 @@ fn a_successful_refresh_honors_an_active_hold_renewed_to_the_same_deadline() {
         Some(DAY + 30 * 60)
     );
     f.remote(|r| r.outage = None);
-    let path = f.dir.path().join("workspace.sqlite3");
-    let engine = f.engine.clone();
-    let fake = f.fake.clone();
-    f.remote(|r| {
-        r.before_discovery = Some(Arc::new(move || {
-            fake.0.lock().unwrap().outage = Some(Failure::RateLimited(Some(600)));
-            let report = Workspace::open(&path)
-                .unwrap()
-                .refresh_sources(
-                    &engine,
-                    &RefreshOptions {
-                        ticket: Some("T-KQ1".into()),
-                        now: Some(T2.into()),
-                    },
-                )
-                .unwrap();
-            assert_eq!(report.failures[0].code, "rate_limited");
-            fake.0.lock().unwrap().outage = None;
-        }));
-    });
 
+    // A single-ticket refresh is not a full-provider read and leaves the hold intact.
+    assert!(
+        f.workspace
+            .refresh_sources(
+                &f.engine,
+                &RefreshOptions {
+                    ticket: Some("T-KQ1".into()),
+                    now: Some(T1.into()),
+                },
+            )
+            .unwrap()
+            .failures
+            .is_empty()
+    );
+    assert_eq!(
+        f.workspace.source_hold_until().unwrap(),
+        Some(DAY + 30 * 60)
+    );
+
+    // A full refresh succeeds and clears the future hold immediately.
     assert!(f.refresh_at(T1).failures.is_empty());
     let status = f.workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(status.health, SourceHealth::Synced);
     assert_eq!(status.last_refreshed_at.as_deref(), Some(T1));
     assert!(status.error.is_none());
+    assert_eq!(status.retry_after, None);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+}
+
+#[test]
+fn a_rate_limit_beyond_one_hour_is_clamped_and_none_uses_the_five_minute_default() {
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.refresh_at(T0);
+
+    f.remote(|r| r.outage = Some(Failure::RateLimited(None)));
+    let default_report = f.refresh_at(T0);
+    assert_eq!(default_report.failures[0].retry_after_secs, Some(300));
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 300));
+
+    // A ten-year retry-after (or u64::MAX) is capped to 1 hour (3600s).
+    for huge in [315_360_000, u64::MAX] {
+        f.remote(|r| r.outage = Some(Failure::RateLimited(Some(huge))));
+        let report = f.refresh_at(T1);
+        assert_eq!(report.failures[0].code, "rate_limited");
+        assert_eq!(report.failures[0].retry_after_secs, Some(3600));
+        let status = f.workspace.source_statuses().unwrap().remove(0);
+        assert_eq!(status.health, SourceHealth::Delayed);
+        assert_eq!(
+            status.retry_after.as_deref(),
+            Some("2026-02-01T01:10:00.000Z")
+        );
+        assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4200));
+    }
+
+    // A manual refresh via the coordinator clears both the persisted hold and backoff.
+    let clock = ManualClock::at(DAY + 900);
+    let coordinator = coordinator(&clock);
+    let open = || f.open_workspace();
     assert_eq!(
-        f.workspace.source_hold_until().unwrap(),
-        Some(DAY + 30 * 60)
+        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
+        3300
+    );
+    f.remote(|r| r.outage = None);
+    assert!(
+        coordinator
+            .refresh_now(&f.engine, &open, None)
+            .unwrap()
+            .failures
+            .is_empty()
+    );
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+    assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 300);
+}
+
+#[test]
+fn a_preexisting_multi_year_hold_in_sqlite_is_capped_when_scheduled() {
+    let f = Fixture::new();
+    f.publish(issue(1, T0));
+    {
+        let conn = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        conn.execute(
+            "INSERT INTO source_connection_status (connection_id, last_attempt_at, error_code, error_message, retry_after)
+             VALUES ('fake', ?1, 'rate_limited', 'legacy 10-year hold', '2036-02-01T00:00:00.000Z')",
+            [T0],
+        )
+        .unwrap();
+    }
+
+    let clock = ManualClock::at(DAY);
+    let first = coordinator(&clock);
+    let open = || f.open_workspace();
+
+    // The first tick persists the healed 1-hour deadline in SQLite so both status
+    // reads and restarted coordinators agree on it.
+    assert_eq!(not_due_in(first.tick(&f.engine, &open).unwrap()), 3600);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 3600));
+    let status = f.workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(
+        status.retry_after.as_deref(),
+        Some("2026-02-01T01:00:00.000Z")
     );
 
-    // A successful manual read cannot shorten the tracker deadline.
-    assert!(f.refresh_at(T2).failures.is_empty());
+    // Even a brand-new coordinator after a restart continues counting down the
+    // persisted 1-hour deadline rather than starting a fresh 1-hour wait.
+    clock.advance(1800);
+    let restarted = coordinator(&clock);
+    assert_eq!(not_due_in(restarted.tick(&f.engine, &open).unwrap()), 1800);
+    clock.advance(1800);
+    let report = ran(restarted.tick(&f.engine, &open).unwrap());
+    assert!(report.failures.is_empty());
+    assert_eq!(report.imported, vec!["T-KQ1".to_owned()]);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+}
+
+#[test]
+fn a_preexisting_90_minute_hold_in_sqlite_fires_at_one_hour_not_90_minutes() {
+    let f = Fixture::new();
+    f.publish(issue(1, T0));
+    {
+        let conn = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        conn.execute(
+            "INSERT INTO source_connection_status (connection_id, last_attempt_at, error_code, error_message, retry_after)
+             VALUES ('fake', ?1, 'rate_limited', 'legacy 90m hold', '2026-02-01T01:30:00.000Z')",
+            [T0],
+        )
+        .unwrap();
+    }
+
+    let clock = ManualClock::at(DAY);
+    let first = coordinator(&clock);
+    let open = || f.open_workspace();
+
+    // First sight persists the 1-hour deadline (t = 60m) back into SQLite.
+    assert_eq!(not_due_in(first.tick(&f.engine, &open).unwrap()), 3600);
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 3600));
+    let status = f.workspace.source_statuses().unwrap().remove(0);
     assert_eq!(
-        f.workspace.source_hold_until().unwrap(),
-        Some(DAY + 30 * 60)
+        status.retry_after.as_deref(),
+        Some("2026-02-01T01:00:00.000Z")
     );
-    assert!(f.refresh_at(T3).failures.is_empty());
+
+    // At t = 30m, both the active coordinator and a restarted one fire at t = 60m.
+    clock.advance(1800);
+    assert_eq!(not_due_in(first.tick(&f.engine, &open).unwrap()), 1800);
+    let restarted = coordinator(&clock);
+    assert_eq!(not_due_in(restarted.tick(&f.engine, &open).unwrap()), 1800);
+    clock.advance(1800);
+    let report = ran(restarted.tick(&f.engine, &open).unwrap());
+    assert!(report.failures.is_empty());
+    assert_eq!(report.imported, vec!["T-KQ1".to_owned()]);
     assert_eq!(f.workspace.source_hold_until().unwrap(), None);
 }
 

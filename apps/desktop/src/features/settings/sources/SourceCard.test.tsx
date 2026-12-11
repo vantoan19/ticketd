@@ -12,6 +12,7 @@ import {
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { formatTime } from "@/lib/format";
 import { ConnectProjectSource } from "@/features/projects/ConnectProjectSource";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
 import { SettingsNav } from "@/features/settings/SettingsNav";
@@ -1632,4 +1633,119 @@ test("an immediate sync timeout-limit failure switches Sync now to Retry before 
       expect.any(Object),
     ),
   );
+});
+
+test("a delayed source shows its pause time beside Sync now and clears it once past or synced", async () => {
+  const future = new Date(Date.now() + 25 * 60_000).toISOString();
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const expectedTime = formatTime(new Date(future));
+  const card = (status: SourceStatus) => (
+    <SourceActivityContext.Provider
+      value={{
+        refreshing: false,
+        sources: [status],
+        entries: null,
+        intervalSecs: 300,
+        openSettings: () => {},
+        refreshAll: async () => {},
+      }}
+    >
+      <SourceCard
+        entry={{
+          ...entry,
+          connector: {
+            ...entry.connector,
+            provider: "example",
+            name: "Example",
+          },
+          saved: {
+            id: "example-2",
+            provider: "example",
+            config: { repositories: ["o/r"] },
+            account: "octo",
+            saved_at: "2026-02-01T00:00:00Z",
+          },
+        }}
+      />
+    </SourceActivityContext.Provider>
+  );
+
+  const delayed: SourceStatus = {
+    provider: "example",
+    connection_id: "example-2",
+    health: "delayed",
+    last_attempt_at: new Date().toISOString(),
+    last_refreshed_at: new Date(Date.now() - 4 * 60_000).toISOString(),
+    error: {
+      code: "rate_limited",
+      message: "the source is rate limiting requests; retry in 1500 seconds",
+    },
+    failing_since: new Date().toISOString(),
+    retry_after: future,
+    unavailable_tickets: 0,
+    partial_message: null,
+  };
+  const view = render(card(delayed));
+
+  const connection = within(screen.getByRole("region", { name: "Connection" }));
+  expect(connection.getByText("Example sync is delayed")).toBeTruthy();
+  expect(
+    connection.getByText(
+      `The service asked ticketd to slow down. Automatic sync is paused until ${expectedTime}.`,
+    ),
+  ).toBeTruthy();
+
+  const sync = within(screen.getByRole("region", { name: "Sync" }));
+  expect(
+    sync.getByText(
+      new RegExp(
+        `Paused until ${expectedTime.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\. Select Sync now to retry immediately and clear the pause on success\\.`,
+      ),
+    ),
+  ).toBeTruthy();
+  expect(sync.getByRole("button", { name: "Sync now" })).toBeTruthy();
+
+  // A signed-out or unavailable source with a future retry_after hides the pause text.
+  view.rerender(
+    card({
+      ...delayed,
+      health: "unavailable",
+      error: { code: "unauthenticated", message: "Token expired" },
+    }),
+  );
+  expect(screen.queryByText(/Paused until/)).toBeNull();
+  expect(sync.getByText(/every 5 minutes while it is open/)).toBeTruthy();
+
+  view.rerender(
+    card({
+      ...delayed,
+      health: "unavailable",
+      error: { code: "unavailable", message: "Gateway timeout" },
+    }),
+  );
+  expect(screen.queryByText(/Paused until/)).toBeNull();
+  expect(sync.getByText(/every 5 minutes while it is open/)).toBeTruthy();
+
+  // Once the deadline has elapsed, the pause wording disappears.
+  view.rerender(card({ ...delayed, retry_after: past }));
+  expect(screen.queryByText(/Paused until/)).toBeNull();
+  expect(
+    connection.getByText(
+      "The service asked ticketd to slow down. Wait a moment.",
+    ),
+  ).toBeTruthy();
+
+  // Once a manual sync succeeds and clears retry_after, the delayed row clears too.
+  view.rerender(
+    card({
+      ...delayed,
+      health: "synced",
+      error: null,
+      failing_since: null,
+      retry_after: null,
+    }),
+  );
+  expect(screen.queryByText(/Paused until/)).toBeNull();
+  expect(connection.queryByText("Example sync is delayed")).toBeNull();
+  expect(sync.getByText(/every 5 minutes while it is open/)).toBeTruthy();
 });
