@@ -1353,6 +1353,22 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await flush();
   expect(entries[0]?.read).toBe(true);
+  const reminder = screen.getByRole("button", {
+    name: /T-KQ2.*Second.*Unread.*Your reminder is due/,
+  });
+  reminder.focus();
+  expect(document.activeElement).toBe(reminder);
+  fireEvent.keyDown(reminder, { key: "e" });
+  await flush();
+  expect(entries.map((entry) => entry.read)).toEqual([true, true]);
+  const cardRead = within(card).getByRole("button", { name: "Mark unread" });
+  cardRead.focus();
+  fireEvent.keyDown(cardRead, { key: "e" });
+  await flush();
+  expect(entries.map((entry) => entry.read)).toEqual([false, true]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await flush();
+  expect(entries.map((entry) => entry.read)).toEqual([true, true]);
   fireEvent.keyDown(review, { key: "r" });
   await flush();
   const update = screen.getByRole("textbox", { name: "New update rich text" });
