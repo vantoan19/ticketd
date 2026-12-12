@@ -80,6 +80,23 @@ describe("ChatGitInspectorBar", () => {
     expect(document.activeElement).toBe(file);
   });
 
+  test("shows later working tree changes after the initial Git status settles", async () => {
+    const chat = gitChat();
+    const client = createMockChatClient({ chats: [{ chat }] });
+    client.setGitStatus(chat.id, { dirty_count: 1 });
+    const renderBar = (refreshToken: number) => (
+      <ChatClientContext.Provider value={client}>
+        <ChatGitInspectorBar chat={chat} refreshToken={refreshToken} />
+      </ChatClientContext.Provider>
+    );
+    const { rerender } = render(renderBar(0));
+    await screen.findByText("1 changed");
+
+    client.setGitStatus(chat.id, { dirty_count: 2 });
+    rerender(renderBar(1));
+    expect(await screen.findByText("2 changed")).toBeTruthy();
+  });
+
   test("shows branch telemetry and opens commit drawer with typographic minus summary", async () => {
     const user = userEvent.setup();
     const chat = gitChat();

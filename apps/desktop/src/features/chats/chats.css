@@ -2021,6 +2021,20 @@ button.web-source-pill {
   max-width: 580px;
   margin: 0 auto;
 }
+/* Worktree adds a third trailing control. Give the harness its own line if
+   those controls would squeeze its icons past the composer's edge. */
+.chat-new-composer {
+  container: chat-new-composer / inline-size;
+}
+@container chat-new-composer (max-width: 460px) {
+  .chat-composer-row:has(.worktree-chip) {
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+  .chat-composer-row:has(.worktree-chip) .chat-controls {
+    flex-basis: 100%;
+  }
+}
 .chat-new .chat-composer textarea {
   min-height: 84px;
 }

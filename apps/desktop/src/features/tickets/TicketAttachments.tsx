@@ -209,6 +209,7 @@ export function AttachmentDialogs({
             },
           }}
           onClose={() => onSelected(null)}
+          lockReplacementWhileWriting
           onReplace={
             ticket.trashed
               ? undefined

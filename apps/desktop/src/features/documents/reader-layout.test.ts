@@ -67,6 +67,15 @@ it("shortens the Plan's name first, then the title, and never the slash", () => 
   expect(rule(".document-crumb-sep")).toContain("flex: none");
 });
 
+it("shrinks the return button within its crumb when its label and the title compete for room", () => {
+  expect(rule(".document-bar .document-return .ui-button")).toMatch(
+    /flex: 0 1 auto/,
+  );
+  expect(rule(".document-return .document-crumb-name")).toContain(
+    "text-overflow: ellipsis",
+  );
+});
+
 it("puts the full-width rail 100px down at rest and 28px under the bar once the reader scrolls", () => {
   // The scroller's 36px padding minus 16 leaves the track 20px under the bar; the rail adds 8.
   expect(rule(".document-rail-track")).toContain("top: -16px");
