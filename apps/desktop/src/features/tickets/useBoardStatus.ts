@@ -158,7 +158,7 @@ export function useBoardStatus(workspace: {
     try {
       await client.changeTicket(
         reference,
-        { status: attempt.status },
+        { status: attempt.status, expected_status: attempt.ticket.status },
         attempt.id,
       );
       await saved(reference, true, attempt.ticket.status);
@@ -208,7 +208,10 @@ export function useBoardStatus(workspace: {
       return;
     intents.current.set(reference, { ticket, status });
     const previous = attempts.current.get(reference);
-    if (previous?.status === status) {
+    if (
+      previous?.status === status &&
+      previous.ticket.status === ticket.status
+    ) {
       await submit(previous, null);
       return;
     }

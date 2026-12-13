@@ -914,7 +914,7 @@ test("pointer dragging into an empty column saves through the card status action
   await settle(20);
   expect(bridge.invoke).toHaveBeenCalledWith("change_ticket", {
     reference: "T-KQ1",
-    patch: { status: "In progress" },
+    patch: { status: "In progress", expected_status: "Todo" },
     requestId: expect.any(String),
   });
   expect(
@@ -1278,6 +1278,57 @@ test("a lost response reconciles applied state and a historical replay never rep
     ([command]) => command === "change_ticket",
   );
   expect(writes[1]?.[1]).toEqual(writes[0]?.[1]);
+});
+
+test("retrying an uncommitted Board move preserves a newer saved status", async () => {
+  const fallback = bridge.invoke.getMockImplementation()!;
+  let first = true;
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "change_ticket" && args?.reference === "T-KQ1") {
+      if (first) {
+        first = false;
+        throw new Error("Database busy");
+      }
+      const expected = args.patch?.expected_status;
+      if (expected !== undefined && expected !== saved[0]?.status)
+        throw { code: "conflict", message: "T-KQ1 changed" };
+    }
+    return fallback(command, args);
+  });
+  render(<App />);
+  await settle();
+  await showBoard();
+  await chooseStatus("T-KQ1", "In progress");
+  expect(saved[0]?.status).toBe("Todo");
+
+  saved[0] = ticket(1, "In review");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry status change for T-KQ1" }),
+  );
+  await settle();
+
+  expect(saved[0]?.status).toBe("In review");
+  expect(
+    within(screen.getByRole("region", { name: "In review column" })).getByRole(
+      "button",
+      { name: /T-KQ1.*Ticket 1/ },
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain(
+    "It is now In review.",
+  );
+
+  await chooseStatus("T-KQ1", "In progress");
+
+  expect(saved[0]?.status).toBe("In progress");
+  const writes = bridge.invoke.mock.calls
+    .filter(([command]) => command === "change_ticket")
+    .map(([, args]) => args);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[2]).toMatchObject({
+    patch: { status: "In progress", expected_status: "In review" },
+  });
+  expect(writes[2]?.requestId).not.toEqual(writes[0]?.requestId);
 });
 
 test("a successful status save refreshes sidebar counts immediately", async () => {
@@ -1682,7 +1733,7 @@ test("a card status action changes only that ticket and leaves the selected deta
   );
   expect(bridge.invoke).toHaveBeenCalledWith("change_ticket", {
     reference: "T-KQ1",
-    patch: { status: "In progress" },
+    patch: { status: "In progress", expected_status: "Todo" },
     requestId: expect.any(String),
   });
 });
