@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
   ArrowRight,
@@ -248,6 +249,7 @@ export function ProblemNotice({
   problem,
   harness,
   onAction,
+  resumeButton,
   folderPicker,
   alternativeAction,
   flat = false,
@@ -256,6 +258,7 @@ export function ProblemNotice({
   problem: Problem;
   harness: string;
   onAction: (action: Exclude<ButtonAction, "copy-command">) => void;
+  resumeButton?: Ref<HTMLButtonElement>;
   folderPicker?: ReactNode;
   alternativeAction?: ReactNode;
   flat?: boolean;
@@ -385,6 +388,7 @@ export function ProblemNotice({
                           : "outline"
                       }
                       size={actionSize}
+                      ref={action === "resume" ? resumeButton : undefined}
                       onClick={() => onAction(action)}
                     >
                       {ACTION_LABEL[action]}
@@ -667,6 +671,9 @@ function Conversation({
   useEffect(() => void arrivals.delete(id), [id]);
   const [resuming, setResuming] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const resumeButton = useRef<HTMLButtonElement>(null);
+  const pickCancelButton = useRef<HTMLButtonElement>(null);
+  const restorePickFocus = useRef(false);
   const [saving, setSaving] = useState<ViewResponse | ItemOf<"plan"> | null>(
     null,
   );
@@ -720,6 +727,15 @@ function Conversation({
   const plan = runningPlan(items);
   const turnStartedAt = lastAsk(items);
   const messageBox = useRef<HTMLTextAreaElement>(null);
+  const cancelPicking = () => {
+    restorePickFocus.current = true;
+    setPicked(null);
+  };
+  useLayoutEffect(() => {
+    if (picked || !restorePickFocus.current) return;
+    restorePickFocus.current = false;
+    (resumeButton.current ?? messageBox.current)?.focus();
+  }, [picked]);
   const retrySend = useRef<(() => void) | null>(null);
   const dock = useRef<HTMLDivElement>(null);
   // The pane's status line rises from the transcript, 8px above the tray, so
@@ -912,15 +928,25 @@ function Conversation({
    */
   const onPaneKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (inspectorMaximized) return;
-    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    if (
+      event.key !== "Escape" ||
+      event.nativeEvent.isComposing ||
+      event.defaultPrevented
+    )
+      return;
+    const target = event.target as Element;
+    if (target.closest(LAYER) || document.querySelector(LAYER)) return;
+    if (picked) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelPicking();
+      return;
+    }
     // A beside ticket owns Escape except from the message box itself, where
     // the same empty-box shortcut can still stop the running Main Chat turn.
     if (beside && event.target !== messageBox.current) return;
     // With only sub-agents running Esc does nothing: stopping them takes Stop.
-    if (event.defaultPrevented || !stoppable || !turnRuns(chat) || picked)
-      return;
-    const target = event.target as Element;
-    if (target.closest(LAYER) || document.querySelector(LAYER)) return;
+    if (!stoppable || !turnRuns(chat)) return;
     if (
       performance.now() -
         Math.max(layerClosedAt.current, searchClosedAt.current) <
@@ -1417,7 +1443,12 @@ function Conversation({
                 is included.
               </span>
               <span className="chat-spacer" />
-              <Button variant="ghost" size="sm" onClick={() => setPicked(null)}>
+              <Button
+                ref={pickCancelButton}
+                variant="ghost"
+                size="sm"
+                onClick={cancelPicking}
+              >
                 Cancel
               </Button>
               <Button
@@ -1449,6 +1480,7 @@ function Conversation({
                 problem={problem}
                 harness={harness}
                 onAction={onNotice}
+                resumeButton={resumeButton}
                 folderPicker={folderPicker}
               />
             )
@@ -1465,6 +1497,7 @@ function Conversation({
                     problem={problem}
                     harness={harness}
                     onAction={onNotice}
+                    resumeButton={resumeButton}
                     folderPicker={folderPicker}
                   />
                 )}
@@ -1729,6 +1762,7 @@ function Conversation({
           messageCount={messageCount}
           onResume={(history) => client.resume(id, history)}
           onPickMessages={() => setPicked(new Set())}
+          pickReturnFocus={pickCancelButton}
         />
         {saving && (
           <SaveDocumentDialog

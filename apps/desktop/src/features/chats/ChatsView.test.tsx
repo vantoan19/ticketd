@@ -3009,6 +3009,50 @@ test("picking messages turns the transcript into the history picker", async () =
   ).toBeTruthy();
 });
 
+test("Escape cancels picking messages and returns focus to recovery", async () => {
+  const user = userEvent.setup();
+  const client = await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      reply("r1", "Added the limiter."),
+    ]),
+  );
+  const resume = vi.spyOn(client, "resume");
+  type("Keep this draft");
+  act(() =>
+    client.patch("c1", {
+      activity: "failed",
+      problem: { kind: "history_lost", history_recovery: "select_history" },
+    }),
+  );
+  const recovery = await screen.findByRole("button", {
+    name: "Resume in a fresh session…",
+  });
+  await user.click(recovery);
+  const dialog = await screen.findByRole("dialog");
+  await user.click(
+    within(dialog).getByRole("radio", { name: "Let me pick messages…" }),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Resume" }));
+  const messages = await screen.findAllByRole("checkbox", {
+    name: /^Include /,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
+  await user.click(messages[0]!);
+  await user.click(messages[1]!);
+  expect(screen.getByText(/Pick the messages.*2 of 2/)).toBeTruthy();
+  act(() => messages[1]!.focus());
+  await user.keyboard("{Escape}");
+
+  expect(screen.queryAllByRole("checkbox", { name: /^Include / })).toHaveLength(
+    0,
+  );
+  expect(document.activeElement).toBe(button("Resume in a fresh session…"));
+  expect(resume).not.toHaveBeenCalled();
+  act(() => client.patch("c1", { activity: "idle", problem: null }));
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+});
+
 test.each(["Chat actions", "Actions for Limiter"])(
   "renames the open Chat from %s while the agent works",
   async (opener) => {
