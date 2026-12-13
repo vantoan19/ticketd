@@ -1051,7 +1051,15 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     )
     .unwrap();
 
+    let startup_settled = || {
+        ChatJournalCutoff::capture(&f.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+    };
     f.send("first Chat").await;
+    // The second Send should start before the deliberate sidecar lock, once the
+    // first Chat's startup writes have settled.
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && startup_settled())
+        .await;
     f.host
         .send(&second.id, None, "second Chat", SendMode::Auto)
         .await
@@ -1059,8 +1067,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     eventually(|| {
         f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
             && f.core().chat(&second.id).unwrap().active_turn.is_some()
-            && ChatJournalCutoff::capture(&f.path)
-                .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+            && startup_settled()
     })
     .await;
     let (_, mut view) = f.host.attach(&second.id).await.unwrap();
