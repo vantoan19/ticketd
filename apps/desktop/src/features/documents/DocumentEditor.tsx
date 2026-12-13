@@ -1225,6 +1225,23 @@ function RecoveredDocumentEditor({
   );
   // E edits the Document in view, unless typing or another surface has focus.
   const editTrigger = useRef<HTMLButtonElement>(null);
+  const editExitFocus = useRef<Element | null>(null);
+  const finishEditing = (origin: Element | null) => {
+    editExitFocus.current = origin;
+    setEditing(false);
+  };
+  useLayoutEffect(() => {
+    if (writing || !editExitFocus.current) return;
+    const origin = editExitFocus.current;
+    editExitFocus.current = null;
+    const edit = editTrigger.current;
+    if (!active || !edit || edit.disabled || edit.closest("[hidden], [inert]"))
+      return;
+    const { activeElement, body } = edit.ownerDocument;
+    if (activeElement === origin || activeElement === body) {
+      edit.focus({ preventScroll: true });
+    }
+  }, [active, writing]);
   useEffect(() => {
     if (!reader) return;
     const onKey = (event: KeyboardEvent) => {
@@ -2281,7 +2298,17 @@ function RecoveredDocumentEditor({
               )
             }
             controlsRef={setSessionHost}
-            {...(writing && { onDone: () => setEditing(false) })}
+            {...(writing && {
+              onDone: (event) => {
+                const { currentTarget, detail } = event;
+                finishEditing(
+                  detail === 0 &&
+                    currentTarget.ownerDocument.activeElement === currentTarget
+                    ? currentTarget
+                    : null,
+                );
+              },
+            })}
           />
         )}
         {!capture && suggestion && (
@@ -2350,7 +2377,12 @@ function RecoveredDocumentEditor({
               chrome={capture ? "compact" : "floating"}
               chromeHost={sessionHost}
               showAttachmentButton={!modalCapture}
-              {...(!capture && { onEscape: () => setEditing(false) })}
+              {...(!capture && {
+                onEscape: () =>
+                  finishEditing(
+                    editTrigger.current?.ownerDocument.activeElement ?? null,
+                  ),
+              })}
               focusRequest={focusRequest}
             />
           ) : (

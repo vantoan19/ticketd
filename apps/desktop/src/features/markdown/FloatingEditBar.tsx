@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -35,7 +36,7 @@ export function FloatingEditBar({
   active?: boolean;
   status: ReactNode;
   controlsRef: (element: HTMLSpanElement | null) => void;
-  onDone?: () => void;
+  onDone?: (event: MouseEvent<HTMLButtonElement>) => void;
   feedback?: ReactNode;
   actions?: ReactNode;
 }) {

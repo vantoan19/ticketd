@@ -65,10 +65,12 @@ vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
   LazyMarkdownEditor: ({
     value,
     onChange,
+    onEscape,
     focusRequest = 0,
   }: {
     value: string;
     onChange: (value: string) => void;
+    onEscape?: () => void;
     focusRequest?: number;
   }) => (
     <textarea
@@ -76,6 +78,9 @@ vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
       data-focus-request={focusRequest}
       value={value}
       onChange={(event) => onChange(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onEscape?.();
+      }}
     />
   ),
 }));
@@ -158,6 +163,48 @@ it("lets an empty Capture close without creating a Document", async () => {
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(documents.save).not.toHaveBeenCalled();
 });
+
+it("returns keyboard Done and Escape to Edit without taking newer focus", async () => {
+  const initial = {
+    id: "d1",
+    title: "Focus fixture",
+    body: "Read this after editing.",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  };
+  vi.mocked(documents.version).mockResolvedValue([initial.updated_at, false]);
+  const user = userEvent.setup();
+  renderEditor(
+    <>
+      <button>Another control</button>
+      <DocumentEditor initial={initial} onClose={vi.fn()} />
+    </>,
+  );
+  const edit = screen.getByRole("button", { name: "Edit" });
+  edit.focus();
+  await user.keyboard("{Enter}");
+  const done = await screen.findByRole("button", { name: "Done editing" });
+  done.focus();
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(edit);
+  expect(screen.getByText(initial.body)).toBeTruthy();
+
+  await user.keyboard("{Enter}");
+  const nextDone = await screen.findByRole("button", { name: "Done editing" });
+  const other = screen.getByRole("button", { name: "Another control" });
+  other.focus();
+  fireEvent.click(nextDone, { detail: 0 });
+  expect(document.activeElement).toBe(other);
+
+  edit.focus();
+  await user.keyboard("{Enter}");
+  const editor = screen.getByRole("textbox", { name: "Your thought" });
+  editor.focus();
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(edit);
+});
+
 it("opens a saved Document in modal Capture, autosaves edits, and closes on Escape", async () => {
   vi.useFakeTimers();
   const initial = {
