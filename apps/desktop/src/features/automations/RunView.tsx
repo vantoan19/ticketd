@@ -41,7 +41,7 @@ import {
 import { StepPanel } from "@/features/automations/StepPanel";
 import { TakenOverLine } from "@/features/automations/TakenOver";
 import { ChatDetail } from "@/features/chats/ChatDetail";
-import { useChatClient } from "@/features/chats/client";
+import type { ChatSnapshot } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { useSlowSave } from "@/features/chats/use-slow-save";
 import { client, type Project } from "@/lib/api/client";
@@ -58,6 +58,22 @@ const when = (timestamp: string) =>
     hour: "numeric",
     minute: "2-digit",
   });
+
+function neverStarted({ earlier, items }: ChatSnapshot) {
+  // An unattended prompt can be saved before the harness is available. The
+  // prompt and ticketd's local closure note do not establish that a turn ran.
+  return (
+    !earlier &&
+    items.every(
+      (item) =>
+        item.turn_id == null &&
+        ((item.kind === "user" &&
+          (item.delivery === "set_aside" || item.delivery === "not_sent")) ||
+          (item.kind === "marker" &&
+            (item.reason === "note" || item.reason === "run_ended"))),
+    )
+  );
+}
 
 /**
  * What to say of the steps that were running in `before` and have ended in
@@ -337,32 +353,9 @@ export function RunView({
     if (namesProject)
       void reported("projects", client.listProjects(), onRead, setProjects);
   }, [namesProject, onRead]);
-  /**
-   * The open Chat when it belongs to a step that has ended with nothing said in
-   * it: the agent never started. Nothing arrives in it later, so one read does.
-   */
-  const chats = useChatClient();
-  const [emptyChat, setEmptyChat] = useState<string | null>(null);
-  const chatEnded =
-    run?.steps.some(
-      (step) => step.chat_id === chat && step.status !== "running",
-    ) ?? false;
-  useEffect(() => {
-    if (!chat || !chatEnded) return;
-    const read = new AbortController();
-    const { signal } = read;
-    void chats
-      .openChat(chat, signal)
-      .then(
-        (opened) =>
-          !signal.aborted && opened.items.length === 0 && setEmptyChat(chat),
-        // ChatDetail reads the same Chat and says why it could not.
-        () => {},
-      )
-      .finally(() => read.abort());
-    return () => read.abort();
-  }, [chats, chat, chatEnded]);
-
+  const ownedStep = run?.steps.find(
+    (step) => step.chat_id === chat && step.chat_owned,
+  );
   const harness =
     run && chat
       ? catalog.find((item) => item.id === chatHarness(run, chat, agents))
@@ -392,17 +385,28 @@ export function RunView({
             ? `${run.definition.name}: ${run.ticket.reference} ${run.ticket.title}`
             : run?.definition.name
         }
+        {...(ownedStep && {
+          replyPolicy: (opened) =>
+            ownedStep.status !== "running" && neverStarted(opened)
+              ? {
+                  allowed: false,
+                  notice: opened.items.length
+                    ? "The agent never started, so there is no agent work to take over."
+                    : "The agent never started, so this Chat is empty.",
+                }
+              : {
+                  allowed: true,
+                  notice: `A run of ${automationName}. Reply to take it over; it moves to your Chats${takeover}.`,
+                },
+        })}
         notice={
-          run?.steps.some((step) => step.chat_id === chat && step.chat_owned)
-            ? emptyChat === chat
-              ? "The agent never started, so this Chat is empty."
-              : `A run of ${automationName}. Reply to take it over; it moves to your Chats${takeover}.`
-            : run?.status === "taken_over" && (
-                <TakenOverLine
-                  automationName={automationName}
-                  onViewRun={viewRun}
-                />
-              )
+          !ownedStep &&
+          run?.status === "taken_over" && (
+            <TakenOverLine
+              automationName={automationName}
+              onViewRun={viewRun}
+            />
+          )
         }
         expanded={expanded}
         single={single}

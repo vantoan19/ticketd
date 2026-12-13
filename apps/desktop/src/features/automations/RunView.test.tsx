@@ -596,6 +596,58 @@ test("the Chat of a step whose agent never started says it is empty instead of i
   expect(screen.queryByText(TAKE_OVER)).toBeNull();
 });
 
+test("an undelivered automation prompt and a local note never offer takeover", async () => {
+  runs = [
+    run({
+      status: "needs_attention",
+      needs_you: true,
+      ended_at: new Date().toISOString(),
+      steps: [
+        {
+          ...reached("verify", "failed", "The harness could not start."),
+          chat_id: "chat-never",
+        },
+      ],
+    }),
+  ];
+  const openChat = chat.openChat.bind(chat);
+  vi.spyOn(chat, "openChat").mockImplementation(async (...args) => {
+    const opened = await openChat(...args);
+    return {
+      ...opened,
+      items: [
+        {
+          id: "saved-prompt",
+          at: new Date().toISOString(),
+          kind: "user",
+          text: "Unattended verification instructions",
+          delivery: "set_aside",
+          turn_id: null,
+        },
+        {
+          id: "local-note",
+          at: new Date().toISOString(),
+          kind: "marker",
+          reason: "note",
+          message: "Stopped when its run step ended.",
+          turn_id: null,
+        },
+      ],
+    };
+  });
+  await openRun();
+  fireEvent.click(screen.getByRole("button", { name: "Open Chat" }));
+
+  expect(
+    await screen.findByText(
+      "The agent never started, so there is no agent work to take over.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(TAKE_OVER)).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText("Unattended verification instructions")).toBeTruthy();
+});
+
 test("a run's Chat that is still being read shows its title and says it is opening", async () => {
   runs = [failedRun(true)];
   await openRun();

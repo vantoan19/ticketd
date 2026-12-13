@@ -1774,6 +1774,7 @@ export function ChatDetail({
   onReturn,
   onClose,
   notice,
+  replyPolicy,
   crumb,
   focusRequest = false,
   onRequestsAnswered,
@@ -1792,6 +1793,11 @@ export function ChatDetail({
   title?: string | undefined;
   /** What ticketd says above the composer about this Chat, where it is open. */
   notice?: ReactNode;
+  /** Whether the opening context offers replies once this Chat's history is read. */
+  replyPolicy?: (snapshot: ChatSnapshot) => {
+    allowed: boolean;
+    notice: ReactNode;
+  };
   /** The person asked for the full width. */
   expanded: boolean;
   /** The list is not beside this pane (expanded, or the window is narrow). */
@@ -1846,7 +1852,16 @@ export function ChatDetail({
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [linking, setLinking] = useState(false);
-  const chat = snapshot?.chat;
+  const reportedChat = snapshot?.chat;
+  const reply = snapshot && replyPolicy?.(snapshot);
+  const canReply = reply?.allowed !== false;
+  const chat = useMemo(
+    () =>
+      reportedChat && !canReply
+        ? { ...reportedChat, has_composer: false }
+        : reportedChat,
+    [reportedChat, canReply],
+  );
   const savingSlowly = useSlowSave(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
@@ -2645,7 +2660,7 @@ export function ChatDetail({
               focusRequest={focusRequest}
               requestTarget={requestTarget}
               {...(onRequestsAnswered && { onRequestsAnswered })}
-              notice={notice}
+              notice={reply?.notice ?? notice}
               openSubAgent={openSubAgent}
               showSubAgent={showSubAgent}
               openPreview={openPreview}
