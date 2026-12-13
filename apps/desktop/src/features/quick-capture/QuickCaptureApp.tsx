@@ -92,6 +92,8 @@ export function QuickCaptureApp({
   const submitLockRef = useRef(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -176,13 +178,25 @@ export function QuickCaptureApp({
   // Dynamically resize the frameless native window to fit content cleanly.
   useEffect(() => {
     const node = rootRef.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    const scroller = scrollerRef.current;
+    const content = contentRef.current;
+    if (!node || !scroller || !content || typeof ResizeObserver === "undefined")
+      return;
+    let lastHeight = 0;
     const report = () => {
-      const height = Math.ceil(node.getBoundingClientRect().height);
-      if (height > 0) void client.resize(height);
+      // The visible body stops growing at the window edge; measure its full content.
+      const height = Math.ceil(
+        node.getBoundingClientRect().height -
+          scroller.getBoundingClientRect().height +
+          content.getBoundingClientRect().height,
+      );
+      if (height <= 0 || height === lastHeight) return;
+      lastHeight = height;
+      void client.resize(height);
     };
     const observer = new ResizeObserver(report);
     observer.observe(node);
+    observer.observe(content);
     report();
     return () => observer.disconnect();
   }, [client]);
@@ -601,150 +615,155 @@ export function QuickCaptureApp({
         </div>
       </header>
 
-      <div className={`qc-content${dragOver ? " qc-drop-active" : ""}`}>
-        <input
-          ref={titleRef}
-          type="text"
-          className="qc-title-input"
-          aria-label={mode === "ticket" ? "Ticket title" : "Document title"}
-          placeholder={mode === "ticket" ? "Ticket title" : "Document title"}
-          value={title}
-          disabled={submitting}
-          autoFocus
-          onChange={(event) => setTitle(event.target.value)}
-        />
-
-        <textarea
-          ref={bodyRef}
-          className="qc-body-input"
-          aria-label="Notes"
-          placeholder="Add Markdown notes or paste a screenshot."
-          rows={2}
-          value={body}
-          disabled={submitting}
-          onChange={(event) => setBody(event.target.value)}
-        />
-
-        {images.length > 0 && (
-          <div className="qc-attachments" aria-label="Staged images">
-            {images.map((image) => (
-              <div key={image.id} className="qc-file-card">
-                <button
-                  type="button"
-                  className="qc-file-preview-btn"
-                  aria-label={`Preview ${image.filename}`}
-                  onClick={() => setPreviewImage(image)}
-                >
-                  <img
-                    src={image.previewUrl}
-                    alt={image.filename}
-                    className="qc-file-preview-img"
-                  />
-                </button>
-                <div className="qc-file-meta">
-                  <span className="qc-file-name">{image.filename}</span>
-                  <span className="qc-file-size">
-                    {formatByteSize(image.byteSize)}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="qc-file-remove"
-                  aria-label={`Remove ${image.filename}`}
-                  disabled={submitting}
-                  onClick={() =>
-                    setImages((prev) =>
-                      prev.filter((item) => item.id !== image.id),
-                    )
-                  }
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="qc-file-add"
-              disabled={submitting || capturing}
-              onClick={
-                interactiveCapture
-                  ? () => void runScreenshot()
-                  : handleAttachClick
-              }
-            >
-              <Plus size={15} aria-hidden="true" />
-              <span>Add</span>
-            </button>
-          </div>
-        )}
-
-        {error && (
-          <Alert tone="error" size="compact" role="alert">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
+      <div ref={scrollerRef} className="qc-content-scroll">
         <div
-          className="qc-properties"
-          role="group"
-          aria-label="Initial properties"
+          ref={contentRef}
+          className={`qc-content${dragOver ? " qc-drop-active" : ""}`}
         >
-          {mode === "ticket" && (
-            <span className={projectId ? "qc-prop" : "qc-prop qc-prop-empty"}>
+          <input
+            ref={titleRef}
+            type="text"
+            className="qc-title-input"
+            aria-label={mode === "ticket" ? "Ticket title" : "Document title"}
+            placeholder={mode === "ticket" ? "Ticket title" : "Document title"}
+            value={title}
+            disabled={submitting}
+            autoFocus
+            onChange={(event) => setTitle(event.target.value)}
+          />
+
+          <textarea
+            ref={bodyRef}
+            className="qc-body-input"
+            aria-label="Notes"
+            placeholder="Add Markdown notes or paste a screenshot."
+            rows={2}
+            value={body}
+            disabled={submitting}
+            onChange={(event) => setBody(event.target.value)}
+          />
+
+          {images.length > 0 && (
+            <div className="qc-attachments" aria-label="Staged images">
+              {images.map((image) => (
+                <div key={image.id} className="qc-file-card">
+                  <button
+                    type="button"
+                    className="qc-file-preview-btn"
+                    aria-label={`Preview ${image.filename}`}
+                    onClick={() => setPreviewImage(image)}
+                  >
+                    <img
+                      src={image.previewUrl}
+                      alt={image.filename}
+                      className="qc-file-preview-img"
+                    />
+                  </button>
+                  <div className="qc-file-meta">
+                    <span className="qc-file-name">{image.filename}</span>
+                    <span className="qc-file-size">
+                      {formatByteSize(image.byteSize)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="qc-file-remove"
+                    aria-label={`Remove ${image.filename}`}
+                    disabled={submitting}
+                    onClick={() =>
+                      setImages((prev) =>
+                        prev.filter((item) => item.id !== image.id),
+                      )
+                    }
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="qc-file-add"
+                disabled={submitting || capturing}
+                onClick={
+                  interactiveCapture
+                    ? () => void runScreenshot()
+                    : handleAttachClick
+                }
+              >
+                <Plus size={15} aria-hidden="true" />
+                <span>Add</span>
+              </button>
+            </div>
+          )}
+
+          {error && (
+            <Alert tone="error" size="compact" role="alert">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+
+          <div
+            className="qc-properties"
+            role="group"
+            aria-label="Initial properties"
+          >
+            {mode === "ticket" && (
+              <span className={projectId ? "qc-prop" : "qc-prop qc-prop-empty"}>
+                <DraftPropertyPicker
+                  label="Project"
+                  display={selectedProjectName}
+                  icon={<Folder aria-hidden="true" />}
+                  selected={projectId}
+                  disabled={submitting}
+                  onSelect={(next) => {
+                    setProjectId(next);
+                    projectTouchedRef.current = true;
+                  }}
+                  options={projectOptions}
+                />
+              </span>
+            )}
+            <span className={planId ? "qc-prop" : "qc-prop qc-prop-empty"}>
               <DraftPropertyPicker
-                label="Project"
-                display={selectedProjectName}
-                icon={<Folder aria-hidden="true" />}
-                selected={projectId}
+                label="Plan"
+                display={selectedPlanName}
+                icon={<Layers aria-hidden="true" />}
+                selected={planId}
                 disabled={submitting}
-                onSelect={(next) => {
-                  setProjectId(next);
-                  projectTouchedRef.current = true;
-                }}
-                options={projectOptions}
+                onSelect={setPlanId}
+                options={planOptions}
               />
             </span>
-          )}
-          <span className={planId ? "qc-prop" : "qc-prop qc-prop-empty"}>
-            <DraftPropertyPicker
-              label="Plan"
-              display={selectedPlanName}
-              icon={<Layers aria-hidden="true" />}
-              selected={planId}
-              disabled={submitting}
-              onSelect={setPlanId}
-              options={planOptions}
-            />
-          </span>
-          {tags.map((tag) => (
-            <button
-              key={tag}
-              type="button"
-              className="qc-tag-remove"
-              aria-label={`Remove tag ${tag}`}
-              disabled={submitting}
-              onClick={() => toggleTag(tag)}
-            >
-              <span>{tag}</span>
-              <X size={12} aria-hidden="true" />
-            </button>
-          ))}
-          <span className="qc-prop qc-prop-empty">
-            <DraftPropertyPicker
-              label="Tags"
-              display="Add tag"
-              icon={<Tag aria-hidden="true" />}
-              selected={tags}
-              disabled={submitting}
-              onSelect={toggleTag}
-              onCreate={(created) => {
-                const trimmed = created.trim();
-                if (trimmed) toggleTag(trimmed);
-              }}
-              options={tagOptions}
-              empty="No tags yet"
-            />
-          </span>
+            {tags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className="qc-tag-remove"
+                aria-label={`Remove tag ${tag}`}
+                disabled={submitting}
+                onClick={() => toggleTag(tag)}
+              >
+                <span>{tag}</span>
+                <X size={12} aria-hidden="true" />
+              </button>
+            ))}
+            <span className="qc-prop qc-prop-empty">
+              <DraftPropertyPicker
+                label="Tags"
+                display="Add tag"
+                icon={<Tag aria-hidden="true" />}
+                selected={tags}
+                disabled={submitting}
+                onSelect={toggleTag}
+                onCreate={(created) => {
+                  const trimmed = created.trim();
+                  if (trimmed) toggleTag(trimmed);
+                }}
+                options={tagOptions}
+                empty="No tags yet"
+              />
+            </span>
+          </div>
         </div>
       </div>
 
