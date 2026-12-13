@@ -8345,6 +8345,61 @@ async fn turning_chat_off_and_on_keeps_waiting_for_the_previous_permission_runti
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_chat_resumes_its_native_session_in_the_replacement_folder() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let original = f._dir.path().join("original");
+    let replacement = f._dir.path().join("replacement");
+    std::fs::create_dir(&original).unwrap();
+    std::fs::create_dir(&replacement).unwrap();
+    f.core()
+        .set_chat_execution_folder(&f.chat.id, original.to_str().unwrap(), false)
+        .unwrap();
+
+    f.send("first input").await;
+    let first = f.wait_for_submissions(1).await.remove(0);
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("native-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    f.core().set_chat_queue_paused(&f.chat.id, true).unwrap();
+    f.queue("keep held").await;
+    std::fs::remove_dir(&original).unwrap();
+    f.core()
+        .set_chat_execution_folder(&f.chat.id, replacement.to_str().unwrap(), false)
+        .unwrap();
+    f.host.notify_changed(&f.chat.id).await.unwrap();
+
+    f.send("after recovery").await;
+    let submits = f.wait_for_submissions(2).await;
+    let opens = f.fake.opens();
+    assert_eq!(
+        opens.len(),
+        2,
+        "the old directory's runtime must be replaced"
+    );
+    assert_eq!(
+        opens[1].working_directory.canonicalize().unwrap(),
+        replacement.canonicalize().unwrap()
+    );
+    assert_eq!(
+        opens[1].session,
+        SessionStart::Resume(NativeSessionId::new("native-1"))
+    );
+    assert_eq!(submits[1].generation, opens[1].generation);
+    assert_ne!(submits[1].generation, first.generation);
+    assert_eq!(
+        submits
+            .iter()
+            .map(|input| input.text.as_str())
+            .collect::<Vec<_>>(),
+        ["first input", "after recovery"]
+    );
+    assert_eq!(f.queued(), ["keep held"]);
+    assert_eq!(f.first_ending(), Some(TurnEnding::Completed));
+}
+
+#[tokio::test(start_paused = true)]
 async fn native_only_recovery_opens_an_empty_session_when_native_history_is_missing() {
     let f = Fixture::new(FakeAdapter::new(
         &ticketd_core::harnesses::ANTIGRAVITY,
