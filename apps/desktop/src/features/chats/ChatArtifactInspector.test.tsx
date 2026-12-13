@@ -913,7 +913,7 @@ test("desktop Escape steps cleanly through maximize -> Chat details and exempts 
     name: "Chat details",
   });
   expect(restoredRail).toBeTruthy();
-  expect(document.activeElement).toBe(fileRow);
+  await waitFor(() => expect(document.activeElement).toBe(fileRow));
 });
 
 test("chats.css enforces coarse-pointer 44px hit targets, flat L2+ padding, and non-overlapping floating dock", () => {
