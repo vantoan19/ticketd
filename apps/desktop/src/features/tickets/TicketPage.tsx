@@ -256,7 +256,9 @@ export function TicketPage({
       addTrigger={addTrigger}
     />
   );
-  const runs = active && <TicketRunsSection runs={ticketRuns.runs} />;
+  const runs = active && !peeking && (
+    <TicketRunsSection runs={ticketRuns.runs} />
+  );
   const blockerCount = orderBlockers(work).filter(
     (row) => row.unresolved,
   ).length;
@@ -494,43 +496,12 @@ export function TicketPage({
       addTrigger={addTrigger}
     />
   );
-  if (openFromPeek) {
-    return (
-      <div
-        ref={page}
-        className="detail-content"
-        hidden={!active && !leaving}
-        inert={opening || leaving}
-        aria-busy={opening}
-        data-swap={swap || undefined}
-        data-fresh={fresh || undefined}
-        data-leaving={leaving || undefined}
-      >
-        {active && !ticket.trashed && <LinkedWorkDialogs work={work} />}
-        <TicketPeek
-          select={select}
-          revision={revision}
-          onOpen={openFromPeek}
-          properties={properties(undefined, true)}
-          beforeTitle={
-            <>
-              {notices}
-              {parentLine}
-            </>
-          }
-          sections={
-            <>
-              {linkedColumn}
-              {evidence}
-              <div className="detail-connected">{files}</div>
-            </>
-          }
-        >
-          {decisionCard}
-        </TicketPeek>
-      </div>
-    );
-  }
+  const beforeTitle = (
+    <>
+      {notices}
+      {parentLine}
+    </>
+  );
   return (
     <div
       ref={page}
@@ -541,8 +512,8 @@ export function TicketPage({
       data-swap={swap || undefined}
       data-fresh={fresh || undefined}
       data-leaving={leaving || undefined}
-      data-trashed={ticket.trashed || undefined}
-      data-rail={rail || undefined}
+      data-trashed={(!peeking && ticket.trashed) || undefined}
+      data-rail={(!peeking && rail) || undefined}
       onFocusCapture={(event) => {
         const element = event.target;
         const row = element.closest<HTMLElement>(".reference-row");
@@ -580,72 +551,86 @@ export function TicketPage({
         />
       )}
       <div className="detail-document" ref={readingColumn}>
-        {notices}
-        {parentLine}
-        {ticket.trashed || contentLocked ? (
-          <>
-            {source && contentLocked ? (
-              <ReadOnlyTitle title={ticket.title} source={source} />
-            ) : (
-              <h1 className="detail-title">{ticket.title}</h1>
-            )}
-            {context}
-            <div className="editor-body">
-              {source && contentLocked ? (
-                <SourceDescription
-                  ticket={ticket}
-                  source={source}
-                  select={select}
-                  revision={revision}
-                  refresh={changed}
-                />
-              ) : (
-                <>
-                  <p className="sr-only">Description</p>
-                  <div className="markdown-preview description-document">
-                    {ticket.body.trim() ? (
-                      <TicketDescription
-                        ticketId={ticket.id}
-                        source={ticket.body}
-                        select={select}
-                        revision={revision}
-                      />
-                    ) : (
-                      <p className="ticket-no-description">No description</p>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          </>
-        ) : (
-          <TicketEditor
-            ticket={ticket}
-            active={active && !leaving}
-            readOnly={opening}
-            onSaved={changed}
+        {openFromPeek ? (
+          <TicketPeek
             select={select}
             revision={revision}
-            mention={mention}
+            onOpen={openFromPeek}
+            properties={properties(undefined, true)}
+            beforeTitle={beforeTitle}
           >
-            {context}
-          </TicketEditor>
+            {decisionCard}
+          </TicketPeek>
+        ) : (
+          <>
+            {beforeTitle}
+            {ticket.trashed || contentLocked ? (
+              <>
+                {source && contentLocked ? (
+                  <ReadOnlyTitle title={ticket.title} source={source} />
+                ) : (
+                  <h1 className="detail-title">{ticket.title}</h1>
+                )}
+                {context}
+                <div className="editor-body">
+                  {source && contentLocked ? (
+                    <SourceDescription
+                      ticket={ticket}
+                      source={source}
+                      select={select}
+                      revision={revision}
+                      refresh={changed}
+                    />
+                  ) : (
+                    <>
+                      <p className="sr-only">Description</p>
+                      <div className="markdown-preview description-document">
+                        {ticket.body.trim() ? (
+                          <TicketDescription
+                            ticketId={ticket.id}
+                            source={ticket.body}
+                            select={select}
+                            revision={revision}
+                          />
+                        ) : (
+                          <p className="ticket-no-description">
+                            No description
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </>
+            ) : (
+              <TicketEditor
+                ticket={ticket}
+                active={active && !leaving}
+                readOnly={opening}
+                onSaved={changed}
+                select={select}
+                revision={revision}
+                mention={mention}
+              >
+                {context}
+              </TicketEditor>
+            )}
+          </>
         )}
-        {rail ? (
+        {!peeking && rail ? (
           <div ref={setSubticketSection} className="detail-connected" />
         ) : (
           linkedColumn
         )}
         {evidence}
-        {
-          <RailPlacement value="column">
-            <div className="detail-connected">
-              {runs}
-              {files}
-            </div>
-          </RailPlacement>
-        }
-        {active && ticket.source && (
+        {/* Crossing the Board breakpoint must keep open file viewers mounted. */}
+        <RailPlacement value="column">
+          <div className="detail-connected">
+            {runs}
+            {files}
+          </div>
+        </RailPlacement>
+        {!peeking && active && ticket.source && (
           <SourceConversation
             source={ticket.source}
             reference={ticket.reference}
@@ -653,28 +638,30 @@ export function TicketPage({
             select={select}
           />
         )}
-        <Activity
-          reference={ticket.reference}
-          ticketId={ticket.id}
-          target={
-            updateTarget && (!noteTarget || updateTarget.key > noteTarget.key)
-              ? updateTarget
-              : noteTarget
-          }
-          projects={projects}
-          plans={plans}
-          active={active}
-          trashed={ticket.trashed}
-          select={select}
-          foldEmpty
-          composeOnOpen={composer.requested}
-          latestNoteId={ticket.latest_update?.activity_id}
-          representedUpdate={suppressDecisionCard ? null : representedUpdate}
-          seenTime={seenTime}
-          sourceName={source?.provider_name}
-        />
+        {!peeking && (
+          <Activity
+            reference={ticket.reference}
+            ticketId={ticket.id}
+            target={
+              updateTarget && (!noteTarget || updateTarget.key > noteTarget.key)
+                ? updateTarget
+                : noteTarget
+            }
+            projects={projects}
+            plans={plans}
+            active={active}
+            trashed={ticket.trashed}
+            select={select}
+            foldEmpty
+            composeOnOpen={composer.requested}
+            latestNoteId={ticket.latest_update?.activity_id}
+            representedUpdate={suppressDecisionCard ? null : representedUpdate}
+            seenTime={seenTime}
+            sourceName={source?.provider_name}
+          />
+        )}
       </div>
-      {rail && (
+      {!peeking && rail && (
         <aside className="ticket-detail-rail" aria-label="Ticket details">
           {active ? (
             <LinkedWork
