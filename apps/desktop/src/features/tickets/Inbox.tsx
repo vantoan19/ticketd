@@ -1137,7 +1137,17 @@ function InboxContent({
           <ConflictReview
             conflict={reviewing}
             onClose={() => setReviewing(null)}
-            onResolved={sync.reload}
+            onResolved={() => {
+              setHeldSync(
+                (held) =>
+                  held?.filter(
+                    (entry) =>
+                      entry.conflict?.kind !== reviewing.kind ||
+                      entry.conflict.id !== reviewing.id,
+                  ) ?? null,
+              );
+              sync.reload();
+            }}
           />
         )}
       </div>
