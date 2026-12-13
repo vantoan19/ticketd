@@ -1875,9 +1875,11 @@ export function ChatDetail({
       element?.closest<HTMLElement>(".plan-workspace") ?? element;
     setDrawerHost(element);
   }, []);
-  const fileOpener = useRef<{ chatId: string; element?: HTMLElement } | null>(
-    null,
-  );
+  const fileOpener = useRef<{
+    chatId: string;
+    element?: HTMLElement;
+    taskId?: string;
+  } | null>(null);
   const restoreFileFocus = useCallback(() => {
     const element =
       fileOpener.current?.chatId === id
@@ -1903,7 +1905,14 @@ export function ChatDetail({
   }
   const openPreview = useCallback<OpenChatFile>(
     (file, opener) => {
-      fileOpener.current = { chatId: id, ...(opener && { element: opener }) };
+      fileOpener.current = {
+        chatId: id,
+        ...(opener && { element: opener }),
+        ...(file.kind === "background-task" &&
+          opener?.dataset.chatTaskId === file.taskId && {
+            taskId: file.taskId,
+          }),
+      };
       if (!opener?.closest(".chat-inspector")) {
         setOpenedByDetails(Boolean(opener?.closest("[data-chat-sidebar]")));
       }
@@ -1944,31 +1953,48 @@ export function ChatDetail({
     if (inspecting) return;
     const pendingRestore = pendingRestoreRef.current;
     if (!pendingRestore) return;
-    pendingRestoreRef.current = null;
-    const sidebar = layout.current?.querySelector<HTMLElement>(
-      "[data-chat-sidebar]",
-    );
     if (pendingRestore === "back") {
-      if (sidebar?.contains(document.activeElement)) return;
-      const opener =
-        fileOpener.current?.chatId === id
-          ? fileOpener.current.element
-          : undefined;
-      if (
-        opener?.isConnected &&
-        opener.closest("[data-chat-sidebar]") &&
-        !opener.closest('[hidden], [inert], [aria-hidden="true"]')
-      ) {
-        opener.focus({ preventScroll: true });
-        return;
-      }
-      sidebar
-        ?.querySelector<HTMLElement>("[data-chat-sidebar-heading]")
-        ?.focus({ preventScroll: true });
-      return;
+      // The inspector drawer and the details rail use different breakpoints.
+      const frame = window.requestAnimationFrame(() => {
+        pendingRestoreRef.current = null;
+        const active = document.activeElement;
+        if (
+          active instanceof HTMLElement &&
+          active !== document.body &&
+          active !== sidebarToggle.current &&
+          !active.closest(".chat-inspector")
+        ) {
+          return;
+        }
+        const sidebar = layout.current?.querySelector<HTMLElement>(
+          '[data-chat-sidebar][data-mode="details"]',
+        );
+        const origin =
+          fileOpener.current?.chatId === id ? fileOpener.current : undefined;
+        const opener = origin?.taskId
+          ? Array.from(
+              sidebar?.querySelectorAll<HTMLButtonElement>(
+                "[data-chat-task-id]",
+              ) ?? [],
+            ).find((row) => row.dataset.chatTaskId === origin.taskId)
+          : origin?.element;
+        if (
+          opener?.isConnected &&
+          sidebar?.contains(opener) &&
+          !opener.closest('[hidden], [inert], [aria-hidden="true"]')
+        ) {
+          opener.focus({ preventScroll: true });
+          return;
+        }
+        sidebar
+          ?.querySelector<HTMLElement>("[data-chat-sidebar-heading]")
+          ?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(frame);
     }
+    pendingRestoreRef.current = null;
     restoreFileFocus();
-  }, [id, inspecting, restoreFileFocus]);
+  }, [id, compact, inspecting, restoreFileFocus]);
   const toggleSignal = useMemo(
     () => (chat && !panelOpen ? detailsSignal(chat, approvalCount) : null),
     [chat, panelOpen, approvalCount],

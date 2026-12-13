@@ -57,6 +57,7 @@ export function TaskLeaf({
       data-rail-settled={!running || undefined}
       aria-label={label}
       data-chat-tree-select="task"
+      data-chat-task-id={task.id}
       onClick={(event) =>
         openFile(
           { kind: "background-task", taskId: task.id, title: task.title },

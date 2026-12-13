@@ -339,6 +339,43 @@ test("Task log, Preview, and embedded Ticket share the 440px inspector without n
   );
 });
 
+test.each(["Back to Chat details", "Escape"])(
+  "%s returns focus to the task that opened a docked Task log",
+  async (exit) => {
+    const user = userEvent.setup();
+    setup(inspectorChat());
+    // At this width details are a rail, while the inspector opens in a drawer.
+    await openChat("Inspector conversation", 1040);
+    const rail = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    await user.click(within(rail).getByRole("radio", { name: "Tasks" }));
+    const task = within(rail).getByRole("button", { name: /Build the docs/ });
+    task.focus();
+    await user.keyboard("{Enter}");
+    const inspector = await screen.findByRole("dialog", {
+      name: "Artifact inspector",
+    });
+    const back = within(inspector).getByRole("button", {
+      name: "Back to Chat details",
+    });
+    back.focus();
+    await user.keyboard(exit === "Escape" ? "{Escape}" : "{Enter}");
+
+    const restored = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    const rebuiltTask = within(restored).getByRole("button", {
+      name: /Build the docs/,
+    });
+    expect(rebuiltTask).not.toBe(task);
+    expect(
+      await within(restored).findByRole("radio", { name: "Tasks" }),
+    ).toHaveProperty("ariaChecked", "true");
+    await waitFor(() => expect(document.activeElement).toBe(rebuiltTask));
+  },
+);
+
 test("Maximize hides center stream with inert, shares live draft in floating composer pill, and Escape restores", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
