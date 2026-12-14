@@ -105,6 +105,75 @@ fn upload(w: &mut Workspace, p: &Provider) -> ticketd_core::Attachment {
 }
 
 #[test]
+fn drive_uploaded_copy_refuses_content_writes_and_preserves_its_verified_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let provider = Provider::default();
+    let uploaded = upload(&mut workspace, &provider);
+    let provenance = workspace.drive_uploaded_copy(&uploaded.id).unwrap();
+    let original_remote = provider.uploaded.lock().unwrap().clone();
+    let source = dir.path().join("missing-replacement.log");
+
+    let update = workspace
+        .update_attachment_content(&uploaded.id, &source, None)
+        .unwrap_err();
+    let keep = workspace
+        .keep_attachment_version(&uploaded.id, None, "Review", None, None)
+        .unwrap_err();
+    for error in [update, keep] {
+        assert!(matches!(error, ticketd_core::Error::Attachment(message)
+            if message.contains("read-only in ticketd") && message.contains("Open it in Drive")));
+    }
+    std::fs::write(&source, b"replacement bytes").unwrap();
+    let reference = workspace
+        .reference_drive_file(CONNECTION, "doc", None, &Existing)
+        .unwrap();
+    assert!(!reference.uploaded_copy);
+    let reference_error = workspace
+        .update_attachment_content(&reference.id, &source, None)
+        .unwrap_err();
+    assert!(
+        matches!(reference_error, ticketd_core::Error::Attachment(message)
+        if message == "Only active workspace-stored files can be replaced.")
+    );
+    assert_eq!(workspace.attachment(&uploaded.id).unwrap(), uploaded);
+    assert_eq!(
+        workspace.drive_uploaded_copy(&uploaded.id).unwrap(),
+        provenance
+    );
+    assert_eq!(*provider.uploaded.lock().unwrap(), original_remote);
+    let export = dir.path().join("export.log");
+    workspace
+        .export_drive_uploaded_copy(&uploaded.id, &export, &provider)
+        .unwrap();
+    assert_eq!(std::fs::read(export).unwrap(), b"original bytes");
+}
+
+#[test]
+fn an_uploaded_copy_uri_uses_the_same_open_and_export_paths_as_its_id() {
+    use ticketd_core::{AttachmentOpenTarget, Error};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let uploaded = upload(&mut workspace, &Provider::default());
+    let uri = workspace.attachment_uri(&uploaded.id).unwrap();
+    let destination = dir.path().join("existing.log");
+    std::fs::write(&destination, b"existing bytes").unwrap();
+
+    for target in [&uploaded.id, &uri] {
+        assert!(matches!(
+            workspace.export_attachment(target, &destination),
+            Err(Error::FileExists(path)) if path == destination
+        ));
+        assert!(matches!(
+            workspace.attachment_open_target(target).unwrap(),
+            AttachmentOpenTarget::ExternalUrl(url) if url == "https://drive.google.com/file/d/blob/view"
+        ));
+    }
+    assert_eq!(std::fs::read(&destination).unwrap(), b"existing bytes");
+}
+
+#[test]
 fn metadata_only_version_changes_allow_byte_verified_exports_without_rewriting_provenance() {
     use ticketd_core::{ExportStatus, MarkdownExportSource};
     let dir = tempfile::tempdir().unwrap();

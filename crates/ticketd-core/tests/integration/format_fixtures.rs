@@ -375,7 +375,7 @@ fn migrating_from_format_122_initializes_project_instructions_defaults() {
     drop(connection);
 
     let workspace = Workspace::open(&path).unwrap();
-    assert_eq!(FORMAT_VERSION, 130);
+    assert_eq!(FORMAT_VERSION, 134);
     let instructions = workspace.instructions().unwrap();
     assert_eq!(instructions.active_guide_id.as_deref(), Some("guide-1"));
     assert_eq!(instructions.topics.len(), 1);

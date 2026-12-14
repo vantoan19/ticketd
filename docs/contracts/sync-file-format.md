@@ -212,8 +212,32 @@ Starts with the line `<!-- ticketd:evidence -->`, then a header only.
 | `created_at`, `updated_at` | Required.                                                         |
 | `agent`                    | The editing agent.                                                |
 
-Worktree values are written as short labels, using the folder name for a path. The
-computer that recorded the Worktree keeps its full local value. A Plan's file holds its Implementation evidence the same way.
+If evidence has earlier versions, the ticket or Plan file uses format 12.
+Its evidence section includes a `versions` sequence of JSON strings, one per
+earlier state. Each carries a GUID, kind, name, value, update time and optional
+editing agent. Earlier saves merge as an append-only set while the evidence
+exists. Current fields use the ordinary sync merge and conflict rules. A
+previously archived state carried forward by an older writer leaves the newer
+current save in place. A deliberately repeated value carries a new save time.
+Earlier versions accept the same stored names and values as the current evidence section.
+
+Worktree values in both current and earlier states are written as short labels,
+using the folder name for a path. The computer that recorded the Worktree keeps
+its full local value. A Plan's file holds its Implementation evidence the same way.
+
+A Ticket or Plan that fits the record file limit without its earlier evidence
+can store its full format-12 text in immutable pages when the history brings it
+over that limit. Its format-13 root has the record kind in the header and a JSON
+array of page digests and versions in the body. A reader verifies the pages,
+then applies the assembled record with the usual merge rules. An unavailable
+page delays that record until a later sync. Clients that see the format-13
+root and cannot read it leave it alone.
+
+Current Ticket and Plan writers add an evidence-history comment to their
+file header. If a pending older writer replaces a paged root with an
+unmarked inline file, the last synced desktop preserves evidence the writer
+may never have seen. A marked client can deliberately remove evidence and
+produce a smaller inline file.
 
 ### Plan event section
 
@@ -405,8 +429,8 @@ A Project that arrives from another device has no checkout folder or Project rem
 Beside the record folders, a Workspace folder holds:
 
 - `devices.json`: the device registry. Each desktop that joined the folder is listed under its device id with its name, its two-letter device code, the time it last uploaded a change and `run`, a random token it replaces on its first run after each launch of the app (a desktop that finds a token there it did not write is a copy of that Workspace file and joins as a new desktop). `retired` lists the codes a desktop of the folder held and gave up. A desktop joining with a code that is listed either way takes a new one.
-- `attachments.json`: one entry per managed Attachment with its display name, file name, size, SHA-256 and the storage version of its bytes. A desktop lists an Attachment from this entry before it has the bytes, and checks the bytes against it after downloading them.
-- `attachments/`: the bytes of each managed Attachment as one file, written once and never changed. They are uploaded before any record that names the Attachment.
+- `attachments.json`: an entry per managed Attachment with its display name, file name, size, SHA-256 and storage version. Format 2 adds a history keyed by Attachment ID. Each history names its current entry and carries each revision's identity, timestamps, author, optional kept label and immutable payload receipt. Format 3 records replacement and expiry times. Format 4 also records explicit merges, including the source Attachment ID, original upload date and tag snapshot, frozen source revision, target kept revision, write request ID, and any Undo. The request ID deduplicates retries independently of the immutable kept link. Both immutable payload receipts must be present before a merge is published. The source's ordinary link uses the frozen revision until Undo, independently of later source-head updates from another device. Expired revisions retain their metadata and can omit a receipt if they expired before their first sync. In that case, the Attachment's index entry uses the current revision's metadata and the history identifies its payload. A desktop checks downloaded bytes against their receipt.
+- `attachments/`: immutable payloads uploaded before their manifest entries. The original payload uses the Attachment ID, and each replacement uses a new payload ID. The public Attachment link still uses the Attachment ID.
 
 - `Uploads/` (Google Drive only): the files a person attaches while Files keeps new files in Google Drive and Workspace sync is on Google Drive. They are the person's own files, not Workspace files. The folder carries its own mark, `ticketdUploads` set to the Workspace folder's identity, and never the Workspace folder's mark (`ticketdSync`), so no listing of the Workspace folder reaches it: sync does not read what is inside it as records or Attachments, never writes, renames, replaces or removes anything in it, and keeps no state about it. A Drive file in it that happens to carry a record's marks (`ticketdKind` and `ticketdId`) is not read either. Whichever desktop needs it first creates it, once; a desktop finds it again by its mark, never by its name, and the oldest one is used if two exist. Replacing a Workspace, disconnecting and connecting again leave it as it is. S3 has no such folder: Files cannot keep new files there.
 
@@ -414,6 +438,10 @@ In Google Drive, the Workspace folder carries the Workspace name and the `ticket
 
 Every desktop writes the two JSON files. A desktop whose write meets a newer file reads it and adds its own entries again, and each sync run puts back an entry of its own that is missing. Editing these files by hand is not supported: an entry that does not validate is ignored.
 
-Both carry `format`, the number of their format (1; a file without it is format 1). Entries and fields this version does not know are written back as they were read. A file with a higher `format` is not rewritten: the sync run stops with a Needs attention state that asks to update ticketd on that desktop.
+Both carry `format` (1 when omitted). The device registry uses format 1. The Attachment manifest uses format 2 for file history, format 3 for retention metadata, and format 4 for explicit merges. When the Attachment manifest exceeds the 8 MiB shared-file limit, it switches to a format-5 page index. Clients refuse newer manifests before rewriting them. Entries and fields this version does not know are written back as they were read.
+
+The format-5 index contains ordered `pages`. Each entry gives the base64url SHA-256 of the decoded bytes in `sha256` and the provider `version`. The page key is `content-page-<sha256>` in the device files collection. Each page holds a JSON string representing up to 4 MiB of bytes encoded in base64. Decoding and concatenating the verified pages yields the full manifest, including attachment entries, histories, and merges. A desktop publishes pages first, then writes the index with the expected manifest version. If that write loses a race, it loads the winning index and reapplies its changes. Retries reuse identical pages. Once a manifest uses pages, it keeps that format. Previous pages stay in storage so a desktop reading an earlier index can finish.
+
+Expiry prevents ticketd from retrieving that revision's bytes and reclaims its local payload when current content or a kept version does not share it. The provider's immutable object may still occupy storage. Workspace sync does not delete provider objects on expiry.
 
 The folder is identified by the Workspace's own identity, which every desktop that downloads the Workspace takes over, so an Attachment link in a description (`ticketd://attachment/<Workspace>/<Attachment>`) means the same on each of them. Attachments that only reference a file elsewhere are not synced.

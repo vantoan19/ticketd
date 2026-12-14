@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::SyncValue;
+use crate::{SyncPart, SyncValue};
 
 /// A record as field name to value. A missing name means the field is unset,
 /// which for a set is the same as empty.
@@ -82,6 +82,42 @@ pub fn merge(base: &Fields, local: &Fields, remote: &Fields) -> Merged {
         }
     }
     Merged { fields, conflicts }
+}
+
+/// Merge a record section. The later edit time describes changes from both sides.
+pub(crate) fn merge_part(
+    base: Option<&SyncPart>,
+    local: &SyncPart,
+    remote: &SyncPart,
+) -> (SyncPart, Vec<Conflict>) {
+    let empty = Fields::new();
+    let Merged {
+        mut fields,
+        mut conflicts,
+    } = merge(
+        base.map_or(&empty, |base| &base.fields),
+        &local.fields,
+        &remote.fields,
+    );
+    conflicts.retain_mut(|conflict| {
+        if conflict.field != "updated_at" {
+            return true;
+        }
+        if conflict.remote > conflict.local
+            && let Some(later) = conflict.remote.take()
+        {
+            fields.insert("updated_at".into(), later);
+        }
+        false
+    });
+    (
+        SyncPart {
+            fields,
+            id: local.id.clone(),
+            kind: local.kind,
+        },
+        conflicts,
+    )
 }
 
 /// One `blocked_by` relationship. `order` is the key every device computes

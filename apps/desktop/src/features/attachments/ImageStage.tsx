@@ -20,7 +20,6 @@ import { useDragPan } from "./use-drag-pan";
 const INSET = { top: 28, side: 32, bottom: 76 };
 const PICTURE_INSETS = {
   "--picture-top": `${INSET.top}px`,
-  "--picture-side": `${INSET.side}px`,
   "--picture-bottom": `${INSET.bottom}px`,
 } as CSSProperties;
 
@@ -31,6 +30,8 @@ const PICTURE_INSETS = {
  * pans an overflowing picture. + - 0 zoom and fit while the stage has focus.
  */
 export function ImageStage({
+  controls,
+  narrow = false,
   file,
   url,
   onError,
@@ -38,6 +39,8 @@ export function ImageStage({
   scrollerRef,
   keysRef,
 }: {
+  controls?: React.ReactNode;
+  narrow?: boolean;
   file: StageFile;
   url: string;
   onError: () => void;
@@ -45,6 +48,7 @@ export function ImageStage({
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
 }) {
+  const sideInset = narrow ? 18 : INSET.side;
   const image = useRef<HTMLImageElement>(null);
   const [natural, setNatural] = useState<Size | null>(null);
   const [room, setRoom] = useState<Size>({ width: 0, height: 0 });
@@ -73,7 +77,7 @@ export function ImageStage({
       const visible = stage.clientWidth - inset("Left") - inset("Right");
       setShown(visible);
       setRoom({
-        width: visible - 2 * INSET.side,
+        width: visible - 2 * sideInset,
         height:
           stage.clientHeight -
           inset("Top") -
@@ -87,7 +91,7 @@ export function ImageStage({
     const observer = new ResizeObserver(measure);
     observer.observe(stage);
     return () => observer.disconnect();
-  }, [scrollerRef]);
+  }, [scrollerRef, sideInset]);
 
   const fit = natural ? fitScale(natural, room) : 1;
   const scale = zoom === "fit" ? fit : zoom;
@@ -142,7 +146,15 @@ export function ImageStage({
       Math.round(natural.height * scale) > room.height);
   return (
     <>
-      <div className="attachment-picture" style={PICTURE_INSETS}>
+      <div
+        className="attachment-picture"
+        style={
+          {
+            ...PICTURE_INSETS,
+            "--picture-side": sideInset + "px",
+          } as CSSProperties
+        }
+      >
         <img
           ref={image}
           className="attachment-preview-image"
@@ -216,6 +228,7 @@ export function ImageStage({
               Fit
             </Button>
           </ViewBarGroup>
+          {controls}
         </ViewBar>
       </div>
     </>

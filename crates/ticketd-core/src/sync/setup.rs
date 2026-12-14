@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::{
     RecordKind, SyncUploadProgress,
-    attachments::{AttachmentDownloads, MANIFEST},
+    attachments::{AttachmentDownloads, MANIFEST, manifest_pages},
     engine::{HELD_FILE_IDS, dirty_kind, touch},
     remote::{RemoteError, RemoteFile, RemoteFolder, RemoteKey, RemoteKind, RemoteStorage},
     ticket_tags::applicable_conflict,
@@ -526,25 +526,70 @@ fn fits(id: &str, file: &RemoteFile) -> Result<String, Error> {
 
 /// Read a shared JSON file. One that is not JSON at all is replaced by the
 /// next write; one in a newer format stops the run instead.
-fn read_shared<T: DeserializeOwned + Default>(bytes: &[u8]) -> Result<T, Error> {
+pub(super) fn read_shared<T: DeserializeOwned + Default>(
+    bytes: &[u8],
+    supported_format: u64,
+) -> Result<T, Error> {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return Ok(T::default());
     };
     let format = value.get("format").and_then(serde_json::Value::as_u64);
-    if format.is_some_and(|format| format > SHARED_FORMAT) {
+    if format.is_some_and(|format| format > supported_format) {
         return Err(Error::Sync(
             "the sync folder was written by a newer ticketd; update ticketd on this desktop to sync with it".into(),
         ));
     }
+    if format.is_some_and(|format| format > SHARED_FORMAT) {
+        return serde_json::from_value(value).map_err(|error| {
+            Error::Sync(format!(
+                "The shared file has invalid versioned data: {error}"
+            ))
+        });
+    }
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
-fn write_shared<T: Serialize>(value: &T) -> Result<String, Error> {
+fn write_shared<T: Serialize>(id: &str, value: &T) -> Result<(u64, String), Error> {
     let mut json = serde_json::to_value(value)?;
+    let mut format = SHARED_FORMAT;
     if let Some(object) = json.as_object_mut() {
-        object.insert("format".into(), SHARED_FORMAT.into());
+        format = if id == MANIFEST {
+            let histories = object
+                .get("histories")
+                .and_then(serde_json::Value::as_object);
+            let has_retention = histories
+                .into_iter()
+                .flat_map(|histories| histories.values())
+                .filter_map(|history| history.get("entries")?.as_object())
+                .flat_map(|entries| entries.values())
+                .filter_map(|stored| stored.get("revision"))
+                .any(|revision| {
+                    revision.get("replaced_at").is_some() || revision.get("expired_at").is_some()
+                });
+            let previous_format = object.get("format").and_then(serde_json::Value::as_u64);
+            if previous_format == Some(manifest_pages::FORMAT) {
+                manifest_pages::FORMAT
+            } else if object
+                .get("merges")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|merges| !merges.is_empty())
+                || previous_format == Some(super::attachments::MERGE_FORMAT)
+            {
+                super::attachments::MERGE_FORMAT
+            } else if has_retention || previous_format == Some(super::attachments::RETENTION_FORMAT)
+            {
+                super::attachments::RETENTION_FORMAT
+            } else if histories.is_some_and(|histories| !histories.is_empty()) {
+                super::attachments::HISTORY_FORMAT
+            } else {
+                SHARED_FORMAT
+            }
+        } else {
+            SHARED_FORMAT
+        };
+        object.insert("format".into(), format.into());
     }
-    Ok(serde_json::to_string_pretty(&json)?)
+    Ok((format, serde_json::to_string_pretty(&json)?))
 }
 
 struct State {
@@ -693,6 +738,18 @@ fn not_connected() -> Error {
 
 fn count(connection: &Connection, sql: &str) -> Result<u64, Error> {
     Ok(connection.query_row(sql, [], |row| row.get(0))?)
+}
+
+fn update_first_download_total(connection: &Connection, records: usize) -> Result<(), Error> {
+    let changed = connection.execute(
+        "UPDATE sync_state SET first_total = ?1 + (SELECT COUNT(*) FROM sync_attachments WHERE version IS NOT NULL)
+         WHERE first_total != ?1 + (SELECT COUNT(*) FROM sync_attachments WHERE version IS NOT NULL)",
+        [records as u64],
+    )?;
+    if changed > 0 {
+        touch(connection)?;
+    }
+    Ok(())
 }
 
 /// Forget what was synced, so the next run uploads every record and every
@@ -935,7 +992,7 @@ impl Workspace {
             .optional()?
             .flatten();
         let registry: Registry = match cached {
-            Some(content) => read_shared(content.as_bytes())?,
+            Some(content) => read_shared(content.as_bytes(), SHARED_FORMAT)?,
             None => Registry::default(),
         };
         let mine = state.device_id.as_deref();
@@ -1290,10 +1347,14 @@ impl Workspace {
         };
         let first_sync = match state.first_sync {
             Some(direction) if connected => {
+                let receipt = match direction {
+                    SyncDirection::Download => " AND version IS NOT NULL",
+                    SyncDirection::Upload => "",
+                };
                 let done = count(
                     connection,
                     &format!(
-                        "SELECT (SELECT COUNT(*) FROM sync_files WHERE version IS NOT NULL AND kind IN {RECORDS}) + (SELECT COUNT(*) FROM sync_attachments WHERE state = 'downloaded')"
+                        "SELECT (SELECT COUNT(*) FROM sync_files WHERE version IS NOT NULL AND kind IN {RECORDS}) + (SELECT COUNT(*) FROM sync_attachments WHERE state = 'downloaded'{receipt})"
                     ),
                 )?;
                 let total = match direction {
@@ -1387,7 +1448,7 @@ impl Workspace {
                     remote
                         .download(&folder.id, &file.key, &file.version, &mut bytes)
                         .ok()?;
-                    read_shared(&bytes).ok()
+                    read_shared(&bytes, SHARED_FORMAT).ok()
                 })
                 .unwrap_or_default();
             let last = registry
@@ -1722,16 +1783,9 @@ impl Workspace {
         if records == 0 && synced > 0 {
             return Err(RemoteError::FolderMissing.into());
         }
-        if state.first_sync == Some(SyncDirection::Download) {
-            let attachments = listing
-                .iter()
-                .filter(|file| file.key.kind == RemoteKind::Attachment)
-                .count();
-            self.connection.execute(
-                "UPDATE sync_state SET first_total = ?1",
-                [(records + attachments) as u64],
-            )?;
-            touch(&self.connection)?;
+        let first_download = state.first_sync == Some(SyncDirection::Download);
+        if first_download {
+            update_first_download_total(&self.connection, records)?;
         }
         let version = |id: &str| {
             let listed = listing
@@ -1744,6 +1798,10 @@ impl Workspace {
             self.register(remote, &folder, registry.as_deref(), &state)?;
         // Bytes go up before any record that names them.
         self.sync_attachment_records(remote, &folder, manifest.as_deref())?;
+        if first_download {
+            update_first_download_total(&self.connection, records)?;
+        }
+        self.expire_attachment_revisions(None, None)?;
         let uploaded = self.sync_listed(remote, &folder, &device_name, listing, observe)?;
         if uploaded > 0 {
             let now: String = self
@@ -1923,10 +1981,20 @@ impl Workspace {
         change: &mut dyn FnMut(&mut T) -> bool,
     ) -> Result<T, Error> {
         let key = RemoteKey::new(RemoteKind::Devices, id);
+        let format = if id == MANIFEST {
+            manifest_pages::FORMAT
+        } else {
+            SHARED_FORMAT
+        };
         let fetch = |version: &str| -> Result<Option<T>, Error> {
             let mut bytes = Vec::new();
             match remote.download(folder, &key, version, &mut bytes) {
-                Ok(()) => Ok(Some(read_shared(&bytes)?)),
+                Ok(()) => {
+                    if id == MANIFEST {
+                        bytes = manifest_pages::read_root(remote, folder, bytes)?;
+                    }
+                    Ok(Some(read_shared(&bytes, format)?))
+                }
                 Err(RemoteError::NotFound) => Ok(None),
                 Err(error) => Err(error.into()),
             }
@@ -1942,7 +2010,7 @@ impl Workspace {
         let mut version = current.map(str::to_owned);
         let mut value: T = match (&version, cached) {
             (Some(current), Some((Some(seen), Some(content)))) if *current == seen => {
-                read_shared(content.as_bytes())?
+                read_shared(content.as_bytes(), format)?
             }
             (Some(current), _) => match fetch(current)? {
                 Some(value) => value,
@@ -1957,13 +2025,19 @@ impl Workspace {
         // attempts are plenty for a handful of desktops.
         for _ in 0..5 {
             let text = if change(&mut value) {
-                let text = write_shared(&value)?;
+                let (format, text) = write_shared(id, &value)?;
+                let (root, text) = if id == MANIFEST {
+                    manifest_pages::prepare_root(remote, folder, format, text)?
+                } else {
+                    (None, text)
+                };
+                let wire = root.as_deref().unwrap_or(&text);
                 match remote.write(
                     folder,
                     &key,
                     &format!("{id}.json"),
                     version.as_deref(),
-                    &mut Cursor::new(text.as_bytes()),
+                    &mut Cursor::new(wire.as_bytes()),
                 ) {
                     Ok(file) => version = Some(file.version),
                     Err(RemoteError::PreconditionFailed { current }) => {
@@ -1979,7 +2053,7 @@ impl Workspace {
                 }
                 text
             } else {
-                write_shared(&value)?
+                write_shared(id, &value)?.1
             };
             self.connection.execute(
                 "INSERT INTO sync_files (kind, id, version, content) VALUES ('devices', ?1, ?2, ?3)

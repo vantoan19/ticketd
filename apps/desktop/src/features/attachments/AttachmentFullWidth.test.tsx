@@ -221,9 +221,12 @@ test("a rename finishing after a file strip selection leaves the new file and ed
   const strip = await screen.findByRole("group", { name: "File set" });
   const pane = screen.getByRole("region", { name: "File preview" });
   async function startRename() {
-    const rename = within(pane).getByRole("button", { name: "Rename…" });
-    fireEvent.keyDown(rename, { key: "." });
-    return screen.getByRole("textbox", { name: "Display name" });
+    const more = await within(pane).findByRole("button", {
+      name: "More actions",
+    });
+    fireEvent.keyDown(more, { key: "." });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+    return screen.findByRole("textbox", { name: "Display name" });
   }
   const displayName = "After with a new name";
   fireEvent.change(await startRename(), { target: { value: displayName } });

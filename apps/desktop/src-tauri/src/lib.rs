@@ -1449,7 +1449,11 @@ fn add_evidence(
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::AddEvidence { reference, input },
+                WriteRequest::AddEvidence {
+                    reference,
+                    input,
+                    force_new: false,
+                },
             )
         })
         .map_err(BridgeFailure::from)?
@@ -1488,7 +1492,27 @@ fn delete_evidence(reference: String, id: String, request_id: String) -> Result<
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::DeleteEvidence { reference, id },
+                WriteRequest::DeleteEvidence {
+                    reference,
+                    id,
+                    retain_for_undo: true,
+                },
+            )
+        })
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn undo_evidence_removal(deletion_request_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            let request_id = format!("undo-evidence-{deletion_request_id}");
+            w.write(
+                Some(&request_id),
+                WriteRequest::UndoEvidenceRemoval {
+                    deletion_request_id,
+                },
             )
         })
         .map(|_| ())
@@ -3403,6 +3427,16 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::attachment_uri,
             attachment_commands::resolve_attachment_uri,
             attachment_commands::attachment_preview,
+            attachment_commands::attachment_history,
+            attachment_commands::merge_attachment,
+            attachment_commands::undo_attachment_merge,
+            attachment_commands::duplicate_attachment_groups,
+            attachment_commands::merge_duplicate_attachment_group,
+            attachment_commands::update_attachment_content,
+            attachment_commands::keep_attachment_version,
+            attachment_commands::restore_attachment_version,
+            attachment_commands::undo_attachment_content,
+            attachment_commands::attachment_version_uri,
             attachment_commands::attachment_html,
             html_preview::open_html_preview,
             html_preview::close_html_preview,
@@ -3584,6 +3618,7 @@ pub fn run() -> Result<(), tauri::Error> {
             plan_record_commands::mark_plan_updates_read,
             edit_evidence,
             delete_evidence,
+            undo_evidence_removal,
             ticket_backlinks,
             ticket_mention_passages,
             ticket_document_mentions,
@@ -3759,7 +3794,8 @@ pub fn run() -> Result<(), tauri::Error> {
             sync_commands::sync_devices,
             sync_commands::set_sync_settings,
             sync_commands::attachment_availability,
-            sync_commands::download_attachment
+            sync_commands::download_attachment,
+            sync_commands::download_attachment_revision
         ]))
         .build(context)?;
     // The log folder is named for the app's identifier, which only a built app knows. The

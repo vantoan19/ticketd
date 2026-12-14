@@ -6,9 +6,9 @@
 use ticketd_core::drive::DriveRemote;
 use ticketd_core::s3::{S3Remote, S3Target};
 use ticketd_core::sync::remote::*;
-use ticketd_core::sync::{AttachmentDownload, S3Binding};
+use ticketd_core::sync::{AttachmentDownload, S3Binding, SyncChoice, SyncResolution};
 use ticketd_core::{
-    ActivityPatch, EvidenceInput, EvidenceKind, PlanEventChange, PlanFeedEntry, SyncKind,
+    ActivityPatch, Evidence, EvidenceInput, EvidenceKind, PlanEventChange, PlanFeedEntry, SyncKind,
     SyncPartKind, SyncRecord, Workspace,
 };
 
@@ -19,12 +19,522 @@ use crate::support::sync_desks::{BYTES, Devices};
 
 const NAMES: [&str; 3] = ["Desk A", "Desk B", "Desk C"];
 
+struct EvidenceOwner {
+    kind: SyncKind,
+    id: String,
+    reference: String,
+}
+
+impl EvidenceOwner {
+    fn create(workspace: &mut Workspace, kind: SyncKind) -> Self {
+        let (id, reference) = if kind == SyncKind::Ticket {
+            let ticket = workspace.create_ticket("Sync evidence").unwrap();
+            (ticket.id, ticket.reference)
+        } else {
+            let plan = workspace.create_plan("Sync evidence").unwrap();
+            (plan.id.clone(), plan.id)
+        };
+        Self {
+            kind,
+            id,
+            reference,
+        }
+    }
+
+    fn save(
+        &self,
+        workspace: &mut Workspace,
+        kind: EvidenceKind,
+        value: &str,
+        agent: &str,
+    ) -> Evidence {
+        let input = EvidenceInput {
+            kind,
+            name: "Evidence".into(),
+            value: value.into(),
+            editing_agent: Some(agent.into()),
+        };
+        if self.kind == SyncKind::Ticket {
+            workspace.add_evidence(&self.reference, input).unwrap()
+        } else {
+            workspace.add_plan_evidence(&self.id, input).unwrap()
+        }
+    }
+
+    fn read(&self, workspace: &Workspace) -> Evidence {
+        let mut items = if self.kind == SyncKind::Ticket {
+            workspace.evidence(&self.reference, 10, 0).unwrap()
+        } else {
+            workspace.plan_evidence(&self.id, 10, 0).unwrap()
+        };
+        assert_eq!(items.len(), 1);
+        items.remove(0)
+    }
+
+    fn edit(
+        &self,
+        workspace: &mut Workspace,
+        item: &Evidence,
+        kind: EvidenceKind,
+        value: &str,
+    ) -> Result<Evidence, ticketd_core::Error> {
+        let input = EvidenceInput {
+            kind,
+            name: item.name.clone(),
+            value: value.into(),
+            editing_agent: item.editing_agent.clone(),
+        };
+        if self.kind == SyncKind::Ticket {
+            workspace.edit_evidence(&self.reference, &item.id, input)
+        } else {
+            workspace.edit_plan_evidence(&self.id, &item.id, input)
+        }
+    }
+
+    fn wire(&self, devices: &Devices) -> String {
+        let kind = if self.kind == SyncKind::Ticket {
+            RemoteKind::Ticket
+        } else {
+            RemoteKind::Plan
+        };
+        String::from_utf8(devices.desks.file(&RemoteKey::new(kind, &self.id)).1).unwrap()
+    }
+}
+
+#[test]
+fn evidence_sync_review_retains_the_displaced_save_for_both_choices_and_owners() {
+    for (choice, chosen) in [
+        (SyncChoice::Local, "left-save"),
+        (SyncChoice::Remote, "right-save"),
+        (SyncChoice::Edited("edited".into()), "edited"),
+    ] {
+        let mut devices = Devices::new(&["Left", "Right"]);
+        let owners = [SyncKind::Ticket, SyncKind::Plan]
+            .map(|kind| EvidenceOwner::create(&mut devices.workspaces[0], kind));
+        let initial = owners.each_ref().map(|owner| {
+            owner.save(
+                &mut devices.workspaces[0],
+                EvidenceKind::Commit,
+                "original",
+                "original-agent",
+            )
+        });
+        devices.sync(0);
+        devices.sync(1);
+        let saves = owners.each_ref().map(|owner| {
+            let left = owner.save(
+                &mut devices.workspaces[0],
+                EvidenceKind::Commit,
+                "left-save",
+                "left",
+            );
+            let right = owner.save(
+                &mut devices.workspaces[1],
+                EvidenceKind::Commit,
+                "right-save",
+                "right",
+            );
+            [left, right]
+        });
+        devices.sync(1);
+        devices.sync(0);
+        for owner in &owners {
+            let ws = &mut devices.workspaces[0];
+            let conflict = ws.sync_conflict(owner.kind, &owner.id).unwrap();
+            let resolutions: Vec<_> = conflict
+                .fields
+                .iter()
+                .map(|field| SyncResolution {
+                    field: field.field.clone(),
+                    choice: if field.field.ends_with(":value")
+                        || !matches!(choice, SyncChoice::Edited(_))
+                    {
+                        choice.clone()
+                    } else {
+                        SyncChoice::Local
+                    },
+                    detected_at: field.detected_at.clone(),
+                })
+                .collect();
+            assert!(
+                resolutions
+                    .iter()
+                    .any(|field| field.field.ends_with(":value"))
+            );
+            ws.resolve_sync_conflict(owner.kind, &owner.id, &resolutions)
+                .unwrap();
+        }
+        for device in [0, 1, 0, 1] {
+            devices.sync(device);
+        }
+        for ((owner, original), saves) in owners.iter().zip(&initial).zip(&saves) {
+            for ws in &devices.workspaces {
+                let item = owner.read(ws);
+                assert_eq!(item.id, original.id);
+                assert_eq!(item.origin, original.origin);
+                assert_eq!(item.value, chosen);
+                for saved in saves.iter().filter(|saved| saved.value != chosen) {
+                    assert!(
+                        item.versions.iter().any(|v| v.value == saved.value
+                            && v.editing_agent == saved.editing_agent
+                            && v.updated_at == saved.updated_at),
+                        "{:?}, {choice:?}: expected the original save {saved:?} in {:?}",
+                        owner.kind,
+                        item.versions
+                    );
+                }
+                assert_eq!(
+                    item.versions
+                        .iter()
+                        .filter(|v| v.value == "original")
+                        .count(),
+                    1
+                );
+            }
+        }
+        // Another ordinary save must preserve the reviewed value and the
+        // exact earlier saves after the record travels back across sync.
+        for owner in &owners {
+            owner.save(
+                &mut devices.workspaces[1],
+                EvidenceKind::Commit,
+                "next-save",
+                "right",
+            );
+        }
+        devices.sync(1);
+        devices.sync(0);
+        for (owner, saves) in owners.iter().zip(&saves) {
+            let item = owner.read(&devices.workspaces[0]);
+            assert_eq!(item.value, "next-save");
+            assert!(item.versions.iter().any(|v| v.value == chosen));
+            for saved in saves {
+                assert!(
+                    item.versions.iter().any(|v| v.value == saved.value
+                        && v.editing_agent == saved.editing_agent
+                        && v.updated_at == saved.updated_at),
+                    "{:?}, {choice:?}: expected the original save {saved:?} in {:?}",
+                    owner.kind,
+                    item.versions
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn evidence_sync_review_preserves_both_agents_who_saved_the_same_value() {
+    let mut devices = Devices::new(&["Left", "Right"]);
+    let owners = [SyncKind::Ticket, SyncKind::Plan]
+        .map(|kind| EvidenceOwner::create(&mut devices.workspaces[0], kind));
+    for owner in &owners {
+        owner.save(
+            &mut devices.workspaces[0],
+            EvidenceKind::Commit,
+            "original",
+            "initial",
+        );
+    }
+    devices.sync(0);
+    devices.sync(1);
+    let left_saves = owners.each_ref().map(|owner| {
+        owner.save(
+            &mut devices.workspaces[1],
+            EvidenceKind::Commit,
+            "shared save",
+            "right",
+        );
+        owner.save(
+            &mut devices.workspaces[0],
+            EvidenceKind::Commit,
+            "shared save",
+            "left",
+        )
+    });
+    devices.sync(1);
+    devices.sync(0);
+    for owner in &owners {
+        let workspace = &mut devices.workspaces[0];
+        let conflict = workspace.sync_conflict(owner.kind, &owner.id).unwrap();
+        let [field] = conflict.fields.as_slice() else {
+            panic!("expected an agent-only conflict, got {:?}", conflict.fields);
+        };
+        assert!(field.field.ends_with(":agent"));
+        workspace
+            .resolve_sync_conflict(
+                owner.kind,
+                &owner.id,
+                &[SyncResolution {
+                    field: field.field.clone(),
+                    choice: SyncChoice::Remote,
+                    detected_at: field.detected_at.clone(),
+                }],
+            )
+            .unwrap();
+    }
+    for device in [0, 1, 0] {
+        devices.sync(device);
+    }
+    for (owner, left) in owners.iter().zip(left_saves) {
+        for workspace in &devices.workspaces {
+            let item = owner.read(workspace);
+            assert_eq!(item.value, "shared save");
+            assert_eq!(item.editing_agent.as_deref(), Some("right"));
+            assert!(
+                item.versions
+                    .iter()
+                    .any(|version| version.value == left.value
+                        && version.editing_agent == left.editing_agent
+                        && version.updated_at == left.updated_at),
+                "{:?}: expected the exact left save in {:?}",
+                owner.kind,
+                item.versions
+            );
+        }
+    }
+}
+
+#[test]
+fn evidence_sync_round_trips_a_corrected_pull_request_with_non_url_history() {
+    const URL: &str = "https://github.com/example/repository/pull/7";
+    const TEXT: &str = "verification was run locally";
+    let mut devices = Devices::new(&["Left", "Right"]);
+    let owners = [SyncKind::Ticket, SyncKind::Plan]
+        .map(|kind| EvidenceOwner::create(&mut devices.workspaces[0], kind));
+    let initial = owners.each_ref().map(|owner| {
+        owner.save(
+            &mut devices.workspaces[0],
+            EvidenceKind::Verification,
+            URL,
+            "installer",
+        )
+    });
+    devices.sync(0);
+    devices.sync(1);
+    for (owner, item) in owners.iter().zip(initial) {
+        let left = &mut devices.workspaces[0];
+        assert!(matches!(
+            owner.edit(left, &item, EvidenceKind::PullRequest, TEXT),
+            Err(ticketd_core::Error::InvalidEvidence(_))
+        ));
+        owner
+            .edit(left, &item, EvidenceKind::Verification, TEXT)
+            .unwrap();
+        owner
+            .edit(
+                &mut devices.workspaces[1],
+                &item,
+                EvidenceKind::PullRequest,
+                URL,
+            )
+            .unwrap();
+    }
+    devices.sync(1);
+    devices.sync(0);
+    for owner in &owners {
+        let left = &mut devices.workspaces[0];
+        let merged = owner.read(left);
+        assert_eq!(merged.kind, EvidenceKind::PullRequest);
+        assert_eq!(merged.value, TEXT);
+        owner
+            .edit(left, &merged, EvidenceKind::PullRequest, URL)
+            .unwrap();
+    }
+    assert_eq!(devices.sync(0).skipped, 0);
+    assert_eq!(devices.sync(1).skipped, 0);
+    let mut fresh = devices.desks.joined("Fresh", AttachmentDownload::Automatic);
+    let downloaded = fresh.sync_now(&devices.remote).unwrap();
+    assert_eq!(
+        downloaded.recovery, None,
+        "{:?}",
+        downloaded.recovery_message
+    );
+    for owner in &owners {
+        for workspace in [&devices.workspaces[1], &fresh] {
+            let item = owner.read(workspace);
+            assert_eq!(item.kind, EvidenceKind::PullRequest);
+            assert_eq!(item.value, URL);
+            assert!(item.versions.iter().any(|version| {
+                version.kind == EvidenceKind::PullRequest && version.value == TEXT
+            }));
+        }
+    }
+}
+
+#[test]
+fn evidence_sync_retains_both_saves_when_disjoint_fields_merge() {
+    let mut devices = Devices::new(&["Left", "Right"]);
+    let owners = [SyncKind::Ticket, SyncKind::Plan]
+        .map(|kind| EvidenceOwner::create(&mut devices.workspaces[0], kind));
+    let initial = owners.each_ref().map(|owner| {
+        owner.save(
+            &mut devices.workspaces[0],
+            EvidenceKind::Commit,
+            "original",
+            "original-agent",
+        )
+    });
+    devices.sync(0);
+    devices.sync(1);
+    let saves: Vec<_> = owners
+        .iter()
+        .zip(&initial)
+        .map(|(owner, original)| {
+            let input = EvidenceInput {
+                kind: EvidenceKind::Commit,
+                name: "Renamed evidence".into(),
+                value: "original".into(),
+                editing_agent: original.editing_agent.clone(),
+            };
+            let left = &mut devices.workspaces[0];
+            let renamed = if owner.kind == SyncKind::Ticket {
+                left.edit_evidence(&owner.reference, &original.id, input)
+            } else {
+                left.edit_plan_evidence(&owner.id, &original.id, input)
+            }
+            .unwrap();
+            let changed = owner.save(
+                &mut devices.workspaces[1],
+                EvidenceKind::Commit,
+                "different value",
+                "original-agent",
+            );
+            [renamed, changed]
+        })
+        .collect();
+    for device in [1, 0, 1, 0] {
+        devices.sync(device);
+    }
+    for (owner, saves) in owners.iter().zip(saves) {
+        for workspace in &devices.workspaces {
+            let item = owner.read(workspace);
+            assert_eq!(item.name, "Renamed evidence");
+            assert_eq!(item.value, "different value");
+            for saved in &saves {
+                assert!(
+                    item.versions
+                        .iter()
+                        .any(|version| version.name == saved.name
+                            && version.value == saved.value
+                            && version.updated_at == saved.updated_at),
+                    "{:?}: expected save {} = {} in {:?}",
+                    owner.kind,
+                    saved.name,
+                    saved.value,
+                    item.versions
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn evidence_sync_archives_the_full_worktree_path_only_on_its_recording_device() {
+    let mut devices = Devices::new(&["Left", "Right"]);
+    let owners = [SyncKind::Ticket, SyncKind::Plan]
+        .map(|kind| EvidenceOwner::create(&mut devices.workspaces[0], kind));
+    let initial = owners.each_ref().map(|owner| {
+        owner.save(
+            &mut devices.workspaces[0],
+            EvidenceKind::Worktree,
+            "C:/private/first-checkout",
+            "left",
+        )
+    });
+    devices.sync(0);
+    devices.sync(1);
+    for owner in &owners {
+        owner.save(
+            &mut devices.workspaces[1],
+            EvidenceKind::Worktree,
+            "D:/private/second-checkout",
+            "right",
+        );
+    }
+    for device in [1, 0, 1, 0] {
+        devices.sync(device);
+    }
+    for (owner, original) in owners.iter().zip(initial) {
+        for (device, expected_value, expected_previous) in [
+            (0, "second-checkout", "C:/private/first-checkout"),
+            (1, "D:/private/second-checkout", "first-checkout"),
+        ] {
+            let item = owner.read(&devices.workspaces[device]);
+            assert_eq!(item.id, original.id);
+            assert_eq!(item.origin, original.origin);
+            assert_eq!(item.value, expected_value);
+            assert_eq!(item.versions.len(), 1);
+            assert_eq!(
+                item.versions[0].value, expected_previous,
+                "{:?}",
+                owner.kind
+            );
+            assert_eq!(item.versions[0].editing_agent.as_deref(), Some("left"));
+        }
+        assert!(
+            !owner.wire(&devices).contains("private"),
+            "{:?}",
+            owner.kind
+        );
+    }
+}
+
 fn evidence(name: &str) -> EvidenceInput {
     EvidenceInput {
         kind: EvidenceKind::Verification,
         name: name.into(),
         value: "passed".into(),
         editing_agent: Some("agent".into()),
+    }
+}
+
+#[test]
+fn evidence_versions_sync_to_a_fresh_device_without_leaking_historical_worktree_paths() {
+    let desks = crate::support::sync_desks::desks();
+    let (mut writer, reference, _) = desks.uploaded("Writer");
+    let ticket = writer.show_ticket(&reference).unwrap();
+    let plan = writer.create_plan("Launch").unwrap().id;
+    let input = |value: &str| EvidenceInput {
+        kind: EvidenceKind::Worktree,
+        value: value.into(),
+        ..evidence("Checkout")
+    };
+    for value in [
+        "C:/private/previous",
+        "C:/private/second",
+        "D:/local/current",
+    ] {
+        writer.add_evidence(&reference, input(value)).unwrap();
+        writer.add_plan_evidence(&plan, input(value)).unwrap();
+    }
+    let sent = writer.sync_now(&desks.remote).unwrap();
+    assert_eq!(sent.recovery, None, "{:?}", sent.recovery_message);
+    for (kind, id) in [
+        (SyncKind::Ticket, ticket.id.as_str()),
+        (SyncKind::Plan, plan.as_str()),
+    ] {
+        let markdown = writer.export_sync_record(kind, id).unwrap().to_markdown();
+        assert!(markdown.contains("format: 12\n"));
+        assert!(!markdown.contains("private") && !markdown.contains("D:/local"));
+        SyncRecord::parse(&markdown).unwrap_or_else(|error| panic!("{error}\n{markdown}"));
+        assert!(SyncRecord::parse(&markdown.replace("format: 12", "format: 11")).is_err());
+    }
+    let mut reader = desks.joined("Reader", AttachmentDownload::Automatic);
+    let read = reader.sync_now(&desks.remote).unwrap();
+    assert_eq!(read.recovery, None, "{:?}", read.recovery_message);
+    let on_ticket = reader.evidence(&reference, 10, 0).unwrap();
+    let on_plan = reader.plan_evidence(&plan, 10, 0).unwrap();
+    for rows in [on_ticket, on_plan] {
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, "current");
+        assert_eq!(
+            rows[0]
+                .versions
+                .iter()
+                .map(|v| v.value.as_str())
+                .collect::<Vec<_>>(),
+            ["second", "previous"]
+        );
     }
 }
 
@@ -387,7 +897,7 @@ fn plan_files_are_written_in_format_10_and_others_keep_their_format() {
     let attached = "---\nkind: plan\nformat: 9\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\nname: \"P\"\nattachments:\n  - \"7f33311b-1b2b-4f9a-bf08-6d61634da326\"\n---\n";
     assert!(SyncRecord::parse(attached).is_err());
     assert!(SyncRecord::parse(&attached.replace("format: 9", "format: 10")).is_ok());
-    assert!(SyncRecord::parse(&attached.replace("format: 9", "format: 12")).is_err());
+    assert!(SyncRecord::parse(&attached.replace("format: 9", "format: 999")).is_err());
 }
 
 #[test]

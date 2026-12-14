@@ -15,7 +15,7 @@ use ticketd_core::{
     },
 };
 
-use crate::support::sync_desks::Devices;
+use crate::support::sync_desks::{Devices, desks};
 
 const NAMES: [&str; 3] = ["Desk A", "Desk B", "Desk C"];
 
@@ -619,6 +619,199 @@ fn a_remote_edit_to_worktree_evidence_keeps_the_hosts_absolute_path_local() {
 }
 
 #[test]
+fn large_evidence_history_preserves_the_ticket_and_its_earlier_saves_during_sync() {
+    let mut devices = Devices::new(&["Writer", "Reader"]);
+    devices.remote.set_capabilities(RemoteCapabilities {
+        conditional_writes: false,
+        ..devices.remote.capabilities()
+    });
+    let writer = &mut devices.workspaces[0];
+    let ticket = writer.create_ticket("Large verification report").unwrap();
+    let earlier = "A".repeat(4_300_000);
+    let current = "B".repeat(4_300_000);
+    let input = |value| EvidenceInput {
+        kind: EvidenceKind::Verification,
+        name: "Verification".into(),
+        value,
+        editing_agent: Some("Reviewer".into()),
+    };
+    let evidence = writer
+        .add_evidence(&ticket.reference, input(earlier.clone()))
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    let (_, old_root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    let first = devices.workspaces[1]
+        .evidence(&ticket.reference, 1, 0)
+        .unwrap();
+    assert!(first[0].value == earlier);
+    assert!(first[0].versions.is_empty());
+
+    let writer = &mut devices.workspaces[0];
+    writer
+        .edit_evidence(&ticket.reference, &evidence.id, input(current.clone()))
+        .unwrap();
+    let extra_input = |value: &str| EvidenceInput {
+        name: "New desktop proof".into(),
+        ..input(value.into())
+    };
+    let extra = writer
+        .add_evidence(&ticket.reference, extra_input("First new save"))
+        .unwrap();
+    writer
+        .edit_evidence(&ticket.reference, &extra.id, extra_input("Second new save"))
+        .unwrap();
+    writer
+        .change_ticket(
+            &ticket.reference,
+            title("Reviewed large verification report"),
+        )
+        .unwrap();
+    let unrelated = writer
+        .create_ticket("Continue syncing other tickets")
+        .unwrap();
+    assert_eq!(devices.sync(0).skipped, 0);
+    let (_, root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(root.starts_with("---\nkind: ticket\nformat: 13\n---\n"));
+    assert!(root.len() < 10_000);
+    assert!(SyncRecord::parse(&root).is_err());
+
+    let (_, index) = root.split_once("\n---\n").unwrap();
+    let pages: serde_json::Value = serde_json::from_str(index).unwrap();
+    let digest = pages[0]["sha256"].as_str().unwrap();
+    let page = RemoteKey::new(RemoteKind::Devices, format!("content-page-{digest}"));
+    assert!(devices.remote.remove_file(&devices.folder, &page));
+    assert_eq!(devices.sync(1).skipped, 1);
+    assert!(
+        devices.workspaces[1]
+            .show_ticket(&unrelated.reference)
+            .is_ok()
+    );
+    let waiting = devices.workspaces[1]
+        .evidence(&ticket.reference, 1, 0)
+        .unwrap();
+    assert!(waiting[0].value == earlier);
+    assert!(devices.remote.restore_file(&devices.folder, &page));
+    devices.sync(1);
+
+    let reader = &mut devices.workspaces[1];
+    let saved = reader.evidence(&ticket.reference, 2, 0).unwrap();
+    let verification = saved.iter().find(|item| item.id == evidence.id).unwrap();
+    assert!(verification.value == current);
+    assert_eq!(verification.versions.len(), 1);
+    assert!(verification.versions[0].value == earlier);
+    assert_eq!(
+        reader.show_ticket(&ticket.reference).unwrap().title,
+        "Reviewed large verification report",
+    );
+    reader
+        .change_ticket(
+            &ticket.reference,
+            title("Approved large verification report"),
+        )
+        .unwrap();
+    devices.sync(1);
+    devices.sync(0);
+    let writer = &devices.workspaces[0];
+    assert_eq!(
+        writer.show_ticket(&ticket.reference).unwrap().title,
+        "Approved large verification report",
+    );
+    let saved = writer.evidence(&ticket.reference, 2, 0).unwrap();
+    let verification = saved.iter().find(|item| item.id == evidence.id).unwrap();
+    assert!(verification.value == current);
+    assert!(verification.versions[0].value == earlier);
+
+    // An older Drive writer can finish its write from the old head after the
+    // new client publishes a paged root. It carried forward its old evidence.
+    let late_root = old_root
+        .replacen("# evidence history writer: yes\n", "", 1)
+        .replacen("Large verification report", "Edited by an older desktop", 1);
+    assert_ne!(old_root, late_root);
+    devices.hand_edit(RemoteKind::Ticket, &ticket.id, &late_root);
+    devices.sync(0);
+    devices.sync(1);
+    for workspace in &devices.workspaces {
+        assert_eq!(
+            workspace.show_ticket(&ticket.reference).unwrap().title,
+            "Edited by an older desktop",
+        );
+        let saved = workspace.evidence(&ticket.reference, 2, 0).unwrap();
+        let verification = saved.iter().find(|item| item.id == evidence.id).unwrap();
+        assert!(verification.value == current);
+        assert_eq!(verification.versions.len(), 1);
+        assert!(verification.versions[0].value == earlier);
+        let preserved = saved.iter().find(|item| item.id == extra.id).unwrap();
+        assert_eq!(preserved.value, "Second new save");
+        assert_eq!(preserved.versions[0].value, "First new save");
+    }
+    let (_, republished) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(republished.starts_with("---\nkind: ticket\nformat: 13\n---\n"));
+
+    // A new client can deliberately delete the large item and return to an
+    // inline file. Its authored omission must apply normally.
+    devices.workspaces[1]
+        .delete_evidence(&ticket.reference, &evidence.id)
+        .unwrap();
+    devices.sync(1);
+    let (_, inline) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(inline.contains("# evidence history writer: yes"));
+    assert!(SyncRecord::parse(&inline).is_ok());
+    devices.sync(0);
+    let saved = devices.workspaces[0]
+        .evidence(&ticket.reference, 10, 0)
+        .unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].id, extra.id);
+}
+
+#[test]
+fn equal_concurrent_evidence_values_preserve_both_actual_save_times() {
+    let mut devices = Devices::new(&["First", "Second"]);
+    let writer = &mut devices.workspaces[0];
+    let ticket = writer
+        .create_ticket("Verification from two desktops")
+        .unwrap();
+    let input = |value: &str| EvidenceInput {
+        kind: EvidenceKind::Verification,
+        name: "Verification".into(),
+        value: value.into(),
+        editing_agent: None,
+    };
+    let evidence = writer
+        .add_evidence(&ticket.reference, input("Before"))
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let first = devices.workspaces[0]
+        .edit_evidence(&ticket.reference, &evidence.id, input("Passed"))
+        .unwrap();
+    devices.sync(0);
+    let second = devices.workspaces[1]
+        .edit_evidence(&ticket.reference, &evidence.id, input("Passed"))
+        .unwrap();
+    assert_ne!(first.updated_at, second.updated_at);
+    devices.sync(1);
+    devices.sync(0);
+
+    for workspace in &devices.workspaces {
+        let items = workspace.evidence(&ticket.reference, 1, 0).unwrap();
+        let item = &items[0];
+        assert_eq!(item.value, "Passed");
+        assert_eq!(item.updated_at, second.updated_at);
+        assert!(item.versions.iter().any(|version| {
+            version.value == "Passed" && version.updated_at == first.updated_at
+        }));
+        assert!(
+            item.versions
+                .iter()
+                .any(|version| version.value == "Before")
+        );
+    }
+}
+
+#[test]
 fn the_same_field_changed_on_two_devices_keeps_local_and_waits_for_review() {
     let mut devices = devices();
     let reference = devices.shared_ticket("Login");
@@ -1043,6 +1236,101 @@ fn an_upload_that_replaced_an_unseen_change_from_another_device_merges_it_back()
 }
 
 #[test]
+fn a_displaced_paged_ticket_waits_for_its_missing_page_across_launches() {
+    let mut devices = Devices::new(&["Writer", "Other"]);
+    devices.remote.set_capabilities(RemoteCapabilities {
+        conditional_writes: false,
+        ..devices.remote.capabilities()
+    });
+    let earlier = "A".repeat(4_300_000);
+    let current = "B".repeat(4_300_000);
+    let input = |value| EvidenceInput {
+        kind: EvidenceKind::Verification,
+        name: "Verification".into(),
+        value,
+        editing_agent: Some("Reviewer".into()),
+    };
+    let writer = &mut devices.workspaces[0];
+    let ticket = writer.create_ticket("Verification").unwrap();
+    let evidence = writer
+        .add_evidence(&ticket.reference, input(earlier.clone()))
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    let (_, plain_root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+
+    devices.workspaces[1]
+        .edit_evidence(&ticket.reference, &evidence.id, input(current.clone()))
+        .unwrap();
+    devices.sync(1);
+    let (_, paged_root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(paged_root.starts_with("---\nkind: ticket\nformat: 13\n---\n"));
+    let (_, index) = paged_root.split_once("\n---\n").unwrap();
+    let pages: serde_json::Value = serde_json::from_str(index).unwrap();
+    let digest = pages[0]["sha256"].as_str().unwrap();
+    let page = RemoteKey::new(RemoteKind::Devices, format!("content-page-{digest}"));
+    assert!(devices.remote.remove_file(&devices.folder, &page));
+
+    // The writer's preflight sees an ordinary root. The other desktop's
+    // paged write then arrives just before the writer's own update.
+    devices.hand_edit(RemoteKind::Ticket, &ticket.id, &plain_root);
+    let owner = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    devices
+        .remote
+        .write_unseen_before_next_update(&owner, paged_root.as_bytes());
+    devices.workspaces[0]
+        .change_ticket(&ticket.reference, title("Verified locally"))
+        .unwrap();
+    let first_unrelated = devices.workspaces[0]
+        .create_ticket("Publish during recovery")
+        .unwrap();
+    devices.sync(0);
+    let published = devices.versions()[&owner].clone();
+    assert!(
+        devices
+            .versions()
+            .contains_key(&RemoteKey::new(RemoteKind::Ticket, &first_unrelated.id))
+    );
+    assert!(
+        devices
+            .remote_text(RemoteKind::Ticket, &ticket.id)
+            .1
+            .contains("Verified locally")
+    );
+
+    devices.workspaces[0] = devices.desks.launched_again("Writer");
+    let unrelated = devices.workspaces[0]
+        .create_ticket("Sync while the page is unavailable")
+        .unwrap();
+    devices.workspaces[0]
+        .change_ticket(&ticket.reference, title("Confirmed locally"))
+        .unwrap();
+    devices.sync(0);
+    assert_eq!(devices.versions()[&owner], published);
+    assert!(
+        devices
+            .versions()
+            .contains_key(&RemoteKey::new(RemoteKind::Ticket, &unrelated.id))
+    );
+
+    assert!(devices.remote.restore_file(&devices.folder, &page));
+    devices.sync(0);
+    devices.sync(1);
+    for workspace in &devices.workspaces {
+        let saved = workspace.evidence(&ticket.reference, 1, 0).unwrap();
+        assert_eq!(saved[0].id, evidence.id);
+        assert!(saved[0].value == current);
+        assert_eq!(saved[0].versions.len(), 1);
+        assert!(saved[0].versions[0].value == earlier);
+        assert_eq!(
+            workspace.show_ticket(&ticket.reference).unwrap().title,
+            "Confirmed locally"
+        );
+    }
+    assert_eq!(devices.sync(0).uploaded, 0);
+}
+
+#[test]
 fn an_update_reads_revisions_only_when_the_storage_can_let_a_write_slip_in() {
     for (conditional, revisions_reads) in [(false, 1), (true, 0)] {
         let mut devices = devices();
@@ -1314,6 +1602,128 @@ fn an_interrupted_upload_or_download_repeats_without_duplicating_anything() {
             1
         );
     }
+}
+
+#[test]
+fn first_publish_can_skip_an_expired_unsynced_payload() {
+    let desks = desks();
+    let mut sender = desks.desk("Sender");
+    let file = sender
+        .import_attachment_bytes("before-first-upload", "proof.txt", b"original", |_, _| true)
+        .unwrap();
+    let original = sender.attachment_open_path(&file.id).unwrap();
+    let replacement = desks.directory.path().join("replacement.txt");
+    std::fs::write(&replacement, b"replacement").unwrap();
+    sender
+        .update_attachment_content_at(
+            &file.id,
+            &replacement,
+            None,
+            chrono::Utc::now() - chrono::Duration::days(31),
+        )
+        .unwrap();
+    std::fs::remove_file(original).unwrap();
+
+    sender
+        .sync_upload_workspace(&desks.remote, "ticketd Home")
+        .unwrap();
+    assert_eq!(sender.sync_now(&desks.remote).unwrap().recovery, None);
+    let payloads: Vec<_> = desks
+        .remote
+        .list(&desks.folder())
+        .unwrap()
+        .into_iter()
+        .filter(|file| file.key.kind == RemoteKind::Attachment)
+        .map(|file| file.name)
+        .collect();
+    assert_eq!(payloads, ["replacement.txt"]);
+
+    let mut reader = desks.joined("Reader", ticketd_core::sync::AttachmentDownload::Automatic);
+    assert_eq!(reader.sync_now(&desks.remote).unwrap().recovery, None);
+    let history = reader.attachment_history(&file.id).unwrap();
+    let expired = history
+        .iter()
+        .find(|revision| revision.id == file.id)
+        .unwrap();
+    assert!(expired.expired_at.is_some());
+    assert_eq!(
+        std::fs::read(reader.attachment_open_path(&file.id).unwrap()).unwrap(),
+        b"replacement"
+    );
+}
+
+#[test]
+fn a_file_replaced_before_first_publish_counts_as_one_pending_upload() {
+    let mut devices = devices();
+    let path = devices.desks.directory.path().join("replacement.txt");
+    std::fs::write(&path, b"replacement").unwrap();
+    let workspace = &mut devices.workspaces[0];
+    let file = workspace
+        .import_attachment_bytes("before-first-upload", "proof.txt", b"original", |_, _| true)
+        .unwrap();
+    workspace
+        .update_attachment_content(&file.id, &path, None)
+        .unwrap();
+    let current_path = workspace.attachment_open_path(&file.id).unwrap();
+    let matching_uploads = |workspace: &Workspace| {
+        workspace
+            .sync_status()
+            .unwrap()
+            .pending_uploads
+            .into_iter()
+            .filter(|item| item.id == file.id)
+            .count()
+    };
+    assert_eq!(matching_uploads(workspace), 1);
+
+    std::fs::remove_file(&current_path).unwrap();
+    devices.sync(0);
+    assert_eq!(matching_uploads(&devices.workspaces[0]), 0);
+    std::fs::write(&current_path, b"replacement").unwrap();
+
+    devices.sync(0);
+    assert_eq!(matching_uploads(&devices.workspaces[0]), 0);
+    assert_eq!(
+        devices
+            .remote
+            .list(&devices.folder)
+            .unwrap()
+            .iter()
+            .filter(|file| file.key.kind == RemoteKind::Attachment)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn first_download_progress_counts_a_versioned_file_once_after_interruption() {
+    let desks = desks();
+    let (mut sender, _, id) = desks.uploaded("Sender");
+    let path = desks.directory.path().join("replacement.txt");
+    std::fs::write(&path, b"replacement").unwrap();
+    sender.update_attachment_content(&id, &path, None).unwrap();
+    assert_eq!(sender.sync_now(&desks.remote).unwrap().recovery, None);
+
+    let listing = desks.remote.list(&desks.folder()).unwrap();
+    let records = listing
+        .iter()
+        .filter(|file| !matches!(file.key.kind, RemoteKind::Attachment | RemoteKind::Devices))
+        .count() as u64;
+    let current = listing
+        .iter()
+        .find(|file| file.key.kind == RemoteKind::Attachment && file.name == "replacement.txt")
+        .unwrap();
+    desks
+        .remote
+        .fail_download_for(current.key.clone(), RemoteError::Offline);
+    let mut receiver = desks.joined(
+        "Receiver",
+        ticketd_core::sync::AttachmentDownload::Automatic,
+    );
+    let interrupted = receiver.sync_now(&desks.remote).unwrap();
+    assert_eq!(interrupted.recovery, Some(SyncRecovery::Offline));
+    let progress = interrupted.first_sync.unwrap();
+    assert_eq!((progress.done, progress.total), (records, records + 1));
 }
 
 #[test]
@@ -1674,7 +2084,12 @@ fn an_uploaded_file_is_readable_in_the_storage() {
     let (name, text) = devices.remote_text(RemoteKind::Ticket, &blocked.id);
 
     assert_eq!(name, format!("{} Fix login.md", blocked.reference));
-    assert!(text.starts_with("---\n# synced from: Desk A\nkind: ticket\nformat: 1\n"));
+    assert!(text.starts_with(concat!(
+        "---\n",
+        "# synced from: Desk A\n",
+        "# evidence history writer: yes\n",
+        "kind: ticket\nformat: 1\n"
+    )));
     assert!(text.contains(&format!(
         "parent: \"{}\" # {}\n",
         blocker.id, blocker.reference
@@ -1690,7 +2105,11 @@ fn an_uploaded_file_is_readable_in_the_storage() {
     assert_eq!(ticketd_core::SyncRecord::parse(&text).unwrap(), record);
     assert_eq!(
         devices.workspaces[0].sync_file_text(&record).unwrap(),
-        text.replace("# synced from: Desk A\n", "")
+        text.replacen(
+            "# synced from: Desk A\n# evidence history writer: yes\n",
+            "",
+            1
+        )
     );
     let (name, _) = devices.remote_text(RemoteKind::Ticket, &blocker.id);
     assert_eq!(name, format!("{} Set up the server.md", blocker.reference));
@@ -1759,10 +2178,10 @@ fn the_same_field_changed_on_two_devices_converges_in_every_order() {
 fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_read() {
     // A higher format number, with or without what else this version does not know.
     for (header, section) in [
-        ("format: 12\n", ""),
-        ("format: 12\nmood: \"happy\"\n", ""),
+        ("format: 999\n", ""),
+        ("format: 999\nmood: \"happy\"\n", ""),
         (
-            "format: 12\n",
+            "format: 999\n",
             "<!-- ticketd:mood -->\n---\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\n---\nhappy\n",
         ),
     ] {

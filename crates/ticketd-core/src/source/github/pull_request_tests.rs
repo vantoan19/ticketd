@@ -99,7 +99,7 @@ fn http_github_evidence_is_watched_with_its_https_equivalent() {
         "http://github.com/upstream/repo/issues/5",
     ] {
         workspace
-            .add_evidence(
+            .record_evidence(
                 &ticket.reference,
                 EvidenceInput {
                     kind: EvidenceKind::PullRequest,
@@ -107,6 +107,7 @@ fn http_github_evidence_is_watched_with_its_https_equivalent() {
                     value: value.into(),
                     editing_agent: None,
                 },
+                true,
             )
             .unwrap();
     }

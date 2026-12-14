@@ -1,4 +1,4 @@
-import { useId, type ComponentProps } from "react";
+import { useId, type ComponentProps, type RefObject } from "react";
 import { LibraryTagDisplayOptions } from "@/features/tags/LibraryTagControls";
 import {
   Archive,
@@ -11,6 +11,7 @@ import {
   FileArchive,
   FileCode,
   Files,
+  FolderSearch,
   FileText,
   FileType,
   Film,
@@ -68,6 +69,8 @@ export function AttachmentLibraryMenu({
   onSort,
   onType,
   onCleanup,
+  onFindDuplicates,
+  triggerRef,
   onQuarantine,
   onSettings,
 }: {
@@ -80,6 +83,8 @@ export function AttachmentLibraryMenu({
   onSort: (sort: AttachmentBrowseSort) => void;
   onType: (fileType: AttachmentBrowseType) => void;
   onCleanup: (() => void) | undefined;
+  onFindDuplicates: (() => void) | undefined;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
   onQuarantine: () => void;
   onSettings: (() => void) | undefined;
 }) {
@@ -88,7 +93,11 @@ export function AttachmentLibraryMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <IconButton label="Display" size="icon-compact">
+        <IconButton
+          ref={triggerRef}
+          label="More library actions"
+          size="icon-compact"
+        >
           <Ellipsis />
         </IconButton>
       </DropdownMenuTrigger>
@@ -99,6 +108,15 @@ export function AttachmentLibraryMenu({
         sideOffset={6}
         className="w-59 max-h-(--radix-dropdown-menu-content-available-height)!"
       >
+        {!displayOnly && onFindDuplicates && (
+          <>
+            <DropdownMenuItem onSelect={onFindDuplicates}>
+              <FolderSearch aria-hidden="true" />
+              Find duplicate files…
+            </DropdownMenuItem>
+            <DropdownMenuSeparator variant="group" />
+          </>
+        )}
         <LibraryTagDisplayOptions {...grouping} />
         {!displayOnly && (
           <>

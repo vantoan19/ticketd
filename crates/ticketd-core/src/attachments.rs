@@ -15,6 +15,8 @@ use crate::{
     Error, RecordOrigin, Status, Ticket, Workspace, WriteRequest, WriteResult, relationships,
 };
 
+mod open_cache;
+
 pub const DEFAULT_ATTACHMENT_LIMIT: u64 = 100 * 1024 * 1024;
 
 /// The largest file a backup can hold ([ADR 0008]): a backup keeps each retained file in
@@ -517,7 +519,7 @@ impl Workspace {
         let ticket_id = relationships::id(&self.connection, reference)?;
         let origin = provenance::projection(Kind::Attachment, "a.id", "NULL");
         let link_origin = provenance::projection(Kind::AttachmentLink, "a.id", "t.ticket_id");
-        let mut stmt = self.connection.prepare(&format!("SELECT {ATTACHMENT_COLUMNS}, {origin}, {link_origin} FROM attachments a JOIN ticket_attachments t ON t.attachment_id=a.id WHERE t.ticket_id=?1 ORDER BY a.rowid"))?;
+        let mut stmt = self.connection.prepare(&format!("SELECT {ATTACHMENT_COLUMNS}, {origin}, {link_origin} FROM attachments a JOIN ticket_attachments t ON t.attachment_id=a.id WHERE t.ticket_id=?1 AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m JOIN ticket_attachments other ON other.attachment_id=m.target_id AND other.ticket_id=t.ticket_id WHERE m.source_id=a.id) ORDER BY a.rowid"))?;
         Ok(stmt
             .query_map([ticket_id], |row| {
                 Ok(TicketFile {
@@ -543,6 +545,7 @@ impl Workspace {
                  JOIN ticket_attachments ta ON ta.ticket_id = t.id
                  JOIN attachments a ON a.id = ta.attachment_id
                  WHERE t.plan_id = ?1 AND t.trashed = 0
+                 AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m JOIN ticket_attachments other ON other.attachment_id=m.target_id AND other.ticket_id=t.id WHERE m.source_id=a.id)
                  ORDER BY t.reference, a.rowid",
             )?;
             let mut rows = stmt.query([id])?;
@@ -639,13 +642,13 @@ impl Workspace {
 
     /// Explicit native-open support. Adapters must never open a file automatically.
     pub fn attachment_open_target(&self, id: &str) -> Result<AttachmentOpenTarget, Error> {
-        let file = self.attachment(id)?;
+        let file = self.attachment_content(id)?;
         match file.kind {
             AttachmentKind::LocalSnapshot => Ok(AttachmentOpenTarget::LocalPath(
                 self.attachment_open_path(id)?,
             )),
             AttachmentKind::ExternalReference => {
-                let reference = self.drive_reference(id)?;
+                let reference = self.drive_reference(&file.id)?;
                 if !crate::drive::safe_web_url(&reference.metadata.web_url) {
                     return Err(Error::Attachment(
                         "invalid Drive viewer URL; select the file again".into(),
@@ -658,27 +661,46 @@ impl Workspace {
         }
     }
 
+    /// Prepare a disposable copy for an external app, preserving the checked name
+    /// and bytes while keeping the Workspace's payload out of its write path.
+    pub fn prepare_attachment_open(
+        &self,
+        id: &str,
+        cache: &Path,
+    ) -> Result<AttachmentOpenTarget, Error> {
+        let attachment = self.attachment_content(id)?;
+        if attachment.kind == AttachmentKind::ExternalReference {
+            return self.attachment_open_target(id);
+        }
+        require_native_openable(&attachment)?;
+        let path = open_cache::prepare(
+            cache,
+            &attachment.original_filename,
+            attachment.size_bytes.unwrap_or_default(),
+            |destination| self.export_local_attachment(&attachment, destination),
+        )?;
+        Ok(AttachmentOpenTarget::LocalPath(path))
+    }
+
     /// Local-only compatibility seam; external content uses attachment_open_target.
     pub fn attachment_open_path(&self, id: &str) -> Result<PathBuf, Error> {
-        let attachment = self.attachment(id)?;
-        if !natively_openable(&attachment.original_filename) {
-            return Err(Error::Attachment("native open is unavailable for this file type; export it and choose an application explicitly".into()));
-        }
+        let attachment = self.attachment_content(id)?;
+        require_native_openable(&attachment)?;
         self.validate_attachment_bytes(&attachment)
     }
 
     /// Export stored bytes without overwriting an existing destination or leaving partial output.
     pub fn export_attachment(&self, id: &str, destination: impl AsRef<Path>) -> Result<(), Error> {
-        let attachment = self.attachment(id)?;
+        let attachment = self.attachment_content(id)?;
         if attachment.kind == AttachmentKind::ExternalReference
-            && self.drive_uploaded_copy(id)?.is_some()
+            && self.drive_uploaded_copy(&attachment.id)?.is_some()
         {
             let transport = crate::drive::GoogleTransport::default();
             let provider = crate::drive::GoogleDriveCopies::new(
                 &crate::drive::PlatformCredentialStore,
                 &transport,
             );
-            let result = self.export_drive_uploaded_copy(id, destination, &provider)?;
+            let result = self.export_drive_uploaded_copy(&attachment.id, destination, &provider)?;
             return if result.status == crate::drive::DriveCopyStatus::Unchanged {
                 Ok(())
             } else {
@@ -688,10 +710,17 @@ impl Workspace {
                 )))
             };
         }
+        self.export_local_attachment(&attachment, destination.as_ref())
+    }
+
+    fn export_local_attachment(
+        &self,
+        attachment: &Attachment,
+        destination: &Path,
+    ) -> Result<(), Error> {
         let (_, mut source) =
-            crate::attachment_previews::open_snapshot(&self.connection, &attachment)
+            crate::attachment_previews::open_snapshot(&self.connection, attachment)
                 .map_err(|error| Error::Attachment(error.message))?;
-        let destination = destination.as_ref();
         let parent = destination
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -716,6 +745,15 @@ impl Workspace {
     }
 }
 
+fn require_native_openable(attachment: &Attachment) -> Result<(), Error> {
+    if !valid_filename(&attachment.original_filename)
+        || !natively_openable(&attachment.original_filename)
+    {
+        return Err(Error::Attachment("native open is unavailable for this file type; export it and choose an application explicitly".into()));
+    }
+    Ok(())
+}
+
 /// A file name that stays inside its Attachment's own directory.
 pub(crate) fn valid_filename(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', ':', '\0'])
@@ -730,11 +768,11 @@ pub(crate) fn upload_limit(connection: &Connection) -> Result<u64, Error> {
     Ok(stored.min(MAX_BACKUP_FILE_BYTES))
 }
 
-fn upload_limit_error(limit: u64) -> Error {
+pub(crate) fn upload_limit_error(limit: u64) -> Error {
     Error::UploadLimit { limit }
 }
 
-fn copy_upload(
+pub(crate) fn copy_upload(
     input: &mut impl Read,
     output: &mut impl Write,
     limit: u64,

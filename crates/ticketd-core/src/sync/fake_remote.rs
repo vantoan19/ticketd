@@ -53,6 +53,7 @@ struct FakeFolder {
 struct FakeState {
     folders: BTreeMap<String, FakeFolder>,
     faults: Vec<Fault>,
+    download_faults: BTreeMap<RemoteKey, RemoteError>,
     calls: Vec<RemoteOp>,
     versions: u64,
     now: String,
@@ -73,6 +74,7 @@ impl Default for FakeRemote {
         Self(Arc::new(Mutex::new(FakeState {
             folders: BTreeMap::new(),
             faults: Vec::new(),
+            download_faults: BTreeMap::new(),
             calls: Vec::new(),
             versions: 0,
             now: "2026-01-01T00:00:00Z".into(),
@@ -101,6 +103,11 @@ impl FakeRemote {
     /// The `nth` next call of `op` (1 = the next one) fails with `error` and changes nothing.
     pub fn fail(&self, op: RemoteOp, nth: usize, error: RemoteError) {
         self.inject(op, nth, false, error);
+    }
+
+    /// Fail downloads of one object without affecting the rest of the storage.
+    pub fn fail_download_for(&self, key: RemoteKey, error: RemoteError) {
+        self.state().download_faults.insert(key, error);
     }
 
     /// The `nth` next write is stored, but its caller gets `error`: a lost response.
@@ -313,6 +320,9 @@ impl RemoteStorage for FakeRemote {
         check(folder, Some(key))?;
         let bytes = {
             let (state, _) = self.begin(RemoteOp::Download)?;
+            if let Some(error) = state.download_faults.get(key) {
+                return Err(error.clone());
+            }
             let stored = state
                 .folders
                 .get(folder)

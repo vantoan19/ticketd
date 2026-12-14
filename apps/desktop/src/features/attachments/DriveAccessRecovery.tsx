@@ -227,6 +227,11 @@ export function DriveAccessRecovery({
       }
       extra={
         <>
+          {uploadedCopy && (
+            <p className="attachment-hint">
+              Content is read-only in ticketd. Open it in Drive to edit.
+            </p>
+          )}
           {(kind === "permission_denied" ||
             kind === "inaccessible_or_missing") && (
             <p className="attachment-hint">

@@ -24,6 +24,7 @@ export const WIDTH_PANES = [
   ".plan-workspace",
   ".plan-overview",
   ".plan-overview-rail",
+  ".plan-record-column",
   ".ticket-list",
   ".ticket-detail",
   ".chat-pane",

@@ -1,4 +1,5 @@
 import { useState, type MouseEventHandler, type ReactNode } from "react";
+import { Bookmark } from "lucide-react";
 import type { Attachment } from "@/lib/api/attachments";
 import type { Availability } from "@/lib/sync-review-api";
 import { formatSize } from "./format-size";
@@ -67,6 +68,7 @@ function cardCaption(
 export function AttachmentCard({
   file,
   label,
+  keptVersionLabel,
   meta,
   storage,
   storageKnown = true,
@@ -77,6 +79,7 @@ export function AttachmentCard({
   file: Attachment;
   /** An authored label that differs from the file's name: it names the card. */
   label?: string | undefined;
+  keptVersionLabel?: string | undefined;
   /** Optional internal footer metadata rendered cleanly inside the card. */
   meta?: ReactNode;
   storage?: Availability | undefined;
@@ -98,18 +101,38 @@ export function AttachmentCard({
   const drive = useDriveType(file, near);
   const [broken, setBroken] = useState<string | null>(null);
   const named = label && label !== file.display_name ? label : undefined;
+  const caption = cardCaption(
+    file,
+    storage,
+    still?.kind === "pdf" ? still.pages : undefined,
+    missing,
+    drive,
+  );
   return (
     <FileCard
       ref={ref}
       name={named ?? file.display_name}
       tooltip={named ? file.display_name : undefined}
-      caption={cardCaption(
-        file,
-        storage,
-        still?.kind === "pdf" ? still.pages : undefined,
-        missing,
-        drive,
-      )}
+      caption={
+        keptVersionLabel ? (
+          <>
+            <Bookmark
+              aria-hidden="true"
+              className="me-1 inline size-3 fill-current align-text-top"
+            />
+            <span className="sr-only">Kept version </span>
+            {keptVersionLabel}
+            {(missing || stateWord(file)) && (
+              <>
+                <span aria-hidden="true"> · </span>
+                {caption}
+              </>
+            )}
+          </>
+        ) : (
+          caption
+        )
+      }
       glyph={
         <FileIcon
           family={drive?.family ?? fileType(file.original_filename).family}
@@ -128,13 +151,13 @@ export function AttachmentCard({
             onLoad={still.onLoad}
             onError={still.onError}
           />
-        ) : still?.kind === "pdf" && broken !== still.id ? (
+        ) : still?.kind === "pdf" && broken !== still.url ? (
           <img
             className="file-card-still"
             data-paper=""
             src={still.url}
             alt=""
-            onError={() => setBroken(still.id)}
+            onError={() => setBroken(still.url)}
           />
         ) : still?.kind === "html" ? (
           <iframe

@@ -867,32 +867,48 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
 
 #[tokio::test]
 async fn opening_a_workspace_from_before_the_journal_preserves_its_chat_and_queued_files() {
-    let f = Fixture::new(FakeAdapter::codex());
-    let file = saved_file();
-    let input = f
-        .core()
-        .save_chat_input_with_attachments(None, &f.chat.id, "Existing queued input", &[file])
-        .unwrap();
-    let snapshot = f.core().chat_snapshot(&f.chat.id, 100).unwrap();
-    // The two Chat journal tables are the only additions in format 127. This
-    // leaves the prior format's database with its ordinary saved Chat records.
-    let old = rusqlite::Connection::open(&f.path).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 126).unwrap();
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute(
+        "INSERT INTO chats (id, harness, execution_folder)
+         VALUES ('legacy-chat', 'codex', ?1)",
+        [directory.path().to_string_lossy().as_ref()],
+    )
+    .unwrap();
     old.execute_batch(
-        "DROP TABLE chat_observation_receipts;
-         DROP TABLE chat_workspace_generation;
-         PRAGMA user_version = 126;",
+        "INSERT INTO chat_messages (id, chat_id, position, role, text, complete)
+         VALUES ('legacy-input', 'legacy-chat', 1, 'user', 'Existing queued input', 1);
+         INSERT INTO chat_attachments (id, message_id, position, name, media_type, bytes)
+         VALUES ('legacy-file', 'legacy-input', 0, 'saved.txt', 'text/plain', X'736e617073686f74');",
     )
     .unwrap();
     drop(old);
 
-    let host = start_durable_host(&f.path, &f.storage_up, &f.fake);
-    let (reopened, _) = host.attach(&f.chat.id).await.unwrap();
-    assert_eq!(reopened.snapshot.items, snapshot.items);
-    assert_eq!(f.queued(), ["Existing queued input"]);
-    let restored = f.message(&input.id);
-    assert_eq!(restored.attachments, input.attachments);
-    assert_eq!(restored.attachments[0].name, "saved.txt");
-    assert!(f.fake.written().is_empty());
+    let fake = FakeAdapter::codex();
+    let storage_up = Arc::new(AtomicBool::new(true));
+    let host = start_durable_host(&path, &storage_up, &fake);
+    let (reopened, _) = host.attach("legacy-chat").await.unwrap();
+    let workspace = WorkspaceSession::for_file(&path)
+        .unwrap()
+        .workspace()
+        .unwrap();
+    let queued = workspace.chat_queue("legacy-chat").unwrap();
+    assert_eq!(queued.len(), 1);
+    let input = &queued[0];
+    assert_eq!(input.id, "legacy-input");
+    assert_eq!(input.text, "Existing queued input");
+    assert_eq!(input.attachments[0].id, "legacy-file");
+    assert_eq!(input.attachments[0].name, "saved.txt");
+    assert_eq!(reopened.snapshot.items, [ChatItem::Message(input.clone())]);
+    assert!(
+        workspace
+            .chat_message_attachment_contents("legacy-chat", "legacy-input")
+            .unwrap()
+            == [saved_file()]
+    );
+    assert!(fake.written().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1051,7 +1067,15 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     )
     .unwrap();
 
+    let startup_settled = || {
+        ChatJournalCutoff::capture(&f.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+    };
     f.send("first Chat").await;
+    // The second Send should start before the deliberate sidecar lock, once the
+    // first Chat's startup writes have settled.
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && startup_settled())
+        .await;
     f.host
         .send(&second.id, None, "second Chat", SendMode::Auto)
         .await
@@ -1059,8 +1083,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     eventually(|| {
         f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
             && f.core().chat(&second.id).unwrap().active_turn.is_some()
-            && ChatJournalCutoff::capture(&f.path)
-                .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+            && startup_settled()
     })
     .await;
     let (_, mut view) = f.host.attach(&second.id).await.unwrap();

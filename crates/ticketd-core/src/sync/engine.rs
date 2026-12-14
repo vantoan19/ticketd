@@ -17,19 +17,21 @@ use uuid::Uuid;
 use super::{
     DirtyRecord, RecordKind,
     capture::mark_dirty,
-    merge::{BlockedBy, Conflict, Fields, Merged, loop_edges, merge},
+    merge::{BlockedBy, Conflict, Fields, Merged, loop_edges, merge, merge_part},
     remote::{RemoteError, RemoteFile, RemoteKey, RemoteKind, RemoteStorage},
     ticket_tags::{self, LayoutStatus},
 };
 use crate::{
-    DocumentRole, Error, InstructionMode, SyncKind, SyncPart, SyncRecord, SyncValue,
+    DocumentRole, Error, InstructionMode, SyncKind, SyncPartKind, SyncRecord, SyncValue,
     TicketTagColor, Workspace,
     sync_files::{
-        GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, PROJECT_GUIDE_FIELD, find_record,
-        from_newer_version, is_guid, resolve_ticket_references, workflow_guide_trashed,
-        write_source,
+        EVIDENCE_CONTENT_FIELDS, GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, PROJECT_GUIDE_FIELD,
+        archive_displaced_evidence, find_record, from_newer_version, is_guid, merge_evidence_part,
+        resolve_ticket_references, workflow_guide_trashed, write_source,
     },
 };
+
+mod record_pages;
 
 macro_rules! sql_now {
     () => {
@@ -39,6 +41,8 @@ macro_rules! sql_now {
 /// The header comment naming the desktop that wrote a file.
 const DEVICE_LINE: &str = "# synced from: ";
 const STATUS_ORIGIN_LINE: &str = "# status origin: ";
+const EVIDENCE_WRITER_LINE: &str = "# evidence history writer: ";
+const PAGED_EVIDENCE_LINE: &str = "# paged evidence cache: ";
 const COMMAND_MODE: [&str; 3] = ["harness", "run_commands", "any_command"];
 const COMMAND_LIST: &str = "allowed_commands";
 const COMMAND_POLICY: &str = "command_policy";
@@ -321,6 +325,7 @@ struct Stored {
     version: Option<String>,
     /// The file as last synced: the base of the next merge.
     base: Option<SyncRecord>,
+    paged_evidence: bool,
     /// The record this device should hold, kept while part of it could not be
     /// applied because a record it names has not arrived.
     wanted: Option<SyncRecord>,
@@ -362,6 +367,7 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
         file,
         file_created,
         version,
+        paged_evidence: base.as_deref().is_some_and(was_paged),
         base: parse(base),
         wanted: parse(wanted),
         applied: parse(applied),
@@ -371,10 +377,16 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
 
 fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> Result<(), Error> {
     let text = |record: &Option<SyncRecord>| record.as_ref().map(SyncRecord::to_markdown);
+    let mut base = text(&stored.base);
+    if stored.paged_evidence
+        && let Some(text) = base.as_mut()
+    {
+        mark_paged(text);
+    }
     connection.execute(
         "INSERT INTO sync_files (kind, id, version, content, wanted, applied, newer, file, file_created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(kind, id) DO UPDATE SET version = excluded.version, content = excluded.content, wanted = excluded.wanted, applied = excluded.applied, newer = excluded.newer, file = excluded.file, file_created = excluded.file_created",
-        params![name(kind), id, stored.version, text(&stored.base), text(&stored.wanted), text(&stored.applied), stored.newer, stored.file, stored.file_created],
+        params![name(kind), id, stored.version, base, text(&stored.wanted), text(&stored.applied), stored.newer, stored.file, stored.file_created],
     )?;
     Ok(())
 }
@@ -1135,8 +1147,7 @@ fn merge_records(
     base: Option<&SyncRecord>,
     local: &SyncRecord,
     remote: &SyncRecord,
-) -> (SyncRecord, Vec<Conflict>) {
-    let empty = BTreeMap::new();
+) -> Result<(SyncRecord, Vec<Conflict>), Error> {
     let defaults = if local.kind == SyncKind::TicketTagAppearance && base.is_none() {
         // Before the first appearance file, the tag's color is already Neutral.
         BTreeMap::from([(
@@ -1206,31 +1217,16 @@ fn merge_records(
         );
         let kept = match (b, l, r) {
             (b, Some(l), Some(r)) => {
-                let mut merged = merge(
-                    b.as_ref().map_or(&empty, |b| &b.fields),
-                    &l.fields,
-                    &r.fields,
-                );
-                for conflict in merged.conflicts {
-                    // Any edit moves the time, so two edits always differ here; the
-                    // later time describes the merged section.
-                    if conflict.field == "updated_at" {
-                        if conflict.remote > conflict.local {
-                            merged
-                                .fields
-                                .extend(conflict.remote.map(|later| (conflict.field, later)));
-                        }
-                    } else {
-                        conflicts.push(super::merge::Conflict {
-                            field: format!("{id}:{}", conflict.field),
-                            ..conflict
-                        });
-                    }
-                }
-                Some(SyncPart {
-                    fields: merged.fields,
-                    ..l
-                })
+                let (part, part_conflicts) = if l.kind == SyncPartKind::Evidence {
+                    merge_evidence_part(b.as_ref(), &l, &r)?
+                } else {
+                    merge_part(b.as_ref(), &l, &r)
+                };
+                conflicts.extend(part_conflicts.into_iter().map(|conflict| Conflict {
+                    field: format!("{id}:{}", conflict.field),
+                    ..conflict
+                }));
+                Some(part)
             }
             // Removed on one side: gone, unless the other side changed it meanwhile.
             (Some(b), Some(changed), None) | (Some(b), None, Some(changed)) => {
@@ -1248,7 +1244,7 @@ fn merge_records(
         fields: top.fields,
         parts,
     };
-    (merged, conflicts)
+    Ok((merged, conflicts))
 }
 
 fn projected_copy(connection: &Connection, record: &SyncRecord) -> Result<SyncRecord, Error> {
@@ -1316,7 +1312,7 @@ fn local_view(
             }
             let wanted = projected_copy(connection, wanted)?;
             ticket_tags::align_pending_tag_aliases(connection, &mut applied, &mut local, &wanted)?;
-            merge_records(Some(&applied), &local, &wanted).0
+            merge_records(Some(&applied), &local, &wanted)?.0
         }
         (Some(applied), Some(wanted)) if kind == SyncKind::Project => {
             let mut applied = Cow::Borrowed(applied);
@@ -1333,9 +1329,9 @@ fn local_view(
                     .fields
                     .insert(PROJECT_GUIDE_FIELD.into(), SyncValue::Text("none".into()));
             }
-            merge_records(Some(&applied), &local, wanted).0
+            merge_records(Some(&applied), &local, wanted)?.0
         }
-        (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted).0,
+        (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted)?.0,
         _ => local,
     }))
 }
@@ -1421,7 +1417,22 @@ fn device_of(file: &str) -> Option<String> {
     header_comment(file, DEVICE_LINE).map(str::to_owned)
 }
 
-fn with_header_comments(file: &str, device: &str, status_origin: Option<&str>) -> String {
+fn was_paged(file: &str) -> bool {
+    header_comment(file, PAGED_EVIDENCE_LINE) == Some("yes")
+}
+
+fn mark_paged(file: &mut String) {
+    if let Some(first_line) = file.find('\n') {
+        file.insert_str(first_line + 1, "# paged evidence cache: yes\n");
+    }
+}
+
+fn with_header_comments(
+    file: &str,
+    device: &str,
+    status_origin: Option<&str>,
+    kind: SyncKind,
+) -> String {
     let device: String = device.chars().filter(|c| !c.is_control()).collect();
     let Some((first, rest)) = file.split_once('\n') else {
         return file.to_owned();
@@ -1432,6 +1443,9 @@ fn with_header_comments(file: &str, device: &str, status_origin: Option<&str>) -
     }
     if let Some(id) = status_origin {
         header.push_str(&format!("{STATUS_ORIGIN_LINE}{id}\n"));
+    }
+    if matches!(kind, SyncKind::Ticket | SyncKind::Plan) {
+        header.push_str("# evidence history writer: yes\n");
     }
     header.push_str(rest);
     header
@@ -1548,8 +1562,21 @@ enum RecordUpload {
 
 #[derive(Clone, Copy)]
 enum IncomingRevision<'a> {
-    Listed { layout_confirmed: bool },
-    Displaced { written: &'a SyncRecord },
+    Listed {
+        layout_confirmed: bool,
+    },
+    Displaced {
+        written: &'a SyncRecord,
+        written_paged: bool,
+        deferred: bool,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnreadableRecord {
+    Invalid,
+    Newer,
+    WaitingForPages,
 }
 
 /// Raw choices and their ancestor from a revision this upload displaced.
@@ -1558,6 +1585,29 @@ struct DisplacedTagAssignments {
     base: SyncRecord,
     incoming: SyncRecord,
     device: Option<String>,
+}
+
+// Device-local sync state. Rebinding the device clears it with the merge bases.
+const DISPLACED_PAGED_RECORD: &str = "displaced-paged-record";
+
+#[derive(Serialize, Deserialize)]
+struct DisplacedPagedRecord {
+    root: String,
+    published: RemoteFile,
+    written: SyncRecord,
+    written_paged: bool,
+}
+
+fn displaced_page_id(kind: SyncKind, id: &str) -> String {
+    format!("{}:{id}", name(kind))
+}
+
+fn clear_displaced_pages(connection: &Connection, kind: SyncKind, id: &str) -> Result<(), Error> {
+    connection.execute(
+        "DELETE FROM sync_files WHERE kind = ?1 AND id = ?2",
+        params![DISPLACED_PAGED_RECORD, displaced_page_id(kind, id)],
+    )?;
+    Ok(())
 }
 
 // Older migrations use the shared file state. Only current sync accesses
@@ -1630,7 +1680,8 @@ impl Workspace {
                     && file.key.id == ticket_tags::LAYOUT_ID
             })
             .map(|file| file.version.clone());
-        let arrived = self.download(remote, folder, listing)?;
+        let held = self.retry_displaced_pages(remote, folder)?;
+        let arrived = self.download(remote, folder, listing, &held)?;
         self.withdraw_agreed_conflicts()?;
         self.retry_waiting(&arrived)?;
         let layout = layout_version
@@ -1642,7 +1693,71 @@ impl Workspace {
         }
         ticket_tags::withdraw_obsolete_conflicts(&self.connection)?;
         self.drop_loops()?;
-        self.upload(remote, folder, device, layout, observe)
+        self.upload(remote, folder, device, layout, &held, observe)
+    }
+
+    fn retry_displaced_pages(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+    ) -> Result<BTreeSet<RemoteKey>, Error> {
+        let receipts = {
+            let mut statement = self
+                .connection
+                .prepare("SELECT id FROM sync_files WHERE kind = ?1 ORDER BY id")?;
+            statement
+                .query_map([DISPLACED_PAGED_RECORD], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut held = BTreeSet::new();
+        for receipt in receipts {
+            let content: String = self.connection.query_row(
+                "SELECT content FROM sync_files WHERE kind = ?1 AND id = ?2",
+                params![DISPLACED_PAGED_RECORD, receipt],
+                |row| row.get(0),
+            )?;
+            let saved: DisplacedPagedRecord = serde_json::from_str(&content)?;
+            let kind = saved.written.kind;
+            let result = record_pages::read(remote, folder, kind, &saved.root).and_then(|record| {
+                self.merge_incoming(
+                    kind,
+                    &saved.published,
+                    &record,
+                    &mut BTreeSet::new(),
+                    &mut None,
+                    IncomingRevision::Displaced {
+                        written: &saved.written,
+                        written_paged: saved.written_paged,
+                        deferred: true,
+                    },
+                )
+            });
+            match result {
+                Ok(_) => {}
+                Err(Error::Remote(RemoteError::NotFound)) => {
+                    held.insert(saved.published.key);
+                }
+                Err(error) if is_file_fault(&error) => {
+                    // The displaced root is invalid. Advance to the published
+                    // copy as an ordinary failed displaced merge would.
+                    self.in_write_scope(|workspace| {
+                        let connection = &workspace.connection;
+                        let id = &saved.published.key.id;
+                        let mut synced = stored(connection, kind, id)?;
+                        synced.version = Some(saved.published.version);
+                        synced.file = Some(saved.published.file_id);
+                        synced.file_created = Some(saved.published.created);
+                        synced.base = Some(saved.written);
+                        synced.paged_evidence = saved.written_paged;
+                        store(connection, kind, id, &synced)?;
+                        mark_dirty(connection, dirty_kind(kind), id)?;
+                        clear_displaced_pages(connection, kind, id)
+                    })?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(held)
     }
 
     fn download(
@@ -1650,10 +1765,11 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder: &str,
         listing: Vec<RemoteFile>,
+        held: &BTreeSet<RemoteKey>,
     ) -> Result<BTreeSet<String>, Error> {
         // The records this run brought to this desktop for the first time.
         let mut arrived = BTreeSet::new();
-        self.restore_unlisted(&listing)?;
+        self.restore_unlisted(&listing, held)?;
         let mut files: Vec<(SyncKind, RemoteFile)> = listing
             .into_iter()
             .filter_map(|file| Some((SyncKind::parse(file.key.kind.as_str())?, file)))
@@ -1662,6 +1778,9 @@ impl Workspace {
         files.sort_by(|a, b| (a.0, &a.1.key.id).cmp(&(b.0, &b.1.key.id)));
         let mut layout_confirmed = false;
         for (kind, file) in files {
+            if held.contains(&file.key) {
+                continue;
+            }
             let id = file.key.id.as_str();
             let is_layout = kind == SyncKind::TicketTagLayout && id == ticket_tags::LAYOUT_ID;
             if !needs_download(&self.connection, kind, &file)? {
@@ -1676,7 +1795,13 @@ impl Workspace {
                     "the file is larger than {} MiB, the most a record's file may be",
                     MAX_FILE_BYTES / (1024 * 1024)
                 );
-                self.skip(kind, &file, &Error::SyncFile(reason), false, None)?;
+                self.skip(
+                    kind,
+                    &file,
+                    &Error::SyncFile(reason),
+                    UnreadableRecord::Invalid,
+                    None,
+                )?;
                 continue;
             }
             let mut bytes = Vec::new();
@@ -1689,14 +1814,16 @@ impl Workspace {
             let text = String::from_utf8(bytes);
             let mut collision = None;
             let merged = match &text {
-                Ok(text) => self.merge_incoming(
-                    kind,
-                    &file,
-                    text,
-                    &mut arrived,
-                    &mut collision,
-                    IncomingRevision::Listed { layout_confirmed },
-                ),
+                Ok(text) => record_pages::read(remote, folder, kind, text).and_then(|record| {
+                    self.merge_incoming(
+                        kind,
+                        &file,
+                        &record,
+                        &mut arrived,
+                        &mut collision,
+                        IncomingRevision::Listed { layout_confirmed },
+                    )
+                }),
                 Err(_) => Err(Error::SyncFile("the file is not UTF-8 text".into())),
             };
             match merged {
@@ -1710,10 +1837,24 @@ impl Workspace {
                         self.time_conflicts(remote, folder, kind, &file)?;
                     }
                 }
+                Err(Error::Remote(RemoteError::NotFound)) => {
+                    self.skip(
+                        kind,
+                        &file,
+                        &Error::SyncFile("Waiting for the record's evidence history pages.".into()),
+                        UnreadableRecord::WaitingForPages,
+                        None,
+                    )?;
+                }
                 Err(error) if is_file_fault(&error) => {
-                    let newer = matches!(error, Error::SyncFile(_))
-                        && text.as_deref().is_ok_and(from_newer_version);
-                    self.skip(kind, &file, &error, newer, collision.as_ref())?;
+                    let state = if matches!(error, Error::SyncFile(_))
+                        && text.as_deref().is_ok_and(from_newer_version)
+                    {
+                        UnreadableRecord::Newer
+                    } else {
+                        UnreadableRecord::Invalid
+                    };
+                    self.skip(kind, &file, &error, state, collision.as_ref())?;
                 }
                 Err(error) => return Err(error),
             }
@@ -1748,7 +1889,11 @@ impl Workspace {
     /// hold. A missing file is never a deletion: if it is really gone the
     /// upload puts it back, and if the listing only left it out the write
     /// finds the file there and changes nothing.
-    fn restore_unlisted(&mut self, listing: &[RemoteFile]) -> Result<(), Error> {
+    fn restore_unlisted(
+        &mut self,
+        listing: &[RemoteFile],
+        held: &BTreeSet<RemoteKey>,
+    ) -> Result<(), Error> {
         let listed: BTreeSet<(&str, &str)> = listing
             .iter()
             .map(|file| (file.key.kind.as_str(), file.key.id.as_str()))
@@ -1766,7 +1911,9 @@ impl Workspace {
             let Some(kind) = SyncKind::parse(&kind) else {
                 continue;
             };
-            if listed.contains(&(name(kind), id.as_str())) {
+            if listed.contains(&(name(kind), id.as_str()))
+                || (!held.is_empty() && held.contains(&RemoteKey::new(remote_kind(kind), &id)))
+            {
                 continue;
             }
             // Without a version the upload creates the file, and a later
@@ -1807,24 +1954,27 @@ impl Workspace {
     /// Leave an unusable file alone and say so once. Its version is remembered so
     /// it is not read again, and a later local change replaces it.
     ///
-    /// A file only a `newer` ticketd reads is different: it is never replaced
+    /// A file only a newer ticketd reads is different: it is never replaced
     /// from here, and it is read again after each launch of the app (see
     /// `begin_session`), so this desktop takes it once it is updated.
+    /// A record waiting for pages is held from upload and retried every run.
     fn skip(
         &mut self,
         kind: SyncKind,
         file: &RemoteFile,
         error: &Error,
-        newer: bool,
+        state: UnreadableRecord,
         collision: Option<&CollisionHolder>,
     ) -> Result<(), Error> {
         let id = file.key.id.as_str();
         let transaction = self.connection.savepoint()?;
         let mut seen = stored(&transaction, kind, id)?;
-        seen.newer = newer;
+        seen.newer = state != UnreadableRecord::Invalid;
         // Which file was last synced stays as it was: nothing of this one
         // was merged, so once corrected it is still compared with that one.
-        seen.version = Some(file.version.clone());
+        if state != UnreadableRecord::WaitingForPages {
+            seen.version = Some(file.version.clone());
+        }
         store(&transaction, kind, id, &seen)?;
         let reason = match error {
             Error::SyncFile(reason) => reason.clone(),
@@ -1949,6 +2099,24 @@ impl Workspace {
                 .map_or((&remote, stored.base.as_ref()), |(incoming, base)| {
                     (incoming, base.as_ref())
                 });
+            let compatible_base = if stored.paged_evidence
+                && !was_paged(file)
+                && header_comment(file, EVIDENCE_WRITER_LINE).is_none()
+                && let Some(base) = base
+                && matches!(kind, SyncKind::Ticket | SyncKind::Plan)
+            {
+                // An inline writer that cannot read the paged head may never
+                // have seen the evidence it omitted. Keep those items.
+                let incoming_ids: BTreeSet<_> =
+                    incoming.parts.iter().map(|part| part.id.as_str()).collect();
+                let mut base = base.clone();
+                base.parts.retain(|part| {
+                    part.kind != SyncPartKind::Evidence || incoming_ids.contains(part.id.as_str())
+                });
+                Some(base)
+            } else {
+                None
+            };
             let (mut merged, conflicts) = match local {
                 Some(local) => {
                     if legacy_github_id
@@ -1958,7 +2126,7 @@ impl Workspace {
                         *collision = CollisionHolder::from_record(&local);
                         return Err(Error::SyncFileIdentityCollision);
                     }
-                    merge_records(base, &local, incoming)
+                    merge_records(compatible_base.as_ref().or(base), &local, incoming)?
                 }
                 None => {
                     arrived.insert(id.to_owned());
@@ -2057,13 +2225,19 @@ impl Workspace {
             }
             let published = match revision {
                 IncomingRevision::Listed { .. } => {
+                    stored.paged_evidence = was_paged(file);
                     if let Some(previous_remote) = deferred_assignment_base {
                         // The next pass can read this revision from the listing.
                         ticket_tags::copy_assignments(&mut remote, previous_remote);
                     }
                     remote
                 }
-                IncomingRevision::Displaced { written } => {
+                IncomingRevision::Displaced {
+                    written,
+                    written_paged,
+                    deferred,
+                } => {
+                    stored.paged_evidence = written_paged;
                     if let Some(previous_remote) = deferred_assignment_base {
                         // The listing now holds our write. Keep the displaced
                         // assignments and their original basis in the same transaction.
@@ -2077,6 +2251,9 @@ impl Workspace {
                                 device: device.clone(),
                             }),
                         )?;
+                    }
+                    if deferred {
+                        clear_displaced_pages(connection, kind, id)?;
                     }
                     written.clone()
                 }
@@ -2133,7 +2310,7 @@ impl Workspace {
                         find_record(connection, kind, &id)?,
                     )
                 {
-                    let (_, conflicts) = merge_records(Some(applied), &local, wanted);
+                    let (_, conflicts) = merge_records(Some(applied), &local, wanted)?;
                     record_conflicts(connection, kind, &id, None, &conflicts)?;
                 }
                 let Some(mut wanted) = local_view(connection, kind, &id, &stored)? else {
@@ -2144,8 +2321,11 @@ impl Workspace {
                     && let Some(waiting) = &stored.wanted
                 {
                     let waiting = projected_copy(connection, waiting)?;
-                    let (merged, conflicts) =
-                        merge_records(Some(&ticket_tags::empty_attachment(&id)), &wanted, &waiting);
+                    let (merged, conflicts) = merge_records(
+                        Some(&ticket_tags::empty_attachment(&id)),
+                        &wanted,
+                        &waiting,
+                    )?;
                     record_conflicts(connection, kind, &id, None, &conflicts)?;
                     wanted = merged;
                 }
@@ -2225,7 +2405,7 @@ impl Workspace {
                     &mut choices,
                     &incoming,
                 )?;
-                let (merged, conflicts) = merge_records(Some(&base), &choices, &incoming);
+                let (merged, conflicts) = merge_records(Some(&base), &choices, &incoming)?;
                 ticket_tags::copy_assignments(&mut local, &merged);
                 let missing = workspace.apply_sync_record(&local)?;
                 let connection = &workspace.connection;
@@ -2383,6 +2563,7 @@ impl Workspace {
         folder: &str,
         device: &str,
         listed_layout: Option<LayoutStatus>,
+        held: &BTreeSet<RemoteKey>,
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<usize, Error> {
         // A record that never synced uploads even if it predates change capture.
@@ -2433,6 +2614,9 @@ impl Workspace {
                     .into_iter()
                     .find(|kind| dirty_kind(*kind) == dirty.kind)
                     .map(|kind| (kind, dirty))
+            })
+            .filter(|(kind, dirty)| {
+                held.is_empty() || !held.contains(&RemoteKey::new(remote_kind(*kind), &dirty.id))
             })
             .collect();
         // Publish changed Documents before any setting that can name them.
@@ -2559,11 +2743,26 @@ impl Workspace {
             }
             _ => None,
         };
-        let text = with_header_comments(
+        let mut text = with_header_comments(
             &self.sync_file_text(&local)?,
             device,
             status_origin.as_deref(),
+            kind,
         );
+        if text.len() as u64 > MAX_FILE_BYTES
+            && let Some(without_history) = record_pages::without_evidence_history(&local)
+            && with_header_comments(
+                &self.sync_file_text(&without_history)?,
+                device,
+                status_origin.as_deref(),
+                kind,
+            )
+            .len() as u64
+                <= MAX_FILE_BYTES
+            && let Some(root) = record_pages::write(remote, folder, kind, &text)?
+        {
+            text = root;
+        }
         // A file the other desktops would skip is not written: the record
         // waits here, and the person is told, until it is short enough.
         if text.len() as u64 > MAX_FILE_BYTES {
@@ -2588,6 +2787,7 @@ impl Workspace {
             }
             return Ok(RecordUpload::Skipped);
         }
+        let written_paged = record_pages::is_paged(kind, &text);
         let key = RemoteKey::new(remote_kind(kind), dirty.id.clone());
         let write = |expected: Option<&str>| {
             remote.write(
@@ -2618,15 +2818,40 @@ impl Workspace {
                     _ => None,
                 };
                 let recovered = if let Some(text) = &replaced {
-                    match self.merge_incoming(
-                        kind,
-                        &file,
-                        text,
-                        &mut BTreeSet::new(),
-                        &mut None,
-                        IncomingRevision::Displaced { written: &local },
-                    ) {
+                    let merged =
+                        record_pages::read(remote, folder, kind, text).and_then(|record| {
+                            self.merge_incoming(
+                                kind,
+                                &file,
+                                &record,
+                                &mut BTreeSet::new(),
+                                &mut None,
+                                IncomingRevision::Displaced {
+                                    written: &local,
+                                    written_paged,
+                                    deferred: false,
+                                },
+                            )
+                        });
+                    match merged {
                         Ok(_) => true,
+                        Err(Error::Remote(RemoteError::NotFound)) => {
+                            let receipt = DisplacedPagedRecord {
+                                root: text.to_owned(),
+                                published: file,
+                                written: local,
+                                written_paged,
+                            };
+                            self.connection.execute(
+                                "INSERT INTO sync_files (kind, id, content) VALUES (?1, ?2, ?3)",
+                                params![
+                                    DISPLACED_PAGED_RECORD,
+                                    displaced_page_id(kind, &dirty.id),
+                                    serde_json::to_string(&receipt)?,
+                                ],
+                            )?;
+                            return Ok(RecordUpload::Written);
+                        }
                         Err(error) if is_file_fault(&error) => false,
                         Err(error) => return Err(error),
                     }
@@ -2643,6 +2868,7 @@ impl Workspace {
                     stored.file = Some(file.file_id);
                     stored.file_created = Some(file.created);
                     stored.base = Some(local);
+                    stored.paged_evidence = written_paged;
                     store(&self.connection, kind, &dirty.id, &stored)?;
                 }
                 if replaced.is_some() && !recovered {
@@ -2812,6 +3038,20 @@ impl Workspace {
         }
         let local_grant = unrestricted_harness(&record.fields).map(str::to_owned);
         let mut remote_grant = None;
+        let evidence_before: Vec<_> = record
+            .parts
+            .iter()
+            .filter(|part| {
+                part.kind == SyncPartKind::Evidence
+                    && resolutions.iter().any(|resolution| {
+                        resolution.field.split_once(':').is_some_and(|(id, field)| {
+                            id == part.id
+                                && (field == "agent" || EVIDENCE_CONTENT_FIELDS.contains(&field))
+                        })
+                    })
+            })
+            .cloned()
+            .collect();
         for resolution in resolutions {
             let field = conflict
                 .fields
@@ -2855,6 +3095,11 @@ impl Workspace {
                         Some(SyncValue::Text(value.clone())),
                     );
                 }
+            }
+        }
+        for previous in &evidence_before {
+            if let Some(current) = record.parts.iter_mut().find(|part| part.id == previous.id) {
+                archive_displaced_evidence(current, previous)?;
             }
         }
         if kind == SyncKind::Document {

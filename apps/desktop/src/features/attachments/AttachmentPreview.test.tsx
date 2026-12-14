@@ -57,6 +57,39 @@ function render(view: ReactElement, options?: RenderOptions) {
   return renderView(view, { wrapper: TestReads, ...options });
 }
 
+test.each([false, true])(
+  "Details preserves tags on a merged file reference (%s)",
+  async (merged) => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "attachment_workspace_id") return "workspace";
+      if (command === "attachment_tags") return ["Review"];
+      if (command === "attachment_availability") return [];
+      if (command === "attachment_preview")
+        return {
+          attachment: file,
+          status: "available",
+          media_type: "image/png",
+          can_open: true,
+          message: null,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+          ...(merged && { merged_into: "target" }),
+        };
+      return null;
+    });
+    renderView(
+      <AttachmentPreview target={{ id: file.id }} onClose={() => {}} />,
+      { wrapper: TestReads },
+    );
+    const details = await screen.findByRole("complementary", {
+      name: "Details",
+    });
+    const tags = within(details).getByRole("region", { name: "Tags" });
+    await within(tags).findByText("Review");
+    const edit = within(tags).queryByRole("button", { name: "Edit tags" });
+    expect(Boolean(edit)).toBe(!merged);
+  },
+);
+
 test("purged Undo references retain their name with unavailable bytes and deliberate recovery", async () => {
   vi.mocked(invoke).mockImplementation(async (command) =>
     command === "attachment_workspace_id"
@@ -225,14 +258,19 @@ test("preview exposes Added, same-identity rename and a reusable workspace link"
         ?.dateTime,
     ).toBe("2026-11-04T10:00:00Z");
     fireEvent.click(within(card).getByRole("button", { name: "Copy link" }));
-    const rename = screen.getByRole("button", { name: "Rename…" });
-    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
         "<ticketd://attachment/workspace/file-1>",
       ),
     );
-    fireEvent.click(rename);
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "More actions" }),
+      {
+        button: 0,
+        ctrlKey: false,
+      },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
     const name = await screen.findByRole("textbox", { name: "Display name" });
     fireEvent.change(name, { target: { value: "Renamed screenshot" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
@@ -302,11 +340,15 @@ test.each(["ticket", "document"])(
 
 test("uploaded copies show changed and unavailable observations with last-known details and explicit retry/export", async () => {
   let status = "changed";
+  const uploaded = { ...file, kind: "external_reference", uploaded_copy: true };
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "workspace";
+    if (command === "resolve_attachment_uri") return uploaded;
+    if (command === "attachment_upload_destination") return { kind: "local" };
+    if (command === "attachment_upload_limit") return 104857600;
     if (command === "attachment_preview")
       return {
-        attachment: { ...file, kind: "external_reference" },
+        attachment: uploaded,
         status: "unavailable",
         media_type: null,
         message: "Open in Drive",
@@ -343,7 +385,14 @@ test("uploaded copies show changed and unavailable observations with last-known 
       };
     throw new Error(`Unexpected ${command}`);
   });
-  render(<AttachmentPreview target={{ id: file.id }} onClose={() => {}} />);
+  const changeAssociation = vi.fn();
+  render(
+    <AttachmentPreview
+      target={{ uri: `ticketd://attachment/workspace/${file.id}` }}
+      onClose={() => {}}
+      onReplace={changeAssociation}
+    />,
+  );
   await screen.findByRole("heading", {
     name: "This copy has changed in Drive",
   });
@@ -352,11 +401,36 @@ test("uploaded copies show changed and unavailable observations with last-known 
   );
   expect(screen.getByRole("button", { name: "Open in Drive" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Export" })).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Content is read-only in ticketd. Open it in Drive to edit.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "History" })).toBeNull();
   status = "unavailable";
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByRole("heading", { name: "Uploaded copy unavailable" });
+  expect(
+    screen.getByText(
+      "Content is read-only in ticketd. Open it in Drive to edit.",
+    ),
+  ).toBeTruthy();
   expect(screen.getByText("Screenshot")).toBeTruthy();
   expect(screen.getByText(/Drive is offline/)).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), {
+    key: "ArrowDown",
+  });
+  const actions = await screen.findByRole("menu");
+  expect(
+    within(actions).queryByRole("menuitem", { name: /Keep this version/ }),
+  ).toBeNull();
+  fireEvent.click(within(actions).getByRole("menuitem", { name: "Replace…" }));
+  await screen.findByRole("dialog", { name: /Replace Screenshot/ });
+  expect(changeAssociation).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "update_attachment_content",
+    expect.anything(),
+  );
 });
 
 test("Drive access refresh updates displayed metadata while preserving the authored title and open action", async () => {
@@ -403,6 +477,7 @@ test("Drive access refresh updates displayed metadata while preserving the autho
   render(<AttachmentPreview target={{ id: remote.id }} onClose={() => {}} />);
   await screen.findByText("Current source in Google Drive");
   await screen.findByText("Google Drive · External reference");
+  expect(screen.queryByText(/read-only in ticketd/)).toBeNull();
   await screen.findByText("8 B");
   expect(
     screen.getByRole("heading", { name: "My authored title" }),
@@ -670,6 +745,7 @@ test("an HTML report opens an interactive sandbox and revokes it on close", asyn
 });
 
 test("Full-window and compact sizing keep the same live preview", async () => {
+  setPreference("attachmentDetails", false);
   serveReport();
   const user = userEvent.setup();
   const viewport = new EventTarget();
@@ -694,28 +770,35 @@ test("Full-window and compact sizing keep the same live preview", async () => {
   const viewer = screen.getByRole("dialog");
   const stage = screen.getByRole("region", { name: "HTML page viewport" });
   stage.scrollLeft = 160;
-  await user.click(screen.getByRole("button", { name: "Full-window" }));
-  expect(viewer.hasAttribute("data-expanded")).toBe(true);
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Restore size" }),
+  const history = screen.getByRole("button", { name: "History" });
+  const openFile = screen.getByRole("button", { name: "Open file" });
+  expect(history.compareDocumentPosition(openFile)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
   );
+  for (const name of ["Full-window", "Details", "Copy link"]) {
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  }
+  const more = screen.getByRole("button", { name: "More actions" });
+  await user.click(more);
+  expect(screen.getByRole("menuitem", { name: /Show details/ })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: "Copy link" })).toBeTruthy();
+  await user.click(screen.getByRole("menuitem", { name: "Full-window" }));
+  expect(viewer.hasAttribute("data-expanded")).toBe(true);
+  expect(document.activeElement).toBe(more);
 
   resize(true);
-  expect(screen.getByRole("button", { name: "Full-window" })).toHaveProperty(
-    "disabled",
-    true,
-  );
-  expect(
-    screen.getByText("The viewer already fills this window."),
-  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open file" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Export file" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "More actions" }));
+  await user.click(more);
+  expect(screen.getByRole("menuitem", { name: /Open file/ })).toBeTruthy();
   expect(screen.getByRole("menuitem", { name: "Export file" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: "Full-window" })).toBeNull();
   await user.keyboard("{Escape}");
 
   resize(false);
   expect(viewer.hasAttribute("data-expanded")).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Restore size" }));
+  await user.click(more);
+  await user.click(screen.getByRole("menuitem", { name: "Restore size" }));
   expect(viewer.hasAttribute("data-expanded")).toBe(false);
   expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
   expect(stage.scrollLeft).toBe(160);
@@ -997,8 +1080,12 @@ test("HTML Find works from the viewer and the frame, and Escape clears it first"
   const post = vi.spyOn(frame.contentWindow, "postMessage");
   reportMessage(frame, { type: "location", path: "index.html" });
 
-  const details = within(viewer).getByRole("button", { name: "Details" });
-  details.focus();
+  const header = viewer.querySelector<HTMLElement>(
+    'header[data-slot="pane-header"]',
+  );
+  if (!header) throw new Error("The viewer header is unavailable.");
+  const history = within(header).getByRole("button", { name: "History" });
+  history.focus();
   await user.keyboard("{Control>}f{/Control}");
   const query = within(viewer).getByRole("textbox", { name: "Find in page" });
   expect(document.activeElement).toBe(query);
@@ -1052,7 +1139,7 @@ test("HTML Find works from the viewer and the frame, and Escape clears it first"
   expect(
     within(viewer).queryByRole("textbox", { name: "Find in page" }),
   ).toBeNull();
-  expect(document.activeElement).toBe(details);
+  expect(document.activeElement).toBe(history);
   expect(lastReportRequest(post.mock.calls)).toEqual([
     expect.objectContaining({ type: "find-clear" }),
     reportSession.origin,
@@ -2020,6 +2107,9 @@ test("a home walk keeps the opening reference's actions on its own file", async 
   }
   const menu = await openActions();
   expect(within(menu).getByRole("menuitem", { name: "Replace…" })).toBeTruthy();
+  expect(
+    within(menu).getByRole("menuitem", { name: "Replace linked file…" }),
+  ).toBeTruthy();
   expect(within(menu).getByText("Opening reference action")).toBeTruthy();
 
   fireEvent.keyDown(menu, { key: "Escape" });
@@ -2029,8 +2119,13 @@ test("a home walk keeps the opening reference's actions on its own file", async 
   ).toBeTruthy();
   expect(screen.queryByText("Plan ticket")).toBeNull();
   expect(screen.queryByRole("button", { name: "Open ticket" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Rename…" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+  const nextMenu = within(await openActions());
+  expect(nextMenu.getByRole("menuitem", { name: "Rename…" })).toBeTruthy();
+  expect(nextMenu.getByRole("menuitem", { name: "Replace…" })).toBeTruthy();
+  expect(
+    nextMenu.queryByRole("menuitem", { name: "Replace linked file…" }),
+  ).toBeNull();
+  expect(nextMenu.queryByText("Opening reference action")).toBeNull();
 });
 
 test("the viewer returns from a home sheet to the PDF's reading position and breadcrumb", async () => {
@@ -2349,9 +2444,16 @@ test("Tab reads the reason for unavailable preview controls without opening a to
   await screen.findByText("Couldn’t read this file");
   const viewer = within(screen.getByRole("dialog"));
   viewer.getByRole("button", { name: "Previous file" }).focus();
+  await user.tab();
+  expect(document.activeElement).toBe(
+    viewer.getByRole("group", { name: "Next file", description: "Last file" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    viewer.getByRole("button", { name: "History" }),
+  );
 
   for (const [name, description] of [
-    ["Next file", "Last file"],
     ["Open file", "ticketd can’t read the stored copy."],
     ["Export file", "ticketd can’t read the stored copy."],
   ] as const) {
@@ -2369,16 +2471,22 @@ test("the Copy link confirmation clears when the viewer steps to another file", 
   serveWalk();
   render(<Walk start={0} />);
   fireEvent.click(screen.getByRole("button", { name: "Open file" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
-  await screen.findByRole("button", { name: "Copied" });
+  const copyLink = async () => {
+    await user.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
+  };
+  await copyLink();
+  await screen.findByText("Copied link");
   expect(write).toHaveBeenLastCalledWith(
     `<ticketd://attachment/workspace/${shot.id}>`,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Next file" }));
   await screen.findByRole("dialog", { name: reportFile.display_name });
-  expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Copy link" }));
+  expect(screen.queryByText("Copied link")).toBeNull();
+  await copyLink();
   expect(write).toHaveBeenLastCalledWith(
     `<ticketd://attachment/workspace/${reportFile.id}>`,
   );
@@ -2867,22 +2975,94 @@ test("the viewer's header takes none of the shell's controls", async () => {
   ).toBeNull();
 });
 
-test("the … menu leads each item with an icon and Details is in the header", async () => {
+test("a selected image version compares without a banner and takes focus when History closes", async () => {
   setPreference("attachmentDetails", false);
-  serveReport();
-  render(
-    <AttachmentPreview
-      target={{ id: reportFile.id }}
-      onClose={() => {}}
-      onReplace={async () => {}}
-    />,
+  const user = userEvent.setup();
+  const saved = "2026-12-01T12:00:00Z";
+  const version = {
+    filename: shot.original_filename,
+    size_bytes: shot.size_bytes,
+    saved_at: saved,
+    first_saved_at: saved,
+    author: null,
+    label: null,
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview") return previews[shot.id];
+    if (command === "attachment_history")
+      return [
+        { ...version, id: "latest", current: true },
+        { ...version, id: "earlier", current: false, label: "Review version" },
+      ];
+    return null;
+  });
+  render(<AttachmentPreview target={{ id: shot.id }} onClose={() => {}} />);
+  await screen.findByRole("img", { name: shot.display_name });
+  await user.click(screen.getByRole("button", { name: "History" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Review version/ }),
   );
-  await screen.findByLabelText("Report: E2E report");
+  const compare = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Compare",
+  });
+  await waitFor(() => expect(compare.disabled).toBe(false));
+  expect(screen.queryByText("Viewing Review version")).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Restore" })).toHaveLength(1);
+  await user.click(compare);
+  const comparison = screen.getByRole("group", { name: "Image comparison" });
+  expect(within(comparison).getByText("Review version")).toBeTruthy();
+  expect(within(comparison).getByText("Current version")).toBeTruthy();
+  screen.getByRole("tab", { name: "History" }).focus();
+  await user.keyboard("{Escape}");
+  expect(
+    screen.queryByRole("complementary", { name: "File history" }),
+  ).toBeNull();
+  expect(document.activeElement).toBe(comparison);
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Back to current" }));
+  expect(screen.queryByRole("group", { name: "Image comparison" })).toBeNull();
+  expect(screen.queryByText(/Review version/)).toBeNull();
+});
+
+test("narrow managed viewers put file navigation in More", async () => {
+  setPreference("attachmentDetails", false);
+  const match = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...match(query),
+    matches: query === "(max-width: 879px)" || query === "(max-width: 520px)",
+  }));
+  serveWalk();
+  const user = userEvent.setup();
+  render(<Walk start={0} />);
+  await user.click(screen.getByRole("button", { name: "Open file" }));
+  await screen.findByRole("img", { name: shot.display_name });
+  const viewer = within(screen.getByRole("dialog"));
+  expect(viewer.queryByRole("group", { name: "Browse files" })).toBeNull();
+  expect(viewer.getByRole("button", { name: "History" })).toBeTruthy();
+  await user.click(viewer.getByRole("button", { name: "More actions" }));
   expect(
     screen
-      .getByRole("button", { name: "Details" })
-      .getAttribute("aria-keyshortcuts"),
-  ).toBe("I");
+      .getByRole("menuitem", { name: "Previous file" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  await user.click(screen.getByRole("menuitem", { name: "Next file" }));
+  await screen.findByLabelText("Report: E2E report");
+});
+
+test("the viewer’s More menu offers Details and the I shortcut switches from History", async () => {
+  setPreference("attachmentDetails", false);
+  serveWalk();
+  const viewer = (id: string) => (
+    <AttachmentPreview
+      target={{ id }}
+      onClose={() => {}}
+      onReplace={async () => {}}
+    />
+  );
+  const view = render(viewer(reportFile.id));
+  await screen.findByLabelText("Report: E2E report");
+  expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
   fireEvent.pointerDown(screen.getByRole("button", { name: "More actions" }), {
     button: 0,
     ctrlKey: false,
@@ -2890,6 +3070,42 @@ test("the … menu leads each item with an icon and Details is in the header", a
   const items = await screen.findAllByRole("menuitem");
   expect(items.length).toBeGreaterThan(1);
   for (const item of items) expect(item.querySelector("svg")).not.toBeNull();
+  const detailsAction = screen.getByRole("menuitem", { name: "Show details" });
+  expect(detailsAction.getAttribute("aria-keyshortcuts")).toBe("I");
+  fireEvent.click(detailsAction);
+  expect(screen.getByRole("complementary", { name: "Details" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  expect(screen.queryByRole("complementary", { name: "Details" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("tab", { name: "History" }), { key: "i" });
+  expect(
+    screen.queryByRole("complementary", { name: "File history" }),
+  ).toBeNull();
+  expect(screen.getByRole("complementary", { name: "Details" })).toBeTruthy();
+
+  const detailsTab = screen.getByRole("tab", { name: "Details" });
+  detailsTab.focus();
+  fireEvent.keyDown(detailsTab, { key: "ArrowLeft" });
+  const historyTab = screen.getByRole("tab", { name: "History" });
+  expect(document.activeElement).toBe(historyTab);
+  fireEvent.keyDown(historyTab, { key: "Escape" });
+
+  expect(
+    screen.queryByRole("complementary", { name: "File history" }),
+  ).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Details" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("group", { name: /^E2E report,/ }),
+  );
+
+  view.rerender(viewer(shot.id));
+  await screen.findByRole("img", { name: shot.display_name });
+  expect(screen.getByRole("complementary", { name: "Details" })).toBeTruthy();
+
+  view.unmount();
+  render(viewer(reportFile.id));
+  await screen.findByLabelText("Report: E2E report");
+  expect(screen.getByRole("complementary", { name: "Details" })).toBeTruthy();
 });
 
 test("a damaged PDF sits in the centred block", async () => {
@@ -2904,13 +3120,18 @@ test("Esc in the Rename field cancels the rename and leaves the viewer open", as
   servePdf();
   vi.mocked(openPdf).mockResolvedValue(fakePdf(2).document);
   const close = vi.fn();
+  const user = userEvent.setup();
   render(<AttachmentPreview target={{ id: pdfFile.id }} onClose={close} />);
   await screen.findByRole("textbox", { name: "Page" });
-  const rename = screen.getByRole("button", { name: "Rename…" });
-  expect(rename.getAttribute("aria-keyshortcuts")).toBe(".");
+  const more = screen.getByRole("button", { name: "More actions" });
+  expect(more.getAttribute("aria-keyshortcuts")).toBe(".");
+  more.focus();
+  await user.keyboard(".");
+  const rename = await screen.findByRole("menuitem", { name: "Rename…" });
   rename.focus();
-  fireEvent.keyDown(rename, { key: "." });
+  await user.keyboard("{Enter}");
   const name = await screen.findByRole("textbox", { name: "Display name" });
+  expect(document.activeElement).toBe(name);
   expect(
     screen.getByRole("dialog", { name: pdfFile.display_name }),
   ).toBeTruthy();
@@ -2924,7 +3145,7 @@ test("Esc in the Rename field cancels the rename and leaves the viewer open", as
   expect(close).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Rename…" }),
+      screen.getByRole("button", { name: "More actions" }),
     ),
   );
   // A second Esc, now outside the field, closes the viewer.

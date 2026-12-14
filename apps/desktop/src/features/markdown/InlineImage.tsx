@@ -5,6 +5,7 @@ import type { ReferenceReplacement } from "@/features/attachments/AttachmentPrev
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
 import { attachments } from "@/lib/api/attachments";
+import { useWorkspaceChange } from "@/lib/workspace-change";
 
 /** Pictures larger than this keep their label; the preview still opens them. */
 const INLINE_LIMIT = 5 * 1024 * 1024;
@@ -15,6 +16,7 @@ const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
  * a local picture small enough to show inline; null keeps the label.
  */
 function useInlineImage(uri: string) {
+  const change = useWorkspaceChange();
   const [shown, setShown] = useState<{ uri: string; url: string } | null>(null);
   useEffect(() => {
     let current = true;
@@ -26,21 +28,33 @@ function useInlineImage(uri: string) {
         file.size_bytes === null ||
         file.size_bytes > INLINE_LIMIT ||
         !IMAGE_FILE.test(file.original_filename)
-      )
+      ) {
+        if (current) setShown(null);
         return;
+      }
       const workspace = await attachments.workspaceId();
-      const info = await attachments.preview(workspace, file.id);
-      if (
-        current &&
-        info.status === "available" &&
-        info.media_type?.startsWith("image/")
-      )
-        setShown({ uri, url: attachments.mediaUrl(workspace, file.id) });
+      const id = file.kept_version
+        ? `${file.id}~${file.kept_version.id}`
+        : file.id;
+      const info = await attachments.preview(workspace, id);
+      if (current)
+        setShown(
+          info.status === "available" && info.media_type?.startsWith("image/")
+            ? {
+                uri,
+                url: attachments.mediaUrl(
+                  workspace,
+                  id,
+                  info.attachment.locator,
+                ),
+              }
+            : null,
+        );
     })().catch(() => {});
     return () => {
       current = false;
     };
-  }, [uri]);
+  }, [uri, change]);
   return shown?.uri === uri ? shown.url : null;
 }
 

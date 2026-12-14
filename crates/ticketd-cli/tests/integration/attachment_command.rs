@@ -16,6 +16,312 @@ fn run(dir: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 #[test]
+fn cli_merge_keeps_old_bytes_and_leaves_target_current() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old_path = root.join("banner (v2).txt");
+    let new_path = root.join("banner.txt");
+    std::fs::write(&old_path, b"old exact bytes").unwrap();
+    std::fs::write(&new_path, b"target current bytes").unwrap();
+    let old = run(root, &["attachment", "add", old_path.to_str().unwrap()]);
+    let new = run(root, &["attachment", "add", new_path.to_str().unwrap()]);
+    let old_id = old["id"].as_str().unwrap();
+    let new_id = new["id"].as_str().unwrap();
+    run(root, &["attachment", "tag", old_id, "earlier-review"]);
+    run(root, &["attachment", "tag", new_id, "submitted"]);
+    let old_uri = run(root, &["attachment", "uri", old_id]);
+    let new_uri = run(root, &["attachment", "uri", new_id]);
+
+    let existing = run(
+        root,
+        &["attachment", "keep", new_id, "--label", "Already pinned"],
+    );
+    let existing_revision = existing["id"].as_str().unwrap();
+    let existing_pin = run(
+        root,
+        &["attachment", "uri", new_id, "--version", existing_revision],
+    );
+    let command = [
+        "attachment",
+        "merge",
+        old_id,
+        "--into",
+        new_id,
+        "--request-id",
+        existing_revision,
+    ];
+    let merge = run(root, &command);
+    assert_eq!(run(root, &command), merge);
+    let revision = merge["revision_id"].as_str().unwrap();
+    let history = run(root, &["attachment", "history", new_id]);
+    let kept = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == revision)
+        .unwrap();
+    assert_eq!(kept["merged_source"]["id"], old_id);
+    assert_eq!(
+        kept["merged_source"]["tags"],
+        serde_json::json!(["earlier-review"])
+    );
+    assert_eq!(kept["merged_source"]["uploaded_at"], old["added_at"]);
+    assert_ne!(revision, existing_revision);
+    let kept_uri = run(root, &["attachment", "uri", new_id, "--version", revision]);
+    for (uri, name, bytes) in [
+        (
+            &existing_pin,
+            "existing-export.txt",
+            b"target current bytes".as_slice(),
+        ),
+        (&old_uri, "old-export.txt", b"old exact bytes".as_slice()),
+        (
+            &new_uri,
+            "new-export.txt",
+            b"target current bytes".as_slice(),
+        ),
+        (&kept_uri, "kept-export.txt", b"old exact bytes".as_slice()),
+    ] {
+        let export = root.join(name);
+        run(
+            root,
+            &[
+                "attachment",
+                "export",
+                uri.as_str().unwrap(),
+                export.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(std::fs::read(export).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn update_and_history_keep_the_file_uri_and_export_the_current_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("review.txt");
+    std::fs::write(&source, b"first").unwrap();
+    let file = run(root, &["attachment", "add", source.to_str().unwrap()]);
+    let id = file["id"].as_str().unwrap();
+    let uri = run(root, &["attachment", "uri", id]);
+    std::fs::write(&source, b"second").unwrap();
+    let update = run(
+        root,
+        &[
+            "attachment",
+            "update",
+            id,
+            "--file",
+            source.to_str().unwrap(),
+            "--agent",
+            "codex",
+        ],
+    );
+    assert_eq!(update["changed"], true);
+    assert_eq!(run(root, &["attachment", "uri", id]), uri);
+    let history = run(root, &["attachment", "history", id]);
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_eq!(history[0]["author"], "codex");
+    assert_eq!(
+        run(root, &["attachment", "usage", id])["retained_revision_bytes"],
+        5
+    );
+    assert_eq!(
+        run(root, &["attachment", "cleanup-review", id])["usage"]["retained_revision_bytes"],
+        5
+    );
+    let dest = root.join("exported.txt");
+    run(root, &["attachment", "export", id, dest.to_str().unwrap()]);
+    assert_eq!(std::fs::read(dest).unwrap(), b"second");
+}
+
+#[test]
+fn cli_history_reclaims_overdue_bytes_and_keeps_the_timeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes("initial", "review.txt", b"old", |_, _| true)
+        .unwrap();
+    let previous = workspace.attachment_open_path(&file.id).unwrap();
+    let kept = workspace
+        .keep_attachment_version(&file.id, None, "Keep old", None, None)
+        .unwrap();
+    let kept_path = workspace
+        .attachment_revision_path(&file.id, &kept.id)
+        .unwrap();
+    let source = root.join("replacement.txt");
+    std::fs::write(&source, b"current").unwrap();
+    let replacement_time = chrono::Utc::now() - chrono::Duration::days(31);
+    workspace
+        .update_attachment_content_at(&file.id, &source, None, replacement_time)
+        .unwrap();
+    let current = workspace.attachment_open_path(&file.id).unwrap();
+    let other = workspace
+        .import_attachment_bytes("other", "other.txt", b"another old file", |_, _| true)
+        .unwrap();
+    let other_previous = workspace.attachment_open_path(&other.id).unwrap();
+    workspace
+        .update_attachment_content_at(&other.id, &source, None, replacement_time)
+        .unwrap();
+    drop(workspace);
+    assert!(previous.is_file());
+
+    let history = run(root, &["attachment", "history", &file.id]);
+    let old = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == file.id)
+        .unwrap();
+    assert!(old["expired_at"].is_string());
+    assert!(!previous.exists());
+    assert_eq!(std::fs::read(current).unwrap(), b"current");
+    assert_eq!(std::fs::read(kept_path).unwrap(), b"old");
+    assert_eq!(
+        run(root, &["attachment", "usage", &file.id])["retained_revision_bytes"],
+        3
+    );
+    assert!(other_previous.is_file());
+    run(root, &["attachment", "cleanup-review"]);
+    assert!(!other_previous.exists());
+}
+
+#[test]
+fn update_with_identical_bytes_still_keeps_an_explicit_named_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let original = root.join("original.txt");
+    let replacement = root.join("same.txt");
+    std::fs::write(&original, b"published contents").unwrap();
+    std::fs::write(&replacement, b"published contents").unwrap();
+    let file = run(root, &["attachment", "add", original.to_str().unwrap()]);
+    let id = file["id"].as_str().unwrap();
+
+    let update = run(
+        root,
+        &[
+            "attachment",
+            "update",
+            id,
+            "--file",
+            replacement.to_str().unwrap(),
+            "--keep",
+            "Published",
+        ],
+    );
+    assert_eq!(update["changed"], false);
+    let history = run(root, &["attachment", "history", id]);
+    let history = history.as_array().unwrap();
+    assert_eq!(history.len(), 2);
+    let current = history
+        .iter()
+        .find(|entry| entry["current"] == true)
+        .unwrap();
+    assert_eq!(current["id"], id);
+    assert_eq!(current["filename"], "original.txt");
+    let kept = history
+        .iter()
+        .find(|entry| entry["label"] == "Published")
+        .unwrap();
+    assert_eq!(kept["current"], false);
+    assert_eq!(kept["filename"], "original.txt");
+    let uri = run(
+        root,
+        &[
+            "attachment",
+            "uri",
+            id,
+            "--version",
+            kept["id"].as_str().unwrap(),
+        ],
+    );
+    let exact = root.join("pinned.txt");
+    run(
+        root,
+        &[
+            "attachment",
+            "export",
+            uri.as_str().unwrap(),
+            exact.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(std::fs::read(exact).unwrap(), b"published contents");
+}
+
+#[test]
+fn cli_keeps_pins_and_restores_a_file_with_its_later_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("review.txt");
+    let source_arg = source.to_str().unwrap();
+    std::fs::write(&source, b"original").unwrap();
+    let file = run(root, &["attachment", "add", source_arg]);
+    let id = file["id"].as_str().unwrap();
+    run(root, &["attachment", "tag", id, "review"]);
+
+    std::fs::write(&source, b"publish these bytes").unwrap();
+    run(
+        root,
+        &[
+            "attachment",
+            "update",
+            id,
+            "--file",
+            source_arg,
+            "--keep",
+            "Approved",
+        ],
+    );
+    let history = run(root, &["attachment", "history", id]);
+    assert_eq!(history[0]["label"], "Approved");
+    let kept_id = history[0]["id"].as_str().unwrap();
+    let link = run(root, &["attachment", "uri", id, "--version", kept_id]);
+    let saved_initial = run(
+        root,
+        &[
+            "attachment",
+            "keep",
+            id,
+            "--revision",
+            history[1]["id"].as_str().unwrap(),
+            "--label",
+            "Starting point",
+        ],
+    );
+    assert_eq!(saved_initial["label"], "Starting point");
+
+    std::fs::write(&source, b"later draft").unwrap();
+    run(root, &["attachment", "update", id, "--file", source_arg]);
+    let exact = root.join("pinned.txt");
+    run(
+        root,
+        &[
+            "attachment",
+            "export",
+            link.as_str().unwrap(),
+            exact.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(std::fs::read(exact).unwrap(), b"publish these bytes");
+    run(root, &["attachment", "restore", id, "--revision", kept_id]);
+    let after = run(root, &["attachment", "history", id]);
+    assert_eq!(after.as_array().unwrap().len(), 5);
+    assert_ne!(after[0]["id"], kept_id);
+    assert_eq!(
+        run(root, &["attachment", "tags", id]),
+        serde_json::json!(["review"])
+    );
+    let current = root.join("current.txt");
+    run(
+        root,
+        &["attachment", "export", id, current.to_str().unwrap()],
+    );
+    assert_eq!(std::fs::read(current).unwrap(), b"publish these bytes");
+}
+
+#[test]
 fn cli_tags_the_attachment_identity_and_repeating_an_edit_is_safe() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -710,6 +1016,22 @@ fn cli_replays_a_completed_drive_upload_with_the_source_and_desktop_absent() {
     assert_eq!(status["status"], "unavailable");
     assert_eq!(status["last_known"]["name"], "trace.log");
     assert!(status["message"].as_str().unwrap().contains("secure store"));
+    let replacement = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .env("TICKETD_TEST_WORKSPACE", &path)
+        .args([
+            "attachment",
+            "update",
+            &file.id,
+            "--file",
+            "missing-replacement.log",
+        ])
+        .output()
+        .unwrap();
+    assert!(!replacement.status.success());
+    assert!(
+        String::from_utf8_lossy(&replacement.stderr)
+            .contains("Content is read-only in ticketd. Open it in Drive to edit.")
+    );
     let ticket = run(dir.path(), &["create", "Export unavailable copy"]);
     run(
         dir.path(),

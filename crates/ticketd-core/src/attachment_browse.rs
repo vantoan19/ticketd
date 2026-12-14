@@ -122,7 +122,8 @@ impl Workspace {
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let mut statement = self.connection.prepare(&format!(
             "SELECT original_filename, quarantined FROM attachments a
-             WHERE (purge_state = 'retained' OR (quarantined = 1 AND purge_state = 'pending')){tags}"
+             WHERE (purge_state = 'retained' OR (quarantined = 1 AND purge_state = 'pending'))
+             AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id){tags}"
         ))?;
         let mut rows = statement.query(params_from_iter(values))?;
         let mut counts = AttachmentBrowseCounts::default();
@@ -193,6 +194,7 @@ impl Workspace {
                 SELECT a.id FROM attachments a
                 LEFT JOIN attachment_opens o ON o.attachment_id = a.id
                 WHERE a.quarantined = ?1
+                AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                   AND (a.purge_state = 'retained' OR (?1 AND a.purge_state = 'pending'))
                   AND (?2 = 'all' OR attachment_browse_type(a.original_filename) = ?2){tags}
                 ORDER BY {order} LIMIT ?3 OFFSET ?4
