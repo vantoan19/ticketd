@@ -4096,25 +4096,12 @@ impl Supervisor {
             self.resend = None;
             return;
         }
-        if self
+        let folder_changed = self
             .runtime
             .as_ref()
-            .is_some_and(|runtime| runtime.execution_folder != chat.execution_folder)
-        {
-            // Folder recovery changes the next Turn's working directory, not the
-            // directory of an already accepted Turn or steer.
-            if idle {
-                let direct = std::mem::take(&mut self.direct);
-                let resend = self.resend.take();
-                let saved_reply = self.saved_reply.take();
-                self.stop_runtime_inner(StopReason::ExplicitResume, true)
-                    .await;
-                self.direct = direct;
-                self.resend = resend;
-                self.saved_reply = saved_reply;
-                self.queue_start.get_or_insert(QueueStart::Person);
-                self.queue_read_retry_at = Some(Instant::now());
-            }
+            .is_some_and(|runtime| runtime.execution_folder != chat.execution_folder);
+        if folder_changed && !idle {
+            // An accepted Turn keeps its directory. Input waits for the replacement.
             return;
         }
         if !idle && self.steering().is_none() {
@@ -4253,6 +4240,21 @@ impl Supervisor {
             }
             if self.refreshing.is_some() && input.requires_link_context {
                 self.arm_context_retry();
+                return;
+            }
+            if folder_changed {
+                // Closing also ends background work. Wait until an eligible input
+                // needs the recovered folder, then close before resuming there.
+                let direct = std::mem::take(&mut self.direct);
+                let resend = self.resend.take();
+                let saved_reply = self.saved_reply.take();
+                self.stop_runtime_inner(StopReason::ExplicitResume, true)
+                    .await;
+                self.direct = direct;
+                self.resend = resend;
+                self.saved_reply = saved_reply;
+                self.queue_start.get_or_insert(QueueStart::Person);
+                self.queue_read_retry_at = Some(Instant::now());
                 return;
             }
             let direct = if resend.is_some() {

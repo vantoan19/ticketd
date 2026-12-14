@@ -9577,6 +9577,63 @@ mod background {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn changing_the_folder_leaves_background_work_running_until_queued_input_dispatches() {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("start background work").await;
+        f.emit(EventKind::SubAgentStarted(
+            ticketd_chat_host::SubAgentStart {
+                sub_agent: NativeSubAgentId::new("child"),
+                run: None,
+                parent: None,
+                tool: None,
+                started_by_person: false,
+                background: true,
+                native: serde_json::json!({"description": "Slow check"}),
+            },
+        ))
+        .await;
+        f.emit(EventKind::BackgroundTaskStarted(start(
+            "sh",
+            BackgroundTaskKind::Command,
+            Some("child"),
+        )))
+        .await;
+        f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        assert_eq!(f.first_ending(), Some(TurnEnding::Completed));
+        let before = f.live().await;
+        assert_eq!((before.sub_agents, before.background_tasks), (1, 1));
+
+        let replacement = f._dir.path().join("replacement");
+        std::fs::create_dir(&replacement).unwrap();
+        f.core()
+            .set_chat_execution_folder(&f.chat.id, replacement.to_str().unwrap(), false)
+            .unwrap();
+        f.host.notify_changed(&f.chat.id).await.unwrap();
+        settle().await;
+
+        let after = f.live().await;
+        assert_eq!((after.sub_agents, after.background_tasks), (1, 1));
+        assert!(stops(&f).is_empty());
+        assert!(!closed(&f));
+
+        let closing = f.fake.hold_next_close();
+        f.queue("use the recovered folder").await;
+        assert_eq!(stops(&f), ["sh"]);
+        assert!(closed(&f));
+        assert_eq!(f.fake.opens().len(), 1);
+
+        closing.send(()).unwrap();
+        let submissions = f.wait_for_submissions(2).await;
+        let opens = f.fake.opens();
+        assert_eq!(opens.len(), 2);
+        assert_eq!(
+            opens[1].working_directory.canonicalize().unwrap(),
+            replacement.canonicalize().unwrap()
+        );
+        assert_eq!(submissions[1].generation, opens[1].generation);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_monitor_or_daemon_never_holds_done_and_is_only_counted() {
         let f = running(&[
             ("watch", BackgroundTaskKind::Monitor),
