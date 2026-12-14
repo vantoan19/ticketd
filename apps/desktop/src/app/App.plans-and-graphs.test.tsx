@@ -1420,7 +1420,12 @@ test("Flow loads members beyond the first page before deriving blocking depth", 
   expect(within(flow).getByText("Waits on T-KQ52")).toBeTruthy();
 });
 
-test("Workspace graph bounds many Plan reads and exposes omitted islands for explicit expansion", async () => {
+test("Workspace graph bounds many Plan reads and exposes omitted islands for explicit expansion", async ({
+  onTestFinished,
+}) => {
+  // The read budget is for opening and expanding the graph on an unchanged Workspace.
+  const workspaceToken = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => workspaceToken.mockRestore());
   graphAvailability.workspaceGraphEnabled = true;
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `budget-plan-${index}`,

@@ -1076,6 +1076,8 @@ test("a palette jump clears the remembered filters of All tickets that would hid
 test("a palette jump clears only the filters that hide the ticket, for that visit, and the place keeps them all", async ({
   onTestFinished,
 }) => {
+  const workspaceToken = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => workspaceToken.mockRestore());
   const user = userEvent.setup();
   const originalScrollIntoView = Element.prototype.scrollIntoView;
   Element.prototype.scrollIntoView = vi.fn();

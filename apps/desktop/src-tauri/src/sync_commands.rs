@@ -1536,6 +1536,19 @@ pub fn download_attachment(host: tauri::State<'_, SyncHost>, id: String) -> Outc
     Ok(open_workspace()?.download_attachment(bound.remote.as_ref(), &id)?)
 }
 
+#[tauri::command(async)]
+pub fn download_attachment_revision(
+    host: tauri::State<'_, SyncHost>,
+    id: String,
+    revision: String,
+) -> Outcome<()> {
+    check_attachment_ids(&[id.clone(), revision.clone()])?;
+    let Some(bound) = host.scheduler.binding()? else {
+        return rejected("Sync is not connected");
+    };
+    Ok(open_workspace()?.download_attachment_revision(bound.remote.as_ref(), &id, &revision)?)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 mod tests {

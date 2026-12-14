@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use rusqlite::{OptionalExtension, Row, types::Type};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +32,26 @@ pub enum AttachmentHome {
 }
 
 impl Workspace {
+    /// Owner labels for a page of file candidates. Prefer the established Ticket home,
+    /// then a live direct Plan and the Document home.
+    pub fn attachment_owner_labels(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, Error> {
+        let ids = serde_json::to_string(ids)?;
+        let homes = home_ctes();
+        let mut statement = self.connection.prepare(&format!(
+            "WITH attachment_ids(id) AS (SELECT DISTINCT value FROM json_each(?1)), {homes}
+             SELECT f.id, COALESCE(h.reference,
+                 (SELECT p.name FROM plan_attachments pa JOIN plans p ON p.id = pa.plan_id
+                  WHERE pa.attachment_id = f.id AND p.archived = 0
+                  ORDER BY pa.rowid LIMIT 1),
+                 h.title) AS owner_label
+             FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id
+             WHERE owner_label IS NOT NULL"
+        ))?;
+        Ok(statement
+            .query_map([&ids], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
     /// The live home of a file, if any. For cleanup eligibility, use
     /// [`attachment_usage`](Self::attachment_usage).
     pub fn attachment_home(&self, id: &str) -> Result<Option<AttachmentHome>, Error> {

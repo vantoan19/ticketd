@@ -74,7 +74,9 @@ pub use portable_export::{
 };
 mod location;
 pub use context::{ContextOptions, TicketContext};
-pub use evidence::{Evidence, EvidenceInput, EvidenceKind, EvidencePage, EvidenceViewPage};
+pub use evidence::{
+    Evidence, EvidenceInput, EvidenceKind, EvidencePage, EvidenceVersion, EvidenceViewPage,
+};
 pub use location::{
     WorkspaceFile, WorkspaceHealth, WorkspaceInfo, default_workspace_file, workspace_file,
     workspace_health,
@@ -179,6 +181,11 @@ pub use attachment_cleanup::AttachmentCleanupReview;
 pub use attachment_cleanup::RemoteAttachmentRemoval;
 mod attachment_previews;
 mod attachment_retention;
+mod attachment_revisions;
+pub use attachment_revisions::{
+    AttachmentContentUndo, AttachmentContentUpdate, AttachmentMerge, AttachmentRevision,
+    DuplicateAttachmentCandidate, DuplicateAttachmentGroup, MergedAttachmentSource,
+};
 mod attachment_stack_pages;
 pub use attachment_library::{AttachmentQuery, AttachmentSearchResult, AttachmentState};
 pub use attachment_stack_pages::{AttachmentStackPage, AttachmentStackScope};

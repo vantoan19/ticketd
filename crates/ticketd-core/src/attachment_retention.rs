@@ -28,6 +28,7 @@ pub struct AttachmentUsage {
     pub eligible: bool,
     pub legacy_drafts_pending: bool,
     pub protections: Vec<AttachmentProtection>,
+    pub retained_revision_bytes: u64,
 }
 
 pub(crate) fn migrate(tx: &Connection, existing_workspace: bool) -> Result<(), Error> {
@@ -198,7 +199,8 @@ impl Workspace {
                 .collect::<std::collections::BTreeSet<_>>()
             {
                 // Recovery must preserve broken links too. An unknown ID is unresolved, never a valid stored file.
-                let id = if let Some(id) = uri.strip_prefix(&prefix) {
+                let id = if let Some(target) = uri.strip_prefix(&prefix) {
+                    let (id, _) = embedded_attachments::attachment_reference(target);
                     let exists: bool = tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
                         [id],
@@ -308,5 +310,6 @@ pub(crate) fn read_usage(tx: &Connection, id: &str) -> Result<AttachmentUsage, E
             && !legacy_drafts_pending,
         legacy_drafts_pending,
         protections,
+        retained_revision_bytes: crate::attachment_revisions::retention::retained_bytes(tx, &file)?,
     })
 }

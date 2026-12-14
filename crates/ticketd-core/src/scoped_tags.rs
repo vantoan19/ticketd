@@ -124,6 +124,7 @@ impl Workspace {
     ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
             attachments::read_attachment(&workspace.connection, id)?;
+            crate::attachment_revisions::merge::ensure_unmerged(&workspace.connection, id)?;
             set_tag(
                 &workspace.connection,
                 TagCollection::Files,
@@ -167,6 +168,7 @@ impl Workspace {
     ) -> Result<Vec<String>, Error> {
         write_scope::run(&self.connection, |scope| {
             attachments::read_attachment(scope, id)?;
+            crate::attachment_revisions::merge::ensure_unmerged(scope, id)?;
             set_group_value(
                 scope,
                 TagCollection::Files,

@@ -23,6 +23,12 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => path,
 }));
 
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -194,6 +200,94 @@ test("Open viewer preserves the selected Files row and its scroll position", asy
   expect(scroll.scrollTop).toBe(160);
 });
 
+test("the Files split preview can merge its selected file and undo the merge", async () => {
+  setPreference("openFiles", "split");
+  serveFile(ticket);
+  const target = {
+    ...file,
+    id: "newer",
+    display_name: "Newer screenshot",
+    locator: "newer/bytes/screen.png",
+  } satisfies Attachment;
+  const receipt = {
+    source_id: file.id,
+    target_id: target.id,
+    revision_id: "merged-version",
+    workspace_generation: "workspace",
+  };
+  const bridge = vi.mocked(invoke);
+  const serve = bridge.getMockImplementation()!;
+  let merged = false;
+  bridge.mockImplementation(async (command, args) => {
+    if (
+      command === "search_attachments" &&
+      args &&
+      "includeOwner" in args &&
+      args.includeOwner
+    ) {
+      return [
+        {
+          attachment: target,
+          related: false,
+          usage: {
+            eligible: false,
+            protections: [],
+            legacy_drafts_pending: false,
+          },
+        },
+      ];
+    }
+    if (command === "merge_attachment") {
+      merged = true;
+      return receipt;
+    }
+    if (command === "undo_attachment_merge") {
+      merged = false;
+      return;
+    }
+    if (command === "attachment_preview" && merged) {
+      const preview = (await serve(command, args)) as object;
+      return { ...preview, merged_into: target.id };
+    }
+    return serve(command, args);
+  });
+  const user = userEvent.setup();
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const row = await screen.findByRole("button", { name: file.display_name });
+  await user.click(row);
+  const pane = screen.getByRole("region", { name: "File preview" });
+  await within(pane).findByRole("img", { name: file.display_name });
+  await user.click(within(pane).getByRole("button", { name: "More actions" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Merge into another file…" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Merge into another file",
+  });
+  await user.click(
+    await within(dialog).findByRole("radio", { name: /Newer screenshot/ }),
+  );
+  expect(bridge).not.toHaveBeenCalledWith(
+    "merge_attachment",
+    expect.anything(),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Merge" }));
+  await screen.findByText("Merged 1 file into Newer screenshot");
+  expect(bridge).toHaveBeenCalledWith("merge_attachment", {
+    source: file.id,
+    target: target.id,
+    requestId: expect.any(String),
+  });
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(bridge).toHaveBeenCalledWith("undo_attachment_merge", {
+    merge: receipt,
+  });
+  expect(row.getAttribute("aria-current")).toBe("true");
+  expect(
+    within(pane).getByRole("heading", { name: file.display_name }),
+  ).toBeTruthy();
+});
+
 test("the split pane viewer can browse the home once a pending file set arrives", async () => {
   setPreference("openFiles", "split");
   const row = serveFile(ticket);
@@ -362,7 +456,22 @@ test("I opens Details, and Files and the viewer remember the same choice", async
   );
   await screen.findByRole("dialog", { name: file.display_name });
   expect(screen.getByRole("complementary", { name: "Details" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  const detailsTab = screen.getByRole("tab", { name: "Details" });
+  detailsTab.focus();
+  fireEvent.keyDown(detailsTab, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("tab", { name: "History" }),
+  );
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("tab", { name: "Details" }),
+  );
+  fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), {
+    key: "ArrowDown",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Hide details" }),
+  );
   expect(screen.queryByRole("complementary", { name: "Details" })).toBeNull();
 
   viewer.unmount();

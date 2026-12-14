@@ -1423,7 +1423,7 @@ test("unknown relationship failures keep raw text behind Details and structured 
   expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-test("pointer Delete removes existing evidence directly and Undo restores its fields", async () => {
+test("pointer Delete removes existing evidence directly and Undo restores its history", async () => {
   const user = userEvent.setup();
   const current = bulkTicket(1, { title: "Pointer evidence outcome" });
   const original = {
@@ -1434,26 +1434,33 @@ test("pointer Delete removes existing evidence directly and Undo restores its fi
     editing_agent: "codex",
     created_at: "2026-11-16T00:00:00Z",
     updated_at: "2026-11-16T00:00:00Z",
+    versions: [
+      {
+        id: "older-branch",
+        kind: "branch",
+        name: "Branch",
+        value: "feature/earlier",
+        editing_agent: "claude-code",
+        updated_at: "2026-11-15T00:00:00Z",
+      },
+    ],
   };
   let items = [original];
-  bridge.invoke.mockImplementation(
-    (command: string, args?: { input?: typeof original }) => {
-      if (command === "find_tickets") return [current];
-      if (command === "show_ticket") return current;
-      if (command === "ticket_evidence_page")
-        return { items, total: items.length };
-      if (command === "delete_evidence") {
-        items = [];
-        return;
-      }
-      if (command === "add_evidence") {
-        const item = { ...original, ...args?.input, id: "restored-branch" };
-        items = [item];
-        return item;
-      }
-      return bridgeDefault(command);
-    },
-  );
+  bridge.invoke.mockImplementation((command: string) => {
+    if (command === "find_tickets") return [current];
+    if (command === "show_ticket") return current;
+    if (command === "ticket_evidence_page")
+      return { items, total: items.length };
+    if (command === "delete_evidence") {
+      items = [];
+      return;
+    }
+    if (command === "undo_evidence_removal") {
+      items = [original];
+      return;
+    }
+    return bridgeDefault(command);
+  });
   render(<App />);
   await user.click(
     await screen.findByRole("button", { name: /Pointer evidence outcome/ }),
@@ -1479,12 +1486,14 @@ test("pointer Delete removes existing evidence directly and Undo restores its fi
     await screen.findByRole("button", { name: "Actions for Branch" }),
   ).toBeTruthy();
   expect(screen.getByText("feature/retained")).toBeTruthy();
-  expect(bridge.invoke).toHaveBeenCalledWith(
-    "add_evidence",
-    expect.objectContaining({
-      input: expect.objectContaining({ editing_agent: original.editing_agent }),
-    }),
+  await user.click(screen.getByRole("button", { name: "2 versions" }));
+  expect(screen.getByText("feature/earlier")).toBeTruthy();
+  const removal = bridge.invoke.mock.calls.find(
+    ([command]) => command === "delete_evidence",
   );
+  expect(bridge.invoke).toHaveBeenCalledWith("undo_evidence_removal", {
+    deletionRequestId: (removal?.[1] as { requestId: string }).requestId,
+  });
 });
 
 test("Activity folds recorded changes between authored updates and expands every record in order", async () => {
@@ -2489,7 +2498,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
   await user.click(screen.getByRole("button", { name: "Files" }));
   await user.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: file.display_name });
-  const more = screen.getByRole("button", { name: "Display" });
+  const more = screen.getByRole("button", { name: "More library actions" });
   more.focus();
   await user.keyboard("{Enter}");
   await user.click(
@@ -2659,9 +2668,16 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),
   );
-  let rename = await screen.findByRole("button", { name: "Rename…" });
-  rename.focus();
-  await user.keyboard("{Enter}");
+  async function openRename() {
+    await user.keyboard("{ArrowDown}");
+    const rename = await screen.findByRole("menuitem", { name: "Rename…" });
+    rename.focus();
+    await user.keyboard("{Enter}");
+  }
+  const moreActions = () =>
+    screen.getByRole("button", { name: "More actions" });
+  (await screen.findByRole("button", { name: "More actions" })).focus();
+  await openRename();
   const input = await screen.findByRole("textbox", { name: "Display name" });
   await user.clear(input);
   await user.type(input, "retained.txt{Enter}");
@@ -2677,9 +2693,8 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   );
   expect(writes).toHaveLength(2);
   expect(writes[0]?.[1]).toEqual(writes[1]?.[1]);
-  rename = screen.getByRole("button", { name: "Rename…" });
-  await vi.waitFor(() => expect(document.activeElement).toBe(rename));
-  await user.keyboard("{Enter}");
+  await vi.waitFor(() => expect(document.activeElement).toBe(moreActions()));
+  await openRename();
   await user.type(
     await screen.findByRole("textbox", { name: "Display name" }),
     " abandoned",
@@ -2688,11 +2703,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();
   expect(screen.getByRole("heading", { name: "retained.txt" })).toBeTruthy();
-  await vi.waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Rename…" }),
-    ),
-  );
+  await vi.waitFor(() => expect(document.activeElement).toBe(moreActions()));
 });
 
 test("Ticket description uses the floating bar while update draft keeps its inline sheet composer and retains errors across field focus", async () => {

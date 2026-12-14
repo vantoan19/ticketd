@@ -38,6 +38,51 @@ fn plan(dir: &Path) -> String {
 }
 
 #[test]
+fn evidence_add_new_and_edit_by_id_survive_retries_and_process_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let plan = plan(dir);
+    let add = |value: &str, flags: &[&str]| {
+        let mut args = vec![
+            "evidence", "add", "--plan", &plan, "--kind", "commit", "--name", "Revision",
+            "--value", value,
+        ];
+        args.extend_from_slice(flags);
+        run(dir, &args)
+    };
+    let first = add("abc", &[]);
+    let separate = add("def", &["--new", "--request-id", "new"]);
+    assert_ne!(first["id"], separate["id"]);
+    assert_eq!(separate, add("def", &["--new", "--request-id", "new"]));
+    let updated = add("ghi", &["--request-id", "upsert"]);
+    assert_eq!(first["id"], updated["id"]);
+    assert_eq!(updated, add("ghi", &["--request-id", "upsert"]));
+    let edit_args = [
+        "evidence",
+        "edit",
+        "--plan",
+        &plan,
+        separate["id"].as_str().unwrap(),
+        "--kind",
+        "commit",
+        "--name",
+        "Revision",
+        "--value",
+        "jkl",
+        "--request-id",
+        "edit",
+    ];
+    let edited = run(dir, &edit_args);
+    assert_eq!(edited, run(dir, &edit_args));
+    let list = run(dir, &["evidence", "list", "--plan", &plan]);
+    assert_eq!(list[0]["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["versions"][0]["value"], "abc");
+    assert_eq!(list[1]["versions"][0]["value"], "def");
+    assert_eq!(list[1]["value"], "jkl");
+    assert_eq!(list.as_array().unwrap().len(), 2);
+}
+
+#[test]
 fn plan_updates_round_trip_through_the_cli() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();

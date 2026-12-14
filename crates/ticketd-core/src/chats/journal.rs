@@ -101,7 +101,7 @@ pub(crate) fn renew_generation(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-fn workspace_generation(connection: &Connection) -> Result<String, Error> {
+pub(crate) fn workspace_generation(connection: &Connection) -> Result<String, Error> {
     Ok(connection.query_row(
         "SELECT generation FROM chat_workspace_generation WHERE id = 1",
         [],

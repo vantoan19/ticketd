@@ -123,6 +123,40 @@ enum ReminderCommand {
 
 #[derive(Subcommand)]
 enum AttachmentCommand {
+    /// Replace workspace-stored content under its existing ID. Drive uploads are read-only.
+    Update {
+        id: String,
+        #[arg(long)]
+        file: std::path::PathBuf,
+        #[arg(long)]
+        agent: Option<String>,
+        /// Save the changed contents as a labelled version.
+        #[arg(long)]
+        keep: Option<String>,
+    },
+    /// Merge an older file into another file without breaking existing links.
+    Merge {
+        id: String,
+        #[arg(long)]
+        into: String,
+        /// Retry a merge with the same operation UUID.
+        #[arg(long)]
+        request_id: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// List current and historical file revisions
+    History { id: String },
+    /// Keep the current contents or an available revision as a labelled version
+    Keep {
+        id: String,
+        #[arg(long)]
+        revision: Option<String>,
+        #[arg(long)]
+        label: String,
+        #[arg(long)]
+        agent: Option<String>,
+    },
     /// Remove an unused remote record from ticketd; the file remains in Drive
     RemoveFromTicketd {
         id: String,
@@ -136,7 +170,7 @@ enum AttachmentCommand {
         #[arg(long, required = true)]
         confirm: bool,
     },
-    /// Review unused local storage and protected references; never moves or deletes files
+    /// Review local file and revision storage and protected references
     CleanupReview {
         id: Option<String>,
         /// Return at most this many results (0-1000)
@@ -151,11 +185,13 @@ enum AttachmentCommand {
         #[arg(long)]
         request_id: Option<String>,
     },
-    /// Restore quarantined local bytes under their original attachment identity
+    /// Restore quarantined local bytes, or copy an earlier revision to current
     Restore {
         id: String,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "revision")]
         request_id: Option<String>,
+        #[arg(long)]
+        revision: Option<String>,
     },
     /// Search filenames and available metadata with usage context, recent first
     Search {
@@ -300,7 +336,7 @@ enum AttachmentCommand {
     DriveStatus { id: String },
     /// Reconnect and authorize the original file in system-browser Picker (open the printed URL)
     DriveAuthorize { id: String },
-    /// Explain saved, Trash, draft and Undo protections (eligibility is advisory)
+    /// Report retained revision bytes and saved, Trash, draft and Undo protections
     Usage { id: String },
     /// Finish legacy draft migration only after importing/reviewing every desktop profile
     CompleteDraftMigration {
@@ -322,7 +358,12 @@ enum AttachmentCommand {
         discard_recovery: bool,
     },
     /// Print the workspace-scoped URI to use in canonical Markdown links
-    Uri { id: String },
+    Uri {
+        id: String,
+        /// Link to an exact kept version rather than the current content.
+        #[arg(long)]
+        version: Option<String>,
+    },
     /// Reuse an existing attachment on another ticket, or on a Plan with --plan
     Link {
         id: String,
@@ -1477,13 +1518,19 @@ impl From<EvidenceFields> for EvidenceInput {
 }
 #[derive(Subcommand)]
 enum EvidenceCommand {
-    /// Record evidence (PR, commit, branch, worktree or verification) on a ticket, or on a Plan with --plan
+    /// Record evidence or update the oldest item of the same kind and name
     Add {
         #[arg(required_unless_present = "plan")]
         reference: Option<String>,
         /// Record on this Plan itself instead of a ticket (see `plan list`)
         #[arg(long, conflicts_with = "reference")]
         plan: Option<String>,
+        /// Create a separate item even when the kind and name already match
+        #[arg(long = "new")]
+        force_new: bool,
+        /// Repeating this ID with the same input returns the first result
+        #[arg(long)]
+        request_id: Option<String>,
         #[command(flatten)]
         fields: EvidenceFields,
     },
@@ -1496,6 +1543,9 @@ enum EvidenceCommand {
         /// Edit evidence on this Plan instead of a ticket (see `plan list`)
         #[arg(long)]
         plan: Option<String>,
+        /// Repeating this ID with the same input returns the first result
+        #[arg(long)]
+        request_id: Option<String>,
         #[command(flatten)]
         fields: EvidenceFields,
     },
@@ -1886,6 +1936,10 @@ impl Command {
                 command:
                     ActivityCommand::Add { request_id, .. } | ActivityCommand::Edit { request_id, .. },
             }
+            | Self::Evidence {
+                command:
+                    EvidenceCommand::Add { request_id, .. } | EvidenceCommand::Edit { request_id, .. },
+            }
             | Self::Document {
                 command:
                     DocumentCommand::Create { request_id, .. }
@@ -1909,6 +1963,13 @@ impl Command {
             // Uploads and external publication have their own recovery protocols.
             _ => None,
         }
+    }
+}
+
+fn evidence_result(result: WriteResult) -> Result<String, Box<dyn std::error::Error>> {
+    match result {
+        WriteResult::Evidence(evidence) => Ok(serde_json::to_string(&evidence)?),
+        _ => Err("Unexpected evidence result".into()),
     }
 }
 
@@ -2528,28 +2589,31 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 reference,
                 plan,
                 fields,
-            } => match (reference, plan) {
-                (_, Some(plan)) => {
-                    serde_json::to_string(&workspace.add_plan_evidence(&plan, fields.into())?)?
-                }
-                (Some(reference), None) => {
-                    serde_json::to_string(&workspace.add_evidence(&reference, fields.into())?)?
-                }
-                (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
-            },
+                force_new,
+                request_id,
+            } => {
+                let input = fields.into();
+                let write = match (reference, plan) {
+                    (_, Some(plan_id)) => WriteRequest::AddPlanEvidence { plan_id, input, force_new },
+                    (Some(reference), None) => WriteRequest::AddEvidence { reference, input, force_new },
+                    (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
+                };
+                evidence_result(workspace.write(request_id.as_deref(), write)?)?
+            }
             EvidenceCommand::Edit {
                 reference,
                 id,
                 plan,
                 fields,
-            } => match record_target(reference, id, plan) {
-                RecordTarget::Plan { plan, id } => {
-                    serde_json::to_string(&workspace.edit_plan_evidence(&plan, &id, fields.into())?)?
-                }
-                RecordTarget::Ticket { reference, id } => {
-                    serde_json::to_string(&workspace.edit_evidence(&reference, &id, fields.into())?)?
-                }
-            },
+                request_id,
+            } => {
+                let input = fields.into();
+                let write = match record_target(reference, id, plan) {
+                    RecordTarget::Plan { plan, id } => WriteRequest::EditPlanEvidence { plan_id: plan, id, input },
+                    RecordTarget::Ticket { reference, id } => WriteRequest::EditEvidence { reference, id, input },
+                };
+                evidence_result(workspace.write(request_id.as_deref(), write)?)?
+            }
             EvidenceCommand::Delete {
                 reference,
                 id,
@@ -3740,8 +3804,71 @@ fn attachment_command(
     workspace: &mut Workspace,
     command: AttachmentCommand,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    let expiry = match &command {
+        AttachmentCommand::History { id }
+        | AttachmentCommand::Usage { id }
+        | AttachmentCommand::CleanupReview { id: Some(id), .. } => {
+            workspace.expire_attachment_revisions(Some(id), None)
+        }
+        AttachmentCommand::CleanupReview { id: None, .. } => {
+            workspace.expire_attachment_revisions(None, None)
+        }
+        _ => Ok(()),
+    };
+    if let Err(error) = expiry {
+        tracing::warn!(%error, "attachment revision upkeep will retry on the next inspection");
+    }
     let status_only = matches!(&command, AttachmentCommand::DriveStatus { .. });
     Ok(match command {
+        AttachmentCommand::Update {
+            id,
+            file,
+            agent,
+            keep,
+        } => {
+            let result = match keep {
+                Some(label) => workspace.update_attachment_content_and_keep(
+                    &id,
+                    &file,
+                    &label,
+                    agent.as_deref(),
+                )?,
+                None => workspace.update_attachment_content(&id, &file, agent.as_deref())?,
+            };
+            serde_json::to_string(&result)?
+        }
+        AttachmentCommand::Merge {
+            id,
+            into,
+            request_id,
+            agent,
+        } => {
+            let result = match request_id {
+                Some(request) => workspace.merge_attachment_with_request(
+                    &id,
+                    &into,
+                    &request,
+                    agent.as_deref(),
+                )?,
+                None => workspace.merge_attachment(&id, &into, agent.as_deref())?,
+            };
+            serde_json::to_string(&result)?
+        }
+        AttachmentCommand::History { id } => {
+            serde_json::to_string(&workspace.attachment_history(&id)?)?
+        }
+        AttachmentCommand::Keep {
+            id,
+            revision,
+            label,
+            agent,
+        } => serde_json::to_string(&workspace.keep_attachment_version(
+            &id,
+            revision.as_deref(),
+            &label,
+            None,
+            agent.as_deref(),
+        )?)?,
         AttachmentCommand::Purge { id, confirm: _ } => {
             serde_json::to_string(&workspace.purge_attachment(&id)?)?
         }
@@ -3765,7 +3892,19 @@ fn attachment_command(
             WriteResult::Attachment(file) => serde_json::to_string(&file)?,
             _ => return Err("unexpected quarantine result".into()),
         },
-        AttachmentCommand::Restore { id, request_id } => match retry::write(
+        AttachmentCommand::Restore {
+            id,
+            revision: Some(revision),
+            ..
+        } => {
+            let (updated, _) = workspace.restore_attachment_version(&id, &revision, None, None)?;
+            serde_json::to_string(&updated)?
+        }
+        AttachmentCommand::Restore {
+            id,
+            request_id,
+            revision: None,
+        } => match retry::write(
             workspace,
             request_id.as_deref(),
             WriteRequest::RestoreAttachment { id },
@@ -4090,7 +4229,13 @@ fn attachment_command(
             revision,
             discard_recovery: _,
         } => serde_json::to_string(&workspace.release_draft(&owner, revision)?)?,
-        AttachmentCommand::Uri { id } => serde_json::to_string(&workspace.attachment_uri(&id)?)?,
+        AttachmentCommand::Uri { id, version } => {
+            let uri = match version {
+                Some(version) => workspace.attachment_version_uri(&id, &version)?,
+                None => workspace.attachment_uri(&id)?,
+            };
+            serde_json::to_string(&uri)?
+        }
         AttachmentCommand::Link { id, ticket, plan } => match (ticket, plan) {
             (Some(ticket), _) => {
                 serde_json::to_string(&workspace.set_ticket_attachment(&ticket, &id, true)?)?

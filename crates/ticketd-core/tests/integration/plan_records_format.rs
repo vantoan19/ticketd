@@ -45,6 +45,59 @@ fn columns(connection: &Connection, table: &str) -> Vec<String> {
 }
 
 #[test]
+fn evidence_ids_survive_upgrade_and_oldest_legacy_duplicate_is_updated() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 130).unwrap();
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        "INSERT INTO tickets (id, reference, title, status) VALUES ('t1', 'T-1', 'Ticket', 'Todo');
+         INSERT INTO plans (id, name) VALUES ('p1', 'Plan');
+         INSERT INTO evidence (id, ticket_id, kind, name, value) VALUES
+            ('ticket-old', 't1', 'commit', 'revision', 'abc'),
+            ('ticket-new', 't1', 'commit', 'revision', 'def'),
+            ('ticket-branch', 't1', 'branch', 'revision', 'main');
+         INSERT INTO plan_evidence (id, plan_id, kind, name, value) VALUES
+            ('plan-old', 'p1', 'commit', 'revision', '123'),
+            ('plan-new', 'p1', 'commit', 'revision', '456');",
+    )
+    .unwrap();
+    drop(old);
+    let mut workspace = Workspace::open(&path).unwrap();
+    let input = |value: &str| ticketd_core::EvidenceInput {
+        kind: ticketd_core::EvidenceKind::Commit,
+        name: "revision".into(),
+        value: value.into(),
+        editing_agent: None,
+    };
+    for (updated, id, previous) in [
+        (
+            workspace.add_evidence("T-1", input("ghi")).unwrap(),
+            "ticket-old",
+            "abc",
+        ),
+        (
+            workspace.add_plan_evidence("p1", input("789")).unwrap(),
+            "plan-old",
+            "123",
+        ),
+    ] {
+        assert_eq!(updated.id, id);
+        assert_eq!(updated.versions[0].value, previous);
+    }
+    let ticket = workspace.evidence("T-1", 10, 0).unwrap();
+    assert_eq!(ticket[1].id, "ticket-new");
+    assert_eq!(ticket[1].value, "def");
+    assert_eq!(ticket[2].id, "ticket-branch");
+    assert_eq!(ticket[2].value, "main");
+    let plan = workspace
+        .edit_plan_evidence("p1", "plan-new", input("000"))
+        .unwrap();
+    assert_eq!(plan.id, "plan-new");
+    assert_eq!(plan.versions[0].value, "456");
+}
+
+#[test]
 fn upgrading_from_127_keeps_every_row_and_starts_the_plan_tables_empty() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");

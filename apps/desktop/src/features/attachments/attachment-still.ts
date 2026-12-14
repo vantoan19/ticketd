@@ -38,7 +38,6 @@ export function stillKind(file: Attachment): "image" | "html" | "pdf" | null {
 }
 
 type PictureStill = {
-  id: string;
   kind: "image";
   url: string;
   loaded: boolean;
@@ -48,8 +47,8 @@ type PictureStill = {
 
 export type Still =
   | PictureStill
-  | { id: string; kind: "html"; srcdoc: string }
-  | { id: string; kind: "pdf"; url: string; pages: number };
+  | { kind: "html"; srcdoc: string }
+  | { kind: "pdf"; url: string; pages: number };
 
 // The native media protocol accepts two simultaneous reads. Keep the slot until
 // the passive image answers, including when the image is outside browser lazy-loading range.
@@ -59,7 +58,7 @@ const RETRY_MS = [50, 150, 400, 1000];
 let retryNumber = 0;
 
 // Keep a few report and PDF stills so folding a list or revisiting a ticket
-// doesn't read them again. A replacement has its own identity.
+// doesn't read them again. A replacement has its own payload locator.
 const KEPT = 8;
 const kept = new Map<string, string | null>();
 const keptPages = new Map<string, { url: string; pages: number }>();
@@ -98,9 +97,10 @@ function schedule<T>(task: () => Promise<T>, cancelled: () => boolean) {
 async function reportStill(
   workspace: string,
   id: string,
+  locator: string,
   cancelled: () => boolean,
 ) {
-  const key = `${workspace}/${id}`;
+  const key = `${workspace}/${id}/${locator}`;
   if (kept.has(key)) return kept.get(key) ?? null;
   const source = await schedule(
     () => attachments.html(workspace, id),
@@ -118,9 +118,10 @@ async function reportStill(
 async function pdfStill(
   workspace: string,
   id: string,
+  locator: string,
   cancelled: () => boolean,
 ) {
-  const key = `${workspace}/${id}`;
+  const key = `${workspace}/${id}/${locator}`;
   const had = keptPages.get(key);
   if (had) return had;
   const still = await schedule(async () => {
@@ -152,7 +153,11 @@ async function pdfStill(
   return still;
 }
 
-function loadPicture(id: string, show: (still: PictureStill | null) => void) {
+function loadPicture(
+  id: string,
+  locator: string,
+  show: (still: PictureStill | null) => void,
+) {
   let active = true;
   let approvedUrl: string | undefined;
   let cancelImage: (() => void) | undefined;
@@ -165,20 +170,25 @@ function loadPicture(id: string, show: (still: PictureStill | null) => void) {
         if (!approvedUrl) {
           const workspace = await cardWorkspace();
           if (!active) return;
-          const info = await readCardPreview(workspace, id);
+          const info = await readCardPreview(workspace, id, locator);
           if (
             info.status !== "available" ||
             !info.media_type?.startsWith("image/")
           )
             return;
-          approvedUrl = attachments.mediaUrl(workspace, id);
+          approvedUrl = attachments.mediaUrl(
+            workspace,
+            id,
+            info.attachment.locator,
+          );
         }
         if (!active) return;
 
+        const separator = approvedUrl.includes("?") ? "&" : "?";
         const url =
           attempt === 0
             ? approvedUrl
-            : `${approvedUrl}?thumbnail_retry=${++retryNumber}`;
+            : `${approvedUrl}${separator}thumbnail_retry=${++retryNumber}`;
         return new Promise<boolean>((resolve) => {
           let finished = false;
           const finish = (ok: boolean) => {
@@ -192,7 +202,6 @@ function loadPicture(id: string, show: (still: PictureStill | null) => void) {
           const timer = window.setTimeout(() => finish(false), IMAGE_ANSWER_MS);
           cancelImage = () => finish(false);
           const picture: PictureStill = {
-            id,
             kind: "image",
             url,
             loaded: false,
@@ -241,31 +250,36 @@ export function useStill(
       ? candidate
       : null;
   const id = wanted && kind ? file.id : null;
+  const locator = file.locator;
   const [still, setStill] = useState<Still | null>(null);
-  const [request, setRequest] = useState({ id, kind });
-  if (request.id !== id || request.kind !== kind) {
-    setRequest({ id, kind });
+  const [request, setRequest] = useState({ id, kind, locator });
+  if (
+    request.id !== id ||
+    request.kind !== kind ||
+    request.locator !== locator
+  ) {
+    setRequest({ id, kind, locator });
     setStill(null);
   }
   useEffect(() => {
     if (!id || !kind) return;
-    if (kind === "image") return loadPicture(id, setStill);
+    if (kind === "image") return loadPicture(id, locator, setStill);
 
     let current = true;
     void (async () => {
       const workspace = await cardWorkspace();
       if (kind === "pdf") {
-        const page = await pdfStill(workspace, id, () => !current);
-        if (current && page) setStill({ id, kind, ...page });
+        const page = await pdfStill(workspace, id, locator, () => !current);
+        if (current && page) setStill({ kind, ...page });
         return;
       }
-      const srcdoc = await reportStill(workspace, id, () => !current);
-      if (current && srcdoc) setStill({ id, kind, srcdoc });
+      const srcdoc = await reportStill(workspace, id, locator, () => !current);
+      if (current && srcdoc) setStill({ kind, srcdoc });
     })().catch(() => {});
     return () => {
       current = false;
     };
-  }, [id, kind]);
+  }, [id, kind, locator]);
   return still;
 }
 

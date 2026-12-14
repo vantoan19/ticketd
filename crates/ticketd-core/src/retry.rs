@@ -141,6 +141,8 @@ pub enum WriteRequest {
     AddPlanEvidence {
         plan_id: String,
         input: EvidenceInput,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force_new: bool,
     },
     EditPlanEvidence {
         plan_id: String,
@@ -150,6 +152,8 @@ pub enum WriteRequest {
     DeletePlanEvidence {
         plan_id: String,
         id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        retain_for_undo: bool,
     },
     SetPlanAttachment {
         plan_id: String,
@@ -159,6 +163,8 @@ pub enum WriteRequest {
     AddEvidence {
         reference: String,
         input: EvidenceInput,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force_new: bool,
     },
     EditEvidence {
         reference: String,
@@ -168,6 +174,11 @@ pub enum WriteRequest {
     DeleteEvidence {
         reference: String,
         id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        retain_for_undo: bool,
+    },
+    UndoEvidenceRemoval {
+        deletion_request_id: String,
     },
     SetReminder {
         reference: String,
@@ -481,6 +492,58 @@ pub(crate) fn migrate_source_state_outcomes(
 }
 
 impl Workspace {
+    fn undo_evidence_removal(&self, request_id: &str) -> Result<(), Error> {
+        let receipt: Option<(String, String)> = self
+            .connection
+            .query_row(
+                "SELECT request, outcome FROM request_outcomes WHERE id = ?1",
+                [request_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((request, outcome)) = receipt else {
+            return Err(Error::EvidenceNotFound(request_id.into()));
+        };
+        let WriteResult::Evidence(item) = serde_json::from_str(&outcome)? else {
+            return Err(Error::EvidenceNotFound(request_id.into()));
+        };
+        crate::write_scope::run(&self.connection, |tx| {
+            match serde_json::from_str(&request)? {
+                WriteRequest::DeleteEvidence {
+                    reference,
+                    retain_for_undo: true,
+                    ..
+                } => {
+                    let ticket = tx.editable(&reference)?;
+                    if crate::evidence::Owner::Ticket(&ticket).restore(tx, &item)? {
+                        crate::history::record(tx, &ticket, "evidence", "", &item.name, None)?;
+                    }
+                }
+                WriteRequest::DeletePlanEvidence {
+                    plan_id,
+                    retain_for_undo: true,
+                    ..
+                } => {
+                    crate::plans::get(tx, &plan_id)?;
+                    if crate::evidence::Owner::Plan(&plan_id).restore(tx, &item)? {
+                        crate::plan_records::record_event(
+                            tx,
+                            &plan_id,
+                            crate::PlanEventChange::PlanEvidenceChanged {
+                                evidence_kind: item.kind,
+                                name: item.name,
+                                added: true,
+                            },
+                            None,
+                        )?;
+                    }
+                }
+                _ => return Err(Error::EvidenceNotFound(request_id.into())),
+            }
+            Ok(())
+        })
+    }
+
     /// Execute a write, optionally retaining its result forever for retry. Different IDs
     /// do not protect against concurrent edits to the same fields.
     pub fn write(
@@ -673,6 +736,7 @@ impl Workspace {
             | WriteRequest::AddEvidence { .. }
             | WriteRequest::EditEvidence { .. }
             | WriteRequest::DeleteEvidence { .. }
+            | WriteRequest::UndoEvidenceRemoval { .. }
             | WriteRequest::SetReminder { .. }
             | WriteRequest::SetFollowing { .. }
             | WriteRequest::SetInboxRead { .. }
@@ -877,31 +941,57 @@ impl Workspace {
                 self.delete_plan_update(&plan_id, &id)?;
                 WriteResult::Deleted
             }
-            WriteRequest::AddPlanEvidence { plan_id, input } => {
-                WriteResult::Evidence(self.add_plan_evidence(&plan_id, input)?)
-            }
+            WriteRequest::AddPlanEvidence {
+                plan_id,
+                input,
+                force_new,
+            } => WriteResult::Evidence(self.record_plan_evidence(&plan_id, input, force_new)?),
             WriteRequest::EditPlanEvidence { plan_id, id, input } => {
                 WriteResult::Evidence(self.edit_plan_evidence(&plan_id, &id, input)?)
             }
-            WriteRequest::DeletePlanEvidence { plan_id, id } => {
-                self.delete_plan_evidence(&plan_id, &id)?;
-                WriteResult::Deleted
+            WriteRequest::DeletePlanEvidence {
+                plan_id,
+                id,
+                retain_for_undo,
+            } => {
+                let removed = self.remove_plan_evidence(&plan_id, &id)?;
+                if retain_for_undo {
+                    WriteResult::Evidence(removed)
+                } else {
+                    WriteResult::Deleted
+                }
             }
             WriteRequest::SetPlanAttachment {
                 plan_id,
                 attachment_id,
                 present,
             } => WriteResult::Plan(self.set_plan_attachment(&plan_id, &attachment_id, present)?),
-            WriteRequest::AddEvidence { reference, input } => {
-                WriteResult::Evidence(self.add_evidence(&reference, input)?)
-            }
+            WriteRequest::AddEvidence {
+                reference,
+                input,
+                force_new,
+            } => WriteResult::Evidence(self.record_evidence(&reference, input, force_new)?),
             WriteRequest::EditEvidence {
                 reference,
                 id,
                 input,
             } => WriteResult::Evidence(self.edit_evidence(&reference, &id, input)?),
-            WriteRequest::DeleteEvidence { reference, id } => {
-                self.delete_evidence(&reference, &id)?;
+            WriteRequest::DeleteEvidence {
+                reference,
+                id,
+                retain_for_undo,
+            } => {
+                let removed = self.remove_evidence(&reference, &id)?;
+                if retain_for_undo {
+                    WriteResult::Evidence(removed)
+                } else {
+                    WriteResult::Deleted
+                }
+            }
+            WriteRequest::UndoEvidenceRemoval {
+                deletion_request_id,
+            } => {
+                self.undo_evidence_removal(&deletion_request_id)?;
                 WriteResult::Deleted
             }
             WriteRequest::SetReminder { reference, due_at } => {

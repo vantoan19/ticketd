@@ -110,6 +110,86 @@ fn exports_repeated_snapshot_once_and_leaves_canonical_document_unchanged() {
 }
 
 #[test]
+fn markdown_exports_current_and_pinned_payloads_separately() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes("initial", "proof.txt", b"reviewed", |_, _| true)
+        .unwrap();
+    let current = workspace.attachment_uri(&file.id).unwrap();
+    let kept = workspace
+        .keep_attachment_version(&file.id, None, "Review", None, None)
+        .unwrap();
+    let pin = workspace
+        .attachment_version_uri(&file.id, &kept.id)
+        .unwrap();
+    let source = dir.path().join("edit.txt");
+    std::fs::write(&source, b"draft").unwrap();
+    workspace
+        .update_attachment_content(&file.id, &source, None)
+        .unwrap();
+    let doc = workspace
+        .create_document(None, &format!("<{pin}>\n\n<{current}>"))
+        .unwrap();
+    assert_eq!(workspace.embedded_attachments(&doc.id).unwrap().len(), 1);
+    let export = workspace
+        .export_markdown_with_files(MarkdownExportSource::Document { id: doc.id }, dir.path())
+        .unwrap();
+    for (uri, expected) in [
+        (pin, b"reviewed".as_slice()),
+        (current, b"draft".as_slice()),
+    ] {
+        let entry = export
+            .attachments
+            .iter()
+            .find(|entry| entry.uri == uri)
+            .unwrap();
+        assert_eq!(entry.attachment_id.as_deref(), Some(file.id.as_str()));
+        assert_eq!(
+            std::fs::read(export.directory.join(entry.path.as_ref().unwrap())).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn markdown_exports_migrated_v1_and_same_named_current_bytes_to_distinct_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let id = crate::support::old_workspace::workspace_with_attachment(
+        &path,
+        130,
+        "proof.txt",
+        b"reviewed",
+    );
+    let mut workspace = Workspace::open(&path).unwrap();
+    let pin = workspace.attachment_version_uri(&id, &id).unwrap();
+    let current = workspace.attachment_uri(&id).unwrap();
+    let replacement = dir.path().join("proof.txt");
+    std::fs::write(&replacement, b"draft").unwrap();
+    workspace
+        .update_attachment_content(&id, &replacement, None)
+        .unwrap();
+    let body = format!("<{pin}>\n\n<{current}>");
+    let export = workspace
+        .export_markdown_with_files(MarkdownExportSource::Markdown { body }, dir.path())
+        .unwrap();
+    let exported_path = |uri: &str| {
+        let entry = export
+            .attachments
+            .iter()
+            .find(|entry| entry.uri == uri)
+            .unwrap();
+        export.directory.join(entry.path.as_ref().unwrap())
+    };
+    let kept_path = exported_path(&pin);
+    let current_path = exported_path(&current);
+    assert_ne!(kept_path, current_path);
+    assert_eq!(std::fs::read(kept_path).unwrap(), b"reviewed");
+    assert_eq!(std::fs::read(current_path).unwrap(), b"draft");
+}
+
+#[test]
 fn selection_rewrites_reference_definitions_and_scheme_casing_without_touching_code() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();

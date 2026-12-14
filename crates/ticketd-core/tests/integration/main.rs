@@ -55,6 +55,7 @@ mod drive_remote_live;
 mod drive_upload_provider;
 mod drive_uploads;
 mod drive_vault;
+mod duplicate_attachments;
 mod embedded_attachments;
 mod format_fixtures;
 mod github_integration;

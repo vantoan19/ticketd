@@ -106,6 +106,35 @@ fn uploads_go_to_a_folder_inside_the_sync_folder() {
 }
 
 #[test]
+fn workspace_stored_content_remains_editable_when_synced_through_drive() {
+    let sim = DriveSim::default();
+    let (directory, mut first, _) = synced(&sim);
+    first.use_sync_uploads_folder(&remote(&sim)).unwrap();
+    let local = first
+        .import_attachment_bytes("local-request", "review.txt", b"original", |_, _| true)
+        .unwrap();
+    first.sync_now(&remote(&sim)).unwrap();
+    let replacement = directory.path().join("review.txt");
+    std::fs::write(&replacement, b"replacement").unwrap();
+    let updated = first
+        .update_attachment_content(&local.id, &replacement, None)
+        .unwrap();
+    assert!(updated.changed);
+    assert!(!updated.attachment.uploaded_copy);
+    assert_eq!(updated.attachment.id, local.id);
+    assert_eq!(first.sync_now(&remote(&sim)).unwrap().recovery, None);
+
+    let (_directory, second) = desk("Desk B");
+    let configuration = second.sync_setup_options(&remote(&sim)).unwrap();
+    let (mut second, _) = second
+        .sync_download_workspace(&remote(&sim), &configuration.existing[0].folder_id)
+        .unwrap();
+    assert_eq!(second.sync_now(&remote(&sim)).unwrap().recovery, None);
+    let path = second.attachment_open_path(&local.id).unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"replacement");
+}
+
+#[test]
 fn uploads_need_sync_on_google_drive() {
     let sim = DriveSim::default();
     let (_dir, mut a) = desk("Desk A");

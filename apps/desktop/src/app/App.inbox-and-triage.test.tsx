@@ -477,6 +477,7 @@ test("New Chat exposes its complete current pick before the first message", asyn
 });
 
 test("Files folds search in its header and shares the Documents navigator keys and return focus", async () => {
+  const user = userEvent.setup();
   const files = ["icon.png", "notes.txt"].map((name, index) => ({
     id: `library-${index}`,
     display_name: name,
@@ -572,13 +573,16 @@ test("Files folds search in its header and shares the Documents navigator keys a
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(
     within(reopened)
-      .getByRole("button", { name: "Rename…" })
+      .getByRole("button", { name: "More actions" })
       .getAttribute("aria-keyshortcuts"),
   ).toBe(".");
   fireEvent.keyDown(
     within(reopened).getByRole("heading", { name: "notes.txt" }),
     { key: "." },
   );
+  const rename = await screen.findByRole("menuitem", { name: "Rename…" });
+  rename.focus();
+  await user.keyboard("{Enter}");
   const name = await within(reopened).findByRole("textbox", {
     name: "Display name",
   });
@@ -586,9 +590,9 @@ test("Files folds search in its header and shares the Documents navigator keys a
   fireEvent.keyDown(name, { key: "Escape" });
   expect(within(reopened).queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("region", { name: "notes.txt" })).toBe(reopened);
-  const rename = within(reopened).getByRole("button", { name: "Rename…" });
-  expect(document.activeElement).toBe(rename);
-  fireEvent.keyDown(rename, { key: "Escape" });
+  const more = within(reopened).getByRole("button", { name: "More actions" });
+  expect(document.activeElement).toBe(more);
+  fireEvent.keyDown(more, { key: "Escape" });
   expect(document.activeElement).toBe(second);
   expect(
     screen.queryByText(/Drop files anywhere on a ticket or Document/),
@@ -666,7 +670,7 @@ test.each(["missing", "quarantined", "unavailable"])(
     fireEvent.click(await screen.findByRole("button", { name: "Files" }));
     if (state === "quarantined") {
       fireEvent.pointerDown(
-        await screen.findByRole("button", { name: "Display" }),
+        await screen.findByRole("button", { name: "More library actions" }),
         { button: 0, ctrlKey: false },
       );
       fireEvent.click(
@@ -805,6 +809,7 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
   const current = bulkTicket(1, { title: "Evidence outcome" });
   let items: import("@/lib/api/client").Evidence[] = [];
   const writes = new Map<string, import("@/lib/api/client").Evidence>();
+  const deletions = new Map<string, import("@/lib/api/client").Evidence>();
   let replyLost = false;
   let deleteFailed = false;
   bridge.invoke.mockImplementation(
@@ -813,6 +818,8 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
       args?: {
         input?: import("@/lib/api/client").EvidenceInput;
         requestId?: string;
+        id?: string;
+        deletionRequestId?: string;
       },
     ) => {
       if (command === "find_tickets") return [current];
@@ -835,13 +842,6 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
         };
         writes.set(key, item);
         items = [...items, item];
-        if (writes.size === 2 && !replyLost) {
-          replyLost = true;
-          throw {
-            code: "failed",
-            message: "The restoration reply was lost. Try again.",
-          };
-        }
         return item;
       }
       if (command === "delete_evidence") {
@@ -849,7 +849,25 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
           deleteFailed = true;
           throw new Error("SYNTHETIC_DELETE_FAILURE");
         }
-        items = [];
+        if (!args?.requestId) throw new Error("Missing deletion request ID");
+        if (deletions.has(args.requestId)) return;
+        const item = items.find(({ id }) => id === args?.id);
+        if (!item) throw new Error("Missing evidence to delete");
+        deletions.set(args.requestId, item);
+        items = items.filter(({ id }) => id !== item.id);
+        return;
+      }
+      if (command === "undo_evidence_removal") {
+        const item = deletions.get(args?.deletionRequestId ?? "");
+        if (!item) throw new Error("Unknown deletion request");
+        if (!items.some(({ id }) => id === item.id)) items = [...items, item];
+        if (!replyLost) {
+          replyLost = true;
+          throw {
+            code: "failed",
+            message: "The restoration reply was lost. Try again.",
+          };
+        }
         return;
       }
       return bridgeDefault(command);
@@ -880,6 +898,8 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
   );
   await vi.waitFor(() => expect(actions.hasAttribute("disabled")).toBe(false));
   expect(actions.isConnected).toBe(true);
+  const addedId = items[0]?.id;
+  expect(addedId).toBeTruthy();
   screen.getByRole("button", { name: "Actions for Review" }).focus();
   await user.keyboard("{Enter}");
   await user.click(
@@ -891,20 +911,37 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
     screen.getByRole("button", { name: "Actions for Review" }),
   ).toBeTruthy();
   await user.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Actions for Review" }),
+    ).toBeNull(),
+  );
   await user.click(await screen.findByRole("button", { name: "Undo" }));
   await user.click(await screen.findByRole("button", { name: "Retry" }));
   await screen.findByRole("button", { name: "Actions for Review" });
   expect(
     screen.getAllByRole("button", { name: "Actions for Review" }),
   ).toHaveLength(1);
+  expect(items.map(({ id }) => id)).toEqual([addedId]);
+  const undoRequests = bridge.invoke.mock.calls.filter(
+    ([command]) => command === "undo_evidence_removal",
+  );
+  expect(undoRequests).toHaveLength(2);
+  expect(undoRequests[0]).toEqual(undoRequests[1]);
   // A keyboard selection reaches the same immediate removal and Undo.
   screen.getByRole("button", { name: "Actions for Review" }).focus();
   await user.keyboard("{Enter}");
   await user.keyboard("{End}{Enter}");
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Actions for Review" }),
+    ).toBeNull(),
+  );
   await user.click(await screen.findByRole("button", { name: "Undo" }));
   expect(
     await screen.findByRole("button", { name: "Actions for Review" }),
   ).toBeTruthy();
+  expect(items.map(({ id }) => id)).toEqual([addedId]);
 });
 
 test("empty Ticket Files adds an existing file and detaches with Undo", async () => {

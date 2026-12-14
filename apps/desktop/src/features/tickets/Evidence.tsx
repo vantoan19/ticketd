@@ -68,6 +68,12 @@ import {
 } from "@/lib/api/client";
 import { useOpenTicket } from "@/features/tickets/open-ticket";
 import { LinkedPullRequests } from "./LinkedPullRequests";
+import {
+  EvidenceVersionsTimeline,
+  EvidenceVersionsTrigger,
+  PullRequestEvidenceVersions,
+} from "./EvidenceHistory";
+import { useEvidenceHistory } from "./use-evidence-history";
 import { useLinkedPullRequests } from "./use-linked-pull-requests";
 import {
   ARTIFACT_PREVIEW_CAP,
@@ -113,6 +119,7 @@ export function Evidence({
   const { entries: sources } = useSources();
   const formId = useId();
   const statusLine = useStatusLine();
+  const evidenceHistory = useEvidenceHistory();
   const { record, changed: ticketChanged } = useOpenTicket();
   const reference = record.reference;
   // The Open Ticket serves the records, a page at a time, and re-reads every
@@ -236,23 +243,11 @@ export function Evidence({
       request.current = null;
       setDeleteRetry(null);
       setError(null);
-      // Retry the same restoration intent if the write succeeded but its
-      // reply or the subsequent reread was lost. A new ID could duplicate it.
-      const restoreId = crypto.randomUUID();
       if (removed)
         statusLine.show({
           message: `Removed evidence ${removed.name}`,
           undo: async () => {
-            await client.addEvidence(
-              reference,
-              {
-                kind: removed.kind,
-                name: removed.name,
-                value: removed.value,
-                editing_agent: removed.editing_agent,
-              },
-              restoreId,
-            );
+            await client.undoEvidenceRemoval(writeId);
             setError(null);
             await ticketChanged();
           },
@@ -452,7 +447,11 @@ export function Evidence({
   function evidenceRow(item: EvidenceRecord) {
     const Icon = evidenceIcons[item.kind];
     return (
-      <li key={item.id} className="evidence-item">
+      <li
+        key={item.id}
+        className="evidence-item"
+        data-history-open={evidenceHistory.isOpen(item) || undefined}
+      >
         <span
           className="evidence-kind-icon"
           role="img"
@@ -461,7 +460,10 @@ export function Evidence({
           <Icon aria-hidden="true" />
         </span>
         <div className="evidence-item-name">
-          <strong className="block truncate">{item.name}</strong>
+          <div className="evidence-item-title">
+            <strong className="truncate">{item.name}</strong>
+            <EvidenceVersionsTrigger item={item} history={evidenceHistory} />
+          </div>
           <RecordOriginLine parts={evidenceOriginParts(item)} />
         </div>
         <EvidenceValue
@@ -470,7 +472,9 @@ export function Evidence({
           onOpenFailed={openFailed}
         />
         <span className="evidence-item-meta evidence-hide-on-hover">
-          <Time value={item.created_at} />
+          <Time
+            value={item.versions?.length ? item.updated_at : item.created_at}
+          />
         </span>
         <span className="evidence-item-actions">
           <span className="evidence-reveal">
@@ -506,6 +510,7 @@ export function Evidence({
             </span>
           )}
         </span>
+        <EvidenceVersionsTimeline item={item} history={evidenceHistory} />
       </li>
     );
   }
@@ -618,6 +623,12 @@ export function Evidence({
             projectId={record.project_id}
             links={pullRequests}
             state={pullRequestState}
+            versions={(link) => (
+              <PullRequestEvidenceVersions
+                items={link.evidence}
+                history={evidenceHistory}
+              />
+            )}
             openLink={(url) =>
               void workspaceClient.openLink(url).catch(openFailed)
             }

@@ -16,8 +16,12 @@ export function cardWorkspace() {
  * and for the Missing caption), and they share one read: the second asker gets the
  * answer already on its way. Nothing is kept, so a later ask reads again.
  */
-export function readCardPreview(workspace: string, id: string) {
-  const key = `${workspace}/${id}`;
+export function readCardPreview(
+  workspace: string,
+  id: string,
+  locator: string,
+) {
+  const key = `${workspace}/${id}/${locator}`;
   let read = reading.get(key);
   if (!read) {
     read = attachments.preview(workspace, id, true).finally(() => {

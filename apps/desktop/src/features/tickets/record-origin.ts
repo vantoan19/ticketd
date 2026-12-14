@@ -9,7 +9,11 @@ const channels = {
 export function originActor(
   origin: RecordOrigin | null | undefined,
 ): string | null {
-  switch (origin?.actor) {
+  return recordActorName(origin?.actor ?? null);
+}
+
+export function recordActorName(actor: string | null): string | null {
+  switch (actor) {
     case "codex":
       return "Codex";
     case "claude-code":
@@ -17,7 +21,7 @@ export function originActor(
     case "antigravity":
       return "Antigravity";
     default:
-      return origin?.actor ?? null;
+      return actor;
   }
 }
 

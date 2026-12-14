@@ -161,9 +161,10 @@ test("Storage settings opens worktrees and the upload settings", async () => {
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
-  fireEvent.keyDown(await screen.findByRole("button", { name: "Display" }), {
-    key: "Enter",
-  });
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "More library actions" }),
+    { key: "Enter" },
+  );
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Storage settings" }),
   );

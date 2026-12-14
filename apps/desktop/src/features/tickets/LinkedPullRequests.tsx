@@ -54,12 +54,14 @@ export function LinkedPullRequests({
   state: { watches, now, checking, failed },
   openLink,
   actions,
+  versions,
 }: {
   projectId: string | null;
   links: readonly LinkedPullRequest[];
   state: ReturnType<typeof useLinkedPullRequests>;
   openLink: (url: string) => void;
   actions: (link: LinkedPullRequest, identity: string) => ReactNode;
+  versions: (link: LinkedPullRequest) => ReactNode;
 }) {
   const listId = useId();
   const [showFolded, setShowFolded] = useState(false);
@@ -231,6 +233,7 @@ export function LinkedPullRequests({
           )}
           <RecordOriginLine parts={evidenceOriginParts(item)} />
         </div>
+        {versions(link)}
       </li>
     );
   }

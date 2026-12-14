@@ -22,6 +22,83 @@ fn evidence(kind: EvidenceKind, name: &str, value: &str) -> EvidenceInput {
     }
 }
 
+#[test]
+fn adding_the_same_evidence_updates_its_identity_on_each_owner() {
+    let (_dir, mut workspace) = workspace();
+    let plan = workspace.create_plan("Launch").unwrap().id;
+    let ticket = workspace.create_ticket("Ship").unwrap().reference;
+    let first = evidence(EvidenceKind::Commit, "Revision", "abc");
+    let second = evidence(EvidenceKind::Commit, "Revision", "def");
+    let ticket_item = workspace.add_evidence(&ticket, first.clone()).unwrap();
+    let plan_item = workspace.add_plan_evidence(&plan, first).unwrap();
+    let updated = workspace.add_evidence(&ticket, second.clone()).unwrap();
+    assert_eq!(updated.id, ticket_item.id);
+    assert_eq!(updated.value, "def");
+    assert_eq!(updated.versions[0].value, "abc");
+    assert_eq!(
+        workspace.plan_evidence(&plan, 10, 0).unwrap(),
+        std::slice::from_ref(&plan_item)
+    );
+    let updated = workspace.add_plan_evidence(&plan, second).unwrap();
+    assert_eq!(updated.id, plan_item.id);
+    assert_eq!(updated.value, "def");
+    assert_eq!(updated.versions[0].value, "abc");
+}
+
+#[test]
+fn undoing_an_evidence_removal_restores_history_and_preserves_other_matches() {
+    let (_dir, mut workspace) = workspace();
+    let plan = workspace.create_plan("Launch").unwrap().id;
+    let input = |value| evidence(EvidenceKind::Verification, "Checks", value);
+    let older = workspace
+        .add_plan_evidence(&plan, input("failure"))
+        .unwrap();
+    let separate = workspace
+        .record_plan_evidence(&plan, input("separate"), true)
+        .unwrap();
+    let updated = workspace.add_plan_evidence(&plan, input("passed")).unwrap();
+    assert_eq!(older.id, updated.id);
+    let delete = WriteRequest::DeletePlanEvidence {
+        plan_id: plan.clone(),
+        id: older.id,
+        retain_for_undo: true,
+    };
+    let first = workspace.write(Some("remove"), delete.clone()).unwrap();
+    assert_eq!(workspace.write(Some("remove"), delete).unwrap(), first);
+    assert_eq!(
+        workspace.plan_evidence(&plan, 10, 0).unwrap(),
+        std::slice::from_ref(&separate)
+    );
+    let undo = WriteRequest::UndoEvidenceRemoval {
+        deletion_request_id: "remove".into(),
+    };
+    workspace.write(Some("undo"), undo.clone()).unwrap();
+    workspace.write(Some("undo"), undo).unwrap();
+    let items = workspace.plan_evidence(&plan, 10, 0).unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.contains(&updated));
+    assert!(items.contains(&separate));
+}
+
+#[test]
+fn portable_backup_restores_evidence_versions_on_both_owners() {
+    let (directory, mut workspace) = workspace();
+    let plan = workspace.create_plan("Launch").unwrap().id;
+    let ticket = workspace.create_ticket("Ship").unwrap().reference;
+    let input = |value| evidence(EvidenceKind::Commit, "Revision", value);
+    workspace.add_evidence(&ticket, input("abc")).unwrap();
+    workspace.add_plan_evidence(&plan, input("123")).unwrap();
+    let ticket_item = workspace.add_evidence(&ticket, input("def")).unwrap();
+    let plan_item = workspace.add_plan_evidence(&plan, input("456")).unwrap();
+    let backup = directory.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    let path = directory.path().join("restored.sqlite3");
+    Workspace::restore(&path, &backup).unwrap();
+    let restored = Workspace::open(&path).unwrap();
+    assert_eq!(restored.evidence(&ticket, 10, 0).unwrap(), [ticket_item]);
+    assert_eq!(restored.plan_evidence(&plan, 10, 0).unwrap(), [plan_item]);
+}
+
 fn changes(workspace: &Workspace, plan: &str) -> Vec<PlanEventChange> {
     workspace
         .plan_record_feed(plan, 100, 0, false)
@@ -523,6 +600,7 @@ fn retryable_requests_replay_plan_writes() {
         .write(
             None,
             WriteRequest::AddPlanEvidence {
+                force_new: false,
                 plan_id: plan.id.clone(),
                 input: evidence(EvidenceKind::Commit, "commit", "abc"),
             },
@@ -549,6 +627,7 @@ fn retryable_requests_replay_plan_writes() {
         w.write(
             None,
             WriteRequest::DeletePlanEvidence {
+                retain_for_undo: false,
                 plan_id: plan.id.clone(),
                 id: item.id
             }

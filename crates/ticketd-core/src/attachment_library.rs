@@ -80,6 +80,7 @@ impl Workspace {
         let display_name = attachments::normalize_display_name(display_name)?;
         crate::write_scope::run(&self.connection, |tx| {
             attachments::read_attachment(tx, id)?;
+            crate::attachment_revisions::merge::ensure_unmerged(tx, id)?;
             tx.execute(
                 "UPDATE attachments SET display_name=?2 WHERE id=?1",
                 params![id, display_name],
@@ -146,7 +147,8 @@ impl Workspace {
              SELECT a.id, a.id IN (SELECT attachment_id FROM related WHERE attachment_id IS NOT NULL) AS is_related,
                     o.last_opened_at, {ATTACHMENT_TAGS_COLUMN}
              FROM attachments a LEFT JOIN attachment_opens o ON o.attachment_id = a.id
-             WHERE (instr(lower(a.display_name), lower(?2)) > 0 OR instr(lower(a.original_filename), lower(?2)) > 0
+             WHERE NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
+             AND (instr(lower(a.display_name), lower(?2)) > 0 OR instr(lower(a.original_filename), lower(?2)) > 0
                 OR instr(lower(a.kind), lower(?2)) > 0 OR instr(lower(a.id), lower(?2)) > 0
                 OR instr(CAST(a.size_bytes AS TEXT), ?2) > 0
                 OR EXISTS (SELECT 1 FROM drive_references d WHERE d.attachment_id=a.id

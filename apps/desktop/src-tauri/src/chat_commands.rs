@@ -1250,7 +1250,10 @@ pub(crate) fn replace_workspace(
     session: impl FnOnce() -> Result<Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>,
 ) -> Result<PathBuf, ticketd_core::Error> {
     let cutoff = ticketd_core::ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
-    session()?.exclusive(|path| ticketd_core::Workspace::restore_at_cutoff(path, backup, &cutoff))
+    crate::attachment_commands::without_content_undo(|| {
+        session()?
+            .exclusive(|path| ticketd_core::Workspace::restore_at_cutoff(path, backup, &cutoff))
+    })
 }
 
 /// The person's answer to the Quit confirmation.

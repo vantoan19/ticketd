@@ -333,6 +333,7 @@ impl Workspace {
     /// this device's Chat journal still holds unsaved history for its Chat.
     pub fn upkeep(&mut self, now: Option<&str>) -> Result<(), Error> {
         self.expire_versions(now)?;
+        self.expire_attachment_revisions(None, now)?;
         let now = crate::source::clock(&self.connection, now)?;
         self.connection.execute(
             "DELETE FROM workspace_events WHERE at < ?1",
