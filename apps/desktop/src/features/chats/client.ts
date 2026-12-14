@@ -1106,8 +1106,10 @@ export const chatStateSchema = z.object({
   unseen: z.boolean(),
   muted: z.boolean(),
   pinned: z.boolean().optional(),
-  /** There is something to type into: not in trash, and the folder and session are there. */
+  /** Whether this Chat offers a composer under its current capabilities. */
   has_composer: z.boolean(),
+  /** An ended Automation step with no agent work to take over. */
+  automation_ended_without_work: z.boolean().optional(),
   /** Linked records now in the trash: a mention of one reads "(in Trash)". */
   trashed_links: z.array(z.string()).default([]),
   /** The slash commands the live session's harness lists; `/` opens only with some. */

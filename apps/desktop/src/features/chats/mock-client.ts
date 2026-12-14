@@ -205,6 +205,7 @@ function settled(chat: ChatState): ChatState {
     ...chat,
     has_composer:
       chat.retention !== "trashed" &&
+      !chat.automation_ended_without_work &&
       !(problem && !problem.past && NO_COMPOSER.has(problem.kind)),
   };
 }

@@ -4,7 +4,8 @@
 
 use ticketd_core::{
     AutomationAgentSettings, AutomationDefinition, AutomationRun, AutomationRunStatus,
-    AutomationStepStatus, RunAction, Step, StepAction, StepOutcome, Trigger, Workspace,
+    AutomationStepStatus, ChatObservation, RunAction, Step, StepAction, StepOutcome, Trigger,
+    Workspace,
 };
 
 const TAG: &str = "ready-for-triage";
@@ -237,6 +238,54 @@ fn each_cause_ends_a_run_only_from_the_statuses_it_may() {
             );
         }
     }
+}
+
+#[test]
+fn only_a_finished_owned_chat_without_agent_work_disables_the_composer() {
+    let Setup {
+        _dir,
+        mut workspace,
+        run,
+        chat,
+        ..
+    } = run_in(AutomationRunStatus::Running);
+    let chat = chat.unwrap();
+    assert!(!workspace.automation_chat_ended_without_work(&chat).unwrap());
+    workspace
+        .save_automation_chat_prompt(&chat, &run, "Inspect the ticket")
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &chat,
+            vec![ChatObservation::Notice {
+                notice_id: "local-closure".into(),
+                text: "The step ended before the harness started.".into(),
+                from_harness: false,
+            }],
+        )
+        .unwrap();
+    workspace
+        .advance_automation_run(
+            &run,
+            Some(StepOutcome::Failed {
+                reason: "The harness could not start".into(),
+            }),
+        )
+        .unwrap();
+    assert!(workspace.automation_chat_ended_without_work(&chat).unwrap());
+
+    // A late observation proves the agent did start, even with no response saved yet.
+    workspace
+        .record_chat_observations(
+            &chat,
+            vec![ChatObservation::TurnStarted {
+                turn_id: "observed-turn".into(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        )
+        .unwrap();
+    assert!(!workspace.automation_chat_ended_without_work(&chat).unwrap());
 }
 
 #[test]

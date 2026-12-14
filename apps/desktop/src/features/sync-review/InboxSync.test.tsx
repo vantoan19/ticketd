@@ -108,7 +108,13 @@ test("a conflict is an Inbox entry that opens the comparison", async () => {
   expect(syncReview.setRead).toHaveBeenCalledWith(["guid-12"], true);
 });
 
-test("resolving a conflict removes only its row from the open Inbox", async () => {
+test.each([
+  { outcome: "removes its row when no fields remain", newField: false },
+  {
+    outcome: "keeps its row when a new conflicting field arrives",
+    newField: true,
+  },
+])("resolving a conflict $outcome", async ({ newField }) => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -129,7 +135,7 @@ test("resolving a conflict removes only its row from the open Inbox", async () =
     reference: "T-KQ14",
     title: "Review the new retention setting",
   };
-  let conflicts = [conflict, other];
+  let conflicts = [{ ...conflict, fields: ["body"] }, other];
   vi.mocked(syncReview.conflicts).mockImplementation(async () => conflicts);
   vi.mocked(syncReview.conflict).mockResolvedValueOnce({
     ...conflict,
@@ -148,7 +154,9 @@ test("resolving a conflict removes only its row from the open Inbox", async () =
     ],
   });
   vi.mocked(syncReview.resolve).mockImplementationOnce(async () => {
-    conflicts = [other, arriving];
+    conflicts = newField
+      ? [{ ...conflict, fields: ["status"] }, other, arriving]
+      : [other, arriving];
   });
   render(
     <InboxTriageProvider active>
@@ -165,12 +173,21 @@ test("resolving a conflict removes only its row from the open Inbox", async () =
   await within(dialog).findByRole("radio", {
     name: "Description from this desktop",
   });
+  if (newField) conflicts = [conflict, other, arriving];
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-  await waitFor(() => expect(screen.queryByText(conflict.title)).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  if (newField) {
+    expect(
+      entryOf(conflict.title).getByText(
+        "Needs review · Status changed on two desktops",
+      ),
+    ).toBeTruthy();
+  } else {
+    expect(screen.queryByText(conflict.title)).toBeNull();
+  }
   expect(screen.getByText(other.title)).toBeTruthy();
   expect(screen.queryByText(arriving.title)).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
   expect(select).not.toHaveBeenCalled();
 });
 

@@ -3370,20 +3370,28 @@ impl Supervisor {
         })
     }
 
+    fn preserve_model_and_effort_for_reopen(&mut self) {
+        let Some(settings) = self
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.settings.as_ref())
+        else {
+            return;
+        };
+        self.start_settings.model = settings
+            .model
+            .as_ref()
+            .and_then(|model| model.current.clone());
+        self.start_settings.effort = settings
+            .effort
+            .as_ref()
+            .and_then(|effort| effort.current.clone());
+    }
+
     async fn reopen_for_permission(&mut self, value: String) {
+        // The replacement opens with the last confirmed settings and any later picks.
+        self.preserve_model_and_effort_for_reopen();
         if let Some(runtime) = &self.runtime {
-            // Resuming restores native history. The replacement must open with the
-            // settings the harness last confirmed, overlaid with any later picks.
-            if let Some(settings) = &runtime.settings {
-                self.start_settings.model = settings
-                    .model
-                    .as_ref()
-                    .and_then(|model| model.current.clone());
-                self.start_settings.effort = settings
-                    .effort
-                    .as_ref()
-                    .and_then(|effort| effort.current.clone());
-            }
             let mut model_changed = false;
             let mut effort_picked = false;
             for change in &runtime.setting_changes {
@@ -4245,6 +4253,7 @@ impl Supervisor {
             if folder_changed {
                 // Closing also ends background work. Wait until an eligible input
                 // needs the recovered folder, then close before resuming there.
+                self.preserve_model_and_effort_for_reopen();
                 let direct = std::mem::take(&mut self.direct);
                 let resend = self.resend.take();
                 let saved_reply = self.saved_reply.take();

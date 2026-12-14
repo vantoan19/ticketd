@@ -323,16 +323,16 @@ export function AttachmentPicker({
           }
         }
         update();
+        if (single && next.state === "inserted") break;
       }
     } finally {
       running.current = false;
       setBusy(false);
-      if (
-        attempts.current.length &&
-        attempts.current.every((row) => row.state === "inserted") &&
-        insertion.current === currentInsertion
-      )
-        changeOpen(false);
+      const complete = single
+        ? attempts.current.some((row) => row.state === "inserted")
+        : attempts.current.length > 0 &&
+          attempts.current.every((row) => row.state === "inserted");
+      if (complete && insertion.current === currentInsertion) changeOpen(false);
     }
   }
   async function enqueue(sources: CaptureSource[]) {

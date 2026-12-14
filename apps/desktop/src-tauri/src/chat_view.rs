@@ -594,6 +594,8 @@ pub struct ChatState {
     /// There is something to type into: the Chat is not in trash, and neither its
     /// folder nor its session is gone.
     pub has_composer: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub automation_ended_without_work: bool,
     /// The last transcript item the person had in view: the New marker goes after it.
     pub read_through: Option<String>,
     /// Linked records now in the trash: a mention of one reads "(in Trash)".
@@ -809,6 +811,7 @@ pub struct FreshHistory {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Surroundings {
     pub folder_missing: bool,
+    pub automation_ended_without_work: bool,
     /// The other Chats that use the same folder.
     pub shared_with: Vec<SharedChat>,
     pub links: Vec<LinkedRecord>,
@@ -3074,6 +3077,7 @@ pub fn chat_state(
         _ => None,
     };
     let has_composer = !chat.trashed
+        && !around.automation_ended_without_work
         && !problem
             .as_ref()
             .is_some_and(|problem| !problem.past && problem.kind.removes_composer());
@@ -3165,6 +3169,7 @@ pub fn chat_state(
         muted: chat.muted,
         pinned: chat.pinned,
         has_composer,
+        automation_ended_without_work: around.automation_ended_without_work,
         read_through: chat.read_through.clone(),
         trashed_links: around.trashed_links.clone(),
         commands: live

@@ -80,6 +80,7 @@ import { Reference } from "@/components/ui/reference";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { ConflictReview } from "@/features/sync-review/ConflictReview";
 import {
+  fromConflict,
   useSyncEntries,
   type SyncEntry,
 } from "@/features/sync-review/inbox-entries";
@@ -605,6 +606,26 @@ function InboxContent({
       },
       read ? "mark updates as read" : "mark as unread",
     );
+  }
+  async function refreshReviewedConflict({ kind, id }: ConflictSummary) {
+    try {
+      const remaining = (await syncReview.conflicts()).find(
+        (conflict) => conflict.kind === kind && conflict.id === id,
+      );
+      const current = remaining ? fromConflict(remaining) : null;
+      setHeldSync(
+        (held) =>
+          held?.flatMap((entry) => {
+            if (entry.conflict?.kind !== kind || entry.conflict.id !== id) {
+              return [entry];
+            }
+            return current ? [{ ...current, timestamp: entry.timestamp }] : [];
+          }) ?? null,
+      );
+    } catch {
+      // A failed refresh cannot confirm that the held row is resolved.
+    }
+    sync.reload();
   }
   const syncShown = heldSync ?? sync.entries;
   const unreadShown = entries.filter(
@@ -1137,17 +1158,7 @@ function InboxContent({
           <ConflictReview
             conflict={reviewing}
             onClose={() => setReviewing(null)}
-            onResolved={() => {
-              setHeldSync(
-                (held) =>
-                  held?.filter(
-                    (entry) =>
-                      entry.conflict?.kind !== reviewing.kind ||
-                      entry.conflict.id !== reviewing.id,
-                  ) ?? null,
-              );
-              sync.reload();
-            }}
+            onResolved={() => refreshReviewedConflict(reviewing)}
           />
         )}
       </div>

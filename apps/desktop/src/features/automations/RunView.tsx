@@ -41,7 +41,6 @@ import {
 import { StepPanel } from "@/features/automations/StepPanel";
 import { TakenOverLine } from "@/features/automations/TakenOver";
 import { ChatDetail } from "@/features/chats/ChatDetail";
-import type { ChatSnapshot } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { useSlowSave } from "@/features/chats/use-slow-save";
 import { client, type Project } from "@/lib/api/client";
@@ -58,22 +57,6 @@ const when = (timestamp: string) =>
     hour: "numeric",
     minute: "2-digit",
   });
-
-function neverStarted({ earlier, items }: ChatSnapshot) {
-  // An unattended prompt can be saved before the harness is available. The
-  // prompt and ticketd's local closure note do not establish that a turn ran.
-  return (
-    !earlier &&
-    items.every(
-      (item) =>
-        item.turn_id == null &&
-        ((item.kind === "user" &&
-          (item.delivery === "set_aside" || item.delivery === "not_sent")) ||
-          (item.kind === "marker" &&
-            (item.reason === "note" || item.reason === "run_ended"))),
-    )
-  );
-}
 
 /**
  * What to say of the steps that were running in `before` and have ended in
@@ -385,28 +368,22 @@ export function RunView({
             ? `${run.definition.name}: ${run.ticket.reference} ${run.ticket.title}`
             : run?.definition.name
         }
-        {...(ownedStep && {
-          replyPolicy: (opened) =>
-            ownedStep.status !== "running" && neverStarted(opened)
-              ? {
-                  allowed: false,
-                  notice: opened.items.length
-                    ? "The agent never started, so there is no agent work to take over."
-                    : "The agent never started, so this Chat is empty.",
-                }
-              : {
-                  allowed: true,
-                  notice: `A run of ${automationName}. Reply to take it over; it moves to your Chats${takeover}.`,
-                },
-        })}
         notice={
-          !ownedStep &&
-          run?.status === "taken_over" && (
-            <TakenOverLine
-              automationName={automationName}
-              onViewRun={viewRun}
-            />
-          )
+          ownedStep
+            ? ({ chat, items }) => {
+                if (chat.automation_ended_without_work) {
+                  return items.length
+                    ? "The agent never started, so there is no agent work to take over."
+                    : "The agent never started, so this Chat is empty.";
+                }
+                return `A run of ${automationName}. Reply to take it over; it moves to your Chats${takeover}.`;
+              }
+            : run?.status === "taken_over" && (
+                <TakenOverLine
+                  automationName={automationName}
+                  onViewRun={viewRun}
+                />
+              )
         }
         expanded={expanded}
         single={single}

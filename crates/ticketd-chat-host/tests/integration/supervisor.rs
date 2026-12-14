@@ -8384,7 +8384,30 @@ async fn a_chat_resumes_its_native_session_in_the_replacement_folder() {
         native_session: NativeSessionId::new("native-1"),
     })
     .await;
+    f.emit(EventKind::SettingsState(settings("ask"))).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let picks = [(SettingKey::Model, "gpt-b"), (SettingKey::Effort, "high")];
+    for (setting, value) in picks {
+        f.host
+            .change_setting(&f.chat.id, setting, value)
+            .await
+            .unwrap();
+    }
+    eventually(|| {
+        f.host.live()[&f.chat.id]
+            .settings
+            .as_ref()
+            .is_some_and(|settings| {
+                picks.iter().all(|&(key, value)| {
+                    settings
+                        .reported
+                        .get(key)
+                        .and_then(|setting| setting.current.as_deref())
+                        == Some(value)
+                })
+            })
+    })
+    .await;
     f.core().set_chat_queue_paused(&f.chat.id, true).unwrap();
     f.queue("keep held").await;
     std::fs::remove_dir(&original).unwrap();
@@ -8408,6 +8431,13 @@ async fn a_chat_resumes_its_native_session_in_the_replacement_folder() {
     assert_eq!(
         opens[1].session,
         SessionStart::Resume(NativeSessionId::new("native-1"))
+    );
+    assert_eq!(
+        (
+            opens[1].settings.model.as_deref(),
+            opens[1].settings.effort.as_deref()
+        ),
+        (Some("gpt-b"), Some("high"))
     );
     assert_eq!(submits[1].generation, opens[1].generation);
     assert_ne!(submits[1].generation, first.generation);

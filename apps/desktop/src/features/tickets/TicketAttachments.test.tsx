@@ -139,11 +139,23 @@ test("the direct attachment rail distinguishes uploaded copies", async () => {
   expect(screen.queryByText("Google Drive · External reference")).toBeNull();
 });
 
-test.each(["Existing files", "Upload"] as const)(
+test.each(["Existing files", "Upload", "Upload with a recovered row"] as const)(
   "replacing from %s returns keyboard focus to Files and allows reopening",
   async (source) => {
     const user = userEvent.setup();
     const replacement = { ...file, id: "new-file", display_name: "New trace" };
+    const recoveredUploads =
+      source === "Upload with a recovered row"
+        ? [
+            {
+              requestId: "unrelated-upload",
+              linkRequestId: "unrelated-link",
+              name: "unfinished.txt",
+              order: 1,
+              source: "C:/unfinished.txt",
+            },
+          ]
+        : [];
     let finishReplacement: (() => void) | undefined;
     const pendingReplacement = new Promise<void>((resolve) => {
       finishReplacement = resolve;
@@ -186,6 +198,15 @@ test.each(["Existing files", "Upload"] as const)(
       }
       return null;
     });
+    const [recoveredUpload] = recoveredUploads;
+    if (recoveredUpload) {
+      const journal = await UploadRecovery.open();
+      try {
+        await journal.put(recoveredUpload);
+      } finally {
+        journal.close();
+      }
+    }
     render(
       <TestOpenTicket ticket={ticket}>
         <TicketAttachments expanded />
@@ -212,6 +233,7 @@ test.each(["Existing files", "Upload"] as const)(
       );
       screen.getByRole("button", { name: "Insert selected" }).focus();
     } else {
+      if (recoveredUpload) await screen.findByText(recoveredUpload.name);
       screen.getByRole("button", { name: "Choose file" }).focus();
     }
     await user.keyboard("{Enter}");
@@ -224,9 +246,6 @@ test.each(["Existing files", "Upload"] as const)(
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog", { name: "Replace Trace" })).toBeTruthy();
     await act(async () => finishReplacement?.());
-    const replacementButton = await screen.findByRole("button", {
-      name: "New trace",
-    });
     expect(invoke).toHaveBeenCalledWith("replace_ticket_attachment", {
       reference: "T-KQ1",
       previousId: "f1",
@@ -246,15 +265,15 @@ test.each(["Existing files", "Upload"] as const)(
         screen.getByRole("heading", { name: "Files" }),
       );
     });
-    if (source === "Upload") {
+    if (source !== "Existing files") {
       const journal = await UploadRecovery.open();
       try {
-        expect(await journal.list()).toEqual([]);
+        expect(await journal.list()).toEqual(recoveredUploads);
       } finally {
         journal.close();
       }
     }
-    fireEvent.click(replacementButton);
+    fireEvent.click(await screen.findByRole("button", { name: "New trace" }));
     expect(
       await screen.findByRole("dialog", { name: "New trace" }),
     ).toBeTruthy();

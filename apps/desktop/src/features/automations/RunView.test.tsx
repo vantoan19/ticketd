@@ -196,7 +196,14 @@ const chat = createMockChatClient({
       ],
     },
     // The Chat of a step whose agent never started: nothing was said in it.
-    { chat: chatState({ id: "chat-never", title: "Verify T-ZB7" }) },
+    {
+      chat: chatState({
+        id: "chat-never",
+        title: "Verify T-ZB7",
+        has_composer: false,
+        automation_ended_without_work: true,
+      }),
+    },
   ],
 });
 const page = (version: number) => (
@@ -615,6 +622,12 @@ test("an undelivered automation prompt and a local note never offer takeover", a
     const opened = await openChat(...args);
     return {
       ...opened,
+      chat: {
+        ...opened.chat,
+        has_composer: false,
+        automation_ended_without_work: true,
+      },
+      earlier: true,
       items: [
         {
           id: "saved-prompt",
