@@ -6,7 +6,8 @@ import type { ReferenceReplacement } from "@/features/attachments/AttachmentPrev
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
 import { FileCard } from "@/features/attachments/FileCard";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import { attachments } from "@/lib/api/attachments";
+import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useAvailability } from "@/features/sync-review/availability";
 
 /**
@@ -23,8 +24,13 @@ export function AttachmentCardLink({
   label: string | undefined;
   onReplace?: ReferenceReplacement | undefined;
 }) {
+  const change = useWorkspaceChange();
   const [found, setFound] = useState<
-    { uri: string; file: Attachment | null } | undefined
+    | {
+        uri: string;
+        file: Awaited<ReturnType<typeof attachments.resolve>> | null;
+      }
+    | undefined
   >();
   // The reference and replacement the viewer opened on: a later edit of the text
   // must not retarget an open viewer or its Replace picker.
@@ -47,12 +53,13 @@ export function AttachmentCardLink({
     return () => {
       current = false;
     };
-  }, [uri]);
+  }, [uri, change]);
   // A Replace rewrites the address in place: until the new one answers the card keeps
   // showing the file it had, so it stays one element and focus can come back to it.
   const file = found?.file;
+  const kept = file?.kept_version;
   const availability = useAvailability(
-    file && file.kind === "local_snapshot" ? [file.id] : [],
+    file && !kept && file.kind === "local_snapshot" ? [file.id] : [],
   );
   if (file === null)
     return (
@@ -64,10 +71,11 @@ export function AttachmentCardLink({
     <>
       {file ? (
         <AttachmentCard
-          file={file}
+          file={kept ? { ...file, id: `${file.id}~${kept.id}` } : file}
           label={label}
-          storage={availability.of(file.id)}
-          storageKnown={availability.known}
+          keptVersionLabel={kept?.label ?? undefined}
+          storage={kept ? undefined : availability.of(file.id)}
+          storageKnown={Boolean(kept) || availability.known}
           onOpen={open}
         />
       ) : (

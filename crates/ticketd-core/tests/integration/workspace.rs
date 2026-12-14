@@ -2490,6 +2490,7 @@ fn evidence_retry_context_export_and_trash_rules() {
     let mut ws = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let ticket = ws.create_ticket("Check").unwrap();
     let request = || WriteRequest::AddEvidence {
+        force_new: false,
         reference: ticket.reference.clone(),
         input: EvidenceInput {
             kind: EvidenceKind::Worktree,
@@ -2534,6 +2535,7 @@ fn backup_restores_evidence_and_its_retry_outcome() {
     let mut ws = Workspace::open(&path).unwrap();
     let ticket = ws.create_ticket("Ship").unwrap();
     let request = || WriteRequest::AddEvidence {
+        force_new: false,
         reference: ticket.reference.clone(),
         input: EvidenceInput {
             kind: EvidenceKind::Commit,

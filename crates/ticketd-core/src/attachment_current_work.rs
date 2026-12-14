@@ -279,6 +279,7 @@ impl Workspace {
                    OR (quarantined = 0 AND purge_state = 'retained' AND
                        (?2 = 'all' OR (?2 = 'in_use' AND id IN used) OR
                         (?2 = 'unused' AND id NOT IN used))))
+                   AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                    AND (?4 = 'all' OR attachment_browse_type(original_filename) = ?4){tags}
              ), {homes}, matches AS (
                 SELECT f.id AS attachment_id, a.added_at, a.rowid AS added_order,
@@ -592,6 +593,7 @@ pub(crate) fn classified(tags: &str) -> String {
     format!(
         "attachment_ids AS (
              SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
+              AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
          ), {homes}, open_ticket_documents AS (
              SELECT DISTINCT m.target_id

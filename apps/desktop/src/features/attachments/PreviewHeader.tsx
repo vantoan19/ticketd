@@ -12,13 +12,19 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  Bookmark,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  CircleAlert,
   CloudDownload,
   Download,
   Ellipsis,
+  ExternalLink,
+  History,
+  GitMerge,
   Link,
   Maximize2,
   Minimize2,
@@ -37,12 +43,14 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import { Reference } from "@/components/ui/reference";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useCopy } from "@/components/ui/use-copy";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   attachments,
@@ -247,8 +255,8 @@ export type PaneWidth = {
 };
 
 /**
- * The header row: the file's glyph and name, then Open (the one primary),
- * Export, Copy link, Details, file actions and Close. Rename edits the name in place.
+ * The file name and actions. A managed viewer puts History first and keeps
+ * secondary actions in More. The Files pane has its own direct actions.
  */
 export function PreviewHeader({
   preview,
@@ -256,6 +264,11 @@ export function PreviewHeader({
   onClose,
   close,
   onReplace,
+  onReplaceContent,
+  onKeepContent,
+  onMergeContent,
+  history,
+  historical = false,
   onChanged,
   menuItems,
   renaming,
@@ -263,6 +276,7 @@ export function PreviewHeader({
   pane = false,
   details,
   compact = false,
+  narrowViewer = false,
   position,
   onCommandsChange,
   onOpenHome,
@@ -285,12 +299,19 @@ export function PreviewHeader({
   details: { shown: boolean; toggle: () => void };
   /** A compact window: Export moves under "…". */
   compact?: boolean;
+  /** The narrow managed viewer moves file navigation into More. */
+  narrowViewer?: boolean;
   /** The heading element: the dialog's title, or the pane's h2. */
   title: (name: ReactNode, visuallyHidden?: boolean) => ReactElement;
   onClose: () => void;
   /** The close button: DialogClose in the viewer, a plain button in a pane. */
   close: (button: ReactNode) => ReactNode;
   onReplace: (() => void) | undefined;
+  onReplaceContent?: (() => void) | undefined;
+  onKeepContent?: ((anchor: HTMLButtonElement) => void) | undefined;
+  onMergeContent?: (() => void) | undefined;
+  history?: { shown: boolean; toggle: () => void } | undefined;
+  historical?: boolean;
   onChanged: (() => void) | undefined;
   menuItems: ReactNode;
   pane?: boolean;
@@ -322,14 +343,25 @@ export function PreviewHeader({
   ).family;
   const blocked = openBlocked(preview);
   const link = copyableLink(preview);
+  const { copied, error: copyError, copy } = useCopy();
+  const [copyTarget, setCopyTarget] = useState<string>();
+  const copyFeedback =
+    link === copyTarget ? (copied ? "Copied link" : copyError) : "";
+  const MoreIcon = copyFeedback ? (copied ? Check : CircleAlert) : Ellipsis;
   const exportBlocked = storedBlocked(preview);
   const canRestore = Boolean(file?.quarantined) && !preview.gone;
   const notDownloaded = preview.stored?.state === "not_downloaded";
+  const managedViewer = !pane && history !== undefined;
+  const openInMenu = managedViewer && compact;
   const exportInMenu = compact && !external;
   const replace = preview.missing && !pane ? undefined : onReplace;
   const hasMoreActions =
+    managedViewer ||
     exportInMenu ||
     Boolean(replace) ||
+    Boolean(onReplaceContent) ||
+    Boolean(onKeepContent) ||
+    Boolean(onMergeContent) ||
     (pane && (notDownloaded || canRestore)) ||
     Boolean(menuItems);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -361,10 +393,21 @@ export function PreviewHeader({
         file && !busy && !renaming
           ? hasMoreActions
             ? () => setMoreOpen(true)
-            : rename
+            : historical || info?.merged_into
+              ? null
+              : rename
           : null,
     }),
-    [canOpen, file, busy, renaming, hasMoreActions, rename],
+    [
+      canOpen,
+      file,
+      busy,
+      renaming,
+      hasMoreActions,
+      historical,
+      info?.merged_into,
+      rename,
+    ],
   );
   useEffect(() => {
     onCommandsChange?.(callbacks);
@@ -372,14 +415,25 @@ export function PreviewHeader({
   }, [callbacks, onCommandsChange]);
   const restoreSize = !compact && viewerSize?.expanded;
   const sizeLabel = restoreSize ? "Restore size" : "Full-window";
-  const sizeButton = viewerSize && (
+  const SizeIcon = restoreSize ? Minimize2 : Maximize2;
+  const sizeButton = !managedViewer && viewerSize && (
     <IconButton
       label={sizeLabel}
       size="icon-compact"
       disabled={compact}
       onClick={viewerSize.toggle}
     >
-      {restoreSize ? <Minimize2 /> : <Maximize2 />}
+      <SizeIcon />
+    </IconButton>
+  );
+  const historyButton = history && (
+    <IconButton
+      label="History"
+      size="icon-compact"
+      aria-pressed={history.shown}
+      onClick={history.toggle}
+    >
+      <History />
     </IconButton>
   );
   const openLabel = external ? "Open in Drive" : "Open file";
@@ -461,7 +515,7 @@ export function PreviewHeader({
                 </span>
               </>
             )}
-            {home && (
+            {home && !narrowViewer && (
               <HomeCrumb
                 home={home}
                 onOpenHome={onOpenHome}
@@ -493,10 +547,12 @@ export function PreviewHeader({
                 </IconButton>
               </span>
             )}
-            {position && (
+            {position && !narrowViewer && (
               <BrowseControls position={position} vertical={expanded} />
             )}
-            {openButton &&
+            {managedViewer && historyButton}
+            {!openInMenu &&
+              openButton &&
               (blocked ? (
                 <BlockedControl label={openLabel} reason={blocked}>
                   {openButton}
@@ -524,7 +580,7 @@ export function PreviewHeader({
               !external &&
               !compact &&
               exportButton(file, busy, exportBlocked, preview)}
-            {link && (
+            {!managedViewer && link && (
               <CopyButton
                 key={link}
                 text={link}
@@ -533,7 +589,7 @@ export function PreviewHeader({
                 size="icon-compact"
               />
             )}
-            {file && (
+            {!managedViewer && file && (
               <IconButton
                 label="Details"
                 size="icon-compact"
@@ -545,6 +601,7 @@ export function PreviewHeader({
                 <PanelRight />
               </IconButton>
             )}
+            {!managedViewer && historyButton}
             {file && onOpenViewer && (
               <Tooltip content="Open viewer">
                 <Button
@@ -566,15 +623,59 @@ export function PreviewHeader({
                   <IconButton
                     ref={actionsTrigger}
                     label="More actions"
+                    tooltipLabel={copyFeedback || "More actions"}
                     size="icon-compact"
                     shortcut={shortcutLabel("attachments-more")}
                     aria-keyshortcuts={ariaKeyShortcuts("attachments-more")}
                     disabled={busy}
                   >
-                    <Ellipsis />
+                    <MoreIcon />
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  {narrowViewer && position && (
+                    <>
+                      <DropdownMenuItem
+                        disabled={position.index <= 1}
+                        aria-keyshortcuts={ariaKeyShortcuts(
+                          "attachments-previous",
+                        )}
+                        onSelect={() => position.step(-1)}
+                      >
+                        <ChevronLeft aria-hidden="true" />
+                        Previous file
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={position.index >= position.total}
+                        aria-keyshortcuts={ariaKeyShortcuts("attachments-next")}
+                        onSelect={() => position.step(1)}
+                      >
+                        <ChevronRight aria-hidden="true" />
+                        Next file
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                  {narrowViewer && home && onOpenHome && (
+                    <DropdownMenuItem onSelect={() => onOpenHome(home)}>
+                      <PanelLeft aria-hidden="true" />
+                      Browse files in{" "}
+                      {home.kind === "ticket" ? home.reference : home.title}
+                    </DropdownMenuItem>
+                  )}
+                  {openInMenu && (
+                    <DropdownMenuItem
+                      disabled={!canOpen}
+                      reason={blocked}
+                      aria-keyshortcuts={ariaKeyShortcuts("attachments-open")}
+                      onSelect={open}
+                    >
+                      <ExternalLink aria-hidden="true" />
+                      Open file
+                      <DropdownMenuShortcut aria-hidden="true">
+                        {shortcutLabel("attachments-open")}
+                      </DropdownMenuShortcut>
+                    </DropdownMenuItem>
+                  )}
                   {exportInMenu && (
                     <DropdownMenuItem
                       disabled={busy || exportBlocked !== null}
@@ -585,15 +686,64 @@ export function PreviewHeader({
                       Export file
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem onSelect={rename}>
-                    <Pencil aria-hidden="true" />
-                    Rename…
-                  </DropdownMenuItem>
+                  {managedViewer && (
+                    <DropdownMenuItem
+                      aria-keyshortcuts={ariaKeyShortcuts(
+                        "attachments-details",
+                      )}
+                      onSelect={details.toggle}
+                    >
+                      <PanelRight aria-hidden="true" />
+                      {details.shown ? "Hide details" : "Show details"}
+                      <DropdownMenuShortcut aria-hidden="true">
+                        {shortcutLabel("attachments-details")}
+                      </DropdownMenuShortcut>
+                    </DropdownMenuItem>
+                  )}
+                  {managedViewer && link && (
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        void copy("link", link).then(() => setCopyTarget(link))
+                      }
+                    >
+                      <Link aria-hidden="true" />
+                      Copy link
+                    </DropdownMenuItem>
+                  )}
+                  {!historical && !info?.merged_into && (
+                    <DropdownMenuItem onSelect={rename}>
+                      <Pencil aria-hidden="true" />
+                      Rename…
+                    </DropdownMenuItem>
+                  )}
+                  {onReplaceContent && (
+                    <DropdownMenuItem onSelect={onReplaceContent}>
+                      <RefreshCw aria-hidden="true" />
+                      Replace…
+                    </DropdownMenuItem>
+                  )}
+                  {onKeepContent && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        if (actionsTrigger.current)
+                          onKeepContent(actionsTrigger.current);
+                      }}
+                    >
+                      <Bookmark aria-hidden="true" />
+                      Keep this version…
+                    </DropdownMenuItem>
+                  )}
+                  {onMergeContent && (
+                    <DropdownMenuItem onSelect={onMergeContent}>
+                      <GitMerge aria-hidden="true" />
+                      Merge into another file…
+                    </DropdownMenuItem>
+                  )}
                   {/* While the file is missing the stage offers Replace itself. */}
                   {replace && (
                     <DropdownMenuItem onSelect={replace}>
                       <RefreshCw aria-hidden="true" />
-                      Replace…
+                      {onReplaceContent ? "Replace linked file…" : "Replace…"}
                     </DropdownMenuItem>
                   )}
                   {pane && notDownloaded && (
@@ -629,10 +779,24 @@ export function PreviewHeader({
                       {menuItems}
                     </>
                   )}
+                  {managedViewer && viewerSize && !compact && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={viewerSize.toggle}>
+                        <SizeIcon aria-hidden="true" />
+                        {sizeLabel}
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
+                {managedViewer && (
+                  <span className="sr-only" role="status">
+                    {copyFeedback}
+                  </span>
+                )}
               </DropdownMenu>
             )}
-            {file && !hasMoreActions && (
+            {file && !hasMoreActions && !historical && !info?.merged_into && (
               <IconButton
                 ref={actionsTrigger}
                 label="Rename…"

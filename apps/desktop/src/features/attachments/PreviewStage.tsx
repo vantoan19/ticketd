@@ -99,6 +99,8 @@ export function PreviewStage({
   onHtmlEscape,
   htmlStageCommands,
   htmlPreviewActive = true,
+  imageControls,
+  narrowPicture = false,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -118,6 +120,8 @@ export function PreviewStage({
   htmlStageCommands?: React.Ref<HtmlStageCommands> | undefined;
   /** Only the selected Chat tab owns a live HTML preview session. */
   htmlPreviewActive?: boolean;
+  imageControls?: ReactNode;
+  narrowPicture?: boolean;
   renaming: boolean;
 }) {
   const { file, info, busy, error, external, awaited, failed } = preview;
@@ -350,7 +354,11 @@ export function PreviewStage({
     );
   else if (info?.status === "available" && file && info.media_type) {
     const mediaKey = `${preview.workspace}/${file.id}/${preview.attempt}`;
-    const mediaUrl = attachments.mediaUrl(preview.workspace, file.id);
+    const mediaUrl = attachments.mediaUrl(
+      preview.workspace,
+      file.id,
+      file.locator,
+    );
     if (info.media_type.startsWith("image/")) {
       pictureShown = true;
       body = (
@@ -360,6 +368,8 @@ export function PreviewStage({
           url={mediaUrl}
           onError={preview.mediaFailed}
           onNaturalSize={preview.setPictureSize}
+          controls={imageControls}
+          narrow={narrowPicture}
           scrollerRef={scroller}
           keysRef={stageKeys}
         />

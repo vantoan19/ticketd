@@ -50,6 +50,65 @@ export const attachmentSchema = lazySchema(() =>
   }),
 );
 export type Attachment = z.infer<typeof attachmentSchema>;
+const attachmentRevisionSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    filename: z.string(),
+    size_bytes: z.number().nonnegative(),
+    first_saved_at: z.string().nullable(),
+    saved_at: z.string().nullable(),
+    replaced_at: z.string().nullish(),
+    expired_at: z.string().nullish(),
+    author: z.string().nullable(),
+    label: z.string().nullable(),
+    current: z.boolean(),
+    merged_source: z
+      .object({
+        id: z.string(),
+        uploaded_at: z.string().nullable(),
+        tags: z.array(z.string()),
+      })
+      .optional(),
+  }),
+);
+export type AttachmentRevision = z.infer<typeof attachmentRevisionSchema>;
+const attachmentMergeSchema = lazySchema(() =>
+  z.object({
+    source_id: z.string(),
+    target_id: z.string(),
+    revision_id: z.string(),
+    workspace_generation: z.string(),
+  }),
+);
+export type AttachmentMerge = z.infer<typeof attachmentMergeSchema>;
+const duplicateAttachmentGroupSchema = lazySchema(() =>
+  z.object({
+    key: z.string(),
+    snapshot: z.string(),
+    filename: z.string(),
+    ticket_count: z.number().int().nonnegative(),
+    plan_count: z.number().int().nonnegative(),
+    files: z
+      .array(
+        z.object({
+          attachment: attachmentSchema,
+          owner_label: z.string(),
+          available: z.boolean(),
+        }),
+      )
+      .min(2),
+  }),
+);
+export type DuplicateAttachmentGroup = z.infer<
+  typeof duplicateAttachmentGroupSchema
+>;
+const contentChangeSchema = lazySchema(() =>
+  z.object({
+    attachment: attachmentSchema,
+    changed: z.boolean(),
+    undo_token: z.string().nullish(),
+  }),
+);
 export const attachmentHomePlanSchema = lazySchema(() =>
   z.object({ id: z.string(), name: z.string(), archived: z.boolean() }),
 );
@@ -81,6 +140,7 @@ export const attachmentUsageSchema = lazySchema(() =>
   z.object({
     eligible: z.boolean(),
     legacy_drafts_pending: z.boolean(),
+    retained_revision_bytes: z.number().nonnegative().optional(),
     protections: z.array(
       z.object({
         kind: z.string(),
@@ -113,6 +173,7 @@ const attachmentSearchResultSchema = lazySchema(() =>
       related: z.boolean(),
       /** A kept local file whose stored copy is no longer on this computer. */
       missing: z.boolean().optional(),
+      owner_label: z.string().optional(),
       last_opened_at: z.string().nullable().default(null),
     })
     .transform((row) => ({ ...row, opened: row.last_opened_at !== null })),
@@ -218,6 +279,7 @@ const previewSchema = lazySchema(() =>
       "invalid_html",
       "invalid_archive",
     ]),
+    merged_into: z.string().optional(),
     media_type: z
       .enum([
         "image/png",
@@ -568,6 +630,79 @@ export const attachments = {
       }),
     );
   },
+  async merge(source: string, target: string, requestId: string) {
+    return attachmentMergeSchema.parse(
+      await invoke("merge_attachment", { source, target, requestId }),
+    );
+  },
+  async duplicateGroups() {
+    return z
+      .array(duplicateAttachmentGroupSchema)
+      .parse(await invoke("duplicate_attachment_groups"));
+  },
+  async mergeDuplicateGroup(
+    snapshot: string,
+    target: string,
+    requestId: string,
+  ) {
+    return z.array(attachmentMergeSchema).parse(
+      await invoke("merge_duplicate_attachment_group", {
+        snapshot,
+        target,
+        requestId,
+      }),
+    );
+  },
+  async undoMerge(merge: AttachmentMerge) {
+    await invoke("undo_attachment_merge", { merge });
+  },
+  async history(id: string) {
+    return z
+      .array(attachmentRevisionSchema)
+      .parse(await invoke("attachment_history", { id }));
+  },
+  async updateContent(id: string, path: string) {
+    return contentChangeSchema.parse(
+      await invoke("update_attachment_content", { id, path }),
+    );
+  },
+  async keepVersion(
+    id: string,
+    revision: string | undefined,
+    label: string,
+    expectedLocator: string,
+  ) {
+    return attachmentRevisionSchema.parse(
+      await invoke("keep_attachment_version", {
+        id,
+        revision,
+        label,
+        expectedLocator,
+      }),
+    );
+  },
+  async restoreVersion(id: string, revision: string, expectedLocator: string) {
+    return contentChangeSchema.parse(
+      await invoke("restore_attachment_version", {
+        id,
+        revision,
+        expectedLocator,
+      }),
+    );
+  },
+  async versionUri(id: string, revision: string) {
+    return z
+      .string()
+      .parse(await invoke("attachment_version_uri", { id, revision }));
+  },
+  async undoContent(token: string) {
+    return attachmentSchema.parse(
+      await invoke("undo_attachment_content", { token }),
+    );
+  },
+  async downloadRevision(id: string, revision: string) {
+    await invoke("download_attachment_revision", { id, revision });
+  },
   /** The whole text of a small HTML report, for a static file-card still. */
   async html(workspace: string, id: string) {
     return z.string().parse(await invoke("attachment_html", { workspace, id }));
@@ -603,8 +738,14 @@ export const attachments = {
       .min(1)
       .parse(await invoke("attachment_text_first_line", { workspace, id }));
   },
-  mediaUrl(workspace: string, id: string) {
-    return `${convertFileSrc(workspace, "attachment-media")}/${encodeURIComponent(id)}`;
+  mediaUrl(workspace: string, id: string, locator?: string) {
+    const directory = locator?.split("/", 1)[0];
+    const payload = directory?.startsWith("revision-")
+      ? directory.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i)?.[0]
+      : undefined;
+    const url = `${convertFileSrc(workspace, "attachment-media")}/${encodeURIComponent(id)}`;
+    // WebView2 can reuse decoded media for a URL even with a no-store response.
+    return payload ? `${url}?payload=${payload}` : url;
   },
   async driveInfo(id: string) {
     return driveReferenceSchema.parse(await invoke("drive_reference", { id }));
@@ -625,19 +766,22 @@ export const attachments = {
   },
 
   async search(
-    query: {
+    request: {
       search: string;
       state: AttachmentState;
       ticket: string | null;
       limit: number;
       offset: number;
+      includeOwner?: boolean;
     },
     fileType: AttachmentBrowseType = "all",
     tagFilter?: LibraryTagFilter,
   ) {
+    const { includeOwner, ...query } = request;
     return z.array(attachmentSearchResultSchema).parse(
       await invoke("search_attachments", {
         query,
+        ...(includeOwner && { includeOwner }),
         ...(fileType !== "all" && { fileType }),
         ...(tagFilter && { tagFilter }),
       }),
@@ -802,9 +946,9 @@ export const attachments = {
     return z.string().parse(await invoke("attachment_uri", { id }));
   },
   async resolve(uri: string) {
-    return attachmentSchema.parse(
-      await invoke("resolve_attachment_uri", { uri }),
-    );
+    return attachmentSchema
+      .extend({ kept_version: attachmentRevisionSchema.optional() })
+      .parse(await invoke("resolve_attachment_uri", { uri }));
   },
   async forTicket(reference: string) {
     return z

@@ -344,6 +344,690 @@ fn two_desks_writing_the_device_registry_at_once_both_stay_in_it() {
 }
 
 #[test]
+fn merged_links_survive_fresh_sync_and_a_late_source_replacement() {
+    let desks = desks();
+    let (mut first, owner, old) = desks.uploaded("Desk A");
+    let new = first
+        .import_attachment_bytes("target", "notes-final.txt", b"new current", |_, _| true)
+        .unwrap();
+    let kept = first
+        .keep_attachment_version(&old, None, "Reviewed", None, None)
+        .unwrap();
+    let prior_pin = first.attachment_version_uri(&old, &kept.id).unwrap();
+    let old_uri = first.attachment_uri(&old).unwrap();
+    let new_uri = first.attachment_uri(&new.id).unwrap();
+    let path = desks.directory.path().join("edited.txt");
+    std::fs::write(&path, b"frozen OLD").unwrap();
+    first.update_attachment_content(&old, &path, None).unwrap();
+    first.set_attachment_tag(&old, "source", true).unwrap();
+    first.set_attachment_tag(&new.id, "target", true).unwrap();
+    first.sync_now(&desks.remote).unwrap();
+    let mut stale = desks.joined("Stale", AttachmentDownload::Automatic);
+    stale.sync_now(&desks.remote).unwrap();
+
+    let merged = first
+        .merge_attachment(&old, &new.id, Some("codex"))
+        .unwrap();
+    let merged_pin = first
+        .attachment_version_uri(&new.id, &merged.revision_id)
+        .unwrap();
+    first.sync_now(&desks.remote).unwrap();
+    std::fs::write(&path, b"late replacement").unwrap();
+    stale
+        .update_attachment_content(&old, &path, Some("codex"))
+        .unwrap();
+    stale.sync_now(&desks.remote).unwrap();
+    first.sync_now(&desks.remote).unwrap();
+
+    let mut fresh = desks.joined("Fresh", AttachmentDownload::Automatic);
+    fresh.sync_now(&desks.remote).unwrap();
+    for workspace in [&first, &stale, &fresh] {
+        let bytes =
+            |link: &str| std::fs::read(workspace.attachment_open_path(link).unwrap()).unwrap();
+        assert_eq!(bytes(&old_uri), b"frozen OLD");
+        assert_eq!(bytes(&prior_pin), BYTES);
+        assert_eq!(bytes(&merged_pin), b"frozen OLD");
+        assert_eq!(bytes(&new_uri), b"new current");
+        assert_eq!(workspace.ticket_attachments(&owner).unwrap()[0].id, old);
+        assert_eq!(workspace.attachment_tags(&new.id).unwrap(), ["target"]);
+        assert!(workspace.attachment_tags(&old).unwrap().is_empty());
+        let history = workspace.attachment_history(&new.id).unwrap();
+        assert!(history.iter().any(|entry| {
+            entry
+                .merged_source
+                .as_ref()
+                .is_some_and(|source| source.id == old && source.tags == ["source"])
+        }));
+    }
+    let (_, manifest) = desks.file(&RemoteKey::new(RemoteKind::Devices, "attachments"));
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    assert_eq!(manifest["format"], 4);
+
+    first.undo_attachment_merge(&merged).unwrap();
+    first.sync_now(&desks.remote).unwrap();
+    fresh.sync_now(&desks.remote).unwrap();
+    assert_eq!(
+        std::fs::read(fresh.attachment_open_path(&merged_pin).unwrap()).unwrap(),
+        b"frozen OLD"
+    );
+    assert_eq!(
+        std::fs::read(fresh.attachment_open_path(&old_uri).unwrap()).unwrap(),
+        b"late replacement"
+    );
+    assert_eq!(fresh.attachment_tags(&old).unwrap(), ["source"]);
+}
+
+#[test]
+fn a_synced_merge_does_not_block_finishing_an_existing_local_purge() {
+    let desks = desks();
+    let mut writer = desks.desk("Writer");
+    let source = writer
+        .import_attachment_bytes("source", "source.txt", BYTES, |_, _| true)
+        .unwrap();
+    let target = writer
+        .import_attachment_bytes("target", "target.txt", b"target", |_, _| true)
+        .unwrap();
+    writer
+        .sync_upload_workspace(&desks.remote, "ticketd Home")
+        .unwrap();
+    writer.sync_now(&desks.remote).unwrap();
+
+    let mut reader = desks.joined("Reader", AttachmentDownload::Automatic);
+    reader.sync_now(&desks.remote).unwrap();
+    reader.quarantine_attachment(&source.id).unwrap();
+    let faults = rusqlite::Connection::open(desks.directory.path().join("Reader")).unwrap();
+    faults
+        .execute_batch(
+            "CREATE TRIGGER fail_purge_completion BEFORE UPDATE OF purge_state ON attachments
+             WHEN new.purge_state = 'purged' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+        )
+        .unwrap();
+    assert!(reader.purge_attachment(&source.id).is_err());
+    assert_eq!(
+        reader.attachment(&source.id).unwrap().purge_state,
+        ticketd_core::AttachmentPurgeState::Pending
+    );
+    faults
+        .execute_batch("DROP TRIGGER fail_purge_completion")
+        .unwrap();
+
+    let merged = writer
+        .merge_attachment(&source.id, &target.id, None)
+        .unwrap();
+    let pin = writer
+        .attachment_version_uri(&target.id, &merged.revision_id)
+        .unwrap();
+    assert!(
+        writer
+            .purge_attachment(&source.id)
+            .unwrap_err()
+            .to_string()
+            .contains("was merged")
+    );
+    writer.sync_now(&desks.remote).unwrap();
+    reader.sync_now(&desks.remote).unwrap();
+    assert!(
+        reader
+            .attachment_history(&target.id)
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry
+                    .merged_source
+                    .as_ref()
+                    .is_some_and(|merged| merged.id == source.id)
+            })
+    );
+
+    for _ in 0..2 {
+        assert_eq!(
+            reader.purge_attachment(&source.id).unwrap().purge_state,
+            ticketd_core::AttachmentPurgeState::Purged
+        );
+    }
+    assert_eq!(
+        std::fs::read(reader.attachment_open_path(&pin).unwrap()).unwrap(),
+        BYTES
+    );
+    reader
+        .backup(desks.directory.path().join("after-purge.sqlite3"))
+        .unwrap();
+}
+
+#[test]
+fn new_pinned_markdown_links_use_the_kept_payload_on_an_on_demand_device() {
+    let desks = desks();
+    let (mut writer, reference, id) = desks.uploaded("Writer");
+    let kept = writer
+        .keep_attachment_version(&id, None, "Reviewed", None, None)
+        .unwrap();
+    let pin = writer.attachment_version_uri(&id, &kept.id).unwrap();
+    writer.sync_now(&desks.remote).unwrap();
+
+    let mut reader = desks.joined("Reader", AttachmentDownload::OnOpen);
+    reader.sync_now(&desks.remote).unwrap();
+    reader
+        .download_attachment_revision(&desks.remote, &id, &kept.id)
+        .unwrap();
+    assert!(reader.attachment_open_path(&id).is_err());
+    let brief = format!("[Reviewed file]({pin})");
+    let activity = reader.add_activity(&reference, &brief, None).unwrap();
+    assert_eq!(reader.embedded_attachments(&activity.id).unwrap()[0].id, id);
+    assert_eq!(reader.attachment_version_uri(&id, &kept.id).unwrap(), pin);
+
+    reader.download_attachment(&desks.remote, &id).unwrap();
+    std::fs::remove_file(reader.attachment_revision_path(&id, &kept.id).unwrap()).unwrap();
+    assert!(reader.attachment_open_path(&id).is_ok());
+    assert!(reader.add_activity(&reference, &brief, None).is_err());
+    assert!(reader.attachment_version_uri(&id, &kept.id).is_err());
+}
+
+#[test]
+fn a_fresh_device_recovers_current_and_historical_file_payloads() {
+    let desks = desks();
+    let (mut a, reference, id) = desks.uploaded("Desk A");
+    let uri = a.attachment_uri(&id).unwrap();
+    let source = desks.directory.path().join("replacement.txt");
+    std::fs::write(&source, b"new bytes").unwrap();
+    a.update_attachment_content(&id, &source, Some("codex"))
+        .unwrap();
+    a.sync_now(&desks.remote).unwrap();
+
+    let mut b = desks.joined("Desk B", AttachmentDownload::Automatic);
+    b.sync_now(&desks.remote).unwrap();
+    assert_eq!(b.resolve_attachment_uri(&uri).unwrap().id, id);
+    assert_eq!(b.ticket_attachments(&reference).unwrap().len(), 1);
+    assert_eq!(
+        std::fs::read(b.attachment_open_path(&id).unwrap()).unwrap(),
+        b"new bytes"
+    );
+    let history = b.attachment_history(&id).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(
+        std::fs::read(b.attachment_revision_path(&id, &history[1].id).unwrap()).unwrap(),
+        BYTES
+    );
+    let (_, manifest) = desks.file(&RemoteKey::new(RemoteKind::Devices, "attachments"));
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    assert_eq!(manifest["format"], 3);
+}
+
+#[test]
+fn a_fresh_device_opens_a_migrated_kept_link_without_a_replacement() {
+    let desks = desks();
+    let path = desks.directory.path().join("Desk A");
+    let id =
+        crate::support::old_workspace::workspace_with_attachment(&path, 130, "review.txt", BYTES);
+    let mut first = desks.desk("Desk A");
+    let pin = first.attachment_version_uri(&id, &id).unwrap();
+    let uri = first.attachment_uri(&id).unwrap();
+    first
+        .sync_upload_workspace(&desks.remote, "ticketd Home")
+        .unwrap();
+    first.sync_now(&desks.remote).unwrap();
+
+    let mut fresh = desks.joined("Desk B", AttachmentDownload::Automatic);
+    assert_eq!(fresh.sync_now(&desks.remote).unwrap().recovery, None);
+    assert_eq!(
+        std::fs::read(fresh.attachment_open_path(&uri).unwrap()).unwrap(),
+        BYTES,
+    );
+    assert_eq!(
+        std::fs::read(fresh.attachment_open_path(&pin).unwrap()).unwrap(),
+        BYTES,
+    );
+    let history = fresh.attachment_history(&id).unwrap();
+    let [version] = history.as_slice() else {
+        panic!("migration should preserve a single kept version");
+    };
+    assert_eq!(version.id, id);
+    assert_eq!(version.label.as_deref(), Some("v1"));
+}
+
+#[test]
+fn synced_expiry_reclaims_stale_bytes_and_keeps_a_fresh_device_from_fetching_them() {
+    let desks = desks();
+    let (mut a, _, id) = desks.uploaded("Desk A");
+    let source = desks.directory.path().join("replacement.txt");
+    let first = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    for (days, bytes) in [(0, b"first".as_slice()), (10, b"current".as_slice())] {
+        std::fs::write(&source, bytes).unwrap();
+        a.update_attachment_content_at(
+            &id,
+            &source,
+            Some("codex"),
+            first + chrono::Duration::days(days),
+        )
+        .unwrap();
+    }
+    a.sync_now(&desks.remote).unwrap();
+
+    let mut stale = desks.joined("Desk B", AttachmentDownload::Automatic);
+    stale.sync_now(&desks.remote).unwrap();
+    let earlier = stale.attachment_history(&id).unwrap()[1].id.clone();
+    let old_path = stale.attachment_revision_path(&id, &earlier).unwrap();
+
+    a.upkeep(Some(&(first + chrono::Duration::days(40)).to_rfc3339()))
+        .unwrap();
+    a.sync_now(&desks.remote).unwrap();
+    let (_, manifest) = desks.file(&RemoteKey::new(RemoteKind::Devices, "attachments"));
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    assert_eq!(manifest["format"], 3);
+    assert!(manifest["histories"][&id]["entries"][&earlier]["revision"]["expired_at"].is_string());
+    stale.sync_now(&desks.remote).unwrap();
+    assert!(!old_path.exists());
+    assert!(
+        stale.attachment_history(&id).unwrap()[1]
+            .expired_at
+            .is_some()
+    );
+
+    let mut fresh = desks.joined("Desk C", AttachmentDownload::Automatic);
+    assert_eq!(fresh.sync_now(&desks.remote).unwrap().recovery, None);
+    assert!(
+        fresh.attachment_history(&id).unwrap()[1]
+            .expired_at
+            .is_some()
+    );
+    assert!(
+        fresh
+            .download_attachment_revision(&desks.remote, &id, &earlier)
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(fresh.attachment_open_path(&id).unwrap()).unwrap(),
+        b"current"
+    );
+}
+
+#[test]
+fn a_replace_after_observing_a_head_syncs_even_with_a_behind_clock() {
+    let desks = desks();
+    let (mut a, _, id) = desks.uploaded("Desk A");
+    let source = desks.directory.path().join("replacement.txt");
+    let observed_at = chrono::DateTime::parse_from_rfc3339("2099-01-20T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    std::fs::write(&source, b"observed bytes").unwrap();
+    a.update_attachment_content_at(&id, &source, Some("codex"), observed_at)
+        .unwrap();
+    a.sync_now(&desks.remote).unwrap();
+    let observed = a.attachment_history(&id).unwrap()[0].id.clone();
+
+    let mut b = desks.joined("Desk B", AttachmentDownload::Automatic);
+    b.sync_now(&desks.remote).unwrap();
+    assert_eq!(b.attachment_history(&id).unwrap()[0].id, observed);
+    let behind = observed_at - chrono::Duration::days(45);
+    std::fs::write(&source, b"behind-clock bytes").unwrap();
+    b.update_attachment_content_at(&id, &source, Some("codex"), behind)
+        .unwrap();
+    let behind_revision = b.attachment_history(&id).unwrap()[0].id.clone();
+    assert_ne!(behind_revision, observed);
+    assert_eq!(
+        std::fs::read(b.attachment_revision_path(&id, &observed).unwrap()).unwrap(),
+        b"observed bytes"
+    );
+
+    std::fs::write(&source, b"coalesced behind-clock bytes").unwrap();
+    b.update_attachment_content_at(
+        &id,
+        &source,
+        Some("codex"),
+        behind + chrono::Duration::minutes(9),
+    )
+    .unwrap();
+    assert_eq!(b.attachment_history(&id).unwrap()[0].id, behind_revision);
+    b.sync_now(&desks.remote).unwrap();
+
+    a.sync_now(&desks.remote).unwrap();
+    let mut fresh = desks.joined("Desk C", AttachmentDownload::Automatic);
+    fresh.sync_now(&desks.remote).unwrap();
+    for workspace in [&a, &fresh] {
+        assert_eq!(
+            workspace.attachment_history(&id).unwrap()[0].id,
+            behind_revision
+        );
+        assert_eq!(
+            std::fs::read(workspace.attachment_open_path(&id).unwrap()).unwrap(),
+            b"coalesced behind-clock bytes"
+        );
+        assert_eq!(
+            std::fs::read(workspace.attachment_revision_path(&id, &observed).unwrap()).unwrap(),
+            b"observed bytes"
+        );
+    }
+
+    std::fs::write(&source, b"first bytes after the window").unwrap();
+    b.update_attachment_content_at(
+        &id,
+        &source,
+        Some("codex"),
+        behind + chrono::Duration::minutes(10),
+    )
+    .unwrap();
+    assert_ne!(b.attachment_history(&id).unwrap()[0].id, behind_revision);
+}
+
+#[test]
+fn a_skewed_desktop_cannot_expire_the_elected_current_revision() {
+    let desks = desks();
+    let (mut a, _, id) = desks.uploaded("Desk A");
+    let source = desks.directory.path().join("replacement.txt");
+    let elected_at = chrono::DateTime::parse_from_rfc3339("2099-01-20T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    std::fs::write(&source, b"elected bytes").unwrap();
+    a.update_attachment_content_at(&id, &source, Some("codex"), elected_at)
+        .unwrap();
+    a.sync_now(&desks.remote).unwrap();
+    let elected = a.attachment_history(&id).unwrap()[0].id.clone();
+
+    let mut skewed = desks.joined("Desk B", AttachmentDownload::Automatic);
+    skewed.sync_now(&desks.remote).unwrap();
+
+    // Desk B has the first payload of this revision. Desk A coalesces a later save
+    // into the same revision while Desk B is still working from the old payload.
+    std::fs::write(&source, b"coalesced elected bytes").unwrap();
+    a.update_attachment_content_at(
+        &id,
+        &source,
+        Some("codex"),
+        elected_at + chrono::Duration::minutes(2),
+    )
+    .unwrap();
+    assert_eq!(a.attachment_history(&id).unwrap()[0].id, elected);
+    a.sync_now(&desks.remote).unwrap();
+
+    std::fs::write(&source, b"older peer bytes").unwrap();
+    let peer_time = elected_at - chrono::Duration::days(10);
+    skewed
+        .update_attachment_content_at(&id, &source, Some("codex"), peer_time)
+        .unwrap();
+    skewed
+        .upkeep(Some(&(peer_time + chrono::Duration::days(30)).to_rfc3339()))
+        .unwrap();
+    assert!(
+        skewed.attachment_history(&id).unwrap()[1]
+            .expired_at
+            .is_some()
+    );
+    skewed.sync_now(&desks.remote).unwrap();
+
+    let mut fresh = desks.joined("Desk C", AttachmentDownload::Automatic);
+    assert_eq!(fresh.sync_now(&desks.remote).unwrap().recovery, None);
+    for workspace in [&skewed, &fresh] {
+        let history = workspace.attachment_history(&id).unwrap();
+        assert_eq!(history[0].id, elected);
+        assert!(history[0].expired_at.is_none());
+        assert_eq!(
+            std::fs::read(workspace.attachment_open_path(&id).unwrap()).unwrap(),
+            b"coalesced elected bytes"
+        );
+    }
+}
+
+#[test]
+fn a_file_first_synced_after_expiry_still_has_its_timeline_and_current_bytes() {
+    let desks = desks();
+    let mut a = desks.desk("Desk A");
+    let original = a
+        .import_attachment_bytes("request", "first.txt", BYTES, |_, _| true)
+        .unwrap();
+    let source = desks.directory.path().join("updated.txt");
+    std::fs::write(&source, b"current").unwrap();
+    let replacement = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    a.update_attachment_content_at(&original.id, &source, Some("codex"), replacement)
+        .unwrap();
+    a.upkeep(Some(
+        &(replacement + chrono::Duration::days(30)).to_rfc3339(),
+    ))
+    .unwrap();
+    a.sync_upload_workspace(&desks.remote, "ticketd Home")
+        .unwrap();
+    a.sync_now(&desks.remote).unwrap();
+
+    let mut fresh = desks.joined("Desk B", AttachmentDownload::Automatic);
+    assert_eq!(fresh.sync_now(&desks.remote).unwrap().recovery, None);
+    let timeline = fresh.attachment_history(&original.id).unwrap();
+    assert_eq!(timeline.len(), 2);
+    assert_eq!(timeline[1].id, original.id);
+    assert!(timeline[1].expired_at.is_some());
+    assert_eq!(
+        std::fs::read(fresh.attachment_open_path(&original.id).unwrap()).unwrap(),
+        b"current"
+    );
+}
+
+#[test]
+fn pinned_file_link_and_current_resolve_on_a_fresh_device_after_keep() {
+    let desks = desks();
+    let (mut first, _, id) = desks.uploaded("Writer");
+    let kept = first
+        .keep_attachment_version(&id, None, "Exact upload", None, None)
+        .unwrap();
+    let pin = first.attachment_version_uri(&id, &kept.id).unwrap();
+    let bare = first.attachment_uri(&id).unwrap();
+    assert_eq!(
+        first
+            .attachment_history(&id)
+            .unwrap()
+            .iter()
+            .filter(|version| version.current)
+            .count(),
+        1
+    );
+    let source = desks.directory.path().join("later.txt");
+    std::fs::write(&source, b"later").unwrap();
+    first.update_attachment_content(&id, &source, None).unwrap();
+    assert_eq!(first.sync_now(&desks.remote).unwrap().recovery, None);
+    let mut second = desks.joined("Reader", AttachmentDownload::Automatic);
+    assert_eq!(second.sync_now(&desks.remote).unwrap().recovery, None);
+    assert_eq!(
+        std::fs::read(second.attachment_open_path(&pin).unwrap()).unwrap(),
+        BYTES
+    );
+    assert_eq!(
+        std::fs::read(second.attachment_open_path(&bare).unwrap()).unwrap(),
+        b"later"
+    );
+}
+
+#[test]
+fn oversized_attachment_history_syncs_and_remains_readable_on_a_fresh_desktop() {
+    let desks = desks();
+    let (mut writer, reference, id) = desks.uploaded("Writer");
+    // A synthetic label crosses the real limit without creating thousands of payloads.
+    let label = "a".repeat(8 * 1024 * 1024);
+    let kept = writer
+        .keep_attachment_version(&id, None, &label, None, None)
+        .unwrap();
+    let pinned = writer.attachment_version_uri(&id, &kept.id).unwrap();
+    let source = desks.directory.path().join("later.txt");
+    std::fs::write(&source, b"new bytes").unwrap();
+    writer
+        .update_attachment_content(&id, &source, None)
+        .unwrap();
+    assert_eq!(writer.sync_now(&desks.remote).unwrap().recovery, None);
+
+    let root_key = RemoteKey::new(RemoteKind::Devices, "attachments");
+    let (_, root) = desks.file(&root_key);
+    assert!(root.len() <= 8 * 1024 * 1024, "oversized manifest root");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&root).unwrap()["format"],
+        5
+    );
+    retitle(&mut writer, &reference, "Still syncing");
+    assert_eq!(writer.sync_now(&desks.remote).unwrap().recovery, None);
+
+    let mut reader = desks.joined("Reader", AttachmentDownload::Automatic);
+    assert_eq!(reader.sync_now(&desks.remote).unwrap().recovery, None);
+    assert_eq!(titles(&reader), ["Still syncing"]);
+    assert_eq!(
+        std::fs::read(reader.attachment_open_path(&id).unwrap()).unwrap(),
+        b"new bytes"
+    );
+    assert_eq!(
+        std::fs::read(reader.attachment_open_path(&pinned).unwrap()).unwrap(),
+        BYTES
+    );
+    assert!(
+        reader
+            .attachment_history(&id)
+            .unwrap()
+            .iter()
+            .any(|version| {
+                version.id == kept.id && version.label.as_deref() == Some(label.as_str())
+            })
+    );
+}
+
+#[test]
+fn retry_reuses_uploaded_manifest_pages_before_committing_the_root() {
+    let desks = desks();
+    let (mut writer, _, id) = desks.uploaded("Writer");
+    let kept = writer
+        .keep_attachment_version(&id, None, &"b".repeat(8 * 1024 * 1024), None, None)
+        .unwrap();
+    let pinned = writer.attachment_version_uri(&id, &kept.id).unwrap();
+    let folder = desks.folder();
+    let root = RemoteKey::new(RemoteKind::Devices, "attachments");
+    let original = desks.remote.stored_versions(&folder)[&root].clone();
+    // The kept payload goes up first. Lose the response to the first page write.
+    desks
+        .remote
+        .drop_write(2, RemoteError::Other("response lost".into()));
+    let _ = writer.sync_now(&desks.remote);
+    let interrupted = desks.remote.stored_versions(&folder);
+    assert_eq!(interrupted[&root], original);
+    let (page, version) = interrupted
+        .iter()
+        .find(|(key, _)| key.kind == RemoteKind::Devices && key.id.starts_with("content-page-"))
+        .unwrap();
+
+    assert_eq!(writer.sync_now(&desks.remote).unwrap().recovery, None);
+    let committed = desks.remote.stored_versions(&folder);
+    assert_ne!(committed[&root], original);
+    assert_eq!(&committed[page], version);
+    let mut reader = desks.joined("Reader", AttachmentDownload::Automatic);
+    assert_eq!(reader.sync_now(&desks.remote).unwrap().recovery, None);
+    assert_eq!(
+        std::fs::read(reader.attachment_open_path(&pinned).unwrap()).unwrap(),
+        BYTES
+    );
+}
+
+#[test]
+fn incoming_file_replacement_waits_for_a_local_quarantine_to_be_restored_or_purged() {
+    let desks = desks();
+    let mut a = desks.desk("Desk A");
+    let file = a
+        .import_attachment_bytes("request", "original.txt", BYTES, |_, _| true)
+        .unwrap();
+    let id = &file.id;
+    a.sync_upload_workspace(&desks.remote, "ticketd Home")
+        .unwrap();
+    a.sync_now(&desks.remote).unwrap();
+
+    let mut b = desks.joined("Desk B", AttachmentDownload::Automatic);
+    b.sync_now(&desks.remote).unwrap();
+    let mut c = desks.joined("Desk C", AttachmentDownload::Automatic);
+    c.sync_now(&desks.remote).unwrap();
+    b.quarantine_attachment(id).unwrap();
+    c.quarantine_attachment(id).unwrap();
+
+    let source = desks.directory.path().join("replacement.txt");
+    std::fs::write(&source, b"new bytes").unwrap();
+    a.update_attachment_content(id, &source, Some("codex"))
+        .unwrap();
+    a.sync_now(&desks.remote).unwrap();
+    b.sync_now(&desks.remote).unwrap();
+    c.sync_now(&desks.remote).unwrap();
+
+    assert_eq!(b.attachment(id).unwrap().locator, file.locator);
+    assert_eq!(c.attachment(id).unwrap().locator, file.locator);
+    let purged = c.purge_attachment(id).unwrap();
+    assert_eq!(
+        purged.purge_state,
+        ticketd_core::AttachmentPurgeState::Purged
+    );
+    c.sync_now(&desks.remote).unwrap();
+    assert!(c.attachment_open_path(id).is_err());
+
+    b.restore_attachment(id).unwrap();
+    b.sync_now(&desks.remote).unwrap();
+    assert_eq!(
+        std::fs::read(b.attachment_open_path(id).unwrap()).unwrap(),
+        b"new bytes",
+    );
+    let history = b.attachment_history(id).unwrap();
+    assert_eq!(
+        std::fs::read(b.attachment_revision_path(id, &history[1].id).unwrap()).unwrap(),
+        BYTES,
+    );
+}
+
+#[test]
+fn an_unreadable_remote_revision_does_not_block_other_history() {
+    let desks = desks();
+    let (mut a, _, uploaded) = desks.uploaded("Desk A");
+    let added = a
+        .import_attachment_bytes("other", "notes.txt", BYTES, |_, _| true)
+        .unwrap()
+        .id;
+    // The manifest visits IDs in sorted order: the unavailable history comes first.
+    let (failed, other) = if uploaded < added {
+        (uploaded, added)
+    } else {
+        (added, uploaded)
+    };
+    let source = desks.directory.path().join("replacement.txt");
+    std::fs::write(&source, b"new bytes").unwrap();
+    for id in [&failed, &other] {
+        a.update_attachment_content(id, &source, Some("codex"))
+            .unwrap();
+    }
+    a.sync_now(&desks.remote).unwrap();
+    let broken_object = RemoteKey::new(RemoteKind::Attachment, &failed);
+
+    for (desk, error) in [
+        ("MISSING", RemoteError::NotFound),
+        (
+            "PROVIDER FAILURE",
+            RemoteError::Other("cannot fetch this object".into()),
+        ),
+    ] {
+        desks.remote.fail_download_for(broken_object.clone(), error);
+        let mut desktop = desks.joined(desk, AttachmentDownload::Automatic);
+        let status = desktop.sync_now(&desks.remote).unwrap();
+
+        assert_eq!(status.recovery, None, "{desk}");
+        let history = desktop.attachment_history(&other).unwrap();
+        assert_eq!(
+            std::fs::read(
+                desktop
+                    .attachment_revision_path(&other, &history[1].id)
+                    .unwrap()
+            )
+            .unwrap(),
+            BYTES,
+            "{desk}",
+        );
+        let unavailable = desktop.attachment_history(&failed).unwrap();
+        assert!(
+            desktop
+                .attachment_revision_path(&failed, &unavailable[1].id)
+                .is_err(),
+            "{desk}"
+        );
+        assert!(!unreadable(&desktop).is_empty(), "{desk}");
+    }
+}
+
+#[test]
 fn an_attachment_is_downloaded_on_demand_when_downloads_are_not_automatic() {
     let desks = desks();
     let (_a, reference, attachment) = desks.uploaded("Desk A");
@@ -734,6 +1418,35 @@ fn an_attachment_shows_as_downloading_while_its_bytes_arrive_and_not_downloaded_
         [AttachmentAvailabilityState::Downloading; 2]
     );
     assert_eq!(state(&b), AttachmentAvailabilityState::Downloaded);
+}
+
+#[test]
+fn an_older_download_cannot_mark_replacement_bytes_downloaded() {
+    let desks = desks();
+    let (mut a, _, id) = desks.uploaded("Desk A");
+    let mut b = desks.joined("Desk B", AttachmentDownload::OnOpen);
+    b.sync_now(&desks.remote).unwrap();
+    let source = desks.directory.path().join("replacement.txt");
+    std::fs::write(&source, b"replacement bytes").unwrap();
+    a.update_attachment_content(&id, &source, None).unwrap();
+    a.sync_now(&desks.remote).unwrap();
+
+    let watching = Hooked {
+        remote: desks.remote.clone(),
+        during_download: Box::new(|| {
+            let mut other = Workspace::open(desks.directory.path().join("Desk B")).unwrap();
+            assert_eq!(other.sync_now(&desks.remote).unwrap().recovery, None);
+        }),
+        halfway: None,
+        during_listing: None,
+    };
+    b.download_attachment(&watching, &id).unwrap();
+    b.download_attachment(&desks.remote, &id).unwrap();
+
+    assert_eq!(
+        std::fs::read(b.attachment_open_path(&id).unwrap()).unwrap(),
+        b"replacement bytes"
+    );
 }
 
 #[test]
@@ -1540,7 +2253,7 @@ fn a_record_held_back_by_a_newer_format_file_is_not_a_pending_upload_and_is_put_
     let (version, synced) = desks.file(&key);
     let newer = String::from_utf8(synced)
         .unwrap()
-        .replacen("format: 1\n", "format: 12\n", 1);
+        .replacen("format: 1\n", "format: 999\n", 1);
     desks
         .remote
         .write(

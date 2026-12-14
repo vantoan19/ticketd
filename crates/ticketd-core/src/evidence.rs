@@ -36,8 +36,55 @@ pub struct Evidence {
     pub created_at: String,
     pub updated_at: String,
     pub editing_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<EvidenceVersion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::RecordOrigin>,
+}
+
+/// An earlier state of an evidence item, with the attribution of that save.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceVersion {
+    pub id: String,
+    pub kind: EvidenceKind,
+    pub name: String,
+    pub value: String,
+    pub updated_at: String,
+    pub editing_agent: Option<String>,
+}
+
+impl EvidenceVersion {
+    pub(crate) fn capture(
+        evidence_id: &str,
+        input: EvidenceInput,
+        updated_at: String,
+    ) -> Result<Self, Error> {
+        let mut version = Self {
+            id: String::new(),
+            kind: input.kind,
+            name: input.name,
+            value: input.value,
+            updated_at,
+            editing_agent: input.editing_agent,
+        };
+        // Both desktops can replace the same synced state independently.
+        // Give their shared predecessor the same identity.
+        let public_value = if version.kind == EvidenceKind::Worktree {
+            worktree_label(&version.value)
+        } else {
+            version.value.clone()
+        };
+        let state = serde_json::to_vec(&(
+            evidence_id,
+            version.kind,
+            &version.name,
+            public_value,
+            &version.updated_at,
+            &version.editing_agent,
+        ))?;
+        version.id = Uuid::new_v5(&Uuid::NAMESPACE_OID, &state).to_string();
+        Ok(version)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -93,14 +140,7 @@ pub(crate) fn kind_string(kind: EvidenceKind) -> &'static str {
 }
 pub(crate) fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
     let kind: String = row.get(1)?;
-    let kind = match kind.as_str() {
-        "pull_request" => EvidenceKind::PullRequest,
-        "commit" => EvidenceKind::Commit,
-        "branch" => EvidenceKind::Branch,
-        "worktree" => EvidenceKind::Worktree,
-        "verification" => EvidenceKind::Verification,
-        _ => return Err(rusqlite::Error::InvalidQuery),
-    };
+    let kind = parse_kind(&kind).ok_or(rusqlite::Error::InvalidQuery)?;
     Ok(Evidence {
         id: row.get(0)?,
         kind,
@@ -110,7 +150,25 @@ pub(crate) fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Evidence> {
         updated_at: row.get(5)?,
         editing_agent: row.get(6)?,
         origin: provenance::projected(row, 7)?,
+        versions: serde_json::from_str(&row.get::<_, String>(8)?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                8,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?,
     })
+}
+
+pub(crate) fn parse_kind(kind: &str) -> Option<EvidenceKind> {
+    match kind {
+        "pull_request" => Some(EvidenceKind::PullRequest),
+        "commit" => Some(EvidenceKind::Commit),
+        "branch" => Some(EvidenceKind::Branch),
+        "worktree" => Some(EvidenceKind::Worktree),
+        "verification" => Some(EvidenceKind::Verification),
+        _ => None,
+    }
 }
 pub(crate) fn source(input: &EvidenceInput) -> Option<String> {
     match input.kind {
@@ -154,7 +212,115 @@ pub(crate) fn worktree_label(value: &str) -> String {
 
 fn columns() -> String {
     let origin = provenance::projection(Kind::Evidence, "e.id", "e.ticket_id");
-    format!("id, kind, name, value, created_at, updated_at, editing_agent, {origin}")
+    format!("id, kind, name, value, created_at, updated_at, editing_agent, {origin}, versions")
+}
+
+pub(crate) fn migrate(conn: &Connection) -> Result<(), Error> {
+    conn.execute_batch(
+        "ALTER TABLE evidence ADD COLUMN versions TEXT NOT NULL DEFAULT '[]';
+         ALTER TABLE plan_evidence ADD COLUMN versions TEXT NOT NULL DEFAULT '[]';",
+    )?;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Owner<'a> {
+    Ticket(&'a str),
+    Plan(&'a str),
+}
+
+impl Owner<'_> {
+    fn table(self) -> (&'static str, &'static str, String) {
+        match self {
+            Self::Ticket(_) => ("evidence", "ticket_id", columns()),
+            Self::Plan(_) => (
+                "plan_evidence",
+                "plan_id",
+                crate::plan_records::EVIDENCE_COLUMNS.into(),
+            ),
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            Self::Ticket(id) | Self::Plan(id) => id,
+        }
+    }
+
+    pub(crate) fn oldest(
+        self,
+        conn: &Connection,
+        input: &EvidenceInput,
+    ) -> Result<Option<Evidence>, Error> {
+        let (table, owner, columns) = self.table();
+        Ok(conn.query_row(
+            &format!("SELECT {columns} FROM {table} e WHERE {owner}=?1 AND kind=?2 AND name=?3 ORDER BY created_at, number LIMIT 1"),
+            params![self.id(), kind_string(input.kind), input.name],
+            row,
+        ).optional()?)
+    }
+
+    pub(crate) fn update(
+        self,
+        conn: &Connection,
+        old: Evidence,
+        input: &EvidenceInput,
+    ) -> Result<bool, Error> {
+        let (table, owner, _) = self.table();
+        let agent = history::clean_agent(input.editing_agent.as_deref());
+        if old.kind == input.kind && old.name == input.name && old.value == input.value {
+            if old.editing_agent.as_deref() != agent {
+                conn.execute(
+                    &format!("UPDATE {table} SET editing_agent=?1 WHERE {owner}=?2 AND id=?3"),
+                    params![agent, self.id(), old.id],
+                )?;
+            }
+            return Ok(false);
+        }
+        let previous = EvidenceVersion::capture(
+            &old.id,
+            EvidenceInput {
+                kind: old.kind,
+                name: old.name,
+                value: old.value,
+                editing_agent: old.editing_agent,
+            },
+            old.updated_at,
+        )?;
+        let mut versions = old.versions;
+        versions.insert(0, previous);
+        let versions = serde_json::to_string(&versions)?;
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET kind=?1, name=?2, value=?3, editing_agent=?4,
+                      updated_at=MAX(strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                                    COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+0.001 seconds'), '')),
+                      versions=?5
+                      WHERE {owner}=?6 AND id=?7"
+            ),
+            params![
+                kind_string(input.kind),
+                input.name,
+                input.value,
+                agent,
+                versions,
+                self.id(),
+                old.id
+            ],
+        )?;
+        Ok(true)
+    }
+
+    pub(crate) fn restore(self, conn: &Connection, item: &Evidence) -> Result<bool, Error> {
+        let (table, owner, _) = self.table();
+        let inserted = conn.execute(
+            &format!("INSERT INTO {table} (id, {owner}, kind, name, value, created_at, updated_at, editing_agent, versions)
+                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO NOTHING"),
+            params![item.id, self.id(), kind_string(item.kind), item.name, item.value,
+                item.created_at, item.updated_at, item.editing_agent, serde_json::to_string(&item.versions)?],
+        )?;
+        Ok(inserted != 0)
+    }
 }
 
 fn get(conn: &Connection, ticket: &str, id: &str) -> Result<Evidence, Error> {
@@ -190,9 +356,21 @@ impl Workspace {
         reference: &str,
         input: EvidenceInput,
     ) -> Result<Evidence, Error> {
+        self.record_evidence(reference, input, false)
+    }
+
+    pub fn record_evidence(
+        &mut self,
+        reference: &str,
+        input: EvidenceInput,
+        force_new: bool,
+    ) -> Result<Evidence, Error> {
         validate(&input)?;
         write_scope::run(&self.connection, |tx| {
             let ticket = tx.editable(reference)?;
+            if !force_new && let Some(old) = Owner::Ticket(&ticket).oldest(tx, &input)? {
+                return edit(tx, &ticket, old, &input);
+            }
             let id = Uuid::new_v4().to_string();
             let created_at = tx.query_row(
                 "INSERT INTO evidence (id,ticket_id,kind,name,value,editing_agent)
@@ -241,31 +419,14 @@ impl Workspace {
         validate(&input)?;
         write_scope::run(&self.connection, |tx| {
             let ticket = tx.editable(reference)?;
-            let old = get(tx, &ticket, id)?;
-            let content_changed =
-                old.kind != input.kind || old.name != input.name || old.value != input.value;
-            tx.execute("UPDATE evidence SET kind=?1,name=?2,value=?3,editing_agent=?4,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE ticket_id=?5 AND id=?6", params![kind_string(input.kind),input.name,input.value,crate::history::clean_agent(input.editing_agent.as_deref()),ticket,id])?;
-            history::record(
-                tx,
-                &ticket,
-                "evidence",
-                &old.name,
-                &input.name,
-                input.editing_agent.as_deref(),
-            )?;
-            if content_changed {
-                crate::chats::auto_link::record_ticket_write(
-                    tx,
-                    &ticket,
-                    crate::chats::auto_link::AutoWriteOp::Evidence,
-                    false,
-                    None,
-                )?;
-            }
-            get(tx, &ticket, id)
+            edit(tx, &ticket, get(tx, &ticket, id)?, &input)
         })
     }
     pub fn delete_evidence(&mut self, reference: &str, id: &str) -> Result<(), Error> {
+        self.remove_evidence(reference, id).map(|_| ())
+    }
+
+    pub(crate) fn remove_evidence(&mut self, reference: &str, id: &str) -> Result<Evidence, Error> {
         write_scope::run(&self.connection, |tx| {
             let ticket = tx.editable(reference)?;
             let old = get(tx, &ticket, id)?;
@@ -273,7 +434,8 @@ impl Workspace {
                 "DELETE FROM evidence WHERE ticket_id=?1 AND id=?2",
                 params![ticket, id],
             )?;
-            history::record(tx, &ticket, "evidence", &old.name, "", None)
+            history::record(tx, &ticket, "evidence", &old.name, "", None)?;
+            Ok(old)
         })
     }
     pub fn evidence(
@@ -412,4 +574,31 @@ impl Workspace {
         }
         Ok(group_linked_evidence(items))
     }
+}
+
+fn edit(
+    conn: &Connection,
+    ticket: &str,
+    old: Evidence,
+    input: &EvidenceInput,
+) -> Result<Evidence, Error> {
+    let (id, name) = (old.id.clone(), old.name.clone());
+    if Owner::Ticket(ticket).update(conn, old, input)? {
+        history::record(
+            conn,
+            ticket,
+            "evidence",
+            &name,
+            &input.name,
+            input.editing_agent.as_deref(),
+        )?;
+        crate::chats::auto_link::record_ticket_write(
+            conn,
+            ticket,
+            crate::chats::auto_link::AutoWriteOp::Evidence,
+            false,
+            None,
+        )?;
+    }
+    get(conn, ticket, &id)
 }

@@ -20,7 +20,11 @@ use crate::{
     history,
     inbox::LOCAL_PERSON,
     instructions, source,
-    sync::{RecordKind, mark_dirty, ticket_tags},
+    sync::{
+        RecordKind, mark_dirty,
+        merge::{Conflict, merge_part},
+        ticket_tags,
+    },
 };
 
 /// The record kinds that each have their own sync file, in an order that applies a
@@ -127,9 +131,10 @@ const FILE_FORMAT_WITH_TAG_GLYPHS: i64 = 9;
 const FILE_FORMAT_WITH_PLAN_RECORDS: i64 = 10;
 // Desktops that can read Plan records must still leave Project instruction records alone.
 const FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS: i64 = 11;
+const FILE_FORMAT_WITH_EVIDENCE_VERSIONS: i64 = 12;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_EVIDENCE_VERSIONS;
 
 /// The records kept as sections of their ticket's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -581,6 +586,12 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let evidence_versions: &[Field] = match block {
+        Block::Part(SyncPartKind::Evidence) if format >= FILE_FORMAT_WITH_EVIDENCE_VERSIONS => {
+            &[("versions", Type::Texts, false)]
+        }
+        _ => &[],
+    };
     (
         fields
             .iter()
@@ -588,7 +599,8 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             .chain(presentation)
             .chain(project_instructions)
             .chain(group_values)
-            .chain(plan_records),
+            .chain(plan_records)
+            .chain(evidence_versions),
         has_body,
     )
 }
@@ -1011,7 +1023,8 @@ fn write_block(
             FILE_FORMAT_WITH_DOCUMENT_SUMMARY
         }
         _ => 1,
-    };
+    }
+    .max(at_least);
     let (schema, has_body) = shape(block, format);
     let quote = |text: &str| match labels.get(text) {
         Some(label) => format!("{} # {label}", quote(text)),
@@ -1388,7 +1401,13 @@ impl SyncRecord {
     fn to_text(&self, labels: &Labels) -> String {
         let mut out = String::new();
         let block = Block::Record(self.kind);
-        let at_least = if self.kind == SyncKind::Plan && !self.parts.is_empty() {
+        let at_least = if self
+            .parts
+            .iter()
+            .any(|part| part.fields.contains_key("versions"))
+        {
+            FILE_FORMAT_WITH_EVIDENCE_VERSIONS
+        } else if self.kind == SyncKind::Plan && !self.parts.is_empty() {
             FILE_FORMAT_WITH_PLAN_RECORDS
         } else {
             1
@@ -1399,7 +1418,7 @@ impl SyncRecord {
         for part in parts {
             out.push_str(&format!("<!-- ticketd:{} -->\n", part.kind.name()));
             let block = Block::Part(part.kind);
-            write_block(&mut out, block, &part.id, &part.fields, labels, 1);
+            write_block(&mut out, block, &part.id, &part.fields, labels, at_least);
         }
         out
     }
@@ -1439,8 +1458,8 @@ impl SyncRecord {
         for (part, block) in blocks(file)? {
             let (mut entries, body) = read_block(&block)?;
             match (part, &mut record) {
-                (Some(kind), Some((SyncRecord { parts, .. }, _))) => {
-                    let (id, fields) = typed(Block::Part(kind), LATEST_FILE_FORMAT, entries, body)?;
+                (Some(kind), Some((SyncRecord { parts, .. }, format))) => {
+                    let (id, fields) = typed(Block::Part(kind), *format, entries, body)?;
                     parts.push(SyncPart { kind, id, fields });
                 }
                 _ => {
@@ -1530,7 +1549,7 @@ impl SyncRecord {
                 .entry("instruction_mode".into())
                 .or_insert_with(|| SyncValue::Text(InstructionMode::default().as_str().to_owned()));
         }
-        redact_worktree_paths(&mut record.parts);
+        redact_worktree_paths(&mut record.parts)?;
         if record.kind == SyncKind::TicketTagLayout {
             ticket_tags::canonicalize_layout(&mut record, format >= FILE_FORMAT_WITH_SCOPED_TAGS)?;
         }
@@ -1608,6 +1627,9 @@ impl SyncRecord {
                 &part.id,
                 &part.fields,
             )?;
+            if part.kind == SyncPartKind::Evidence {
+                evidence_versions(part)?;
+            }
             if !seen.insert(&part.id) {
                 return Err(bad(format!("section id '{}' is used twice", part.id)));
             }
@@ -1846,7 +1868,18 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
     }
     let mut record = read_record_before_source_presentation(c, kind, id)?;
     if let Some(record) = &mut record {
-        redact_worktree_paths(&mut record.parts);
+        for part in &mut record.parts {
+            if part.kind != SyncPartKind::Evidence {
+                continue;
+            }
+            let (table, _) = part_table(kind, part.kind);
+            let versions = read_evidence_versions(c, table, &part.id)?;
+            if !versions.is_empty() {
+                part.fields
+                    .insert("versions".into(), version_set(versions)?);
+            }
+        }
+        redact_worktree_paths(&mut record.parts)?;
         if ticket_tags::collection(record.kind).is_some() {
             ticket_tags::read_assignments(c, record)?;
         }
@@ -1884,12 +1917,189 @@ fn worktree_label(part: &SyncPart) -> Option<String> {
     }
 }
 
-fn redact_worktree_paths(parts: &mut [SyncPart]) {
+pub(crate) fn merge_evidence_part(
+    base: Option<&SyncPart>,
+    local: &SyncPart,
+    remote: &SyncPart,
+) -> Result<(SyncPart, Vec<Conflict>), Error> {
+    let remote_head = if let Some(base) = base
+        && already_archived_evidence(base, remote)?
+    {
+        // An exact earlier save carried forward by an older peer is not a new edit.
+        base
+    } else {
+        remote
+    };
+    let (mut part, conflicts) = merge_part(base, local, remote_head);
+    let concurrent_saves = base.is_none_or(|base| {
+        !same_evidence_content(base, local) && !same_evidence_content(base, remote_head)
+    });
+
+    // History is append-only while the evidence exists. Old peers can omit
+    // history they never received.
+    let sources = base.into_iter().chain([local, remote]);
+    let versions: BTreeSet<_> = sources
+        .clone()
+        .filter_map(evidence_version_entries)
+        .flatten()
+        .cloned()
+        .collect();
+    if !versions.is_empty() {
+        part.fields
+            .insert("versions".into(), SyncValue::Set(versions));
+    }
+    for source in sources {
+        archive_displaced_evidence(&mut part, source)?;
+    }
+    if concurrent_saves {
+        let current = evidence_snapshot(&part)?;
+        for source in [local, remote] {
+            let saved = evidence_snapshot(source)?;
+            if saved != current {
+                archive_evidence_save(&mut part, saved)?;
+            }
+        }
+    }
+    Ok((part, conflicts))
+}
+
+fn evidence_snapshot(part: &SyncPart) -> Result<crate::EvidenceVersion, Error> {
+    let field = |name| text(&part.fields, name);
+    let missing = || bad("incomplete evidence state");
+    crate::EvidenceVersion::capture(
+        &part.id,
+        crate::EvidenceInput {
+            kind: field("kind")
+                .and_then(crate::evidence::parse_kind)
+                .ok_or_else(missing)?,
+            name: field("name").ok_or_else(missing)?.to_owned(),
+            value: field("value").ok_or_else(missing)?.to_owned(),
+            editing_agent: field("agent").map(str::to_owned),
+        },
+        field("updated_at").ok_or_else(missing)?.to_owned(),
+    )
+}
+
+fn archive_evidence_save(
+    part: &mut SyncPart,
+    mut version: crate::EvidenceVersion,
+) -> Result<(), Error> {
+    redact_version(&mut version);
+    let entry = serde_json::to_string(&version)?;
+    let versions = part
+        .fields
+        .entry("versions".into())
+        .or_insert_with(|| SyncValue::Set(BTreeSet::new()));
+    let SyncValue::Set(versions) = versions else {
+        return Err(bad("invalid evidence versions"));
+    };
+    versions.insert(entry);
+    Ok(())
+}
+
+pub(crate) const EVIDENCE_CONTENT_FIELDS: [&str; 3] = ["kind", "name", "value"];
+
+fn evidence_version_entries(part: &SyncPart) -> Option<&BTreeSet<String>> {
+    match part.fields.get("versions") {
+        Some(SyncValue::Set(entries)) => Some(entries),
+        _ => None,
+    }
+}
+
+/// An older client can write an unchanged evidence state it had already read
+/// while a newer client publishes a paged save. That exact state is already in
+/// the newer client's history. An authored return to its value has a new time.
+fn already_archived_evidence(base: &SyncPart, incoming: &SyncPart) -> Result<bool, Error> {
+    let Some(versions) = evidence_version_entries(base) else {
+        return Ok(false);
+    };
+    let incoming_snapshot = evidence_snapshot(incoming)?;
+    Ok(versions.contains(&serde_json::to_string(&incoming_snapshot)?))
+}
+
+fn same_evidence_content(left: &SyncPart, right: &SyncPart) -> bool {
+    EVIDENCE_CONTENT_FIELDS
+        .iter()
+        .all(|name| left.fields.get(*name) == right.fields.get(*name))
+}
+
+pub(crate) fn archive_displaced_evidence(
+    part: &mut SyncPart,
+    previous: &SyncPart,
+) -> Result<(), Error> {
+    if same_evidence_content(part, previous)
+        && part.fields.get("agent") == previous.fields.get("agent")
+    {
+        return Ok(());
+    }
+    archive_evidence_save(part, evidence_snapshot(previous)?)
+}
+
+fn read_evidence_versions(
+    c: &Connection,
+    table: &str,
+    id: &str,
+) -> Result<Vec<crate::EvidenceVersion>, Error> {
+    let stored: String = c.query_row(
+        &format!("SELECT versions FROM {table} WHERE id = ?1"),
+        [id],
+        |row| row.get(0),
+    )?;
+    Ok(serde_json::from_str(&stored)?)
+}
+
+fn evidence_versions(part: &SyncPart) -> Result<Vec<crate::EvidenceVersion>, Error> {
+    let Some(items) = evidence_version_entries(part) else {
+        return Ok(Vec::new());
+    };
+    let mut versions = Vec::new();
+    for item in items {
+        let version: crate::EvidenceVersion =
+            serde_json::from_str(item).map_err(|_| bad("invalid evidence version"))?;
+        if !is_guid(&version.id)
+            || chrono::DateTime::parse_from_rfc3339(&version.updated_at).is_err()
+        {
+            return Err(bad("invalid evidence version identity or time"));
+        }
+        // Use the current sync section's rules for stored content. A field-wise
+        // merge can assemble a state that interactive edits would reject.
+        if version.name.trim().is_empty() || version.value.trim().is_empty() {
+            return Err(bad("invalid evidence version content"));
+        }
+        versions.push(version);
+    }
+    versions.sort_by(|a, b| (&b.updated_at, &b.id).cmp(&(&a.updated_at, &a.id)));
+    Ok(versions)
+}
+
+fn version_set(versions: Vec<crate::EvidenceVersion>) -> Result<SyncValue, Error> {
+    Ok(SyncValue::Set(
+        versions
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<Result<_, _>>()?,
+    ))
+}
+
+fn redact_version(version: &mut crate::EvidenceVersion) {
+    if version.kind == crate::EvidenceKind::Worktree {
+        version.value = crate::evidence::worktree_label(&version.value);
+    }
+}
+
+fn redact_worktree_paths(parts: &mut [SyncPart]) -> Result<(), Error> {
     for part in parts {
         if let Some(label) = worktree_label(part) {
             part.fields.insert("value".into(), SyncValue::Text(label));
         }
+        if part.fields.contains_key("versions") {
+            let mut versions = evidence_versions(part)?;
+            versions.iter_mut().for_each(redact_version);
+            part.fields
+                .insert("versions".into(), version_set(versions)?);
+        }
     }
+    Ok(())
 }
 
 /// Format 92 reads tickets without the later source presentation fields.
@@ -2654,24 +2864,51 @@ impl Apply<'_> {
             SyncPartKind::Evidence => {
                 let label = worktree_label(part);
                 let value = label.as_deref().or_else(|| field("value"));
-                // A remote edit to the name or other fields need not replace this
-                // computer's path when the chosen Worktree is the same.
-                let local_value = current
-                    .filter(|part| {
-                        field("kind") == Some("worktree")
-                            && text(&part.fields, "kind") == Some("worktree")
-                            && text(&part.fields, "value") == value
-                    })
-                    .map(|_| {
-                        c.query_row(
+                let current_worktree = current
+                    .filter(|part| text(&part.fields, "kind") == Some("worktree"))
+                    .map(|part| -> Result<_, Error> {
+                        let mut snapshot = evidence_snapshot(part)?;
+                        snapshot.value = c.query_row(
                             &format!("SELECT value FROM {table} WHERE id = ?1"),
                             [&part.id],
-                            |row| row.get::<_, String>(0),
-                        )
+                            |row| row.get(0),
+                        )?;
+                        Ok(snapshot)
                     })
                     .transpose()?;
-                c.execute(&format!("INSERT INTO {table} (id, {column}, kind, name, value, created_at, updated_at, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent"),
-                    params![part.id, owner_id, field("kind"), field("name"), local_value.as_deref().or(value), field("created_at"), field("updated_at"), field("agent")])?;
+                // A remote edit to the name or other fields need not replace this
+                // computer's path when the chosen Worktree is the same.
+                let local_value = current_worktree
+                    .as_ref()
+                    .filter(|snapshot| {
+                        field("kind") == Some("worktree")
+                            && Some(crate::evidence::worktree_label(&snapshot.value).as_str())
+                                == value
+                    })
+                    .map(|snapshot| snapshot.value.as_str());
+                let mut versions = evidence_versions(part)?;
+                let previous = if current.is_some() {
+                    read_evidence_versions(c, table, &part.id)?
+                } else {
+                    Vec::new()
+                };
+                for version in &mut versions {
+                    redact_version(version);
+                    if let Some(local) =
+                        previous
+                            .iter()
+                            .chain(current_worktree.iter())
+                            .find(|local| {
+                                let mut redacted = (*local).clone();
+                                redact_version(&mut redacted);
+                                redacted == *version
+                            })
+                    {
+                        version.value.clone_from(&local.value);
+                    }
+                }
+                c.execute(&format!("INSERT INTO {table} (id, {column}, kind, name, value, created_at, updated_at, editing_agent, versions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent, versions = excluded.versions"),
+                    params![part.id, owner_id, field("kind"), field("name"), local_value.or(value), field("created_at"), field("updated_at"), field("agent"), serde_json::to_string(&versions)?])?;
             }
             SyncPartKind::PlanEvent => {
                 // Applying sync records no event of its own; this is another desktop's.
@@ -2996,6 +3233,9 @@ impl Workspace {
                 return ticket_tags::apply(transaction, record);
             }
             if record.kind == SyncKind::AttachmentTags {
+                if crate::attachment_revisions::merge::active(transaction, &record.id)?.is_some() {
+                    return Ok(Vec::new());
+                }
                 if !ticket_tags::managed_attachment(transaction, &record.id)? {
                     return Ok(vec![MissingTarget {
                         field: "attachment".into(),
@@ -3137,7 +3377,11 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                 "project: name archived\n",
                 "project: name archived workflow_guide\n",
             );
-        assert_eq!(LATEST_FILE_FORMAT, 11);
+        let format_12 = format_11.replace(
+            "<!-- ticketd:evidence -->: kind name value created_at updated_at agent\n",
+            "<!-- ticketd:evidence -->: kind name value created_at updated_at agent versions\n",
+        );
+        assert_eq!(LATEST_FILE_FORMAT, 12);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -3150,6 +3394,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (9, format_9.as_str()),
             (10, format_10.as_str()),
             (11, format_11.as_str()),
+            (12, format_12.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,

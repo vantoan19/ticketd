@@ -144,7 +144,12 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
         let fixture = Connection::open(&backup).unwrap();
         fixture
             .execute_batch(
-                "DROP TABLE chat_observation_receipts;
+                "DROP VIEW active_attachment_merges;
+                 DROP TABLE attachment_merges;
+                 DROP TABLE attachment_revisions;
+                 ALTER TABLE evidence DROP COLUMN versions;
+                 ALTER TABLE plan_evidence DROP COLUMN versions;
+                 DROP TABLE chat_observation_receipts;
                  DROP TABLE chat_workspace_generation;
                  DROP VIEW visible_ticket_history;
                  DROP VIEW portable_record_origins;

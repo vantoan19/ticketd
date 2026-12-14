@@ -94,6 +94,11 @@ ticketd evidence add T-KQ1 --kind branch --name branch --value feature/example
 ticketd evidence list T-KQ1
 ```
 
+Adding evidence with the same owner, kind and name updates the oldest matching
+item. Use `--new` for a separate item or `evidence edit` with a specific evidence
+ID. `evidence list` includes any earlier values in `versions`. Give an add or
+edit a `--request-id` when you may need to retry it.
+
 The first dependency argument blocks the second. For `discovered`, the first
 ticket is the work during which the second was discovered. `related` is symmetric;
 neither contextual relationship affects readiness. Parent/subticket hierarchy

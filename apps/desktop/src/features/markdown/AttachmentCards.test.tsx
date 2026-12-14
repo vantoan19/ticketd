@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,6 +9,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { MarkdownDocument } from "./MarkdownDocument";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -92,6 +95,141 @@ test("a card opens the shared viewer on its exact reference", async () => {
   expect(invoke).toHaveBeenCalledWith("resolve_attachment_uri", {
     uri: uri("log-1"),
   });
+});
+
+test("a kept link shows its label and opens the pinned byte target", async () => {
+  const pinned = {
+    ...log,
+    kept_version: {
+      id: "kept",
+      filename: log.original_filename,
+      size_bytes: log.size_bytes,
+      first_saved_at: null,
+      saved_at: null,
+      author: null,
+      label: "Review copy",
+      current: false,
+    },
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "resolve_attachment_uri") return pinned;
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview")
+      return {
+        attachment: log,
+        status: "available",
+        media_type: "text/plain",
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return null;
+  });
+  render(
+    <MarkdownDocument source={`<${uri("log-1~kept")}>`} attachmentCards />,
+  );
+  const card = await screen.findByRole("button", { name: log.display_name });
+  expect(within(card).getByText("Review copy")).toBeTruthy();
+  fireEvent.click(card);
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("attachment_preview", {
+      workspace: "workspace",
+      id: "log-1~kept",
+    }),
+  );
+});
+
+test("mounted Markdown refreshes current files and keeps the pinned report and its label", async () => {
+  const image = {
+    ...log,
+    id: "image-1",
+    display_name: "retry.png",
+    original_filename: "retry.png",
+    size_bytes: 1024,
+  };
+  const pinned = {
+    ...report,
+    locator: "kept/bytes/report.html",
+    kept_version: {
+      id: "kept",
+      filename: report.original_filename,
+      size_bytes: report.size_bytes,
+      first_saved_at: null,
+      saved_at: null,
+      author: null,
+      label: "Review round 2",
+      current: false,
+    },
+  };
+  const replacement = "4ff1c842-a150-4eb0-be59-1ee179b60612";
+  let generation = "first";
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const input = args as { id?: string; uri?: string };
+    const target = input?.id ?? input?.uri?.split("/").at(-1);
+    const base = target === image.id ? image : report;
+    const directory =
+      generation === "first" ? base.id : `revision-${base.id}-${replacement}`;
+    const file =
+      target === "report-1~kept"
+        ? pinned
+        : {
+            ...base,
+            locator: `${directory}/bytes/${base.original_filename}`,
+          };
+    if (command === "resolve_attachment_uri") return file;
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_html")
+      return `<p>${target === "report-1~kept" ? "kept" : generation} report</p>`;
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        status: target === image.id ? "available" : "unsupported",
+        media_type: target === image.id ? "image/png" : null,
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return null;
+  });
+  const source = [
+    `<${uri(report.id)}>`,
+    `[Review report](${uri("report-1~kept")})`,
+    `![Retry banner](${uri(image.id)})`,
+  ].join("\n\n");
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <MarkdownDocument source={source} attachmentCards />
+    </TestReads>,
+  );
+  const currentCard = await screen.findByRole("button", {
+    name: report.display_name,
+  });
+  const pinnedCard = await screen.findByRole("button", {
+    name: "Review report",
+  });
+  const still = (card: HTMLElement) =>
+    card.querySelector("iframe")?.getAttribute("srcdoc");
+  const inlineImage = await screen.findByRole("img", { name: "Retry banner" });
+  expect(inlineImage.getAttribute("src")).not.toContain("?payload=");
+  await vi.waitFor(() => {
+    expect(still(currentCard)).toContain("first report");
+    expect(still(pinnedCard)).toContain("kept report");
+  });
+
+  generation = "second";
+  act(() => signal.change());
+
+  await vi.waitFor(() => {
+    expect(still(currentCard)).toContain("second report");
+    expect(inlineImage.getAttribute("src")).toContain(
+      `?payload=${replacement}`,
+    );
+  });
+  expect(still(pinnedCard)).toContain("kept report");
+  expect(within(pinnedCard).getByText("Review round 2")).toBeTruthy();
 });
 
 test("without cards, a lone link stays an ordinary link and resolves nothing", () => {

@@ -110,7 +110,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Linked pull request**: A hosted PR attached as a ticket's Implementation evidence (watched on-device); a PR recorded on a Plan is a static row and is not watched.
 
-**Attachment**: A workspace-scoped file identity (display name, original filename, metadata, locator) distinct from Documents and evidence. Local Attachments are immutable snapshots; revisions create new identities. Direct attachments belong to one ticket or Plan under Zero mixing.
+**Attachment**: A workspace-scoped file identity (display name, original filename, metadata, locator) distinct from Documents and evidence. Replacing a Workspace-stored Attachment records a new immutable payload under the same Attachment identity. Direct attachments belong to one ticket or Plan under Zero mixing.
 
 **Files**: Desktop view listing a Workspace's Attachments.
 

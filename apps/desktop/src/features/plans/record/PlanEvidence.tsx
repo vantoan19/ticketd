@@ -39,6 +39,12 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { RecordOriginLine } from "@/features/tickets/RecordOriginLine";
 import { EvidenceValue } from "@/features/tickets/Evidence";
 import {
+  EvidenceVersionsTimeline,
+  EvidenceVersionsTrigger,
+  PullRequestEvidenceVersions,
+} from "@/features/tickets/EvidenceHistory";
+import { useEvidenceHistory } from "@/features/tickets/use-evidence-history";
+import {
   evidenceIcons,
   saveFailure,
   typeNames,
@@ -50,10 +56,11 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import type {
-  Evidence as EvidenceRecord,
-  EvidenceInput,
-  LinkedPullRequest,
+import {
+  client,
+  type Evidence as EvidenceRecord,
+  type EvidenceInput,
+  type LinkedPullRequest,
 } from "@/lib/api/client";
 import type { PlanRecord } from "@/lib/api/plan-records";
 import { plansClient } from "@/lib/api/plans";
@@ -92,6 +99,7 @@ export function PlanEvidence({
 }) {
   const { entries: sources } = useSources();
   const statusLine = useStatusLine();
+  const evidenceHistory = useEvidenceHistory();
   const formId = useId();
   const [expanded, setExpanded] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -103,6 +111,12 @@ export function PlanEvidence({
     null,
   );
   const busy = useRef(false);
+  const request = useRef<{ key: string; id: string } | null>(null);
+  function requestId(key: string) {
+    if (request.current?.key !== key)
+      request.current = { key, id: crypto.randomUUID() };
+    return request.current.id;
+  }
   const [seenRequest, setSeenRequest] = useState(addRequest);
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -184,9 +198,12 @@ export function PlanEvidence({
     if (busy.current) return;
     busy.current = true;
     setPending(true);
+    const id = requestId(JSON.stringify(["save", planId, editing?.id, draft]));
     try {
-      if (editing) await plansClient.editEvidence(planId, editing.id, draft);
-      else await plansClient.addEvidence(planId, draft);
+      if (editing)
+        await plansClient.editEvidence(planId, editing.id, draft, id);
+      else await plansClient.addEvidence(planId, draft, id);
+      request.current = null;
       setComposing(false);
       setEditing(null);
       setDraft(blank);
@@ -203,18 +220,15 @@ export function PlanEvidence({
     if (busy.current) return;
     busy.current = true;
     setPending(true);
+    const id = requestId(JSON.stringify(["delete", planId, item.id]));
     try {
-      await plansClient.deleteEvidence(planId, item.id);
+      await plansClient.deleteEvidence(planId, item.id, id);
+      request.current = null;
       setError(null);
       statusLine.show({
         message: `Removed evidence ${item.name}`,
         undo: async () => {
-          await plansClient.addEvidence(planId, {
-            kind: item.kind,
-            name: item.name,
-            value: item.value,
-            editing_agent: item.editing_agent,
-          });
+          await client.undoEvidenceRemoval(id);
           onChanged();
         },
       });
@@ -324,13 +338,21 @@ export function PlanEvidence({
           <Time value={first.created_at} format="ago" />
           <RecordOriginLine parts={evidenceOriginParts(first)} />
         </div>
+        <PullRequestEvidenceVersions
+          items={link.evidence}
+          history={evidenceHistory}
+        />
       </li>
     );
   }
   function row(item: EvidenceRecord) {
     const Icon = evidenceIcons[item.kind];
     return (
-      <li key={item.id} className="evidence-item">
+      <li
+        key={item.id}
+        className="evidence-item"
+        data-history-open={evidenceHistory.isOpen(item) || undefined}
+      >
         <span
           className="evidence-kind-icon"
           role="img"
@@ -339,7 +361,10 @@ export function PlanEvidence({
           <Icon aria-hidden="true" />
         </span>
         <div className="evidence-item-name">
-          <strong className="block truncate">{item.name}</strong>
+          <div className="evidence-item-title">
+            <strong className="truncate">{item.name}</strong>
+            <EvidenceVersionsTrigger item={item} history={evidenceHistory} />
+          </div>
           <RecordOriginLine parts={evidenceOriginParts(item)} />
         </div>
         <EvidenceValue
@@ -348,11 +373,19 @@ export function PlanEvidence({
           onOpenFailed={openFailed}
         />
         <span className="evidence-item-meta">
-          <Time value={item.created_at} format="ago" />
+          <Time
+            value={item.versions?.length ? item.updated_at : item.created_at}
+            format="ago"
+          />
         </span>
         <span className="evidence-item-actions">
           <span className="evidence-reveal">
-            <CopyButton label="Copy" subject={item.name} text={item.value} />
+            <CopyButton
+              label="Copy"
+              subject={item.name}
+              text={item.value}
+              size="icon-row-action"
+            />
           </span>
           <span className="evidence-reveal">
             <DropdownMenu>
@@ -361,6 +394,7 @@ export function PlanEvidence({
                   tooltipSide="top"
                   type="button"
                   disabled={pending}
+                  size="icon-row-action"
                   label={`Actions for ${item.name}`}
                 >
                   <MoreHorizontal />
@@ -385,6 +419,7 @@ export function PlanEvidence({
             </DropdownMenu>
           </span>
         </span>
+        <EvidenceVersionsTimeline item={item} history={evidenceHistory} />
       </li>
     );
   }

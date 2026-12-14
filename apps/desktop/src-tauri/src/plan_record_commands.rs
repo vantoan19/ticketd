@@ -168,7 +168,11 @@ pub fn add_plan_evidence(
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::AddPlanEvidence { plan_id, input },
+                WriteRequest::AddPlanEvidence {
+                    plan_id,
+                    input,
+                    force_new: false,
+                },
             )
         })
         .map_err(BridgeFailure::from)
@@ -203,7 +207,11 @@ pub fn delete_plan_evidence(
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::DeletePlanEvidence { plan_id, id },
+                WriteRequest::DeletePlanEvidence {
+                    plan_id,
+                    id,
+                    retain_for_undo: true,
+                },
             )
         })
         .map(|_| ())
@@ -329,6 +337,7 @@ mod tests {
             w.write(
                 Some("e1"),
                 WriteRequest::AddPlanEvidence {
+                    force_new: false,
                     plan_id: plan.clone(),
                     input: evidence_input("branch"),
                 },
@@ -353,6 +362,7 @@ mod tests {
         w.write(
             Some("e3"),
             WriteRequest::DeletePlanEvidence {
+                retain_for_undo: false,
                 plan_id: plan.clone(),
                 id: added.id,
             },

@@ -528,7 +528,7 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
   const openPlan = vi.fn();
   render(<AttachmentLibrary onOpenPlan={openPlan} />, { wrapper: TestReads });
   fireEvent.pointerDown(
-    await screen.findByRole("button", { name: "Display" }),
+    await screen.findByRole("button", { name: "More library actions" }),
     { button: 0, ctrlKey: false },
   );
   fireEvent.click(
@@ -889,10 +889,13 @@ test("Group by tag shows individual Files, with one count and the selected previ
   fireEvent.click(within(tiles).getByRole("button", { name: "Before light" }));
   const pane = screen.getByRole("region", { name: "File preview" });
   await within(pane).findByRole("heading", { name: "Before light" });
-  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
-    button: 0,
-    ctrlKey: false,
-  });
+  fireEvent.pointerDown(
+    screen.getByRole("button", { name: "More library actions" }),
+    {
+      button: 0,
+      ctrlKey: false,
+    },
+  );
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Group by tag" }),
   );

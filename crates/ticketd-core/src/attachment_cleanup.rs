@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, path::Path};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -138,6 +138,8 @@ impl Workspace {
             ));
             }
             if file.purge_state == AttachmentPurgeState::Retained {
+                // A synced merge cannot interrupt a purge whose intent has already committed.
+                crate::attachment_revisions::merge::ensure_unmerged(tx, id)?;
                 let usage = crate::attachment_retention::read_usage(tx, id)?;
                 if !usage.eligible {
                     return Err(Error::Attachment("Protected by saved references, recoverable drafts, Undo, Trash or unreviewed legacy drafts; review usage before purging.".into()));
@@ -177,28 +179,19 @@ impl Workspace {
 
     fn delete_purged_bytes(&mut self, file: &Attachment) -> Result<(), Error> {
         let root = self.attachment_directory()?;
-        let relative = quarantine_locator(&file.locator);
-        if uuid::Uuid::parse_str(&file.id).is_err()
-            || file.original_filename.contains(['/', '\\', ':', '\0'])
-            || matches!(file.original_filename.as_str(), "" | "." | "..")
-            || file.locator != format!("{}/bytes/{}", file.id, file.original_filename)
-        {
-            return Err(Error::Attachment(
+        let directory = crate::attachment_revisions::managed_directory(file).ok_or_else(|| {
+            Error::Attachment(
                 "Invalid managed snapshot locator; preserve files and repair metadata.".into(),
-            ));
-        }
+            )
+        })?;
         for path in [
             root.clone(),
-            root.join(&file.id),
-            root.join(&file.id).join("quarantine"),
+            root.join(directory),
+            root.join(directory).join("quarantine"),
         ] {
             crate::attachment_previews::reject_link(&path)
                 .map_err(|error| Error::Attachment(error.message))?;
         }
-        let destination = root.canonicalize()?.join(relative);
-        let parent = destination
-            .parent()
-            .ok_or_else(|| Error::Attachment("invalid managed purge path".into()))?;
         match fs::symlink_metadata(root.join(&file.locator)) {
             Ok(_) => {
                 return Err(Error::Attachment(
@@ -209,19 +202,16 @@ impl Workspace {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        match fs::symlink_metadata(&destination) {
-            Ok(metadata) => {
-                crate::attachment_previews::reject_link(&destination)
-                    .map_err(|error| Error::Attachment(error.message))?;
-                if !metadata.is_file() || Some(metadata.len()) != file.size_bytes {
-                    return Err(Error::Attachment("Quarantined bytes are not the expected regular file; preserve them and review storage.".into()));
-                }
-                fs::remove_file(&destination)?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+        remove_payload(&root, file, "quarantine")?;
+        let history = crate::attachment_revisions::history(&self.connection, file)?;
+        for revision in history
+            .into_iter()
+            .filter(|revision| !revision.entry.current)
+        {
+            let snapshot = revision.snapshot(file.clone());
+            remove_payload(&root, &snapshot, "bytes")?;
+            remove_payload(&root, &snapshot, "quarantine")?;
         }
-        crate::backup_archive::sync_directory(parent)?;
         Ok(())
     }
 
@@ -264,6 +254,7 @@ impl Workspace {
 
     pub(crate) fn quarantine_attachment_locked(&mut self, id: &str) -> Result<Attachment, Error> {
         crate::write_scope::run(&self.connection, |tx| {
+            crate::attachment_revisions::merge::ensure_unmerged(tx, id)?;
             let current = review(tx, id)?;
             if current.attachment.purge_state == AttachmentPurgeState::Purged {
                 return Err(Error::Attachment(purge_unavailable(&current.attachment)));
@@ -297,6 +288,36 @@ impl Workspace {
             let file = attachments::read_attachment(tx, id)?;
             Ok(file)
         })
+    }
+}
+
+pub(crate) fn remove_payload(root: &Path, file: &Attachment, location: &str) -> Result<(), Error> {
+    let directory = crate::attachment_revisions::managed_directory(file).ok_or_else(|| {
+        Error::Attachment(
+            "Invalid managed snapshot locator; preserve files and repair metadata.".into(),
+        )
+    })?;
+    let folder = root.join(directory).join(location);
+    let path = folder.join(&file.original_filename);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) => {
+            for component in [
+                root.to_owned(),
+                root.join(directory),
+                folder.clone(),
+                path.clone(),
+            ] {
+                crate::attachment_previews::reject_link(&component)
+                    .map_err(|error| Error::Attachment(error.message))?;
+            }
+            if !metadata.is_file() || Some(metadata.len()) != file.size_bytes {
+                return Err(Error::Attachment("Stored bytes are not the expected regular file; preserve them and review storage.".into()));
+            }
+            fs::remove_file(path)?;
+            crate::backup_archive::sync_directory(&folder)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 

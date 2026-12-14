@@ -585,7 +585,7 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     await user.click(screen.getByRole("button", { name: "Files" }));
     await user.click(screen.getByRole("radio", { name: "Recent" }));
     await screen.findByRole("button", { name: file.display_name });
-    const more = screen.getByRole("button", { name: "Display" });
+    const more = screen.getByRole("button", { name: "More library actions" });
     more.focus();
     await user.keyboard("{Enter}");
     const cleanupItem = await screen.findByRole("menuitem", {
