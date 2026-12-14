@@ -2283,6 +2283,7 @@ export function Transcript({
   parts,
   actions,
   picked,
+  pickDisabled = false,
   onPick,
   newFrom,
   markerRef,
@@ -2303,6 +2304,7 @@ export function Transcript({
   trail?: ReactNode;
   /** Set while picking history; holds the chosen message ids. */
   picked?: ReadonlySet<string> | undefined;
+  pickDisabled?: boolean;
   onPick?: (id: string, include: boolean) => void;
   newFrom?: string | undefined;
   markerRef?: Ref<HTMLDivElement>;
@@ -2416,6 +2418,7 @@ export function Transcript({
                   <input
                     type="checkbox"
                     checked={picked.has(item.id)}
+                    disabled={pickDisabled}
                     aria-label={
                       item.kind === "user"
                         ? `Include your message: ${excerpt(item.text)}`

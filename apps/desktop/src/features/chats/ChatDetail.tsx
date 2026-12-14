@@ -671,6 +671,8 @@ function Conversation({
   useEffect(() => void arrivals.delete(id), [id]);
   const [resuming, setResuming] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const [submittingPick, setSubmittingPick] = useState(false);
+  const pickInFlight = useRef(false);
   const resumeButton = useRef<HTMLButtonElement>(null);
   const pickCancelButton = useRef<HTMLButtonElement>(null);
   const restorePickFocus = useRef(false);
@@ -728,6 +730,7 @@ function Conversation({
   const turnStartedAt = lastAsk(items);
   const messageBox = useRef<HTMLTextAreaElement>(null);
   const cancelPicking = () => {
+    if (pickInFlight.current) return;
     restorePickFocus.current = true;
     setPicked(null);
   };
@@ -766,6 +769,24 @@ function Conversation({
     // either order. Moving elsewhere while recovery runs keeps focus there.
     if (document.activeElement === document.body) messageBox.current?.focus();
   }, [composerShown, freshStarts]);
+  const resumePicked = () => {
+    if (!picked?.size || pickInFlight.current) return;
+    pickInFlight.current = true;
+    setSubmittingPick(true);
+    void run(
+      client.resume(id, { kind: "picked", ids: [...picked] }),
+      "resume the Chat",
+    )
+      .then(() => {
+        setPicked((current) => (current === picked ? null : current));
+        setFreshStarts((count) => count + 1);
+      })
+      .catch(() => {})
+      .finally(() => {
+        pickInFlight.current = false;
+        setSubmittingPick(false);
+      });
+  };
   const { quotes, remove: removeQuote } = useQuotes(id);
   // A quote added from elsewhere puts the person in the box after it.
   const quoteCount = useRef(quotes.length);
@@ -1360,14 +1381,17 @@ function Conversation({
                 contentRef={content}
                 lead={historyControl}
                 picked={picked ?? undefined}
-                onPick={(itemId, include) =>
+                pickDisabled={submittingPick}
+                onPick={(itemId, include) => {
+                  if (pickInFlight.current) return;
                   setPicked((current) => {
+                    if (!current) return current;
                     const next = new Set(current);
                     if (include) next.add(itemId);
                     else next.delete(itemId);
                     return next;
-                  })
-                }
+                  });
+                }}
               />
             </div>
           </ReadingContext>
@@ -1403,17 +1427,19 @@ function Conversation({
             />
           )}
           <div className="sr-only" aria-live="polite">
-            {pending[0]
-              ? pending.length > 1 && chat.has_composer && !picked && !trashed
-                ? ""
-                : requestLabel(
-                    pending[0],
-                    undefined,
-                    requestAskerTitle(pending[0], chat.sub_agents),
-                  )
-              : chat.stopping
-                ? "Stopping…"
-                : turnStatus(chat, items)}
+            {submittingPick
+              ? "Resuming with picked messages…"
+              : pending[0]
+                ? pending.length > 1 && chat.has_composer && !picked && !trashed
+                  ? ""
+                  : requestLabel(
+                      pending[0],
+                      undefined,
+                      requestAskerTitle(pending[0], chat.sub_agents),
+                    )
+                : chat.stopping
+                  ? "Stopping…"
+                  : turnStatus(chat, items)}
           </div>
           {changeLine && (
             <p className="chat-fine" role="alert">
@@ -1447,6 +1473,7 @@ function Conversation({
                 ref={pickCancelButton}
                 variant="ghost"
                 size="sm"
+                disabled={submittingPick}
                 onClick={cancelPicking}
               >
                 Cancel
@@ -1454,16 +1481,11 @@ function Conversation({
               <Button
                 size="sm"
                 disabled={picked.size === 0}
-                onClick={() =>
-                  quietly(
-                    client
-                      .resume(id, { kind: "picked", ids: [...picked] })
-                      .then(() => setPicked(null)),
-                    "resume the Chat",
-                  )
-                }
+                // Keep focus here so the pane still owns Escape while waiting.
+                aria-disabled={submittingPick || undefined}
+                onClick={resumePicked}
               >
-                Resume
+                {submittingPick ? "Resuming…" : "Resume"}
               </Button>
             </div>
           ) : trashed ? (
@@ -1761,7 +1783,9 @@ function Conversation({
           harness={harness}
           messageCount={messageCount}
           onResume={(history) => client.resume(id, history)}
-          onPickMessages={() => setPicked(new Set())}
+          onPickMessages={() => {
+            if (!pickInFlight.current) setPicked(new Set());
+          }}
           pickReturnFocus={pickCancelButton}
         />
         {saving && (

@@ -3053,6 +3053,77 @@ test("Escape cancels picking messages and returns focus to recovery", async () =
   expect(composer()).toHaveProperty("value", "Keep this draft");
 });
 
+test("a pending picked-history resume keeps the selection until the host replies", async () => {
+  const user = userEvent.setup();
+  const client = await open(
+    one(
+      {
+        id: "c1",
+        title: "Limiter",
+        activity: "failed",
+        problem: { kind: "history_lost", history_recovery: "select_history" },
+      },
+      [youSaid, reply("r1", "Added the limiter.")],
+    ),
+  );
+  const pending = deferred<void>();
+  const resume = vi
+    .spyOn(client, "resume")
+    .mockReturnValueOnce(pending.promise);
+  await user.click(button("Resume in a fresh session…"));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(
+    dialog.getByRole("radio", { name: "Let me pick messages…" }),
+  );
+  await user.click(dialog.getByRole("button", { name: "Resume" }));
+  const included = await screen.findByRole("checkbox", {
+    name: /Include the reply/,
+  });
+  const other = screen.getByRole("checkbox", { name: /Include your message/ });
+  await user.click(included);
+  const submit = button("Resume");
+  act(() => submit.focus());
+  await user.keyboard("{Enter}{Escape}");
+
+  expect(included.isConnected).toBe(true);
+  expect(document.activeElement).toBe(submit);
+  expect(submit).toBe(button("Resuming…"));
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  expect(button("Cancel")).toHaveProperty("disabled", true);
+  expect(other).toHaveProperty("disabled", true);
+  await user.keyboard("{Enter}");
+  fireEvent.click(submit);
+  await user.click(button("Cancel"));
+  await user.click(other);
+  expect(resume).toHaveBeenCalledExactlyOnceWith("c1", {
+    kind: "picked",
+    ids: ["r1"],
+  });
+  expect(other).toHaveProperty("checked", false);
+  expect(included).toHaveProperty("checked", true);
+
+  await act(async () =>
+    pending.reject(new ChatError("failed", "Session refused")),
+  );
+  expect(
+    screen.getByText("Couldn't resume the Chat.").closest('[role="alert"]'),
+  ).toBeTruthy();
+  expect(included).toHaveProperty("checked", true);
+  expect(other).toHaveProperty("disabled", false);
+  expect(button("Cancel")).toHaveProperty("disabled", false);
+  await user.click(other);
+  act(() => button("Resume").focus());
+  await user.keyboard("{Enter}");
+  expect(resume).toHaveBeenNthCalledWith(2, "c1", {
+    kind: "picked",
+    ids: expect.arrayContaining(["r1", "u1"]),
+  });
+  expect(
+    await screen.findByText("Fresh session · started with 2 picked messages"),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(composer());
+});
+
 test.each(["Chat actions", "Actions for Limiter"])(
   "renames the open Chat from %s while the agent works",
   async (opener) => {
