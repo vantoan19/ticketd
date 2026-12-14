@@ -21,6 +21,7 @@ import {
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { useAvailability } from "@/features/sync-review/availability";
 import { attachments, type Attachment } from "@/lib/api/attachments";
+import { useWorkspaceChange } from "@/lib/workspace-change";
 import { chatImageSource, useChatClient, type LinkedRecord } from "./client";
 import {
   ChatFilesContext,
@@ -191,6 +192,8 @@ function LocalProofCard({
   );
 }
 
+type ResolvedAttachment = Awaited<ReturnType<typeof attachments.resolve>>;
+
 function AttachedProofCard({
   uri,
   attachment,
@@ -198,23 +201,23 @@ function AttachedProofCard({
   onOpen,
 }: {
   uri: string;
-  attachment: Attachment;
+  attachment: ResolvedAttachment;
   label: string | undefined;
   onOpen: OpenChatFile;
 }) {
-  const availability = useAvailability(
-    attachment.kind === "local_snapshot" ? [attachment.id] : [],
-  );
-  const storage =
-    attachment.kind === "local_snapshot"
-      ? availability.of(attachment.id)
-      : undefined;
+  const kept = attachment.kept_version;
+  const currentLocal = !kept && attachment.kind === "local_snapshot";
+  const availability = useAvailability(currentLocal ? [attachment.id] : []);
+  const storage = currentLocal ? availability.of(attachment.id) : undefined;
   const here =
-    attachment.kind !== "local_snapshot" ||
     !availability.known ||
     storage === undefined ||
     storage.state === "downloaded";
-  const { ref, still } = useNearStill(attachment, here, "picture-or-pdf");
+  const { ref, still } = useNearStill(
+    kept ? { ...attachment, id: `${attachment.id}~${kept.id}` } : attachment,
+    here,
+    "picture-or-pdf",
+  );
   const title = label || attachment.display_name;
   const meta = fileType(attachment.original_filename);
   const badge =
@@ -307,10 +310,11 @@ function ChatMarkdownProofGroup({
   onOpen: OpenChatFile;
   onOpenWorkspaceFile?: ((path: string) => Promise<void>) | undefined;
 }) {
-  const [resolved, setResolved] = useState<Record<string, Attachment | null>>(
-    {},
-  );
-  const fetchedUrisRef = useRef(new Set<string>());
+  const change = useWorkspaceChange();
+  const [resolved, setResolved] = useState<
+    Record<string, ResolvedAttachment | null>
+  >({});
+  const fetchedUrisRef = useRef(new Map<string, number>());
   const uriKey = [
     ...new Set(
       proofs.flatMap((item) => {
@@ -330,19 +334,19 @@ function ChatMarkdownProofGroup({
     if (!uriKey) return;
     const uris = uriKey
       .split("\0")
-      .filter((uri) => !fetchedUrisRef.current.has(uri));
+      .filter((uri) => fetchedUrisRef.current.get(uri) !== change);
     if (!uris.length) return;
     let active = true;
     for (const uri of uris) {
       void attachments.resolve(uri).then(
         (file) => {
           if (!active) return;
-          fetchedUrisRef.current.add(uri);
+          fetchedUrisRef.current.set(uri, change);
           setResolved((prev) => ({ ...prev, [uri]: file }));
         },
         () => {
           if (!active) return;
-          fetchedUrisRef.current.add(uri);
+          fetchedUrisRef.current.set(uri, change);
           setResolved((prev) => ({ ...prev, [uri]: null }));
         },
       );
@@ -350,7 +354,7 @@ function ChatMarkdownProofGroup({
     return () => {
       active = false;
     };
-  }, [uriKey]);
+  }, [uriKey, change]);
 
   const mediaProofs: MarkdownProofItem[] = [];
   const nonMediaAttachments: Extract<

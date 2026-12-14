@@ -12,6 +12,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { attachments } from "@/lib/api/attachments";
+import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { ChatMarkdown, ChatSendToChatProvider } from "./ChatMarkdown";
 import { ChatFilesContext, SentLinksContext } from "./files";
 import { ChatClientContext, type ChatClient } from "./client";
@@ -303,6 +304,97 @@ test("groups ticketd://attachment/ images without nested buttons and renders Att
     },
     beforeBtn,
   );
+});
+
+test("Chat proof thumbnails show the payload linked by each attachment URI", async () => {
+  const file = {
+    id: "shot",
+    display_name: "Screenshot",
+    original_filename: "shot.png",
+    size_bytes: 1200,
+    kind: "local_snapshot" as const,
+    locator: "shot/bytes/shot.png",
+  };
+  const kept = {
+    ...file,
+    locator: "kept/bytes/shot.png",
+    kept_version: {
+      id: "kept",
+      filename: "shot.png",
+      size_bytes: 1200,
+      first_saved_at: null,
+      saved_at: null,
+      author: null,
+      label: "Review copy",
+      current: false,
+    },
+  };
+  let current = file;
+  vi.spyOn(attachments, "resolve").mockImplementation(async (uri) =>
+    uri.endsWith("~kept") ? kept : current,
+  );
+  vi.spyOn(attachments, "workspaceId").mockResolvedValue("ws");
+  vi.spyOn(attachments, "preview").mockImplementation(
+    async (_workspace, id) => ({
+      attachment: id === "shot~kept" ? kept : current,
+      status: "available",
+      media_type: "image/png",
+      message: null,
+      can_open: true,
+      usage: { total: 0, entries: [], legacy_drafts_pending: false },
+    }),
+  );
+  vi.spyOn(attachments, "mediaUrl").mockImplementation(
+    (_workspace, id, locator) => `/preview/${id}/${locator}`,
+  );
+
+  const client = createMockChatClient();
+  const onOpen = vi.fn();
+  const transcript = (change: number) => (
+    <WorkspaceChangeProvider value={change}>
+      <ChatClientContext value={client}>
+        <ChatMarkdown
+          chatId="c1"
+          folder="/work/project"
+          source={[
+            "![Kept](ticketd://attachment/ws/shot~kept)",
+            "![Current](ticketd://attachment/ws/shot)",
+          ].join("\n\n")}
+          onOpen={onOpen}
+        />
+      </ChatClientContext>
+    </WorkspaceChangeProvider>
+  );
+  const view = render(transcript(0));
+
+  const keptImage = await waitFor(() =>
+    within(screen.getByRole("button", { name: "Open Kept" })).getByAltText(""),
+  );
+  const currentImage = await waitFor(() =>
+    within(screen.getByRole("button", { name: "Open Current" })).getByAltText(
+      "",
+    ),
+  );
+  const keptSrc = "/preview/shot~kept/kept/bytes/shot.png";
+  expect(keptImage.getAttribute("src")).toBe(keptSrc);
+  expect(currentImage.getAttribute("src")).toBe(
+    "/preview/shot/shot/bytes/shot.png",
+  );
+  fireEvent.load(keptImage);
+  fireEvent.load(currentImage);
+
+  const keptCard = screen.getByRole("button", { name: "Open Kept" });
+  const currentCard = screen.getByRole("button", { name: "Open Current" });
+
+  current = { ...file, locator: "replacement/bytes/shot.png" };
+  view.rerender(transcript(1));
+
+  await waitFor(() => {
+    expect(currentCard.querySelector("img")?.getAttribute("src")).toBe(
+      "/preview/shot/replacement/bytes/shot.png",
+    );
+    expect(keptCard.querySelector("img")?.getAttribute("src")).toBe(keptSrc);
+  });
 });
 
 test("excludes non-media attachments from .rich-media-grid and renders them below as cards", async () => {
