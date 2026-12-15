@@ -993,7 +993,10 @@ export function NewChat({
                       <ChevronDown aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
+                  <DropdownMenuContent
+                    align="start"
+                    className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
+                  >
                     <DropdownMenuLabel>Codex account</DropdownMenuLabel>
                     <DropdownMenuRadioGroup
                       value={accountId ?? "system"}
@@ -1007,7 +1010,7 @@ export function NewChat({
                         aria-label="System login"
                         aria-describedby={systemUsageId}
                       >
-                        <div className="flex flex-col items-start gap-1">
+                        <div className="flex min-w-0 flex-col gap-1">
                           System login
                           <span id={systemUsageId}>
                             {harness && (
@@ -1026,7 +1029,9 @@ export function NewChat({
                           key={account.id}
                           value={account.id}
                         >
-                          {account.name}
+                          <span className="min-w-0 wrap-anywhere whitespace-normal">
+                            {account.name}
+                          </span>
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>

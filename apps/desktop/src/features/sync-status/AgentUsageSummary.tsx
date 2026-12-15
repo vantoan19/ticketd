@@ -117,14 +117,17 @@ export function AgentUsageSummary({
     <StatusLabel
       tone={selected.used_percent >= 80 ? "attention" : "neutral"}
       size="caption"
+      className="min-w-0 items-start whitespace-normal [&>[data-slot=status-dot]]:mt-1"
     >
-      {selected.used_percent === 100 && "Reported limit reached · "}
-      {subject} · {used}% used · {remaining}% remaining ·{" "}
-      {now - readAt * 1000 >= USAGE_FRESH_MS ? "Last read" : "Read"} {age}
-      {reset
-        ? ` · Resets ${reset.today ? "at " : ""}${reset.localTime}`
-        : " · Reset time unavailable"}
-      {!online ? " · Offline" : failure && " · Couldn’t refresh usage"}
+      <span className="min-w-0 wrap-anywhere">
+        {selected.used_percent === 100 && "Reported limit reached · "}
+        {subject} · {used}% used · {remaining}% remaining ·{" "}
+        {now - readAt * 1000 >= USAGE_FRESH_MS ? "Last read" : "Read"} {age}
+        {reset
+          ? ` · Resets ${reset.today ? "at " : ""}${reset.localTime}`
+          : " · Reset time unavailable"}
+        {!online ? " · Offline" : failure && " · Couldn’t refresh usage"}
+      </span>
     </StatusLabel>
   );
 }
