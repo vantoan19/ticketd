@@ -1106,11 +1106,11 @@ fn a_staggered_second_connection_runs_while_the_first_is_rate_limited() {
 }
 
 #[test]
-fn an_unrepresentable_rate_limit_keeps_a_healthy_batch_and_allows_retry() {
+fn an_oversized_rate_limit_clamps_to_one_hour_keeps_a_healthy_batch_and_allows_retry() {
     use ticketd_core::source::SourceHealth;
 
-    // Also cover a delay that fits a signed integer but reaches the year 10000.
-    for seconds in [u64::MAX, i64::MAX as u64, 253_402_300_800] {
+    // Cover values beyond 1 hour, including 10 years, year 10000, i64::MAX, and u64::MAX.
+    for seconds in [315_360_000, 253_402_300_800, i64::MAX as u64, u64::MAX] {
         let remote = fake_source::FakeSource::default();
         remote.0.lock().unwrap().account_from_assignee = true;
         let mut engine = Engine::new();
@@ -1143,7 +1143,7 @@ fn an_unrepresentable_rate_limit_keeps_a_healthy_batch_and_allows_retry() {
         assert_eq!(report.failures.len(), 1);
         assert_eq!(report.failures[0].connection_id.as_deref(), Some("fake"));
         assert_eq!(report.failures[0].code, "rate_limited");
-        assert_eq!(report.failures[0].retry_after_secs, Some(300));
+        assert_eq!(report.failures[0].retry_after_secs, Some(3600));
         let reopened = open().unwrap();
         let statuses = reopened.source_statuses().unwrap();
         assert_eq!(statuses[0].health, SourceHealth::Delayed);
@@ -1153,13 +1153,13 @@ fn an_unrepresentable_rate_limit_keeps_a_healthy_batch_and_allows_retry() {
                 .as_ref()
                 .unwrap()
                 .message
-                .contains("300 seconds")
+                .contains("3600 seconds")
         );
         assert_eq!(
             statuses[0].retry_after.as_deref(),
-            Some("1970-01-01T00:05:00.000Z")
+            Some("1970-01-01T01:00:00.000Z")
         );
-        assert_eq!(reopened.source_hold_until().unwrap(), Some(300));
+        assert_eq!(reopened.source_hold_until().unwrap(), Some(3600));
         assert_eq!(statuses[1].health, SourceHealth::Synced);
         assert_eq!(
             reopened.show_ticket(&report.imported[0]).unwrap().title,
@@ -1168,8 +1168,7 @@ fn an_unrepresentable_rate_limit_keeps_a_healthy_batch_and_allows_retry() {
         drop(reopened);
 
         remote.0.lock().unwrap().rate_limited_account = None;
-        // Default failure backoff is ten minutes, including the fallback hold.
-        clock.0.store(600, std::sync::atomic::Ordering::Relaxed);
+        clock.0.store(3600, std::sync::atomic::Ordering::Relaxed);
         assert!(matches!(
             coordinator.tick(&engine, &open).unwrap(),
             Run::Ran(_)
