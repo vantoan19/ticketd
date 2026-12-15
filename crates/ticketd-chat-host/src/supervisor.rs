@@ -4617,6 +4617,7 @@ mod tests {
         drop(workspace);
         let (mut supervisor, _chat) =
             supervisor_with_store(path.clone(), FakeAdapter::codex(), Box::new(journal));
+        let (_view, _updates) = supervisor.attach(None, false).unwrap();
         let open = supervisor.open_workspace.clone();
         let (entered, started) = oneshot::channel();
         let (release, gate) = std::sync::mpsc::channel();
@@ -4628,7 +4629,7 @@ mod tests {
             }
             open()
         });
-        supervisor.read_history(0);
+        supervisor.publish();
         timeout(Duration::from_secs(2), started)
             .await
             .unwrap()
