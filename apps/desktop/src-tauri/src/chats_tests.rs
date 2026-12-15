@@ -4497,6 +4497,11 @@ async fn a_refused_resend_asks_the_person_again_and_says_what_happened() {
         .resolve_uncertain(&id, &message_id, discard)
         .await
         .unwrap();
+    let host = f.chats.host().unwrap();
+    wait_until("the refused resend has finished saving its pause", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
     f.chats.resume_queue(&id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
     let (opened, _) = f.open(&id).await;
