@@ -548,8 +548,11 @@ export function TicketWorkspaceView({
   if (selectionChanged) {
     setPreviousSelection(displayedSelection);
     setNarrowDetail(displayedSelection !== null);
-    if (!displayedSelection) setExpanded(false);
   }
+  // Expansion belongs to the parent workspace. Reset it after the view commits.
+  useLayoutEffect(() => {
+    if (!displayedSelection && expanded) setExpanded(false);
+  }, [displayedSelection, expanded, setExpanded]);
   // Choosing a sidebar scope while a ticket is open shows that scope's list, even
   // where the panes are stacked and the ticket would otherwise keep the screen.
   const [previousNavigation, setPreviousNavigation] = useState(
