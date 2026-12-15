@@ -62,6 +62,7 @@ const table = [
   ["apps/desktop/package.json", DESKTOP],
   ["apps/desktop/visual/instructions.mjs", DESKTOP],
   // Frontend only.
+  ["apps/design-system/.storybook/main.ts", FRONTEND],
   ["apps/docs/content/docs/install.mdx", FRONTEND],
   ["apps/docs/check-pages.mjs", FRONTEND],
   // The docs site includes the glossary (content/docs/reference/glossary.mdx).
