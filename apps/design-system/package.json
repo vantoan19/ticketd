@@ -1,0 +1,38 @@
+{
+  "name": "@ticketd/design-system",
+  "private": true,
+  "version": "0.2.0",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "storybook dev --host 127.0.0.1 --port 6006 --no-open --disable-telemetry",
+    "build": "storybook build --output-dir dist --disable-telemetry",
+    "format:check": "prettier --check . --ignore-path ../../.prettierignore",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@storybook/addon-docs": "11.0.5",
+    "@storybook/addon-mcp": "11.0.5",
+    "@storybook/addon-vitest": "11.0.5",
+    "@storybook/react-vite": "11.0.5",
+    "@tailwindcss/vite": "^4",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@vitejs/plugin-react": "6.1.2",
+    "@vitest/browser-playwright": "5.0.5",
+    "jsdom": "^29.1.1",
+    "lucide-react": "^1.66.0",
+    "playwright": "^1.65.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "storybook": "11.0.5",
+    "tailwindcss": "^4",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16",
+    "vitest": "5.0.5"
+  }
+}
