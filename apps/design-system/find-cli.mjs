@@ -1,7 +1,8 @@
+import { log } from "node:console";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { fileURLToPath } from "node:url";
+import { URL, fileURLToPath } from "node:url";
 import { approved, recommendations, sourcePath } from "./find.ts";
 
 const { values, positionals } = parseArgs({
@@ -51,11 +52,9 @@ if (values.affected) {
     new URL("../../target/catalog-review.json", import.meta.url),
     json + "\n",
   );
-  console.log(json);
+  log(json);
 } else {
   if (values.check || values.exception)
     throw new Error("Use --affected to record checks and exceptions.");
-  console.log(
-    JSON.stringify(recommendations(entries, positionals.join(" ")), null, 2),
-  );
+  log(JSON.stringify(recommendations(entries, positionals.join(" ")), null, 2));
 }
