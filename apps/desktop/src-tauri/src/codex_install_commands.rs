@@ -2,7 +2,9 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{State, ipc::Channel};
-use ticketd_chat_host::{CodexInstallError, CodexInstallStage, ManagedCodex};
+use ticketd_chat_host::{
+    CodexAdapter, CodexInstallError, CodexInstallStage, CodexUpdate, ManagedCodex,
+};
 use tokio::sync::watch;
 
 use crate::chat_commands::ChatBridge;
@@ -23,10 +25,11 @@ impl Drop for InstallGuard {
 pub struct CodexInstallation {
     recommended_version: Option<&'static str>,
     managed_executable: Option<String>,
+    update: CodexUpdate,
 }
 
 #[tauri::command]
-pub fn codex_installation() -> CodexInstallation {
+pub fn codex_installation(installed_version: Option<String>) -> CodexInstallation {
     let managed = ManagedCodex::local();
     CodexInstallation {
         recommended_version: managed
@@ -35,6 +38,7 @@ pub fn codex_installation() -> CodexInstallation {
         managed_executable: managed
             .and_then(|managed| managed.active())
             .map(|path| path.display().to_string()),
+        update: ManagedCodex::check_update(installed_version.as_deref()),
     }
 }
 
@@ -69,32 +73,49 @@ pub async fn install_codex(
     bridge: State<'_, ChatBridge>,
     progress: Channel<CodexInstallStage>,
 ) -> Result<CodexInstallResult, String> {
+    Ok(install(&bridge, progress, false).await)
+}
+
+#[tauri::command]
+pub async fn update_codex(
+    bridge: State<'_, ChatBridge>,
+    progress: Channel<CodexInstallStage>,
+) -> Result<CodexInstallResult, String> {
+    Ok(install(&bridge, progress, true).await)
+}
+
+async fn install(
+    bridge: &ChatBridge,
+    progress: Channel<CodexInstallStage>,
+    update: bool,
+) -> CodexInstallResult {
     let Some((_guard, mut canceled)) = begin() else {
-        return Ok(CodexInstallResult::failure(
-            "A Codex installation is already running.",
-        ));
+        return CodexInstallResult::failure("A Codex installation or update is already running.");
     };
-    let Some(managed) = ManagedCodex::local() else {
-        return Ok(CodexInstallResult::failure(
-            CodexInstallError::NoLocalFolder,
-        ));
+    let notify = |stage| {
+        let _ = progress.send(stage);
+        true
     };
     let installed = tokio::select! {
         biased;
         _ = canceled.changed() => Err(CodexInstallError::Canceled),
-        result = managed.install_recommended(|stage| {
-            let _ = progress.send(stage);
-            true
-        }) => result,
+        result = async {
+            if update {
+                CodexAdapter::new().update_managed(notify).await
+            } else {
+                let managed = ManagedCodex::local().ok_or(CodexInstallError::NoLocalFolder)?;
+                managed.install_recommended(notify).await
+            }
+        } => result,
     };
-    Ok(match installed {
+    match installed {
         Ok(()) => {
             bridge.chats().invalidate_harness_readiness("codex");
             CodexInstallResult::Installed
         }
         Err(CodexInstallError::Canceled) => CodexInstallResult::Canceled,
         Err(error) => CodexInstallResult::failure(error),
-    })
+    }
 }
 
 #[tauri::command]

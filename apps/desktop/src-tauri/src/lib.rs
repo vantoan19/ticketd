@@ -3683,6 +3683,7 @@ pub fn run() -> Result<(), tauri::Error> {
             codex_sign_in_commands::codex_cancel_sign_in,
             codex_install_commands::codex_installation,
             codex_install_commands::install_codex,
+            codex_install_commands::update_codex,
             codex_install_commands::cancel_codex_installation,
             chat_commands::chat_harness_usage,
             chat_commands::chat_harness_usage_cached,
