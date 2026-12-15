@@ -320,6 +320,13 @@ struct Finished {
     failed: bool,
 }
 
+struct UserInput {
+    command_id: Option<String>,
+    text: String,
+    attachments: Vec<ChatAttachmentContent>,
+    change: Option<ChatInputChange>,
+}
+
 /// Submissions ticketd itself makes to wake the main agent are named `wake-N`; the
 /// person's messages are named by a UUID.
 fn is_wake(attempt: &str) -> bool {
@@ -889,36 +896,13 @@ impl Supervisor {
                 change,
                 reply,
             } => {
-                // Check an already saved queue edit before storage recovery so a
-                // transient storage failure cannot hide the original receipt.
-                let saved_edit = match (change.as_ref(), command_id.as_deref()) {
-                    (Some(change), Some(command_id)) => {
-                        let chat = self.chat_id.clone();
-                        self.core(|core| {
-                            core.replay_chat_input_with_change(
-                                command_id,
-                                &chat,
-                                &text,
-                                &attachments,
-                                Some(change),
-                            )
-                        })
-                    }
-                    _ => Ok(None),
-                };
-                let result = match saved_edit {
-                    Ok(Some(saved)) => Ok(saved),
-                    Ok(None) => self.recover_pending_storage().await.and_then(|()| {
-                        self.send(
-                            command_id.as_deref(),
-                            &text,
-                            mode,
-                            &attachments,
-                            change.as_ref(),
-                        )
-                    }),
-                    Err(error) => Err(error.into()),
-                };
+                let input = Arc::new(UserInput {
+                    command_id,
+                    text,
+                    attachments,
+                    change,
+                });
+                let result = self.send(mode, input).await;
                 let _ = reply.send(result);
             }
             Command::ScheduleSaved { message_id, reply } => {
@@ -1235,69 +1219,101 @@ impl Supervisor {
         snapshot.items.splice(..0, missing);
     }
 
-    fn send(
+    async fn send(
         &mut self,
-        command_id: Option<&str>,
-        text: &str,
         mode: SendMode,
-        attachments: &[ChatAttachmentContent],
-        change: Option<&ChatInputChange>,
+        input: Arc<UserInput>,
     ) -> Result<ChatInputReceipt, HostError> {
-        let chat = self.chat_id.clone();
-        // A lost reply can arrive after queue eligibility changed. Repeating an
-        // already saved edit returns its receipt without dispatching it again.
-        if change.is_some()
-            && let Some(command_id) = command_id
-            && let Some(saved) = self.core(|core| {
-                core.replay_chat_input_with_change(command_id, &chat, text, attachments, change)
-            })?
-        {
-            return Ok(saved);
+        // An already saved edit must return the original receipt even when
+        // recovery would reject a new input.
+        if input.change.is_some() && input.command_id.is_some() {
+            let chat = self.chat_id.clone();
+            let replay = input.clone();
+            let saved = self
+                .read_user_input(move |core| match replay.command_id.as_deref() {
+                    Some(command) => core.replay_chat_input_with_change(
+                        command,
+                        &chat,
+                        &replay.text,
+                        &replay.attachments,
+                        replay.change.as_ref(),
+                    ),
+                    None => Ok(None),
+                })
+                .await?;
+            if let Some(saved) = saved {
+                return Ok(saved);
+            }
         }
-        self.recover_storage()?;
-        let has_images = attachments.iter().any(ChatAttachmentContent::is_image);
-        let can_steer = self.active.is_some()
-            && self.steering().is_some()
-            && !(has_images && self.images_refused(true));
-        if !attachments.is_empty() {
+        self.recover_pending_storage().await?;
+        let has_images = input
+            .attachments
+            .iter()
+            .any(ChatAttachmentContent::is_image);
+        if !input.attachments.is_empty() {
             let model_changing = self.pending_setting(SettingKey::Model).is_some();
-            let mut refusal = self.attachment_refusal(attachments);
+            let mut refusal = self.attachment_refusal(&input.attachments);
             if refusal.is_none()
                 && has_images
                 && self.images_refused(false)
                 && !model_changing
                 && (mode != SendMode::Auto
-                    || !can_steer
-                    || self.linked_input_waits_for_new_turn(change)?)
+                    || !self.can_steer_input(has_images)
+                    || self.linked_input_waits_for_new_turn(input.change.as_ref())?)
             {
                 refusal = Some(Refusal::ImageInputUnsupported);
             }
             if let Some(refusal) = refusal {
-                if change.is_none()
-                    && let Some(command_id) = command_id
-                    && let Some(saved) = self.core(|core| {
-                        core.replay_chat_input_replacing(command_id, &chat, text, attachments, &[])
-                    })?
-                {
-                    return Ok(saved);
+                if input.change.is_none() && input.command_id.is_some() {
+                    let chat = self.chat_id.clone();
+                    let saved = self
+                        .read_user_input(move |core| match input.command_id.as_deref() {
+                            Some(command) => core.replay_chat_input_replacing(
+                                command,
+                                &chat,
+                                &input.text,
+                                &input.attachments,
+                                &[],
+                            ),
+                            None => Ok(None),
+                        })
+                        .await?;
+                    if let Some(saved) = saved {
+                        return Ok(saved);
+                    }
                 }
                 return Err(refusal.attachment_error().into());
             }
         }
-        let (receipt, linked) = self.write_user_input(|core| {
-            core.save_chat_input_with_change(command_id, &chat, text, attachments, change)
-        })?;
+        let chat = self.chat_id.clone();
+        let (receipt, linked) = self
+            .write_user_input(move |core| {
+                core.save_chat_input_with_change(
+                    input.command_id.as_deref(),
+                    &chat,
+                    &input.text,
+                    &input.attachments,
+                    input.change.as_ref(),
+                )
+            })
+            .await?;
         if linked {
             self.refresh_context(ContextRefreshScope::LinkedInput);
         }
         if mode == SendMode::Auto
             && let Some(message) = &receipt.message
         {
-            // A command starts a turn of its own: during a turn it waits in the queue.
-            let steers = can_steer && !is_slash_command(&message.text);
+            // Use the turn that is live now. Events continue while input is saved.
+            let steers = self.can_steer_input(has_images) && !is_slash_command(&message.text);
             self.schedule_saved(message, self.active.is_none() || steers);
         }
         Ok(receipt)
+    }
+
+    fn can_steer_input(&self, has_images: bool) -> bool {
+        self.active.is_some()
+            && self.steering().is_some()
+            && !(has_images && self.images_refused(true))
     }
 
     fn can_schedule_saved(&self, message: &ChatMessage) -> bool {
@@ -4733,6 +4749,21 @@ mod tests {
         assert!(DurableStore::open(&reopened, MAX_PENDING_BYTES, None).is_ok());
     }
 
+    async fn send_text(supervisor: &mut Supervisor, text: &str, mode: SendMode) {
+        supervisor
+            .send(
+                mode,
+                Arc::new(UserInput {
+                    command_id: None,
+                    text: text.to_owned(),
+                    attachments: Vec::new(),
+                    change: None,
+                }),
+            )
+            .await
+            .unwrap();
+    }
+
     fn supervisor(path: PathBuf) -> (Supervisor, Chat) {
         supervisor_with(path, FakeAdapter::codex())
     }
@@ -5442,9 +5473,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let generation = open(&mut supervisor, &chat).await;
-        supervisor
-            .send(None, "queued reply", SendMode::Auto, &[], None)
-            .unwrap();
+        send_text(&mut supervisor, "queued reply", SendMode::Auto).await;
         let latest = supervisor
             .links
             .begin_read(ContextRefreshScope::NextTurn)
@@ -5680,9 +5709,7 @@ mod tests {
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let generation = open(&mut supervisor, &chat).await;
         supervisor.links.set("old links".to_owned(), None);
-        supervisor
-            .send(None, "reply", SendMode::Auto, &[], None)
-            .unwrap();
+        send_text(&mut supervisor, "reply", SendMode::Auto).await;
         supervisor.pump().await;
         supervisor.dispatching.as_mut().unwrap().early_rejection =
             Some("harness rejected the request".to_owned());
@@ -5845,9 +5872,7 @@ mod tests {
         let generation = open(&mut supervisor, &chat).await;
         supervisor.links.set("original links".to_owned(), None);
         let original_context = supervisor.links.next_link_text().unwrap();
-        let input = supervisor
-            .send(None, "first", SendMode::Auto, &[], None)
-            .unwrap();
+        let input = send_text(&mut supervisor, "first", SendMode::Auto).await;
         supervisor.pump().await;
         let first_attempt = supervisor.dispatching.as_ref().unwrap().attempt.clone();
 
@@ -5877,9 +5902,7 @@ mod tests {
         supervisor.on_timer();
         supervisor.wait_for_save().await.unwrap();
         supervisor.links.set("edited links".to_owned(), None);
-        supervisor
-            .send(None, "second", SendMode::Auto, &[], None)
-            .unwrap();
+        send_text(&mut supervisor, "second", SendMode::Auto).await;
         supervisor.pump().await;
         let first_turn = NativeTurnId::new("first");
         supervisor.on_event(Some(RuntimeEvent {
@@ -5944,9 +5967,7 @@ mod tests {
             let (mut supervisor, chat) = supervisor(path.clone());
             let generation = open(&mut supervisor, &chat).await;
             supervisor.links.set("original links".to_owned(), None);
-            let original = supervisor
-                .send(None, "first", SendMode::Auto, &[], None)
-                .unwrap();
+            let original = send_text(&mut supervisor, "first", SendMode::Auto).await;
             supervisor.pump().await;
             let first_attempt = supervisor.dispatching.as_ref().unwrap().attempt.clone();
             supervisor.on_dispatched(DispatchOutcome::Written);
@@ -5956,9 +5977,7 @@ mod tests {
 
             supervisor.wait_for_save().await.unwrap();
             supervisor.links.set("edited links".to_owned(), None);
-            supervisor
-                .send(None, "second", SendMode::Auto, &[], None)
-                .unwrap();
+            send_text(&mut supervisor, "second", SendMode::Auto).await;
             supervisor.pump().await;
             let later_attempt = supervisor.dispatching.as_ref().unwrap().attempt.clone();
             let first = NativeTurnId::new("first");
@@ -6260,9 +6279,7 @@ mod tests {
             Box::new(store),
         );
         let generation = open(&mut supervisor, &chat).await;
-        supervisor
-            .send(None, "keep queued", SendMode::Queue, &[], None)
-            .unwrap();
+        send_text(&mut supervisor, "keep queued", SendMode::Queue).await;
         let turn = NativeTurnId::new("turn-1");
         assert!(
             fake.emit(EventKind::TurnStarted {
