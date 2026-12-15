@@ -92,7 +92,7 @@ pub(super) struct ReplyPayload {
 }
 
 pub(super) enum ReplyRoute {
-    Saved(ChatInputReceipt),
+    Saved(Box<ChatInputReceipt>),
     Ordinary(ReplyPayload),
 }
 
@@ -194,7 +194,7 @@ impl ChatHost {
                     }
                 }
             }
-            Ok(ReplyRoute::Saved(receipt))
+            Ok(ReplyRoute::Saved(Box::new(receipt)))
         })
         .await;
         drop(requester);

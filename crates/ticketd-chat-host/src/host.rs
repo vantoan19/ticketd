@@ -1039,7 +1039,7 @@ impl ChatHost {
             )
             .await?
         {
-            ReplyRoute::Saved(receipt) => return Ok(receipt),
+            ReplyRoute::Saved(receipt) => return Ok(*receipt),
             ReplyRoute::Ordinary(payload) => payload,
         };
         let (command_id, text) = (command_id.map(str::to_owned), text.to_owned());
