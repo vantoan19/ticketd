@@ -1,0 +1,90 @@
+import { composeStories } from "@storybook/react-vite";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { userEvent } from "storybook/test";
+import { afterEach, expect, it } from "vitest";
+import * as confirm from "@/components/ui/confirm-popover.stories";
+import * as popovers from "@/components/ui/popover.stories";
+import * as sheets from "@/components/ui/sheet.stories";
+import * as dialogs from "@/components/ui/dialog-shell.stories";
+import * as commands from "@/components/ui/command.stories";
+
+const { Inspect } = composeStories(sheets);
+const { Confirmation } = composeStories(dialogs);
+const { Search } = composeStories(commands);
+const { Placement } = composeStories(popovers);
+const { Remove } = composeStories(confirm);
+afterEach(cleanup);
+
+it("opens destructive confirmation on Cancel and returns to the trigger on Escape", async () => {
+  const user = userEvent.setup();
+  render(<Remove />);
+  const trigger = screen.getByRole("button", { name: "Remove link" });
+  await user.tab();
+  await user.keyboard("{Enter}");
+  expect(
+    screen.getByRole("alertdialog", { name: "Remove link?" }),
+  ).toBeDefined();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Cancel" }),
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it("keeps an anchored form draft through Escape and applies it on request", async () => {
+  const user = userEvent.setup();
+  render(<Placement />);
+  const opener = screen.getByRole("button", { name: "Edit label" });
+  await user.click(opener);
+  const input = screen.getByRole("textbox", { name: "Label" });
+  expect(document.activeElement).toBe(input);
+  await user.clear(input);
+  await user.type(input, "Publish");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(screen.getByRole("status").textContent).toBe("Draft");
+  await user.keyboard("{Enter}");
+  expect(screen.getByDisplayValue("Publish")).toBe(document.activeElement);
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(screen.getByRole("status").textContent).toBe("Publish");
+});
+
+it.each([
+  ["Delete draft", Confirmation, "Move draft to Trash?", "Cancel"],
+  ["Open details", Inspect, "Report details", "Close"],
+] as const)(
+  "returns from a modal to %s on Escape",
+  async (label, Example, title, safeAction) => {
+    const user = userEvent.setup();
+    render(<Example />);
+    const opener = screen.getByRole("button", { name: label });
+    await user.click(opener);
+    expect(screen.getByRole("dialog", { name: title })).toBeDefined();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: safeAction }),
+    );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  },
+);
+
+it("filters commands and runs the active option with Enter", async () => {
+  window.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  Element.prototype.scrollIntoView ??= () => {};
+  const user = userEvent.setup();
+  render(<Search />);
+  const opener = screen.getByRole("button", { name: "Find a command" });
+  await user.click(opener);
+  await user.keyboard("missing");
+  expect(await screen.findByText("No matching commands")).toBeDefined();
+  await user.clear(screen.getByRole("combobox"));
+  await user.keyboard("Archive{Enter}");
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(screen.getByRole("status").textContent).toBe("Archive report");
+});
