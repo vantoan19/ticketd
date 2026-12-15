@@ -98,23 +98,30 @@
 .sample-type i:last-child {
   background: var(--accent);
 }
-.sample-layout,
+.sample-dialog,
 .sample-record {
   background: var(--card);
   box-shadow: var(--shadow-card);
   border-radius: var(--radius);
 }
-.sample-layout {
-  display: grid;
-  grid-template-columns: 1fr 2fr;
+.sample-dialog {
   width: 172px;
-}
-.sample-layout > div {
   padding: 12px;
-  height: 84px;
 }
-.sample-layout > div + div {
-  border-left: 1px solid var(--border);
+.sample-dialog i {
+  display: block;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-segment);
+  margin-block: 6px;
+}
+.sample-dialog b {
+  display: block;
+  width: 40px;
+  height: 12px;
+  margin-left: auto;
+  border-radius: var(--radius-segment);
+  background: var(--primary);
 }
 .sample-record {
   padding: 12px 20px 14px 14px;
@@ -122,22 +129,19 @@
 .sample-record small {
   margin-bottom: 2px;
 }
-.sample-layout b,
-.sample-layout i,
 .sample-record i {
   display: block;
+  width: 76%;
   margin-top: 7px;
   height: 6px;
   background: var(--accent);
   border-radius: var(--radius-pill);
 }
-.sample-layout b {
-  width: 60%;
-  background: var(--foreground);
-}
-.sample-layout i:last-child,
-.sample-record i {
-  width: 76%;
+@media (forced-colors: active) {
+  .catalog-grid :is(i, b, .sample-dialog, .sample-record),
+  .catalog-colors i {
+    outline: 1px solid CanvasText;
+  }
 }
 .catalog-links a {
   border-bottom: 1px solid var(--border);

@@ -40,31 +40,29 @@ export function Overview() {
             Components <ArrowRight />
           </span>
         </a>
-        <a href={repo + "docs/design/layout-and-motion.md"} target="_parent">
+        <a
+          href={link("story/interaction-patterns-edit--recover")}
+          target="_parent"
+        >
           <div aria-hidden="true">
-            <div className="sample-layout">
-              <div>
-                <b />
-                <i />
-                <i />
-              </div>
-              <div>
-                <b />
-                <i />
-                <i />
-                <i />
-              </div>
+            <div className="sample-dialog">
+              Edit report
+              <i />
+              <b />
             </div>
           </div>
           <span>
-            Layout patterns <ArrowRight />
+            Interaction patterns <ArrowRight />
           </span>
         </a>
-        <a href={repo + "DESIGN.md"} target="_parent">
+        <a
+          href={link("story/product-examples-tickets--filtered-list")}
+          target="_parent"
+        >
           <div aria-hidden="true">
             <div className="sample-record">
-              <small>T-142 · In review</small>
-              Refresh invite links
+              <small>T-DS24 · Todo</small>
+              Review release notes
               <i />
             </div>
           </div>
@@ -89,7 +87,7 @@ export function Overview() {
           </span>
           <ArrowRight />
         </a>
-        <a href={repo + "docs/agents/ui.md"} target="_parent">
+        <a href={link("docs/developing-with-ai--docs")} target="_parent">
           <Bot />
           <span>
             AI agents<small>Find the design rules for a UI change</small>
