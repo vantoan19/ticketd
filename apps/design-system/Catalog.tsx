@@ -1,12 +1,16 @@
 import { ArrowRight, Bot, MousePointer2, PanelsTopLeft } from "lucide-react";
+import { useContext } from "react";
+import { CatalogTheme } from "./theme";
 import { Button } from "@/components/ui/button";
 import "./catalog.css";
 
 const repo = "https://github.com/vantoan19/ticketd/blob/main/";
-const button = "/?path=/story/components-button--primary";
-const foundations = "/?path=/docs/foundations-color-and-type--docs";
 
 export function Overview() {
+  const theme = useContext(CatalogTheme);
+  const link = (path: string) => `./?path=/${path}&globals=theme:${theme}`;
+  const button = link("story/components-button--primary");
+  const foundations = link("docs/foundations-color-and-type--docs");
   return (
     <main className="sb-unstyled catalog">
       <small>Overview</small>

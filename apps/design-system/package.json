@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "storybook dev --host 127.0.0.1 --port 6006 --no-open --disable-telemetry",
+    "dev": "storybook dev --host 127.0.0.1 --port 6006 --disable-telemetry",
     "build": "storybook build --output-dir dist --disable-telemetry",
     "format:check": "prettier --check . --ignore-path ../../.prettierignore",
     "lint": "eslint . --max-warnings 0",

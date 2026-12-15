@@ -6,6 +6,7 @@ import type { Preview } from "@storybook/react-vite";
 import { useLayoutEffect, useState, type PropsWithChildren } from "react";
 import { GLOBALS_UPDATED } from "storybook/internal/core-events";
 import { themes } from "storybook/theming";
+import { CatalogTheme } from "../theme";
 import { MotionProvider } from "@/components/ui/motion";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import "./preview.css";
@@ -64,7 +65,9 @@ const preview: Preview = {
             context={context}
             theme={dark ? themes.dark : themes.light}
           >
-            {children}
+            <CatalogTheme value={dark ? "dark" : "light"}>
+              {children}
+            </CatalogTheme>
           </DocsContainer>
         );
       },
