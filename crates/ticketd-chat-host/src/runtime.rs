@@ -99,7 +99,7 @@ struct LiveRequest<R> {
 /// State the codec updates while interpreting frames and preparing commands.
 /// Request payloads carry only what its codec needs to encode a reply.
 #[derive(Debug)]
-pub(crate) struct RuntimeState<R> {
+pub struct RuntimeState<R> {
     active: Option<ActiveTurn>,
     ended_turns: VecDeque<NativeTurnId>,
     written_submissions: VecDeque<SubmissionId>,
@@ -111,7 +111,7 @@ pub(crate) struct RuntimeState<R> {
 
 /// Observations the codec can turn into evidence when reporting a turn's outcome.
 #[derive(Debug, Default)]
-pub(crate) struct TurnMarks {
+pub struct TurnMarks {
     pub(crate) interrupted: bool,
     pub(crate) denied: Vec<String>,
     pub(crate) not_started: Option<String>,
@@ -146,11 +146,7 @@ impl<R> RuntimeState<R> {
         }
     }
 
-    pub(crate) fn check_submission(
-        &self,
-        kind: &SubmissionKind,
-        steering: bool,
-    ) -> Result<(), Refusal> {
+    pub fn check_submission(&self, kind: &SubmissionKind, steering: bool) -> Result<(), Refusal> {
         match kind {
             SubmissionKind::StartTurn => match &self.active {
                 None => Ok(()),
@@ -176,7 +172,7 @@ impl<R> RuntimeState<R> {
 
     /// Completion can precede the reply that identifies the turn. A late reply
     /// must not reactivate it.
-    pub(crate) fn turn_started(&mut self, turn: &NativeTurnId) {
+    pub fn turn_started(&mut self, turn: &NativeTurnId) {
         if !self.ended_turns.contains(turn) {
             self.active = Some(ActiveTurn::Named(turn.clone()));
         }
@@ -250,7 +246,7 @@ impl<R> RuntimeState<R> {
         true
     }
 
-    pub(crate) fn mark_interrupt(&mut self, turn: &NativeTurnId) -> Result<(), Refusal> {
+    pub fn mark_interrupt(&mut self, turn: &NativeTurnId) -> Result<(), Refusal> {
         self.check_turn(turn)?;
         self.interrupted = Some(turn.clone());
         Ok(())
@@ -298,7 +294,7 @@ impl<R> RuntimeState<R> {
             .filter_map(|(id, live)| live.payload.as_ref().map(|payload| (id, payload)))
     }
 
-    pub(crate) fn register_request(
+    pub fn register_request(
         &mut self,
         request: NativeRequestId,
         turn: Option<&NativeTurnId>,
@@ -320,7 +316,7 @@ impl<R> RuntimeState<R> {
 
     /// A request a sub-agent asked. No turn owns it, so no turn ends it: it stays live
     /// until it is answered or [`Self::withdraw_owned`] says its asker is gone.
-    pub(crate) fn register_owned_request(
+    pub fn register_owned_request(
         &mut self,
         request: NativeRequestId,
         owner: NativeSubAgentId,
@@ -334,7 +330,7 @@ impl<R> RuntimeState<R> {
     }
 
     /// The sub-agent's run ended: everything it asked and nobody answered is withdrawn.
-    pub(crate) fn withdraw_owned(&mut self, owner: &NativeSubAgentId) -> Vec<EventKind> {
+    pub fn withdraw_owned(&mut self, owner: &NativeSubAgentId) -> Vec<EventKind> {
         let mut events = Vec::new();
         self.requests.retain(|request, live| {
             if live.owner.as_ref() != Some(owner) {
@@ -353,7 +349,7 @@ impl<R> RuntimeState<R> {
 
     /// Only a valid answer consumes the request, immediately before the write
     /// starts. A request that may have been answered stays consumed after a loss.
-    pub(crate) fn answer<T>(
+    pub fn answer<T>(
         &mut self,
         request: &NativeRequestId,
         encode: impl FnOnce(&R) -> Result<T, Refusal>,
@@ -401,7 +397,7 @@ impl<R> RuntimeState<R> {
         self.requests.remove(request).and_then(|live| live.payload)
     }
 
-    pub(crate) fn resolve_request(&mut self, request: &NativeRequestId) -> Option<EventKind> {
+    pub fn resolve_request(&mut self, request: &NativeRequestId) -> Option<EventKind> {
         let live = self.requests.remove(request)?;
         let resolution = if live.answered {
             InteractionResolution::Answered
@@ -415,7 +411,7 @@ impl<R> RuntimeState<R> {
     }
 
     /// Withdrawals and evidence precede the turn ending on the event stream.
-    pub(crate) fn end_turn(
+    pub fn end_turn(
         &mut self,
         turn: NativeTurnId,
         outcome: TurnOutcome,

@@ -11,10 +11,6 @@ use std::task::Poll;
 use std::time::Duration;
 
 use ticketd_chat_host::records::{FILES_RECORD_NAME, PLAN_RECORD_NAME, REASONING_RECORD_NAME};
-use ticketd_chat_host::testing::{
-    FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
-    chat_host_with_durable_pending_bytes, chat_host_with_memory,
-};
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, ApprovalOption, CONTEXT_RECORD_NAME,
     Capabilities, Capability, ChatHost, ChatProblem, ChatUpdate, CloseOutcome,
@@ -39,9 +35,12 @@ use ticketd_core::{
     ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
     Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
 };
+use ticketd_test_support::chat::{
+    FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
+    chat_host_with_durable_pending_bytes, chat_host_with_memory,
+};
 
-#[path = "../../../ticketd-core/tests/support/worktree_git.rs"]
-mod worktree_git;
+use ticketd_test_support::workspace::{temp_workspace, worktree_git};
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -74,8 +73,7 @@ fn new_chat(workspace: &mut Workspace, harness: &str, folder: &std::path::Path) 
 
 impl Fixture {
     fn new(fake: FakeAdapter) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
+        let (dir, path) = temp_workspace().unwrap();
         let harness = fake.harness().key.as_str();
         let chat = new_chat(&mut Workspace::open(&path).unwrap(), harness, dir.path());
         let storage_up = Arc::new(AtomicBool::new(true));

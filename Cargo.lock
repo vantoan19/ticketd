@@ -5410,6 +5410,7 @@ dependencies = [
  "ticketd-chat-host",
  "ticketd-core",
  "ticketd-diagnostics",
+ "ticketd-test-support",
  "tokio",
  "tracing",
 ]
@@ -5428,6 +5429,7 @@ dependencies = [
  "thiserror 2.0.21",
  "ticketd-core",
  "ticketd-diagnostics",
+ "ticketd-test-support",
  "tokio",
  "tracing",
  "uuid",
@@ -5486,6 +5488,7 @@ dependencies = [
  "thiserror 2.0.21",
  "ticketd-core",
  "ticketd-source-sdk",
+ "ticketd-test-support",
  "tokio",
  "tracing",
  "ureq",
@@ -5526,6 +5529,7 @@ dependencies = [
  "ticketd-core",
  "ticketd-diagnostics",
  "ticketd-macos-notifications",
+ "ticketd-test-support",
  "tokio",
  "tracing",
  "uuid",
@@ -5582,6 +5586,17 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ticketd-test-support"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "tempfile",
+ "ticketd-chat-host",
+ "ticketd-core",
+ "tokio",
 ]
 
 [[package]]

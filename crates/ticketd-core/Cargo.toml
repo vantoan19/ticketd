@@ -59,6 +59,7 @@ test-restore-sync = []
 test-template-db = []
 
 [dev-dependencies]
+ticketd-test-support = { workspace = true, features = ["source", "workspace"] }
 # Turns the fixed device code and the fake storage on for this crate's own tests.
 ticketd-core = { path = ".", features = ["test-device-code", "fake-remote", "test-lock-waits", "test-schema", "test-restore-sync", "test-template-db"] }
 rusqlite = { version = "0.37", features = ["hooks", "trace"] }

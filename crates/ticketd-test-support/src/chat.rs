@@ -4,6 +4,8 @@
 //! request, capability) itself. Tests script what the "harness" then does: reply,
 //! reject, stay silent, die, or reply late, and emit events at any point.
 
+#![cfg_attr(test, allow(dead_code))] // Host unit tests use only part of the fixture API.
+
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -11,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::runtime::RuntimeState;
-use crate::{
+use ticketd_chat_host::test_hooks::ScriptedRuntimeState;
+use ticketd_chat_host::{
     Capabilities, Capability, CloseOutcome, DispatchOutcome, EVENT_BUFFER, EventKind, Harness,
     HarnessAdapter, HarnessOptions, HarnessRuntime, Inspection, InteractionResponse,
     InterruptOutcome, InterruptRequest, LoginState, NativeTurnId, OpenRequest, OpenedRuntime,
@@ -41,7 +43,7 @@ pub enum Written {
     Submit(Submission),
     Respond(InteractionResponse),
     Interrupt(InterruptRequest),
-    StopTask(crate::StopBackgroundTaskRequest),
+    StopTask(ticketd_chat_host::StopBackgroundTaskRequest),
     Setting(SettingChange),
     Close(RuntimeGeneration),
 }
@@ -70,7 +72,7 @@ struct State {
     submit_write_holds: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     prompt_refusal_holds: VecDeque<(oneshot::Sender<Refusal>, oneshot::Receiver<()>)>,
     interrupt_outcomes: VecDeque<InterruptOutcome>,
-    stop_task_outcomes: VecDeque<crate::StopBackgroundTaskOutcome>,
+    stop_task_outcomes: VecDeque<ticketd_chat_host::StopBackgroundTaskOutcome>,
     child_interrupt_holds: VecDeque<oneshot::Receiver<()>>,
     stop_task_holds: VecDeque<oneshot::Receiver<()>>,
     close_outcome: CloseOutcome,
@@ -98,7 +100,7 @@ enum ScriptedReply {
 struct Live {
     generation: RuntimeGeneration,
     events: mpsc::Sender<RuntimeEvent>,
-    runtime: RuntimeState<()>,
+    runtime: ScriptedRuntimeState,
 }
 
 impl State {
@@ -180,7 +182,7 @@ impl FakeAdapter {
 
     /// Like Claude Code: no steering, and a new turn is never acknowledged. `submit`
     /// returns `Written`, and the test emits `TurnStarted` and the
-    /// [`crate::DeliveryEvidence::Processing`] that shows the input arrived.
+    /// [`ticketd_chat_host::DeliveryEvidence::Processing`] that shows the input arrived.
     pub fn claude() -> Self {
         let fake = Self::new(
             &ticketd_core::harnesses::CLAUDE_CODE,
@@ -303,7 +305,7 @@ impl FakeAdapter {
     /// Scripts the outcome of the next interrupt that reaches the harness. Unscripted
     /// interrupts are acknowledged. No `TurnEnded` is emitted automatically.
     /// The next `stop_background_task` answers `outcome` (otherwise `Asked`).
-    pub fn script_stop_task(&self, outcome: crate::StopBackgroundTaskOutcome) {
+    pub fn script_stop_task(&self, outcome: ticketd_chat_host::StopBackgroundTaskOutcome) {
         self.state().stop_task_outcomes.push_back(outcome);
     }
 
@@ -498,11 +500,11 @@ impl HarnessAdapter for FakeAdapter {
         &self,
         recorded: Option<&str>,
         picked: Option<&str>,
-    ) -> Option<crate::Setting> {
+    ) -> Option<ticketd_chat_host::Setting> {
         let recorded = recorded
             .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
             .and_then(|value| value["permission"].as_str().map(str::to_owned));
-        let option = |id: &str, permission| crate::SettingOption {
+        let option = |id: &str, permission| ticketd_chat_host::SettingOption {
             resolved: None,
             id: id.to_owned(),
             label: id.to_owned(),
@@ -511,14 +513,14 @@ impl HarnessAdapter for FakeAdapter {
             permission: Some(permission),
             allowed: true,
         };
-        Some(crate::Setting {
+        Some(ticketd_chat_host::Setting {
             current: Some(picked.map(str::to_owned).or(recorded)?),
             options: vec![
-                option("ask", crate::PermissionKind::Ask),
-                option("full", crate::PermissionKind::FullAccess),
+                option("ask", ticketd_chat_host::PermissionKind::Ask),
+                option("full", ticketd_chat_host::PermissionKind::FullAccess),
             ],
             unchangeable: None,
-            applies_from: crate::AppliesFrom::NextTurn,
+            applies_from: ticketd_chat_host::AppliesFrom::NextTurn,
             answered_by: None,
         })
     }
@@ -546,7 +548,7 @@ impl HarnessAdapter for FakeAdapter {
         state.live = Some(Live {
             generation: request.generation,
             events: sender,
-            runtime: RuntimeState::default(),
+            runtime: ScriptedRuntimeState::default(),
         });
         let generation = request.generation;
         state.opens.push(request);
@@ -590,7 +592,7 @@ impl HarnessRuntime for FakeRuntime {
     async fn submit_with_admission(
         &self,
         submission: Submission,
-        admission: Option<crate::AutomationPromptAdmission>,
+        admission: Option<ticketd_chat_host::AutomationPromptAdmission>,
     ) -> DispatchOutcome {
         let prompt = match &admission {
             Some(admission) => Some(admission.lock().await),
@@ -702,23 +704,23 @@ impl HarnessRuntime for FakeRuntime {
 
     async fn stop_sub_agent(
         &self,
-        request: crate::StopSubAgentRequest,
-    ) -> crate::StopSubAgentOutcome {
+        request: ticketd_chat_host::StopSubAgentRequest,
+    ) -> ticketd_chat_host::StopSubAgentOutcome {
         let mut state = self.fake.state();
         match state.live_for(self.generation, request.generation) {
-            Ok(_) => crate::StopSubAgentOutcome::Asked,
-            Err(_) => crate::StopSubAgentOutcome::NotRunning,
+            Ok(_) => ticketd_chat_host::StopSubAgentOutcome::Asked,
+            Err(_) => ticketd_chat_host::StopSubAgentOutcome::NotRunning,
         }
     }
 
     async fn stop_background_task(
         &self,
-        request: crate::StopBackgroundTaskRequest,
-    ) -> crate::StopBackgroundTaskOutcome {
+        request: ticketd_chat_host::StopBackgroundTaskRequest,
+    ) -> ticketd_chat_host::StopBackgroundTaskOutcome {
         let (hold, outcome) = {
             let mut state = self.fake.state();
             if let Err(refusal) = state.live_for(self.generation, request.generation) {
-                return crate::StopBackgroundTaskOutcome::NotSent(refusal);
+                return ticketd_chat_host::StopBackgroundTaskOutcome::NotSent(refusal);
             }
             state.written.push(Written::StopTask(request));
             (
@@ -726,7 +728,7 @@ impl HarnessRuntime for FakeRuntime {
                 state
                     .stop_task_outcomes
                     .pop_front()
-                    .unwrap_or(crate::StopBackgroundTaskOutcome::Asked),
+                    .unwrap_or(ticketd_chat_host::StopBackgroundTaskOutcome::Asked),
             )
         };
         if let Some(hold) = hold {
@@ -783,55 +785,8 @@ impl HarnessRuntime for FakeRuntime {
     }
 }
 
-/// Starts the ordinary Chat host with a small in-memory budget for pending observations.
-pub fn chat_host_with_pending_bytes(
-    open: crate::WorkspaceOpener,
-    adapters: Vec<Arc<dyn HarnessAdapter>>,
-    max_bytes: usize,
-) -> Result<crate::ChatHost, crate::HostError> {
-    crate::ChatHost::with_observation_store(
-        open,
-        adapters,
-        None,
-        Box::new(crate::persistence::MemoryStore::with_bytes(max_bytes)),
-    )
-}
-
-/// Starts ChatHost with an in-memory observation store for tests that model a restart
-/// with overlapping hosts in the same process.
-pub fn chat_host_with_memory(
-    open: crate::WorkspaceOpener,
-    adapters: Vec<Arc<dyn HarnessAdapter>>,
-) -> Result<crate::ChatHost, crate::HostError> {
-    crate::ChatHost::with_observation_store(
-        open,
-        adapters,
-        None,
-        Box::new(crate::persistence::MemoryStore::default()),
-    )
-}
-
-/// Exercises the production journal with a small budget for pending observations.
-pub fn chat_host_with_durable_pending_bytes(
-    open: crate::WorkspaceOpener,
-    adapters: Vec<Arc<dyn HarnessAdapter>>,
-    max_bytes: usize,
-) -> Result<crate::ChatHost, crate::HostError> {
-    crate::ChatHost::with_durable_store(open, adapters, None, max_bytes, None)
-}
-
-/// Runs the normal durable path and visits the process-exit seam between the
-/// Workspace commit and removal of the accepted journal entry.
-pub fn chat_host_before_journal_cleanup(
-    open: crate::WorkspaceOpener,
-    adapters: Vec<Arc<dyn HarnessAdapter>>,
-    before_cleanup: impl Fn(&ticketd_core::ChatObservationBatch) + Send + 'static,
-) -> Result<crate::ChatHost, crate::HostError> {
-    crate::ChatHost::with_durable_store(
-        open,
-        adapters,
-        None,
-        crate::persistence::MAX_PENDING_BYTES,
-        Some(Box::new(before_cleanup)),
-    )
-}
+#[cfg(not(test))]
+pub use ticketd_chat_host::test_hooks::{
+    chat_host_before_journal_cleanup, chat_host_with_durable_pending_bytes, chat_host_with_memory,
+    chat_host_with_pending_bytes,
+};

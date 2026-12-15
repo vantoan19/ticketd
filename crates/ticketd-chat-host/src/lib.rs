@@ -35,7 +35,17 @@ mod stdio;
 pub mod step_kind;
 mod subscription;
 mod supervisor;
-pub mod testing;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_hooks;
+
+// Unit tests implement the local trait types, while downstream tests use the
+// normally compiled host. Share the script without linking a second host here.
+#[cfg(test)]
+extern crate self as ticketd_chat_host;
+#[cfg(test)]
+#[path = "../../ticketd-test-support/src/chat.rs"]
+mod testing;
 mod tool_steps;
 mod turn_ending;
 mod unattended;
