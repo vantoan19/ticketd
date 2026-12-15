@@ -258,11 +258,46 @@ impl Supervisor {
         self.write_input_within(Duration::ZERO, call)
     }
 
-    pub(super) fn write_user_input<T>(
+    pub(super) async fn read_user_input<T: Send + 'static>(
         &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.write_input_within(SEND_INPUT_BUSY_TIMEOUT, call)
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        self.run_user_input(call).await
+    }
+
+    pub(super) async fn write_user_input<T: Send + 'static>(
+        &mut self,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        self.views.history_changed();
+        let result = self.run_user_input(call).await;
+        if let Err(HostError::Core(error)) = &result
+            && error.kind() != FailureKind::WorkspaceLocked
+            && !is_refusal(error)
+        {
+            self.mark_storage_failed(error);
+        }
+        result
+    }
+
+    async fn run_user_input<T: Send + 'static>(
+        &mut self,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        let open = self.open_workspace.clone();
+        let lifecycle = self.lifecycle.clone();
+        let generation = self.workspace_generation;
+        let work = tokio::task::spawn_blocking(move || -> Result<T, HostError> {
+            let mut workspace = open()?;
+            if generation != lifecycle.workspace_generation() {
+                return Err(HostError::StorageFailed(
+                    "The Workspace changed while saving Chat input.".into(),
+                ));
+            }
+            lifecycle.serving()?;
+            Ok(workspace.try_chat_write_within(SEND_INPUT_BUSY_TIMEOUT, call)?)
+        });
+        self.drive(work).await.map_err(|_| HostError::Quitting)?
     }
 
     pub(super) fn write_input_within<T>(
