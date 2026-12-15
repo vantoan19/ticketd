@@ -794,18 +794,28 @@ impl Supervisor {
     }
 
     /// Clears a storage error once the supervisor can read ownership or reconcile a lost runtime.
-    pub(super) fn recover_storage(&mut self) -> Result<(), HostError> {
+    pub(super) async fn recover_storage(&mut self) -> Result<(), HostError> {
         if self.journal.storage_failed.is_none() {
             if matches!(self.problem, Some(ChatProblem::StorageFailed { .. })) {
                 // The ownership read failed before submission and left the runtime intact.
-                self.core(|core| match &self.unattended {
-                    Some(unattended) => core
-                        .automation_chat_owned_by_run(&self.chat_id, &unattended.settings.run_id)
+                let problem = self.problem.clone();
+                let chat_id = self.chat_id.clone();
+                let run_id = self
+                    .unattended
+                    .as_ref()
+                    .map(|unattended| unattended.settings.run_id.clone());
+                self.read_workspace_within(CLOSE_TIMEOUT, move |core| match run_id {
+                    Some(run_id) => core
+                        .automation_chat_owned_by_run(&chat_id, &run_id)
                         .map(|_| ()),
-                    None => core.chat(&self.chat_id).map(|_| ()),
+                    None => core.chat(&chat_id).map(|_| ()),
                 })
+                .await
+                .ok_or(HostError::Working)?
                 .map_err(|error| HostError::StorageFailed(error.to_string()))?;
-                self.problem = None;
+                if self.problem == problem && self.journal.storage_failed.is_none() {
+                    self.problem = None;
+                }
             }
             return Ok(());
         }
@@ -819,20 +829,13 @@ impl Supervisor {
         let has_observed_ending = self.journal.pending_ending.is_some();
         self.settle_observed_ending()?;
         self.settle_stop_pause()?;
-        if self.journal.pending_runtime_loss.is_some() {
-            self.settle_runtime_loss()?;
-        } else if !has_observed_ending {
+        if self.journal.pending_runtime_loss.is_none() && !has_observed_ending {
             let ending = TurnEnding::StoppedByTicketd(StopReason::StorageFailed);
-            self.core(|core| {
-                core.mark_chat_contact_lost(
-                    Some(&self.chat_id),
-                    &ending.detail().unwrap_or_default(),
-                    &ending.key(),
-                )?;
-                Ok(())
-            })
-            .inspect_err(|error| self.mark_storage_failed(error))
-            .map_err(|error| HostError::StorageFailed(error.to_string()))?;
+            self.remember_runtime_loss(ending, None, false);
+            self.settle_runtime_loss()?;
+            self.wait_for_save_bounded().await?;
+        } else if self.journal.pending_runtime_loss.is_some() {
+            self.settle_runtime_loss()?;
         }
         if !matches!(self.problem, Some(ChatProblem::CleanupUnconfirmed { .. })) {
             self.problem = None;
@@ -871,7 +874,7 @@ impl Supervisor {
                 self.persistence.retry();
             }
             self.recheck_admission().await?;
-            return self.recover_storage();
+            return self.recover_storage().await;
         }
         if self.awaiting_confirmation() {
             if self.journal.confirmations.borrow().failure.is_some() {
@@ -896,7 +899,7 @@ impl Supervisor {
             .await
             .map_err(|_| HostError::Working)??;
         }
-        self.recover_storage()?;
+        self.recover_storage().await?;
         if self.saving() {
             self.wait_for_save_bounded().await?;
         }

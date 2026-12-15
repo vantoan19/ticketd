@@ -895,18 +895,18 @@ impl Supervisor {
                     let _ = reply.send(Err(HostError::Quitting));
                     return;
                 };
-                let result = self.recover_pending_storage().await.and_then(|()| {
+                let result = async {
+                    self.recover_pending_storage().await?;
                     let chat_id = self.chat_id.clone();
-                    self.write(|core| {
-                        core.save_automation_chat_prompt(
-                            &chat_id,
-                            &unattended.settings.run_id,
-                            &text,
-                        )
+                    let run_id = unattended.settings.run_id.clone();
+                    self.write_user_input(move |core| {
+                        core.save_automation_chat_prompt(&chat_id, &run_id, &text)
+                            .map(|message| (message, Instant::now()))
                     })
-                    .map_err(HostError::from)
-                });
-                if let Ok(message) = &result {
+                    .await
+                }
+                .await;
+                if let Ok((message, _)) = &result {
                     let _ = unattended.first_message.set(message.id.clone());
                     // The run cannot drain the ordinary queue, even when older input waits.
                     if self.active.is_none() && self.can_schedule_saved(message) {
@@ -914,7 +914,7 @@ impl Supervisor {
                         self.direct.push_back((input, DirectSend::Auto));
                     }
                 }
-                let _ = reply.send(result.map(|_| Instant::now()));
+                let _ = reply.send(result.map(|(_, started)| started));
             }
             Command::Send {
                 command_id,
@@ -1975,7 +1975,7 @@ impl Supervisor {
             return;
         }
         let ready = async {
-            self.recover_storage()?;
+            self.recover_storage().await?;
             self.confirm_permission_restart_cleanup().await?;
             self.chat_for_resume().map_err(HostError::from)
         }
@@ -2023,7 +2023,7 @@ impl Supervisor {
             ))));
             return;
         }
-        if let Err(error) = self.recover_storage() {
+        if let Err(error) = self.recover_storage().await {
             let _ = reply.send(Err(error));
             return;
         }
@@ -2633,38 +2633,50 @@ impl Supervisor {
         &mut self,
         read: impl FnOnce(&ticketd_core::Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Option<Result<T, Error>> {
+        let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
+        let turn = self.active.as_ref().map(|turn| turn.turn_id.clone());
+        let saving_at_start = self.saving();
+        let result = self.read_workspace_within(QUEUE_READ_TIMEOUT, read).await;
+        if result.is_some()
+            && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
+            && turn.as_ref() == self.active.as_ref().map(|turn| &turn.turn_id)
+            && self.journal.failure().is_none()
+            && (saving_at_start || !self.saving())
+        {
+            return result;
+        }
+        self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+        None
+    }
+
+    async fn read_workspace_within<T: Send + 'static>(
+        &mut self,
+        limit: Duration,
+        read: impl FnOnce(&ticketd_core::Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Option<Result<T, Error>> {
         if self
             .queue_reader
             .as_ref()
             .is_some_and(|reader| !reader.is_finished())
         {
-            self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
             return None;
         }
-        let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
-        let turn = self.active.as_ref().map(|turn| turn.turn_id.clone());
         let open = self.open_workspace.clone();
-        let saving_at_start = self.saving();
         let (reply, answer) = oneshot::channel();
         self.queue_reader = Some(tokio::task::spawn_blocking(move || {
             let result = open().and_then(|workspace| read(&workspace));
             let _ = reply.send(result);
         }));
-        let result = self.drive(timeout(QUEUE_READ_TIMEOUT, answer)).await;
+        let result = self.drive(timeout(limit, answer)).await;
         if result.is_ok() {
             self.queue_reader = None;
         }
         if let Ok(Ok(result)) = result
             && self.workspace_generation == self.lifecycle.workspace_generation()
             && self.lifecycle.serving().is_ok()
-            && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
-            && turn.as_ref() == self.active.as_ref().map(|turn| &turn.turn_id)
-            && self.journal.failure().is_none()
-            && (saving_at_start || !self.saving())
         {
             return Some(result);
         }
-        self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
         None
     }
 
@@ -5758,8 +5770,8 @@ mod tests {
         assert_eq!(tools(&snapshot), ["first", "second"]);
     }
 
-    #[test]
-    fn storage_recovery_clears_an_admission_failure_after_reads_return() {
+    #[tokio::test]
+    async fn storage_recovery_clears_an_admission_failure_after_reads_return() {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, _) = supervisor(dir.path().join("workspace.sqlite3"));
         supervisor.unattended = Some(UnattendedChat::new(
@@ -5783,7 +5795,7 @@ mod tests {
                 .to_owned(),
         });
         assert!(matches!(
-            supervisor.recover_storage(),
+            supervisor.recover_storage().await,
             Err(HostError::StorageFailed(_))
         ));
         assert!(matches!(
@@ -5793,7 +5805,7 @@ mod tests {
         assert!(supervisor.journal.failure().is_none());
 
         supervisor.open_workspace = opener;
-        supervisor.recover_storage().unwrap();
+        supervisor.recover_storage().await.unwrap();
         assert_eq!(supervisor.live().problem, None);
     }
 

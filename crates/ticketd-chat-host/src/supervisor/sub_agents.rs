@@ -910,7 +910,7 @@ impl Supervisor {
         if let Some(detail) = shared_failure {
             return Err(HostError::StorageFailed(detail));
         }
-        self.recover_storage()?;
+        self.recover_storage().await?;
         let (runtime, kind) = self.sub_agent_input_target(&native_id)?;
         let handle = runtime.handle.clone();
         let intent = match &kind {
