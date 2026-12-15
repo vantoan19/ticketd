@@ -33,10 +33,10 @@ export function PlanLatestCard({
       type="button"
       className="plan-latest-card"
       data-unread={unread}
-      aria-label={`Go to the latest Plan update: ${text}`}
       aria-description={`${unread ? "New update. " : ""}Reported ${formatDateTime(update.reported_at)}`}
       onClick={onJump}
     >
+      <span className="sr-only">Go to the latest Plan update</span>
       <span className="plan-latest-byline">
         <span className="plan-latest-author">
           {harness ? (

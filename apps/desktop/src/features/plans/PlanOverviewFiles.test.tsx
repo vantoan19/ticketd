@@ -168,7 +168,7 @@ test("the Files section follows the Overview order and folds groups and thumbnai
   expect(files.getAllByText("CSV")).toHaveLength(2);
   expect(files.getAllByText("TXT")).toHaveLength(4);
   expect(files.getByText("+1")).toBeTruthy();
-  expect(files.queryByRole("button", { name: "Note 5" })).toBeNull();
+  expect(files.queryByRole("button", { name: /^Note 5\b/ })).toBeNull();
 
   await user.click(files.getByRole("button", { name: "Show 1 more ticket" }));
   expect(files.getByRole("heading", { name: /T-1 Ship it/ })).toBeTruthy();
