@@ -49,7 +49,8 @@ test("an exact reference leads the results and a pick returns the ticket", async
     screen.getByLabelText("Search tickets by title or reference"),
     { target: { value: "t-kq12" } },
   );
-  const rows = await screen.findAllByRole("option");
+  await screen.findByRole("option", { name: /Export CSV/ });
+  const rows = screen.getAllByRole("option");
   expect(rows.map((row) => row.textContent)).toEqual([
     "T-KQ12Export CSV",
     "T-KQ3Mentions T-KQ12 in passing",

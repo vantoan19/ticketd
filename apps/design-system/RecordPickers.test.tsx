@@ -41,8 +41,11 @@ it(
     const search = screen.getByLabelText(
       "Search tickets by title or reference",
     );
+    const hint = screen.getByRole("option", { name: /Type part of a title/ });
+    expect(hint.getAttribute("aria-disabled")).toBe("true");
     await userEvent.type(search, "t-ds12");
-    const rows = await screen.findAllByRole("option");
+    await screen.findByRole("option", { name: /Review release checklist/ });
+    const rows = screen.getAllByRole("option");
     expect(rows).toHaveLength(2);
     expect(rows[0]?.textContent).toContain("Review release checklist");
     await userEvent.keyboard("{Enter}");
@@ -81,7 +84,9 @@ it(
   async () => {
     const { Tags } = composeStories(tags);
     render(<Tags />);
-    await userEvent.click(screen.getByRole("button", { name: "Tags: none" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Tags: Add tags" }),
+    );
     const search = screen.getByLabelText("Search tags");
     await userEvent.type(search, "DOCS");
     expect(screen.getAllByRole("option")).toHaveLength(1);
