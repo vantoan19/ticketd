@@ -3,6 +3,7 @@ import type { LinkRef } from "@/features/chats/client";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
+import { useAgentChecks } from "@/features/settings/agent-checks";
 import {
   useContext,
   useEffect,
@@ -35,7 +36,6 @@ import {
   ChatError,
   useChatClient,
   type HarnessOptions,
-  type HarnessStatus,
   type LinkedRecord,
   type NewWorktree,
   type WorktreeBranchChoices,
@@ -165,8 +165,11 @@ export function NewChat({
   const [folderMissing, setFolderMissing] = useState(false);
   const [recent] = useState(recentFolders);
   const { quotes, remove: removeQuote } = useQuotes(NEW_CHAT);
-  /** null until the first probe answers: seconds, while each harness is asked. */
-  const [harnesses, setHarnesses] = useState<HarnessStatus[] | null>(null);
+  const { checks, refresh, checkAgain } = useAgentChecks();
+  const harnesses =
+    checks.harnesses.length || checks.phase === "done"
+      ? checks.harnesses
+      : null;
   const [harnessId, setHarnessId] = useState("");
   const [initialFolder] = useState(() => ({
     path: start
@@ -253,7 +256,6 @@ export function NewChat({
   // have been installed or signed in to since the pane was first shown.
   if (focusRequest !== seenFocus) {
     setSeenFocus(focusRequest);
-    setProbe((count) => count + 1);
   }
   const firstFocus = useRef(focusRequest);
   useEffect(() => {
@@ -305,21 +307,11 @@ export function NewChat({
     return true;
   };
   useEffect(() => {
-    let current = true;
-    client.harnesses().then(
-      (found) => current && setHarnesses(found),
-      (reason: unknown) =>
-        current &&
-        setFailure(
-          chatFailure(reason, "list the agents", () =>
-            setProbe((count) => count + 1),
-          ),
-        ),
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, probe]);
+    void refresh();
+  }, [refresh, seenFocus]);
+  const recheckHarnesses = () => {
+    void checkAgain().then(() => setProbe((count) => count + 1));
+  };
   const workspaceChange = useWorkspaceChange();
   const [worktreeFolders, setWorktreeFolders] = useState<WorktreeFolder[]>([]);
   const [folderMenuOpenings, setFolderMenuOpenings] = useState(0);
@@ -423,11 +415,11 @@ export function NewChat({
   // An automatic probe keeps the pending request's harness until a choice is made.
   const selectedHarness = harnessId || pendingCreate?.request.harness_id;
   const remembered = rememberedHarness();
-  const harness =
-    found.find((item) => item.id === selectedHarness) ??
-    found.find((item) => item.id === remembered && item.usable) ??
-    found.find((item) => item.usable) ??
-    found[0];
+  const harness = selectedHarness
+    ? found.find((item) => item.id === selectedHarness)
+    : (found.find((item) => item.id === remembered && item.usable) ??
+      found.find((item) => item.usable) ??
+      found[0]);
   const ready = harness?.usable ?? false;
   // What each usable harness offers, asked once per harness version by the host.
   const [options, setOptions] = useState<Record<string, HarnessOptions>>({});
@@ -452,7 +444,7 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [client, harnessKey, probe]);
+  }, [client, harnessKey, harness?.path, harness?.version, seenFocus, probe]);
   const offered = harness ? options[harness.id] : undefined;
   // The last pick for this harness while the harness still offers it, else
   // its listed defaults: what the picker shows is what the first turn runs on.
@@ -613,7 +605,9 @@ export function NewChat({
   };
   const shownFailure = startingWorktree
     ? null
-    : (pendingCreate?.failure ?? failure?.failure);
+    : (pendingCreate?.failure ??
+      failure?.failure ??
+      (checks.phase === "failed" ? checks.failure : undefined));
   return (
     <section className="ticket-detail chat-pane" aria-labelledby="chat-heading">
       <div className="detail-header" data-chat-header="">
@@ -723,7 +717,7 @@ export function NewChat({
                                 </Button>
                               )
                             }
-                            onAction={() => setProbe((count) => count + 1)}
+                            onAction={recheckHarnesses}
                           />
                         )
                       );
@@ -1000,7 +994,7 @@ export function NewChat({
               <ProblemNotice
                 problem={harness.problem}
                 harness={harness.name}
-                onAction={() => setProbe((count) => count + 1)}
+                onAction={recheckHarnesses}
               />
             )}
             <p
@@ -1039,7 +1033,9 @@ export function NewChat({
                 }
                 {...(pendingCreate?.failure
                   ? { onRetry: retryCreate }
-                  : failure?.retry && { onRetry: failure.retry })}
+                  : failure?.retry
+                    ? { onRetry: failure.retry }
+                    : checks.phase === "failed" && { onRetry: checkAgain })}
               />
             )}
           </div>

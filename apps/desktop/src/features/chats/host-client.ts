@@ -246,8 +246,19 @@ export function createHostChatClient(
       subscribeTo("chat-overview", chatOverviewSchema, listener),
     listChats: async (scope) =>
       z.array(chatSummarySchema).parse(await call("chat_list", { scope })),
-    harnesses: async () =>
-      z.array(harnessStatusSchema).parse(await call("chat_harnesses")),
+    harnesses: async (force) =>
+      z
+        .array(harnessStatusSchema)
+        .parse(await call("chat_harnesses", force ? { force } : undefined)),
+    onHarnessReadiness: (listener) =>
+      subscribeTo(
+        "chat-harness-readiness",
+        z.object({
+          harness_id: z.string(),
+          status: harnessStatusSchema.nullable(),
+        }),
+        listener,
+      ),
     harnessCatalog: async () =>
       z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
     harnessOptions: async (harnessId) =>

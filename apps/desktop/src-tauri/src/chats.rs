@@ -38,7 +38,11 @@ use crate::chat_view::{
     Tracker, harness_name,
 };
 use crate::folder_probe;
+
+mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
+pub(crate) use readiness::HarnessReadiness;
+use readiness::Readiness;
 use ticketd_chat_host::attention::Rank;
 use ticketd_chat_host::conditions::{ChatProblemKind, HarnessState, HarnessWord};
 
@@ -1180,6 +1184,7 @@ pub struct Chats {
     versions: Mutex<HashMap<&'static str, Option<String>>>,
     /// Usage-capable harnesses' last observed ready binding.
     /// `Some(Some(_))` means ready; `Some(None)` means checked and not ready.
+    readiness: Readiness,
     usage_bindings: Mutex<HashMap<&'static str, Option<UsageBinding>>>,
     /// Signals the desktop harness usage scheduler when focus, readiness, or host state moves.
     usage_wake: watch::Sender<u64>,
@@ -1237,6 +1242,7 @@ impl Chats {
             notify: AtomicBool::new(false),
             options: Mutex::new(HashMap::new()),
             versions: Mutex::new(HashMap::new()),
+            readiness: Readiness::default(),
             usage_bindings: Mutex::new(HashMap::new()),
             usage_wake: watch::channel(0).0,
             built_rows: Mutex::default(),
@@ -1910,94 +1916,6 @@ impl Chats {
 
     pub fn overview(&self) -> Outcome<Overview> {
         Ok(self.overview_digest()?.0)
-    }
-
-    /// Probes installation and sign-in again on every call.
-    pub async fn harnesses(&self) -> Outcome<Vec<HarnessStatus>> {
-        let host = self.host()?;
-        let mut probes = tokio::task::JoinSet::new();
-        for (index, descriptor) in self.catalog().into_iter().enumerate() {
-            let host = host.clone();
-            probes.spawn(async move {
-                (
-                    index,
-                    descriptor,
-                    host.inspect(descriptor.key.as_str()).await,
-                )
-            });
-        }
-        let mut statuses = Vec::new();
-        while let Some(result) = probes.join_next().await {
-            let (index, descriptor, inspected) =
-                result.map_err(|error| failed(error.to_string()))?;
-            let id = descriptor.key.as_str();
-            let name = descriptor.name;
-            let status = match inspected {
-                Ok(inspection) => {
-                    let status = harness_status(descriptor, inspection);
-                    let previous_version = lock(&self.versions)
-                        .insert(id, status.version.clone())
-                        .flatten();
-                    if !status.usable || previous_version != status.version {
-                        self.invalidate_options(id);
-                    }
-                    status
-                }
-                Err(_) => {
-                    self.invalidate_options(id);
-                    let reason = self.unavailable(id);
-                    HarnessStatus {
-                        mark_id: descriptor.mark_id,
-                        sync_status_mark_id: descriptor.sync_status_mark_id,
-                        supports_usage: descriptor.supports_usage,
-                        id,
-                        name,
-                        status: HarnessState::Unavailable,
-                        usable: false,
-                        word: HarnessState::Unavailable.word(),
-                        problem: Some(chat_view::Problem::for_harness(
-                            name,
-                            ChatProblemKind::Unavailable,
-                            &HarnessFound {
-                                message: Some(reason.clone()),
-                                command: None,
-                                help_url: None,
-                                path: None,
-                            },
-                        )),
-                        message: Some(reason),
-                        command: None,
-                        sign_in_command: descriptor.sign_in_command,
-                        minimum_version: minimum_version(id),
-                        help_url: None,
-                        path: None,
-                        version: None,
-                    }
-                }
-            };
-            if descriptor.supports_usage {
-                let binding = (status.status == HarnessState::Ready).then(|| UsageBinding {
-                    version: status.version.clone(),
-                    path: status.path.clone(),
-                });
-                let (invalidated, notify) = {
-                    let mut bindings = lock(&self.usage_bindings);
-                    match bindings.insert(id, binding.clone()) {
-                        None => (false, binding.is_some()),
-                        Some(previous) => (previous != binding, previous != binding),
-                    }
-                };
-                if invalidated {
-                    host.invalidate_usage(id);
-                }
-                if notify {
-                    self.wake_usage();
-                }
-            }
-            statuses.push((index, status));
-        }
-        statuses.sort_unstable_by_key(|(index, _)| *index);
-        Ok(statuses.into_iter().map(|(_, status)| status).collect())
     }
 
     pub async fn read_usage(
@@ -3582,7 +3500,7 @@ impl Chats {
     /// Checks the current problem. A storage failure is reconciled by the supervisor.
     /// For harness problems, a readiness probe can clear a past failure or retry a start.
     /// No input is sent by this.
-    pub async fn check_again(&self, chat_id: &str) -> Outcome<()> {
+    pub async fn check_again(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
         let host = self.host()?;
         if matches!(
             self.live(chat_id).problem,
@@ -3605,7 +3523,7 @@ impl Chats {
             .into_iter()
             .find(|descriptor| descriptor.key.as_str() == chat.harness)
             .ok_or_else(|| failed(format!("unknown harness '{}'", chat.harness)))?;
-        let status = harness_status(descriptor, host.inspect(descriptor.key.as_str()).await?);
+        let status = self.read_harness_readiness(descriptor, true).await?;
         if !status.usable {
             return Err(failed(status.message.unwrap_or_default()));
         }

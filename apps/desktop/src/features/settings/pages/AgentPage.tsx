@@ -55,8 +55,8 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
   const settled = checks.phase === "done" || checks.phase === "failed";
   // An agent that is not there (an old link) has no page.
   useEffect(() => {
-    if (settled && !agent) onBack();
-  }, [settled, agent, onBack]);
+    if (settled && !agent && !info) onBack();
+  }, [settled, agent, info, onBack]);
   const name = agent?.name ?? info?.name ?? id;
   const markId = agent?.mark_id ?? info?.mark_id;
   if (id === "codex") {
