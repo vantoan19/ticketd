@@ -1939,12 +1939,15 @@ export function ChatDetail({
     chatId: string;
     element?: HTMLElement;
     taskId?: string;
+    transcript?: { element: HTMLElement; top: number };
   } | null>(null);
   const restoreFileFocus = useCallback(() => {
-    const element =
-      fileOpener.current?.chatId === id
-        ? fileOpener.current.element
-        : undefined;
+    const origin =
+      fileOpener.current?.chatId === id ? fileOpener.current : null;
+    const element = origin?.element;
+    if (origin?.transcript?.element.isConnected) {
+      origin.transcript.element.scrollTop = origin.transcript.top;
+    }
     if (
       !element?.isConnected ||
       element.closest('[hidden], [inert], [aria-hidden="true"]')
@@ -1964,10 +1967,18 @@ export function ChatDetail({
     setOpenedByDetails(false);
   }
   const openPreview = useCallback<OpenChatFile>(
-    (file, opener) => {
+    (file, opener, messageFiles = []) => {
+      const scroller = opener?.closest<HTMLElement>(".chat-scroll");
+      const transcript =
+        tabs.snapshot().active &&
+        fileOpener.current?.chatId === id &&
+        fileOpener.current.transcript?.element === scroller
+          ? fileOpener.current.transcript
+          : scroller && { element: scroller, top: scroller.scrollTop };
       fileOpener.current = {
         chatId: id,
         ...(opener && { element: opener }),
+        ...(transcript && { transcript }),
         ...(file.kind === "background-task" &&
           opener?.dataset.chatTaskId === file.taskId && {
             taskId: file.taskId,
@@ -1976,7 +1987,7 @@ export function ChatDetail({
       if (!opener?.closest(".chat-inspector")) {
         setOpenedByDetails(Boolean(opener?.closest("[data-chat-sidebar]")));
       }
-      tabs.open(file);
+      tabs.open(file, messageFiles);
     },
     [id, tabs],
   );
@@ -2739,7 +2750,7 @@ export function ChatDetail({
           snapshot={snapshot}
           tabStore={tabs}
           besideTicket={besideTicket}
-          onPreview={(file, opener) => openPreview(file, opener)}
+          onPreview={openPreview}
           branches={branches}
           selected={from}
           select={(agent) => {

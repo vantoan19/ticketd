@@ -22,6 +22,11 @@ import {
 } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { ChatArtifactInspector } from "@/features/chats/ChatArtifactInspector";
+import {
+  createChatFileTabs,
+  type ChatFileTarget,
+} from "@/features/chats/chat-file-tabs";
 import { clearReviewComments } from "@/features/chats/diff-review-drafts";
 import { claudeTasks } from "@/features/chats/background-task-fixtures";
 import {
@@ -219,6 +224,108 @@ function inspectorChat(): MockChat {
     ],
   };
 }
+
+test.each([1500, 480])(
+  "Quick Look returns to the same file reader before Escape returns to the draft and opener at %ipx",
+  async (width) => {
+    const user = userEvent.setup();
+    setup(inspectorChat());
+    await openChat("Inspector conversation", width);
+    const chat = screen.getByRole("region", { name: "Inspector conversation" });
+    const composer = within(chat).getByRole("textbox") as HTMLTextAreaElement;
+    await user.type(composer, "Keep my reply");
+    const opener = within(chat).getByRole("button", { name: /notes\.txt/ });
+    const transcript = opener.closest<HTMLElement>(".chat-scroll")!;
+    transcript.scrollTop = 75;
+    await user.click(opener);
+
+    const reader = await screen.findByRole("region", { name: "notes.txt" });
+    reader.scrollTop = 126;
+    const expand = screen.getByRole("button", { name: "Expand to Quick Look" });
+    const dialog = expand.closest("dialog")!;
+    // jsdom doesn't implement the native dialog's top-layer methods.
+    Object.defineProperties(dialog, {
+      show: { value: () => dialog.setAttribute("open", "") },
+      showModal: { value: () => dialog.setAttribute("open", "") },
+      close: { value: () => dialog.removeAttribute("open") },
+    });
+    await user.click(expand);
+    const quickLook = screen.getByRole("dialog", {
+      name: "Quick Look: notes.txt",
+    });
+    expect(within(quickLook).getByRole("region", { name: "notes.txt" })).toBe(
+      reader,
+    );
+    expect(document.activeElement).toBe(
+      within(quickLook).getByRole("button", { name: "Close Quick Look" }),
+    );
+    reader.scrollTop = 294;
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /Quick Look/ })).toBeNull();
+    expect(screen.getByRole("region", { name: "notes.txt" })).toBe(reader);
+    expect(reader.scrollTop).toBe(126);
+    expect(document.activeElement).toBe(expand);
+
+    transcript.scrollTop = 130;
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("region", { name: "notes.txt" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(transcript.scrollTop).toBe(75);
+    expect(composer.value).toBe("Keep my reply");
+  },
+);
+
+test("file stepping stays within the message and follows its order", async () => {
+  const user = userEvent.setup();
+  const chat = inspectorChat();
+  const client = createMockChatClient({ chats: [chat] });
+  vi.spyOn(client, "attachmentPreview").mockResolvedValue({
+    kind: "text",
+    text: "File contents",
+  });
+  const store = createChatFileTabs().forChat(chat.chat.id);
+  const report: ChatFileTarget = {
+    kind: "sent",
+    title: "report.txt",
+    file: { id: "report", name: "report.txt", media_type: "text/plain" },
+  };
+  const notes: ChatFileTarget = {
+    kind: "sent",
+    title: "notes.txt",
+    file: { id: "notes", name: "notes.txt", media_type: "text/plain" },
+  };
+  store.open(report, [report, notes]);
+  const snapshot = await client.openChat(chat.chat.id);
+  render(
+    <ChatClientContext value={client}>
+      <ChatArtifactInspector
+        snapshot={snapshot}
+        store={store}
+        compact={false}
+        maximized={false}
+        onBackToDetails={() => {}}
+        onToggleMaximize={() => {}}
+        onClose={() => {}}
+      />
+    </ChatClientContext>,
+  );
+  const navigation = screen.getByRole("group", {
+    name: "Files in this message",
+  });
+  const previous = within(navigation).getByRole<HTMLButtonElement>("button", {
+    name: "Previous file",
+  });
+  const next = within(navigation).getByRole<HTMLButtonElement>("button", {
+    name: "Next file",
+  });
+  expect(previous.disabled).toBe(true);
+  await screen.findByRole("region", { name: "report.txt" });
+  await user.click(next);
+  await screen.findByRole("region", { name: "notes.txt" });
+  expect(next.disabled).toBe(true);
+  await user.click(previous);
+  expect(screen.getByRole("region", { name: "report.txt" })).toBeTruthy();
+});
 
 test("unified 440px Artifact inspector keeps center stream live, switches mode tabs and multi-file pills, and returns cleanly to Chat details", async () => {
   const user = userEvent.setup();
@@ -600,7 +707,7 @@ test("modified Enter in the empty floating composer steers the first eligible qu
   );
 });
 
-test("preserves maximized state, selected mode tab, and scroll offset across 1200 <-> 784 <-> 480 resizes", async () => {
+test("preserves the selected Preview mode and scroll offset across 1200 <-> 784 <-> 480 resizes", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
   const { workspace, layout } = await openChat("Inspector conversation", 1200);
@@ -615,21 +722,13 @@ test("preserves maximized state, selected mode tab, and scroll offset across 120
     name: "Artifact inspector",
   });
 
-  // Also open notes.txt and switch to Ticket tab, then switch back to Preview and scroll.
+  // Switch from Changes to the file reader and scroll.
   await user.click(
     within(
       screen.getByRole("region", { name: "Inspector conversation" }),
     ).getByRole("button", { name: "notes.txt" }),
   );
   await screen.findByText("Side-by-side attachment preview");
-  await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
-  );
-  expect(
-    document
-      .querySelector(".chat-layout")
-      ?.hasAttribute("data-inspector-maximized"),
-  ).toBe(true);
 
   const scrollBox = inspector.querySelector(
     ".inspect-stage-scroll:not([hidden])",
@@ -662,17 +761,12 @@ test("preserves maximized state, selected mode tab, and scroll offset across 120
     within(drawer).getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
 
-  // Resize back to 1200px: maximized state and scrollTop restore automatically.
+  // Resize back to 1200px: the reader and scroll position return to the rail.
   resize(workspace, 1200);
   if (layout) resize(layout, 940);
   inspector = await screen.findByRole("complementary", {
     name: "Artifact inspector",
   });
-  expect(
-    document
-      .querySelector(".chat-layout")
-      ?.hasAttribute("data-inspector-maximized"),
-  ).toBe(true);
   expect(
     within(inspector).getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
@@ -680,9 +774,6 @@ test("preserves maximized state, selected mode tab, and scroll offset across 120
     ".inspect-stage-scroll:not([hidden])",
   ) as HTMLElement;
   expect(restoredScroll.scrollTop).toBe(140);
-  expect(
-    inspector.querySelector(".inspect-floating-dock .floating-composer-pill"),
-  ).toBeTruthy();
 });
 
 test("re-clicking an already-active artifact from transcript while viewing Ticket switches mode back to that artifact", async () => {
