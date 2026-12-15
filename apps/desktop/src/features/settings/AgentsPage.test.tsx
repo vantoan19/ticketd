@@ -641,6 +641,7 @@ test("Settings offers and retries an update for the selected managed Codex", asy
         : agent,
     ),
   );
+  const before = await client.harnesses();
   let updated = false;
   vi.mocked(invoke).mockImplementation(async (cmd) => {
     if (cmd === "codex_installation") {
@@ -677,7 +678,7 @@ test("Settings offers and retries an update for the selected managed Codex", asy
   expect(within(installation).getByText("codex-cli 0.168.0")).toBeTruthy();
   updated = true;
   vi.mocked(client.harnesses).mockResolvedValue(
-    BOARD.map((agent) =>
+    before.map((agent) =>
       agent.id === "codex"
         ? {
             ...agent,
