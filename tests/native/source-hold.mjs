@@ -75,10 +75,10 @@ const browser = await remote({
 });
 const settingsPage = (id) =>
   `nav[aria-label="Settings sections"] button[data-responsive-navigation="settings-section:${id}"]`;
-const syncSection = '//section[.//h2[normalize-space(.)="Sync"]]';
+const card = `//div[@class="settings-shell" and not(@hidden) and .//h1[normalize-space(.)="${name}"]]`;
+const syncSection = `${card}//section[.//h2[normalize-space(.)="Sync"]]`;
 const syncNow = `${syncSection}//button[normalize-space(.)="Sync now"]`;
-const delayed =
-  '//section[.//h2[normalize-space(.)="Connection"]]//*[@data-health="delayed"]';
+const delayed = `${card}//section[.//h2[normalize-space(.)="Connection"]]//*[@data-health="delayed"]`;
 async function click(selector) {
   const element = await browser.$(selector);
   await element.waitForDisplayed({ timeout: 15000 });
