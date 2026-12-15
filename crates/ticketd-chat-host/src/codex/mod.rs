@@ -14,6 +14,7 @@
 //! chooses how the user is billed.
 
 mod discovery;
+mod login;
 mod mapping;
 mod report;
 mod runtime;
@@ -37,6 +38,7 @@ use crate::{
 use ticketd_core::{AutomationAgentTools, ChatAttachmentContent};
 
 use discovery::{LaunchEnvironment, Os};
+pub use login::CodexSignIn;
 use runtime::Options;
 
 const ARGUMENTS: &[&str] = &["app-server"];
@@ -58,6 +60,37 @@ impl CodexAdapter {
         Self {
             selected: Some(executable.into()),
         }
+    }
+
+    /// Start Codex's own browser sign-in using the system account settings.
+    pub async fn sign_in(
+        &self,
+        cancel: tokio::sync::oneshot::Receiver<()>,
+        open_browser: impl FnOnce(&str) -> bool,
+    ) -> CodexSignIn {
+        let Some(executable) = self.executable() else {
+            return CodexSignIn::Unavailable;
+        };
+        let Ok(reported) = version_output(&executable, &[]).await else {
+            return CodexSignIn::Unavailable;
+        };
+        if discovery::parse_version(&reported).is_none_or(|found| found < MINIMUM_VERSION) {
+            return CodexSignIn::Unavailable;
+        }
+        // Sign-in may emit sensitive provider information on stderr.
+        let Ok(io) = spawn_configured(
+            &executable,
+            ARGUMENTS,
+            Serving::Nothing,
+            &ticketd_core::harnesses::CODEX,
+            None,
+            |command| {
+                command.stderr(Stdio::null());
+            },
+        ) else {
+            return CodexSignIn::Unavailable;
+        };
+        login::sign_in_over(io, Options::default(), cancel, open_browser).await
     }
 
     fn executable(&self) -> Option<PathBuf> {

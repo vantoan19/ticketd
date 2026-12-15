@@ -27,6 +27,7 @@ import {
   signInCommand,
 } from "@/features/settings/agents";
 import { CopyCommand } from "@/features/settings/CopyCommand";
+import { CodexSystemLogin } from "@/features/settings/CodexSystemLogin";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -92,14 +93,17 @@ function AgentFacts({
   checkAgain,
 }: {
   agent: HarnessStatus;
-  checkAgain: () => void;
+  checkAgain: () => void | Promise<void>;
 }) {
   const line = agentLine(agent);
   const command = signInCommand(agent);
   const installed = isInstalled(agent);
   return (
     <>
-      {installed && (
+      {installed && agent.id === "codex" && (
+        <CodexSystemLogin agent={agent} checkAgain={checkAgain} />
+      )}
+      {installed && agent.id !== "codex" && (
         <SettingsSection title="Sign-in">
           <SettingsList>
             <SettingsRow

@@ -103,5 +103,5 @@ export function useAgentChecks({
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [readOnShow, store]);
-  return { checks, checkAgain: () => void store.refresh() };
+  return { checks, checkAgain: () => store.refresh() };
 }

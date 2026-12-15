@@ -1289,6 +1289,19 @@ export type DroppedChatFiles = {
   position: { x: number; y: number };
 };
 
+export const codexSignInOutcomeSchema = z.enum([
+  "signed_in",
+  "canceled",
+  "failed",
+  "browser_failed",
+  "verification_failed",
+  "timed_out",
+  "unavailable",
+]);
+export type CodexSignInOutcome = z.infer<typeof codexSignInOutcomeSchema>;
+export const codexSignInProgressSchema = z.enum(["started", "browser_opened"]);
+type CodexSignInProgress = z.infer<typeof codexSignInProgressSchema>;
+
 export interface ChatClient {
   overview(): Promise<ChatOverview>;
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
@@ -1296,6 +1309,11 @@ export interface ChatClient {
   listChats(scope: Retention): Promise<ChatSummary[]>;
   /** Probes installation and sign-in again on every call. */
   harnesses(): Promise<HarnessStatus[]>;
+  signInToCodex(
+    attempt: string,
+    onProgress: (progress: CodexSignInProgress) => void,
+  ): Promise<CodexSignInOutcome>;
+  cancelCodexSignIn(attempt: string): Promise<void>;
   /** Compiled-in harness data, without probing installations or starting Chat. */
   harnessCatalog(): Promise<HarnessInfo[]>;
   /** What a harness offers before a session; asked of the harness once per version. */

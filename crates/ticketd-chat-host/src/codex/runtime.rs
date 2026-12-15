@@ -64,6 +64,7 @@ impl Default for Options {
 struct CodexPeer {
     session: Session,
     account_updates: u64,
+    login_completions: Option<tokio::sync::mpsc::Sender<(String, bool)>>,
     /// Set for a thread that can call the ticketd CLI as its own tool.
     ticket_tool: Option<Arc<TicketTool>>,
     attachment_files: Vec<AttachmentFiles>,
@@ -113,6 +114,13 @@ impl Peer for CodexPeer {
                 if method == "account/updated" {
                     self.account_updates += 1;
                 }
+                if method == "account/login/completed"
+                    && let Some(completions) = &self.login_completions
+                    && let Some(id) = params["loginId"].as_str()
+                    && let Some(success) = params["success"].as_bool()
+                {
+                    let _ = completions.try_send((id.to_owned(), success));
+                }
                 self.session.notification(&method, &params)
             }
             Incoming::UnknownReply { id } => {
@@ -137,17 +145,28 @@ impl Peer for CodexPeer {
             tool.close();
         }
         self.attachment_files.clear();
+        self.login_completions = None;
         self.session.disconnected();
     }
 }
 
-struct AppServer {
+pub(super) struct AppServer {
     rpc: Arc<Connection<CodexPeer>>,
     options: Options,
 }
 
 impl AppServer {
-    fn start(io: Io, generation: RuntimeGeneration, options: Options) -> (Arc<Self>, EventStream) {
+    pub(super) fn login_completions(&self) -> tokio::sync::mpsc::Receiver<(String, bool)> {
+        let (send, receive) = tokio::sync::mpsc::channel(4);
+        self.rpc.state().peer.login_completions = Some(send);
+        receive
+    }
+
+    pub(super) fn start(
+        io: Io,
+        generation: RuntimeGeneration,
+        options: Options,
+    ) -> (Arc<Self>, EventStream) {
         let (rpc, events, _) = Connection::start(
             io,
             CodexPeer::default(),
@@ -173,7 +192,7 @@ impl AppServer {
             .await
     }
 
-    async fn request(&self, method: &str, params: Value) -> CallOutcome {
+    pub(super) async fn request(&self, method: &str, params: Value) -> CallOutcome {
         self.call(method, |_| Ok((params, Call::Plain))).await
     }
 
@@ -182,7 +201,7 @@ impl AppServer {
     /// experimental API, which declaring a tool on the thread needs and which ending a
     /// sub-agent's commands needs (`thread/backgroundTerminals/clean`); the probes do not
     /// use it.
-    async fn initialize(&self, experimental: bool) -> Result<Option<String>, Problem> {
+    pub(super) async fn initialize(&self, experimental: bool) -> Result<Option<String>, Problem> {
         let client = json!({
             "name": "ticketd",
             "title": "ticketd",
@@ -345,7 +364,7 @@ impl AppServer {
         }
     }
 
-    async fn close(&self) -> CloseOutcome {
+    pub(super) async fn close(&self) -> CloseOutcome {
         // Closing app-server's input makes it end the session and exit.
         self.rpc
             .close(

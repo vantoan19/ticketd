@@ -197,18 +197,14 @@ test("Agents checks sign-in and shows each agent’s readiness", async () => {
     "Signed in · version 2.1.37",
   );
   expect(row("Codex").textContent).toContain("Not signed in");
-  expect(row("Codex").textContent).toContain(
-    "Run codex login in a terminal to sign in.",
-  );
+  expect(row("Codex").textContent).toContain("Open Codex settings to sign in.");
   expect(row("Antigravity").textContent).toContain("Not installed");
   expect(row("Antigravity").textContent).toContain(
     "Install version 1.5.2 or newer to use it here.",
   );
-  // The one fix is labelled, and only where there is one.
   expect(
-    within(row("Codex")).getByRole("button", { name: "Copy command for Codex" })
-      .textContent,
-  ).toBe("Copy command");
+    within(row("Codex")).queryByRole("button", { name: /Copy command/ }),
+  ).toBeNull();
   expect(
     within(row("Claude Code")).queryByRole("button", { name: /Copy command/ }),
   ).toBeNull();
@@ -234,23 +230,28 @@ test("an agent with no known minimum version says only what to install", async (
   ).toBeTruthy();
 });
 
-test("a missing sign-in has one fix: copying its command", async () => {
-  render(<Settings client={spied()} />);
-  await screen.findByRole("list", { name: "Agents" });
-  await waitFor(() =>
-    expect(row("Codex").textContent).toContain("Not signed in"),
+test("Claude Code still offers its terminal sign-in command", async () => {
+  render(
+    <Settings
+      client={spied([
+        {
+          id: "claude-code",
+          name: "Claude Code",
+          status: "not_signed_in",
+          command: "claude /login",
+        },
+      ])}
+    />,
   );
+  await screen.findByRole("list", { name: "Agents" });
   fireEvent.click(
-    within(row("Codex")).getByRole("button", {
-      name: "Copy command for Codex",
+    within(row("Claude Code")).getByRole("button", {
+      name: "Copy command for Claude Code",
     }),
   );
   await waitFor(() =>
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("codex login"),
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("claude /login"),
   );
-  expect(
-    await within(row("Codex")).findByRole("button", { name: /Copy command/ }),
-  ).toHaveProperty("textContent", "Copied");
 });
 
 test("checks run again when the window regains focus, and Check again runs them too", async () => {
@@ -404,25 +405,14 @@ test("Escape and the breadcrumb return from an opened agent", async () => {
   ).toBeTruthy();
 });
 
-test("an agent that is not signed in shows the same fix in its opened view", async () => {
+test("Codex Settings offers browser sign-in for the system account", async () => {
   render(<Settings client={spied()} initial="agent:codex" />);
   await screen.findByRole("heading", { level: 1, name: "Codex" });
-  const signIn = () =>
-    screen
-      .getByRole("heading", { level: 2, name: "Sign-in" })
-      .closest("section") as HTMLElement;
-  await waitFor(() => expect(signIn().textContent).toContain("Not signed in"));
-  expect(signIn().textContent).toContain(
-    "Run codex login in a terminal to sign in.",
-  );
-  fireEvent.click(
-    within(signIn()).getByRole("button", { name: "Copy command for Codex" }),
-  );
-  await waitFor(() =>
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("codex login"),
-  );
-  // Not signed in means New Chat can't start it yet: no remembered start to show.
-  expect(screen.queryByText("New Chat starts with")).toBeNull();
+  expect(await screen.findByText("System login")).toBeTruthy();
+  expect(screen.getByText("Not signed in")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Copy command/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open New Chat" })).toBeNull();
 });
 
 test("an agent that is not installed offers where to get it, in its opened view", async () => {
