@@ -12,6 +12,7 @@ use crate::Error;
 const SUBMISSION_KEY: &str = "submission:";
 const START_KEY: &str = "turn-start:";
 const END_KEY: &str = "turn-end:";
+const CONTEXT_SILENT_LINK_KEY: &str = "context-silent-link:";
 pub(super) const FEED_HEADS: &str = "json_object(
     'history', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'ticket_history'), 0),
     'activities', COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'activities'), 0),
@@ -114,6 +115,7 @@ pub(super) enum Boundary<'a> {
     End(&'a str),
     UnavailableStart(&'a str),
     UnavailableEnd(&'a str),
+    ContextSilentLink(&'a str),
 }
 
 impl Boundary<'_> {
@@ -124,6 +126,7 @@ impl Boundary<'_> {
             Self::End(id) => (END_KEY, id),
             Self::UnavailableStart(id) => ("turn-start-unavailable:", id),
             Self::UnavailableEnd(id) => ("turn-end-unavailable:", id),
+            Self::ContextSilentLink(id) => (CONTEXT_SILENT_LINK_KEY, id),
         };
         format!("{prefix}{id}").into_bytes()
     }
@@ -140,6 +143,47 @@ struct BoundaryHeads {
     #[serde(flatten)]
     feeds: FeedHeads,
     workspace_events: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct ContextSilentLinkBoundary {
+    silent_link_seq: i64,
+}
+
+/// Records the `chats.silent_link_change_seq` snapshot that a context tool record
+/// accounted for, using the same BLOB-keyed boundary pattern as Turn receipts so
+/// async journal drain ordering cannot mask an earlier CLI link mutation.
+pub(super) fn record_context_silent_link_seq(
+    connection: &Connection,
+    chat_id: &str,
+    tool_id: &str,
+    silent_link_seq: i64,
+) -> Result<(), Error> {
+    let key = Boundary::ContextSilentLink(tool_id).key();
+    let payload = serde_json::json!({ "silent_link_seq": silent_link_seq }).to_string();
+    connection.execute(
+        "DELETE FROM chat_record_writes WHERE chat_id = ?1 AND activity_id = ?2",
+        params![chat_id, key],
+    )?;
+    connection.execute(
+        "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
+        params![chat_id, key, payload],
+    )?;
+    Ok(())
+}
+
+pub(super) fn context_silent_link_seq(
+    connection: &Connection,
+    chat_id: &str,
+    tool_id: &str,
+) -> Result<Option<i64>, Error> {
+    let Some(payload) =
+        boundary_payload(connection, chat_id, Boundary::ContextSilentLink(tool_id))?
+    else {
+        return Ok(None);
+    };
+    let parsed: ContextSilentLinkBoundary = serde_json::from_str(&payload)?;
+    Ok(Some(parsed.silent_link_seq))
 }
 
 /// Record the last allocated number in each feed in the boundary's

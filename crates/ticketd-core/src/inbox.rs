@@ -111,6 +111,16 @@ pub(crate) fn migrate_reminders(tx: &Transaction<'_>) -> Result<(), Error> {
     Ok(())
 }
 
+pub(crate) fn is_acting_local_person(connection: &Connection) -> Result<bool, Error> {
+    let local: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person')
+            AND NOT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(local && crate::events::actor(connection)?.is_none())
+}
+
 pub(crate) fn record(
     connection: &Connection,
     ticket_id: &str,
@@ -208,8 +218,8 @@ fn store_reminder(
 }
 
 impl Workspace {
-    /// Marks this connection as the local person's own hands (the desktop):
-    /// their unattributed changes create no inbox entries for themselves.
+    /// Marks this connection as the local person using the desktop.
+    /// Their unattributed changes skip their Inbox and mark their own Plan updates read.
     pub fn act_as_local_person(&mut self) -> Result<(), Error> {
         self.connection
             .execute_batch("CREATE TEMP TABLE IF NOT EXISTS acting_person (x INTEGER)")?;

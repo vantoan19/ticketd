@@ -466,6 +466,15 @@ fn seen_through(conn: &Connection, plan_id: &str) -> Result<Option<String>, Erro
         .optional()?)
 }
 
+fn advance_read_marker(conn: &Connection, plan_id: &str, through: &str) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO plan_update_reads (plan_id, seen_through) VALUES (?1, ?2)
+         ON CONFLICT(plan_id) DO UPDATE SET seen_through = max(seen_through, excluded.seen_through)",
+        params![plan_id, through],
+    )?;
+    Ok(())
+}
+
 fn count(conn: &Connection, table: &str, plan_id: &str) -> Result<u32, Error> {
     Ok(conn.query_row(
         &format!("SELECT COUNT(*) FROM {table} WHERE plan_id = ?1"),
@@ -659,7 +668,11 @@ impl Workspace {
                 false,
                 None,
             )?;
-            get_update(tx, plan_id, &id)
+            let update = get_update(tx, plan_id, &id)?;
+            if agent.is_none() && crate::inbox::is_acting_local_person(tx)? {
+                advance_read_marker(tx, plan_id, &update.reported_at)?;
+            }
+            Ok(update)
         })
     }
 
@@ -903,12 +916,7 @@ impl Workspace {
     pub fn mark_plan_updates_read(&mut self, plan_id: &str, through: &str) -> Result<(), Error> {
         write_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
-            tx.execute(
-                "INSERT INTO plan_update_reads (plan_id, seen_through) VALUES (?1, ?2)
-                 ON CONFLICT(plan_id) DO UPDATE SET seen_through = max(seen_through, excluded.seen_through)",
-                params![plan_id, through],
-            )?;
-            Ok(())
+            advance_read_marker(tx, plan_id, through)
         })
     }
 }

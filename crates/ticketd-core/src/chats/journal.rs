@@ -522,7 +522,7 @@ impl ChatJournalCutoff {
             tracing::info!(
                 accepted_position = self.accepted,
                 wait_ms = started.elapsed().as_millis(),
-                error_kind = result.as_ref().err().map(|error| error.kind().code()),
+                error_kind = result.as_ref().err().map(|error| error.diagnostic_name()),
                 "backup finished waiting for Chat history"
             );
         }

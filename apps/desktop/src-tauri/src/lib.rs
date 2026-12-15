@@ -146,9 +146,10 @@ impl From<ticketd_core::drive::DriveError> for BridgeFailure {
 
 impl From<ticketd_core::Error> for BridgeFailure {
     fn from(error: ticketd_core::Error) -> Self {
+        let code = error.bridge_code();
         match error {
             ticketd_core::Error::BatchOperation { index, source } => Self {
-                code: "batch_operation",
+                code,
                 index: Some(index),
                 cause: Some(source.kind().code()),
                 safety_backup: None,
@@ -156,46 +157,21 @@ impl From<ticketd_core::Error> for BridgeFailure {
             },
             ticketd_core::Error::InstalledWorkspaceUnavailable { ref safety, .. } => Self {
                 safety_backup: Some(safety.display().to_string()),
-                ..Self::coded(error.kind().code(), error.to_string())
+                ..Self::coded(code, error.to_string())
             },
-            ticketd_core::Error::DependencyReviewChanged
-            | ticketd_core::Error::SyncReviewChanged
-            | ticketd_core::Error::TicketTagMoveMembershipChanged
-            | ticketd_core::Error::TicketTagMoveReviewChanged => {
-                Self::coded("review_changed", error.to_string())
-            }
-            ticketd_core::Error::DependencyReviewMode(_) => {
-                Self::coded("review_mode", error.to_string())
-            }
             ticketd_core::Error::Source(ref source) => Self::coded(
-                source.code(),
+                code,
                 source.message_for(ticketd_core::source::Surface::Desktop),
             ),
-            ticketd_core::Error::Publication(ref publication) => {
-                Self::coded(publication.code(), error.to_string())
-            }
-            ticketd_core::Error::InvalidProjectRemote => {
-                Self::coded("invalid_project_remote", error.to_string())
-            }
-            ticketd_core::Error::ProjectRemoteTaken { .. } => {
-                Self::coded("project_remote_taken", error.to_string())
-            }
-            ticketd_core::Error::ProjectCheckoutRequired(_) => {
-                Self::coded("project_checkout_required", error.to_string())
-            }
-            ticketd_core::Error::SourceRepositoryNotListed(_) => {
-                Self::coded("source_repository_not_listed", error.to_string())
-            }
-            ticketd_core::Error::ProjectSourceHostMismatch { .. } => {
-                Self::coded("project_source_host_mismatch", error.to_string())
-            }
-            other => Self::coded(other.kind().code(), other.to_string()),
+            other => Self::coded(code, other.to_string()),
         }
     }
 }
 
 static SESSION: workspace_session::Session = workspace_session::Session::new();
 static UPGRADE: upgrade_progress::UpgradeStore = upgrade_progress::UpgradeStore::new();
+type OpenWorkspace =
+    Box<dyn Fn() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error> + Send + Sync>;
 
 /// Opens the workspace, telling the window how an upgrade goes (see `upgrade_progress`).
 fn open_default_observed() -> Result<Workspace, ticketd_core::Error> {
@@ -1541,12 +1517,13 @@ fn first_agent_update() -> Result<Option<ticketd_core::AgentUpdate>, BridgeFailu
 
 #[tauri::command(async)]
 fn activity_feed(
+    workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
     limit: u32,
     offset: u32,
     updates_only: Option<bool>,
 ) -> Result<Vec<serde_json::Value>, BridgeFailure> {
-    open_workspace()
+    workspace()
         .and_then(|workspace| {
             let feed = if updates_only.unwrap_or(false) {
                 workspace.activity_updates(&reference, limit, offset)?
@@ -1558,15 +1535,22 @@ fn activity_feed(
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
-fn activity_update_count(reference: String) -> Result<u32, BridgeFailure> {
-    open_workspace()
+fn activity_update_count(
+    workspace: tauri::State<'_, OpenWorkspace>,
+    reference: String,
+) -> Result<u32, BridgeFailure> {
+    workspace()
         .and_then(|workspace| workspace.activity_update_count(&reference))
         .map_err(BridgeFailure::from)
 }
 
 #[tauri::command(async)]
-fn get_activity(reference: String, id: String) -> Result<Option<Activity>, BridgeFailure> {
-    open_workspace()
+fn get_activity(
+    workspace: tauri::State<'_, OpenWorkspace>,
+    reference: String,
+    id: String,
+) -> Result<Option<Activity>, BridgeFailure> {
+    workspace()
         .and_then(|workspace| match workspace.activity(&reference, &id) {
             Ok(note) => Ok(Some(note)),
             Err(ticketd_core::Error::ActivityNotFound(_)) => Ok(None),
@@ -1575,17 +1559,18 @@ fn get_activity(reference: String, id: String) -> Result<Option<Activity>, Bridg
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
-fn add_activity(reference: String, brief: String) -> Result<Activity, BridgeFailure> {
-    open_workspace()
-        .and_then(|mut workspace| {
-            let activity = workspace.add_activity(&reference, &brief, None)?;
-            workspace.discard_inbox_for_own_update(&activity.id)?;
-            Ok(activity)
-        })
+fn add_activity(
+    workspace: tauri::State<'_, OpenWorkspace>,
+    reference: String,
+    brief: String,
+) -> Result<Activity, BridgeFailure> {
+    workspace()
+        .and_then(|mut workspace| workspace.add_activity(&reference, &brief, None))
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
 fn add_activity_with_details(
+    workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
     brief: String,
     details: Option<String>,
@@ -1599,35 +1584,33 @@ fn add_activity_with_details(
         details,
         existing_document_id,
     };
-    let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
-    match workspace
-        .write(Some(&request_id), request)
+    match workspace()
+        .and_then(|mut workspace| workspace.write(Some(&request_id), request))
         .map_err(BridgeFailure::from)?
     {
-        WriteResult::Activity(activity) => {
-            // The person who wrote it is not notified of their own update.
-            workspace
-                .discard_inbox_for_own_update(&activity.id)
-                .map_err(BridgeFailure::from)?;
-            Ok(activity)
-        }
+        WriteResult::Activity(activity) => Ok(activity),
         _ => Err("Unexpected activity result".into()),
     }
 }
 
 #[tauri::command(async)]
 fn edit_activity(
+    workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
     id: String,
     patch: ActivityPatch,
 ) -> Result<Activity, BridgeFailure> {
-    open_workspace()
+    workspace()
         .and_then(|mut workspace| workspace.edit_activity(&reference, &id, patch))
         .map_err(BridgeFailure::from)
 }
 #[tauri::command(async)]
-fn delete_activity(reference: String, id: String) -> Result<(), BridgeFailure> {
-    open_workspace()
+fn delete_activity(
+    workspace: tauri::State<'_, OpenWorkspace>,
+    reference: String,
+    id: String,
+) -> Result<(), BridgeFailure> {
+    workspace()
         .and_then(|mut workspace| workspace.delete_activity(&reference, &id))
         .map_err(BridgeFailure::from)
 }
@@ -2931,7 +2914,7 @@ fn start_periodic_refresh(
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
                             tracing::warn!(
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 "periodic source refresh could not run"
                             );
                             reported = Some(message);
@@ -2973,7 +2956,7 @@ fn start_reminder_timer(
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
                             tracing::warn!(
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 %error,
                                 "due reminders could not be delivered"
                             );
@@ -3169,6 +3152,7 @@ pub fn run() -> Result<(), tauri::Error> {
             },
         )
         .manage(html_preview::PreviewHost::default())
+        .manage::<OpenWorkspace>(Box::new(open_workspace))
         .manage(drive_commands::DrivePickerOperations::default())
         .manage(std::sync::Arc::new(
             ticketd_core::source::PendingExtensions::default(),
@@ -3848,6 +3832,100 @@ pub fn run() -> Result<(), tauri::Error> {
 #[cfg(test)]
 mod tests {
     use super::holds_exit;
+
+    #[test]
+    fn ticket_activity_commands_save_and_replay_against_the_injected_workspace() {
+        use super::*;
+        use tauri::Manager;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.sqlite3");
+        let mut cli = Workspace::open(&path).unwrap();
+        cli.act_from_command_line().unwrap();
+        let reference = cli.create_ticket("Followed").unwrap().reference;
+        cli.set_following(&reference, true).unwrap();
+        let WriteResult::Activity(saved) = cli
+            .write_from_cli(
+                Some("previous-save"),
+                WriteRequest::AddActivityWithDetails {
+                    reference: reference.clone(),
+                    brief: "Previously saved".into(),
+                    agent: None,
+                    details: Some("Details".into()),
+                    existing_document_id: None,
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected a saved Ticket Activity");
+        };
+        let storage = rusqlite::Connection::open(&path).unwrap();
+        storage
+            .execute_batch(
+                "CREATE TRIGGER refuse_inbox_cleanup BEFORE DELETE ON inbox_entries
+                 BEGIN SELECT RAISE(ABORT, 'cannot discard this Inbox item'); END;",
+            )
+            .unwrap();
+
+        let session = workspace_session::Session::new();
+        let app = tauri::test::mock_builder()
+            .manage::<OpenWorkspace>(Box::new(move || session.open(|| Workspace::open(&path))))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let replayed = add_activity_with_details(
+            app.state(),
+            reference.clone(),
+            saved.brief.clone(),
+            Some("Details".into()),
+            None,
+            "previous-save".into(),
+        )
+        .unwrap();
+        assert_eq!(replayed, saved);
+        assert_eq!(cli.inbox(10, 0).unwrap()[0].from_value, saved.id);
+
+        let plain = add_activity(app.state(), reference.clone(), "Local brief".into()).unwrap();
+        let detailed = add_activity_with_details(
+            app.state(),
+            reference.clone(),
+            "Local update".into(),
+            Some("Local details".into()),
+            None,
+            "new-save".into(),
+        )
+        .unwrap();
+        assert_eq!(cli.inbox(10, 0).unwrap().len(), 1);
+        assert_eq!(
+            activity_update_count(app.state(), reference.clone()).unwrap(),
+            3
+        );
+        assert_eq!(
+            activity_feed(app.state(), reference.clone(), 10, 0, Some(true))
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            get_activity(app.state(), reference.clone(), detailed.id)
+                .unwrap()
+                .unwrap()
+                .brief,
+            "Local update"
+        );
+        let edited = edit_activity(
+            app.state(),
+            reference.clone(),
+            plain.id.clone(),
+            ActivityPatch {
+                brief: Some("Edited locally".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(edited.brief, "Edited locally");
+        delete_activity(app.state(), reference.clone(), plain.id).unwrap();
+        assert_eq!(activity_update_count(app.state(), reference).unwrap(), 2);
+    }
 
     #[test]
     fn a_new_document_keeps_the_summary_typed_before_its_first_save() {
