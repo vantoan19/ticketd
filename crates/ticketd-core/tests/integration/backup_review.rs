@@ -731,3 +731,163 @@ fn a_backup_file_made_on_another_computer_is_checked_and_restored_here() {
     // It issues references under a code of its own, never the other computer's.
     assert_ne!(restored.device_code().unwrap(), code_there);
 }
+
+#[test]
+fn a_backup_missing_fts_docsize_table_is_damaged_and_refused_by_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let backup = dir.path().join("backup.sqlite3");
+    let mut workspace = populated(&path);
+    workspace.backup(&backup).unwrap();
+
+    // Dropping an FTS shadow table leaves PRAGMA integrity_check reporting "ok", so
+    // only an explicit FTS integrity check detects the damage.
+    let backup_conn = Connection::open(&backup).unwrap();
+    backup_conn
+        .execute_batch("DROP TABLE ticket_search_fts_docsize;")
+        .unwrap();
+    let integrity: String = backup_conn
+        .pragma_query_value(None, "integrity_check", |row| row.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+    drop(backup_conn);
+
+    let BackupCheck::Damaged { reason } = workspace.inspect_backup(&backup).unwrap().check else {
+        panic!("expected backup without ticket_search_fts_docsize to be Damaged");
+    };
+    assert!(reason.contains("fts5"), "{reason}");
+    assert!(reason.contains("ticket_search_fts"), "{reason}");
+
+    drop(workspace);
+    let error = Workspace::restore(&path, &backup).unwrap_err();
+    assert!(error.to_string().contains("fts5"), "{error}");
+}
+
+#[test]
+fn a_backup_with_corrupted_fts_docsize_rows_is_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let backup = dir.path().join("backup.sqlite3");
+    let mut workspace = populated(&path);
+    workspace.backup(&backup).unwrap();
+
+    Connection::open(&backup)
+        .unwrap()
+        .execute_batch("DELETE FROM ticket_search_fts_docsize;")
+        .unwrap();
+
+    let BackupCheck::Damaged { reason } = workspace.inspect_backup(&backup).unwrap().check else {
+        panic!("expected backup with missing docsize rows to be Damaged");
+    };
+    assert!(reason.contains("fts5"), "{reason}");
+    assert!(reason.contains("ticket_search_fts"), "{reason}");
+}
+
+#[test]
+fn a_backup_with_out_of_sync_fts_content_is_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let backup = dir.path().join("backup.sqlite3");
+    let mut workspace = populated(&path);
+    workspace.backup(&backup).unwrap();
+
+    // Remove FTS index data entries while keeping schema triggers intact.
+    Connection::open(&backup)
+        .unwrap()
+        .execute_batch("DELETE FROM ticket_search_fts_data WHERE id > 10;")
+        .unwrap();
+
+    let BackupCheck::Damaged { reason } = workspace.inspect_backup(&backup).unwrap().check else {
+        panic!("expected backup with damaged FTS data to be Damaged");
+    };
+    assert!(reason.to_ascii_lowercase().contains("fts5"), "{reason}");
+    assert!(reason.contains("ticket_search_fts"), "{reason}");
+}
+
+#[test]
+fn a_backup_with_stale_content_mismatch_is_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let backup = dir.path().join("backup.sqlite3");
+    let mut workspace = populated(&path);
+    workspace.backup(&backup).unwrap();
+
+    // Clear FTS entries in ticket_search_fts without updating tickets.
+    Connection::open(&backup)
+        .unwrap()
+        .execute_batch("INSERT INTO ticket_search_fts(ticket_search_fts) VALUES('delete-all');")
+        .unwrap();
+
+    let BackupCheck::Damaged { reason } = workspace.inspect_backup(&backup).unwrap().check else {
+        panic!("expected out-of-sync FTS content to be Damaged");
+    };
+    assert!(reason.contains("fts5"), "{reason}");
+}
+
+#[test]
+fn a_backup_with_document_rowid_gaps_stays_valid_and_detects_missing_fts_docsize_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let backup = dir.path().join("backup.sqlite3");
+    let mut workspace = populated(&path);
+    let first = workspace
+        .create_document(Some("First"), "First body")
+        .unwrap();
+    let _second = workspace
+        .create_document(Some("Second"), "Second body")
+        .unwrap();
+    workspace.backup(&backup).unwrap();
+    let backup_conn = Connection::open(&backup).unwrap();
+    backup_conn
+        .execute(
+            "DELETE FROM document_opens WHERE document_id = ?1",
+            [&first.id],
+        )
+        .unwrap();
+    backup_conn
+        .execute("DELETE FROM documents WHERE id = ?1", [&first.id])
+        .unwrap();
+    drop(backup_conn);
+
+    assert!(matches!(
+        workspace.inspect_backup(&backup).unwrap().check,
+        BackupCheck::Valid { .. }
+    ));
+
+    Connection::open(&backup)
+        .unwrap()
+        .execute_batch("DELETE FROM document_fts_docsize;")
+        .unwrap();
+
+    let BackupCheck::Damaged { reason } = workspace.inspect_backup(&backup).unwrap().check else {
+        panic!("expected backup with missing document_fts docsize rows to be Damaged");
+    };
+    assert!(reason.to_ascii_lowercase().contains("fts5"), "{reason}");
+    assert!(reason.contains("document_fts"), "{reason}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_healthy_backup_still_inspects_valid_with_fts_checks() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let backup = dir.path().join("readonly.sqlite3");
+    let mut workspace = populated(&path);
+    workspace
+        .create_document(Some("Spec"), "Body text")
+        .unwrap();
+    let plan = workspace.create_plan("Release").unwrap();
+    workspace
+        .change_plan(&plan.id, Some("Release plan"), None)
+        .unwrap();
+    workspace.backup(&backup).unwrap();
+
+    let mut perms = std::fs::metadata(&backup).unwrap().permissions();
+    perms.set_mode(0o444);
+    std::fs::set_permissions(&backup, perms).unwrap();
+
+    let check = workspace.inspect_backup(&backup).unwrap().check;
+    assert!(matches!(check, BackupCheck::Valid { .. }), "{check:?}");
+}
