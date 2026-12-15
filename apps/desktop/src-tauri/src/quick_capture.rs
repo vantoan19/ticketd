@@ -314,7 +314,7 @@ pub fn persist_capture(
                     },
                 ) {
                     tracing::warn!(
-                        error_kind = error.kind().code(),
+                        error_kind = error.diagnostic_name(),
                         "created document in quick capture but could not link it to the selected plan"
                     );
                     warning = Some(

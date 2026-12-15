@@ -51,7 +51,7 @@ import {
 } from "@/features/settings/sources/source-rows";
 import { SourcePreview } from "@/features/settings/sources/SourcePreview";
 import { useNow } from "@/lib/use-now";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, pauseDeadline } from "@/lib/format";
 import {
   sourcesClient,
   toSourceFailure,
@@ -470,6 +470,14 @@ export function SourceCard({
   const refreshing = connectionId
     ? runningSync !== undefined || !!activeSync
     : schedule.refreshing;
+  const pauseTime =
+    saved &&
+    !refreshing &&
+    !entry.unavailable &&
+    account?.status !== "signed_out" &&
+    health?.health === "delayed"
+      ? pauseDeadline(health.retry_after, now)
+      : null;
   const previewMatches = () =>
     run(
       "previewing",
@@ -806,7 +814,11 @@ export function SourceCard({
                     </span>
                   </StatusLabel>
                 }
-                description={healthSentence}
+                description={
+                  pauseTime
+                    ? `${healthSentence ? `${healthSentence.replace(/ Wait a moment\.$/, "")} ` : ""}Automatic sync is paused until ${pauseTime}.`
+                    : healthSentence
+                }
                 trailing={
                   health.error && (
                     <FailureDetails small details={health.error.message} />
@@ -927,11 +939,15 @@ export function SourceCard({
                         : "Not synced yet"}
               </span>
             }
-            description={`Runs when ticketd opens${
-              schedule.intervalSecs
-                ? ` and every ${Math.max(1, Math.round(schedule.intervalSecs / 60))} minutes while it is open`
-                : " and periodically while it is open"
-            }. An issue that stops matching stays in your workspace and keeps syncing.`}
+            description={`${
+              pauseTime
+                ? `Paused until ${pauseTime}. Select ${retry ? "Retry" : "Sync now"} to retry immediately and clear the pause on success.`
+                : `Runs when ticketd opens${
+                    schedule.intervalSecs
+                      ? ` and every ${Math.max(1, Math.round(schedule.intervalSecs / 60))} minutes while it is open`
+                      : " and periodically while it is open"
+                  }.`
+            } An issue that stops matching stays in your workspace and keeps syncing.`}
           />
           {(outcome?.error || outcome?.cancelError) && (
             <SettingsRow

@@ -263,7 +263,7 @@ impl Scheduler {
             && *reported != failed
         {
             tracing::warn!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 %error,
                 "Workspace upkeep could not run"
             );

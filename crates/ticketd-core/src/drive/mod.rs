@@ -61,6 +61,16 @@ impl DriveError {
             message: message.into(),
         }
     }
+
+    /// The wire code for an interactive sign-in, which can be cancelled.
+    pub fn sign_in_code(&self) -> &'static str {
+        match self.kind {
+            DriveErrorKind::Unconfigured => "drive_unconfigured",
+            DriveErrorKind::Cancelled => "sign_in_cancelled",
+            DriveErrorKind::Offline => "offline",
+            _ => "failed",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
