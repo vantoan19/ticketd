@@ -619,15 +619,21 @@ async fn a_harness_process_that_dies_fails_the_step() {
     );
 }
 
-#[allow(clippy::expect_used)] // Reports a test failure if the condition never arrives.
 async fn eventually(check: impl Fn() -> bool) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    eventually_with(check, || {
+        "the Automation did not reach the expected state".into()
+    })
+    .await;
+}
+
+async fn eventually_with(check: impl Fn() -> bool, describe: impl FnOnce() -> String) {
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
         while !check() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
-    .await
-    .expect("the Automation did not reach the expected state");
+    .await;
+    assert!(result.is_ok(), "{}: {result:?}", describe());
 }
 
 #[allow(clippy::unwrap_used)] // The test requires a competing writer.
@@ -710,19 +716,54 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
     f.agent_working().await;
 
     let chat = f.chat();
-    eventually(|| {
-        f.core()
+    let describe = |expected| {
+        let runs = f.runs();
+        let run = runs
+            .first()
+            .map(|run| (run.status, run.steps.first().map(|step| step.status)));
+        let turn = f
+            .core()
             .chat_latest_turn(&chat)
-            .unwrap()
-            .is_some_and(|turn| turn.state == ChatTurnState::Active)
-    })
+            .map(|turn| turn.map(|turn| (turn.state, turn.ending)));
+        let live = f
+            .host
+            .live()
+            .get(&chat)
+            .map(|live| (live.running, live.saving, live.problem.is_some()));
+        let written = f.fake.written();
+        let submitted = written
+            .iter()
+            .any(|entry| matches!(entry, Written::Submit(_)));
+        let closed = written
+            .iter()
+            .any(|entry| matches!(entry, Written::Close(_)));
+        format!(
+            "waiting for {expected}; run and step={run:?}, turn state and ending={turn:?}, \
+             live (running, saving, has problem)={live:?}, harness submit={submitted}, \
+             interrupt={}, close={closed}",
+            interrupted(&f)
+        )
+    };
+    eventually_with(
+        || {
+            f.core()
+                .chat_latest_turn(&chat)
+                .unwrap()
+                .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        },
+        || describe("the first turn to be saved as Active"),
+    )
     .await;
     let writer = hold_workspace_writer(&f);
     tokio::time::advance(Duration::from_secs(4 * 60)).await;
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
     assert!(!interrupted(&f));
     tokio::time::advance(Duration::from_secs(2 * 60)).await;
-    eventually(|| interrupted(&f)).await;
+    eventually_with(
+        || interrupted(&f),
+        || describe("the time-limit interrupt while the Workspace writer holds the lock"),
+    )
+    .await;
     f.end_turn(TurnOutcome::Interrupted).await;
     tokio::time::advance(ticketd_chat_host::CLOSE_TIMEOUT * 2).await;
     tokio::task::yield_now().await;
@@ -730,7 +771,11 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
 
     writer.execute_batch("COMMIT").unwrap();
-    eventually(|| f.runs()[0].status == AutomationRunStatus::NeedsAttention).await;
+    eventually_with(
+        || f.runs()[0].status == AutomationRunStatus::NeedsAttention,
+        || describe("NeedsAttention after the Workspace writer releases the lock"),
+    )
+    .await;
 
     assert_eq!(
         f.needs_attention(),
