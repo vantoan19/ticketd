@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::host::LiveSettingChange;
-use crate::settings::{HarnessSettings, SettingChange};
+use crate::{HarnessSettings, SettingChange};
 
 pub(super) struct PermissionSettings {
     /// The person's picks for the next session, kept until it opens.
