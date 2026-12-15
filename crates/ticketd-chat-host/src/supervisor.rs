@@ -93,6 +93,7 @@ const FINISHED_REPORT_LIMIT: usize = 1_500;
 // Includes the adapter's write and reply windows.
 const HARNESS_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 const QUEUE_READ_RETRY: Duration = Duration::from_millis(250);
+const QUEUE_READ_TIMEOUT: Duration = Duration::from_millis(250);
 const TEXT_CHECKPOINT_BYTES: usize = 64 * 1024;
 const TEXT_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 
@@ -515,6 +516,7 @@ pub(crate) struct Supervisor {
     saved_reply: Option<String>,
     /// Wake to retry reading the queue without saving an input or recording an attempt again.
     queue_read_retry_at: Option<Instant>,
+    queue_reader: Option<JoinHandle<()>>,
     /// The runtime is being closed on purpose; its connection ending is not a loss.
     closing: bool,
     permissions: permissions::PermissionSettings,
@@ -657,6 +659,7 @@ impl Supervisor {
             queue_start: None,
             saved_reply: None,
             queue_read_retry_at: None,
+            queue_reader: None,
             closing: false,
             permissions: permissions::PermissionSettings::new(chat.effective_settings.clone()),
             lifecycle,
@@ -1392,19 +1395,25 @@ impl Supervisor {
     }
 
     /// Returns false while a saved takeover reply still needs its queue order read.
-    fn schedule_takeover_reply(&mut self) -> bool {
-        let Some(saved) = &self.saved_reply else {
+    async fn schedule_takeover_reply(&mut self) -> bool {
+        let Some(saved) = self.saved_reply.clone() else {
             return true;
         };
-        let chat_id = &self.chat_id;
-        match self.core(|core| {
-            let chat = core.chat(chat_id)?;
-            Ok((chat.trashed, chat.queue_paused, core.chat_queue(chat_id)?))
-        }) {
+        let chat_id = self.chat_id.clone();
+        let Some(result) = self
+            .read_queue_workspace(move |core| {
+                let chat = core.chat(&chat_id)?;
+                Ok((chat.trashed, chat.queue_paused, core.chat_queue(&chat_id)?))
+            })
+            .await
+        else {
+            return false;
+        };
+        match result {
             Ok((trashed, paused, queue)) => {
                 if !trashed
                     && self.active.is_none()
-                    && let Some(message) = queue.iter().find(|message| message.id == *saved)
+                    && let Some(message) = queue.iter().find(|message| message.id == saved)
                     && self.can_schedule_saved(message)
                 {
                     let input = self.pending_input(message);
@@ -2490,6 +2499,46 @@ impl Supervisor {
             .and_then(|runtime| runtime.capabilities.steering.behavior().copied())
     }
 
+    /// Read dispatch candidates while draining Harness events. Keep at most
+    /// one outstanding read even when the Workspace misses the read deadline.
+    async fn read_queue_workspace<T: Send + 'static>(
+        &mut self,
+        read: impl FnOnce(&ticketd_core::Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Option<Result<T, Error>> {
+        if self
+            .queue_reader
+            .as_ref()
+            .is_some_and(|reader| !reader.is_finished())
+        {
+            self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+            return None;
+        }
+        let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
+        let turn = self.active.as_ref().map(|turn| turn.turn_id.clone());
+        let open = self.open_workspace.clone();
+        let (reply, answer) = oneshot::channel();
+        self.queue_reader = Some(tokio::task::spawn_blocking(move || {
+            let result = open().and_then(|workspace| read(&workspace));
+            let _ = reply.send(result);
+        }));
+        let result = self.drive(timeout(QUEUE_READ_TIMEOUT, answer)).await;
+        if result.is_ok() {
+            self.queue_reader = None;
+        }
+        if let Ok(Ok(result)) = result
+            && self.workspace_generation == self.lifecycle.workspace_generation()
+            && self.lifecycle.serving().is_ok()
+            && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
+            && turn.as_ref() == self.active.as_ref().map(|turn| &turn.turn_id)
+            && self.journal.failure().is_none()
+            && !self.saving()
+        {
+            return Some(result);
+        }
+        self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
+        None
+    }
+
     /// Dispatches the next input when nothing else is in flight. Input the person just
     /// sent goes first; queued input follows only while a runtime is live and the queue
     /// is not paused, so viewing or restoring a Chat never starts work.
@@ -2518,8 +2567,10 @@ impl Supervisor {
             || self.opening.is_some()
             || self.unconfirmed_start.is_some()
             || self.setting_on_its_way()
-            || !self.schedule_takeover_reply()
         {
+            return;
+        }
+        if !self.schedule_takeover_reply().await {
             return;
         }
         let idle = self.active.is_none();
@@ -2538,7 +2589,14 @@ impl Supervisor {
             return;
         }
         let chat_id = self.chat_id.clone();
-        let chat = match self.core(|core| core.chat(&chat_id)) {
+        let lookup = chat_id.clone();
+        let Some(result) = self
+            .read_queue_workspace(move |core| core.chat(&lookup))
+            .await
+        else {
+            return;
+        };
+        let chat = match result {
             Ok(chat) => chat,
             Err(error) => {
                 if !is_refusal(&error)
@@ -2610,7 +2668,14 @@ impl Supervisor {
                 && !chat.queue_paused
                 && (self.runtime.is_some() || self.queue_start.is_some())
             {
-                match self.core(|core| core.chat_queue(&chat_id)) {
+                let lookup = chat_id.clone();
+                let Some(result) = self
+                    .read_queue_workspace(move |core| core.chat_queue(&lookup))
+                    .await
+                else {
+                    return;
+                };
+                match result {
                     Ok(queue) => {
                         self.prepared_queue_edits
                             .retain(|id| queue.iter().any(|message| &message.id == id));
@@ -2625,7 +2690,16 @@ impl Supervisor {
                             return;
                         }
                         if !self.sub_agents.is_empty() || !self.interactions.is_empty() {
-                            match self.core(|core| core.is_review_handoff(&message.id)) {
+                            let message_id = message.id.clone();
+                            let Some(result) = self
+                                .read_queue_workspace(move |core| {
+                                    core.is_review_handoff(&message_id)
+                                })
+                                .await
+                            else {
+                                return;
+                            };
+                            match result {
                                 Ok(true) => return,
                                 Ok(false) => {}
                                 Err(_) => {
@@ -2667,7 +2741,14 @@ impl Supervisor {
             }
             if self.runtime.is_none() {
                 if self.unattended.is_some() {
-                    match self.core(|core| core.automation_chat_harness(&chat_id)) {
+                    let lookup = chat_id.clone();
+                    let Some(result) = self
+                        .read_queue_workspace(move |core| core.automation_chat_harness(&lookup))
+                        .await
+                    else {
+                        return;
+                    };
+                    match result {
                         Ok(Some(_)) => {}
                         Ok(None) => return,
                         Err(error) => {
@@ -2681,14 +2762,22 @@ impl Supervisor {
                 let review_started_queue = self.queue_start == Some(QueueStart::ReviewHandoff)
                     && direct_index.is_none()
                     && resend.is_none();
-                let require_native_history = review_started_queue
-                    || match self.core(|core| core.is_review_handoff(&input.id)) {
-                        Ok(value) => value,
-                        Err(_) => {
+                let require_native_history = if review_started_queue {
+                    true
+                } else {
+                    let message = input.id.clone();
+                    match self
+                        .read_queue_workspace(move |core| core.is_review_handoff(&message))
+                        .await
+                    {
+                        Some(Ok(value)) => value,
+                        Some(Err(_)) => {
                             self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
                             return;
                         }
-                    };
+                        None => return,
+                    }
+                };
                 let (session, origin, preamble) = native_session(&chat);
                 if require_native_history && origin != ChatSessionOrigin::NativeResume {
                     self.pause(ChatProblem::OpenFailed {
@@ -4536,15 +4625,27 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn workspace_readback_does_not_starve_the_framed_harness_event_stream() {
-        a_storage_stall_does_not_starve_the_framed_harness(false).await;
+        a_storage_stall_does_not_starve_the_framed_harness(StalledStorage::HistoryRead).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn journal_admission_does_not_starve_the_framed_harness_event_stream() {
-        a_storage_stall_does_not_starve_the_framed_harness(true).await;
+        a_storage_stall_does_not_starve_the_framed_harness(StalledStorage::JournalAdmission).await;
     }
 
-    async fn a_storage_stall_does_not_starve_the_framed_harness(stall_admission: bool) {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queue_checkout_does_not_starve_the_framed_harness_event_stream() {
+        a_storage_stall_does_not_starve_the_framed_harness(StalledStorage::QueueCheckout).await;
+    }
+
+    #[derive(PartialEq, Eq)]
+    enum StalledStorage {
+        HistoryRead,
+        JournalAdmission,
+        QueueCheckout,
+    }
+
+    async fn a_storage_stall_does_not_starve_the_framed_harness(storage: StalledStorage) {
         use crate::json_rpc::{CallOutcome, Connection, Incoming, Options, Peer, Response};
 
         struct StreamingHarness;
@@ -4563,6 +4664,9 @@ mod tests {
                             item: NativeItemId::new(method.clone()),
                             text: method,
                         }]
+                    }
+                    Incoming::Notification { method, .. } if method == "queue-checkout" => {
+                        vec![EventKind::CommandsListed(Vec::new())]
                     }
                     Incoming::Notification { .. } => vec![EventKind::TextDelta {
                         turn: NativeTurnId::new("turn"),
@@ -4584,21 +4688,28 @@ mod tests {
         let (mut supervisor, chat) =
             supervisor_with_store(path, FakeAdapter::codex(), Box::new(store));
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.on_event(Some(RuntimeEvent {
-            generation,
-            kind: EventKind::TurnStarted {
-                turn: NativeTurnId::new("turn"),
-                origin: None,
-            },
-        }));
+        if storage != StalledStorage::QueueCheckout {
+            supervisor.on_event(Some(RuntimeEvent {
+                generation,
+                kind: EventKind::TurnStarted {
+                    turn: NativeTurnId::new("turn"),
+                    origin: None,
+                },
+            }));
+        }
         supervisor.wait_for_save().await.unwrap();
-        let (_view, _subscription) = supervisor.attach(None, false).unwrap();
-        supervisor.views.history_changed();
+        let _history_view = if storage == StalledStorage::HistoryRead {
+            let view = supervisor.attach(None, false).unwrap();
+            supervisor.views.history_changed();
+            Some(view)
+        } else {
+            None
+        };
 
         let open = supervisor.open_workspace.clone();
         let (entered, waiting) = oneshot::channel();
         let (release, gate) = std::sync::mpsc::channel();
-        if stall_admission {
+        if storage == StalledStorage::JournalAdmission {
             *stall.lock().unwrap() = Some((entered, gate));
         } else {
             let gate = std::sync::Mutex::new(Some((entered, gate)));
@@ -4629,8 +4740,10 @@ mod tests {
         let actor = tokio::spawn(supervisor.run());
 
         let progress = "{\"method\":\"progress\"}\n";
-        if stall_admission {
+        if storage == StalledStorage::JournalAdmission {
             harness.send("{\"method\":\"checkpoint-first\"}\n").await;
+        } else if storage == StalledStorage::QueueCheckout {
+            harness.send("{\"method\":\"queue-checkout\"}\n").await;
         } else {
             harness.send(progress).await;
         }
@@ -4647,7 +4760,7 @@ mod tests {
         harness
             .send(&progress.repeat(crate::EVENT_BUFFER + 2))
             .await;
-        if stall_admission {
+        if storage == StalledStorage::JournalAdmission {
             harness.send("{\"method\":\"checkpoint-second\"}\n").await;
         }
         harness
@@ -4660,7 +4773,7 @@ mod tests {
             reply,
             Ok(Ok(CallOutcome::Reply(serde_json::Value::Bool(true))))
         ));
-        if stall_admission {
+        if storage == StalledStorage::JournalAdmission {
             // While the head was held, neither checkpoint could pass it. The
             // real framed transport kept processing events all the way to the reply.
             let accepted = || {
