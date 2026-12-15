@@ -68,12 +68,16 @@ fn begin() -> Option<(InstallGuard, watch::Receiver<bool>)> {
 pub async fn install_codex(
     bridge: State<'_, ChatBridge>,
     progress: Channel<CodexInstallStage>,
-) -> CodexInstallResult {
+) -> Result<CodexInstallResult, String> {
     let Some((_guard, mut canceled)) = begin() else {
-        return CodexInstallResult::failure("A Codex installation is already running.");
+        return Ok(CodexInstallResult::failure(
+            "A Codex installation is already running.",
+        ));
     };
     let Some(managed) = ManagedCodex::local() else {
-        return CodexInstallResult::failure(CodexInstallError::NoLocalFolder);
+        return Ok(CodexInstallResult::failure(
+            CodexInstallError::NoLocalFolder,
+        ));
     };
     let installed = tokio::select! {
         biased;
@@ -83,14 +87,14 @@ pub async fn install_codex(
             true
         }) => result,
     };
-    match installed {
+    Ok(match installed {
         Ok(()) => {
             bridge.chats().invalidate_harness_readiness("codex");
             CodexInstallResult::Installed
         }
         Err(CodexInstallError::Canceled) => CodexInstallResult::Canceled,
         Err(error) => CodexInstallResult::failure(error),
-    }
+    })
 }
 
 #[tauri::command]
