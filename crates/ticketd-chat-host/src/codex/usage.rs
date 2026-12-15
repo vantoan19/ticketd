@@ -17,15 +17,7 @@ pub(super) fn account_usage(reply: &Value) -> HarnessUsage {
     };
     let mut usage = HarnessUsage::empty(state);
     if login_state(reply) == LoginState::SignedIn {
-        let identifiers = [
-            text(&reply["userId"]),
-            text(&account["userId"]),
-            text(&account["email"]),
-            text(&account["workspaceId"]),
-            reply
-                .pointer("/workspaceRouting/chatgptAccountId")
-                .and_then(text),
-        ];
+        let identifiers = [text(&account["email"]), account_workspace(reply)];
         if let Some(identity) = account_identity(reply) {
             usage.identity = Some(device_usage_identity(identity));
         } else if identifiers.iter().any(Option::is_some) {
@@ -52,15 +44,9 @@ pub(super) fn same_account(before: &Value, after: &Value) -> bool {
         && before["userId"] == after["userId"]
         && before.pointer("/workspaceRouting/chatgptAccountId")
             == after.pointer("/workspaceRouting/chatgptAccountId")
-        && [
-            "userId",
-            "email",
-            "workspaceId",
-            "workspaceName",
-            "planType",
-        ]
-        .iter()
-        .all(|field| before["account"][field] == after["account"][field])
+        && ["email", "workspaceName", "planType"]
+            .iter()
+            .all(|field| before["account"][field] == after["account"][field])
 }
 
 pub(super) fn limits_for_account(limits: &Value, account: &Value) -> bool {

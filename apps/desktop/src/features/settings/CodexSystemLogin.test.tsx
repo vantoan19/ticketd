@@ -190,7 +190,7 @@ it("changes the default, retries the named sign-in, and returns focus after remo
   const remove = vi.spyOn(client, "removeCodexAccount");
   const signIn = vi
     .spyOn(client, "signInToCodex")
-    .mockResolvedValueOnce("canceled")
+    .mockResolvedValueOnce("verification_failed")
     .mockResolvedValueOnce("signed_in");
   render(
     <ChatClientContext.Provider value={client}>
@@ -215,7 +215,7 @@ it("changes the default, retries the named sign-in, and returns focus after remo
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Sign in again" }),
   );
-  await screen.findByText("Sign-in canceled.");
+  await screen.findByText(/Use Codex 0\.169\.0 or newer.*System login/);
   fireEvent.click(
     screen.getByRole("button", { name: "Retry sign-in for Work" }),
   );

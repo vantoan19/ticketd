@@ -44,6 +44,11 @@ import { SettingsSection } from "./layout/SettingsSection";
 
 const accountRowLayout =
   "flex-wrap [&>.settings-list-row-main]:min-w-28 [&>.settings-list-row-trailing]:ml-auto";
+const namedAccountFeedback = {
+  ...feedback,
+  verification_failed:
+    "Couldn’t verify this Codex account. Use Codex 0.169.0 or newer with a ChatGPT account, or choose System login for a new Chat.",
+};
 
 export function CodexSystemLogin({
   agent,
@@ -492,7 +497,7 @@ function NamedCodexAccount({
       title={<AccountTitle name={account.name} isDefault={isDefault} />}
       description={
         phase !== "idle" && phase !== "signed_in" ? (
-          <span role="status">{feedback[phase]}</span>
+          <span role="status">{namedAccountFeedback[phase]}</span>
         ) : ready ? (
           usage
         ) : undefined
@@ -630,11 +635,7 @@ function AddCodexAccount({
               onChange={(event) => setName(event.currentTarget.value)}
             />
             {phase !== "idle" && phase !== "signed_in" && (
-              <span role="status">
-                {phase === "verification_failed"
-                  ? "Couldn’t verify this Codex account."
-                  : feedback[phase]}
-              </span>
+              <span role="status">{namedAccountFeedback[phase]}</span>
             )}
           </>
         }

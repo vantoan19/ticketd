@@ -10,6 +10,28 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 
 #[tokio::test]
+async fn an_email_only_codex_login_works_for_system_but_cannot_bind_a_named_account() {
+    let temp = tempfile::tempdir().unwrap();
+    let accounts = CodexAccounts::at(temp.path().join("accounts"));
+    let adapter = CodexAdapter::with_executable(fixture_codex(temp.path(), "0.168.0"));
+
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        adapter.sign_in(cancellation, |_| true).await,
+        CodexSignIn::SignedIn
+    );
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .add(&adapter, "Work", cancellation, |_| true)
+            .await
+            .unwrap(),
+        CodexSignIn::VerificationFailed
+    );
+    assert!(accounts.list().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home() {
     let temp = tempfile::tempdir().unwrap();
     let accounts = CodexAccounts::at(temp.path().join("accounts"));
@@ -365,8 +387,9 @@ fn main() {
         let result = if line.contains("initialize") {
             r#"{"userAgent":"fixture"}"#
         } else if line.contains("account/login/start") {
-            let marker = home.as_ref().unwrap().join("fixture-signed-in");
-            std::fs::write(marker, []).unwrap();
+            if profile.is_some() {
+                std::fs::write(home.as_ref().unwrap().join("fixture-signed-in"), []).unwrap();
+            }
             println!(r#"{{"id":{id},"result":{{"type":"chatgpt","loginId":"synthetic","authUrl":"https://auth.openai.com/fixture"}}}}"#);
             println!(r#"{{"method":"account/login/completed","params":{{"loginId":"synthetic","success":true}}}}"#);
             io::stdout().flush().unwrap();
@@ -377,11 +400,13 @@ fn main() {
             r#"{"turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}"#
         } else if line.contains("account/read") {
             if profile.is_some() && !home.as_ref().unwrap().join("fixture-signed-in").is_file() {
-                r#"{"requiresOpenaiAuth":true}"#
-            } else if home.as_ref().is_some_and(|home| home.join("fixture-replacement").is_file()) {
-                r#"{"account":{"type":"chatgpt","email":"original@example.test","userId":"fixture-other-user"}}"#
+                r#"{"account":null,"userId":null,"requiresOpenaiAuth":true}"#
+            } else if "VERSION" == "0.168.0" {
+                r#"{"account":{"type":"chatgpt","email":"original@example.test","planType":"plus"},"requiresOpenaiAuth":true}"#
+            } else if profile.is_some() && home.as_ref().unwrap().join("fixture-replacement").is_file() {
+                r#"{"account":{"type":"chatgpt","email":null,"planType":"plus"},"userId":"fixture-other-user","requiresOpenaiAuth":true}"#
             } else {
-                r#"{"account":{"type":"chatgpt","email":"original@example.test","userId":"fixture-original-user"}}"#
+                r#"{"account":{"type":"chatgpt","email":null,"planType":"plus"},"userId":"fixture-original-user","requiresOpenaiAuth":true}"#
             }
         } else if line.contains("model/list") {
             r#"{"data":[]}"#
@@ -438,18 +463,20 @@ while IFS= read -r line; do
     *account/login/start*)
       printf '{"id":%s,"result":{"type":"chatgpt","loginId":"synthetic","authUrl":"https://auth.openai.com/fixture"}}\n' "$id"
       printf '%s\n' '{"method":"account/login/completed","params":{"loginId":"synthetic","success":true}}'
-      touch "$CODEX_HOME/fixture-signed-in"
+      [ -z "$profile" ] || touch "$CODEX_HOME/fixture-signed-in"
       continue;;
     *thread/start*|*thread/resume*"$thread"*)
       result=$(printf '{"thread":{"id":"%s"},"model":"fixture"}' "$thread");;
     *turn/start*) result='{"turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}';;
     *account/read*)
       if [ -n "$profile" ] && [ ! -f "$CODEX_HOME/fixture-signed-in" ]; then
-        result='{"requiresOpenaiAuth":true}'
-      elif [ -f "$CODEX_HOME/fixture-replacement" ]; then
-        result='{"account":{"type":"chatgpt","email":"original@example.test","userId":"fixture-other-user"}}'
+        result='{"account":null,"userId":null,"requiresOpenaiAuth":true}'
+      elif [ "VERSION" = "0.168.0" ]; then
+        result='{"account":{"type":"chatgpt","email":"original@example.test","planType":"plus"},"requiresOpenaiAuth":true}'
+      elif [ -n "$profile" ] && [ -f "$CODEX_HOME/fixture-replacement" ]; then
+        result='{"account":{"type":"chatgpt","email":null,"planType":"plus"},"userId":"fixture-other-user","requiresOpenaiAuth":true}'
       else
-        result='{"account":{"type":"chatgpt","email":"original@example.test","userId":"fixture-original-user"}}'
+        result='{"account":{"type":"chatgpt","email":null,"planType":"plus"},"userId":"fixture-original-user","requiresOpenaiAuth":true}'
       fi;;
     *initialize*) result='{"userAgent":"fixture"}';;
     *model/list*) result='{"data":[]}';;

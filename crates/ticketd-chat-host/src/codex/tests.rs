@@ -1566,15 +1566,18 @@ async fn the_usage_probe_returns_reported_windows_without_private_identity() {
 
 #[tokio::test(start_paused = true)]
 async fn a_usage_read_discards_windows_when_the_account_switches_or_signs_out() {
-    for second_account in [
-        r#"{"type":"chatgpt","email":"other@example.com","planType":"plus","userId":"other"}"#,
-        "null",
+    for (second_account, user_id) in [
+        (
+            r#"{"type":"chatgpt","email":"other@example.com","planType":"plus"}"#,
+            r#""other""#,
+        ),
+        ("null", "null"),
     ] {
         let (mut peer, io) = pipes();
         let mut script: Vec<_> = fixture!("usage").lines().collect();
         script.pop();
         let next = format!(
-            r#"{{"server":{{"id":4,"result":{{"account":{second_account},"requiresOpenaiAuth":true}}}}}}"#
+            r#"{{"server":{{"id":4,"result":{{"account":{second_account},"userId":{user_id},"requiresOpenaiAuth":true}}}}}}"#
         );
         script.push(&next);
         peer.load(&script.join("\n"));
@@ -1619,7 +1622,7 @@ async fn named_usage_drops_a_different_identity_without_reading_its_limits() {
 async fn named_usage_clears_windows_when_the_second_account_read_loses_its_id() {
     let (mut peer, io) = pipes();
     let mut script: Vec<_> = fixture!("usage").lines().collect();
-    *script.last_mut().unwrap() = r#"{"server":{"id":4,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus"},"requiresOpenaiAuth":true}}}"#;
+    *script.last_mut().unwrap() = r#"{"server":{"id":4,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus","userId":"private-account-id"},"userId":null,"requiresOpenaiAuth":true}}}"#;
     peer.load(&script.join("\n"));
     let expected = super::runtime::account_identity(&json!({
         "account": { "type": "chatgpt", "email": "same-user-after-a-rename@example.test" },
