@@ -86,7 +86,23 @@ function guidance(title: string) {
   return "docs/design/layout-and-motion.md";
 }
 
-export function recommendations(entries: Entry[], query: string) {
+type Family = { id: string | null; source: string | null; parts: string[] };
+function componentKey(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+export function recommendations(
+  entries: Entry[],
+  query: string,
+  families: Family[] = [],
+) {
+  // Resolve exact public part names without adding family vocabulary to task matches.
+  const key = componentKey(query);
+  const family = families.find(
+    (row) =>
+      row.parts.some((name) => componentKey(name) === key) &&
+      entries.some((entry) => entry.id === row.id && approved(entry)),
+  );
   const search = words(query);
   const docs = new Map(
     entries
@@ -100,6 +116,7 @@ export function recommendations(entries: Entry[], query: string) {
         .filter((tag) => tag.startsWith("intent-"))
         .map((tag) => tag.slice(7).replaceAll("-", " "));
       const story = sourcePath(importPath);
+      const part = family?.id === id ? family : null;
       const component = componentPath
         ? sourcePath(componentPath)
         : story.startsWith("apps/desktop/")
@@ -116,16 +133,21 @@ export function recommendations(entries: Entry[], query: string) {
       ].filter(Boolean);
       const termsAsWords = terms.map(words);
       const all = termsAsWords.flat();
-      if (!search.every((token) => all.some((word) => word.startsWith(token))))
+      if (
+        !part &&
+        !search.every((token) => all.some((word) => word.startsWith(token)))
+      )
         return [];
       const exact = termsAsWords.some(
         (term) => term.join(" ") === search.join(" "),
       );
-      const score = exact
-        ? 2
-        : search.every((token) => all.includes(token))
-          ? 1
-          : 0;
+      const score = part
+        ? 3
+        : exact
+          ? 2
+          : search.every((token) => all.includes(token))
+            ? 1
+            : 0;
       const doc = docs.get(title);
       return [
         {
@@ -140,7 +162,7 @@ export function recommendations(entries: Entry[], query: string) {
             url: "http://127.0.0.1:6006/?path=/story/" + id,
             docs: doc ? "http://127.0.0.1:6006/?path=/docs/" + doc : undefined,
             story,
-            component,
+            component: part?.source ?? component,
             guidance: guidance(title),
           },
         },

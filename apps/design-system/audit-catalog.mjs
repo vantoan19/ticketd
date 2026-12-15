@@ -301,11 +301,11 @@ export function audit(
   return { rows, other, errors: [...new Set(errors)] };
 }
 
-if (import.meta.main) {
-  const root = fileURLToPath(new URL("../../", import.meta.url));
+const root = fileURLToPath(new URL("../../", import.meta.url));
+export function catalogAudit(entries) {
   const read = (path) => readFileSync(root + path, "utf8");
   const files = new Map();
-  for (const base of [desktop, catalog]) {
+  for (const base of [desktop, catalog, catalog + ".storybook/"]) {
     for (const name of readdirSync(root + base, {
       recursive: base === desktop,
     })) {
@@ -319,12 +319,14 @@ if (import.meta.main) {
         files.set(path, read(path));
     }
   }
+  return audit(entries, files, required, (path) => existsSync(root + path));
+}
+if (import.meta.main) {
   const entries = Object.values(
-    JSON.parse(read("target/catalog-index.json")).entries,
+    JSON.parse(readFileSync(root + "target/catalog-index.json", "utf8"))
+      .entries,
   );
-  const report = audit(entries, files, required, (path) =>
-    existsSync(root + path),
-  );
+  const report = catalogAudit(entries);
   writeFileSync(root + "target/catalog-coverage.json", JSON.stringify(report));
   log(
     report.rows.length +

@@ -23,3 +23,7 @@
 .sbdocs.sbdocs-content {
   max-width: 770px;
 }
+
+.catalog-viewport {
+  max-height: 85vh;
+}

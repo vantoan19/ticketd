@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ManagementPage, PageHeader } from "@/components/ui/page-header";
 import { Item } from "@/components/ui/item";
 import { DialogShell } from "@/components/ui/dialog-shell";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldLabel, FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -26,7 +26,17 @@ export function ReportManager({
 }) {
   const [items, setItems] = useState(reports);
   const [operation, setOperation] = useState<Operation>({ kind: "create" });
-  const [draft, setDraft] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftKey = operation.kind === "create" ? "create" : operation.report.id;
+  const draft =
+    drafts[draftKey] ??
+    (operation.kind === "create" ? "" : operation.report.title);
+
+  function clearDraft() {
+    const next = { ...drafts };
+    delete next[draftKey];
+    setDrafts(next);
+  }
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [result, setResult] = useState("");
@@ -52,7 +62,6 @@ export function ReportManager({
 
   function begin(action: Operation) {
     setOperation(action);
-    setDraft(action.kind === "create" ? "" : action.report.title);
     setFailed(false);
     setResult("");
     setOpen(true);
@@ -78,6 +87,7 @@ export function ReportManager({
       setItems([...items, { id: nextId.current++, title: name }]);
       setResult("Created " + name);
     }
+    clearDraft();
     setOpen(false);
   }
 
@@ -92,7 +102,7 @@ export function ReportManager({
             start === "create"
               ? "Create a report with a unique title."
               : start === "edit"
-                ? "Edit a title or press Escape to keep the original."
+                ? "Escape keeps a draft. Cancel discards it."
                 : failDelete
                   ? "Delete a report. The first attempt fails so you can retry."
                   : "Deletion removes only this sample report."
@@ -151,6 +161,9 @@ export function ReportManager({
       <DialogShell
         open={open}
         onOpenChange={setOpen}
+        onCancel={() => {
+          if (!removing) clearDraft();
+        }}
         size={removing ? "sm" : "md"}
         title={
           removing
@@ -164,8 +177,7 @@ export function ReportManager({
             ? "This permanently removes the sample report. Source tickets stay in place."
             : "Choose a title that distinguishes this report from the others."
         }
-        blockedReason={issue}
-        blockedReasonId={errorId}
+        blockedReason={issue ? "Resolve the title issue to continue." : null}
         primaryLabel={
           removing
             ? "Delete report"
@@ -207,8 +219,11 @@ export function ReportManager({
               aria-invalid={!!issue}
               aria-describedby={issue ? errorId : undefined}
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) =>
+                setDrafts({ ...drafts, [draftKey]: event.target.value })
+              }
             />
+            {issue && <FieldError id={errorId}>{issue}</FieldError>}
           </Field>
         )}
       </DialogShell>

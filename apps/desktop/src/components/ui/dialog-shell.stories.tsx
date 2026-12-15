@@ -10,16 +10,19 @@ import {
   DialogTrigger,
 } from "./dialog";
 import { DialogShell } from "./dialog-shell";
+import { FieldError } from "./field";
 import { Label } from "./label";
 import { Input } from "./input";
 
 function ReviewDialog({ size }: { size: "sm" | "md" | "lg" }) {
   const id = useId();
+  const errorId = useId();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("Release notes");
   const [draft, setDraft] = useState(name);
   const [removed, setRemoved] = useState(false);
   const remove = size === "sm";
+  const invalid = !remove && !draft.trim();
   return (
     <div className="grid justify-items-center gap-2">
       <span role="status">{removed ? "Moved to Trash" : name}</span>
@@ -55,11 +58,14 @@ function ReviewDialog({ size }: { size: "sm" | "md" | "lg" }) {
         primaryLabel={remove ? "Move to Trash" : "Save changes"}
         primaryVariant={remove ? "destructive" : "default"}
         primaryIcon={remove ? <Trash2 /> : null}
-        blockedReason={!remove && !draft.trim() ? "Enter a draft title." : null}
+        blockedReason={invalid ? "Add a title to save." : null}
         onCancel={() => setDraft(name)}
         onSubmit={() => {
           if (remove) setRemoved(true);
-          else setName(draft.trim());
+          else {
+            setName(draft.trim());
+            setDraft(draft.trim());
+          }
           setOpen(false);
         }}
       >
@@ -71,9 +77,14 @@ function ReviewDialog({ size }: { size: "sm" | "md" | "lg" }) {
             <Label htmlFor={id}>Draft title</Label>
             <Input
               id={id}
+              aria-invalid={invalid}
+              aria-describedby={invalid ? errorId : undefined}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
             />
+            {invalid && (
+              <FieldError id={errorId}>Enter a draft title.</FieldError>
+            )}
           </div>
         )}
       </DialogShell>

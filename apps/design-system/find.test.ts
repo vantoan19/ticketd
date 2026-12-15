@@ -77,3 +77,45 @@ it("ranks a whole task or component name above related matches and drops removed
   }
   expect(recommendations(entries.slice(0, 1), "")).toEqual([]);
 });
+it("resolves named exports to their current approved family without changing ordinary matches", () => {
+  const family = {
+    id: "components-fields--controls",
+    title: "Components/Forms",
+    type: "story",
+    name: "Controls",
+    importPath: "./fields.stories.tsx",
+    tags: ["canonical", "manifest", "intent-fill-form"],
+  };
+  const entries = [
+    family,
+    { ...family, id: "old", tags: [...family.tags, "deprecated"] },
+  ];
+  const parts = [
+    "FieldError",
+    "GraphNodeCard",
+    "DialogContent",
+    "SidebarMenuButton",
+    "ReturnCrumb",
+  ];
+  const rows = [
+    {
+      id: family.id,
+      source: "apps/desktop/src/components/ui/field.tsx",
+      parts,
+    },
+    { id: "old", source: "old.tsx", parts },
+  ];
+  for (const query of [...parts, "field error"]) {
+    expect(
+      recommendations(entries, query, rows).map((item) => [
+        item.id,
+        item.component,
+      ]),
+      query,
+    ).toEqual([[family.id, rows[0]!.source]]);
+  }
+  expect(recommendations(entries, "field", rows)).toEqual(
+    recommendations(entries, "field"),
+  );
+  expect(recommendations(entries.slice(1), "FieldError", rows)).toEqual([]);
+});

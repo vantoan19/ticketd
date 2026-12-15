@@ -56,5 +56,16 @@ if (values.affected) {
 } else {
   if (values.check || values.exception)
     throw new Error("Use --affected to record checks and exceptions.");
-  log(JSON.stringify(recommendations(entries, positionals.join(" ")), null, 2));
+  const { catalogAudit } = await import("./audit-catalog.mjs");
+  log(
+    JSON.stringify(
+      recommendations(
+        entries,
+        positionals.join(" "),
+        catalogAudit(entries).rows,
+      ),
+      null,
+      2,
+    ),
+  );
 }

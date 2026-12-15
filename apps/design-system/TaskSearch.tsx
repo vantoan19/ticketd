@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SearchInput } from "@/components/ui/search-input";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { generated } from "./coverage-data";
 import { recommendations, type Entry } from "./find";
 
 export function TaskSearch({ link }: { link: (path: string) => string }) {
@@ -59,7 +60,7 @@ function Results({
       <small role="alert">Search unavailable. Clear the field to retry.</small>
     );
   if (!entries) return <small role="status">Loading examples…</small>;
-  const matches = recommendations(entries, query);
+  const matches = recommendations(entries, query, generated?.rows);
   return (
     <>
       <small role="status">
