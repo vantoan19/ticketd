@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -173,6 +174,13 @@ export function useHtmlPreviewBridge(
     token: string;
     requestId: number;
   } | null>(null);
+  const measureLayout = useCallback(() => {
+    if (!session) return;
+    iframe.current?.contentWindow?.postMessage(
+      { type: "measure-layout", nonce: session.nonce },
+      session.origin,
+    );
+  }, [iframe, session]);
   const receive = useEffectEvent((event: MessageEvent<unknown>) => {
     const frame = iframe.current;
     if (
@@ -307,6 +315,7 @@ export function useHtmlPreviewBridge(
     );
   }
   return {
+    measureLayout,
     checkLocation: () => {
       const target = iframe.current?.contentWindow;
       if (!session || !target) return;

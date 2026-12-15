@@ -105,7 +105,7 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
 
   const resize = new ResizeObserver(scheduleLayout);
   function scheduleLayout() {
-    if (!animation) animation = requestAnimationFrame(reportLayout);
+    if (!animation) animation = requestAnimationFrame(() => reportLayout());
   }
 
   function countRightEdgeBoxes(body, clientWidth) {
@@ -141,7 +141,7 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     }
   }
 
-  function reportLayout() {
+  function reportLayout(force = false) {
     animation = 0;
     const root = document.documentElement;
     const body = document.body;
@@ -197,7 +197,8 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       width &&
       height &&
       clientWidth &&
-      Object.keys(metrics).some((key) => metrics[key] !== lastMetrics?.[key])
+      (force ||
+        Object.keys(metrics).some((key) => metrics[key] !== lastMetrics?.[key]))
     ) {
       lastMetrics = metrics;
       const { canvasColor, ...dimensions } = metrics;
@@ -526,6 +527,11 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       return;
     if (data.type === "sample-canvas") {
       if (sampleCanvas(document.documentElement)) scheduleLayout();
+      return;
+    }
+    if (data.type === "measure-layout") {
+      if (animation) cancelAnimationFrame(animation);
+      reportLayout(true);
       return;
     }
     if (!Number.isSafeInteger(data.requestId) || data.requestId <= 0) return;
