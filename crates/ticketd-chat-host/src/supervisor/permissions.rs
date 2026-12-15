@@ -441,10 +441,10 @@ impl Supervisor {
             }
             return;
         }
-        let open_workspace = self.open_workspace.clone();
         let chat_id = self.chat_id.clone();
-        let lookup = tokio::task::spawn_blocking(move || open_workspace()?.chat(&chat_id));
-        let result = self.drive(lookup).await;
+        let result = self
+            .read_workspace_within(CLOSE_TIMEOUT, move |workspace| workspace.chat(&chat_id))
+            .await;
         // Off or Restore can start while the previous runtime is gone and the
         // Workspace checkout is still waiting.
         if !self
@@ -460,14 +460,19 @@ impl Supervisor {
             return;
         }
         let chat = match result {
-            Ok(Ok(chat)) if !chat.trashed => chat,
+            Some(Ok(chat)) if !chat.trashed => chat,
             result => {
                 self.hold_queue();
                 match result {
-                    Ok(Err(error)) if !is_refusal(&error) => {
+                    Some(Err(error)) if !is_refusal(&error) => {
                         self.journal.fail(error.to_string());
                     }
-                    Err(error) => self.journal.fail(error.to_string()),
+                    None => {
+                        // The old Harness is closed. Save the choice for explicit recovery.
+                        if let Some(value) = self.permissions.start.permission.clone() {
+                            let _ = self.record_permission(&value);
+                        }
+                    }
                     _ => {}
                 }
                 return;

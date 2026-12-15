@@ -1025,10 +1025,6 @@ impl Supervisor {
                 let _ = reply.send(Err(superseded()));
                 None
             }
-            Command::ChangeSetting { reply, .. } => {
-                let _ = reply.send(Err(superseded()));
-                None
-            }
             Command::ScheduleSaved { reply, .. } | Command::ScheduleReviewHandoff(reply) => {
                 // Their input was already saved. The newer Stop holds it in the queue.
                 let _ = reply.send(Ok(()));
@@ -5335,6 +5331,67 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_permission_lookup_preserves_the_choice_without_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let fake = FakeAdapter::codex();
+        let (mut supervisor, chat) = supervisor_with(path, fake.clone());
+        let generation = open(&mut supervisor, &chat).await;
+        supervisor
+            .record_effective_settings(serde_json::json!({ "permission": "full" }).to_string())
+            .unwrap();
+        supervisor.wait_for_save().await.unwrap();
+
+        let open_workspace = supervisor.open_workspace.clone();
+        let (entered, mut checkout) = oneshot::channel();
+        let (release, stalled) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(Some((entered, stalled)));
+        supervisor.open_workspace = Arc::new(move || {
+            if let Some((entered, stalled)) = gate.lock().unwrap().take() {
+                entered.send(()).unwrap();
+                stalled.recv_timeout(Duration::from_secs(12)).unwrap();
+            }
+            open_workspace()
+        });
+        let reopening = tokio::spawn(async move {
+            supervisor.reopen_for_permission("ask".into()).await;
+            supervisor
+        });
+        let wall_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while matches!(
+            checkout.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ) {
+            assert!(
+                std::time::Instant::now() < wall_deadline,
+                "checkout did not start"
+            );
+            tokio::task::yield_now().await;
+        }
+        assert!(fake.written().contains(&Written::Close(generation)));
+        tokio::time::advance(CLOSE_TIMEOUT).await;
+        let finished = timeout(Duration::from_secs(1), reopening).await;
+        release.send(()).unwrap();
+        let mut supervisor = finished.unwrap().unwrap();
+        assert_eq!(fake.opens().len(), 1);
+        assert!(supervisor.permissions.restart_pending());
+        assert_eq!(
+            supervisor.permissions.start_picks().permission.as_deref(),
+            Some("ask")
+        );
+        supervisor.wait_for_save().await.unwrap();
+        let settings = supervisor
+            .core(|workspace| workspace.chat(&chat.id))
+            .unwrap()
+            .effective_settings
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&settings).unwrap()["permission"],
+            "ask"
+        );
     }
 
     #[tokio::test]
