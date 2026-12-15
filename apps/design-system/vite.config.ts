@@ -16,7 +16,10 @@ export default defineConfig({
       {
         extends: true,
         plugins: [storybookTest({ storybookUrl: "http://127.0.0.1:6006" })],
-        test: { name: "storybook" },
+        test: {
+          name: "storybook",
+          setupFiles: ["./.storybook/vitest.setup.ts"],
+        },
       },
     ],
   },
