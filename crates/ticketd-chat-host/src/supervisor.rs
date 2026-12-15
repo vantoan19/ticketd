@@ -5739,8 +5739,8 @@ mod tests {
         let generation = open(&mut automation, &chat).await;
         sub_agent_finishes_at_rest(&mut automation, generation).await;
         assert!(automation.dispatching.is_none());
-        assert!(automation.unreported.is_empty());
-        assert!(automation.wake_sent.is_none());
+        assert!(!automation.sub_agents.finished_waiting());
+        assert!(!automation.sub_agents.sending_wake());
     }
 
     #[tokio::test(start_paused = true)]
