@@ -4280,9 +4280,21 @@ impl Workspace {
         &mut self,
         reply: PreparedChatInput<'_>,
     ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>), Error> {
+        self.save_guarded_automation_chat_reply(reply, |_| {})
+    }
+
+    /// Fence the run's Chats before the reply transaction makes the takeover visible.
+    pub fn save_guarded_automation_chat_reply(
+        &mut self,
+        reply: PreparedChatInput<'_>,
+        before_commit: impl FnOnce(&crate::AutomationRun),
+    ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>), Error> {
         self.with_chat_busy_timeout(std::time::Duration::ZERO, |workspace| {
-            let (receipt, run, _) =
-                workspace.save_prepared_input(reply, InputSource::AutomationReply)?;
+            let (receipt, run, _) = workspace.save_prepared_input_with(
+                reply,
+                InputSource::AutomationReply,
+                before_commit,
+            )?;
             Ok((receipt, run))
         })
     }
@@ -4368,6 +4380,15 @@ impl Workspace {
         input: PreparedChatInput<'_>,
         source: InputSource<'_>,
     ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>, bool), Error> {
+        self.save_prepared_input_with(input, source, |_| {})
+    }
+
+    fn save_prepared_input_with(
+        &mut self,
+        input: PreparedChatInput<'_>,
+        source: InputSource<'_>,
+        before_commit: impl FnOnce(&crate::AutomationRun),
+    ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>, bool), Error> {
         let PreparedChatInput {
             chat_id,
             text,
@@ -4448,6 +4469,9 @@ impl Workspace {
                 save_outcome(connection, command_id, &request.to_string(), &id)?;
             }
             let message = read_message(connection, &id)?;
+            if let Some(run) = &run {
+                before_commit(run);
+            }
             Ok((ChatInputReceipt { id, message }, run, links_changed))
         })
     }
