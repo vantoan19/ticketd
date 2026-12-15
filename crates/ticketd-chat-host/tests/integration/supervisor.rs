@@ -287,7 +287,7 @@ impl Fixture {
             panic!("the Chat view closed before reporting the approval");
         })
         .await
-        .expect("the live Chat should report the requested approval")
+        .unwrap_or_else(|_| panic!("the live Chat should report the requested approval"))
     }
 }
 
