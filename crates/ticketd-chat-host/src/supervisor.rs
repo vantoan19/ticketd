@@ -491,6 +491,7 @@ pub(crate) struct Supervisor {
     /// Whether the Chat's queue was paused when `pump` last read it. A paused queue keeps
     /// the wake from being sent, so the results waiting for it are not work in progress.
     queue_paused: bool,
+    queue_resume_superseded: Option<Arc<AtomicBool>>,
     /// Input the person sent for immediate dispatch, ahead of the queue.
     direct: VecDeque<(PendingInput, DirectSend)>,
     /// Prepared edits keep their saved rows. The automatic queue waits for the
@@ -659,6 +660,7 @@ impl Supervisor {
             task_runs: HashMap::new(),
             task_ends_before_start: HashMap::new(),
             queue_paused: false,
+            queue_resume_superseded: None,
             shutting_down: false,
             shut_down_for: None,
             queue_start: None,
@@ -1578,15 +1580,32 @@ impl Supervisor {
             return Err(HostError::Working);
         }
         let chat = self.chat_id.clone();
-        self.write_workspace_command(move |core| core.set_chat_queue_paused(&chat, false))
-            .await?;
+        let superseded = Arc::new(AtomicBool::new(false));
+        self.queue_resume_superseded = Some(superseded.clone());
+        let check = superseded.clone();
+        let result = self
+            .write_workspace_command(move |core| {
+                core.resume_chat_queue_if(&chat, || !check.load(Ordering::SeqCst))
+            })
+            .await;
+        self.queue_resume_superseded = None;
+        result?;
         self.prepared_queue_edits.clear();
+        if superseded.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         // The person asked for the queue to run: it opens a session when none is live.
         self.queue_start = Some(QueueStart::Person);
         if matches!(self.problem, Some(ChatProblem::DispatchRefused { .. })) {
             self.problem = None;
         }
         Ok(())
+    }
+
+    fn supersede_queue_resume(&self) {
+        if let Some(superseded) = &self.queue_resume_superseded {
+            superseded.store(true, Ordering::SeqCst);
+        }
     }
 
     /// Sends one queued input now: it steers the turn in progress or starts one. Only
@@ -5166,6 +5185,73 @@ mod tests {
 
         let reopened = Workspace::open(&path).unwrap();
         assert!(DurableStore::open(&reopened, MAX_PENDING_BYTES, None).is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_failure_pauses_the_queue_during_an_earlier_resume_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let fake = FakeAdapter::codex();
+        let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
+        let generation = open(&mut supervisor, &chat).await;
+        let turn = NativeTurnId::new("turn-1");
+        supervisor.on_event(Some(RuntimeEvent {
+            generation,
+            kind: EventKind::TurnStarted {
+                turn: turn.clone(),
+                origin: None,
+            },
+        }));
+        supervisor.wait_for_save().await.unwrap();
+
+        let workspace = Workspace::open(&path).unwrap();
+        let open_workspace = supervisor.open_workspace.clone();
+        let (entered, mut waiting) = oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(Some((entered, gate)));
+        supervisor.open_workspace = Arc::new(move || {
+            if let Some((entered, gate)) = gate.lock().unwrap().take() {
+                entered.send(()).unwrap();
+                gate.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            open_workspace()
+        });
+
+        let (resumed, ()) = tokio::join!(supervisor.resume_queue(), async {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while matches!(waiting.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "Resume never checked out"
+                );
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                fake.emit(EventKind::TurnEnded {
+                    turn,
+                    outcome: TurnOutcome::Failed(Problem {
+                        kind: crate::ProblemKind::Other,
+                        message: "the turn failed".into(),
+                        detail: None,
+                        resets_at: None,
+                    }),
+                    submissions: Vec::new(),
+                })
+                .await
+            );
+            while !workspace.chat(&chat.id).unwrap().queue_paused {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the pause never committed"
+                );
+                tokio::task::yield_now().await;
+            }
+            release.send(()).unwrap();
+        });
+
+        resumed.unwrap();
+        assert!(workspace.chat(&chat.id).unwrap().queue_paused);
+        assert!(supervisor.queue_start.is_none());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

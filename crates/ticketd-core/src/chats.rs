@@ -3580,8 +3580,20 @@ impl Workspace {
         id: &str,
         update: impl FnOnce(&Connection) -> Result<(), Error>,
     ) -> Result<Chat, Error> {
+        self.update_chat_if(id, || true, update)
+    }
+
+    fn update_chat_if(
+        &mut self,
+        id: &str,
+        still_current: impl FnOnce() -> bool,
+        update: impl FnOnce(&Connection) -> Result<(), Error>,
+    ) -> Result<Chat, Error> {
         self.chat_write(|connection| {
-            read_chat(connection, id)?;
+            let chat = read_chat(connection, id)?;
+            if !still_current() {
+                return Ok(chat);
+            }
             update(connection)?;
             log(connection, id, "chat", id)?;
             trim(connection, id)?;
@@ -4280,6 +4292,18 @@ impl Workspace {
 
     pub fn set_chat_queue_paused(&mut self, id: &str, paused: bool) -> Result<Chat, Error> {
         self.update_chat(id, |connection| set_queue_paused(connection, id, paused))
+    }
+
+    /// Resumes the queue if the request is still current once the write lock is held.
+    pub fn resume_chat_queue_if(
+        &mut self,
+        id: &str,
+        still_current: impl FnOnce() -> bool,
+    ) -> Result<(), Error> {
+        self.update_chat_if(id, still_current, |connection| {
+            set_queue_paused(connection, id, false)
+        })
+        .map(|_| ())
     }
 
     /// Record the harness-session identity now in use. A new identity is appended to the

@@ -337,6 +337,9 @@ impl Supervisor {
         turn: Option<String>,
         pause_queue: bool,
     ) {
+        if pause_queue {
+            self.supersede_queue_resume();
+        }
         self.journal
             .pending_runtime_loss
             .get_or_insert_with(|| PendingRuntimeLoss {
@@ -627,6 +630,9 @@ impl Supervisor {
     }
 
     pub(super) fn record_observed_ending(&mut self, batch: ChatObservationBatch, turn_id: String) {
+        if batch.pause_queue {
+            self.supersede_queue_resume();
+        }
         if self.journal.retained_prefix
             && self.journal.storage_failed.is_some()
             && self
@@ -778,6 +784,7 @@ impl Supervisor {
     }
 
     pub(super) fn pause_batch(&mut self) -> ChatObservationBatch {
+        self.supersede_queue_resume();
         self.queue_paused = true;
         let observations = self.observation_batch(Vec::new());
         let mut batch = ChatObservationBatch::new(self.chat_id.clone(), observations);
