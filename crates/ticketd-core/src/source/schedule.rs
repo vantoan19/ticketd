@@ -515,6 +515,7 @@ mod tests {
             next_due: 0,
             failures: 0,
             observed_hold: None,
+            seen_through_millis: None,
         };
         // A legacy 90-minute hold (5400s) is capped to 3600s on first sight.
         assert_eq!(schedule.resolve_hold(5400, 3600), 3600);
