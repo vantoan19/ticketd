@@ -290,7 +290,7 @@ export function CodexSystemLogin({
                 usage={namedUsage}
               />
             }
-            readiness={profiles.get(account.id)?.status}
+            readiness={profiles.get(account.id)?.status ?? undefined}
             isDefault={defaultAccount === account.id}
             defaultAction={defaultAction(account)}
             removalDisabled={busy || savingDefault || removing}
