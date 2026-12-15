@@ -269,6 +269,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         session,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -1691,6 +1692,7 @@ async fn a_new_session_sends_the_chosen_model_and_effort_with_its_first_turn() {
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings {
@@ -1733,6 +1735,7 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings {
@@ -1872,6 +1875,7 @@ async fn a_reopened_chat_shows_and_applies_the_choice_its_record_kept() {
         session: SessionStart::Resume(NativeSessionId::new("thr_1")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: Some(kept.to_string()),
         settings: StartSettings::default(),
@@ -1903,6 +1907,7 @@ async fn a_resumed_chat_in_full_access_leaves_it_for_the_recorded_own_settings()
         session: SessionStart::Resume(NativeSessionId::new("thr_1")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: Some(json!({"model": "gpt-test", "own": own}).to_string()),
         settings: StartSettings::default(),
@@ -2381,6 +2386,7 @@ async fn an_unattended_thread_never_asks_and_a_declined_tool_fails_its_turn() {
         session: SessionStart::New,
         unattended: Some(unattended(false, false)),
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -2410,6 +2416,7 @@ async fn open_unattended(fixture: &str) -> Result<OpenedRuntime, Problem> {
         session: SessionStart::New,
         unattended: Some(unattended(false, false)),
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -2570,6 +2577,7 @@ async fn open_with_ticketd_tool_at(
         session: SessionStart::New,
         unattended: Some(agent),
         ticketd_cli: Some(cli),
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -2904,6 +2912,7 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
         session: SessionStart::Resume(NativeSessionId::new("thr_1")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: true,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -2934,6 +2943,7 @@ async fn a_taken_over_chat_still_answers_the_ticketd_tool() {
         session: SessionStart::Resume(NativeSessionId::new("thr_1")),
         unattended: None,
         ticketd_cli: Some(PathBuf::from("/bin/ticketd")),
+        codex_account: None,
         taken_over: true,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -3012,6 +3022,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -4328,6 +4339,7 @@ mod background_tasks {
             session: SessionStart::New,
             unattended: None,
             ticketd_cli: None,
+            codex_account: None,
             taken_over: false,
             recorded_settings: None,
             settings: StartSettings::default(),
@@ -4370,9 +4382,9 @@ mod background_tasks {
 async fn browser_login_waits_for_its_own_attempt_and_verifies_the_system_account() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("browser_login"));
-    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    let (_cancel, mut cancellation) = tokio::sync::oneshot::channel();
     let (outcome, ()) = tokio::join!(
-        super::login::sign_in_over(io, options(), cancellation, |url| {
+        super::login::sign_in_over(io, options(), &mut cancellation, |url| {
             assert_eq!(
                 url,
                 "https://auth.openai.com/oauth/authorize?state=synthetic"
@@ -4392,9 +4404,9 @@ async fn browser_login_waits_for_its_own_attempt_and_verifies_the_system_account
 async fn browser_login_returns_canceled_even_if_codex_sends_a_late_success() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("browser_login_cancel"));
-    let (cancel, cancellation) = tokio::sync::oneshot::channel();
+    let (cancel, mut cancellation) = tokio::sync::oneshot::channel();
     let (outcome, ()) = tokio::join!(
-        super::login::sign_in_over(io, options(), cancellation, |_| {
+        super::login::sign_in_over(io, options(), &mut cancellation, |_| {
             assert!(cancel.send(()).is_ok());
             true
         }),
@@ -4417,9 +4429,9 @@ async fn browser_login_canceled_before_start_replies_never_opens_a_browser() {
             .collect::<Vec<_>>()
             .join("\n"),
     );
-    let (cancel, cancellation) = tokio::sync::oneshot::channel();
+    let (cancel, mut cancellation) = tokio::sync::oneshot::channel();
     let (outcome, ()) = tokio::join!(
-        super::login::sign_in_over(io, options(), cancellation, |_| {
+        super::login::sign_in_over(io, options(), &mut cancellation, |_| {
             panic!("canceling must prevent the browser opening")
         }),
         async {
@@ -4442,9 +4454,9 @@ async fn browser_login_canceled_during_verification_ignores_the_late_account() {
             .collect::<Vec<_>>()
             .join("\n"),
     );
-    let (cancel, cancellation) = tokio::sync::oneshot::channel();
+    let (cancel, mut cancellation) = tokio::sync::oneshot::channel();
     let (outcome, ()) = tokio::join!(
-        super::login::sign_in_over(io, options(), cancellation, |_| true),
+        super::login::sign_in_over(io, options(), &mut cancellation, |_| true),
         async {
             peer.play().await;
             assert!(cancel.send(()).is_ok());

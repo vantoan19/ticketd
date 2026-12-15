@@ -548,6 +548,8 @@ pub struct ChatState {
     pub id: String,
     pub title: String,
     pub harness: HarnessRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_account: Option<ticketd_core::CodexAccount>,
     pub folder: Folder,
     pub retention: &'static str,
     pub activity: &'static str,
@@ -3083,6 +3085,7 @@ pub fn chat_state(
             .is_some_and(|problem| !problem.past && problem.kind.removes_composer());
     ChatState {
         id: chat.id.clone(),
+        codex_account: chat.codex_account.clone(),
         title: display_title(chat, around),
         harness: HarnessRef {
             id: chat.harness.clone(),
@@ -3581,6 +3584,7 @@ mod tests {
             archived: false,
             trashed: false,
             queue_paused: false,
+            codex_account: None,
             effective_settings: None,
             native_session_id: None,
             links: Vec::new(),

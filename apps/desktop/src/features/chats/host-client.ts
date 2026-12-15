@@ -17,6 +17,7 @@ import {
   chatSnapshotSchema,
   chatSummarySchema,
   createdChatSchema,
+  codexAccountSchema,
   codexSignInOutcomeSchema,
   codexSignInProgressSchema,
   folderFileSchema,
@@ -261,13 +262,19 @@ export function createHostChatClient(
         }),
         listener,
       ),
-    signInToCodex: async (attempt, onProgress) => {
+    codexAccounts: async () =>
+      z.array(codexAccountSchema).parse(await call("codex_accounts")),
+    signInToCodex: async (attempt, onProgress, name) => {
       const progress = bridge.channel((message) => {
         const decoded = codexSignInProgressSchema.safeParse(message);
         if (decoded.success) onProgress(decoded.data);
       });
       return codexSignInOutcomeSchema.parse(
-        await call("codex_sign_in", { attempt, progress }),
+        await call("codex_sign_in", {
+          attempt,
+          progress,
+          ...(name && { name }),
+        }),
       );
     },
     cancelCodexSignIn: async (attempt) => {
@@ -275,14 +282,23 @@ export function createHostChatClient(
     },
     harnessCatalog: async () =>
       z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
-    harnessOptions: async (harnessId) =>
+    harnessOptions: async (harnessId, codexAccountId) =>
       harnessOptionsSchema.parse(
-        await call("chat_harness_options", { harnessId }),
+        await call("chat_harness_options", {
+          harnessId,
+          ...(codexAccountId && { codexAccountId }),
+        }),
       ),
-    harnessSkills: async (harnessId, folder) =>
+    harnessSkills: async (harnessId, folder, codexAccountId) =>
       z
         .array(harnessSkillSchema)
-        .parse(await call("chat_harness_skills", { harnessId, folder })),
+        .parse(
+          await call("chat_harness_skills", {
+            harnessId,
+            folder,
+            ...(codexAccountId && { codexAccountId }),
+          }),
+        ),
     pickFolder: () => bridge.pickFolder(),
     listProjectFolders: async () =>
       (await listProjects())

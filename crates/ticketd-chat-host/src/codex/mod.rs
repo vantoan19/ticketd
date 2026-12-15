@@ -13,6 +13,7 @@
 //! with the person's approvals and sandbox again. It never reads credentials or
 //! chooses how the user is billed.
 
+mod accounts;
 mod discovery;
 mod login;
 mod managed;
@@ -33,13 +34,14 @@ use std::process::Stdio;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::stdio::{Serving, opening_worktree_use, spawn, spawn_configured, version_output};
+use crate::stdio::{Serving, opening_worktree_use, spawn_configured, version_output};
 use crate::{
     Harness, HarnessAdapter, HarnessOptions, HarnessSkill, HarnessUsage, Inspection, OpenRequest,
     OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting, Unattended, UsageState,
 };
 use ticketd_core::{AutomationAgentTools, ChatAttachmentContent};
 
+pub use accounts::CodexAccounts;
 use discovery::{LaunchEnvironment, Os};
 pub use login::CodexSignIn;
 use runtime::Options;
@@ -54,6 +56,8 @@ const ARGUMENTS: &[&str] = &["app-server"];
 pub struct CodexAdapter {
     selected: Option<PathBuf>,
     managed: Option<ManagedCodex>,
+    accounts: Option<CodexAccounts>,
+    home: Option<PathBuf>,
 }
 
 impl Default for CodexAdapter {
@@ -61,6 +65,8 @@ impl Default for CodexAdapter {
         Self {
             selected: None,
             managed: ManagedCodex::local(),
+            accounts: CodexAccounts::local(),
+            home: None,
         }
     }
 }
@@ -75,6 +81,8 @@ impl CodexAdapter {
         Self {
             selected: Some(executable.into()),
             managed: None,
+            accounts: CodexAccounts::local(),
+            home: None,
         }
     }
 
@@ -106,10 +114,23 @@ impl CodexAdapter {
         }
     }
 
-    /// Start Codex's own browser sign-in using the system account settings.
+    pub(super) fn with_home(mut self, home: PathBuf) -> Self {
+        self.home = Some(home);
+        self
+    }
+
+    /// Resolve an existing profile for account-specific inspection and usage.
+    pub fn for_account(mut self, id: uuid::Uuid) -> Option<Self> {
+        let accounts = self.accounts.as_ref()?;
+        accounts.get(id).ok().flatten()?;
+        self.home = Some(accounts.home(id).ok()?);
+        Some(self)
+    }
+
+    /// Start Codex's own browser sign-in for the selected home.
     pub async fn sign_in(
         &self,
-        cancel: tokio::sync::oneshot::Receiver<()>,
+        mut cancel: tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> CodexSignIn {
         let Some(executable) = self.executable().await else {
@@ -129,12 +150,47 @@ impl CodexAdapter {
             &ticketd_core::harnesses::CODEX,
             None,
             |command| {
+                configure_home(command, self.home.as_deref());
                 command.stderr(Stdio::null());
             },
         ) else {
             return CodexSignIn::Unavailable;
         };
-        login::sign_in_over(io, Options::default(), cancel, open_browser).await
+        let outcome = login::sign_in_over(io, Options::default(), &mut cancel, open_browser).await;
+        if self.home.is_none() || outcome != CodexSignIn::SignedIn {
+            return outcome;
+        }
+        tokio::select! {
+            biased;
+            _ = &mut cancel => CodexSignIn::Canceled,
+            login = self.probe_login(&executable) => {
+                if login == crate::LoginState::SignedIn {
+                    CodexSignIn::SignedIn
+                } else {
+                    CodexSignIn::VerificationFailed
+                }
+            }
+        }
+    }
+
+    async fn probe_login(&self, executable: &Path) -> crate::LoginState {
+        let io = spawn_configured(
+            executable,
+            ARGUMENTS,
+            Serving::Nothing,
+            self.harness(),
+            None,
+            |command| {
+                configure_home(command, self.home.as_deref());
+                if self.home.is_some() {
+                    command.stderr(Stdio::null());
+                }
+            },
+        );
+        match io {
+            Ok(io) => runtime::probe_login(io, Options::default()).await,
+            Err(_) => crate::LoginState::Unknown,
+        }
     }
 
     async fn executable(&self) -> Option<PathBuf> {
@@ -156,6 +212,24 @@ impl CodexAdapter {
             return Some(path);
         }
         Some(managed)
+    }
+}
+
+fn configure_home(command: &mut tokio::process::Command, home: Option<&Path>) {
+    if let Some(home) = home {
+        command
+            .env("CODEX_HOME", home)
+            .env_remove("CODEX_API_KEY")
+            .env_remove("OPENAI_API_KEY");
+    }
+}
+
+fn account_unavailable(name: &str) -> Problem {
+    Problem {
+        kind: ProblemKind::LoginRequired,
+        message: format!("The Codex account “{name}” is unavailable. Check Accounts in Settings."),
+        detail: None,
+        resets_at: None,
     }
 }
 
@@ -330,16 +404,7 @@ impl HarnessAdapter for CodexAdapter {
                 requirement: discovery::version_requirement(),
             };
         }
-        let login = match spawn(
-            &executable,
-            ARGUMENTS,
-            Serving::Nothing,
-            self.harness(),
-            None,
-        ) {
-            Ok(io) => runtime::probe_login(io, Options::default()).await,
-            Err(_) => crate::LoginState::Unknown,
-        };
+        let login = self.probe_login(&executable).await;
         Inspection::Installed {
             capabilities: discovery::capabilities(Some(&reported)),
             executable,
@@ -361,6 +426,7 @@ impl HarnessAdapter for CodexAdapter {
             self.harness(),
             None,
             |command| {
+                configure_home(command, self.home.as_deref());
                 command.stderr(Stdio::null());
             },
         ) {
@@ -374,12 +440,13 @@ impl HarnessAdapter for CodexAdapter {
             .executable()
             .await
             .ok_or_else(|| "Codex was not found".to_owned())?;
-        let io = spawn(
+        let io = spawn_configured(
             &executable,
             ARGUMENTS,
             Serving::Nothing,
             self.harness(),
             None,
+            |command| configure_home(command, self.home.as_deref()),
         )
         .map_err(|error| error.to_string())?;
         runtime::probe_options(io, Options::default()).await
@@ -390,18 +457,28 @@ impl HarnessAdapter for CodexAdapter {
             .executable()
             .await
             .ok_or_else(|| "Codex was not found".to_owned())?;
-        let io = spawn(
+        let io = spawn_configured(
             &executable,
             ARGUMENTS,
             Serving::Nothing,
             self.harness(),
             Some(folder),
+            |command| configure_home(command, self.home.as_deref()),
         )
         .map_err(|error| error.to_string())?;
         runtime::probe_skills(io, Options::default(), folder).await
     }
 
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
+        let named = match &request.codex_account {
+            Some(account) => Some(
+                self.clone()
+                    .for_account(account.id)
+                    .ok_or_else(|| account_unavailable(&account.name))?,
+            ),
+            None => None,
+        };
+        let home = named.as_ref().and_then(|adapter| adapter.home.as_deref());
         let executable = self.executable().await.ok_or_else(|| Problem {
             kind: ProblemKind::NotInstalled,
             message: "Codex was not found. Install the Codex CLI (for example \
@@ -441,6 +518,7 @@ impl HarnessAdapter for CodexAdapter {
             self.harness(),
             Some(&request.working_directory),
             |command| {
+                configure_home(command, home);
                 if let Some(package) = package {
                     command
                         .env("CODEX_MANAGED_PACKAGE_ROOT", package)

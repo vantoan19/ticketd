@@ -10,6 +10,86 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 
 #[tokio::test]
+async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home() {
+    let temp = tempfile::tempdir().unwrap();
+    let accounts = CodexAccounts::at(temp.path().join("accounts"));
+    let adapter = CodexAdapter {
+        accounts: Some(accounts.clone()),
+        ..CodexAdapter::with_executable(fixture_codex(temp.path(), "0.169.0"))
+    };
+
+    let (cancel, cancellation) = tokio::sync::oneshot::channel();
+    cancel.send(()).unwrap();
+    assert_eq!(
+        accounts
+            .add(&adapter, "Canceled", cancellation, |_| false)
+            .await
+            .unwrap(),
+        CodexSignIn::Canceled
+    );
+    assert!(accounts.list().unwrap().is_empty());
+    for name in ["Work", "Personal"] {
+        let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+        assert_eq!(
+            accounts
+                .add(&adapter, name, cancellation, |_| true)
+                .await
+                .unwrap(),
+            CodexSignIn::SignedIn
+        );
+    }
+    let profiles = accounts.list().unwrap();
+    assert_eq!(
+        profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        ["Personal", "Work"]
+    );
+    assert_ne!(profiles[0].id, profiles[1].id);
+    let request = |account: &ticketd_core::CodexAccount, session| OpenRequest {
+        generation: RuntimeGeneration(1),
+        chat_id: account.id.to_string(),
+        codex_account: Some(account.clone()),
+        working_directory: temp.path().to_owned(),
+        session,
+        unattended: None,
+        ticketd_cli: None,
+        taken_over: false,
+        recorded_settings: None,
+        settings: StartSettings::default(),
+    };
+    let native_id = |account: &ticketd_core::CodexAccount| format!("profile-{}", account.id);
+    let (personal, work) = tokio::join!(
+        adapter.open(request(&profiles[0], SessionStart::New)),
+        adapter.open(request(&profiles[1], SessionStart::New))
+    );
+    for (result, account) in [(personal, &profiles[0]), (work, &profiles[1])] {
+        let mut opened = result.unwrap();
+        let event = opened.events.recv().await.unwrap();
+        assert!(
+            matches!(event.kind, EventKind::SessionIdentified { native_session } if native_session.0 == native_id(account))
+        );
+    }
+    let reopened = CodexAdapter {
+        accounts: Some(CodexAccounts::at(temp.path().join("accounts"))),
+        ..adapter
+    };
+    let work = &profiles[1];
+    let resume = || SessionStart::Resume(crate::NativeSessionId(native_id(work)));
+    assert!(reopened.open(request(work, resume())).await.is_ok());
+
+    let missing = ticketd_core::CodexAccount {
+        id: uuid::Uuid::new_v4(),
+        name: work.name.clone(),
+    };
+    assert!(matches!(
+        reopened.open(request(&missing, resume())).await,
+        Err(Problem {
+            kind: ProblemKind::LoginRequired,
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
 async fn a_downloaded_release_becomes_the_executable_of_the_next_chat() {
     let temp = tempfile::tempdir().unwrap();
     let managed = ManagedCodex::at(temp.path().join("managed"));
@@ -76,6 +156,7 @@ async fn a_downloaded_release_becomes_the_executable_of_the_next_chat() {
             session: SessionStart::New,
             unattended: None,
             ticketd_cli: None,
+            codex_account: None,
             taken_over: false,
             recorded_settings: None,
             settings: StartSettings::default(),
@@ -132,16 +213,35 @@ fn main() {
         println!("codex-cli VERSION");
         return;
     }
+    let home = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from);
+    let profile = home.as_deref().and_then(|path| {
+        let parent = path.parent()?;
+        (path.file_name()? == "home" && parent.parent()?.file_name()? == "accounts")
+            .then(|| parent.file_name()?.to_str()).flatten()
+    });
+    let thread = profile.map_or_else(|| "managed-VERSION".to_string(), |id| format!("profile-{id}"));
+    let thread_reply = format!(r#"{{"thread":{{"id":"{thread}"}},"model":"fixture"}}"#);
     for line in io::stdin().lock().lines().map_while(Result::ok) {
         let Some(id) = line.split("\"id\":").nth(1).and_then(|tail| tail.split([',','}']).next()) else { continue; };
         let result = if line.contains("initialize") {
             r#"{"userAgent":"fixture"}"#
-        } else if line.contains("thread/start") {
-            r#"{"thread":{"id":"managed-VERSION"},"model":"fixture"}"#
+        } else if line.contains("account/login/start") {
+            let marker = home.as_ref().unwrap().join("fixture-signed-in");
+            std::fs::write(marker, []).unwrap();
+            println!(r#"{{"id":{id},"result":{{"type":"chatgpt","loginId":"synthetic","authUrl":"https://auth.openai.com/fixture"}}}}"#);
+            println!(r#"{{"method":"account/login/completed","params":{{"loginId":"synthetic","success":true}}}}"#);
+            io::stdout().flush().unwrap();
+            continue;
+        } else if line.contains("thread/start") || (line.contains("thread/resume") && line.contains(&thread)) {
+            thread_reply.as_str()
         } else if line.contains("turn/start") {
             r#"{"turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}"#
         } else if line.contains("account/read") {
-            r#"{"account":{"type":"chatgpt"}}"#
+            if profile.is_some() && !home.as_ref().unwrap().join("fixture-signed-in").is_file() {
+                r#"{"requiresOpenaiAuth":true}"#
+            } else {
+                r#"{"account":{"type":"chatgpt"}}"#
+            }
         } else if line.contains("model/list") {
             r#"{"data":[]}"#
         } else {
@@ -152,7 +252,8 @@ fn main() {
         if line.contains("turn/start") {
             println!("{}", r#"{"method":"turn/started","params":{"threadId":"managed-VERSION","turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}}"#);
             io::stdout().flush().unwrap();
-            while !std::path::Path::new("finish-update-turn").is_file() {
+            let finish = std::path::Path::new(env!("TICKETD_RELEASE_FIXTURE_WITNESS")).with_file_name("finish-update-turn");
+            while !finish.is_file() {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             println!("{}", r#"{"method":"turn/completed","params":{"threadId":"managed-VERSION","turn":{"id":"fixture-turn","status":"completed","items":[],"error":null}}}"#);
@@ -185,13 +286,28 @@ fn fixture_codex(dir: &Path, version: &str) -> PathBuf {
     let executable = dir.join(format!("fixture-{version}"));
     let program = r##"#!/bin/sh
 if [ "$1" = --version ]; then printf '%s\n' "codex-cli VERSION"; exit; fi
+thread=managed-VERSION
+case "$CODEX_HOME" in
+  */accounts/*/home) profile=$(basename "$(dirname "$CODEX_HOME")"); thread="profile-$profile";;
+esac
 while IFS= read -r line; do
   id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   [ -n "$id" ] || continue
   case "$line" in
-    *thread/start*) result='{"thread":{"id":"managed-VERSION"},"model":"fixture"}';;
+    *account/login/start*)
+      printf '{"id":%s,"result":{"type":"chatgpt","loginId":"synthetic","authUrl":"https://auth.openai.com/fixture"}}\n' "$id"
+      printf '%s\n' '{"method":"account/login/completed","params":{"loginId":"synthetic","success":true}}'
+      touch "$CODEX_HOME/fixture-signed-in"
+      continue;;
+    *thread/start*|*thread/resume*"$thread"*)
+      result=$(printf '{"thread":{"id":"%s"},"model":"fixture"}' "$thread");;
     *turn/start*) result='{"turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}';;
-    *account/read*) result='{"account":{"type":"chatgpt"}}';;
+    *account/read*)
+      if [ -n "$profile" ] && [ ! -f "$CODEX_HOME/fixture-signed-in" ]; then
+        result='{"requiresOpenaiAuth":true}'
+      else
+        result='{"account":{"type":"chatgpt"}}'
+      fi;;
     *initialize*) result='{"userAgent":"fixture"}';;
     *model/list*) result='{"data":[]}';;
     *) result='{}';;
@@ -200,12 +316,18 @@ while IFS= read -r line; do
   case "$line" in
     *turn/start*)
       printf '%s\n' '{"method":"turn/started","params":{"threadId":"managed-VERSION","turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}}'
-      while [ ! -f finish-update-turn ]; do sleep 0.01; done
+      while [ ! -f 'FINISH_MARKER' ]; do sleep 0.01; done
       printf '%s\n' '{"method":"turn/completed","params":{"threadId":"managed-VERSION","turn":{"id":"fixture-turn","status":"completed","items":[],"error":null}}}';;
   esac
 done
 "##
-    .replace("VERSION", version);
+    .replace("VERSION", version)
+    .replace(
+        "FINISH_MARKER",
+        &dir.join("finish-update-turn")
+            .to_string_lossy()
+            .replace('\'', "'\\''"),
+    );
     std::fs::write(&executable, program).unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     executable
@@ -262,6 +384,7 @@ async fn a_managed_update_preserves_the_old_runtime_and_can_retry() {
     let request = || OpenRequest {
         generation: RuntimeGeneration(1),
         chat_id: "update-fixture".to_owned(),
+        codex_account: None,
         working_directory: temp.path().to_owned(),
         session: SessionStart::New,
         unattended: None,

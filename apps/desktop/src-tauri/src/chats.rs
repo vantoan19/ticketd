@@ -118,6 +118,18 @@ impl ChatFailure {
     }
 }
 
+fn codex_profile_adapter(
+    harness_id: &str,
+    id: uuid::Uuid,
+) -> Outcome<ticketd_chat_host::CodexAdapter> {
+    if harness_id != "codex" {
+        return Err(failed("A Codex account can only be used with Codex."));
+    }
+    ticketd_chat_host::CodexAdapter::new()
+        .for_account(id)
+        .ok_or_else(|| failed("This Codex account is unavailable. Check Accounts in Settings."))
+}
+
 fn failed(message: impl Into<String>) -> ChatFailure {
     ChatFailure {
         code: "failed",
@@ -279,6 +291,7 @@ pub struct NewChatInput {
     /// a retry finds the Chat and the message the first try saved.
     pub command_id: String,
     pub harness_id: String,
+    pub codex_account_id: Option<uuid::Uuid>,
     /// `None` asks for a managed folder.
     pub folder: Option<String>,
     #[serde(default)]
@@ -1990,6 +2003,18 @@ impl Chats {
     /// What the installed harness offers before a session: its models with their
     /// efforts and its permission modes, as it reported them. Reused for
     /// `OPTIONS_TTL` while the version stays the same; nothing is sent to a model.
+    pub async fn chat_options(
+        &self,
+        harness_id: &str,
+        account: Option<uuid::Uuid>,
+    ) -> Outcome<HarnessOptionsView> {
+        let Some(id) = account else {
+            return self.options(harness_id).await;
+        };
+        let options = codex_profile_adapter(harness_id, id)?.options().await;
+        Ok(chat_reports::options_view("codex", "Codex", options))
+    }
+
     pub async fn options(&self, harness_id: &str) -> Outcome<HarnessOptionsView> {
         let host = self.host()?;
         let descriptor = self
@@ -2035,6 +2060,7 @@ impl Chats {
         &self,
         harness_id: &str,
         folder: Option<&str>,
+        codex_account: Option<uuid::Uuid>,
     ) -> Outcome<Vec<ticketd_chat_host::HarnessSkill>> {
         let host = self.host()?;
         let folder = if let Some(folder) = folder {
@@ -2047,6 +2073,12 @@ impl Chats {
             })?;
             folder
         };
+        if let Some(id) = codex_account {
+            return codex_profile_adapter(harness_id, id)?
+                .skills(&folder)
+                .await
+                .map_err(failed);
+        }
         host.skills(harness_id, &folder).await?.map_err(failed)
     }
 
@@ -2104,7 +2136,19 @@ impl Chats {
             permission: input.permission,
             ..StartSettings::default()
         };
+        let codex_account = match input.codex_account_id {
+            Some(id) if input.harness_id == "codex" => Some(
+                ticketd_chat_host::CodexAccounts::local()
+                    .and_then(|accounts| accounts.get(id).ok().flatten())
+                    .ok_or_else(|| {
+                        failed("This Codex account is unavailable. Check Accounts in Settings.")
+                    })?,
+            ),
+            Some(_) => return Err(failed("A Codex account can only be used with Codex.")),
+            None => None,
+        };
         let requested = ChatStartPicks {
+            codex_account: codex_account.as_ref(),
             model: picks.model.as_deref(),
             effort: picks.effort.as_deref(),
             permission: picks.permission.as_deref(),
@@ -2252,7 +2296,9 @@ impl Chats {
         }
         if !picks.is_empty() {
             // Only what the harness offered and allows.
-            let offered = self.options(&input.harness_id).await?;
+            let offered = self
+                .chat_options(&input.harness_id, input.codex_account_id)
+                .await?;
             if let Some(reason) = offered.refusal(
                 picks.model.as_deref(),
                 picks.effort.as_deref(),
@@ -2304,6 +2350,7 @@ impl Chats {
                         &create,
                         new_chat,
                         ChatStartPicks {
+                            codex_account: codex_account.as_ref(),
                             model: settings.model.as_deref(),
                             effort: settings.effort.as_deref(),
                             permission: settings.permission.as_deref(),
