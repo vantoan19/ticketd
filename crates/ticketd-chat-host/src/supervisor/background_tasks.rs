@@ -16,9 +16,9 @@ use ticketd_core::{
     BACKGROUND_TASK_OUTPUT_LIMIT, BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper,
     ChatBackgroundTask, ChatObservation,
 };
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, timeout, timeout_at};
 
-use super::{Supervisor, TEXT_CHECKPOINT_INTERVAL};
+use super::{HARNESS_CALL_TIMEOUT, Supervisor, TEXT_CHECKPOINT_INTERVAL};
 use crate::host::{CLOSE_TIMEOUT, HostError};
 use crate::{
     BackgroundTaskEnd, BackgroundTaskOutcome, BackgroundTaskOutputDelta, BackgroundTaskProgress,
@@ -115,11 +115,12 @@ pub(super) async fn ask_task_stops(
     requests: Vec<StopBackgroundTaskRequest>,
 ) {
     let mut refused = Vec::new();
+    let deadline = Instant::now() + CLOSE_TIMEOUT;
     for request in requests {
         let native = request.task.0.clone();
         if matches!(
-            handle.stop_background_task(request).await,
-            StopBackgroundTaskOutcome::Refused { .. } | StopBackgroundTaskOutcome::NotSent(_)
+            timeout_at(deadline, handle.stop_background_task(request)).await,
+            Ok(StopBackgroundTaskOutcome::Refused { .. } | StopBackgroundTaskOutcome::NotSent(_))
         ) {
             refused.push(native);
         }
@@ -548,7 +549,14 @@ impl Supervisor {
                 task.stop = previous;
             }
         };
-        match self.drive(handle.stop_background_task(request)).await {
+        match self
+            .drive(timeout(
+                HARNESS_CALL_TIMEOUT,
+                handle.stop_background_task(request),
+            ))
+            .await
+            .unwrap_or(StopBackgroundTaskOutcome::Unconfirmed)
+        {
             StopBackgroundTaskOutcome::Asked => Ok(()),
             StopBackgroundTaskOutcome::NotRunning => {
                 undo(self);
@@ -634,10 +642,11 @@ impl Supervisor {
             .as_ref()
             .map(|runtime| runtime.handle.clone())?;
         let mut failed = None;
+        let deadline = Instant::now() + CLOSE_TIMEOUT;
         for request in requests {
             let native = request.task.0.clone();
             let outcome = self
-                .drive(timeout(CLOSE_TIMEOUT, handle.stop_background_task(request)))
+                .drive(timeout_at(deadline, handle.stop_background_task(request)))
                 .await;
             let error = match outcome {
                 Ok(StopBackgroundTaskOutcome::Refused { reason }) => {

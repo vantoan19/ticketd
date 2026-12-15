@@ -85,6 +85,8 @@ const WAKE_SETTLE: Duration = Duration::from_millis(500);
 /// The most of a sub-agent's last message that the person's next message carries.
 const FINISHED_REPORT_LIMIT: usize = 1_500;
 
+// Includes the adapter's write and reply windows.
+const HARNESS_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 const QUEUE_READ_RETRY: Duration = Duration::from_millis(250);
 const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 /// Bounded busy wait for saving a person's Chat input so brief same-process writes
@@ -197,7 +199,8 @@ pub(crate) enum Command {
 enum Done {
     OpenCleanupComplete,
     Dispatched {
-        outcome: DispatchOutcome,
+        attempt_id: String,
+        outcome: Option<DispatchOutcome>,
     },
     SubAgentDispatched {
         sub_agent: NativeSubAgentId,
@@ -287,6 +290,7 @@ enum QueueStart {
 }
 
 struct Opening {
+    deadline: Instant,
     generation: RuntimeGeneration,
     execution_folder: String,
     worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
@@ -948,6 +952,7 @@ impl Supervisor {
     /// The earliest moment a timer needs the supervisor.
     fn next_timer(&self) -> Option<Instant> {
         [
+            self.opening.as_ref().map(|opening| opening.deadline),
             self.show_text_at,
             self.checkpoint_at,
             self.stop_deadline,
@@ -1517,7 +1522,9 @@ impl Supervisor {
                     tokio::spawn(async move {
                         let sub_agent = request.sub_agent.clone();
                         let submission = request.submission.clone();
-                        let outcome = handle.send_sub_agent(request).await;
+                        let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.send_sub_agent(request))
+                            .await
+                            .unwrap_or(DispatchOutcome::Written);
                         let _ = done.send(Done::SubAgentDispatched {
                             sub_agent,
                             submission,
@@ -1771,7 +1778,9 @@ impl Supervisor {
                 setting,
                 value: value.clone(),
             };
-            let outcome = handle.change_setting(change).await;
+            let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.change_setting(change))
+                .await
+                .unwrap_or(SettingOutcome::Unconfirmed);
             let _ = done.send(Done::SettingChanged {
                 generation,
                 setting,
@@ -2773,8 +2782,17 @@ impl Supervisor {
         };
         let done = self.done.clone();
         tokio::spawn(async move {
-            let outcome = handle.submit_with_admission(submission, None).await;
-            let _ = done.send(Done::Dispatched { outcome });
+            let attempt_id = submission.submission.0.clone();
+            let outcome = timeout(
+                HARNESS_CALL_TIMEOUT,
+                handle.submit_with_admission(submission, None),
+            )
+            .await
+            .ok();
+            let _ = done.send(Done::Dispatched {
+                attempt_id,
+                outcome,
+            });
         });
     }
 
@@ -2944,7 +2962,13 @@ impl Supervisor {
             && let Some(runtime) = &self.runtime
         {
             let handle = runtime.handle.clone();
-            tokio::spawn(async move { handle.refresh_sub_agent_direct_input(sub_agent).await });
+            tokio::spawn(async move {
+                let _ = timeout(
+                    HARNESS_CALL_TIMEOUT,
+                    handle.refresh_sub_agent_direct_input(sub_agent),
+                )
+                .await;
+            });
         }
     }
 
@@ -3068,7 +3092,14 @@ impl Supervisor {
             generation,
             sub_agent: NativeSubAgentId::new(native_id),
         };
-        match self.drive(handle.stop_sub_agent(request)).await {
+        match self
+            .drive(timeout(
+                HARNESS_CALL_TIMEOUT,
+                handle.stop_sub_agent(request),
+            ))
+            .await
+            .unwrap_or(StopSubAgentOutcome::Unconfirmed)
+        {
             StopSubAgentOutcome::Asked => {
                 // What it started stops with it.
                 let tasks = self.stop_tasks_of_sub_agent(native_id);
@@ -3214,14 +3245,16 @@ impl Supervisor {
         // their turn otherwise.
         let tasks = self.stop_requests_for(None, background_tasks::TaskStop::Person);
         tokio::spawn(async move {
-            let outcome = handle.interrupt(request).await;
+            let outcome = timeout(INTERRUPT_TIMEOUT, handle.interrupt(request))
+                .await
+                .unwrap_or(InterruptOutcome::Unconfirmed);
             let _ = done.send(Done::Interrupted {
                 generation,
                 outcome,
             });
             // The sub-agents run on when their parent's turn is interrupted (Codex): ask
             // each to stop too, after the turn, in one order.
-            handle.interrupt_sub_agents(generation).await;
+            let _ = timeout(CLOSE_TIMEOUT, handle.interrupt_sub_agents(generation)).await;
             background_tasks::ask_task_stops(&handle, generation, &done, tasks).await;
         });
     }
@@ -3276,7 +3309,9 @@ impl Supervisor {
         };
         let (handle, done) = (runtime.handle.clone(), self.done.clone());
         tokio::spawn(async move {
-            let outcome = handle.respond(request).await;
+            let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.respond(request))
+                .await
+                .unwrap_or(RespondOutcome::UnknownAfterLoss);
             let _ = done.send(Done::Responded {
                 interaction_id,
                 response,
@@ -3679,6 +3714,7 @@ impl Supervisor {
             .instrument(chat_span),
         );
         self.opening = Some(Opening {
+            deadline: Instant::now() + HARNESS_CALL_TIMEOUT,
             generation,
             execution_folder: chat.execution_folder.clone(),
             worktree_use,
@@ -4574,8 +4610,13 @@ impl Supervisor {
             });
         tokio::spawn(async move {
             let attempt_id = submission.submission.0.clone();
-            let outcome = handle.submit_with_admission(submission, admission).await;
-            if let DispatchOutcome::NotSent(refusal) = &outcome
+            let outcome = timeout(
+                HARNESS_CALL_TIMEOUT,
+                handle.submit_with_admission(submission, admission),
+            )
+            .await
+            .ok();
+            if let Some(DispatchOutcome::NotSent(refusal)) = &outcome
                 && prompt_admission_refused(refusal)
                 && lifecycle.serving().is_ok()
                 && let Ok(mut workspace) = open_workspace()
@@ -4586,12 +4627,15 @@ impl Supervisor {
                 let _ = workspace.record_chat_observations(
                     &chat,
                     vec![ChatObservation::SubmissionNotDelivered {
-                        attempt_id,
+                        attempt_id: attempt_id.clone(),
                         detail: Some(refusal.reason().to_owned()),
                     }],
                 );
             }
-            let _ = done.send(Done::Dispatched { outcome });
+            let _ = done.send(Done::Dispatched {
+                attempt_id,
+                outcome,
+            });
         });
         DispatchProgress::Finished
     }
@@ -4664,7 +4708,33 @@ impl Supervisor {
     fn on_done(&mut self, done: Done) {
         match done {
             Done::OpenCleanupComplete => {}
-            Done::Dispatched { outcome } => self.on_dispatched(outcome),
+            Done::Dispatched {
+                attempt_id,
+                outcome,
+            } => {
+                if self
+                    .dispatching
+                    .as_ref()
+                    .is_some_and(|dispatch| dispatch.attempt == attempt_id)
+                {
+                    if let Some(outcome) = outcome {
+                        self.on_dispatched(outcome);
+                    } else {
+                        // The adapter may have written the input before it stopped answering.
+                        self.on_dispatched(DispatchOutcome::Written);
+                        if self.unconfirmed_start.as_ref() == Some(&attempt_id) {
+                            self.unconfirmed_start = None;
+                            self.unconfirmed_deadline = None;
+                            self.delivery_unconfirmed(attempt_id);
+                        } else {
+                            self.settle_unconfirmed_steers(
+                                "the harness did not reply in time",
+                                Some(&attempt_id),
+                            );
+                        }
+                    }
+                }
+            }
             Done::SubAgentDispatched {
                 sub_agent,
                 submission,
@@ -6275,6 +6345,27 @@ impl Supervisor {
 
     fn on_timer(&mut self) {
         let now = Instant::now();
+        if let Some(opening) = self.opening.take_if(|opening| opening.deadline <= now) {
+            if opening.start_claimed.swap(true, Ordering::SeqCst) {
+                // The adapter may still open a process. The opening worker owns its cleanup.
+                self.lifecycle.hold_pending_open_cleanup(&self.chat_id);
+            } else {
+                opening.worker.abort();
+            }
+            let problem = Problem {
+                kind: crate::ProblemKind::Other,
+                message: "The harness did not finish starting in time.".to_owned(),
+                detail: None,
+                resets_at: None,
+            };
+            if let Some(reply) = opening.reply {
+                let _ = reply.send(Err(HostError::Harness(problem.clone())));
+            }
+            self.pause(ChatProblem::OpenFailed {
+                problem,
+                native_resume: opening.origin == ChatSessionOrigin::NativeResume,
+            });
+        }
         if self.context_retry_at().is_some_and(|at| at <= now) {
             self.retry_link_context();
         }
@@ -7677,9 +7768,7 @@ mod tests {
             request: latest,
             context: Ok(Some("new links".to_owned())),
         });
-        supervisor.on_done(Done::Dispatched {
-            outcome: DispatchOutcome::Written,
-        });
+        supervisor.on_dispatched(DispatchOutcome::Written);
 
         supervisor.wait_for_save().await.unwrap();
         supervisor.resume_queue().await.unwrap();

@@ -12,7 +12,7 @@ use ticketd_core::{
     WorkspaceGuard,
 };
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast, mpsc, oneshot, watch};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::StopReason;
 use crate::supervisor::{Command, Reply, Supervisor, bounded_close};
@@ -31,6 +31,8 @@ pub const TEXT_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(1);
 pub const INTERRUPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Bound for each cleanup step (interrupt, final event, exit) when a runtime is stopped.
 pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+// Bounds shutdown as a whole, including time spent waiting behind another command.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(45);
 const TAKEOVER_RETRY: Duration = Duration::from_millis(125);
 /// How long an adapter waits for its process to exit before killing it. It stays below
 /// `CLOSE_TIMEOUT`, so the kill has happened by the time the supervisor stops waiting.
@@ -1915,25 +1917,33 @@ impl ChatHost {
             };
             (active, closing, taking_over)
         };
-        let mut waiting = Vec::new();
+        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        let mut waiting = tokio::task::JoinSet::new();
         for (chat_id, commands) in chats {
-            let (reply, done) = oneshot::channel();
-            if commands.send(Command::Shutdown(why, reply)).await.is_ok() {
-                waiting.push((chat_id, done));
-            }
+            waiting.spawn(async move {
+                let (reply, done) = oneshot::channel();
+                let cleanup = async move {
+                    commands.send(Command::Shutdown(why, reply)).await.ok()?;
+                    done.await.ok().flatten()
+                };
+                let reason = timeout_at(deadline, cleanup).await.unwrap_or_else(|_| {
+                    Some("the Chat did not confirm cleanup in time".to_owned())
+                });
+                reason.map(|reason| UnconfirmedCleanup { chat_id, reason })
+            });
         }
         let mut unconfirmed = Vec::new();
-        for (chat_id, done) in waiting {
-            if let Ok(Some(reason)) = done.await {
-                unconfirmed.push(UnconfirmedCleanup { chat_id, reason });
+        while let Some(result) = waiting.join_next().await {
+            if let Ok(Some(warning)) = result {
+                unconfirmed.push(warning);
             }
         }
         for (chat_id, mut done) in closing {
-            let reported = match done.wait_for(Option::is_some).await {
-                Ok(closed) => closed
+            let reported = match timeout_at(deadline, done.wait_for(Option::is_some)).await {
+                Ok(Ok(closed)) => closed
                     .as_ref()
                     .and_then(|closed| closed.unconfirmed.clone()),
-                Err(_) => {
+                Ok(Err(_)) | Err(_) => {
                     unconfirmed.push(UnconfirmedCleanup {
                         chat_id,
                         reason: "the Automation cleanup did not report completion".to_owned(),
@@ -1957,8 +1967,20 @@ impl ChatHost {
                 }
             }
         }
-        for mut done in taking_over.into_values().flatten() {
-            let _ = done.wait_for(|finished| *finished).await;
+        for (chat_id, takeovers) in taking_over {
+            for mut done in takeovers {
+                if timeout_at(deadline, done.wait_for(|finished| *finished))
+                    .await
+                    .is_err()
+                    && !unconfirmed.iter().any(|warning| warning.chat_id == chat_id)
+                {
+                    unconfirmed.push(UnconfirmedCleanup {
+                        chat_id: chat_id.clone(),
+                        reason: "the Automation takeover did not report completion in time"
+                            .to_owned(),
+                    });
+                }
+            }
         }
         if turning_off {
             self.chats().retain(|_, commands| !commands.is_closed());
