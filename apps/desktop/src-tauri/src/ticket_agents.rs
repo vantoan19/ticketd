@@ -542,6 +542,7 @@ mod tests {
             archived: false,
             trashed: false,
             queue_paused: false,
+            codex_account: None,
             effective_settings: None,
             native_session_id: None,
             links: Vec::new(),

@@ -105,3 +105,45 @@ it("cancels the active browser sign-in and lets the user retry after a failure",
     screen.getByRole("button", { name: "Retry" }).closest("button")?.disabled,
   ).toBe(false);
 });
+
+it("publishes a named account after sign-in and returns focus when an addition is canceled", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  if (!codex) throw new Error("Expected a Codex fixture");
+  const account = { id: "617333f5-5f20-4e42-8cc3-075060ffeb96", name: "Work" };
+  const list = vi.spyOn(client, "codexAccounts").mockResolvedValue([]);
+  const signIn = vi
+    .spyOn(client, "signInToCodex")
+    .mockImplementationOnce(async () => "canceled")
+    .mockImplementationOnce(async () => {
+      list.mockResolvedValue([account]);
+      return "signed_in";
+    });
+  render(
+    <ChatClientContext.Provider value={client}>
+      <CodexSystemLogin agent={codex} checkAgain={vi.fn()} />
+    </ChatClientContext.Provider>,
+  );
+  const add = screen.getByRole("button", { name: "Add account" });
+  fireEvent.click(add);
+  fireEvent.change(screen.getByLabelText("Account name"), {
+    target: { value: "Personal" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Sign in$/ }));
+  await screen.findByText("Sign-in canceled.");
+  expect(document.activeElement).toBe(add);
+  expect(screen.queryByText("Personal")).toBeNull();
+
+  fireEvent.click(add);
+  fireEvent.change(screen.getByLabelText("Account name"), {
+    target: { value: " Work " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Sign in$/ }));
+  await screen.findByText("Work");
+  expect(signIn.mock.calls.map((call) => call[2])).toEqual([
+    "Personal",
+    "Work",
+  ]);
+});

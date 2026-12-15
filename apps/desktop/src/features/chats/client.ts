@@ -1014,7 +1014,14 @@ export const harnessSkillSchema = z.object({
 });
 export type HarnessSkill = z.infer<typeof harnessSkillSchema>;
 
+export const codexAccountSchema = z.object({
+  id: z.uuid(),
+  name: z.string().min(1),
+});
+export type CodexAccount = z.infer<typeof codexAccountSchema>;
+
 export const chatStateSchema = z.object({
+  codex_account: codexAccountSchema.optional(),
   id: z.string(),
   title: z.string(),
   harness: z.object({
@@ -1319,15 +1326,21 @@ export interface ChatClient {
   signInToCodex(
     attempt: string,
     onProgress: (progress: CodexSignInProgress) => void,
+    name?: string,
   ): Promise<CodexSignInOutcome>;
+  codexAccounts(): Promise<CodexAccount[]>;
   cancelCodexSignIn(attempt: string): Promise<void>;
   /** Compiled-in harness data, without probing installations or starting Chat. */
   harnessCatalog(): Promise<HarnessInfo[]>;
   /** What a harness offers before a session; asked of the harness once per version. */
-  harnessOptions(harnessId: string): Promise<HarnessOptions>;
+  harnessOptions(
+    harnessId: string,
+    codexAccountId?: string,
+  ): Promise<HarnessOptions>;
   harnessSkills(
     harnessId: string,
     folder: string | null,
+    codexAccountId?: string,
   ): Promise<HarnessSkill[]>;
   /** The native folder dialog; null when dismissed. */
   pickFolder(): Promise<string | null>;
@@ -1350,6 +1363,7 @@ export interface ChatClient {
   createChat(input: {
     command_id: string;
     harness_id: string;
+    codex_account_id?: string;
     folder: string | null;
     new_worktree?: NewWorktree;
     worktree_id?: string;

@@ -26,7 +26,7 @@ pub enum CodexSignIn {
 pub(super) async fn sign_in_over(
     io: Io,
     options: Options,
-    mut cancel: oneshot::Receiver<()>,
+    cancel: &mut oneshot::Receiver<()>,
     open_browser: impl FnOnce(&str) -> bool,
 ) -> CodexSignIn {
     let (server, _events) = AppServer::start(io, RuntimeGeneration(0), options);
@@ -49,7 +49,7 @@ pub(super) async fn sign_in_over(
     };
     let started = tokio::select! {
         biased;
-        _ = &mut cancel => {
+        _ = &mut *cancel => {
             server.close().await;
             return CodexSignIn::Canceled;
         }
@@ -67,7 +67,7 @@ pub(super) async fn sign_in_over(
             };
             tokio::select! {
                 biased;
-                _ = &mut cancel => CodexSignIn::Canceled,
+                _ = &mut *cancel => CodexSignIn::Canceled,
                 outcome = async {
                     match timeout(LOGIN_TIMEOUT, matching_completion).await {
                         Ok(true) => verify(&server).await,

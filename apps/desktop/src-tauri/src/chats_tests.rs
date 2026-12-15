@@ -182,6 +182,7 @@ impl Fixture {
         NewChatInput {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(self.dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,
@@ -8362,6 +8363,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
         .create(NewChatInput {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,

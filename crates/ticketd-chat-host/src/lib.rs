@@ -45,7 +45,7 @@ mod write_credit;
 
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
 pub use codex::{
-    CodexAdapter, CodexSignIn, InstallError as CodexInstallError,
+    CodexAccounts, CodexAdapter, CodexSignIn, InstallError as CodexInstallError,
     InstallStage as CodexInstallStage, ManagedCodex,
 };
 pub use contract::*;
