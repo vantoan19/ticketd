@@ -20,11 +20,17 @@ import {
 } from "lucide-react";
 import { Tabs } from "radix-ui";
 import { Button } from "@/components/ui/button";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { isPersistent } from "@/features/chats/background-task-words";
+import { PathRows } from "@/features/chats/chat-menus";
+import {
+  absolutePath,
+  useChatMenuActions,
+} from "@/features/chats/chat-menu-actions";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import { ChatFileStage } from "@/features/chats/ChatFileStage";
 import { ChatGitInspectorBar } from "@/features/chats/ChatGitInspectorBar";
@@ -82,6 +88,7 @@ type SwitcherEntry = {
 
 function InspectorSwitcher({
   label,
+  folder,
   entries,
   minItems,
   showTooltips,
@@ -89,33 +96,70 @@ function InspectorSwitcher({
   onSelect,
 }: {
   label: string;
+  folder: string;
   entries: readonly SwitcherEntry[];
   minItems: number;
   showTooltips: boolean;
   isSelected: (target: ChatFileTarget) => boolean;
   onSelect: (target: ChatFileTarget) => void;
 }) {
+  const menu = useChatMenuActions();
   if (entries.length < minItems) return null;
   return (
     <div className="diff-file-switcher" role="group" aria-label={label}>
       {entries.map((entry) => {
+        const selected = isSelected(entry.target);
         const button = (
           <button
-            key={entry.key}
             type="button"
             className="inspect-file-pill"
-            aria-current={isSelected(entry.target) ? "true" : undefined}
+            aria-current={selected ? "true" : undefined}
             onClick={() => onSelect(entry.target)}
           >
             <span className="truncate">{entry.label}</span>
           </button>
         );
-        return showTooltips && entry.full ? (
-          <Tooltip key={entry.key} content={entry.full}>
-            {button}
-          </Tooltip>
-        ) : (
-          button
+        const pill =
+          showTooltips && entry.full ? (
+            <Tooltip content={entry.full}>{button}</Tooltip>
+          ) : (
+            button
+          );
+        const path =
+          entry.target.kind === "diff" || entry.target.kind === "image"
+            ? absolutePath(folder, entry.target.path)
+            : undefined;
+        if (!path) {
+          return showTooltips && entry.full ? (
+            <Tooltip key={entry.key} content={entry.full}>
+              {button}
+            </Tooltip>
+          ) : (
+            <button
+              key={entry.key}
+              type="button"
+              className="inspect-file-pill"
+              aria-current={selected ? "true" : undefined}
+              onClick={() => onSelect(entry.target)}
+            >
+              <span className="truncate">{entry.label}</span>
+            </button>
+          );
+        }
+        return (
+          <ContextMenuTarget
+            key={entry.key}
+            label={`${entry.label} actions`}
+            ring="chip"
+            selected={selected}
+            menu={() => <PathRows path={path} actions={menu} />}
+          >
+            {showTooltips && entry.full ? (
+              <span className="inline-flex">{pill}</span>
+            ) : (
+              button
+            )}
+          </ContextMenuTarget>
         );
       })}
     </div>
@@ -617,6 +661,7 @@ export function ChatArtifactInspector({
             fileSwitcher={
               <InspectorSwitcher
                 label="Changed files"
+                folder={chat.folder.path}
                 entries={changeCandidates}
                 minItems={1}
                 showTooltips
@@ -629,6 +674,7 @@ export function ChatArtifactInspector({
         {activeMode === "preview" && (
           <InspectorSwitcher
             label="Preview files"
+            folder={chat.folder.path}
             entries={previewCandidates}
             minItems={2}
             showTooltips
@@ -639,6 +685,7 @@ export function ChatArtifactInspector({
         {activeMode === "tasklog" && (
           <InspectorSwitcher
             label="Background tasks"
+            folder={chat.folder.path}
             entries={taskCandidates}
             minItems={2}
             showTooltips={false}

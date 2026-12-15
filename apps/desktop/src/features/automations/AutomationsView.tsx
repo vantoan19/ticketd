@@ -861,14 +861,24 @@ export function AutomationsView({
         dialog={rowDialog}
         onChange={setRowDialog}
         onRename={(automation, name) =>
-          void saveAutomation(
+          saveAutomation(
             automation.id,
             { ...definitionOf(automation), name },
             false,
-          ).catch(failed("rename", "It could not be renamed."))
+          )
         }
-        onStopAndTurnOff={(automation) => void stopAndTurnOff(automation.id)}
-        onDelete={(automation) => void deleteAutomation(automation.id)}
+        onStopAndTurnOff={async (automation) => {
+          const saved = await automationsClient.stopAndTurnOff(automation.id);
+          putAutomation(saved);
+          worked("switch");
+        }}
+        onDelete={async (automation) => {
+          await automationsClient.deleteAutomation(automation.id);
+          setAutomations(
+            (current) => current?.filter((a) => a.id !== automation.id) ?? null,
+          );
+          if (openIds.automations === automation.id) close();
+        }}
       />
       {failure && (
         <div className="auto-failure">

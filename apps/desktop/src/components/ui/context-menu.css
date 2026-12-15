@@ -33,13 +33,6 @@
   border-radius: var(--radius-segment);
 }
 
-/* While any right-click menu is open, the floating Add to chat bar steps aside
-   so two overlays never stack; it returns when the menu closes. */
-body[data-ctx-open] .add-to-chat-bar {
-  opacity: 0;
-  pointer-events: none;
-}
-
 /* The selection menu's snapshot of the selected text (lib/selection-highlight):
    WebKit collapses the real selection when focus moves into the menu, so the
    range is painted in the system selection colours, light and dark, until the

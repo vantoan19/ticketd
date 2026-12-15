@@ -1,6 +1,6 @@
 import { m } from "motion/react";
 import { arrival, departure, glide } from "@/components/ui/row-motion";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Reference } from "@/components/ui/reference";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -52,26 +52,6 @@ export function ReferenceRow({
   /** The row's right-click menu rows, built while it is open. */
   menu?: { label: string; rows: () => ReactNode };
 }) {
-  // The ContextMenu key and Shift+F10 on the focused title open the row's menu.
-  const openMenu = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (
-      !menu ||
-      !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
-    )
-      return;
-    event.preventDefault();
-    event.stopPropagation();
-    const row = event.currentTarget.closest("li");
-    const box = event.currentTarget.getBoundingClientRect();
-    row?.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        clientX: box.left,
-        clientY: box.bottom,
-      }),
-    );
-  };
   const item = (
     <m.li
       className="reference-row"
@@ -94,12 +74,7 @@ export function ReferenceRow({
       </span>
       <Reference>{reference}</Reference>
       <Tooltip content={title} overflowOnly side="top">
-        <button
-          type="button"
-          className="reference-row-title"
-          onClick={onOpen}
-          onKeyDown={openMenu}
-        >
+        <button type="button" className="reference-row-title" onClick={onOpen}>
           {title}
         </button>
       </Tooltip>

@@ -21,9 +21,11 @@ import {
   TicketNavigation,
 } from "@/features/tickets/navigation";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
-import { documentLinkMarkdown } from "@/features/documents/document-link";
 import { LinkChipRows } from "@/features/chats/chat-menus";
-import { useChatMenuActions } from "@/features/chats/chat-menu-actions";
+import {
+  linkedRecordMarkdown,
+  useChatMenuActions,
+} from "@/features/chats/chat-menu-actions";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   isArchivedProjectRecord,
@@ -147,15 +149,7 @@ export function RecordChip({
             record.kind === "ticket" && openInAll ? "Open beside Chat" : "Open"
           }
           reference={record.kind === "ticket" ? record.reference : undefined}
-          markdown={
-            record.kind === "ticket"
-              ? `[${record.reference} ${record.title.replace(/[[\]]/g, "")}](ticketd://ticket/${record.reference})`
-              : record.kind === "document"
-                ? documentLinkMarkdown(record.id, record.title)
-                : record.kind === "plan"
-                  ? `[${record.title.replace(/[[\]]/g, "")}](ticketd://plan/${record.id})`
-                  : undefined
-          }
+          markdown={linkedRecordMarkdown(record)}
           actions={menu}
           onOpen={canOpen ? open : undefined}
           onOpenInAll={

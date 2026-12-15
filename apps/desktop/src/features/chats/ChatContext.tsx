@@ -34,6 +34,7 @@ import {
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { fileManagerName } from "@/lib/platform";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { FolderRows } from "@/features/chats/chat-menus";
@@ -509,6 +510,7 @@ function LinkedRecordsGroup({
   onNavigate?: (() => void) | undefined;
 }) {
   const client = useChatClient();
+  const statusLine = useStatusLine();
   const links = chat.links;
   const settle = (name: string, action: () => Promise<void>): void =>
     void action().then(
@@ -516,6 +518,16 @@ function LinkedRecordsGroup({
       (reason: unknown) =>
         onFailure?.(chatFailure(reason, name, () => settle(name, action))),
     );
+  const remove = (record: (typeof links)[number]) =>
+    settle(`remove the link to ${record.title}`, async () => {
+      const link = { kind: record.kind, id: record.id };
+      await client.removeLink(chat.id, link);
+      // Undo links it again; the host's own relinking rules apply to it as to any link.
+      statusLine.show({
+        message: `Removed the link to ${record.kind === "ticket" ? record.reference : record.title}`,
+        undo: () => client.addLink(chat.id, link),
+      });
+    });
   return (
     <div role="group" aria-label="Linked records" className="chat-pop-linked">
       <div className="chat-pop-linked-head">
@@ -540,14 +552,7 @@ function LinkedRecordsGroup({
                 backLabel={`Back to ${chat.title}`}
                 chatTitle={chat.title}
                 onNavigate={onNavigate}
-                onRemove={() =>
-                  settle(`remove the link to ${record.title}`, () =>
-                    client.removeLink(chat.id, {
-                      kind: record.kind,
-                      id: record.id,
-                    }),
-                  )
-                }
+                onRemove={() => remove(record)}
               />
             </li>
           ))}

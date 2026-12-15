@@ -92,6 +92,7 @@ export function ChatFileTabs({
           <ContextMenuTarget
             label={`${conversation} tab actions`}
             ring="chip"
+            selected={active === null}
             menu={() => (
               <FileTabRows
                 main
@@ -141,6 +142,7 @@ export function ChatFileTabs({
                 <ContextMenuTarget
                   label={`${tab.title} tab actions`}
                   ring="chip"
+                  selected={active === tab.key}
                   menu={() => (
                     <FileTabRows
                       main={false}

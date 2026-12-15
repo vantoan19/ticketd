@@ -100,11 +100,13 @@ const mainPane = {
  */
 function SidebarNavMenu({
   label,
+  selected = false,
   onOpen,
   action,
   children,
 }: {
   label: string;
+  selected?: boolean | undefined;
   onOpen: () => void;
   action?: {
     label: string;
@@ -118,6 +120,7 @@ function SidebarNavMenu({
   return (
     <ContextMenuTarget
       label={`${label} actions`}
+      selected={selected}
       menu={() => <SidebarNavRows onOpen={onOpen} action={action} />}
     >
       {children}
@@ -576,6 +579,7 @@ export function WorkspaceSidebar({
               <SidebarMenuItem>
                 <SidebarNavMenu
                   label="Inbox"
+                  selected={view === "inbox"}
                   onOpen={() => setView("inbox")}
                   action={{
                     label: "Mark all as read",
@@ -612,6 +616,12 @@ export function WorkspaceSidebar({
               <SidebarMenuItem>
                 <SidebarNavMenu
                   label="All tickets"
+                  selected={
+                    navigation.kind === "all" &&
+                    navigation.project === "all" &&
+                    !navigation.plan &&
+                    view === "tickets"
+                  }
                   onOpen={() => scope("all")}
                   action={{
                     label: "New ticket",
@@ -672,6 +682,7 @@ export function WorkspaceSidebar({
               <SidebarMenuItem>
                 <SidebarNavMenu
                   label="Chats"
+                  selected={view === "chats"}
                   onOpen={() => setView("chats")}
                   action={{
                     label: "New Chat",

@@ -26,7 +26,7 @@ import { Reference } from "@/components/ui/reference";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useMenuParts } from "@/components/ui/menu-parts";
-import { writeClipboard } from "@/lib/clipboard";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { isEditableTarget } from "@/lib/context-menu-policy";
 import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { GRAPH_ZOOM } from "./graph-zoom";
@@ -542,19 +542,33 @@ export function GraphNodeMenuRows({
       )}
       {opening && copying && <Separator />}
       {reference && (
-        <Item onSelect={() => void writeClipboard(reference)}>
+        <GraphNodeCopyItem label="reference" text={reference}>
           <Copy aria-hidden="true" />
           Copy reference
-        </Item>
+        </GraphNodeCopyItem>
       )}
       {markdownLink && (
-        <Item onSelect={() => void writeClipboard(markdownLink)}>
+        <GraphNodeCopyItem label="Markdown link" text={markdownLink}>
           <Link2 aria-hidden="true" />
           Copy Markdown link
-        </Item>
+        </GraphNodeCopyItem>
       )}
     </>
   );
+}
+
+function GraphNodeCopyItem({
+  label,
+  text,
+  children,
+}: {
+  label: string;
+  text: string;
+  children: ReactNode;
+}) {
+  const { Item } = useMenuParts();
+  const copy = useCopyText();
+  return <Item onSelect={() => copy(label, text)}>{children}</Item>;
 }
 
 /**

@@ -953,13 +953,21 @@ export function AttachmentPreview({
   const replacementRequest = useRef<{
     controller: AbortController;
     committed: boolean;
-  } | null>(
-    start === "replace"
-      ? { controller: new AbortController(), committed: false }
-      : null,
-  );
+  } | null>(null);
   const openSettings = useContext(SettingsNavigation);
-  useEffect(() => () => replacementRequest.current?.controller.abort(), []);
+  useEffect(() => {
+    if (
+      start === "replace" &&
+      (!replacementRequest.current ||
+        replacementRequest.current.controller.signal.aborted)
+    ) {
+      replacementRequest.current = {
+        controller: new AbortController(),
+        committed: false,
+      };
+    }
+    return () => replacementRequest.current?.controller.abort();
+  }, [start]);
   function close() {
     replacementRequest.current?.controller.abort();
     presence.close();

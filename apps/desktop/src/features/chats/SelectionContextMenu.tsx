@@ -16,7 +16,7 @@ import {
   quotedPassage,
   requestNewTicket,
 } from "@/features/tickets/new-ticket-request";
-import { writeClipboard } from "@/lib/clipboard";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { setSelectionMenuHandler } from "@/lib/context-menu-policy";
 import {
   clearSelectionPaint,
@@ -129,27 +129,30 @@ export function SelectionContextMenu() {
 
 function SelectionRows({ opened }: { opened: Opened }) {
   const { text, link, project, selection } = opened;
+  const copy = useCopyText();
   return (
     <>
-      <ContextMenuItem onSelect={() => void writeClipboard(text)}>
+      <ContextMenuItem onSelect={() => copy("selection", text)}>
         <Copy aria-hidden />
         Copy
         <ContextMenuShortcut>{chordLabel(["Mod", "C"])}</ContextMenuShortcut>
       </ContextMenuItem>
       <ContextMenuItem
-        onSelect={() => void writeClipboard(markdownQuote(text))}
+        onSelect={() => copy("Markdown quote", markdownQuote(text))}
       >
         <Quote aria-hidden />
         Copy as Markdown quote
       </ContextMenuItem>
       <ContextMenuSeparator />
-      <ContextMenuItem onSelect={() => requestAddToChat(selection)}>
-        <MessageSquarePlus aria-hidden />
-        Add to chat
-        <ContextMenuShortcut>
-          {shortcutLabel("add-to-chat")}
-        </ContextMenuShortcut>
-      </ContextMenuItem>
+      {selection && (
+        <ContextMenuItem onSelect={() => requestAddToChat(selection)}>
+          <MessageSquarePlus aria-hidden />
+          Add to chat
+          <ContextMenuShortcut>
+            {shortcutLabel("add-to-chat")}
+          </ContextMenuShortcut>
+        </ContextMenuItem>
+      )}
       <ContextMenuItem
         onSelect={() =>
           void requestNewTicket({

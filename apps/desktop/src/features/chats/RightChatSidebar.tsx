@@ -28,15 +28,20 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { cardWorkspace } from "@/features/attachments/card-preview";
 import {
   ChangedFileRows,
   FolderRows,
   LinkChipRows,
 } from "@/features/chats/chat-menus";
-import { useChatMenuActions } from "@/features/chats/chat-menu-actions";
+import {
+  linkedRecordMarkdown,
+  useChatMenuActions,
+} from "@/features/chats/chat-menu-actions";
 import {
   ChatArtifactInspector,
   type BesideTicketProps,
@@ -48,6 +53,7 @@ import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
 import "./chat-git.css";
 import {
   isArchivedProjectRecord,
+  useChatClient,
   type ChatSnapshot,
   type LinkedRecord,
 } from "@/features/chats/client";
@@ -68,7 +74,6 @@ import { PlanSteps } from "@/features/chats/TurnReports";
 import { useNow } from "@/features/chats/use-now";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 import type { Document } from "@/features/documents/api";
-import { documentLinkMarkdown } from "@/features/documents/document-link";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -144,11 +149,13 @@ function RailRecordRow({
   beside,
   backLabel,
   beforeOpenTicket,
+  onRemove,
 }: {
   record: LinkedRecord;
   beside: string | null;
   backLabel: string;
   beforeOpenTicket: (reference: string) => void;
+  onRemove?: (() => void) | undefined;
 }) {
   const openTicket = useContext(TicketNavigation);
   const openInAll = useContext(AllTicketsNavigation);
@@ -232,15 +239,7 @@ function RailRecordRow({
             record.kind === "ticket" && openInAll ? "Open beside Chat" : "Open"
           }
           reference={record.kind === "ticket" ? record.reference : undefined}
-          markdown={
-            record.kind === "ticket"
-              ? `[${record.reference} ${record.title.replace(/[[\]]/g, "")}](ticketd://ticket/${record.reference})`
-              : record.kind === "document"
-                ? documentLinkMarkdown(record.id, record.title)
-                : record.kind === "plan"
-                  ? `[${record.title.replace(/[[\]]/g, "")}](ticketd://plan/${record.id})`
-                  : undefined
-          }
+          markdown={linkedRecordMarkdown(record)}
           actions={menu}
           onOpen={canOpen ? open : undefined}
           onOpenInAll={
@@ -248,7 +247,7 @@ function RailRecordRow({
               ? () => openInAll(record.reference)
               : undefined
           }
-          onRemove={undefined}
+          onRemove={onRemove}
         />
       )}
     >
@@ -445,8 +444,34 @@ export function RightChatSidebar({
   const contextBodyId = useId();
   const besideRef = useContext(BesideTicket);
   const navigateSettings = useContext(SettingsNavigation);
+  const client = useChatClient();
+  const statusLine = useStatusLine();
   const menu = useChatMenuActions();
   const { copied, copy } = useCopy();
+  const removeLink = (record: LinkedRecord) => {
+    const link = { kind: record.kind, id: record.id };
+    void client.removeLink(chat.id, link).then(
+      () =>
+        statusLine.show({
+          message: `Removed the link to ${record.kind === "ticket" ? record.reference : record.title}`,
+          undo: () => client.addLink(chat.id, link),
+        }),
+      (reason: unknown) => {
+        const failure = describeFailure(
+          reason,
+          `remove the link to ${record.kind === "ticket" ? record.reference : record.title}`,
+        );
+        statusLine.show({
+          tone: "error",
+          message: `${failure.title}. ${failure.sentence}`,
+          details: failure.details,
+          ...(failure.action === "retry" && {
+            action: { label: "Retry", run: () => removeLink(record) },
+          }),
+        });
+      },
+    );
+  };
   const guideButton = useRef<HTMLButtonElement>(null);
   const [guideEditor, setGuideEditor] = useState<Document | null>(null);
   const guide = useOpenChatGuide(setGuideEditor);
@@ -903,6 +928,11 @@ export function RightChatSidebar({
                           ticketOpener.current = { reference, beside: false };
                           onTicketFromDetails?.();
                         }}
+                        onRemove={
+                          chat.retention === "trashed"
+                            ? undefined
+                            : () => removeLink(record)
+                        }
                       />
                     ))}
                   </div>

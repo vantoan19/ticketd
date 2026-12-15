@@ -1,5 +1,7 @@
 import { useCopy } from "@/components/ui/use-copy";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import type { LinkedRecord } from "@/features/chats/client";
+import { documentLinkMarkdown } from "@/features/documents/document-link";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import { fileManagerName } from "@/lib/platform";
@@ -46,4 +48,18 @@ const ABSOLUTE = /^(?:[/\\~]|[A-Za-z]:[\\/])/;
 export function absolutePath(folder: string | undefined, path: string) {
   if (ABSOLUTE.test(path) || !folder) return path;
   return `${folder.replace(/[\\/]$/, "")}/${path}`;
+}
+
+/** Markdown link for a Chat's linked record, shared by rail rows and link chips. */
+export function linkedRecordMarkdown(record: LinkedRecord): string | undefined {
+  switch (record.kind) {
+    case "ticket":
+      return `[${record.reference} ${record.title.replace(/[[\]]/g, "")}](ticketd://ticket/${record.reference})`;
+    case "document":
+      return documentLinkMarkdown(record.id, record.title);
+    case "plan":
+      return `[${record.title.replace(/[[\]]/g, "")}](ticketd://plan/${record.id})`;
+    case "project":
+      return undefined;
+  }
 }

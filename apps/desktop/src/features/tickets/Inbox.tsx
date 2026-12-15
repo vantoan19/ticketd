@@ -46,7 +46,7 @@ import {
 } from "lucide-react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
-import { writeClipboard } from "@/lib/clipboard";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { Pager } from "@/components/ui/pager";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -311,14 +311,14 @@ function InboxRowMenu({
       >
         {read ? <Mail aria-hidden="true" /> : <MailOpen aria-hidden="true" />}
         {read ? "Mark as unread" : "Mark as read"}
-        <Shortcut>E</Shortcut>
+        <Shortcut>{shortcutLabel("inbox-read")}</Shortcut>
       </Item>
       {onSnooze && (
         <Sub>
           <SubTrigger disabled={!!disabledReason}>
             <Clock aria-hidden="true" />
             Snooze
-            <Shortcut>H</Shortcut>
+            <Shortcut>{shortcutLabel("inbox-remind")}</Shortcut>
           </SubTrigger>
           <SubContent indicators>
             {snoozeChoices.map((choice) => (
@@ -340,13 +340,21 @@ function InboxRowMenu({
       {reference && (
         <>
           <Separator />
-          <Item onSelect={() => void writeClipboard(reference)}>
-            <Copy aria-hidden="true" />
-            Copy reference
-          </Item>
+          <InboxCopyItem reference={reference} />
         </>
       )}
     </>
+  );
+}
+
+function InboxCopyItem({ reference }: { reference: string }) {
+  const { Item } = useMenuParts();
+  const copy = useCopyText();
+  return (
+    <Item onSelect={() => copy("reference", reference)}>
+      <Copy aria-hidden="true" />
+      Copy reference
+    </Item>
   );
 }
 
@@ -404,6 +412,7 @@ function InboxRow({
     <EntrySlot arriving={arriving}>
       <ContextMenuTarget
         label={`${reference ?? "Inbox entry"} actions`}
+        selected={current}
         indicators={!!onSnooze}
         menu={() => (
           <InboxRowMenu

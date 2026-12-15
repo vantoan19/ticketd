@@ -237,10 +237,7 @@ test("the floating selection bar renders a compact button with a subtle mono sho
 });
 
 test("the Add to chat bar steps aside while a right-click menu is open and returns when it closes", async () => {
-  const css = readFileSync(
-    join(__dirname, "../../components/ui/context-menu.css"),
-    "utf8",
-  );
+  const css = readFileSync(join(__dirname, "ticket-chats.css"), "utf8");
   const style = document.createElement("style");
   style.textContent = css;
   document.head.append(style);

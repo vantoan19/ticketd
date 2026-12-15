@@ -1,7 +1,14 @@
+import { useId, useState } from "react";
 import { ArrowUpRight, CopyPlus, Pencil, Power, Trash2 } from "lucide-react";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useMenuParts } from "@/components/ui/menu-parts";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import type { Automation, AutomationRun } from "@/features/automations/client";
 
 /** What a row's menu is asking about, while its dialog is open. */
@@ -80,16 +87,45 @@ export function AutomationRowDialogs({
 }: {
   dialog: RowDialog | null;
   onChange: (dialog: RowDialog | null) => void;
-  onRename: (automation: Automation, name: string) => void;
-  onStopAndTurnOff: (automation: Automation) => void;
-  onDelete: (automation: Automation) => void;
+  onRename: (automation: Automation, name: string) => Promise<unknown>;
+  onStopAndTurnOff: (automation: Automation) => Promise<unknown>;
+  onDelete: (automation: Automation) => Promise<unknown>;
 }) {
-  const close = () => onChange(null);
+  const [shown, setShown] = useState(dialog);
+  if (dialog && dialog !== shown) setShown(dialog);
+  const current = dialog ?? shown;
+  const [submitting, setSubmitting] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const nameId = useId();
+  const close = () => {
+    if (submitting) return;
+    setFailure(null);
+    onChange(null);
+  };
+  const clearExited = () => {
+    if (dialog) return;
+    setShown(null);
+    setFailure(null);
+  };
+  const submit = async (action: string, run: () => Promise<unknown>) => {
+    if (submitting) return;
+    setSubmitting(true);
+    setFailure(null);
+    try {
+      await run();
+      onChange(null);
+    } catch (reason) {
+      setFailure(describeFailure(reason, action));
+    } finally {
+      setSubmitting(false);
+    }
+  };
   return (
     <>
       <DialogShell
         open={dialog?.kind === "rename"}
         onOpenChange={(open) => !open && close()}
+        onExitComplete={clearExited}
         title="Rename Automation"
         primaryLabel="Rename"
         blockedReason={
@@ -97,69 +133,97 @@ export function AutomationRowDialogs({
             ? "Give it a name."
             : null
         }
+        busy={submitting}
+        preventDismiss={submitting}
+        error={
+          current?.kind === "rename" &&
+          failure && <FailureAlert failure={failure} />
+        }
         size="sm"
         onSubmit={() => {
           if (dialog?.kind !== "rename") return;
-          onRename(dialog.automation, dialog.name.trim());
-          close();
+          void submit("rename the Automation", () =>
+            onRename(dialog.automation, dialog.name.trim()),
+          );
         }}
       >
-        <Input
-          aria-label="Name"
-          placeholder="e.g. Triage new tickets"
-          // The core's AUTOMATION_NAME_LIMIT.
-          maxLength={120}
-          value={dialog?.kind === "rename" ? dialog.name : ""}
-          onChange={(event) =>
-            dialog?.kind === "rename" &&
-            onChange({ ...dialog, name: event.target.value })
-          }
-        />
+        <Field>
+          <FieldLabel htmlFor={nameId}>Name</FieldLabel>
+          <Input
+            id={nameId}
+            placeholder="e.g. Triage new tickets"
+            // The core's AUTOMATION_NAME_LIMIT.
+            maxLength={120}
+            readOnly={submitting}
+            value={current?.kind === "rename" ? current.name : ""}
+            onChange={(event) => {
+              if (dialog?.kind !== "rename") return;
+              setFailure(null);
+              onChange({ ...dialog, name: event.target.value });
+            }}
+          />
+        </Field>
       </DialogShell>
       <DialogShell
         open={dialog?.kind === "turn-off"}
         onOpenChange={(open) => !open && close()}
+        onExitComplete={clearExited}
         size="sm"
-        title={`Turn off ${dialog ? nameOf(dialog.automation) : ""}?`}
+        title={`Turn off ${current ? nameOf(current.automation) : ""}?`}
         primaryLabel="Stop and turn off"
         primaryIcon={<Power />}
         primaryVariant="destructive"
         blockedReason={null}
+        busy={submitting}
+        preventDismiss={submitting}
+        error={
+          current?.kind === "turn-off" &&
+          failure && <FailureAlert failure={failure} />
+        }
         onSubmit={() => {
           if (dialog?.kind !== "turn-off") return;
-          onStopAndTurnOff(dialog.automation);
-          close();
+          void submit("stop and turn off the Automation", () =>
+            onStopAndTurnOff(dialog.automation),
+          );
         }}
       >
         <p className="chat-dialog-text">
-          {dialog?.kind === "turn-off" && dialog.active.length === 1
+          {current?.kind === "turn-off" && current.active.length === 1
             ? "Its run in progress is ended now"
-            : `Its ${dialog?.kind === "turn-off" ? dialog.active.length : 0} runs in progress are ended now`}
+            : `Its ${current?.kind === "turn-off" ? current.active.length : 0} runs in progress are ended now`}
           , as Needs attention.
         </p>
       </DialogShell>
       <DialogShell
         open={dialog?.kind === "delete"}
         onOpenChange={(open) => !open && close()}
+        onExitComplete={clearExited}
         size="sm"
         title="Delete Automation?"
         primaryLabel="Delete"
         primaryIcon={<Trash2 />}
         primaryVariant="destructive"
         blockedReason={null}
+        busy={submitting}
+        preventDismiss={submitting}
+        error={
+          current?.kind === "delete" &&
+          failure && <FailureAlert failure={failure} />
+        }
         onSubmit={() => {
           if (dialog?.kind !== "delete") return;
-          onDelete(dialog.automation);
-          close();
+          void submit("delete the Automation", () =>
+            onDelete(dialog.automation),
+          );
         }}
       >
         <p className="chat-dialog-text">
-          {dialog?.kind === "delete" && nameOf(dialog.automation)} is removed
+          {current?.kind === "delete" && nameOf(current.automation)} is removed
           and will no longer run.{" "}
-          {dialog?.kind === "delete" && dialog.active.length === 1
+          {current?.kind === "delete" && current.active.length === 1
             ? "Its run in progress is ended now. "
-            : dialog?.kind === "delete" && dialog.active.length > 1
-              ? `Its ${dialog.active.length} runs in progress are ended now. `
+            : current?.kind === "delete" && current.active.length > 1
+              ? `Its ${current.active.length} runs in progress are ended now. `
               : ""}
           This cannot be undone.
         </p>

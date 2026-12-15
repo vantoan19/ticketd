@@ -153,6 +153,76 @@ test("Shift+F10 on a focused Automation row opens the menu, and a switched-off o
   );
 });
 
+test("Delete… from a row asks before it deletes and stays open on failure", async () => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    sent.push([command, args]);
+    switch (command) {
+      case "list_projects":
+      case "automation_agent_list":
+        return [];
+      case "automation_list":
+        return automations;
+      case "automation_run_list_all":
+        return runs;
+      case "automation_run_list":
+        return [];
+      case "automation_delete":
+        throw new Error("delete blocked");
+      default:
+        throw new Error(`unexpected command ${command}`);
+    }
+  });
+  show();
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /Triage new tickets/ }),
+  );
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Delete…/ }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Delete Automation?",
+  });
+  expect(sent.some(([command]) => command === "automation_delete")).toBe(false);
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Delete/ }));
+  expect(await within(dialog).findByRole("alert")).toBeTruthy();
+  expect(
+    screen.getByRole("dialog", { name: "Delete Automation?" }),
+  ).toBeTruthy();
+});
+
+test("Rename… from a row labels Name and sends the updated name on submit", async () => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    sent.push([command, args]);
+    switch (command) {
+      case "list_projects":
+      case "automation_agent_list":
+        return [];
+      case "automation_list":
+        return automations;
+      case "automation_run_list_all":
+        return runs;
+      case "automation_update":
+        return { ...TRIAGE, name: "Renamed flow" };
+      default:
+        throw new Error(`unexpected command ${command}`);
+    }
+  });
+  show();
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /Triage new tickets/ }),
+  );
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Rename…/ }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Rename Automation",
+  });
+  const input = within(dialog).getByLabelText("Name");
+  fireEvent.change(input, { target: { value: "Renamed flow" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+  await waitFor(() =>
+    expect(sent.some(([command]) => command === "automation_update")).toBe(
+      true,
+    ),
+  );
+});
+
 test("Delete… from a row asks before it deletes", async () => {
   show();
   fireEvent.contextMenu(

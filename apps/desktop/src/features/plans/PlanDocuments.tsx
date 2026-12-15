@@ -122,7 +122,7 @@ export function PlanDocumentRows({
             </Item>
           ) : (
             <Item disabled={doc.trashed} onSelect={() => setSpec(doc)}>
-              <Star aria-hidden="true" className="text-icon-caution" />
+              <Star aria-hidden="true" />
               Set as spec
             </Item>
           )}

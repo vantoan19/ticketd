@@ -18,7 +18,7 @@ import {
   GraphNodeMenuRows,
 } from "@/components/ui/graph-kit";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
-import { graphMarkdownLink } from "@/components/ui/graph-link";
+import { graphMarkdownLink } from "@/lib/record-link";
 import { Appear, DrawnPath } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";

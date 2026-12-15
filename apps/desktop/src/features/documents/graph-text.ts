@@ -1,6 +1,6 @@
 import { MarkerType, type Edge } from "@xyflow/react";
 import type { ContextGraph } from "@/lib/api/client";
-import { graphMarkdownLink } from "@/components/ui/graph-link";
+import { graphMarkdownLink } from "@/lib/record-link";
 import { plainText } from "@/lib/plain-text";
 
 type GraphNode = ContextGraph["nodes"][number];

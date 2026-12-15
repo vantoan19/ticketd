@@ -134,6 +134,28 @@ test("Copy as Markdown quote writes the selection as a block quote", async () =>
   );
 });
 
+test("read-only selected text outside data-chat-source omits Add to chat", async () => {
+  setup();
+  const elsewhere = screen.getByText("Elsewhere");
+  act(() => {
+    const range = document.createRange();
+    range.selectNodeContents(elsewhere);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  fireEvent.contextMenu(elsewhere);
+  await screen.findByRole("menu", { name: "Selection actions" });
+  expect(
+    screen.getAllByRole("menuitem").map((item) => item.textContent),
+  ).toEqual([
+    `Copy${chordLabel(["Mod", "C"])}`,
+    "Copy as Markdown quote",
+    "Create ticket from selection…",
+  ]);
+  expect(screen.queryByRole("menuitem", { name: /^Add to chat/ })).toBeNull();
+});
+
 test("Add to chat reuses the bar: it offers the Chats and quotes the selection into the one picked", async () => {
   const prose = setup();
   fireEvent.contextMenu(prose);

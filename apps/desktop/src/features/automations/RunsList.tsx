@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
-import { writeClipboard } from "@/lib/clipboard";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { EmptyState } from "@/components/ui/empty-state";
 import { enter } from "@/components/ui/enter";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -152,6 +152,7 @@ function RunRow({
 /** A run row's actions: Open run, then Copy run ID. */
 function RunRowActions({ id, onOpen }: { id: string; onOpen: () => void }) {
   const { Item, Separator, Shortcut, kind } = useMenuParts();
+  const copy = useCopyText();
   return (
     <>
       <Item onSelect={onOpen}>
@@ -160,7 +161,7 @@ function RunRowActions({ id, onOpen }: { id: string; onOpen: () => void }) {
         {kind === "context" && <Shortcut>↵</Shortcut>}
       </Item>
       <Separator />
-      <Item onSelect={() => void writeClipboard(id)}>
+      <Item onSelect={() => copy("run ID", id)}>
         <Copy aria-hidden="true" />
         Copy run ID
       </Item>

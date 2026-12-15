@@ -29,7 +29,7 @@ import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureState } from "@/components/ui/failure-alert";
-import { graphMarkdownLink } from "@/components/ui/graph-link";
+import { graphMarkdownLink } from "@/lib/record-link";
 import { GRAPH_ZOOM } from "@/components/ui/graph-zoom";
 import {
   AvailabilityMark,

@@ -548,37 +548,40 @@ test("RightChatSidebar offers right-click menus on changed files, folder and lin
       },
     ],
   };
+  const client = createMockChatClient({ chats: [{ chat }] });
   render(
-    withStatus(
-      <SettingsNavigation value={navigate}>
-        <TicketNavigation value={beside}>
-          <AllTicketsNavigation value={all}>
-            <RightChatSidebar
-              id="rail"
-              snapshot={{ chat, items: [filesItem], cursor: 0 }}
-              branches={[]}
-              selected={null}
-              select={() => {}}
-              close={() => {}}
-              open
-              beside={false}
-              inspecting={false}
-              openedFromDetails={false}
-              compact={false}
-              maximized={false}
-              drawerHost={null}
-              returnFocus={{ current: null }}
-              tabStore={createChatFileTabs().forChat("c1")}
-              onPreview={onPreview}
-              onBackToDetails={() => {}}
-              onToggleMaximize={() => {}}
-              onCloseInspector={() => {}}
-              onReturnFileFocus={() => false}
-            />
-          </AllTicketsNavigation>
-        </TicketNavigation>
-      </SettingsNavigation>,
-    ),
+    <StatusLineContext value={statusLine}>
+      <ChatClientContext value={client}>
+        <SettingsNavigation value={navigate}>
+          <TicketNavigation value={beside}>
+            <AllTicketsNavigation value={all}>
+              <RightChatSidebar
+                id="rail"
+                snapshot={{ chat, items: [filesItem], cursor: 0 }}
+                branches={[]}
+                selected={null}
+                select={() => {}}
+                close={() => {}}
+                open
+                beside={false}
+                inspecting={false}
+                openedFromDetails={false}
+                compact={false}
+                maximized={false}
+                drawerHost={null}
+                returnFocus={{ current: null }}
+                tabStore={createChatFileTabs().forChat("c1")}
+                onPreview={onPreview}
+                onBackToDetails={() => {}}
+                onToggleMaximize={() => {}}
+                onCloseInspector={() => {}}
+                onReturnFileFocus={() => false}
+              />
+            </AllTicketsNavigation>
+          </TicketNavigation>
+        </SettingsNavigation>
+      </ChatClientContext>
+    </StatusLineContext>,
   );
   fireEvent.contextMenu(screen.getByRole("button", { name: /src\/app\.ts/ }));
   expect(rows("src/app.ts actions")).toEqual([
@@ -614,9 +617,17 @@ test("RightChatSidebar offers right-click menus on changed files, folder and lin
     "Open in All tickets",
     "Copy reference",
     "Copy Markdown link",
+    "Remove link",
   ]);
   fireEvent.click(
     screen.getByRole("menuitem", { name: "Open in All tickets" }),
   );
   expect(all).toHaveBeenCalledWith("T-UB622");
+
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^Open T-UB622/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove link" }));
+  await vi.waitFor(() =>
+    expect(shown.at(-1)?.message).toBe("Removed the link to T-UB622"),
+  );
+  expect(typeof shown.at(-1)?.undo).toBe("function");
 });

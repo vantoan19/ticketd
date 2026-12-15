@@ -24,7 +24,7 @@ import type { ChatMenuActions } from "@/features/chats/chat-menu-actions";
 import { fileManagerName } from "@/lib/platform";
 
 /** Show in Finder and Copy path: shared by every row that names a file. */
-function PathRows({
+export function PathRows({
   path,
   actions,
   reveal = true,
