@@ -78,6 +78,7 @@ const settingsPage = (id) =>
 const card = `//div[@class="settings-shell" and not(@hidden) and .//h1[normalize-space(.)="${name}"]]`;
 const syncSection = `${card}//section[.//h2[normalize-space(.)="Sync"]]`;
 const syncNow = `${syncSection}//button[normalize-space(.)="Sync now"]`;
+const synced = `${syncSection}//span[@role="status" and starts-with(normalize-space(.), "Synced ")]`;
 const delayed = `${card}//section[.//h2[normalize-space(.)="Connection"]]//*[@data-health="delayed"]`;
 async function click(selector) {
   const element = await browser.$(selector);
@@ -144,10 +145,9 @@ try {
   await browser.waitUntil(
     async () => {
       const sync = await browser.$(syncSection);
-      const status = await sync.$('[role="status"]');
       return (
         attempts() === 3 &&
-        /^Synced\b/.test(await status.getText()) &&
+        (await (await browser.$(synced)).isDisplayed()) &&
         !(await sync.getText()).includes("Paused until") &&
         !(await (await browser.$(delayed)).isExisting())
       );
