@@ -69,7 +69,9 @@ class ResizeObserverStub {
 }
 
 /** Installs jsdom stubs and per-test lifecycle hooks shared by all App integration test suites. */
-export function setupAppTestLifecycle() {
+export function setupAppTestLifecycle({
+  preload = true,
+}: { preload?: boolean } = {}) {
   window.ResizeObserver = ResizeObserverStub;
   Element.prototype.scrollIntoView = () => {};
   Object.defineProperty(window, "matchMedia", {
@@ -86,7 +88,11 @@ export function setupAppTestLifecycle() {
   });
 
   beforeAll(async () => {
-    await preloadAllLazyViews();
+    if (preload) {
+      await preloadAllLazyViews();
+      const editor = await import("@/features/markdown/MarkdownEditor");
+      await editor.LazySourceEditor.preload();
+    }
   });
 
   beforeEach(() => {

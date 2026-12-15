@@ -13,8 +13,19 @@ const registeredPreloads: Array<() => Promise<void>> = [];
 
 /** Preloads every `lazyView` registered in this module graph (used by App integration tests). */
 export async function preloadAllLazyViews(): Promise<void> {
-  await Promise.all(registeredPreloads.map((preload) => preload()));
+  let index = 0;
+  while (index < registeredPreloads.length) {
+    const batch = registeredPreloads.slice(index);
+    index = registeredPreloads.length;
+    await Promise.all(batch.map((preload) => preload()));
+  }
 }
+
+export type PreloadableView = {
+  preload: () => Promise<void>;
+  isLoaded: () => boolean;
+  hasFailed?: () => boolean;
+};
 
 /**
  * A view whose module loads when it first renders, or earlier through
@@ -26,18 +37,38 @@ export function lazyView<P extends object>(
   Fallback?: ComponentType<P>,
 ) {
   let loaded: ComponentType<P> | undefined;
-  const preload = () =>
-    load().then((view) => {
-      loaded = view;
-    });
+  let failed: { error: unknown } | undefined;
+  let inFlight: Promise<void> | undefined;
+  const preload = () => {
+    if (loaded) return Promise.resolve();
+    if (!inFlight) {
+      failed = undefined;
+      inFlight = load()
+        .then((view) => {
+          loaded = view;
+          failed = undefined;
+        })
+        .catch((error) => {
+          failed = { error };
+          inFlight = undefined;
+          throw error;
+        });
+    }
+    return inFlight;
+  };
   registeredPreloads.push(preload);
   const Pending = lazy(async () => {
     await preload();
     return { default: loaded as ComponentType<P> };
   });
+  function FailedView(): never {
+    throw failed?.error;
+  }
   function LazyView(props: P) {
     // Chosen once: changing the component type later would reset the view.
-    const [View] = useState<ComponentType<P>>(() => loaded ?? Pending);
+    const [View] = useState<ComponentType<P>>(
+      () => loaded ?? (failed ? FailedView : Pending),
+    );
     return (
       <LoadFailure>
         <Suspense fallback={Fallback ? <Fallback {...props} /> : null}>
@@ -46,7 +77,11 @@ export function lazyView<P extends object>(
       </LoadFailure>
     );
   }
-  return Object.assign(LazyView, { preload });
+  return Object.assign(LazyView, {
+    preload,
+    isLoaded: () => loaded !== undefined,
+    hasFailed: () => failed !== undefined,
+  });
 }
 
 /** A view whose module could not load says so in its place. */
