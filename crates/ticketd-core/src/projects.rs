@@ -200,7 +200,7 @@ impl Workspace {
     }
 
     pub fn remove_checkout(&mut self, id: &str, path: &str) -> Result<Project, Error> {
-        let tx = self.connection.savepoint()?;
+        let tx = crate::write_scope::begin_savepoint(&mut self.connection)?;
         crate::write_scope::lock(&tx)?;
         let project = ensure_active(&tx, id)?;
         // The folder may be gone already, which is why it is being unregistered.

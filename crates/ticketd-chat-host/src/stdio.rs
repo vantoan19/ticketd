@@ -578,7 +578,6 @@ enum CloseFailure {
 const EXIT_OBSERVATION: Duration = Duration::from_secs(2);
 
 /// Reports whether the process tree's shutdown was confirmed within the bound.
-
 pub(crate) async fn close_outcome(
     stdin: &AsyncMutex<Option<Writer>>,
     child: &AsyncMutex<Box<dyn ChildProcess>>,

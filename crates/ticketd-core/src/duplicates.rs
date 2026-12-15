@@ -418,7 +418,7 @@ impl Snapshot {
                 return Err(Error::DuplicateCycle);
             }
             for id in [&source_id, &canonical_id, &destination_id] {
-                crate::write_scope::ensure_editable(connection, id)?;
+                crate::ticket_change::ensure_editable(connection, id)?;
             }
         }
         // The cap is checked before any further work, so a huge review is cheap to refuse.

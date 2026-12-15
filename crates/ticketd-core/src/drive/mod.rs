@@ -188,9 +188,7 @@ impl Workspace {
         }
         let metadata = provider.metadata(file_id, resource_key)?;
         validate_metadata(file_id, &metadata)?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::write_scope::begin_immediate(&self.connection)?;
         let previous: Option<String> = tx
             .query_row(
                 "SELECT attachment_id FROM drive_references WHERE connection_id=?1 AND file_id=?2",
@@ -261,9 +259,7 @@ impl Workspace {
             reference.metadata.resource_key.as_deref(),
         )?;
         validate_metadata(&reference.metadata.id, &metadata)?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::write_scope::begin_immediate(&self.connection)?;
         // Refresh is not selection: a concurrent removal must not register a new record.
         crate::attachments::read_attachment(&tx, id)?;
         tx.execute(

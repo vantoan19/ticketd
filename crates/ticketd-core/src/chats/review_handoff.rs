@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Chat, ChatInputStanding, QUEUED_CHAT_INPUT, credit, delete_user_input, invalid, log, read_chat,
-    read_message, request_outcome, save_outcome, trim,
+    read_message, trim,
 };
+use crate::write_scope::{request_outcome, save_outcome};
 use crate::{Error, SendBackOutcome, Workspace, ticket_change, write_scope::WriteScope};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

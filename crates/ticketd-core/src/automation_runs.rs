@@ -18,7 +18,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     ).legacy_export_order(71),
 ]);
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -477,7 +477,7 @@ pub(crate) fn expire(
 ) -> Result<(), Error> {
     let cutoff = crate::events::cutoff(connection, now, RETENTION_DAYS)?;
     let pending_chats = serde_json::to_string(pending_chats)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let transaction = crate::write_scope::begin_immediate(connection)?;
     transaction.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS expired_runs (id TEXT PRIMARY KEY); DELETE FROM expired_runs;",
     )?;

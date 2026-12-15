@@ -6,7 +6,12 @@
 //! being handled while they are pending. Every durable write goes through the core.
 
 mod background_tasks;
+mod link_context;
 mod views;
+
+#[cfg(test)]
+use link_context::MAX_PENDING_CONTEXTS;
+use link_context::{ContextRefreshScope, LinkContext, SessionContext};
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
@@ -95,8 +100,6 @@ const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 /// (such as another Chat's `synchronous = FULL` journal commit on Windows) settle
 /// cleanly while prolonged external Workspace locks still fail promptly.
 const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(150);
-const LINK_CONTEXT_RETRY: Duration = Duration::from_secs(1);
-const MAX_PENDING_CONTEXTS: usize = 64;
 const TEXT_CHECKPOINT_BYTES: usize = 64 * 1024;
 const TEXT_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 
@@ -221,6 +224,7 @@ enum Done {
         request: Uuid,
         silent_link_seq: Option<i64>,
         context: Result<Option<String>, String>,
+        withdrawn: Vec<String>,
     },
     Interrupted {
         generation: RuntimeGeneration,
@@ -278,13 +282,7 @@ struct Runtime {
     /// Harness notices already kept for this session.
     said: HashSet<String>,
     context: Option<ContextReport>,
-    /// Last ticketd link context delivered to the live session.
-    link_context: Option<Arc<str>>,
-    /// Latest `chats.silent_link_change_seq` accounted for by this runtime's link context.
-    seen_silent_link_seq: Option<i64>,
-    /// Snapshot of `chats.silent_link_change_seq` captured when the in-flight `refresh_context` began.
-    /// The session has processed context carrying the Chat's frozen guide or its absence.
-    workflow_guide_given: bool,
+    links: SessionContext,
     /// When the session compacted, kept for a context report that comes later.
     compacted_at: Option<i64>,
     settings: Option<HarnessSettings>,
@@ -351,14 +349,6 @@ fn is_wake(attempt: &str) -> bool {
     attempt.starts_with("wake-")
 }
 
-struct ContextTransfer {
-    attempt_id: String,
-    link_context: Option<Arc<str>>,
-    /// `chats.silent_link_change_seq` captured when `link_context` was read.
-    silent_link_seq: Option<i64>,
-    workflow_guide_title: Option<String>,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DirectSend {
     Auto,
@@ -401,26 +391,6 @@ enum DispatchProgress {
     Skipped,
     WorkspaceBusy,
     ImageNeedsNewTurn,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ContextRefreshScope {
-    LinkedInput,
-    NextTurn,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ContextRefresh {
-    Reading {
-        request: Uuid,
-        retrying: bool,
-        scope: ContextRefreshScope,
-    },
-    RetryAt {
-        at: Instant,
-        armed: bool,
-        scope: ContextRefreshScope,
-    },
 }
 
 struct ActiveTurn {
@@ -594,12 +564,7 @@ pub(crate) struct Supervisor {
     resend: Option<PendingInput>,
     /// Selected history for a fresh session, sent with the next new turn.
     preamble: Option<String>,
-    /// Link context installed for the next eligible new turn.
-    session_context: Option<Arc<str>>,
-    /// `chats.silent_link_change_seq` captured when `session_context` was read.
-    session_context_silent_link_seq: Option<i64>,
-    /// Unconfirmed link context and workflow guide transfers, in dispatch order.
-    pending_contexts: VecDeque<ContextTransfer>,
+    links: LinkContext,
     text: Vec<TextBuffer>,
     pending_tools: Vec<(String, ChatObservation)>,
     interactions: BTreeMap<String, LiveRequest>,
@@ -632,7 +597,6 @@ pub(crate) struct Supervisor {
     /// The runtime is being closed on purpose; its connection ending is not a loss.
     closing: bool,
     /// A context read or its paced retry. Unrelated steering can continue.
-    refreshing: Option<ContextRefresh>,
     /// The person's picks for the next session, new or resumed: New Chat's, or a change
     /// made while no session ran. Kept until one opens.
     start_settings: StartSettings,
@@ -764,9 +728,7 @@ impl Supervisor {
             prepared_queue_edits: HashSet::new(),
             resend: None,
             preamble: None,
-            session_context: None,
-            session_context_silent_link_seq: None,
-            pending_contexts: VecDeque::new(),
+            links: LinkContext::default(),
             text: Vec::new(),
             pending_tools: Vec::new(),
             interactions: BTreeMap::new(),
@@ -801,7 +763,6 @@ impl Supervisor {
             saved_reply: None,
             queue_read_retry_at: None,
             closing: false,
-            refreshing: None,
             start_settings: StartSettings::default(),
             reopen_for_permission: None,
             permission_restart_pending: false,
@@ -961,7 +922,7 @@ impl Supervisor {
             self.wake_until,
             self.wake_after.filter(|at| *at > self.wake_polled),
             self.stale_tasks_due(),
-            self.context_retry_at(),
+            self.links.retry_at(),
         ]
         .into_iter()
         .flatten()
@@ -1805,7 +1766,11 @@ impl Supervisor {
 
     /// Reads the ticketd context again for the live session. Without one there is nothing
     /// to tell: the next session reads the context when it opens.
-    fn refresh_context(&mut self, mut scope: ContextRefreshScope) {
+    fn refresh_context(&mut self, scope: ContextRefreshScope) {
+        self.read_context(scope, false);
+    }
+
+    fn read_context(&mut self, scope: ContextRefreshScope, check_withdrawals: bool) {
         let Some(source) = self.context.clone() else {
             return;
         };
@@ -1819,142 +1784,60 @@ impl Supervisor {
             return;
         };
         let generation = runtime.generation;
-        let retrying = match self.refreshing {
-            Some(ContextRefresh::RetryAt {
-                at,
-                armed,
-                scope: previous,
-            }) => {
-                if previous == ContextRefreshScope::NextTurn {
-                    scope = previous;
-                }
-                if at > Instant::now() {
-                    self.refreshing = Some(ContextRefresh::RetryAt { at, armed, scope });
-                    return;
-                }
-                true
-            }
-            Some(ContextRefresh::Reading {
-                retrying,
-                scope: previous,
-                ..
-            }) => {
-                if previous == ContextRefreshScope::NextTurn {
-                    scope = previous;
-                }
-                retrying
-            }
-            None => false,
+        let Some(request) = self.links.begin_read(scope) else {
+            return;
         };
-        let request = Uuid::new_v4();
-        self.refreshing = Some(ContextRefresh::Reading {
-            request,
-            retrying,
-            scope,
-        });
         let (done, chat_id, open) = (
             self.done.clone(),
             self.chat_id.clone(),
             self.open_workspace.clone(),
         );
+        let linked_inputs: Vec<_> = if check_withdrawals {
+            self.direct
+                .iter()
+                .filter(|(input, _)| input.requires_link_context)
+                .map(|(input, _)| input.id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         tokio::spawn(async move {
-            let (silent_link_seq, context) = tokio::task::spawn_blocking(move || {
-                // Capture the causal sequence before asking the CLI for the context.
-                let silent_link_seq = open()
-                    .and_then(|core| core.chat_silent_link_change_seq(&chat_id))
-                    .ok();
+            let (silent_link_seq, context, withdrawn) = tokio::task::spawn_blocking(move || {
+                let (silent_link_seq, withdrawn) = match open() {
+                    Ok(core) => {
+                        // Capture the causal sequence before asking the CLI for context.
+                        let sequence = core.chat_silent_link_change_seq(&chat_id).ok();
+                        let withdrawn = if !linked_inputs.is_empty()
+                            && let Ok(queued) = core.chat_queue(&chat_id)
+                        {
+                            linked_inputs
+                                .into_iter()
+                                .filter(|id| !queued.iter().any(|message| message.id == *id))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        (sequence, withdrawn)
+                    }
+                    Err(_) => (None, Vec::new()),
+                };
                 drop(open);
-                (silent_link_seq, source(&chat_id))
+                (silent_link_seq, source(&chat_id), withdrawn)
             })
             .await
-            .unwrap_or_else(|error| (None, Err(error.to_string())));
+            .unwrap_or_else(|error| (None, Err(error.to_string()), Vec::new()));
             let _ = done.send(Done::Context {
                 generation,
                 request,
                 silent_link_seq,
                 context,
+                withdrawn,
             });
         });
-    }
-
-    fn context_retry_at(&self) -> Option<Instant> {
-        match self.refreshing {
-            Some(ContextRefresh::RetryAt { at, armed, scope })
-                if armed || scope == ContextRefreshScope::NextTurn =>
-            {
-                Some(at)
-            }
-            _ => None,
-        }
-    }
-
-    fn context_read_failed(&mut self, error: String, retrying: bool, scope: ContextRefreshScope) {
-        if !retrying {
-            self.notice(format!(
-                "ticketd could not read this Chat's changed links, so the session was not told about them: {error}"
-            ));
-        }
-        self.schedule_context_retry(scope);
-    }
-
-    fn schedule_context_retry(&mut self, scope: ContextRefreshScope) {
-        self.refreshing = Some(ContextRefresh::RetryAt {
-            at: Instant::now() + LINK_CONTEXT_RETRY,
-            armed: false,
-            scope,
-        });
-    }
-
-    fn arm_context_retry(&mut self) {
-        if let Some(ContextRefresh::RetryAt { armed, .. }) = &mut self.refreshing {
-            *armed = true;
-        }
     }
 
     fn retry_link_context(&mut self) {
-        if self
-            .direct
-            .iter()
-            .any(|(input, _)| input.requires_link_context)
-            && let Ok(queue) = self.core(|core| core.chat_queue(&self.chat_id))
-        {
-            // A pending input may have been withdrawn while the context was unavailable.
-            self.direct.retain(|(input, _)| {
-                !input.requires_link_context || queue.iter().any(|message| message.id == input.id)
-            });
-        }
-        self.refresh_context(ContextRefreshScope::LinkedInput);
-    }
-
-    fn pending_link_context(&self) -> Option<&Arc<str>> {
-        self.pending_link_context_transfer()
-            .and_then(|transfer| transfer.link_context.as_ref())
-    }
-
-    fn pending_link_context_transfer(&self) -> Option<&ContextTransfer> {
-        self.pending_contexts
-            .iter()
-            .rev()
-            .find(|transfer| transfer.link_context.is_some())
-    }
-
-    /// The link context the session was last given or is about to be given.
-    fn link_context_given(&self) -> Option<&str> {
-        self.session_context
-            .as_deref()
-            .or_else(|| self.pending_link_context().map(Arc::as_ref))
-            .or_else(|| self.runtime.as_ref()?.link_context.as_deref())
-    }
-
-    fn set_session_context(&mut self, context: String, silent_link_seq: Option<i64>) {
-        let retained = self
-            .pending_contexts
-            .iter()
-            .filter_map(|transfer| transfer.link_context.as_ref())
-            .find(|text| text.as_ref() == context)
-            .cloned();
-        self.session_context = Some(retained.unwrap_or_else(|| Arc::from(context)));
-        self.session_context_silent_link_seq = silent_link_seq;
+        self.read_context(ContextRefreshScope::LinkedInput, true);
     }
 
     fn attach(
@@ -2148,9 +2031,7 @@ impl Supervisor {
     }
 
     fn context_pending(&self) -> bool {
-        self.refreshing.is_some()
-            || self.session_context.is_some()
-            || self.pending_link_context().is_some()
+        self.links.refresh_pending() || self.links.has_pending_delivery()
     }
 
     /// A new link schedules a refresh. An existing link or the held input's
@@ -3977,8 +3858,7 @@ impl Supervisor {
         self.settle_unconfirmed_steers("contact with the harness was lost", None);
         self.turn_evidence = None;
         self.unconfirmed_deadline = None;
-        self.refreshing = None;
-        self.pending_contexts.clear();
+        self.links.runtime_gone();
         self.interactions.clear();
         self.sub_agents.clear();
         self.sub_agent_runs.clear();
@@ -4076,9 +3956,7 @@ impl Supervisor {
     /// is not paused, so viewing or restoring a Chat never starts work.
     async fn pump(&mut self) {
         self.wake_polled = Instant::now();
-        if let Some(ContextRefresh::RetryAt { armed, .. }) = &mut self.refreshing {
-            *armed = false;
-        }
+        self.links.arm_retry(false);
         if self
             .queue_read_retry_at
             .is_some_and(|at| at > Instant::now())
@@ -4106,20 +3984,7 @@ impl Supervisor {
             return;
         }
         let idle = self.active.is_none();
-        if idle
-            && matches!(
-                self.refreshing,
-                Some(
-                    ContextRefresh::Reading {
-                        scope: ContextRefreshScope::NextTurn,
-                        ..
-                    } | ContextRefresh::RetryAt {
-                        scope: ContextRefreshScope::NextTurn,
-                        ..
-                    }
-                )
-            )
-        {
+        if idle && self.links.blocks_automatic_turn() {
             return;
         }
         if !idle
@@ -4188,11 +4053,11 @@ impl Supervisor {
                     .iter()
                     .any(|(input, _)| input.requires_link_context)
             {
-                self.arm_context_retry();
+                self.links.arm_retry(true);
             }
             let direct_index = self.direct.iter().position(|(input, intent)| {
                 if idle {
-                    self.refreshing.is_none() || !input.requires_link_context
+                    !self.links.refresh_pending() || !input.requires_link_context
                 } else {
                     !self.waits_for_new_turn(input, *intent)
                 }
@@ -4303,8 +4168,8 @@ impl Supervisor {
                 self.open(&chat, session, origin, preamble, None);
                 return;
             }
-            if self.refreshing.is_some() && input.requires_link_context {
-                self.arm_context_retry();
+            if self.links.refresh_pending() && input.requires_link_context {
+                self.links.arm_retry(true);
                 return;
             }
             if folder_changed {
@@ -4379,11 +4244,10 @@ impl Supervisor {
             None => (SubmissionKind::StartTurn, ChatSubmissionIntent::NewTurn),
         };
         let starts_turn = kind == SubmissionKind::StartTurn;
-        let carries_context = starts_turn
-            && self.refreshing.is_none()
-            && (self.session_context.is_some() || self.pending_link_context().is_some());
+        let carries_context =
+            starts_turn && !self.links.refresh_pending() && self.links.has_pending_delivery();
         // The frozen guide can go on its own while link context is refreshing.
-        let needs_guide = starts_turn && (carries_context || !runtime.workflow_guide_given);
+        let needs_guide = starts_turn && (carries_context || !runtime.links.guide_given());
         let native_session = runtime.native_session.clone();
         let attempt = Uuid::new_v4().to_string();
         let chat = self.chat_id.clone();
@@ -4490,19 +4354,9 @@ impl Supervisor {
         } else {
             None
         };
-        let (link_context, link_context_silent_seq) = if carries_context {
-            // A written turn can time out without having received its context.
-            match self.session_context.take() {
-                Some(context) => (Some(context), self.session_context_silent_link_seq.take()),
-                None => self
-                    .pending_link_context_transfer()
-                    .map_or((None, None), |transfer| {
-                        (transfer.link_context.clone(), transfer.silent_link_seq)
-                    }),
-            }
-        } else {
-            (None, None)
-        };
+        let link_context = carries_context
+            .then(|| self.links.take_for_dispatch())
+            .flatten();
         let (guide_title, guide_text) = match guide {
             Some(guide) => {
                 let title = guide.title.escape_debug();
@@ -4531,7 +4385,8 @@ impl Supervisor {
         // the stored message stays the person's own words.
         let text = [
             link_context
-                .as_deref()
+                .as_ref()
+                .map(|links| links.text.as_ref())
                 .filter(|context| !context.is_empty()),
             guide_text.as_deref(),
             preamble.as_deref(),
@@ -4550,18 +4405,7 @@ impl Supervisor {
             text,
             attachments,
         };
-        if link_context.is_some() || guide_title.is_some() {
-            // An older attempt can still settle delivery without a context record.
-            if self.pending_contexts.len() == MAX_PENDING_CONTEXTS {
-                self.pending_contexts.pop_front();
-            }
-            self.pending_contexts.push_back(ContextTransfer {
-                attempt_id: attempt.clone(),
-                link_context,
-                silent_link_seq: link_context_silent_seq,
-                workflow_guide_title: guide_title,
-            });
-        }
+        self.links.sent(attempt.clone(), link_context, guide_title);
         if let (false, Some(active)) = (starts_turn, &self.active) {
             self.steers.insert(
                 attempt.clone(),
@@ -4788,52 +4632,26 @@ impl Supervisor {
                 request,
                 silent_link_seq,
                 context,
+                withdrawn,
             } => {
-                let Some(ContextRefresh::Reading {
-                    request: latest,
-                    retrying,
-                    scope,
-                }) = self.refreshing
-                else {
-                    return;
-                };
-                let current = self.runtime.as_ref().map(|runtime| runtime.generation);
-                if latest != request || current != Some(generation) {
-                    return;
-                }
-                self.refreshing = None;
-                let silent_change_pending = self.runtime.as_ref().is_some_and(|runtime| {
-                    match (runtime.seen_silent_link_seq, silent_link_seq) {
-                        (Some(seen), Some(refresh)) => seen != refresh,
-                        _ => true,
+                if let Some(runtime) = &mut self.runtime
+                    && runtime.generation == generation
+                    && self.links.is_current_read(request)
+                {
+                    // Only remove inputs captured at this read's start. New arrivals
+                    // and results from earlier refreshes cannot alter the queue.
+                    self.direct
+                        .retain(|(input, _)| !withdrawn.contains(&input.id));
+                    if let Some((error, false)) = self.links.read_finished(
+                        &mut runtime.links,
+                        request,
+                        silent_link_seq,
+                        context,
+                    ) {
+                        self.notice(format!(
+                            "ticketd could not read this Chat's changed links, so the session was not told about them: {error}"
+                        ));
                     }
-                });
-                match context {
-                    // Told with the next new turn, and only when it is news to the session
-                    // or a silent agent change happened since the last settled refresh.
-                    Ok(Some(context))
-                        if self.link_context_given() != Some(context.as_str())
-                            || silent_change_pending =>
-                    {
-                        if let Some(runtime) = &mut self.runtime {
-                            runtime.seen_silent_link_seq = silent_link_seq;
-                        }
-                        self.set_session_context(context, silent_link_seq);
-                    }
-                    Ok(None) => {
-                        self.session_context = None;
-                        self.session_context_silent_link_seq = None;
-                        if let Some(runtime) = &mut self.runtime {
-                            runtime.link_context = None;
-                            runtime.seen_silent_link_seq = silent_link_seq;
-                        }
-                    }
-                    Ok(Some(_)) => {
-                        if let Some(runtime) = &mut self.runtime {
-                            runtime.seen_silent_link_seq = silent_link_seq;
-                        }
-                    }
-                    Err(error) => self.context_read_failed(error, retrying, scope),
                 }
             }
             Done::Interrupted {
@@ -4962,11 +4780,6 @@ impl Supervisor {
                         (Some(_), None) => true,
                         _ => false,
                     };
-                let previous_context_text = previous_context.map(|previous| previous.input);
-                let workflow_guide_given = previous_context_text.is_some();
-                let link_context: Option<Arc<str>> = previous_context_text
-                    .filter(|text| !text.is_empty())
-                    .map(Arc::from);
                 self.runtime = Some(Runtime {
                     generation,
                     execution_folder: opening.execution_folder,
@@ -4984,9 +4797,10 @@ impl Supervisor {
                     shell_windows: HashSet::new(),
                     said: HashSet::new(),
                     context: None,
-                    workflow_guide_given,
-                    link_context,
-                    seen_silent_link_seq: opening.silent_link_seq,
+                    links: SessionContext::new(
+                        previous_context.map(|previous| previous.input),
+                        opening.silent_link_seq,
+                    ),
                     compacted_at: None,
                     settings: None,
                     setting_changes: Vec::new(),
@@ -4995,27 +4809,23 @@ impl Supervisor {
                 if opening.preamble.is_some() {
                     self.preamble = opening.preamble;
                 }
-                match context {
-                    Ok(Some(context))
-                        if opening.origin == ChatSessionOrigin::NativeResume
-                            && !silent_changed_since_context
-                            && self.link_context_given() == Some(context.as_str()) => {}
-                    Ok(Some(context)) => self.set_session_context(context, opening.silent_link_seq),
-                    Ok(None) => {
-                        self.session_context = None;
-                        self.session_context_silent_link_seq = None;
-                        if let Some(runtime) = &mut self.runtime {
-                            runtime.link_context = None;
+                if let Some(runtime) = &mut self.runtime {
+                    match context {
+                        Ok(Some(context))
+                            if opening.origin == ChatSessionOrigin::NativeResume
+                                && !silent_changed_since_context
+                                && self.links.given(&runtime.links) == Some(context.as_str()) => {}
+                        Ok(Some(context)) => self.links.set(context, opening.silent_link_seq),
+                        Ok(None) => self.links.clear(&mut runtime.links),
+                        Err(error) => {
+                            if silent_changed_since_context {
+                                runtime.links.forget_sequence();
+                            }
+                            self.notice(format!(
+                                "ticketd could not prepare this Chat's context: {error}"
+                            ));
+                            self.links.schedule_retry(ContextRefreshScope::LinkedInput);
                         }
-                    }
-                    Err(error) => {
-                        if silent_changed_since_context && let Some(runtime) = &mut self.runtime {
-                            runtime.seen_silent_link_seq = None;
-                        }
-                        self.notice(format!(
-                            "ticketd could not prepare this Chat's context: {error}"
-                        ));
-                        self.schedule_context_retry(ContextRefreshScope::LinkedInput);
                     }
                 }
                 if let Some(scope) = opening.context_changed
@@ -5225,7 +5035,7 @@ impl Supervisor {
             self.wake_after
                 .get_or_insert_with(|| Instant::now() + WAKE_SETTLE);
         }
-        self.restore_rejected_context(&dispatch.attempt);
+        self.links.rejected(&dispatch.attempt);
         if dispatch.starts_turn {
             self.stop_when_turn_known = false;
             if self.active.is_none() {
@@ -5279,24 +5089,6 @@ impl Supervisor {
                 "The steer \"{words}\" may not have reached the harness when {cause}. It was \
                  not sent again; send it again if you still want it."
             ));
-        }
-    }
-
-    fn restore_rejected_context(&mut self, attempt_id: &str) {
-        if let Some(index) = self
-            .pending_contexts
-            .iter()
-            .position(|transfer| transfer.attempt_id == attempt_id)
-            && let Some(transfer) = self.pending_contexts.remove(index)
-            && let Some(link_context) = transfer.link_context
-            && self
-                .pending_contexts
-                .range(index..)
-                .all(|later| later.link_context.is_none())
-            && self.session_context.is_none()
-        {
-            self.session_context = Some(link_context);
-            self.session_context_silent_link_seq = transfer.silent_link_seq;
         }
     }
 
@@ -5385,40 +5177,9 @@ impl Supervisor {
             // ticketd's own message has no stored message to settle.
             return;
         }
-        if let Some(index) = self
-            .pending_contexts
-            .iter()
-            .position(|transfer| transfer.attempt_id == attempt_id)
-            && let Some(runtime) = &mut self.runtime
-            && let Some(transfer) = self.pending_contexts.remove(index)
-        {
-            let link_context = transfer.link_context;
-            if let Some(context) = &link_context {
-                // Older link transfers cannot replace a newer confirmed one.
-                self.pending_contexts.drain(..index);
-                runtime.link_context = Some(context.clone());
-            }
-            if link_context.is_some() || !runtime.workflow_guide_given {
-                runtime.workflow_guide_given = true;
-                let tool_id = format!("{turn_id}:ticketd-context");
-                observations.push(ChatObservation::Tool {
-                    tool_id: tool_id.clone(),
-                    turn_id: Some(turn_id.clone()),
-                    owner: ChatOwner::Main,
-                    name: CONTEXT_RECORD_NAME.to_owned(),
-                    input: link_context.as_deref().unwrap_or_default().to_owned(),
-                    state: ChatToolState::Completed,
-                    output: transfer.workflow_guide_title,
-                });
-                if link_context.is_some()
-                    && let Some(silent_link_seq) = transfer.silent_link_seq
-                {
-                    observations.push(ChatObservation::LinkContextRecorded {
-                        tool_id,
-                        silent_link_seq,
-                    });
-                }
-            }
+        if let Some(runtime) = &mut self.runtime {
+            self.links
+                .confirmed(&mut runtime.links, &attempt_id, &turn_id, observations);
         }
         observations.push(ChatObservation::SubmissionProcessing {
             attempt_id,
@@ -5500,7 +5261,7 @@ impl Supervisor {
                             attempt_id: attempt_id.clone(),
                             detail: Some(reason.clone()),
                         });
-                        self.restore_rejected_context(&attempt_id);
+                        self.links.rejected(&attempt_id);
                         if unconfirmed {
                             self.stop_when_turn_known = false;
                             self.pause(ChatProblem::DispatchRefused { detail: reason });
@@ -6362,7 +6123,7 @@ impl Supervisor {
                 native_resume: opening.origin == ChatSessionOrigin::NativeResume,
             });
         }
-        if self.context_retry_at().is_some_and(|at| at <= now) {
+        if self.links.retry_at().is_some_and(|at| at <= now) {
             self.retry_link_context();
         }
         if self.show_text_at.is_some_and(|at| at <= now) {
@@ -7510,35 +7271,31 @@ mod tests {
         supervisor
             .send(None, "queued reply", SendMode::Auto, &[], None)
             .unwrap();
-        let latest = Uuid::new_v4();
-        let reading = Some(ContextRefresh::Reading {
-            request: latest,
-            retrying: false,
-            scope: ContextRefreshScope::NextTurn,
-        });
-        supervisor.refreshing = reading;
+        let latest = supervisor
+            .links
+            .begin_read(ContextRefreshScope::NextTurn)
+            .unwrap();
 
         supervisor.on_done(Done::Context {
             generation,
             request: Uuid::new_v4(),
             silent_link_seq: Some(0),
             context: Ok(Some("old links".to_owned())),
+            withdrawn: Vec::new(),
         });
         supervisor.pump().await;
         assert!(supervisor.dispatching.is_none());
-        assert_eq!(supervisor.refreshing, reading);
+        assert_eq!(supervisor.links.current_read(), Some(latest));
 
         supervisor.on_done(Done::Context {
             generation,
             request: latest,
             silent_link_seq: Some(0),
             context: Ok(Some("new links".to_owned())),
+            withdrawn: Vec::new(),
         });
         supervisor.pump().await;
-        assert_eq!(
-            supervisor.pending_link_context().map(Arc::as_ref),
-            Some("new links")
-        );
+        assert_eq!(supervisor.links.pending_text(), Some("new links"));
     }
 
     #[tokio::test]
@@ -7566,9 +7323,14 @@ mod tests {
         };
         let generation = open(&mut supervisor, &chat).await;
         supervisor.context = Some(Arc::new(|_| Ok(Some("linked: T-1".to_owned()))));
-        supervisor.runtime.as_mut().unwrap().link_context = Some("linked: T-1".into());
+        supervisor
+            .runtime
+            .as_mut()
+            .unwrap()
+            .links
+            .set_delivered("linked: T-1");
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            supervisor.runtime.as_ref().unwrap().links.seen_silent_seq(),
             Some(0)
         );
 
@@ -7614,21 +7376,21 @@ mod tests {
         assert!(second_seq > first_seq);
 
         supervisor.on_done(first);
-        assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
+        assert_eq!(supervisor.links.next_text(), Some("linked: T-1"));
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            supervisor.runtime.as_ref().unwrap().links.seen_silent_seq(),
             Some(first_seq)
         );
 
         // Next LinksChanged sees seen (first_seq) != refresh (second_seq), so even unchanged text re-injects
         // once and then catches up to second_seq.
-        supervisor.session_context = None;
+        let _ = supervisor.links.take_for_dispatch();
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
         let next = supervisor.finished.recv().await.unwrap();
         supervisor.on_done(next);
-        assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
+        assert_eq!(supervisor.links.next_text(), Some("linked: T-1"));
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            supervisor.runtime.as_ref().unwrap().links.seen_silent_seq(),
             Some(second_seq)
         );
     }
@@ -7654,7 +7416,12 @@ mod tests {
         };
         let generation = open(&mut supervisor, &chat).await;
         supervisor.context = Some(Arc::new(|_| Ok(None)));
-        supervisor.runtime.as_mut().unwrap().link_context = Some("linked: T-1".into());
+        supervisor
+            .runtime
+            .as_mut()
+            .unwrap()
+            .links
+            .set_delivered("linked: T-1");
 
         {
             let mut cli = Workspace::open(&path).unwrap();
@@ -7673,38 +7440,34 @@ mod tests {
         assert!(silent_seq > 0);
 
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
-        let first_req = match supervisor.refreshing {
-            Some(ContextRefresh::Reading { request, .. }) => request,
-            other => panic!("expected ContextRefresh::Reading, got {other:?}"),
-        };
+        let first_req = supervisor.links.current_read().expect("a context read");
         supervisor.on_done(Done::Context {
             generation,
             request: first_req,
             silent_link_seq: Some(silent_seq),
             context: Err("transient storage error".to_owned()),
+            withdrawn: Vec::new(),
         });
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            supervisor.runtime.as_ref().unwrap().links.seen_silent_seq(),
             Some(0)
         );
-        assert_eq!(supervisor.session_context, None);
+        assert_eq!(supervisor.links.next_text(), None);
 
         // Clear retry backoff for immediate retry and verify the pending silent change still triggers injection.
-        supervisor.refreshing = None;
+        supervisor.links.clear_retry();
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
-        let retry_req = match supervisor.refreshing {
-            Some(ContextRefresh::Reading { request, .. }) => request,
-            other => panic!("expected ContextRefresh::Reading, got {other:?}"),
-        };
+        let retry_req = supervisor.links.current_read().expect("a context read");
         supervisor.on_done(Done::Context {
             generation,
             request: retry_req,
             silent_link_seq: Some(silent_seq),
             context: Ok(Some("linked: T-1".to_owned())),
+            withdrawn: Vec::new(),
         });
-        assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
+        assert_eq!(supervisor.links.next_text(), Some("linked: T-1"));
         assert_eq!(
-            supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
+            supervisor.runtime.as_ref().unwrap().links.seen_silent_seq(),
             Some(silent_seq)
         );
     }
@@ -7716,22 +7479,25 @@ mod tests {
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let generation = open(&mut supervisor, &chat).await;
         supervisor.context = Some(Arc::new(|_| Ok(None)));
-        supervisor.runtime.as_mut().unwrap().link_context = Some("linked: T-1".into());
+        supervisor
+            .runtime
+            .as_mut()
+            .unwrap()
+            .links
+            .set_delivered("linked: T-1");
 
         // Unrelated Command::Changed (e.g., rename/mute/branch/sub-agent link) must not force re-injection.
         supervisor.on_command(Command::Changed).await;
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
-        let req = match supervisor.refreshing {
-            Some(ContextRefresh::Reading { request, .. }) => request,
-            other => panic!("expected ContextRefresh::Reading, got {other:?}"),
-        };
+        let req = supervisor.links.current_read().expect("a context read");
         supervisor.on_done(Done::Context {
             generation,
             request: req,
             silent_link_seq: Some(0),
             context: Ok(Some("linked: T-1".to_owned())),
+            withdrawn: Vec::new(),
         });
-        assert_eq!(supervisor.session_context, None);
+        assert_eq!(supervisor.links.next_text(), None);
     }
 
     #[tokio::test]
@@ -7739,34 +7505,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.session_context = Some("old links".into());
+        supervisor.links.set("old links".to_owned(), None);
         supervisor
             .send(None, "reply", SendMode::Auto, &[], None)
             .unwrap();
         supervisor.pump().await;
         supervisor.dispatching.as_mut().unwrap().early_rejection =
             Some("harness rejected the request".to_owned());
-        let latest = Uuid::new_v4();
-        supervisor.refreshing = Some(ContextRefresh::Reading {
-            request: latest,
-            retrying: false,
-            scope: ContextRefreshScope::NextTurn,
-        });
+        let latest = supervisor
+            .links
+            .begin_read(ContextRefreshScope::NextTurn)
+            .unwrap();
         supervisor.on_done(Done::Context {
             generation,
             request: latest,
             silent_link_seq: Some(0),
             context: Ok(Some("new links".to_owned())),
+            withdrawn: Vec::new(),
         });
         supervisor.on_dispatched(DispatchOutcome::Written);
 
         supervisor.wait_for_save().await.unwrap();
         supervisor.resume_queue().await.unwrap();
         supervisor.pump().await;
-        assert_eq!(
-            supervisor.pending_link_context().map(Arc::as_ref),
-            Some("new links")
-        );
+        assert_eq!(supervisor.links.pending_text(), Some("new links"));
     }
 
     #[tokio::test(start_paused = true)]
@@ -7907,8 +7669,8 @@ mod tests {
         let path = dir.path().join("workspace.sqlite3");
         let (mut supervisor, chat) = supervisor(path.clone());
         let generation = open(&mut supervisor, &chat).await;
-        let original_context: Arc<str> = "original links".into();
-        supervisor.session_context = Some(original_context.clone());
+        supervisor.links.set("original links".to_owned(), None);
+        let original_context = supervisor.links.next_link_text().unwrap();
         let input = supervisor
             .send(None, "first", SendMode::Auto, &[], None)
             .unwrap();
@@ -7924,20 +7686,23 @@ mod tests {
             supervisor.pump().await;
             assert!(supervisor.dispatching.is_some());
         }
-        assert_eq!(supervisor.pending_contexts.len(), MAX_PENDING_CONTEXTS);
-        assert!(supervisor.pending_contexts.iter().all(|transfer| {
-            transfer.attempt_id != first_attempt
-                && transfer
-                    .link_context
-                    .as_ref()
-                    .is_some_and(|text| Arc::ptr_eq(text, &original_context))
-        }));
+        assert_eq!(
+            supervisor.links.pending_attempts().len(),
+            MAX_PENDING_CONTEXTS
+        );
+        assert!(
+            supervisor
+                .links
+                .pending_attempts()
+                .all(|attempt| attempt != first_attempt)
+        );
+        assert!(supervisor.links.pending_links_share(&original_context));
 
         supervisor.on_dispatched(DispatchOutcome::Written);
         tokio::time::advance(DELIVERY_CONFIRMATION_TIMEOUT).await;
         supervisor.on_timer();
         supervisor.wait_for_save().await.unwrap();
-        supervisor.set_session_context("edited links".to_owned(), None);
+        supervisor.links.set("edited links".to_owned(), None);
         supervisor
             .send(None, "second", SendMode::Auto, &[], None)
             .unwrap();
@@ -7973,10 +7738,7 @@ mod tests {
                 .unwrap(),
             None
         );
-        assert_eq!(
-            supervisor.pending_link_context().map(Arc::as_ref),
-            Some("edited links")
-        );
+        assert_eq!(supervisor.links.pending_text(), Some("edited links"));
 
         supervisor.on_event(Some(RuntimeEvent {
             generation,
@@ -7997,7 +7759,7 @@ mod tests {
                 .as_deref(),
             Some("edited links"),
         );
-        assert!(supervisor.pending_contexts.is_empty());
+        assert_eq!(supervisor.links.pending_attempts().len(), 0);
     }
 
     #[tokio::test(start_paused = true)]
@@ -8007,7 +7769,7 @@ mod tests {
             let path = dir.path().join("workspace.sqlite3");
             let (mut supervisor, chat) = supervisor(path.clone());
             let generation = open(&mut supervisor, &chat).await;
-            supervisor.session_context = Some("original links".into());
+            supervisor.links.set("original links".to_owned(), None);
             let original = supervisor
                 .send(None, "first", SendMode::Auto, &[], None)
                 .unwrap();
@@ -8019,7 +7781,7 @@ mod tests {
             assert!(supervisor.unconfirmed_start.is_none());
 
             supervisor.wait_for_save().await.unwrap();
-            supervisor.session_context = Some("edited links".into());
+            supervisor.links.set("edited links".to_owned(), None);
             supervisor
                 .send(None, "second", SendMode::Auto, &[], None)
                 .unwrap();
@@ -8073,7 +7835,7 @@ mod tests {
             } else {
                 assert_eq!(latest(), "original links");
                 assert_eq!(
-                    supervisor.pending_contexts.back().unwrap().attempt_id,
+                    supervisor.links.pending_attempts().next_back().unwrap(),
                     later_attempt
                 );
                 supervisor.on_dispatched(DispatchOutcome::Acknowledged { turn: later });

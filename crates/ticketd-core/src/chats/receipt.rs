@@ -558,6 +558,12 @@ pub(super) fn read_changes(
     Ok(changes)
 }
 
+impl crate::WorkspaceGuard {
+    pub fn chat_receipt_reader(&self) -> ChatReceiptReader {
+        ChatReceiptReader(self.workspace_path().to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1286,11 +1292,5 @@ mod tests {
         };
         assert_eq!(activities(first.chat_receipt_reader()), 0);
         assert_eq!(activities(second.chat_receipt_reader()), 1);
-    }
-}
-
-impl crate::WorkspaceGuard {
-    pub fn chat_receipt_reader(&self) -> ChatReceiptReader {
-        ChatReceiptReader(self.workspace_path().to_owned())
     }
 }
