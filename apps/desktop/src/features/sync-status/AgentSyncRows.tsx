@@ -7,10 +7,11 @@ import {
   type HarnessStatus,
 } from "@/features/chats/client";
 import {
+  namedAccountAgent,
   useAgentChecks,
   useTrackedCodexAccounts,
 } from "@/features/settings/agent-checks";
-import { CodexAccountUsage, namedAccountAgent } from "./AgentUsageSummary";
+import { CodexAccountUsage } from "./AgentUsageSummary";
 import { agentLine, signInCommand } from "@/features/settings/agents";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";

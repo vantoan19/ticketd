@@ -5233,7 +5233,7 @@ test.each([false, true])(
 );
 
 test("New Chat says how the harness is signed in before the first message is sent", async () => {
-  const client = await open([]);
+  const client = createMockChatClient();
   client.setHarnesses([
     {
       id: "codex",
@@ -5244,6 +5244,7 @@ test("New Chat says how the harness is signed in before the first message is sen
       command: "codex login",
     },
   ]);
+  await open([], undefined, { wrapClient: () => client });
   fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
   type("Draft the reset email", "Describe a task or ask a question");
 

@@ -602,25 +602,18 @@ pub(super) fn account_identity(reply: &Value) -> Option<String> {
     if login_state(reply) != LoginState::SignedIn {
         return None;
     }
-    let identifier = ["/account/userId", "/userId"].iter().find_map(|field| {
-        reply
-            .pointer(field)
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-    })?;
+    let identifier = reply["userId"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())?;
     let encoded = json!([identifier, account_workspace(reply)]).to_string();
     Some(format!("v1:{:x}", Sha256::digest(encoded)))
 }
 
 pub(super) fn account_workspace(reply: &Value) -> Option<&str> {
-    ["/workspaceRouting/chatgptAccountId", "/account/workspaceId"]
-        .iter()
-        .find_map(|field| {
-            reply
-                .pointer(field)
-                .and_then(Value::as_str)
-                .filter(|value| !value.trim().is_empty())
-        })
+    reply
+        .pointer("/workspaceRouting/chatgptAccountId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
 }
 
 pub(super) fn profile_login(reply: &Value, expected: &str) -> LoginState {
