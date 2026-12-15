@@ -1643,8 +1643,7 @@ impl Supervisor {
     /// Whether Stop finds the Chat working at rest: no turn, no input on its way, no
     /// session opening and nothing unsent in its queue. The remaining work is with
     /// sub-agents, a wake, or a previous Stop's cleanup.
-    fn stop_finds_it_working_at_rest(&self) -> bool {
-        let chat = self.chat_id.clone();
+    fn may_be_working_at_rest(&self) -> bool {
         (!self.sub_agents.is_empty()
             || !self.background_tasks.is_empty()
             || self.has_pending_sub_agent_start()
@@ -1657,15 +1656,23 @@ impl Supervisor {
             && self.opening.is_none()
             && self.direct.is_empty()
             && self.resend.is_none()
-            && self
-                .core(|core| Ok(core.chat_queue(&chat)?.is_empty()))
-                // Unreadable: not known to be at rest, so Stop pauses as it always did.
-                .unwrap_or(false)
+    }
+
+    async fn stop_finds_it_working_at_rest(&mut self) -> bool {
+        if !self.may_be_working_at_rest() {
+            return false;
+        }
+        let chat = self.chat_id.clone();
+        let empty = self
+            .read_queue_workspace(move |core| Ok(core.chat_queue(&chat)?.is_empty()))
+            .await;
+        // A changed runtime or an unreadable queue does not justify leaving it unpaused.
+        matches!(empty, Some(Ok(true))) && self.may_be_working_at_rest()
     }
 
     async fn stop_requested(&mut self) -> Result<(), HostError> {
         let wait_for_pause = !self.journal.waiting_for_admission();
-        let paused = self.request_stop();
+        let paused = self.request_stop().await;
         let stopped = self.stop_sub_agents_or_pending_start().await;
         if paused.is_ok()
             && wait_for_pause
@@ -1681,8 +1688,8 @@ impl Supervisor {
     /// harness then does, and keeps all unsent input. Where only sub-agents work there is
     /// nothing to hold back, and the pause would outlive the Stop: with no turn to end, no
     /// later wake or message would be dispatched, and the Chat would read as working.
-    fn request_stop(&mut self) -> Result<(), HostError> {
-        let paused = if self.stop_finds_it_working_at_rest() {
+    async fn request_stop(&mut self) -> Result<(), HostError> {
+        let paused = if self.stop_finds_it_working_at_rest().await {
             Ok(())
         } else {
             self.stage_stop_pause()
@@ -6487,7 +6494,7 @@ mod tests {
         }));
         supervisor.on_event(Some(tool_update(Some("Checks underway".to_owned()))));
 
-        supervisor.request_stop().unwrap();
+        supervisor.request_stop().await.unwrap();
         supervisor.wait_for_save().await.unwrap();
 
         let snapshot = supervisor
@@ -7043,7 +7050,7 @@ mod tests {
             }],
         });
 
-        supervisor.request_stop().unwrap();
+        supervisor.request_stop().await.unwrap();
         let dispatch = supervisor.dispatching.take().unwrap();
         supervisor.not_accepted(dispatch, false, "rejected".to_owned());
 
