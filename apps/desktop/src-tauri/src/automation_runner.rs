@@ -123,6 +123,14 @@ impl AutomationRunner {
         Ok(runner)
     }
 
+    pub async fn get_for_command(&self) -> Result<Runner, String> {
+        let runner = self.clone();
+        crate::command_dispatch::blocking(move || runner.get())
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     /// Whether a pass may run: false while a backup is being restored or the host
     /// could not start.
     fn host_available(&self) -> bool {

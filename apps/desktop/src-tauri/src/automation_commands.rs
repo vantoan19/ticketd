@@ -142,7 +142,7 @@ pub async fn automation_delete(
     runner: State<'_, AutomationRunner>,
     id: String,
 ) -> Result<(), String> {
-    let runner = runner.get().map_err(|error| error.to_string())?;
+    let runner = runner.get_for_command().await?;
     runner
         .delete_automation(&id)
         .await
@@ -276,7 +276,7 @@ pub async fn automation_run_stop(
     runner: State<'_, AutomationRunner>,
     id: String,
 ) -> Result<AutomationRun, String> {
-    let runner = runner.get().map_err(|error| error.to_string())?;
+    let runner = runner.get_for_command().await?;
     runner
         .stop_run(&id)
         .await
@@ -316,7 +316,7 @@ pub async fn automation_stop_and_turn_off(
     runner: State<'_, AutomationRunner>,
     id: String,
 ) -> Result<Automation, String> {
-    let runner = runner.get().map_err(|error| error.to_string())?;
+    let runner = runner.get_for_command().await?;
     runner
         .stop_and_turn_off(&id)
         .await

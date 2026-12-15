@@ -12,12 +12,12 @@ command_id: string, harness_id: string,
 /**
  * `None` asks for a managed folder.
  */
-folder: string | null, new_worktree: NewManagedWorktree | null,
+folder: string | null, new_worktree?: NewManagedWorktree | null,
 /**
  * The stable ID of an existing managed worktree selected in Folder.
  */
-worktree_id: string | null, links: Array<LinkRef>, message: string, attachments: Array<AttachmentInput>,
+worktree_id?: string | null, links: Array<LinkRef>, message: string, attachments?: Array<AttachmentInput>,
 /**
  * New Chat's picks: option ids the harness listed. Unset keeps its own setting.
  */
-model: string | null, effort: string | null, permission: string | null, };
+model?: string | null, effort?: string | null, permission?: string | null, };

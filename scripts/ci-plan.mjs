@@ -45,6 +45,8 @@ const rules = [
   { match: startsWith("apps/chat-bridge-claude/"), ...ALL },
   // Frontend tests and the docs site read files here too (tauri.conf.json, icons/).
   { match: startsWith("apps/desktop/src-tauri/"), ...ALL },
+  // Rust tests compare the generated desktop bindings and wire fixtures.
+  { match: startsWith("apps/desktop/src/lib/api/bindings/"), ...ALL },
   // Every desktop change runs the browser check against the rendered app.
   { match: startsWith("apps/desktop/"), ...DESKTOP },
   // The website is an npm workspace; its tests and Pages check run in the frontend shards.

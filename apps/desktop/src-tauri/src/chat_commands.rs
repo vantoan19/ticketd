@@ -76,6 +76,15 @@ fn context_source(app_version: String) -> ContextSource {
 }
 
 impl ChatBridge {
+    #[cfg(test)]
+    pub(crate) fn for_test(chats: Arc<Chats>) -> Self {
+        Self {
+            chats,
+            quit_confirmed: AtomicBool::new(false),
+            notifications: Mutex::new(HashMap::new()),
+        }
+    }
+
     pub fn new(app_version: String) -> Self {
         let resources = HostResources {
             executable_directory: std::env::current_exe()
@@ -1651,5 +1660,5 @@ command_family![
     chat_git_commit: blocking,
     chat_git_open_pr: blocking,
     chat_answer_quit,
-    close_keeps_running,
+    close_keeps_running: blocking,
 ];

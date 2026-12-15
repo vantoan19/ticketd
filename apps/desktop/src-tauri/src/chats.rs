@@ -290,20 +290,26 @@ pub struct NewChatInput {
     /// `None` asks for a managed folder.
     pub folder: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub new_worktree: Option<NewManagedWorktree>,
     /// The stable ID of an existing managed worktree selected in Folder.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub worktree_id: Option<uuid::Uuid>,
     pub links: Vec<LinkRef>,
     pub message: String,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub attachments: Vec<AttachmentInput>,
     /// New Chat's picks: option ids the harness listed. Unset keeps its own setting.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub model: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub effort: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub permission: Option<String>,
 }
 
@@ -1178,9 +1184,9 @@ pub struct Chats {
     /// Why a harness has no adapter in this run, by harness id.
     unavailable: Vec<(&'static str, String)>,
     context: Option<ContextSource>,
-    /// Serializes the start of replacement with admission and the New Chat save.
+    /// The current Workspace generation and whether replacement is underway.
     restore_state: Mutex<RestoreState>,
-    /// A restore can await this without blocking Chat and Automation admission.
+    /// A restore waits here for in-flight New Chat, worktree, and sub-agent link writes.
     worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
     host: Mutex<Option<ChatHost>>,
@@ -1345,8 +1351,7 @@ impl Chats {
         Ok((started, generation))
     }
 
-    /// Hold through a New Chat's write, so a restore cannot start across the check.
-    fn new_chat_save_fence(&self, generation: u64) -> Outcome<MutexGuard<'_, RestoreState>> {
+    fn check_new_chat_generation(&self, generation: u64) -> Outcome<()> {
         let restore = lock(&self.restore_state);
         if restore.generation != generation {
             return Err(stale(
@@ -1356,7 +1361,7 @@ impl Chats {
         if restore.replacing {
             return Err(failed(RESTORING_WORKSPACE));
         }
-        Ok(restore)
+        Ok(())
     }
 
     /// Moves whenever any Chat record was written or live state changed; cheap to read.
@@ -1491,7 +1496,10 @@ impl Chats {
                 ),
                 Err(error) => return Err(error.to_string()),
             };
-            let reconciled = chats.reconcile_restored_workspace();
+            let reconcile = Arc::clone(&chats);
+            let reconciled = blocking(move || reconcile.reconcile_restored_workspace())
+                .await
+                .unwrap_or_else(|error| Err(failed(error.to_string())));
             Ok(restore_outcome(
                 safety,
                 sync_warning,
@@ -2349,7 +2357,7 @@ impl Chats {
                         send_error: None,
                     };
                     if exact || picks.is_empty() {
-                        let _fence = self.new_chat_save_fence(generation)?;
+                        self.check_new_chat_generation(generation)?;
                         return Ok(created);
                     }
                     legacy_saved = Some(created);
@@ -2396,14 +2404,14 @@ impl Chats {
         let (chat, attachments, message) = if let Some(chat) = worktree_replay {
             // The receipt already binds the checkout and links. Only the first input
             // still needs to be sent.
-            let _fence = self.new_chat_save_fence(generation)?;
+            self.check_new_chat_generation(generation)?;
             (chat, attachments, input.message)
         } else if let Some(worktree_id) = worktree_id {
             let chats = Arc::clone(self);
             let settings = picks.clone();
             tokio::task::spawn_blocking(move || -> Outcome<_> {
                 let _worktrees = chats.worktree_creations.blocking_read();
-                drop(chats.new_chat_save_fence(generation)?);
+                chats.check_new_chat_generation(generation)?;
                 let mut workspace = chats.workspace()?;
                 let mut new_chat = new_chat;
                 workspace.validate_chat_links(&new_chat.links)?;
@@ -2451,13 +2459,14 @@ impl Chats {
             .map_err(|_| failed("Preparing the worktree stopped. Try again."))??
         } else {
             if let Some(created) = legacy_saved {
-                let _fence = self.new_chat_save_fence(generation)?;
+                self.check_new_chat_generation(generation)?;
                 return Ok(created);
             }
             let chats = Arc::clone(self);
             let saved_picks = picks.clone();
             blocking(move || -> Outcome<_> {
-                let _fence = chats.new_chat_save_fence(generation)?;
+                let _worktrees = chats.worktree_creations.blocking_read();
+                chats.check_new_chat_generation(generation)?;
                 // The Chat is stored first, so a refused request leaves no scratch folder.
                 let chat = chats.workspace()?.create_chat_for_first_message(
                     &create,
@@ -3647,20 +3656,25 @@ impl Chats {
     /// Looks at every Chat's folder again (the window regained focus, or "Check again").
     /// A folder that went missing or came back since a view last showed it is logged as
     /// a Chat change, so open views and the list follow without anything else changing.
-    pub async fn recheck_folders(&self) -> Outcome<()> {
+    pub async fn recheck_folders(self: &Arc<Self>) -> Outcome<()> {
         let Some(host) = self.started_host() else {
             return Ok(());
         };
-        let mut workspace = self.workspace()?;
-        let mut changed = Vec::new();
-        for chat in folder_users(&workspace)? {
-            let missing = !workspace.chat_execution_folder_available(&chat)?;
-            if note_folder(&self.missing_folders, &chat.id, missing) {
-                workspace.mark_chat_changed(&chat.id)?;
-                changed.push(chat.id);
+        let chats = Arc::clone(self);
+        let changed = blocking(move || -> Outcome<_> {
+            let mut workspace = chats.workspace()?;
+            let mut changed = Vec::new();
+            for chat in folder_users(&workspace)? {
+                let missing = !workspace.chat_execution_folder_available(&chat)?;
+                if note_folder(&chats.missing_folders, &chat.id, missing) {
+                    workspace.mark_chat_changed(&chat.id)?;
+                    changed.push(chat.id);
+                }
             }
-        }
-        drop(workspace);
+            Ok(changed)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         for chat_id in changed {
             host.notify_changed(&chat_id).await?;
         }
@@ -3670,8 +3684,11 @@ impl Chats {
     /// Checks the current problem. A storage failure is reconciled by the supervisor.
     /// For harness problems, a readiness probe can clear a past failure or retry a start.
     /// No input is sent by this.
-    pub async fn check_again(&self, chat_id: &str) -> Outcome<()> {
-        let host = self.host()?;
+    pub async fn check_again(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
+        let chats = Arc::clone(self);
+        let host = blocking(move || chats.host())
+            .await
+            .map_err(|error| failed(error.to_string()))??;
         if matches!(
             self.live(chat_id).problem,
             Some(ChatProblem::StorageFailed { .. })
@@ -3754,17 +3771,29 @@ impl Chats {
         Ok(host.notify_changed(chat_id).await?)
     }
 
-    pub async fn set_retention(&self, chat_id: &str, retention: Retention) -> Outcome<()> {
-        let host = self.host()?;
-        match retention {
+    pub async fn set_retention(
+        self: &Arc<Self>,
+        chat_id: &str,
+        retention: Retention,
+    ) -> Outcome<()> {
+        let (host, _) = match retention {
             Retention::Archive | Retention::Unarchive => {
-                self.workspace()?
-                    .set_chat_archived(chat_id, retention == Retention::Archive)?;
+                self.save_workspace_change(chat_id, move |_, workspace, id| {
+                    Ok(workspace.set_chat_archived(id, retention == Retention::Archive)?)
+                })
+                .await?
             }
             Retention::Restore => {
-                self.workspace()?.set_chat_trashed(chat_id, false)?;
+                self.save_workspace_change(chat_id, |_, workspace, id| {
+                    Ok(workspace.set_chat_trashed(id, false)?)
+                })
+                .await?
             }
             Retention::Trash => {
+                let chats = Arc::clone(self);
+                let host = blocking(move || chats.host())
+                    .await
+                    .map_err(|error| failed(error.to_string()))??;
                 return match host.trash(chat_id).await? {
                     None => Ok(()),
                     Some(reason) => Err(failed(format!(
@@ -3772,7 +3801,7 @@ impl Chats {
                     ))),
                 };
             }
-        }
+        };
         Ok(host.notify_changed(chat_id).await?)
     }
 
@@ -3891,8 +3920,8 @@ impl Chats {
         let sub_agent_id = sub_agent_id.to_owned();
         let ticket_id = ticket_id.to_owned();
         let changed = blocking(move || -> Outcome<_> {
-            let restore = lock(&chats.restore_state);
-            if restore.replacing {
+            let _worktrees = chats.worktree_creations.blocking_read();
+            if lock(&chats.restore_state).replacing {
                 return Err(failed(RESTORING_WORKSPACE));
             }
             Ok(chats.workspace()?.set_sub_agent_ticket_link(

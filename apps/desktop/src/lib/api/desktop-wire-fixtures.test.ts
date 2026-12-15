@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
+import type { NewChatInput } from "./bindings/NewChatInput";
 import type { TicketPatch } from "./bindings/TicketPatch";
 import fixtures from "./bindings/wire-fixtures.json";
 import { planFeedEntrySchema } from "./plan-records";
 
 describe("Rust desktop wire examples", () => {
+  it("accepts a New Chat request with defaulted fields omitted", () => {
+    const input = fixtures.newChat satisfies NewChatInput;
+    expect(input).toHaveProperty("message", "Start here");
+  });
+
   it("preserves omitted, null, and set Ticket project IDs", () => {
     const { omitted, cleared, set } = fixtures.ticketPatch satisfies Record<
       string,

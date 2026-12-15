@@ -240,9 +240,20 @@ fn export_wire_fixtures(folder: &Path) -> Result<(), Box<dyn std::error::Error>>
     assert_eq!(plan_event["event"]["kind"], "plan_spec_changed");
     assert!(plan_event["event"].get("change").is_none());
 
+    let new_chat = json!({
+        "command_id": "00000000-0000-0000-0000-000000000001",
+        "harness_id": "codex",
+        "folder": null,
+        "links": [],
+        "message": "Start here",
+    });
+    let input = serde_json::from_value::<chats::NewChatInput>(new_chat.clone())?;
+    assert!(input.attachments.is_empty());
+
     let fixtures = json!({
         "ticketPatch": { "omitted": omitted, "cleared": cleared, "set": set },
         "planEvent": plan_event,
+        "newChat": new_chat,
     });
     fs::write(
         folder.join("wire-fixtures.json"),
