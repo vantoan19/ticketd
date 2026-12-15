@@ -495,7 +495,10 @@ impl Supervisor {
             let journal = &mut self.journal;
             tokio::select! {
                 biased;
-                Some(command) = self.commands.control.recv(), if matches!(access, WorkspaceAccess::Write) => {
+                Some(routed) = self.commands.control.recv(), if matches!(access, WorkspaceAccess::Write) => {
+                    let Some(command) = self.command_after_stop(routed) else {
+                        continue;
+                    };
                     match command {
                         Command::Shutdown(why, reply) => {
                             if self.pending_shutdown.is_none() {

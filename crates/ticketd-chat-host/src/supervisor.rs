@@ -445,16 +445,22 @@ static NEXT_SUPERVISOR: AtomicU64 = AtomicU64::new(1);
 // Replacement supervisors must reject events and commands left by earlier runtimes.
 static NEXT_RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(1);
 
+struct RoutedCommand {
+    stop_epoch: u64,
+    command: Command,
+}
+
 // Stop and Shutdown must reach the active Harness when ordinary requests are queued.
 #[derive(Clone)]
 pub(crate) struct CommandSender {
-    ordinary: mpsc::Sender<Command>,
-    control: mpsc::UnboundedSender<Command>,
+    ordinary: mpsc::Sender<RoutedCommand>,
+    control: mpsc::UnboundedSender<RoutedCommand>,
+    stop_epoch: Arc<AtomicU64>,
 }
 
 pub(crate) struct CommandMailbox {
-    ordinary: mpsc::Receiver<Command>,
-    control: mpsc::UnboundedReceiver<Command>,
+    ordinary: mpsc::Receiver<RoutedCommand>,
+    control: mpsc::UnboundedReceiver<RoutedCommand>,
 }
 
 impl CommandSender {
@@ -462,7 +468,11 @@ impl CommandSender {
         let (ordinary, pending) = mpsc::channel(capacity);
         let (control, priority) = mpsc::unbounded_channel();
         (
-            Self { ordinary, control },
+            Self {
+                ordinary,
+                control,
+                stop_epoch: Arc::new(AtomicU64::new(0)),
+            },
             CommandMailbox {
                 ordinary: pending,
                 control: priority,
@@ -470,15 +480,28 @@ impl CommandSender {
         )
     }
 
-    pub(crate) async fn send(
-        &self,
-        command: Command,
-    ) -> Result<(), mpsc::error::SendError<Command>> {
+    pub(crate) async fn send(&self, command: Command) -> Result<(), ()> {
+        // Stamp before waiting for space, so newer Stop also fences old blocked senders.
         match command {
             Command::Stop(_) | Command::StopOrdinary(_) | Command::Shutdown(..) => {
-                self.control.send(command)
+                let stop_epoch = self.stop_epoch.fetch_add(1, Ordering::Relaxed) + 1;
+                self.control
+                    .send(RoutedCommand {
+                        stop_epoch,
+                        command,
+                    })
+                    .map_err(|_| ())
             }
-            _ => self.ordinary.send(command).await,
+            _ => {
+                let stop_epoch = self.stop_epoch.load(Ordering::Relaxed);
+                self.ordinary
+                    .send(RoutedCommand {
+                        stop_epoch,
+                        command,
+                    })
+                    .await
+                    .map_err(|_| ())
+            }
         }
     }
 
@@ -492,12 +515,17 @@ impl CommandSender {
 }
 
 impl CommandMailbox {
-    pub(crate) async fn recv(&mut self) -> Option<Command> {
+    async fn recv_routed(&mut self) -> Option<RoutedCommand> {
         tokio::select! {
             biased;
             Some(command) = self.control.recv() => Some(command),
             command = self.ordinary.recv() => command,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn recv(&mut self) -> Option<Command> {
+        self.recv_routed().await.map(|routed| routed.command)
     }
 
     fn close(&mut self) {
@@ -526,6 +554,7 @@ pub(crate) struct Supervisor {
     board: Arc<Board>,
     commands: CommandMailbox,
     pending_shutdown: Option<StopReason>,
+    accepted_stop_epoch: u64,
     stop_revision: u64,
     done: mpsc::UnboundedSender<Done>,
     finished: mpsc::UnboundedReceiver<Done>,
@@ -693,6 +722,7 @@ impl Supervisor {
             board,
             commands,
             pending_shutdown: None,
+            accepted_stop_epoch: 0,
             stop_revision: 0,
             done,
             finished,
@@ -755,11 +785,15 @@ impl Supervisor {
                 },
                 command = async {
                     if let Some(why) = self.pending_shutdown.take() {
-                        return Some(Command::Shutdown(why, oneshot::channel().0));
+                        return Some(RoutedCommand {
+                            stop_epoch: self.accepted_stop_epoch,
+                            command: Command::Shutdown(why, oneshot::channel().0),
+                        });
                     }
-                    self.commands.recv().await
+                    self.commands.recv_routed().await
                 } => match command {
-                    Some(Command::Shutdown(why, reply)) => {
+                    Some(RoutedCommand { stop_epoch, command: Command::Shutdown(why, reply) }) => {
+                        self.accepted_stop_epoch = self.accepted_stop_epoch.max(stop_epoch);
                         self.shutting_down = true;
                         self.views.cancel_attaches();
                         let keep_permission_recovery = self.permissions.restart_pending()
@@ -836,7 +870,7 @@ impl Supervisor {
                         let _ = reply.send(unconfirmed);
                         return;
                     }
-                    Some(command) => {
+                    Some(routed) => {
                         if self.shutting_down {
                             if self.lifecycle.is_off() {
                                 // A command may have taken a sender before Chat was switched off.
@@ -845,8 +879,10 @@ impl Supervisor {
                             self.shutting_down = false;
                             self.shut_down_for = None;
                         }
-                        let turn = self.turn_span();
-                        self.on_command(command).instrument(turn).await;
+                        if let Some(command) = self.command_after_stop(routed) {
+                            let turn = self.turn_span();
+                            self.on_command(command).instrument(turn).await;
+                        }
                     }
                     None => {
                         self.shutting_down = true;
@@ -952,6 +988,63 @@ impl Supervisor {
     // ------------------------------------------------------------------
     // Commands
     // ------------------------------------------------------------------
+
+    fn command_after_stop(&mut self, routed: RoutedCommand) -> Option<Command> {
+        let RoutedCommand {
+            stop_epoch,
+            mut command,
+        } = routed;
+        if matches!(command, Command::Shutdown(..))
+            || !self.shutting_down
+                && (matches!(command, Command::Stop(_))
+                    || self.unattended.is_none() && matches!(command, Command::StopOrdinary(_)))
+        {
+            self.accepted_stop_epoch = self.accepted_stop_epoch.max(stop_epoch);
+        }
+        if stop_epoch >= self.accepted_stop_epoch {
+            return Some(command);
+        }
+        let superseded =
+            || HostError::Core(Error::Chat("A newer Stop superseded this request.".into()));
+        match command {
+            Command::Send { ref mut mode, .. } => {
+                *mode = SendMode::Queue;
+                Some(command)
+            }
+            Command::ResumeQueue(reply)
+            | Command::SendQueuedNow { reply, .. }
+            | Command::Resend { reply, .. }
+            | Command::Resume { reply, .. }
+            | Command::PrepareFirstSend { reply, .. }
+            | Command::SendSubAgent { reply, .. }
+            | Command::Respond { reply, .. } => {
+                let _ = reply.send(Err(superseded()));
+                None
+            }
+            Command::SendUnattended { reply, .. } => {
+                let _ = reply.send(Err(superseded()));
+                None
+            }
+            Command::ChangeSetting { reply, .. } => {
+                let _ = reply.send(Err(superseded()));
+                None
+            }
+            Command::ScheduleSaved { reply, .. } | Command::ScheduleReviewHandoff(reply) => {
+                // Their input was already saved. The newer Stop holds it in the queue.
+                let _ = reply.send(Ok(()));
+                None
+            }
+            Command::Stop(reply) => {
+                let _ = reply.send(Ok(()));
+                None
+            }
+            Command::StopOrdinary(reply) => {
+                let _ = reply.send(Ok(self.unattended.is_none()));
+                None
+            }
+            _ => Some(command),
+        }
+    }
 
     async fn on_command(&mut self, command: Command) {
         // A command may follow a write made outside this task (links, folder, retention).
@@ -5048,7 +5141,7 @@ mod tests {
                 .recv_timeout(Duration::from_secs(12))
                 .unwrap();
         }));
-        let (commands, receiver) = CommandSender::channel(1);
+        let (commands, receiver) = CommandSender::channel(if shutdown.is_some() { 1 } else { 3 });
         supervisor.commands = receiver;
         let actor = tokio::spawn(supervisor.run());
         let (reply, mut receipt) = oneshot::channel();
@@ -5069,7 +5162,39 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        commands.ordinary.try_send(Command::Changed).unwrap();
+        let buffered = if shutdown.is_some() {
+            commands.send(Command::Changed).await.unwrap();
+            None
+        } else {
+            // These commands have reached the ordinary mailbox before the person presses Stop.
+            let mut workspace = Workspace::open(&path).unwrap();
+            let queued = workspace
+                .save_chat_input(None, &chat.id, "Previously queued")
+                .unwrap();
+            let (reply, old_resume) = oneshot::channel();
+            commands.send(Command::ResumeQueue(reply)).await.unwrap();
+            let (reply, old_send_now) = oneshot::channel();
+            commands
+                .send(Command::SendQueuedNow {
+                    message_id: queued.id,
+                    reply,
+                })
+                .await
+                .unwrap();
+            let (reply, old_send) = oneshot::channel();
+            commands
+                .send(Command::Send {
+                    command_id: Some("older-buffered-auto".into()),
+                    text: "Buffered before Stop".into(),
+                    mode: SendMode::Auto,
+                    attachments: Vec::new(),
+                    change: None,
+                    reply,
+                })
+                .await
+                .unwrap();
+            Some((old_resume, old_send_now, old_send))
+        };
         assert_eq!(commands.ordinary.capacity(), 0);
         if let Some(why) = shutdown {
             fake.script_interrupt(InterruptOutcome::Unconfirmed);
@@ -5130,29 +5255,81 @@ mod tests {
                 .iter()
                 .any(|item| item.text == text)
         );
-        if shutdown.is_none() {
-            let (reply, attached) = oneshot::channel();
-            commands
-                .send(Command::Attach {
-                    start: None,
-                    load_earlier: false,
-                    reply,
-                })
-                .await
-                .unwrap();
-            let (view, _) = timeout(Duration::from_secs(3), attached)
+        if let Some((old_resume, old_send_now, old_send)) = buffered {
+            for answer in [old_resume, old_send_now] {
+                let result = timeout(Duration::from_secs(5), answer)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    matches!(result, Err(HostError::Core(Error::Chat(reason))) if reason.contains("newer Stop"))
+                );
+            }
+            let buffered = timeout(Duration::from_secs(5), old_send)
                 .await
                 .unwrap()
                 .unwrap()
                 .unwrap();
-            assert!(view.snapshot.chat.queue_paused);
+            let replay = workspace
+                .replay_chat_input_replacing(
+                    "older-buffered-auto",
+                    &chat.id,
+                    "Buffered before Stop",
+                    &[],
+                    &[],
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(buffered, replay);
+            timeout(Duration::from_secs(5), async {
+                while !workspace.chat(&chat.id).unwrap().queue_paused {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(
+                workspace
+                    .chat_queue(&chat.id)
+                    .unwrap()
+                    .iter()
+                    .any(|item| item.text == "Buffered before Stop")
+            );
+            assert!(
+                !fake
+                    .written()
+                    .iter()
+                    .any(|command| matches!(command, Written::Submit(_)))
+            );
+
+            // A later explicit Resume can release the saved input after the Stop settles.
+            timeout(Duration::from_secs(5), async {
+                loop {
+                    let (reply, fresh_resume) = oneshot::channel();
+                    commands.send(Command::ResumeQueue(reply)).await.unwrap();
+                    match fresh_resume.await.unwrap() {
+                        Ok(()) => break,
+                        Err(HostError::Working) => {
+                            tokio::time::sleep(Duration::from_millis(10)).await
+                        }
+                        Err(error) => panic!("fresh Resume failed: {error}"),
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
+                .await
+                .unwrap();
+            fake.script_interrupt(InterruptOutcome::Unconfirmed);
+        } else {
+            assert!(
+                !fake
+                    .written()
+                    .iter()
+                    .any(|command| matches!(command, Written::Submit(_)))
+            );
         }
-        assert!(
-            !fake
-                .written()
-                .iter()
-                .any(|command| matches!(command, Written::Submit(_)))
-        );
         drop(commands);
         timeout(Duration::from_secs(8), actor)
             .await
