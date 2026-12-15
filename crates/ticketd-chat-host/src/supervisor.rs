@@ -4699,6 +4699,8 @@ mod tests {
         }));
         supervisor.wait_for_save().await.unwrap();
         let _initial = if stall_attach {
+            // This test holds the Attach checkout specifically. Queue reads have their own seam.
+            supervisor.queue_read_retry_at = Some(Instant::now() + Duration::from_secs(60));
             None
         } else {
             Some(supervisor.attach(None, false).await.unwrap())
