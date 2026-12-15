@@ -2,14 +2,17 @@
 
 use std::collections::HashMap;
 
-use tauri::ipc::Invoke;
+use tauri::{async_runtime, ipc::Invoke};
 
-pub(super) type CommandFamily<R = tauri::Wry> = (&'static [&'static str], fn(Invoke<R>) -> bool);
+pub(super) type CommandFamily<R = tauri::Wry> =
+    (&'static [(&'static str, bool)], fn(Invoke<R>) -> bool);
 
 macro_rules! command_family {
-    ($($command:ident),+ $(,)?) => {
+    (@blocking blocking) => { true };
+    (@blocking) => { false };
+    ($($command:ident $(: $blocking:ident)?),+ $(,)?) => {
         pub(super) const COMMAND_FAMILY: $crate::command_dispatch::CommandFamily = (
-            &[$(stringify!($command)),+],
+            &[$((stringify!($command), command_family!(@blocking $($blocking)?))),+],
             tauri::generate_handler![$($command),+],
         );
     };
@@ -68,18 +71,52 @@ pub(super) fn invoke_handler() -> impl Fn(Invoke<tauri::Wry>) -> bool + Send + S
     dispatch(COMMAND_FAMILIES)
 }
 
+/// Run blocking desktop work without occupying the async executor.
+pub(super) fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> async_runtime::JoinHandle<T> {
+    let span = tracing::Span::current();
+    let work = move || span.in_scope(work);
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => async_runtime::JoinHandle::Tokio(runtime.spawn_blocking(work)),
+        Err(_) => async_runtime::spawn_blocking(work),
+    }
+}
+
 fn dispatch<R: tauri::Runtime>(
     families: &'static [CommandFamily<R>],
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     let handlers: HashMap<_, _> = families
         .iter()
-        .flat_map(|(names, handle)| names.iter().map(move |&name| (name, *handle)))
+        .flat_map(|(names, handle)| {
+            names
+                .iter()
+                .map(move |&(name, blocking)| (name, (*handle, blocking)))
+        })
         .collect();
-    move |invoke| match handlers.get(invoke.message.command()) {
-        Some(handle) => handle(invoke),
+    move |invoke| match handlers.get_key_value(invoke.message.command()) {
+        Some((&name, &(handle, true))) => {
+            // Decode arguments and resolve the response with the ordinary synchronous
+            // wrapper, on the blocking pool. Borrowed Tauri state never crosses an await.
+            let resolver = invoke.resolver.clone();
+            let work = blocking(move || handle(invoke));
+            async_runtime::spawn(async move {
+                match work.await {
+                    Ok(true) => {}
+                    Ok(false) => resolver.reject(format!("Command {name} not found")),
+                    Err(error) => resolver.reject(crate::BridgeFailure::from(error)),
+                }
+            });
+            true
+        }
+        Some((_, &(handle, false))) => handle(invoke),
         None => false,
     }
 }
+
+#[cfg(test)]
+#[path = "command_contention_tests.rs"]
+mod contention_tests;
 
 #[cfg(test)]
 mod tests {
@@ -108,8 +145,14 @@ mod tests {
     #[test]
     fn dispatch_routes_sync_and_async_commands_and_leaves_unknown_names_to_tauri() {
         const FAMILIES: &[CommandFamily<MockRuntime>] = &[
-            (&["read_example"], tauri::generate_handler![read_example]),
-            (&["write_example"], tauri::generate_handler![write_example]),
+            (
+                &[("read_example", false)],
+                tauri::generate_handler![read_example],
+            ),
+            (
+                &[("write_example", false)],
+                tauri::generate_handler![write_example],
+            ),
         ];
         let app = mock_builder()
             .invoke_handler(dispatch(FAMILIES))

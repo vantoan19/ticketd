@@ -4,7 +4,7 @@ use ticketd_core::{
     TicketPatch, WriteRequest, WriteResult,
 };
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(super) fn show_ticket(reference: String) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.show_ticket(&reference))
@@ -18,7 +18,7 @@ enum TicketPage {
     Metadata(ticketd_core::TicketMetadataPage),
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn find_tickets_with_updates(
     filter: TicketFilter,
     projection: Option<String>,
@@ -48,21 +48,21 @@ fn find_tickets_with_updates(
 }
 
 /// A page of list or board rows: what `find_tickets_with_updates` finds, without bodies.
-#[tauri::command(async)]
+#[tauri::command]
 fn find_ticket_rows(filter: TicketFilter) -> Result<Vec<ticketd_core::TicketRow>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.find_ticket_rows(&filter))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn count_tickets(filter: TicketFilter) -> Result<StatusCounts, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.count_tickets(&filter))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn search_tickets(
     query: String,
     project: Option<String>,
@@ -75,21 +75,21 @@ fn search_tickets(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn list_trash() -> Result<Vec<Ticket>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.list_trash())
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_trashed(reference: String, trashed: bool) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.set_trashed(&reference, trashed, None))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[allow(clippy::too_many_arguments)] // Preserve named IPC fields while adding an optional retry ID.
 fn create_ticket(
     title: String,
@@ -125,7 +125,7 @@ fn create_ticket(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn bulk_change(
     references: Vec<String>,
     change: TicketChange,
@@ -149,7 +149,7 @@ fn bulk_change(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn bulk_status(
     references: Vec<String>,
     status: Status,
@@ -179,7 +179,7 @@ fn bulk_status(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(super) fn change_ticket(
     reference: String,
     patch: TicketPatch,
@@ -199,21 +199,21 @@ pub(super) fn change_ticket(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn add_tag(reference: String, tag: String) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| workspace.add_tag(&reference, &tag))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn remove_tag(reference: String, tag: String) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| workspace.remove_tag(&reference, &tag))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn preview_duplicate_dependencies(
     source: String,
     canonical: String,
@@ -231,7 +231,7 @@ fn preview_duplicate_dependencies(
 }
 
 /// What a whole set of choices does to each waiting ticket, for the review to show.
-#[tauri::command(async)]
+#[tauri::command]
 fn evaluate_dependency_review(
     source: String,
     canonical: String,
@@ -250,7 +250,7 @@ fn evaluate_dependency_review(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn mark_duplicate_reviewed(
     source: String,
     canonical: String,
@@ -278,7 +278,7 @@ fn mark_duplicate_reviewed(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn edit_dependencies_reviewed(
     source: String,
     canonical: String,
@@ -306,7 +306,7 @@ fn edit_dependencies_reviewed(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn remove_duplicate(source: String, request_id: String) -> Result<Ticket, BridgeFailure> {
     let result = open_workspace()
         .and_then(|mut workspace| {
@@ -325,14 +325,14 @@ fn remove_duplicate(source: String, request_id: String) -> Result<Ticket, Bridge
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn ticket_peek_counts(reference: String) -> Result<ticketd_core::TicketPeekCounts, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.ticket_peek_counts(&reference))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn contextual_relationships(
     reference: String,
     offset: u32,
@@ -351,7 +351,7 @@ fn contextual_relationships(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn change_contextual_relationship(
     source: String,
     target: String,
@@ -383,28 +383,28 @@ fn change_contextual_relationship(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn add_dependency(blocker: String, dependent: String) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| workspace.add_dependency(&blocker, &dependent, None))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn remove_dependency(blocker: String, dependent: String) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| workspace.remove_dependency(&blocker, &dependent, None))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn detach_child(parent: String, child: String) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.detach_child(&parent, &child, None))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_parent(reference: String, parent: Option<String>) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| workspace.set_parent(&reference, parent.as_deref(), None))
@@ -412,29 +412,29 @@ fn set_parent(reference: String, parent: Option<String>) -> Result<Ticket, Bridg
 }
 
 command_family![
-    show_ticket,
-    search_tickets,
-    find_tickets_with_updates,
-    find_ticket_rows,
-    count_tickets,
-    list_trash,
-    set_trashed,
-    create_ticket,
-    change_ticket,
-    bulk_status,
-    bulk_change,
-    add_tag,
-    remove_tag,
-    preview_duplicate_dependencies,
-    evaluate_dependency_review,
-    mark_duplicate_reviewed,
-    edit_dependencies_reviewed,
-    remove_duplicate,
-    ticket_peek_counts,
-    contextual_relationships,
-    change_contextual_relationship,
-    add_dependency,
-    remove_dependency,
-    set_parent,
-    detach_child,
+    show_ticket: blocking,
+    search_tickets: blocking,
+    find_tickets_with_updates: blocking,
+    find_ticket_rows: blocking,
+    count_tickets: blocking,
+    list_trash: blocking,
+    set_trashed: blocking,
+    create_ticket: blocking,
+    change_ticket: blocking,
+    bulk_status: blocking,
+    bulk_change: blocking,
+    add_tag: blocking,
+    remove_tag: blocking,
+    preview_duplicate_dependencies: blocking,
+    evaluate_dependency_review: blocking,
+    mark_duplicate_reviewed: blocking,
+    edit_dependencies_reviewed: blocking,
+    remove_duplicate: blocking,
+    ticket_peek_counts: blocking,
+    contextual_relationships: blocking,
+    change_contextual_relationship: blocking,
+    add_dependency: blocking,
+    remove_dependency: blocking,
+    set_parent: blocking,
+    detach_child: blocking,
 ];

@@ -82,7 +82,7 @@ fn choose_cli(workspace: &mut Workspace, path: &Path) -> Outcome<()> {
 }
 
 /// Remembers the `aws` program the person picked, and uses it from now on.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn s3_choose_cli(path: String) -> Outcome<()> {
     let mut workspace = open_workspace()?;
     choose_cli(&mut workspace, Path::new(&path))?;
@@ -117,7 +117,7 @@ fn profiles_of(located: Result<AwsCli, AwsCliError>) -> Outcome<Profiles> {
 }
 
 /// The AWS CLI's state and the profile names in the person's configuration.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn s3_profiles() -> Outcome<Profiles> {
     profiles_of(AwsCli::locate(chosen_program()?.as_deref()))
 }
@@ -136,7 +136,7 @@ pub enum Identity {
     },
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn s3_identity(profile: String) -> Outcome<Identity> {
     let cli = cli()?;
     identity_of(&cli, &profile)
@@ -177,7 +177,7 @@ pub fn forget_all_credentials() {
 }
 
 /// Runs the profile's sign-in command, which waits for the person in their browser.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn s3_sign_in(profile: String) -> Outcome<()> {
     check_profile(&profile)?;
     let cli = cli()?;
@@ -214,7 +214,7 @@ pub fn sign_in_for_recovery(binding: &S3Binding) -> Outcome<()> {
 
 /// The bucket names the profile may list; `None` when it may not, so the interface asks
 /// for the name instead.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn s3_buckets(profile: String) -> Outcome<Option<Vec<String>>> {
     check_profile(&profile)?;
     cli()?.buckets(&profile).map_err(|error| failed(&error))
@@ -229,7 +229,7 @@ pub struct FolderLinks {
     console: bool,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn s3_folder_links() -> Outcome<FolderLinks> {
     let status = open_workspace()?.sync_status()?;
     let (Some(s3), Some(folder)) = (status.s3, status.folder) else {
@@ -270,7 +270,7 @@ fn check_bucket(bucket: &str) -> Outcome<&str> {
 
 /// Records the connection: this Workspace will sync through `bucket` and `prefix`, and this
 /// desktop signs in through `profile`. Choosing a Workspace follows.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_connect_s3(bucket: String, prefix: String, profile: String) -> Outcome<SyncStatus> {
     check_profile(&profile)?;
     let bucket = check_bucket(&bucket)?;
@@ -487,11 +487,11 @@ mod tests {
 }
 
 command_family![
-    s3_profiles,
-    s3_choose_cli,
-    s3_identity,
-    s3_sign_in,
-    s3_buckets,
-    sync_connect_s3,
-    s3_folder_links,
+    s3_profiles: blocking,
+    s3_choose_cli: blocking,
+    s3_identity: blocking,
+    s3_sign_in: blocking,
+    s3_buckets: blocking,
+    sync_connect_s3: blocking,
+    s3_folder_links: blocking,
 ];

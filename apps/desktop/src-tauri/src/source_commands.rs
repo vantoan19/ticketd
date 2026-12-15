@@ -1,10 +1,11 @@
+use crate::command_dispatch::blocking;
 use crate::{BridgeFailure, open_workspace, wake};
 use ticketd_core::{
     Project, Ticket, TicketFilter, WriteRequest, WriteResult,
     source::{ExtensionRegistry, RefreshControl, RefreshProgress},
 };
 
-#[tauri::command(async)]
+#[tauri::command]
 fn project_source_candidates(
     project_id: String,
     sources: tauri::State<'_, SourceRegistry>,
@@ -13,7 +14,7 @@ fn project_source_candidates(
     Ok(open_workspace()?.project_source_candidates(&engine, &project_id)?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn preview_connect_source(
     source: String,
     project_id: String,
@@ -23,7 +24,7 @@ fn preview_connect_source(
     Ok(open_workspace()?.preview_connect_source(&engine, &source, &project_id)?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn connect_source_match_count(
     source: String,
     project_id: String,
@@ -39,7 +40,7 @@ fn connect_source_match_count(
     )?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn connect_source(
     source: String,
     project_id: String,
@@ -51,7 +52,7 @@ fn connect_source(
 }
 
 /// The source's comments and events retrieved for a ticket (read-only).
-#[tauri::command(async)]
+#[tauri::command]
 fn source_conversation(
     reference: String,
 ) -> Result<Vec<ticketd_core::source::ConversationEntry>, BridgeFailure> {
@@ -61,7 +62,7 @@ fn source_conversation(
 }
 
 /// How many tickets each source filter (All, a provider, Local) would show.
-#[tauri::command(async)]
+#[tauri::command]
 fn count_by_source(
     filter: TicketFilter,
 ) -> Result<ticketd_core::source::SourceCounts, BridgeFailure> {
@@ -70,7 +71,7 @@ fn count_by_source(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn take_ownership(reference: String, request_id: String) -> Result<Ticket, BridgeFailure> {
     let result = open_workspace()
         .and_then(|mut workspace| {
@@ -171,7 +172,7 @@ pub(super) async fn source_task<T: Send + 'static>(
     operation: impl FnOnce(&ExtensionRegistry) -> Result<T, SourceFailure> + Send + 'static,
 ) -> Result<T, SourceFailure> {
     let registry = sources.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || operation(&registry))
+    blocking(move || operation(&registry))
         .await
         .map_err(|error| SourceFailure {
             code: "failed",
@@ -181,7 +182,7 @@ pub(super) async fn source_task<T: Send + 'static>(
 }
 
 /// The available connectors and each of their device-local connections.
-#[tauri::command(async)]
+#[tauri::command]
 fn list_sources(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<SourceEntry>, SourceFailure> {
@@ -256,7 +257,7 @@ fn list_sources(
 
 /// A folder to add as a source, copied and read but not run: what the person
 /// is asked to approve. A folder that cannot be added fails here with the reason.
-#[tauri::command(async)]
+#[tauri::command]
 fn source_extension_prepare(
     path: String,
     sources: tauri::State<'_, SourceRegistry>,
@@ -268,7 +269,7 @@ fn source_extension_prepare(
 }
 
 /// Approves what `source_extension_prepare` showed, as `ticketd source extension add` does.
-#[tauri::command(async)]
+#[tauri::command]
 fn source_extension_add(
     token: String,
     sources: tauri::State<'_, SourceRegistry>,
@@ -280,7 +281,7 @@ fn source_extension_add(
 }
 
 /// Drops a prepared folder the person did not approve.
-#[tauri::command(async)]
+#[tauri::command]
 fn source_extension_cancel(
     token: String,
     pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
@@ -289,7 +290,7 @@ fn source_extension_cancel(
 }
 
 /// Removes the program of a source a person added. Its connections stay saved, stopped.
-#[tauri::command(async)]
+#[tauri::command]
 fn source_extension_remove(
     id: String,
     sources: tauri::State<'_, SourceRegistry>,
@@ -297,7 +298,7 @@ fn source_extension_remove(
     sources.remove(&id).map_err(SourceFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn source_repository_routes(
     connection: String,
     sources: tauri::State<'_, SourceRegistry>,
@@ -306,7 +307,7 @@ fn source_repository_routes(
     Ok(open_workspace()?.source_repository_routes(&engine, &connection)?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn link_source_repository_project(
     connection: String,
     repository: String,
@@ -322,7 +323,7 @@ fn link_source_repository_project(
     )?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn create_source_repository_project(
     connection: String,
     repository: String,
@@ -386,7 +387,7 @@ async fn source_options(
     .await
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn source_configuration_summary(
     provider: String,
     config: ticketd_core::source::ConfigValues,
@@ -486,7 +487,7 @@ async fn update_source_credentials(
     .await
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn rename_source_connection(
     connection: String,
     name: String,
@@ -648,7 +649,7 @@ fn cancel_source_refresh(refresh_id: String, refresher: tauri::State<'_, Refresh
 }
 
 /// What publishing would send, and whether it is allowed. No network, no write.
-#[tauri::command(async)]
+#[tauri::command]
 fn preview_publication(
     reference: String,
     provider: String,
@@ -744,7 +745,7 @@ struct SourceHealth {
 
 /// What the interface needs to say how fresh each source is: persisted status plus
 /// whether a refresh is running. It does no network I/O.
-#[tauri::command(async)]
+#[tauri::command]
 fn source_health(refresher: tauri::State<'_, Refresher>) -> Result<SourceHealth, SourceFailure> {
     let sources = open_workspace()?.source_statuses()?;
     Ok(SourceHealth {
@@ -823,38 +824,38 @@ pub(super) fn start_periodic_refresh(
 }
 
 command_family![
-    list_sources,
-    source_extension_prepare,
-    source_extension_add,
-    source_extension_cancel,
-    source_extension_remove,
-    source_repository_routes,
-    link_source_repository_project,
-    create_source_repository_project,
+    list_sources: blocking,
+    source_extension_prepare: blocking,
+    source_extension_add: blocking,
+    source_extension_cancel: blocking,
+    source_extension_remove: blocking,
+    source_repository_routes: blocking,
+    link_source_repository_project: blocking,
+    create_source_repository_project: blocking,
     refresh_sources,
     cancel_source_refresh,
-    take_ownership,
-    source_health,
+    take_ownership: blocking,
+    source_health: blocking,
     source_refresh_activity,
-    preview_publication,
+    preview_publication: blocking,
     publish_ticket,
     review_publication,
     resolve_publication,
-    count_by_source,
+    count_by_source: blocking,
     source_check_connection,
     source_options,
-    source_configuration_summary,
+    source_configuration_summary: blocking,
     source_preview,
     save_source,
     add_source_connection,
     update_source_credentials,
-    rename_source_connection,
+    rename_source_connection: blocking,
     remove_source_connection,
-    project_source_candidates,
-    preview_connect_source,
-    connect_source_match_count,
-    connect_source,
-    source_conversation,
+    project_source_candidates: blocking,
+    preview_connect_source: blocking,
+    connect_source_match_count: blocking,
+    connect_source: blocking,
+    source_conversation: blocking,
 ];
 
 #[cfg(test)]

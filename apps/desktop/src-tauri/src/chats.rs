@@ -37,6 +37,7 @@ use crate::chat_view::{
     self, ChatState, FreshHistory, Item, LinkedRecord, ProjectRef, Queued, Summary, Surroundings,
     Tracker, harness_name,
 };
+use crate::command_dispatch::blocking;
 use crate::folder_probe;
 use crate::ticket_agents::{self, TicketAgentView};
 use ticketd_chat_host::attention::Rank;
@@ -1661,27 +1662,45 @@ impl Chats {
         Ok(written)
     }
 
+    async fn save_workspace_change<T: Send + 'static>(
+        self: &Arc<Self>,
+        chat_id: &str,
+        change: impl FnOnce(&Self, &mut Workspace, &str) -> Outcome<T> + Send + 'static,
+    ) -> Outcome<(ChatHost, T)> {
+        let chats = Arc::clone(self);
+        let chat_id = chat_id.to_owned();
+        blocking(move || {
+            let host = chats.host()?;
+            let mut workspace = chats.workspace()?;
+            let saved = change(&chats, &mut workspace, &chat_id)?;
+            Ok((host, saved))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))?
+    }
+
     /// Mark as read: clears an unseen outcome, never a live request.
-    pub async fn mark_read(&self, chat_id: &str) -> Outcome<()> {
-        let host = self.host()?;
-        let mut workspace = self.workspace()?;
-        let updated =
-            self.write_explicit_seen(chat_id, || workspace.try_mark_chat_seen(chat_id))?;
+    pub async fn mark_read(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
+        let (host, updated) = self
+            .save_workspace_change(chat_id, |chats, workspace, id| {
+                chats.write_explicit_seen(id, || workspace.try_mark_chat_seen(id))
+            })
+            .await?;
         if updated.is_some() {
-            drop(workspace);
             host.notify_changed(chat_id).await?;
         }
         Ok(())
     }
 
     /// Mark as unread: the last turn reads as unseen until the Chat is next opened.
-    pub async fn mark_unread(&self, chat_id: &str) -> Outcome<()> {
-        let host = self.host()?;
-        let mut workspace = self.workspace()?;
-        self.write_explicit_seen(chat_id, || {
-            workspace.try_chat_write(|workspace| workspace.mark_chat_unread(chat_id))
-        })?;
-        drop(workspace);
+    pub async fn mark_unread(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
+        let (host, _) = self
+            .save_workspace_change(chat_id, |chats, workspace, id| {
+                chats.write_explicit_seen(id, || {
+                    workspace.try_chat_write(|workspace| workspace.mark_chat_unread(id))
+                })
+            })
+            .await?;
         Ok(host.notify_changed(chat_id).await?)
     }
 
@@ -1706,15 +1725,21 @@ impl Chats {
         Ok(())
     }
 
-    pub async fn set_muted(&self, chat_id: &str, muted: bool) -> Outcome<()> {
-        let host = self.host()?;
-        self.workspace()?.set_chat_muted(chat_id, muted)?;
+    pub async fn set_muted(self: &Arc<Self>, chat_id: &str, muted: bool) -> Outcome<()> {
+        let (host, _) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                Ok(workspace.set_chat_muted(id, muted)?)
+            })
+            .await?;
         Ok(host.notify_changed(chat_id).await?)
     }
 
-    pub async fn set_pinned(&self, chat_id: &str, pinned: bool) -> Outcome<()> {
-        let host = self.host()?;
-        self.workspace()?.set_chat_pinned(chat_id, pinned)?;
+    pub async fn set_pinned(self: &Arc<Self>, chat_id: &str, pinned: bool) -> Outcome<()> {
+        let (host, _) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                Ok(workspace.set_chat_pinned(id, pinned)?)
+            })
+            .await?;
         Ok(host.notify_changed(chat_id).await?)
     }
 
@@ -2407,32 +2432,47 @@ impl Chats {
             .await
             .map_err(|_| failed("Preparing the worktree stopped. Try again."))??
         } else {
-            let _fence = self.new_chat_save_fence(generation)?;
             if let Some(created) = legacy_saved {
+                let _fence = self.new_chat_save_fence(generation)?;
                 return Ok(created);
             }
-            // The Chat is stored first: a request the core refuses leaves no scratch folder behind.
-            let chat = self.workspace()?.create_chat_for_first_message(
-                &create,
-                new_chat,
-                requested,
-                &input.message,
-                &attachments,
-            )?;
-            (chat, attachments, input.message)
+            let chats = Arc::clone(self);
+            let saved_picks = picks.clone();
+            blocking(move || -> Outcome<_> {
+                let _fence = chats.new_chat_save_fence(generation)?;
+                // The Chat is stored first, so a refused request leaves no scratch folder.
+                let chat = chats.workspace()?.create_chat_for_first_message(
+                    &create,
+                    new_chat,
+                    ChatStartPicks {
+                        model: saved_picks.model.as_deref(),
+                        effort: saved_picks.effort.as_deref(),
+                        permission: saved_picks.permission.as_deref(),
+                    },
+                    &input.message,
+                    &attachments,
+                )?;
+                Ok((chat, attachments, input.message))
+            })
+            .await
+            .map_err(|error| failed(error.to_string()))??
         };
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
             send_error,
         };
-        if chat.folder_managed
-            && let Err(error) = std::fs::create_dir_all(&chat.execution_folder)
-        {
-            // The Chat stays readable and offers "pick another folder".
-            return Ok(created(Some(format!(
-                "could not create the Chat's folder {}: {error}",
-                chat.execution_folder
-            ))));
+        if chat.folder_managed {
+            let folder = chat.execution_folder.clone();
+            let prepared = blocking(move || std::fs::create_dir_all(folder))
+                .await
+                .map_err(|error| failed(error.to_string()))?;
+            if let Err(error) = prepared {
+                // The Chat stays readable and offers "pick another folder".
+                return Ok(created(Some(format!(
+                    "could not create the Chat's folder {}: {error}",
+                    chat.execution_folder
+                ))));
+            }
         }
         if let Some(id) = worktree_id {
             host.prepare_first_send(&chat.id, picks)
@@ -2977,13 +3017,22 @@ impl Chats {
     }
 
     pub async fn schedule_review_handoff(
-        &self,
+        self: &Arc<Self>,
         reference: &str,
         send_request_id: &str,
     ) -> ReviewDelivery {
-        let status = match self.workspace().and_then(|mut workspace| {
-            Ok(workspace.queue_review_handoff(reference, send_request_id)?)
-        }) {
+        let chats = Arc::clone(self);
+        let reference = reference.to_owned();
+        let send_request_id = send_request_id.to_owned();
+        let status = blocking(move || {
+            Ok(chats
+                .workspace()?
+                .queue_review_handoff(&reference, &send_request_id)?)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))
+        .and_then(std::convert::identity);
+        let status = match status {
             Ok(status) => status,
             Err(error) => return ReviewDelivery::failed(None, error),
         };
@@ -3033,13 +3082,20 @@ impl Chats {
     }
 
     pub async fn review_handoff_after_undo(
-        &self,
+        self: &Arc<Self>,
         reference: &str,
         send_request_id: &str,
     ) -> Outcome<Option<String>> {
-        let status = self
-            .workspace()?
-            .review_handoff_status(reference, send_request_id)?;
+        let chats = Arc::clone(self);
+        let reference = reference.to_owned();
+        let send_request_id = send_request_id.to_owned();
+        let status = blocking(move || -> Outcome<_> {
+            Ok(chats
+                .workspace()?
+                .review_handoff_status(&reference, &send_request_id)?)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         Ok(match status {
             Some(
                 ReviewHandoff::Sent { chat_id }
@@ -3302,9 +3358,13 @@ impl Chats {
         Ok(rows)
     }
 
-    pub async fn remove_queued(&self, chat_id: &str, message_id: &str) -> Outcome<()> {
-        let host = self.host()?;
-        self.workspace()?.withdraw_chat_input(chat_id, message_id)?;
+    pub async fn remove_queued(self: &Arc<Self>, chat_id: &str, message_id: &str) -> Outcome<()> {
+        let message_id = message_id.to_owned();
+        let (host, _) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                Ok(workspace.withdraw_chat_input(id, &message_id)?)
+            })
+            .await?;
         host.notify_changed(chat_id).await?;
         // A withdrawn message that was tried before has a transcript row to remove.
         self.resync(chat_id);
@@ -3537,26 +3597,30 @@ impl Chats {
     /// The person's decision about a submission that may or may not have arrived.
     /// Nothing is resent unless they ask for it here.
     pub async fn resolve_uncertain(
-        &self,
+        self: &Arc<Self>,
         chat_id: &str,
         message_id: &str,
         decision: UncertainDecision,
     ) -> Outcome<()> {
-        let host = self.host()?;
-        let mut workspace = self.workspace()?;
-        if !matches!(
-            workspace.chat_history_item(chat_id, message_id)?,
-            Some(ChatItem::Message(message)) if message.awaits_decision()
-        ) {
-            return Err(stale("this message is no longer waiting for your decision"));
-        }
-        // Either way the message and its uncertain attempt stay as they were observed;
-        // the decision is recorded beside them.
+        let id = message_id.to_owned();
+        let discard = matches!(decision, UncertainDecision::Discard);
+        let (host, ()) = self
+            .save_workspace_change(chat_id, move |_, workspace, chat_id| {
+                if !matches!(
+                    workspace.chat_history_item(chat_id, &id)?,
+                    Some(ChatItem::Message(message)) if message.awaits_decision()
+                ) {
+                    return Err(stale("this message is no longer waiting for your decision"));
+                }
+                // The original message and uncertain attempt remain as observed.
+                if discard {
+                    workspace.discard_uncertain_chat_submission(chat_id, &id)?;
+                }
+                Ok(())
+            })
+            .await?;
         match decision {
-            UncertainDecision::Discard => {
-                workspace.discard_uncertain_chat_submission(chat_id, message_id)?;
-                Ok(host.notify_changed(chat_id).await?)
-            }
+            UncertainDecision::Discard => Ok(host.notify_changed(chat_id).await?),
             // A new submission of this message alone; the rest of the queue waits.
             UncertainDecision::Resend => Ok(host.resend(chat_id, message_id).await?),
         }
@@ -3645,17 +3709,30 @@ impl Chats {
     }
 
     /// "Pick another folder": the Chat keeps its history and runs there from now on.
-    pub async fn set_folder(&self, chat_id: &str, path: &str) -> Outcome<()> {
-        let host = self.host()?;
-        let folder = folder_argument(path)?;
-        self.workspace()?
-            .set_chat_execution_folder(chat_id, &folder, false)?;
+    pub async fn set_folder(self: &Arc<Self>, chat_id: &str, path: &str) -> Outcome<()> {
+        let chats = Arc::clone(self);
+        let id = chat_id.to_owned();
+        let path = path.to_owned();
+        let host = blocking(move || -> Outcome<_> {
+            let host = chats.host()?;
+            let folder = folder_argument(&path)?;
+            chats
+                .workspace()?
+                .set_chat_execution_folder(&id, &folder, false)?;
+            Ok(host)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         Ok(host.notify_changed(chat_id).await?)
     }
 
-    pub async fn rename(&self, chat_id: &str, title: &str) -> Outcome<()> {
-        let host = self.host()?;
-        self.workspace()?.set_chat_title(chat_id, Some(title))?;
+    pub async fn rename(self: &Arc<Self>, chat_id: &str, title: &str) -> Outcome<()> {
+        let title = title.to_owned();
+        let (host, _) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                Ok(workspace.set_chat_title(id, Some(&title))?)
+            })
+            .await?;
         Ok(host.notify_changed(chat_id).await?)
     }
 
@@ -3765,10 +3842,17 @@ impl Chats {
         Ok(found)
     }
 
-    pub async fn set_link(&self, chat_id: &str, link: LinkRef, present: bool) -> Outcome<()> {
-        let host = self.host()?;
-        self.workspace()?
-            .set_chat_link(chat_id, link.into(), present)?;
+    pub async fn set_link(
+        self: &Arc<Self>,
+        chat_id: &str,
+        link: LinkRef,
+        present: bool,
+    ) -> Outcome<()> {
+        let (host, _) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                Ok(workspace.set_chat_link(id, link.into(), present)?)
+            })
+            .await?;
         // A running session is told with its next message.
         Ok(host.links_changed(chat_id).await?)
     }
@@ -3778,24 +3862,30 @@ impl Chats {
     }
 
     pub async fn set_sub_agent_ticket_link(
-        &self,
+        self: &Arc<Self>,
         chat_id: &str,
         sub_agent_id: &str,
         ticket_id: &str,
         present: bool,
     ) -> Outcome<bool> {
-        let changed = {
-            let restore = lock(&self.restore_state);
+        let chats = Arc::clone(self);
+        let id = chat_id.to_owned();
+        let sub_agent_id = sub_agent_id.to_owned();
+        let ticket_id = ticket_id.to_owned();
+        let changed = blocking(move || -> Outcome<_> {
+            let restore = lock(&chats.restore_state);
             if restore.replacing {
                 return Err(failed(RESTORING_WORKSPACE));
             }
-            self.workspace()?.set_sub_agent_ticket_link(
-                chat_id,
-                sub_agent_id,
-                ticket_id,
+            Ok(chats.workspace()?.set_sub_agent_ticket_link(
+                &id,
+                &sub_agent_id,
+                &ticket_id,
                 present,
-            )?
-        };
+            )?)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         if changed {
             self.resync(chat_id);
             if let Some(host) = self.started_host() {

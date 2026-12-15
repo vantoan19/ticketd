@@ -1,21 +1,21 @@
 use super::{BridgeFailure, open_workspace};
 use ticketd_core::{RemovedTicketTagGroup, Ticket, WriteRequest, WriteResult};
 
-#[tauri::command(async)]
+#[tauri::command]
 fn search_tags(query: String) -> Result<Vec<String>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.search_tags(&query, 50))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn ticket_tag_vocabulary() -> Result<ticketd_core::TicketTagVocabulary, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.ticket_tag_vocabulary())
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn create_ticket_tag_group(
     name: String,
     tags: Vec<String>,
@@ -25,7 +25,7 @@ fn create_ticket_tag_group(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn add_ticket_tag_to_group(
     group_id: String,
     name: String,
@@ -50,7 +50,7 @@ fn add_ticket_tag_to_group(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn update_ticket_tag_color(
     id: String,
     color: ticketd_core::TicketTagColor,
@@ -60,7 +60,7 @@ fn update_ticket_tag_color(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn update_ticket_tag_icon(
     id: String,
     icon: Option<ticketd_core::TicketTagIcon>,
@@ -70,7 +70,7 @@ fn update_ticket_tag_icon(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn update_ticket_tag_description(
     id: String,
     description: Option<String>,
@@ -82,7 +82,7 @@ fn update_ticket_tag_description(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn update_ticket_tag_look(
     group_id: Option<String>,
     look: ticketd_core::TicketTagLook,
@@ -92,7 +92,7 @@ fn update_ticket_tag_look(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn preview_ticket_tag_move(
     change: ticketd_core::TicketTagMove,
 ) -> Result<ticketd_core::TicketTagMovePreview, BridgeFailure> {
@@ -101,7 +101,7 @@ fn preview_ticket_tag_move(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn apply_ticket_tag_move(
     change: ticketd_core::TicketTagMove,
     basis: String,
@@ -132,7 +132,7 @@ fn apply_ticket_tag_move(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn undo_ticket_tag_move(move_request_id: String, request_id: String) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| {
@@ -145,7 +145,7 @@ fn undo_ticket_tag_move(move_request_id: String, request_id: String) -> Result<(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_ticket_tag_group_value(
     reference: String,
     group_id: String,
@@ -164,7 +164,7 @@ fn set_ticket_tag_group_value(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn rename_ticket_tag_group(
     group_id: String,
     expected_name: String,
@@ -177,7 +177,7 @@ pub(crate) fn rename_ticket_tag_group(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn move_ticket_tag_group(
     group_id: String,
     target_id: String,
@@ -190,7 +190,7 @@ pub(crate) fn move_ticket_tag_group(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn remove_ticket_tag_group(
     group_id: String,
 ) -> Result<RemovedTicketTagGroup, BridgeFailure> {
@@ -199,7 +199,7 @@ pub(crate) fn remove_ticket_tag_group(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn undo_ticket_tag_group_removal(
     removal: RemovedTicketTagGroup,
 ) -> Result<(), BridgeFailure> {
@@ -209,20 +209,20 @@ pub(crate) fn undo_ticket_tag_group_removal(
 }
 
 command_family![
-    search_tags,
-    ticket_tag_vocabulary,
-    update_ticket_tag_color,
-    update_ticket_tag_icon,
-    update_ticket_tag_description,
-    update_ticket_tag_look,
-    create_ticket_tag_group,
-    add_ticket_tag_to_group,
-    set_ticket_tag_group_value,
-    rename_ticket_tag_group,
-    move_ticket_tag_group,
-    remove_ticket_tag_group,
-    undo_ticket_tag_group_removal,
-    preview_ticket_tag_move,
-    apply_ticket_tag_move,
-    undo_ticket_tag_move,
+    search_tags: blocking,
+    ticket_tag_vocabulary: blocking,
+    update_ticket_tag_color: blocking,
+    update_ticket_tag_icon: blocking,
+    update_ticket_tag_description: blocking,
+    update_ticket_tag_look: blocking,
+    create_ticket_tag_group: blocking,
+    add_ticket_tag_to_group: blocking,
+    set_ticket_tag_group_value: blocking,
+    rename_ticket_tag_group: blocking,
+    move_ticket_tag_group: blocking,
+    remove_ticket_tag_group: blocking,
+    undo_ticket_tag_group_removal: blocking,
+    preview_ticket_tag_move: blocking,
+    apply_ticket_tag_move: blocking,
+    undo_ticket_tag_move: blocking,
 ];

@@ -1,7 +1,7 @@
 use crate::{BridgeFailure, folder_probe, open_workspace};
 use ticketd_core::{Project, ProjectArchiveOutcome, ProjectRemoteChange};
 
-#[tauri::command(async)]
+#[tauri::command]
 fn list_projects() -> Result<Vec<Project>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.list_projects())
@@ -10,7 +10,7 @@ fn list_projects() -> Result<Vec<Project>, BridgeFailure> {
 
 /// The favicon a Project's folder ships, probed now and never stored. `None` when no
 /// checkout has one, so the Project shows its letter tile.
-#[tauri::command(async)]
+#[tauri::command]
 fn project_icon(id: String) -> Result<Option<folder_probe::Favicon>, BridgeFailure> {
     let project = open_workspace()
         .and_then(|w| w.show_project(&id))
@@ -20,12 +20,12 @@ fn project_icon(id: String) -> Result<Option<folder_probe::Favicon>, BridgeFailu
         .find_map(|path| folder_probe::favicon(std::path::Path::new(path))))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn detect_project_remote(path: String) -> ticketd_core::ProjectRemoteDetection {
     ticketd_core::detect_project_remote(std::path::Path::new(&path))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn create_project(
     name: String,
     path: String,
@@ -36,7 +36,7 @@ fn create_project(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn edit_project(
     id: String,
     name: String,
@@ -59,7 +59,7 @@ fn edit_project(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_project_archived(
     id: String,
     archived: bool,
@@ -70,14 +70,14 @@ fn set_project_archived(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn register_checkout(id: String, path: String) -> Result<Project, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.register_checkout(&id, &path))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn remove_checkout(id: String, path: String) -> Result<Project, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.remove_checkout(&id, &path))
@@ -85,12 +85,12 @@ fn remove_checkout(id: String, path: String) -> Result<Project, BridgeFailure> {
 }
 
 command_family![
-    list_projects,
-    register_checkout,
-    remove_checkout,
-    detect_project_remote,
-    create_project,
-    edit_project,
-    set_project_archived,
-    project_icon,
+    list_projects: blocking,
+    register_checkout: blocking,
+    remove_checkout: blocking,
+    detect_project_remote: blocking,
+    create_project: blocking,
+    edit_project: blocking,
+    set_project_archived: blocking,
+    project_icon: blocking,
 ];

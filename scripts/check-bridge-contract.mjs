@@ -42,9 +42,10 @@ export function commandNames(sources) {
       throw new Error(`Missing command family ${family ?? registration}`);
     }
     families.delete(family);
-    for (const name of entries(commands)) {
-      if (!/^\w+$/.test(name)) {
-        throw new Error(`Could not read Tauri command registration ${name}`);
+    for (const command of entries(commands)) {
+      const name = command.match(/^(\w+)(?::\s*blocking)?$/)?.[1];
+      if (!name) {
+        throw new Error(`Could not read Tauri command registration ${command}`);
       }
       if (names.has(name)) throw new Error(`Duplicate Tauri command ${name}`);
       names.add(name);

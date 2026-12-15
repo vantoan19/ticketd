@@ -260,7 +260,7 @@ fn command_span(command: &str, payload: &tauri::ipc::InvokeBody) -> tracing::Spa
 /// The span is at `debug`: the interface's change poll is a command and runs every second,
 /// so an `info` span would log a line for each one. Debug logging shows them.
 ///
-/// Only the synchronous part of a command is inside the span. Tauri runs an `async`
+/// Blocking handlers carry the span to their worker. Tauri runs an `async`
 /// command's future on its own runtime, where the handler cannot reach it, so for those the
 /// span ends when the future is created: its close time is not the command's duration, and
 /// lines the future logs later do not carry it. A command whose duration matters opens its

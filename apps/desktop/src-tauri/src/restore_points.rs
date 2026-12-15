@@ -131,7 +131,7 @@ pub(crate) fn start(
 }
 
 /// The restore points, with the safety copies saved before restores and updates.
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn restore_points() -> Result<RestorePointList, BridgeFailure> {
     crate::open_workspace()
         .and_then(|workspace| workspace.restore_points())
@@ -139,7 +139,7 @@ pub(crate) fn restore_points() -> Result<RestorePointList, BridgeFailure> {
 }
 
 /// Back up now: one more restore point, with no file to choose.
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn save_restore_point() -> Result<RestorePoint, BridgeFailure> {
     ticketd_core::default_workspace_path()
         .and_then(|path| {
@@ -149,7 +149,7 @@ pub(crate) fn save_restore_point() -> Result<RestorePoint, BridgeFailure> {
 }
 
 command_family![
-    restore_points,
+    restore_points: blocking,
     daily_restore_point_status,
-    save_restore_point,
+    save_restore_point: blocking,
 ];

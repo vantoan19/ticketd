@@ -22,6 +22,9 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg(target_os = "macos")]
+use crate::command_dispatch::blocking;
+
+#[cfg(target_os = "macos")]
 const SCREEN_RECORDING_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
@@ -217,9 +220,12 @@ pub async fn quick_capture_screenshot(app: AppHandle) -> ScreenCaptureResult {
 
     #[cfg(target_os = "macos")]
     {
-        let upload_limit = crate::open_workspace()
-            .and_then(|w| w.attachment_upload_limit())
-            .unwrap_or(100 * 1024 * 1024);
+        let upload_limit =
+            blocking(|| crate::open_workspace().and_then(|w| w.attachment_upload_limit()))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or(100 * 1024 * 1024);
 
         // Keep blur-hide suppressed and hide Quick Capture so it never blocks selection.
         crate::quick_capture::set_blur_guard(&app, true);
@@ -228,7 +234,7 @@ pub async fn quick_capture_screenshot(app: AppHandle) -> ScreenCaptureResult {
 
         let filename = timestamped_filename();
         let temp_dir = std::env::temp_dir();
-        let result = tauri::async_runtime::spawn_blocking(move || {
+        let result = blocking(move || {
             run_interactive_capture(&MacOsScreenCaptureRunner, &temp_dir, upload_limit, filename)
         })
         .await

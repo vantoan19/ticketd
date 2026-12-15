@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{BridgeFailure, open_workspace};
 
-#[tauri::command(async)]
+#[tauri::command]
 fn create_topic_instructions(
     topic: ticketd_core::InstructionTopic,
     request_id: String,
@@ -27,14 +27,14 @@ fn create_topic_instructions(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn workspace_instructions() -> Result<WorkspaceInstructions, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.instructions())
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn create_workflow_guide(request_id: String) -> Result<Document, BridgeFailure> {
     match open_workspace()
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::CreateWorkflowGuide))?
@@ -44,7 +44,7 @@ fn create_workflow_guide(request_id: String) -> Result<Document, BridgeFailure> 
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn choose_workflow_guide(id: Option<String>, request_id: String) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::ChooseWorkflowGuide { id }))
@@ -52,7 +52,7 @@ fn choose_workflow_guide(id: Option<String>, request_id: String) -> Result<(), B
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn stop_workflow_guide(id: String, request_id: String) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::StopWorkflowGuide { id }))
@@ -60,7 +60,7 @@ fn stop_workflow_guide(id: String, request_id: String) -> Result<(), BridgeFailu
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, BridgeFailure> {
     match open_workspace().and_then(|mut w| {
         w.write(
@@ -79,7 +79,7 @@ struct TrashedWorkflowGuide {
     project_ids: Vec<String>,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn trash_workflow_guide(
     id: String,
     request_id: String,
@@ -98,7 +98,7 @@ fn trash_workflow_guide(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn undo_trash_workflow_guide(
     id: String,
     was_active: bool,
@@ -120,21 +120,21 @@ fn undo_trash_workflow_guide(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn project_instructions(
     project_id: String,
 ) -> Result<ProjectInstructions, BridgeFailure> {
     Ok(open_workspace()?.project_instructions(&project_id)?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn project_instructions_summaries(
     include_archived: bool,
 ) -> Result<Vec<ProjectInstructionsSummary>, BridgeFailure> {
     Ok(open_workspace()?.project_instructions_summaries(include_archived)?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn create_project_topic_instructions(
     project_id: String,
     topic: InstructionTopic,
@@ -153,7 +153,7 @@ pub(crate) fn create_project_topic_instructions(
     )
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn set_project_topic_mode(
     project_id: String,
     topic: InstructionTopic,
@@ -179,7 +179,7 @@ fn write_topic(request_id: &str, request: WriteRequest) -> Result<Document, Brid
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn choose_project_workflow_guide(
     project_id: String,
     choice: ProjectWorkflowGuideChoice,
@@ -206,7 +206,7 @@ pub(crate) struct ChatWorkflowGuidePreview {
     project: Option<ChatInstructionProject>,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(crate) fn preview_chat_workflow_guide(
     folder: Option<PathBuf>,
     worktree_id: Option<Uuid>,
@@ -439,18 +439,18 @@ mod tests {
 }
 
 command_family![
-    create_topic_instructions,
-    workspace_instructions,
-    project_instructions,
-    project_instructions_summaries,
-    create_project_topic_instructions,
-    set_project_topic_mode,
-    choose_project_workflow_guide,
-    preview_chat_workflow_guide,
-    create_workflow_guide,
-    choose_workflow_guide,
-    stop_workflow_guide,
-    duplicate_workflow_guide,
-    trash_workflow_guide,
-    undo_trash_workflow_guide,
+    create_topic_instructions: blocking,
+    workspace_instructions: blocking,
+    project_instructions: blocking,
+    project_instructions_summaries: blocking,
+    create_project_topic_instructions: blocking,
+    set_project_topic_mode: blocking,
+    choose_project_workflow_guide: blocking,
+    preview_chat_workflow_guide: blocking,
+    create_workflow_guide: blocking,
+    choose_workflow_guide: blocking,
+    stop_workflow_guide: blocking,
+    duplicate_workflow_guide: blocking,
+    trash_workflow_guide: blocking,
+    undo_trash_workflow_guide: blocking,
 ];

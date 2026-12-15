@@ -10,6 +10,7 @@
 //!
 //! The system is asked once: `request_notification_permission` shows the prompt
 //! only while the status is "not asked yet".
+use crate::command_dispatch::blocking;
 use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
@@ -83,7 +84,7 @@ fn ask(system: &impl System) -> NotificationPermission {
 /// The permission as the system reports it, without asking.
 #[tauri::command]
 pub async fn notification_permission() -> Result<NotificationPermission, String> {
-    tauri::async_runtime::spawn_blocking(|| read(&Native))
+    blocking(|| read(&Native))
         .await
         .map_err(|error| error.to_string())
 }
@@ -91,7 +92,7 @@ pub async fn notification_permission() -> Result<NotificationPermission, String>
 /// Asks the system once; later calls only read the saved answer.
 #[tauri::command]
 pub async fn request_notification_permission() -> Result<NotificationPermission, String> {
-    tauri::async_runtime::spawn_blocking(|| ask(&Native))
+    blocking(|| ask(&Native))
         .await
         .map_err(|error| error.to_string())
 }

@@ -911,7 +911,7 @@ mod tests {
 
 command_family![
     set_active_project_context,
-    quick_capture_context,
+    quick_capture_context: blocking,
     quick_capture_take_pending_open,
     quick_capture_shortcut_status,
     quick_capture_hide,

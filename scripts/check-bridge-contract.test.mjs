@@ -10,7 +10,7 @@ test("Tauri registrations have one owner per invoke name", () => {
   assert.deepEqual(
     commandNames([
       dispatch,
-      ["a.rs", "command_family![update];"],
+      ["a.rs", "command_family![update: blocking];"],
       ["b.rs", "command_family![read];"],
     ]),
     ["read", "update"],
@@ -19,7 +19,7 @@ test("Tauri registrations have one owner per invoke name", () => {
     () =>
       commandNames([
         dispatch,
-        ["a.rs", "command_family![update];"],
+        ["a.rs", "command_family![update: blocking];"],
         ["b.rs", "command_family![update];"],
       ]),
     /Duplicate Tauri command update/,

@@ -2,7 +2,7 @@ use crate::{BridgeFailure, SESSION, UPGRADE, open_workspace, wake};
 use ticketd_core::{BackupInspection, WorkspaceInfo};
 
 /// The startup recovery screen's Retry: open the workspace again after a failed upgrade.
-#[tauri::command(async)]
+#[tauri::command]
 fn retry_workspace_open() {
     // Reset first: once the failure is released a command may start the open, and a later
     // reset would overwrite its live progress.
@@ -12,7 +12,7 @@ fn retry_workspace_open() {
 
 /// The interface's change poll (ADR 0013) is also how the background loops learn
 /// that the Workspace changed: a token that moved since the last read wakes them.
-#[tauri::command(async)]
+#[tauri::command]
 pub(super) fn workspace_change_token() -> Result<i64, BridgeFailure> {
     static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
     let token = open_workspace().and_then(|w| w.change_token())?;
@@ -24,7 +24,7 @@ pub(super) fn workspace_change_token() -> Result<i64, BridgeFailure> {
 
 // `async` commands run off the main thread, so a slow integrity check or copy
 // of a large workspace file does not freeze the window.
-#[tauri::command(async)]
+#[tauri::command]
 fn export_workspace(path: String) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.export_file(path))
@@ -40,14 +40,14 @@ fn workspace_location() -> Result<String, BridgeFailure> {
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn workspace_info() -> Result<WorkspaceInfo, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.workspace_info())
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn inspect_backup(path: String) -> Result<BackupInspection, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.inspect_backup(path))
@@ -55,10 +55,10 @@ fn inspect_backup(path: String) -> Result<BackupInspection, BridgeFailure> {
 }
 
 command_family![
-    workspace_info,
+    workspace_info: blocking,
     workspace_location,
-    inspect_backup,
-    export_workspace,
-    retry_workspace_open,
-    workspace_change_token,
+    inspect_backup: blocking,
+    export_workspace: blocking,
+    retry_workspace_open: blocking,
+    workspace_change_token: blocking,
 ];
