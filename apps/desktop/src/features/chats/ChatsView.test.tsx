@@ -3593,6 +3593,35 @@ test("Antigravity's native quota diagnostic is shown once with both failure stat
   expect(pane?.textContent?.split(diagnostic.trim())).toHaveLength(2);
 });
 
+test("a quota refusal keeps the draft and lets a saved Chat recheck", async () => {
+  const client = await open(one({ id: "c1", title: "Quota refusal" }));
+  const checkAgain = vi
+    .spyOn(client, "checkAgain")
+    .mockResolvedValue(undefined);
+  const send = vi.spyOn(client, "send").mockImplementationOnce(async () => {
+    client.patch("c1", {
+      problem: {
+        kind: "usage_limit",
+        past: true,
+        message: "The account refused the message",
+      },
+    });
+    throw new ChatError("failed", "The account refused the message");
+  });
+  type("Keep this message ready to send.");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  const recheck = await screen.findByRole("button", { name: "Check again" });
+  expect((composer() as HTMLTextAreaElement).value).toBe(
+    "Keep this message ready to send.",
+  );
+  fireEvent.click(recheck);
+  await waitFor(() => expect(checkAgain).toHaveBeenCalledWith("c1"));
+  expect((composer() as HTMLTextAreaElement).value).toBe(
+    "Keep this message ready to send.",
+  );
+});
+
 test.each([
   { id: "antigravity", name: "Antigravity" },
   { id: "codex", name: "Codex" },

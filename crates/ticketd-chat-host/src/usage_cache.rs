@@ -14,13 +14,15 @@ use tokio::time::Instant;
 use crate::{HarnessAdapter, HarnessUsage, UsageState};
 
 /// How long a settled usage reading stays fresh before the next automatic read.
-pub const USAGE_CACHE_TTL: Duration = Duration::from_secs(60);
+pub const USAGE_CACHE_TTL: Duration = Duration::from_secs(3 * 60);
 
 /// Maximum automatic retry delay after repeated transient `unavailable` reads.
 pub const USAGE_FAILURE_BACKOFF_MAX: Duration = Duration::from_secs(15 * 60);
 
 const MAX_FAILURE_STREAK: u32 = 8;
 const USAGE_EVENT_BUFFER: usize = 32;
+const USAGE_DISPLAY_TTL: Duration = Duration::from_secs(15 * 60);
+const USAGE_FAILURE_BACKOFF_INITIAL: Duration = Duration::from_secs(60);
 
 /// A settled usage reading published by the host cache.
 #[derive(Clone, serde::Serialize)]
@@ -28,6 +30,9 @@ pub struct HarnessUsageUpdate {
     pub harness_id: &'static str,
     pub generation: u64,
     pub usage: HarnessUsage,
+    /// Last successful reading if the latest failure confirmed the same identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<HarnessUsage>,
 }
 
 #[derive(Clone)]
@@ -35,6 +40,29 @@ struct CachedEntry {
     usage: HarnessUsage,
     next_auto_at: Instant,
     failure_streak: u32,
+    previous: Option<(HarnessUsage, Instant)>,
+}
+
+impl CachedEntry {
+    fn update(
+        &self,
+        harness_id: &'static str,
+        generation: u64,
+        now: Instant,
+    ) -> HarnessUsageUpdate {
+        HarnessUsageUpdate {
+            harness_id,
+            generation,
+            usage: self.usage.clone(),
+            previous: self
+                .previous
+                .as_ref()
+                .filter(|(_, expires)| {
+                    self.usage.state == UsageState::Unavailable && now < *expires
+                })
+                .map(|(usage, _)| usage.clone()),
+        }
+    }
 }
 
 struct ActiveProbe {
@@ -79,9 +107,25 @@ impl UsageSlot {
         } else {
             0
         };
+        let previous = if usage.state == UsageState::Reported {
+            Some((usage.clone(), now + USAGE_DISPLAY_TTL))
+        } else if usage.state == UsageState::Unavailable {
+            self.cached
+                .as_ref()
+                .and_then(|entry| entry.previous.as_ref())
+                .filter(|(last, expires)| {
+                    now < *expires
+                        && usage.identity.is_some()
+                        && usage.identity == last.identity
+                        && (usage.plan.is_none() || usage.plan == last.plan)
+                })
+                .cloned()
+        } else {
+            None
+        };
         let next_auto_at = now
             + if failure_streak == 0 {
-                USAGE_CACHE_TTL
+                next_success_delay(&usage)
             } else {
                 backoff_for_streak(failure_streak)
             };
@@ -89,14 +133,34 @@ impl UsageSlot {
             usage,
             next_auto_at,
             failure_streak,
+            previous,
         });
     }
 }
 
 pub(crate) fn backoff_for_streak(streak: u32) -> Duration {
     let shift = streak.saturating_sub(1).min(4);
-    let secs = USAGE_CACHE_TTL.as_secs().saturating_mul(1u64 << shift);
+    let secs = USAGE_FAILURE_BACKOFF_INITIAL
+        .as_secs()
+        .saturating_mul(1u64 << shift);
     Duration::from_secs(secs).min(USAGE_FAILURE_BACKOFF_MAX)
+}
+
+fn next_success_delay(usage: &HarnessUsage) -> Duration {
+    usage
+        .read_at
+        .and_then(|read| {
+            usage
+                .windows
+                .iter()
+                .filter_map(|window| {
+                    let delay = window.resets_at?.checked_sub(read)?;
+                    (delay > 0).then_some(Duration::from_secs(delay))
+                })
+                .min()
+        })
+        .unwrap_or(USAGE_CACHE_TTL)
+        .min(USAGE_CACHE_TTL)
 }
 
 enum ReadPlan {
@@ -145,14 +209,13 @@ impl UsageCache {
     }
 
     pub(crate) fn cached_all(&self) -> Vec<HarnessUsageUpdate> {
+        let now = Instant::now();
         self.slots()
             .iter()
             .filter_map(|(&harness_id, slot)| {
-                slot.cached.as_ref().map(|entry| HarnessUsageUpdate {
-                    harness_id,
-                    generation: slot.generation,
-                    usage: entry.usage.clone(),
-                })
+                slot.cached
+                    .as_ref()
+                    .map(|entry| entry.update(harness_id, slot.generation, now))
             })
             .collect()
     }
@@ -373,11 +436,9 @@ impl UsageCache {
                 let slot = slots.entry(key).or_default();
                 let result = if generation == slot.generation {
                     slot.record(usage.clone(), now);
-                    let _ = self.updates.send(HarnessUsageUpdate {
-                        harness_id: key,
-                        generation,
-                        usage: usage.clone(),
-                    });
+                    if let Some(entry) = &slot.cached {
+                        let _ = self.updates.send(entry.update(key, generation, now));
+                    }
                     usage
                 } else {
                     HarnessUsage::empty(UsageState::Unavailable)

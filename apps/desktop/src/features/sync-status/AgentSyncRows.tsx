@@ -9,12 +9,13 @@ import { useSettingsState } from "@/features/settings/use-settings-state";
 import { ago } from "@/features/tickets/ticket-source";
 import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
 import { SettingsNavigation } from "@/lib/settings-navigation";
-import { useNow } from "@/lib/use-now";
 import {
-  formatUsageResetTime,
+  USAGE_FRESH_MS,
+  tightestUsage,
   useAgentUsage,
+  useUsageOnline,
+  visibleUsageWindows,
   type UsageReading,
-  type UsageWindow,
 } from "./agent-usage";
 import {
   SyncStatusIndicator,
@@ -22,8 +23,6 @@ import {
   SyncStatusUsageWindows,
 } from "./SyncStatusParts";
 import type { SyncStatusRow } from "./sync-status-model";
-
-const STALE_AFTER_MS = 15 * 60_000;
 
 type SkillLine = {
   value: string;
@@ -80,26 +79,13 @@ function setupFix(agent: HarnessStatus, signedOut: boolean) {
   }
 }
 
-function claudeWaitUntil(windows: readonly UsageWindow[]): number | null {
-  // Claude reports account-wide Session and Weekly buckets as well as model buckets.
-  const exhausted = windows.filter(
-    ({ label, used_percent }) =>
-      used_percent === 100 && (label === "Session" || label === "Weekly"),
-  );
-  let latest = 0;
-  for (const window of exhausted) {
-    if (window.resets_at === null) return null;
-    latest = Math.max(latest, window.resets_at);
-  }
-  return latest > 0 ? latest * 1000 : null;
-}
-
 export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
   const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
   const settings = useContext(SettingsNavigation);
   const { agentSkills, refreshIndicators } = useSettingsState();
   const usage = useAgentUsage(checks.harnesses, visible);
-  const now = useNow();
+  const { now } = usage;
+  const online = useUsageOnline();
   const [installing, setInstalling] = useState<string | null>(null);
   const [skillFailure, setSkillFailure] = useState<string | null>(null);
   useEffect(() => {
@@ -142,20 +128,9 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
           }
         : undefined;
     const readAt = observed?.read_at != null ? observed.read_at * 1000 : null;
-    const windows =
-      observed?.windows.filter(
-        (window) => window.resets_at === null || window.resets_at * 1000 > now,
-      ) ?? [];
-    const stale =
-      readAt !== null &&
-      (now - readAt >= STALE_AFTER_MS ||
-        (!!observed?.windows.length && !windows.length));
-    const current = ready && !stale ? windows : [];
-    const tightest = current.reduce<UsageWindow | undefined>(
-      (most, window) =>
-        !most || window.used_percent > most.used_percent ? window : most,
-      undefined,
-    );
+    const current = ready ? visibleUsageWindows(reading, now) : [];
+    const stale = readAt !== null && now - readAt >= USAGE_FRESH_MS;
+    const tightest = tightestUsage(current);
     const used = tightest?.used_percent;
     const reached = used === 100;
     const exhaustedClaude = reached && agent.id === "claude-code";
@@ -179,7 +154,10 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
       reportsUsage &&
       agent.status === "ready" &&
       visible &&
-      (!reading || reading.phase === "idle" || reading.phase === "reading");
+      (checks.forcing ||
+        !reading ||
+        reading.phase === "idle" ||
+        reading.phase === "reading");
     const status = signedOut
       ? "Signed out"
       : !ready || agent.status === "sign_in_unknown"
@@ -190,33 +168,25 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
             ? skillStatus.status
             : undefined;
     const usageRead =
-      readAt === null ? null : ago(new Date(readAt).toISOString(), now);
+      readAt === null || current.length === 0
+        ? null
+        : ago(new Date(readAt).toISOString(), now);
     const usageDetail = usageStatus(
       reading,
       reportsUsage && agent.status === "ready",
       isReading,
-      stale,
+      !online,
     );
     let caption = usageDetail;
-    if (!reportsUsage && ready) caption = "Doesn’t report usage to ticketd";
     if (usageRead) {
       const lastRead = stale
-        ? `Usage out of date · last read ${usageRead}`
+        ? `Last read ${usageRead}`
         : `Usage read ${usageRead}`;
       caption = isReading
         ? `${lastRead} · Reading usage…`
         : reading?.answer !== observed
-          ? `${lastRead} · Couldn’t refresh usage`
+          ? `${lastRead} · ${online ? "Couldn’t refresh usage" : "Offline"}`
           : lastRead;
-    }
-    const waitUntil = exhaustedClaude ? claudeWaitUntil(current) : null;
-    if (waitUntil !== null) {
-      const { localTime } = formatUsageResetTime(waitUntil, now);
-      const wait = `Chats wait until ${localTime}`;
-      caption =
-        isReading || reading?.answer !== observed
-          ? `${wait} · ${caption.charAt(0).toLowerCase()}${caption.slice(1)}`
-          : wait;
     }
     const rowNeedsAttention =
       signedOut ||
@@ -263,14 +233,6 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
         urgency: "attention",
         ...(status && { tone: "attention" }),
       }),
-      ...(reportsUsage &&
-        !isReading && {
-          action: {
-            label: `Refresh ${agent.name} usage`,
-            onClick: () => usage.refresh(agent.id),
-            disabled: agent.status !== "ready" || !ready,
-          },
-        }),
       card: {
         ...(plan && ready && { plan: <Badge size="sm">{plan}</Badge> }),
         status: cardStatus,
@@ -333,12 +295,13 @@ function usageStatus(
   reading: UsageReading | undefined,
   supportsUsage: boolean,
   active: boolean,
-  stale: boolean,
+  offline: boolean,
 ) {
   if (active) return "Reading usage…";
-  if (stale) return "Usage out of date";
   if (!supportsUsage || reading?.answer?.state === "not_reported")
     return "Not reported";
-  if (reading?.phase === "done") return "Usage unavailable";
+  if (reading?.answer?.state === "reported") return "No current usage reading";
+  if (reading?.phase === "done")
+    return offline ? "Offline" : "Couldn’t check usage";
   return "Not read yet";
 }

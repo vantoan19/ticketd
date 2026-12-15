@@ -1955,6 +1955,9 @@ impl Chats {
     }
 
     pub(crate) fn ready_usage_harnesses(&self) -> Vec<&'static str> {
+        if self.force_refreshing() {
+            return Vec::new();
+        }
         let mut ready: Vec<&'static str> = lock(&self.usage_bindings)
             .iter()
             .filter_map(|(&id, binding)| binding.as_ref().map(|_| id))
@@ -3587,6 +3590,19 @@ impl Chats {
             tracker.note(&ChatItem::Turn(turn));
         }
         if let Some(turn) = tracker.failed_turn() {
+            if chat.codex_account.is_none()
+                && status.supports_usage
+                && status.status == HarnessState::Ready
+                && matches!(
+                    TurnEnding::of(turn),
+                    Some(TurnEnding::Failed {
+                        kind: ProblemKind::QuotaExhausted,
+                        ..
+                    })
+                )
+            {
+                let _ = host.force_read_usage(status.id).await;
+            }
             // A sign-in the probe cannot see is not shown to be in order by it.
             let signed_out = matches!(
                 TurnEnding::of(turn),
