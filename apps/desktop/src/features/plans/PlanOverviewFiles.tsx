@@ -97,7 +97,7 @@ export function PlanOverviewFiles({
                                 aria-label={
                                   family === "image" || !extension
                                     ? file.display_name
-                                    : `${file.display_name} (${extension})`
+                                    : `${file.display_name}, ${extension}`
                                 }
                                 onClick={() => openGroup(group, index)}
                               >
