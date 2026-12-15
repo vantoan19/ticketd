@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { ChatClientContext } from "@/features/chats/client";
@@ -20,27 +26,37 @@ it("rechecks the system login after browser sign-in completes", async () => {
       onProgress("browser_opened");
       return "signed_in";
     });
-  let checked = false;
-  const checkAgain = vi.fn(async () => {
-    checked = true;
-  });
-  const view = (ready: boolean) => (
+  let finishCheck: () => void = () => {};
+  const checkAgain = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finishCheck = resolve;
+      }),
+  );
+  const view = (ready: boolean | undefined) => (
     <ChatClientContext.Provider value={client}>
       <CodexSystemLogin
-        agent={{
-          ...codex,
-          status: ready ? "ready" : "not_signed_in",
-          usable: ready,
-        }}
+        agent={
+          ready === undefined
+            ? undefined
+            : {
+                ...codex,
+                status: ready ? "ready" : "not_signed_in",
+                usable: ready,
+              }
+        }
         checkAgain={checkAgain}
       />
     </ChatClientContext.Provider>
   );
   const rendered = render(view(false));
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-  await vi.waitFor(() => expect(checked).toBe(true));
+  await vi.waitFor(() => expect(checkAgain).toHaveBeenCalledOnce());
+  rendered.rerender(view(undefined));
+  expect(screen.getByText("Checking Codex sign-in…")).toBeTruthy();
   expect(signIn).toHaveBeenCalledTimes(1);
   rendered.rerender(view(true));
+  await act(async () => finishCheck());
   expect(screen.getByText("Signed in")).toBeTruthy();
 });
 

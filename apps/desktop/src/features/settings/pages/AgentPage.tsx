@@ -132,13 +132,12 @@ function CodexPage({
       }
       headerAction={ready && <OpenNewChat harnessId="codex" />}
     >
+      <CodexSystemLogin
+        agent={agent?.path && isInstalled(agent) ? agent : undefined}
+        checkAgain={checkAgain}
+      />
       {agent ? (
-        <>
-          {agent.path && isInstalled(agent) && (
-            <CodexSystemLogin agent={agent} checkAgain={checkAgain} />
-          )}
-          <CodexInstallation agent={agent} checkAgain={checkAgain} />
-        </>
+        <CodexInstallation agent={agent} checkAgain={checkAgain} />
       ) : (
         <p role="status">Checking Codex…</p>
       )}

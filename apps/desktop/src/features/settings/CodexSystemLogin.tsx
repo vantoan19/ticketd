@@ -43,7 +43,7 @@ export function CodexSystemLogin({
   agent,
   checkAgain,
 }: {
-  agent: HarnessStatus;
+  agent: HarnessStatus | undefined;
   checkAgain: () => void | Promise<void>;
 }) {
   const client = useChatClient();
@@ -101,8 +101,10 @@ export function CodexSystemLogin({
     }
   }
 
-  const line = agentLine(agent);
-  const ready = agent.status === "ready";
+  if (!agent && phase === "idle") return null;
+
+  const line = agent ? agentLine(agent) : undefined;
+  const ready = agent?.status === "ready";
   const busy =
     phase === "launching" ||
     phase === "opening" ||
@@ -123,7 +125,7 @@ export function CodexSystemLogin({
       ? "Retry"
       : ready
         ? "Sign in again"
-        : agent.status === "not_signed_in"
+        : agent?.status === "not_signed_in"
           ? "Sign in"
           : "Check again";
 
@@ -139,8 +141,12 @@ export function CodexSystemLogin({
           title="System login"
           description={<span role="status">{message}</span>}
           detail={
-            <StatusLabel tone={busy ? "neutral" : line.tone}>
-              {busy ? "Signing in" : ready ? "Signed in" : line.label}
+            <StatusLabel tone={busy ? "neutral" : (line?.tone ?? "neutral")}>
+              {busy
+                ? "Signing in"
+                : ready
+                  ? "Signed in"
+                  : (line?.label ?? "Sign-in not checked")}
             </StatusLabel>
           }
           trailing={
