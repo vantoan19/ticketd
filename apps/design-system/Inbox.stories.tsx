@@ -25,7 +25,10 @@ export default meta;
 export const NeedsYou: StoryObj<typeof meta> = {
   play: async ({ canvas }) => {
     const pane = canvas.getByRole("region", { name: "Inbox" });
-    await expect(pane.getBoundingClientRect().width).toBeGreaterThan(0);
+    await expect(pane).toBeVisible();
+    // jsdom has no layout. Measure the pane when the viewport has a width.
+    if (pane.ownerDocument.documentElement.clientWidth > 0)
+      await expect(pane.getBoundingClientRect().width).toBeGreaterThan(0);
   },
   tags: ["canonical", "manifest", "intent-inbox", "intent-open-chat"],
 };
