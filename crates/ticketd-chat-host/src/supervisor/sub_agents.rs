@@ -1102,10 +1102,17 @@ impl Supervisor {
                 // stored note again.
                 // On failure the caller records that the submission never went out before
                 // marking storage failed, which stops accepting observations.
-                core.record_chat_message_note(&chat, &message_id, &note)?;
-                Ok(Some(note))
+                let written = core.record_chat_message_note(&chat, &message_id, &note);
+                Ok(Some(written.map(|()| note)))
             })
-            .await?;
+            .await;
+        let note = match note {
+            Ok(note) => note.transpose().map_err(HostError::Core)?,
+            // History cannot say which work was lost. Keep sending without a
+            // note, as when the original history lookup was unavailable.
+            Err(HostError::Core(_)) => None,
+            Err(error) => return Err(error),
+        };
         if note.is_some() {
             self.views.history_changed();
         }

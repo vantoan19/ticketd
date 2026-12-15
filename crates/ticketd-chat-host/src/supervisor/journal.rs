@@ -214,6 +214,12 @@ impl Journal {
         self.storage_failed = Some(detail);
     }
 
+    pub(super) fn input_checkout_running(&self) -> bool {
+        self.input_checkout
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+    }
+
     pub(super) fn runtime_loss_pending(&self) -> bool {
         self.pending_runtime_loss.is_some()
     }
@@ -333,12 +339,7 @@ impl Supervisor {
         busy_timeout: Duration,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
-        if self
-            .journal
-            .input_checkout
-            .as_ref()
-            .is_some_and(|task| !task.is_finished())
-        {
+        if self.journal.input_checkout_running() {
             return Err(HostError::Working);
         }
         let open = self.open_workspace.clone();

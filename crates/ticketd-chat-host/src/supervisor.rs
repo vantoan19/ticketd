@@ -2979,6 +2979,7 @@ impl Supervisor {
                 }
                 return DispatchProgress::Finished;
             }
+            Err(HostError::Working) => return DispatchProgress::WorkspaceBusy,
             Err(_) => return DispatchProgress::Finished,
         };
         // Settle a recorded attempt as unsent if its context cannot be prepared.
@@ -4954,16 +4955,27 @@ mod tests {
             .unwrap();
         assert!(matches!(failure, Err(HostError::Working)));
         release.send(()).unwrap();
-        let receipt = timeout(Duration::from_secs(2), async {
-            loop {
-                match supervisor.send(SendMode::Queue, input.clone()).await {
-                    Err(HostError::Working) => tokio::time::sleep(Duration::from_millis(10)).await,
-                    result => break result.unwrap(),
-                }
+        timeout(Duration::from_secs(2), async {
+            while supervisor.journal.input_checkout_running() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .unwrap();
+        assert!(
+            supervisor
+                .core(|core| core.chat_queue(&chat.id))
+                .unwrap()
+                .is_empty()
+        );
+        let receipt = supervisor
+            .send(SendMode::Queue, input.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            supervisor.send(SendMode::Queue, input).await.unwrap(),
+            receipt
+        );
         let queue = supervisor.core(|core| core.chat_queue(&chat.id)).unwrap();
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].id, receipt.id);
