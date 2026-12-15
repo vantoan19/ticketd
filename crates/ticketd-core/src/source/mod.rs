@@ -10,25 +10,73 @@
 //!   the engine first and write in one short transaction afterwards, so no
 //!   network I/O ever happens while the database is locked.
 
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "publication_connections",
+        "device-local publication connection binding",
+        Unchanged,
+    ),
+    Table::omitted(
+        "source_connection_id_reservations",
+        "device-local connection IDs reserved to isolate credentials",
+        Unchanged,
+    ),
+    Table::omitted(
+        "source_connection_removals",
+        "device-local tickets paused after removing a connection",
+        Moves,
+    ),
+    Table::omitted(
+        "source_connection_status",
+        "device-local refresh scheduling and coverage",
+        Moves,
+    ),
+    Table::omitted(
+        "source_connection_tickets",
+        "device-local discovery affinity",
+        Moves,
+    ),
+    Table::omitted(
+        "source_connections",
+        "device-local settings and credential references",
+        Moves,
+    ),
+    Table::omitted(
+        "source_credential_env_reservations",
+        "device-local reserved credential override names",
+        Unchanged,
+    ),
+    Table::omitted(
+        "source_presentations",
+        "device-local copies of installed ticket source descriptions",
+        Unchanged,
+    ),
+]);
+
 mod conformance;
 mod connect_source;
 mod contract;
-mod conversation;
-mod credentials;
+pub(crate) mod conversation;
+pub(crate) mod credentials;
 mod engine;
 mod extension;
-mod freshness;
+pub(crate) mod freshness;
 pub(crate) mod github;
-mod github_integration;
+pub(crate) mod github_integration;
 mod presentation;
-mod publication;
+pub(crate) mod publication;
 mod refresh_activity;
 mod refresh_control;
 mod repository_routes;
 mod schedule;
 mod schema;
 mod takeover;
-mod tracking;
+pub(crate) mod tracking;
 
 use std::borrow::Cow;
 

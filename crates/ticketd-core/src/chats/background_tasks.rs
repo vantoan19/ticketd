@@ -17,6 +17,14 @@
 //! Chat keeps a notice for the next message to tell the harness (`chats.
 //! background_restart_notice`; sub-agents have their own).
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "chat_background_tasks",
+    "id, chat_id, native_id, run_id, kind, owner_sub_agent_id, tool_id, turn_id, state, stopped_by, stop_reason, title, command, summary, output_file, output_preview, detail, payload, position, started_at, ended_at, updated_at, exit_code",
+    Unchanged,
+).legacy_export_order(68)]);
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

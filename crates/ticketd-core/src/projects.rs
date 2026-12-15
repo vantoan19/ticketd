@@ -1,3 +1,18 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("project_checkouts", "project_id, path", Moves).legacy_export_order(20),
+    Table::exported_with_omissions(
+        "projects",
+        "id, name, path, remote, archived, workflow_guide_mode, workflow_guide_id, trashed_workflow_guide_id",
+        &[(
+            "archive_change",
+            "an identifier for the desktop's short-lived archive Undo",
+        )],
+        Moves,
+    ).legacy_export_order(19),
+]);
+
 use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};

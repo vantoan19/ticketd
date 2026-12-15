@@ -1,3 +1,12 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "evidence",
+    "number, id, ticket_id, kind, name, value, created_at, updated_at, editing_agent, versions",
+    Moves,
+)
+.legacy_export_order(32)]);
+
 use crate::{
     Error, GithubPullRequest, LinkedPullRequest, Workspace, history,
     provenance::{self, Kind},

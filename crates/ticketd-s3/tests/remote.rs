@@ -6,11 +6,12 @@ use std::io::Cursor;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use ticketd_core::s3::*;
-use ticketd_core::sync::remote::*;
+use ticketd_remote_storage::*;
+use ticketd_s3::*;
 
-use crate::support::s3_sim;
-use crate::support::s3_sim::{BUCKET, FakeCredentials, Fault, S3Sim, target};
+#[path = "support/s3_sim.rs"]
+mod s3_sim;
+use s3_sim::{BUCKET, FakeCredentials, Fault, S3Sim, target};
 
 /// A bucket, the credentials of one desktop, and the waits its adapter asked for.
 struct Bench {

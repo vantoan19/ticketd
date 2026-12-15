@@ -1,4 +1,19 @@
 //! The device-local record of which linked checkouts ticketd created.
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "chat_worktrees",
+        "Chat associations with checkouts owned by this device",
+        Unchanged,
+    ),
+    Table::omitted(
+        "managed_worktrees",
+        "device-local Git checkout paths and ownership evidence",
+        Unchanged,
+    ),
+]);
+
 use std::{
     fs::{self, File},
     io::Read,

@@ -19,7 +19,7 @@ use super::bucket_check::{self, BucketCheckError};
 use super::client::{S3Call, S3Client, refusal};
 use super::provider::{CredentialSource, S3Response, S3Target, S3TargetError, S3Transport, encode};
 use super::xml::{Listed, prefixes_page, versions_page};
-use crate::sync::remote::{
+use ticketd_remote_storage::{
     RemoteCapabilities, RemoteContent, RemoteError, RemoteFile, RemoteFolder, RemoteKey,
     RemoteKind, RemoteRevision, RemoteStorage, invalid_identifier, valid_identifier,
 };

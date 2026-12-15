@@ -42,12 +42,12 @@ pub(crate) fn add_update(
     existing_document_id: Option<String>,
     request_id: &str,
 ) -> Result<PlanUpdate, BridgeFailure> {
-    let update = update_of(
+    update_of(
         workspace
             .write(
                 Some(request_id),
                 WriteRequest::AddPlanUpdate {
-                    plan_id: plan_id.clone(),
+                    plan_id,
                     brief,
                     agent: None,
                     details,
@@ -55,14 +55,7 @@ pub(crate) fn add_update(
                 },
             )
             .map_err(BridgeFailure::from)?,
-    )?;
-    // Writing an update is seeing it: the author's own update is never "new".
-    // The update is already committed: a failed marker must not make the post look failed.
-    // The column marks it read the next time the Plan is viewed.
-    if let Err(error) = workspace.mark_plan_updates_read(&plan_id, &update.reported_at) {
-        tracing::warn!(%error, "could not mark a posted Plan update read");
-    }
-    Ok(update)
+    )
 }
 
 #[tauri::command(async)]
@@ -274,6 +267,7 @@ mod tests {
     #[test]
     fn an_update_is_added_edited_read_and_deleted_on_the_plan() {
         let (_dir, mut w, plan) = workspace();
+        w.act_as_local_person().unwrap();
         let update = add_update(&mut w, plan.clone(), "Shipped".into(), None, None, "r1").unwrap();
         assert_eq!(update.plan_id, plan);
         // The author's own update is already seen.
@@ -374,6 +368,7 @@ mod tests {
     #[test]
     fn unread_state_follows_the_mark_and_a_missing_plan_is_refused() {
         let (_dir, mut w, plan) = workspace();
+        w.act_as_local_person().unwrap();
         w.add_plan_update(&plan, "From an agent", Some("agent"), None, None)
             .unwrap();
         let record = w.plan_record(&plan).unwrap();

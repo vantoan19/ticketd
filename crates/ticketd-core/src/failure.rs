@@ -154,6 +154,7 @@ impl Error {
             Self::Migration { .. } => "migration",
             Self::MissingRelatedTicket => "missing_related_ticket",
             Self::NewerSchema(_) => "newer_schema",
+            Self::UnknownWorkspaceMigration(_) => "unknown_workspace_migration",
             Self::NoCheckoutFolder(_) => "no_checkout_folder",
             Self::NoDataDirectory => "no_data_directory",
             Self::NoReminder(_) => "no_reminder",
@@ -413,6 +414,7 @@ impl Error {
             | Self::SyncFileIdentityCollision
             | Self::Sync(_)
             | Self::NewerSchema(_)
+            | Self::UnknownWorkspaceMigration(_)
             | Self::DevWorkspaceMigrationBlocked { .. }
             | Self::ChatJournal(_) => FailureKind::Failed,
         }

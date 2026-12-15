@@ -1,6 +1,17 @@
 //! Change capture: every write to synced content marks its owning record dirty
 //! in the writing transaction, whichever process made the write.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "sync_capture",
+        "device-local Workspace sync state",
+        Unchanged,
+    ),
+    Table::omitted("sync_dirty", "device-local Workspace sync state", Unchanged),
+]);
+
 use rusqlite::{Connection, params, types::FromSql};
 use serde::{Deserialize, Serialize};
 

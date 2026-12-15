@@ -17,7 +17,7 @@ use aws_smithy_runtime_api::client::identity::Identity;
 use super::provider::{CredentialSource, S3Request, S3Response, S3Target, S3Transport};
 use super::xml::{ErrorBody, error_body};
 use super::{AwsCliError, S3TransportError};
-use crate::sync::remote::RemoteError;
+use ticketd_remote_storage::RemoteError;
 
 const MAX_RETRIES: u32 = 4;
 /// The longest `Retry-After` a call waits out itself.

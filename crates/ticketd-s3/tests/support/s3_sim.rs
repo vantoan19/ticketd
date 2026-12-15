@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
-use ticketd_core::s3::*;
+use ticketd_s3::*;
 
 pub const BUCKET: &str = "ticketd-test";
 pub const REGION: &str = "us-east-1";

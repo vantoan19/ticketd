@@ -3,6 +3,21 @@
 //! order; `automation_advance` moves a started run along, and `automation_endings`
 //! decides how it ends.
 
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported(
+        "automation_run_steps",
+        "run_id, position, step_id, status, reason, chat_id, started_at, ended_at",
+        Moves,
+    ).legacy_export_order(72),
+    Table::exported(
+        "automation_runs",
+        "id, automation_id, event_id, event, ticket_id, definition, status, reason, attention_cleared, created_at, started_at, ended_at",
+        Moves,
+    ).legacy_export_order(71),
+]);
+
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

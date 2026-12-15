@@ -20,6 +20,24 @@
 //! ticket's content, status or ownership, and it has no grace period.
 //! A rate limit is *delayed*, not unavailable.
 
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported_with_omissions(
+    "source_status",
+    "provider, last_attempt_at, last_refreshed_at, error_code, error_message, failing_since, retry_after, last_checked_tickets",
+    &[
+        (
+            "partial_message",
+            "the last run's partial-read message, as documented in docs/contracts/export.md",
+        ),
+        (
+            "read_partitions",
+            "which repositories the last runs covered; refresh bookkeeping like the partial-read message",
+        ),
+    ],
+    Moves,
+).legacy_export_order(51)]);
+
 use super::github_integration::GithubRefreshJob;
 use std::collections::{BTreeSet, HashSet};
 

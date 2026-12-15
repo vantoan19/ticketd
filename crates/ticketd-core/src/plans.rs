@@ -1,3 +1,15 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("plan_documents", "plan_id, document_id", Moves).legacy_export_order(22),
+    Table::exported(
+        "plans",
+        "id, name, archived, purpose, spec_document_id",
+        Moves,
+    )
+    .legacy_export_order(21),
+]);
+
 use std::collections::BTreeMap;
 
 use crate::plan_work::{self, PlanFlow, PlanWork, PlanWorkGroup, PlanWorkSummary};

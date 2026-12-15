@@ -6,6 +6,100 @@
 //! terminal outcome are separate writes, so a saved message is never mistaken for a
 //! delivered or completed one. Nothing here dispatches work.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "chat_changes",
+        "a change feed the interface polls, not content",
+        Unchanged,
+    ),
+    Table::exported(
+        "chat_interactions",
+        "id, chat_id, position, turn_id, sub_agent_id, kind, tool_id, native_request_id, prompt, reason, state, response, asked_at, resolved_at",
+        Unchanged,
+    ).legacy_export_order(64),
+    Table::omitted(
+        "chat_link_observations",
+        "device-local write-link observation log materialized into Chat and sub-agent links",
+        Unchanged,
+    ),
+    Table::exported(
+        "chat_link_suppressions",
+        "chat_id, kind, target_id",
+        Unchanged,
+    ).legacy_export_order(57),
+    Table::exported("chat_links", "chat_id, kind, target_id", Unchanged).legacy_export_order(55),
+    Table::exported(
+        "chat_messages",
+        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note, queue_position, native_sub_agent_run_id",
+        Unchanged,
+    ).legacy_export_order(61),
+    Table::exported(
+        "chat_notices",
+        "id, chat_id, position, text, from_harness, created_at, sub_agents_stopped",
+        Unchanged,
+    ).legacy_export_order(65),
+    Table::omitted(
+        "chat_record_writes",
+        "bookkeeping for crediting CLI writes to Chat Turns and sub-agents",
+        Unchanged,
+    ),
+    Table::exported(
+        "chat_sessions",
+        "id, chat_id, position, native_session_id, origin, started_at",
+        Unchanged,
+    ).legacy_export_order(59),
+    Table::exported(
+        "chat_sub_agent_link_suppressions",
+        "chat_id, sub_agent_id, ticket_id",
+        Unchanged,
+    ).legacy_export_order(58),
+    Table::exported(
+        "chat_sub_agent_links",
+        "chat_id, sub_agent_id, ticket_id",
+        Unchanged,
+    ).legacy_export_order(56),
+    Table::exported(
+        "chat_submission_attempts",
+        "id, chat_id, message_id, intent, delivery, turn_id, detail, decision, recorded_at",
+        Unchanged,
+    ).legacy_export_order(62),
+    Table::exported(
+        "chat_tools",
+        "id, chat_id, position, turn_id, sub_agent_id, name, input, state, output, output_truncated, started_at",
+        Unchanged,
+    ).legacy_export_order(63),
+    Table::exported(
+        "chat_turns",
+        "id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent",
+        Unchanged,
+    ).legacy_export_order(60),
+    Table::exported_with_omissions(
+        "chats",
+        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom",
+        &[
+            (
+                "changes_trimmed_through",
+                "bookkeeping of the Chat change feed",
+            ),
+            (
+                "silent_link_change_seq",
+                "bookkeeping of silent Chat link changes for live session context",
+            ),
+            ("marked_unread", "what this device's person has read"),
+            ("pinned", "this device's Chat list preference"),
+            ("read_through", "what this device's person has read"),
+            (
+                "read_through_position",
+                "what this device's person has read",
+            ),
+            ("seen_through", "what this device's person has read"),
+        ],
+        Unchanged,
+    ).legacy_export_order(54),
+]);
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
@@ -24,7 +118,7 @@ pub use attachments::{
 };
 pub(crate) mod auto_link;
 pub(crate) use credit::migrate as migrate_credit;
-mod credit;
+pub(crate) mod credit;
 pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };

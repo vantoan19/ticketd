@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use super::client::{S3Call, S3Client, ended_session_on_head, error_of, refusal};
 use super::provider::{CredentialSource, S3Response, S3Target, S3Transport};
 use super::xml::{versioning_status, versions_page};
-use crate::sync::remote::RemoteError;
+use ticketd_remote_storage::RemoteError;
 
 /// The key of the check's object, after the prefix.
 const PROBE: &str = ".ticketd-bucket-check";

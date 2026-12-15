@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ChatJournalCutoff, Error, FORMAT_VERSION, SettledChatJournalCutoff, Workspace, backup,
-    backup_archive, backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
+    ChatJournalCutoff, Error, SettledChatJournalCutoff, Workspace, backup, backup_archive,
+    backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
 };
 
 /// The installed Workspace's safety copy and any warning about the final directory sync.
@@ -349,8 +349,12 @@ impl Workspace {
         };
         session::configure(&current)?;
         let version: i64 = current.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > FORMAT_VERSION {
-            return Err(Error::NewerSchema(version));
+        // A damaged ledger can be the reason for restoring. Preserve the existing
+        // Workspace when its compatibility markers identify a newer build.
+        if let Err(error @ (Error::NewerSchema(_) | Error::UnknownWorkspaceMigration(_))) =
+            crate::format::needs_upgrade(&current, version)
+        {
+            return Err(error);
         }
         let local_recovery = backup
             .parent()
