@@ -61,6 +61,14 @@ export function commandNames(sources) {
 }
 
 export function compareNames(title, rust, typescript) {
+  const duplicate = typescript.find(
+    (name, index) => typescript.indexOf(name) !== index,
+  );
+  if (duplicate) {
+    throw new Error(
+      `${title} differ. Duplicate entries in TypeScript: ${duplicate}.`,
+    );
+  }
   const missing = [...new Set(rust)]
     .filter((name) => !typescript.includes(name))
     .sort();

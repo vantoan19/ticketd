@@ -53,3 +53,13 @@ test("a one-sided command or failure code fails the contract comparison", () => 
     );
   }
 });
+
+test("duplicate client failure codes fail while Rust producers can share a code", () => {
+  for (const title of ["Desktop failure codes", "Chat failure codes"]) {
+    compareNames(title, ["shared", "shared"], ["shared"]);
+    assert.throws(
+      () => compareNames(title, ["shared"], ["shared", "shared"]),
+      /Duplicate entries in TypeScript: shared/,
+    );
+  }
+});
