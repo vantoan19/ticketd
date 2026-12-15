@@ -212,9 +212,7 @@ export function GraphNodeCard({
       ref={ref}
       type="button"
       // The visible parts are separate spans; name them as one phrase.
-      aria-label={
-        [reference, title].filter(Boolean).join(" ") + (meta ? `, ${meta}` : "")
-      }
+      aria-label={[reference, meta, title].filter(Boolean).join(" ")}
       data-variant={variant}
       data-slot="graph-node"
       data-selected={selected || undefined}
