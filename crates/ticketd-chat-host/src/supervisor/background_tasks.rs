@@ -585,23 +585,7 @@ impl Supervisor {
         &mut self,
         sub_agent: &str,
     ) -> Vec<StopBackgroundTaskRequest> {
-        let mut owners: HashSet<String> = HashSet::from([sub_agent.to_owned()]);
-        // Nested sub-agents hang from it through their parents.
-        loop {
-            let before = owners.len();
-            for (native, note) in &self.sub_agent_notes {
-                if note
-                    .parent
-                    .as_ref()
-                    .is_some_and(|parent| owners.contains(parent))
-                {
-                    owners.insert(native.clone());
-                }
-            }
-            if owners.len() == before {
-                break;
-            }
-        }
+        let owners = self.sub_agents.descendants(sub_agent);
         self.stop_requests_for(Some(&owners), TaskStop::Person)
     }
 
