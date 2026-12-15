@@ -18,7 +18,7 @@ use link_context::{ContextRefreshScope, LinkContext, SessionContext};
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -252,6 +252,8 @@ struct FinishedOpen {
     context: Result<Option<String>, String>,
     previous_context: Option<ChatContextRecord>,
     task_runs: HashMap<String, ChatBackgroundTaskRuns>,
+    worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
+    silent_link_seq: Option<i64>,
 }
 
 struct Runtime {
@@ -291,13 +293,11 @@ struct Opening {
     deadline: Instant,
     generation: RuntimeGeneration,
     execution_folder: String,
-    worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
     origin: ChatSessionOrigin,
     native_session: Option<NativeSessionId>,
     preamble: Option<String>,
     reply: Option<Reply<()>>,
     context_changed: Option<ContextRefreshScope>,
-    silent_link_seq: Option<i64>,
     start_claimed: Arc<AtomicBool>,
     worker: JoinHandle<()>,
 }
@@ -2075,52 +2075,8 @@ impl Supervisor {
             }
             return;
         };
-        let folder = PathBuf::from(&chat.execution_folder);
-        let admission = self.core(|core| {
-            if core.chat_worktree_id(&chat.id)?.is_some()
-                && !core.chat_execution_folder_available(chat)?
-            {
-                return Err(Error::Worktree(
-                    "the Chat's folder is unavailable. Restore it, or pick another folder"
-                        .to_owned(),
-                ));
-            }
-            core.admit_managed_worktree_runtime(&folder)
-        });
-        let (folder, worktree_use) = match admission {
-            Ok(admission) => admission,
-            Err(error) => {
-                let problem = Problem {
-                    kind: crate::ProblemKind::Other,
-                    message: error.to_string(),
-                    detail: None,
-                    resets_at: None,
-                };
-                self.pause(ChatProblem::OpenFailed {
-                    problem: problem.clone(),
-                    native_resume: origin == ChatSessionOrigin::NativeResume,
-                });
-                if let Some(reply) = reply {
-                    let _ = reply.send(Err(HostError::Harness(problem)));
-                }
-                return;
-            }
-        };
-        // Read for every session. A resumed native session is given it only when it
-        // differs from what the Chat's sessions were last given (see `on_opened`).
         let source = self.context.clone();
-        let silent_link_seq = self
-            .core(|core| core.chat_silent_link_change_seq(&chat.id))
-            .ok();
         let generation = RuntimeGeneration(NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed));
-        // A Chat the person took over from a run is ordinary from here on, whether it
-        // resumes the agent's session or, because the run never got one, opens a fresh
-        // one: neither keeps the agent's settings. Unreadable is taken as taken over:
-        // the person's own settings are the safe ones to send.
-        let taken_over = self.unattended.is_none()
-            && self
-                .core(|core| core.chat_ran_an_automation_agent(&chat.id))
-                .unwrap_or(true);
         let native_session = match &session {
             SessionStart::Resume(id) => Some(id.clone()),
             SessionStart::New => None,
@@ -2128,7 +2084,7 @@ impl Supervisor {
         let mut request = OpenRequest {
             generation,
             chat_id: chat.id.clone(),
-            working_directory: folder,
+            working_directory: PathBuf::from(&chat.execution_folder),
             // The person's picks for this session, new or resumed; what the Chat ran
             // with before is in `recorded_settings`.
             settings: self.permissions.start_picks(),
@@ -2136,7 +2092,7 @@ impl Supervisor {
             recorded_settings: self.permissions.recorded().cloned(),
             unattended: self.unattended.as_ref().map(|run| run.settings.clone()),
             ticketd_cli: None,
-            taken_over,
+            taken_over: false,
         };
         let start_claimed = Arc::new(AtomicBool::new(false));
         let worker_start = start_claimed.clone();
@@ -2144,10 +2100,65 @@ impl Supervisor {
         let open_done = self.open_done.clone();
         let chat_span = self.span.clone();
         let lifecycle = self.lifecycle.clone();
-        let worker_use = worktree_use.clone();
+        let workspace_generation = self.workspace_generation;
         let open_workspace = self.open_workspace.clone();
+        let admission_chat = chat.clone();
         let worker = tokio::spawn(
             async move {
+                let open_admission_workspace = open_workspace.clone();
+                let ordinary_chat = request.unattended.is_none();
+                let admission = tokio::task::spawn_blocking(move || {
+                    let workspace = open_admission_workspace()?;
+                    if workspace.chat_worktree_id(&admission_chat.id)?.is_some()
+                        && !workspace.chat_execution_folder_available(&admission_chat)?
+                    {
+                        return Err(Error::Worktree(
+                            "the Chat's folder is unavailable. Restore it, or pick another folder"
+                                .to_owned(),
+                        ));
+                    }
+                    let (folder, worktree_use) = workspace.admit_managed_worktree_runtime(
+                        Path::new(&admission_chat.execution_folder),
+                    )?;
+                    // Compare the saved sequence when a native session resumes.
+                    let silent_link_seq = workspace
+                        .chat_silent_link_change_seq(&admission_chat.id)
+                        .ok();
+                    // If a person took over a run, the next session uses their own settings.
+                    let taken_over = ordinary_chat
+                        && workspace
+                            .chat_ran_an_automation_agent(&admission_chat.id)
+                            .unwrap_or(true);
+                    Ok((folder, worktree_use, silent_link_seq, taken_over))
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result.map_err(|error| error.to_string()));
+                let (folder, worker_use, silent_link_seq, taken_over) = match admission {
+                    Ok(admission) => admission,
+                    Err(message) => {
+                        let (accepted, _) = oneshot::channel();
+                        let _ = open_done.send(FinishedOpen {
+                            generation,
+                            result: Err(Problem {
+                                kind: crate::ProblemKind::Other,
+                                message,
+                                detail: None,
+                                resets_at: None,
+                            }),
+                            accepted,
+                            context: Ok(None),
+                            previous_context: None,
+                            task_runs: HashMap::new(),
+                            worktree_use: None,
+                            silent_link_seq: None,
+                        });
+                        return;
+                    }
+                };
+                request.working_directory = folder;
+                request.taken_over = taken_over;
+
                 // Reading the context runs the CLI and can take seconds: off the async threads.
                 let context = match source {
                     Some(source) => tokio::task::spawn_blocking(move || source(&chat_id))
@@ -2179,7 +2190,9 @@ impl Supervisor {
                 })
                 .await
                 .unwrap_or_default();
-                if worker_start.swap(true, Ordering::SeqCst) {
+                if !lifecycle.serves_workspace_generation(workspace_generation)
+                    || worker_start.swap(true, Ordering::SeqCst)
+                {
                     return;
                 }
                 let chat_id = request.chat_id.clone();
@@ -2195,6 +2208,8 @@ impl Supervisor {
                     context,
                     previous_context,
                     task_runs,
+                    worktree_use: worker_use.clone(),
+                    silent_link_seq,
                 });
                 // The old worker may have timed out waiting for this open. Close a
                 // late process before allowing a replacement worker to start.
@@ -2214,13 +2229,11 @@ impl Supervisor {
             deadline: Instant::now() + HARNESS_CALL_TIMEOUT,
             generation,
             execution_folder: chat.execution_folder.clone(),
-            worktree_use,
             origin,
             native_session,
             preamble,
             reply,
             context_changed: None,
-            silent_link_seq,
             start_claimed,
             worker,
         });
@@ -3348,6 +3361,8 @@ impl Supervisor {
             context,
             previous_context,
             task_runs,
+            worktree_use,
+            silent_link_seq,
         } = opened;
         let Some(opening) = self
             .opening
@@ -3360,19 +3375,18 @@ impl Supervisor {
             Ok(opened) => {
                 self.permissions.opened();
                 self.task_runs = task_runs;
-                let silent_changed_since_context =
-                    match (&previous_context, opening.silent_link_seq) {
-                        (Some(previous), Some(seq)) => {
-                            let baseline = previous.silent_link_seq.unwrap_or(previous.position);
-                            seq > baseline
-                        }
-                        (Some(_), None) => true,
-                        _ => false,
-                    };
+                let silent_changed_since_context = match (&previous_context, silent_link_seq) {
+                    (Some(previous), Some(seq)) => {
+                        let baseline = previous.silent_link_seq.unwrap_or(previous.position);
+                        seq > baseline
+                    }
+                    (Some(_), None) => true,
+                    _ => false,
+                };
                 self.runtime = Some(Runtime {
                     generation,
                     execution_folder: opening.execution_folder,
-                    worktree_use: opening.worktree_use,
+                    worktree_use,
                     run: Uuid::new_v4().to_string(),
                     handle: opened.runtime,
                     events: opened.events,
@@ -3387,7 +3401,7 @@ impl Supervisor {
                     context: None,
                     links: SessionContext::new(
                         previous_context.map(|previous| previous.input),
-                        opening.silent_link_seq,
+                        silent_link_seq,
                     ),
                     compacted_at: None,
                     settings: permissions::RuntimeSettings::default(),
@@ -3402,7 +3416,7 @@ impl Supervisor {
                             if opening.origin == ChatSessionOrigin::NativeResume
                                 && !silent_changed_since_context
                                 && self.links.given(&runtime.links) == Some(context.as_str()) => {}
-                        Ok(Some(context)) => self.links.set(context, opening.silent_link_seq),
+                        Ok(Some(context)) => self.links.set(context, silent_link_seq),
                         Ok(None) => self.links.clear(&mut runtime.links),
                         Err(error) => {
                             if silent_changed_since_context {
@@ -5710,6 +5724,44 @@ mod tests {
         let generation = opened.generation;
         supervisor.on_opened(opened);
         generation
+    }
+
+    #[tokio::test]
+    async fn close_cancels_initial_open_while_its_workspace_checkout_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let open_workspace = supervisor.open_workspace.clone();
+        let (entered, waiting) = oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(Some((entered, blocked)));
+        supervisor.open_workspace = Arc::new(move || {
+            let gate = gate.lock().unwrap().take();
+            if let Some((entered, blocked)) = gate {
+                entered.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(10)).map_err(|_| {
+                    Error::ChatJournal("initial open did not yield during checkout".into())
+                })?;
+                return Err(Error::ChatJournal(
+                    "test released the cancelled checkout".into(),
+                ));
+            }
+            open_workspace()
+        });
+        let (reply, result) = oneshot::channel();
+
+        supervisor.open(
+            &chat,
+            SessionStart::New,
+            ChatSessionOrigin::New,
+            None,
+            Some(reply),
+        );
+        waiting.await.unwrap();
+        assert_eq!(supervisor.stop_runtime(StopReason::TurnedOff).await, None);
+        assert!(matches!(result.await.unwrap(), Err(HostError::Quitting)));
+        release.send(()).unwrap();
+        assert!(supervisor.opening.is_none());
+        assert!(supervisor.runtime.is_none());
     }
 
     #[tokio::test]

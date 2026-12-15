@@ -431,14 +431,34 @@ impl Supervisor {
             }
             return;
         }
-        let chat = match self.core(|core| core.chat(&self.chat_id)) {
-            Ok(chat) if !chat.trashed => chat,
+        let open_workspace = self.open_workspace.clone();
+        let chat_id = self.chat_id.clone();
+        let lookup = tokio::task::spawn_blocking(move || open_workspace()?.chat(&chat_id));
+        let result = self.drive(lookup).await;
+        // Off or Restore can start while the previous runtime is gone and the
+        // Workspace checkout is still waiting.
+        if !self
+            .lifecycle
+            .serves_workspace_generation(self.workspace_generation)
+        {
+            self.hold_queue();
+            if let Some(value) = self.permissions.start.permission.clone() {
+                let _ = self.record_permission(&value);
+            }
+            self.direct = direct;
+            self.resend = resend;
+            return;
+        }
+        let chat = match result {
+            Ok(Ok(chat)) if !chat.trashed => chat,
             result => {
                 self.hold_queue();
-                if let Err(error) = result
-                    && !is_refusal(&error)
-                {
-                    self.journal.fail(error.to_string());
+                match result {
+                    Ok(Err(error)) if !is_refusal(&error) => {
+                        self.journal.fail(error.to_string());
+                    }
+                    Err(error) => self.journal.fail(error.to_string()),
+                    _ => {}
                 }
                 return;
             }
