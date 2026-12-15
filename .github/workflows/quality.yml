@@ -184,7 +184,7 @@ jobs:
         if: matrix.shard == 1
         run: npm run build
       - name: Build and check the GitHub Pages site
-        if: matrix.shard == 1
+        if: matrix.shard == 2
         run: |
           npm run build:docs
           node apps/docs/check-pages.mjs
