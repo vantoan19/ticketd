@@ -937,7 +937,16 @@ impl Supervisor {
                 Ok(request)
             })
             .await?;
-        let refusal = if !self
+        let storage_failure = self.journal.failure().cloned().or_else(|| {
+            let report = self.journal.confirmation();
+            report
+                .failure
+                .clone()
+                .or_else(|| report.admission_failure.clone())
+        });
+        let refusal = if let Some(error) = storage_failure {
+            Some(HostError::StorageFailed(error))
+        } else if !self
             .lifecycle
             .serves_workspace_generation(self.workspace_generation)
         {
