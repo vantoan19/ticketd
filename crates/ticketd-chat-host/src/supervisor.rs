@@ -1559,9 +1559,6 @@ impl Supervisor {
     async fn resume_queue(&mut self) -> Result<(), HostError> {
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
-        if self.journal.waiting_for_admission() {
-            return Err(HostError::Working);
-        }
         if self.saving() && self.queue_paused {
             if !matches!(
                 self.problem,
@@ -1576,6 +1573,9 @@ impl Supervisor {
             // Resume is already available after a failed native reopen. Save its
             // pause before applying the person's newer request to run the queue.
             self.wait_for_save_bounded().await?;
+        }
+        if self.journal.waiting_for_admission() {
+            return Err(HostError::Working);
         }
         let chat = self.chat_id.clone();
         self.write_workspace_command(move |core| core.set_chat_queue_paused(&chat, false))
