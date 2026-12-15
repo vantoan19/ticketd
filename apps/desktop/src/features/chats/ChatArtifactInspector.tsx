@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -454,7 +453,6 @@ export function ChatArtifactInspector({
   const [quickLook, setQuickLook] = useState(false);
   if (quickLook && !previewingFile) setQuickLook(false);
   useBackLayer(quickLook, () => setQuickLook(false));
-  const quickLookTitle = useId();
   const previewControl = useRef<HTMLButtonElement>(null);
   const modalOpen = useRef(false);
   const returnPosition = useRef<{
@@ -612,8 +610,11 @@ export function ChatArtifactInspector({
       ref={setInspectorRoot}
       open
       role={quickLook ? "dialog" : "region"}
-      aria-label={quickLook ? undefined : "Artifact inspector reader"}
-      aria-labelledby={quickLook ? quickLookTitle : undefined}
+      aria-label={
+        quickLook
+          ? `Quick Look: ${stageTab?.title}`
+          : "Artifact inspector reader"
+      }
       aria-modal={quickLook || undefined}
       data-chat-quick-look={quickLook ? "" : undefined}
       onCancel={(event) => {
@@ -648,10 +649,7 @@ export function ChatArtifactInspector({
     >
       <div className="detail-header inspect-header">
         {quickLook ? (
-          <h2 id={quickLookTitle} className="ui-section-title truncate">
-            <span className="sr-only">Quick Look: </span>
-            {stageTab?.title}
-          </h2>
+          <h2 className="ui-section-title truncate">{stageTab?.title}</h2>
         ) : (
           <button
             type="button"

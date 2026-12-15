@@ -1938,13 +1938,16 @@ export function ChatDetail({
   const fileOpener = useRef<{
     chatId: string;
     element?: HTMLElement;
+    card?: HTMLElement;
     taskId?: string;
     transcript?: { element: HTMLElement; top: number };
   } | null>(null);
   const restoreFileFocus = useCallback(() => {
     const origin =
       fileOpener.current?.chatId === id ? fileOpener.current : null;
-    const element = origin?.element;
+    const element = origin?.element?.isConnected
+      ? origin.element
+      : origin?.card?.querySelector<HTMLElement>("button, a[href]");
     if (origin?.transcript?.element.isConnected) {
       origin.transcript.element.scrollTop = origin.transcript.top;
     }
@@ -1969,6 +1972,7 @@ export function ChatDetail({
   const openPreview = useCallback<OpenChatFile>(
     (file, opener, messageFiles = []) => {
       const scroller = opener?.closest<HTMLElement>(".chat-scroll");
+      const card = opener?.closest<HTMLElement>("[data-chat-file-opener]");
       const transcript =
         tabs.snapshot().active &&
         fileOpener.current?.chatId === id &&
@@ -1978,6 +1982,7 @@ export function ChatDetail({
       fileOpener.current = {
         chatId: id,
         ...(opener && { element: opener }),
+        ...(card && { card }),
         ...(transcript && { transcript }),
         ...(file.kind === "background-task" &&
           opener?.dataset.chatTaskId === file.taskId && {
