@@ -10123,7 +10123,7 @@ mod background {
             let individual = f.host.stop_background_task(&f.chat.id, "held");
             let whole_chat = async {
                 eventually(|| stops(&f) == ["held"]).await;
-                timeout(Duration::from_secs(3), async {
+                tokio::time::timeout(Duration::from_secs(3), async {
                     if quit {
                         f.fake.script_interrupt(InterruptOutcome::Unconfirmed);
                         assert!(f.host.quit().await.is_empty());

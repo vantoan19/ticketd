@@ -1000,8 +1000,12 @@ impl ChatHost {
         change: Option<ChatInputChange>,
     ) -> Result<ChatInputReceipt, HostError> {
         self.serving()?;
-        self.route_io(|host| host.refresh_journal_workspace())
-            .await?;
+        // A reply to a live Automation reserves its takeover before yielding
+        // unless this Workspace actually needs recovery.
+        if self.settings(chat_id).is_none() || self.journal_needs_rebind()? {
+            self.route_io(|host| host.refresh_journal_workspace())
+                .await?;
+        }
         let generation = self.workspace_generation();
         if self.check_agent_cleanup(chat_id).is_err()
             && let Some(command_id) = command_id
@@ -1578,18 +1582,23 @@ impl ChatHost {
         Ok(())
     }
 
-    /// External replacement can leave this host alive at the same path. Before routing
-    /// to the replacement, detach supervisors and recover its own generation.
-    pub(crate) fn refresh_journal_workspace(&self) -> Result<(), HostError> {
+    fn journal_needs_rebind(&self) -> Result<bool, HostError> {
         let checking = match self.inner.journal_rebind.try_read() {
             Ok(checking) => checking,
             Err(TryLockError::Poisoned(error)) => error.into_inner(),
             Err(TryLockError::WouldBlock) => return Err(HostError::Restoring),
         };
-        if !self.inner.persistence.needs_rebind()? {
+        let needs_rebind = self.inner.persistence.needs_rebind();
+        drop(checking);
+        Ok(needs_rebind?)
+    }
+
+    /// External replacement can leave this host alive at the same path. Before routing
+    /// to the replacement, detach supervisors and recover its own generation.
+    pub(crate) fn refresh_journal_workspace(&self) -> Result<(), HostError> {
+        if !self.journal_needs_rebind()? {
             return Ok(());
         }
-        drop(checking);
         let _rebind = self
             .inner
             .journal_rebind
@@ -2600,8 +2609,19 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn quit_does_not_wait_for_a_replacement_workspaces_locked_writer() {
-        let (dir, host, _, _) = running_automation(1);
+    async fn quit_does_not_wait_for_a_replacement_workspaces_checkout() {
+        let checkout = Arc::new(Mutex::new(None));
+        let (dir, host, _, _) = running_automation_with_checkout(1, Vec::new(), {
+            let checkout = checkout.clone();
+            move || {
+                let delayed: Option<(oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)> =
+                    checkout.lock().unwrap().take();
+                if let Some((entered, released)) = delayed {
+                    let _ = entered.send(());
+                    let _ = released.recv();
+                }
+            }
+        });
         let path = dir.path().join("workspace.sqlite3");
         let backup = dir.path().join("before.sqlite3");
         host.workspace().unwrap().backup(&backup).unwrap();
@@ -2609,31 +2629,23 @@ mod tests {
             .unwrap()
             .exclusive(|path| Workspace::restore(path, &backup))
             .unwrap();
-        let writer = rusqlite::Connection::open(&path).unwrap();
-        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-
-        let generation = host.workspace_generation();
+        let (entered, checking_out) = oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        *checkout.lock().unwrap() = Some((entered, released));
         let reopening = host.clone();
         let recovery = tokio::task::spawn_blocking(move || reopening.refresh_journal_workspace());
-        timeout(CLOSE_TIMEOUT, async {
-            while host.workspace_generation() == generation {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("journal recovery started");
-        assert!(!recovery.is_finished());
+        timeout(CLOSE_TIMEOUT, checking_out).await.unwrap().unwrap();
 
         let quitting = tokio::spawn(async move { host.quit().await });
         let stopped = timeout(Duration::from_secs(1), quitting).await;
-        writer.execute_batch("COMMIT").unwrap();
+        release.send(()).unwrap();
         assert!(
             stopped
                 .expect("Quit did not wait for recovery")
                 .unwrap()
                 .is_empty()
         );
-        recovery.await.unwrap().unwrap();
+        assert!(matches!(recovery.await.unwrap(), Err(HostError::Quitting)));
     }
 
     #[tokio::test]

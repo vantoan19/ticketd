@@ -183,6 +183,8 @@ async fn input_buffered_before_a_background_only_stop_waits_for_explicit_resume(
         started_event("background", None),
     );
     supervisor.wait_for_save().await.unwrap();
+    let mut confirmations = supervisor.persistence.confirmations();
+    let before_stop = confirmations.borrow().committed;
 
     let (commands, receiver) = CommandSender::channel(1);
     supervisor.commands = receiver;
@@ -222,6 +224,16 @@ async fn input_buffered_before_a_background_only_stop_waits_for_explicit_resume(
         while !workspace.chat(&chat.id).unwrap().queue_paused {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    })
+    .await
+    .unwrap();
+    timeout(Duration::from_secs(5), async {
+        drop(
+            confirmations
+                .wait_for(|save| save.committed > before_stop)
+                .await
+                .unwrap(),
+        );
     })
     .await
     .unwrap();

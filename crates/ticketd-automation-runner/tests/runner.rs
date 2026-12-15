@@ -214,7 +214,13 @@ impl Fixture {
     async fn agent_working(&self) -> Ticket {
         let ticket = self.tag("Fix login");
         self.tick().await;
-        assert_eq!(self.runs()[0].status, AutomationRunStatus::Running);
+        let runs = self.runs();
+        assert_eq!(
+            runs[0].status,
+            AutomationRunStatus::Running,
+            "{:?}",
+            runs[0].reason
+        );
         ticket
     }
 

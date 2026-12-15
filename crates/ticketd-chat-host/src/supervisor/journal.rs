@@ -480,6 +480,8 @@ impl Supervisor {
         let lease = Arc::new(AtomicBool::new(false));
         let worker_lease = lease.clone();
         let (reply, mut answer) = oneshot::channel();
+        // SQLite's wall-clock wait still runs when Tokio's test clock is paused.
+        let write_deadline = std::time::Instant::now() + INPUT_CHECKOUT_TIMEOUT;
         let deadline = Instant::now() + INPUT_CHECKOUT_TIMEOUT;
         #[cfg(test)]
         let before_claimed_write = if matches!(access, WorkspaceAccess::Write) {
@@ -500,7 +502,9 @@ impl Supervisor {
                         "The Workspace changed while saving Chat input.".into(),
                     ));
                 }
-                if Instant::now() >= deadline || worker_lease.swap(true, Ordering::SeqCst) {
+                if std::time::Instant::now() >= write_deadline
+                    || worker_lease.swap(true, Ordering::SeqCst)
+                {
                     return Err(HostError::Working);
                 }
                 #[cfg(test)]
@@ -508,7 +512,7 @@ impl Supervisor {
                     before_claimed_write();
                 }
                 Ok(match busy_timeout {
-                    Some(wait) => workspace.try_chat_write_before(wait, deadline.into_std(), call),
+                    Some(wait) => workspace.try_chat_write_before(wait, write_deadline, call),
                     None => call(&mut workspace),
                 })
             })();
