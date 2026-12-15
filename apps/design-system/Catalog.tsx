@@ -29,7 +29,7 @@ export function Overview() {
         </a>
         <a href={button} target="_parent">
           <div aria-hidden="true">
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="ghost" size="sm">
               <span>Cancel</span>
             </Button>
             <Button asChild size="sm">

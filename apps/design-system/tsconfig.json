@@ -1,5 +1,6 @@
 {
   "extends": "../desktop/tsconfig.json",
+  "exclude": [],
   "include": [
     ".storybook",
     "*.ts",
