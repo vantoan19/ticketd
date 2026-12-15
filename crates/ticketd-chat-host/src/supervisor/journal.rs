@@ -77,6 +77,7 @@ pub(super) struct Journal {
     deferred: VecDeque<DeferredObservation>,
     admission_retry_at: Option<Instant>,
     admission: Option<JoinHandle<Result<Admission, String>>>,
+    admission_recheck: Option<JoinHandle<Result<(), String>>>,
     input_checkout: Option<JoinHandle<()>>,
     admission_unconfirmed: bool,
     /// A refused attempt left an intact FIFO that Retry storage can admit.
@@ -95,6 +96,7 @@ impl Journal {
             deferred: VecDeque::new(),
             admission_retry_at: None,
             admission: None,
+            admission_recheck: None,
             input_checkout: None,
             admission_unconfirmed: false,
             retained_prefix: false,
@@ -212,6 +214,12 @@ impl Journal {
 
     pub(super) fn fail(&mut self, detail: String) {
         self.storage_failed = Some(detail);
+    }
+
+    pub(super) fn rechecking_admission(&self) -> bool {
+        self.admission_recheck
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
     }
 
     pub(super) fn input_checkout_running(&self) -> bool {
@@ -787,16 +795,26 @@ impl Supervisor {
     }
 
     async fn recheck_admission(&mut self) -> Result<(), HostError> {
-        if self.journal.confirmation().admission_failure.is_none() {
-            return Ok(());
+        let mut recheck = match self.journal.admission_recheck.take() {
+            Some(task) => task,
+            None => {
+                if self.journal.confirmation().admission_failure.is_none() {
+                    return Ok(());
+                }
+                let persistence = self.persistence.clone();
+                spawn_blocking(move || persistence.retry_admission())
+            }
+        };
+        match self.drive(timeout(CLOSE_TIMEOUT, &mut recheck)).await {
+            Ok(result) => result
+                .map_err(|_| HostError::Quitting)?
+                .map_err(HostError::StorageFailed),
+            Err(_) => {
+                // Retry observes this checkout's actual result before starting another.
+                self.journal.admission_recheck = Some(recheck);
+                Err(HostError::Working)
+            }
         }
-        let persistence = self.persistence.clone();
-        let recheck = spawn_blocking(move || persistence.retry_admission());
-        self.drive(timeout(CLOSE_TIMEOUT, recheck))
-            .await
-            .map_err(|_| HostError::Working)?
-            .map_err(|_| HostError::Quitting)?
-            .map_err(HostError::StorageFailed)
     }
 
     pub(super) async fn recover_pending_storage(&mut self) -> Result<(), HostError> {

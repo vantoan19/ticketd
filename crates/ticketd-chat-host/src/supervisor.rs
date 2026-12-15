@@ -692,14 +692,14 @@ impl Supervisor {
                             && self.opening.is_none();
                         let mut unconfirmed = self.stop_runtime(why).await;
                         if self.saving() {
-                            let saved = self.wait_for_save_bounded().await;
-                            if self.admission_running() && saved.is_err() {
-                                let reason = unconfirmed.get_or_insert_with(String::new);
-                                if !reason.is_empty() {
-                                    reason.push_str(". ");
-                                }
-                                reason.push_str("the Chat journal write was still running at shutdown");
+                            let _ = self.wait_for_save_bounded().await;
+                        }
+                        if self.admission_running() || self.journal.rechecking_admission() {
+                            let reason = unconfirmed.get_or_insert_with(String::new);
+                            if !reason.is_empty() {
+                                reason.push_str(". ");
                             }
+                            reason.push_str("the Chat journal operation was still running at shutdown");
                         }
                         if let Some(unattended) = &self.unattended {
                             let save = self.journal.failure().cloned().or_else(|| {
