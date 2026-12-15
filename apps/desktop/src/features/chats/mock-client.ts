@@ -1354,6 +1354,12 @@ export function createMockChatClient(
         .map(summary)
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     harnesses: async () => harnesses,
+    signInToCodex: async (_attempt, onProgress) => {
+      onProgress("started");
+      onProgress("browser_opened");
+      return "failed";
+    },
+    cancelCodexSignIn: async () => {},
     harnessCatalog: async () =>
       seed.catalog ??
       harnesses.map(({ id, name, mark_id }) => ({

@@ -4365,3 +4365,98 @@ mod background_tasks {
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn browser_login_waits_for_its_own_attempt_and_verifies_the_system_account() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("browser_login"));
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    let (outcome, ()) = tokio::join!(
+        super::login::sign_in_over(io, options(), cancellation, |url| {
+            assert_eq!(
+                url,
+                "https://auth.openai.com/oauth/authorize?state=synthetic"
+            );
+            true
+        }),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(outcome, super::CodexSignIn::SignedIn);
+}
+
+#[tokio::test(start_paused = true)]
+async fn browser_login_returns_canceled_even_if_codex_sends_a_late_success() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("browser_login_cancel"));
+    let (cancel, cancellation) = tokio::sync::oneshot::channel();
+    let (outcome, ()) = tokio::join!(
+        super::login::sign_in_over(io, options(), cancellation, |_| {
+            assert!(cancel.send(()).is_ok());
+            true
+        }),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(outcome, super::CodexSignIn::Canceled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn browser_login_canceled_before_start_replies_never_opens_a_browser() {
+    let (mut peer, io) = pipes();
+    peer.load(
+        &fixture!("browser_login")
+            .lines()
+            .take(5)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let (cancel, cancellation) = tokio::sync::oneshot::channel();
+    let (outcome, ()) = tokio::join!(
+        super::login::sign_in_over(io, options(), cancellation, |_| {
+            panic!("canceling must prevent the browser opening")
+        }),
+        async {
+            peer.play().await;
+            assert!(cancel.send(()).is_ok());
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(outcome, super::CodexSignIn::Canceled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn browser_login_canceled_during_verification_ignores_the_late_account() {
+    let (mut peer, io) = pipes();
+    peer.load(
+        &fixture!("browser_login")
+            .lines()
+            .take(9)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let (cancel, cancellation) = tokio::sync::oneshot::channel();
+    let (outcome, ()) = tokio::join!(
+        super::login::sign_in_over(io, options(), cancellation, |_| true),
+        async {
+            peer.play().await;
+            assert!(cancel.send(()).is_ok());
+            peer.load(concat!(
+                r#"{"client":{"id":4,"method":"account/login/cancel","params":{"loginId":"this-attempt"}}}"#, "\n",
+                r#"{"server":{"id":3,"result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}}"#, "\n",
+                r#"{"server":{"id":4,"result":{"status":"notFound"}}}"#, "\n",
+            ));
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(outcome, super::CodexSignIn::Canceled);
+}

@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { createMockChatClient } from "@/features/chats/mock-client";
+import { ChatClientContext } from "@/features/chats/client";
+import { CodexSystemLogin } from "./CodexSystemLogin";
+
+afterEach(cleanup);
+
+it("rechecks the system login after browser sign-in completes", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  if (!codex) throw new Error("Expected a Codex fixture");
+  const signIn = vi
+    .spyOn(client, "signInToCodex")
+    .mockImplementation(async (_attempt, onProgress) => {
+      onProgress("browser_opened");
+      return "signed_in";
+    });
+  let finishCheck: () => void = () => {};
+  const checkAgain = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finishCheck = resolve;
+      }),
+  );
+  const view = (ready: boolean | undefined) => (
+    <ChatClientContext.Provider value={client}>
+      <CodexSystemLogin
+        agent={
+          ready === undefined
+            ? undefined
+            : {
+                ...codex,
+                status: ready ? "ready" : "not_signed_in",
+                usable: ready,
+              }
+        }
+        checkAgain={checkAgain}
+      />
+    </ChatClientContext.Provider>
+  );
+  const rendered = render(view(false));
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await vi.waitFor(() => expect(checkAgain).toHaveBeenCalledOnce());
+  rendered.rerender(view(undefined));
+  expect(screen.getByText("Checking Codex sign-in…")).toBeTruthy();
+  expect(signIn).toHaveBeenCalledTimes(1);
+  rendered.rerender(view(true));
+  await act(async () => finishCheck());
+  expect(screen.getByText("Signed in")).toBeTruthy();
+});
+
+it("cancels the active browser sign-in and lets the user retry after a failure", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  if (!codex) throw new Error("Expected a Codex fixture");
+  let resolveCancel: (() => void) | undefined;
+  const first = new Promise<"canceled">((resolve) => {
+    resolveCancel = () => resolve("canceled");
+  });
+  const signIn = vi
+    .spyOn(client, "signInToCodex")
+    .mockImplementationOnce((_attempt, onProgress) => {
+      onProgress("browser_opened");
+      return first;
+    })
+    .mockResolvedValueOnce("failed");
+  const cancel = vi
+    .spyOn(client, "cancelCodexSignIn")
+    .mockImplementation(async () => {
+      resolveCancel?.();
+    });
+  render(
+    <ChatClientContext.Provider value={client}>
+      <CodexSystemLogin
+        agent={{ ...codex, status: "not_signed_in", usable: false }}
+        checkAgain={vi.fn()}
+      />
+    </ChatClientContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(screen.getByText("Finish signing in in your browser.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(cancel).toHaveBeenCalledWith(signIn.mock.calls[0]?.[0]);
+  expect(await screen.findByText("Sign-in canceled.")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByText("Codex couldn’t finish signing in."),
+  ).toBeTruthy();
+  expect(signIn.mock.calls[1]?.[0]).not.toBe(signIn.mock.calls[0]?.[0]);
+  expect(
+    screen.getByRole("button", { name: "Retry" }).closest("button")?.disabled,
+  ).toBe(false);
+});

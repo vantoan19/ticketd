@@ -17,6 +17,8 @@ import {
   chatSnapshotSchema,
   chatSummarySchema,
   createdChatSchema,
+  codexSignInOutcomeSchema,
+  codexSignInProgressSchema,
   folderFileSchema,
   harnessInfoSchema,
   harnessOptionsSchema,
@@ -259,6 +261,18 @@ export function createHostChatClient(
         }),
         listener,
       ),
+    signInToCodex: async (attempt, onProgress) => {
+      const progress = bridge.channel((message) => {
+        const decoded = codexSignInProgressSchema.safeParse(message);
+        if (decoded.success) onProgress(decoded.data);
+      });
+      return codexSignInOutcomeSchema.parse(
+        await call("codex_sign_in", { attempt, progress }),
+      );
+    },
+    cancelCodexSignIn: async (attempt) => {
+      await run("codex_cancel_sign_in", { attempt });
+    },
     harnessCatalog: async () =>
       z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
     harnessOptions: async (harnessId) =>

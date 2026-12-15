@@ -144,6 +144,10 @@ function AgentRow({
   onCheckAgain: () => void;
 }) {
   const line = agentLine(agent);
+  const description =
+    agent.id === "codex" && agent.status === "not_signed_in"
+      ? "Open Codex settings to sign in."
+      : line.description;
   return (
     <SettingsRow
       role="listitem"
@@ -156,7 +160,7 @@ function AgentRow({
         />
       }
       title={agent.name}
-      {...(line.description && { description: line.description })}
+      description={description}
       onOpen={() => onOpen(agent.id)}
       openLabel={`Open ${agent.name}`}
       trailing={
@@ -164,9 +168,11 @@ function AgentRow({
           <StatusLabel tone={line.tone} size="caption">
             {line.label}
           </StatusLabel>
-          {agent.status === "not_signed_in" && agent.command && (
-            <CopyCommand command={agent.command} agent={agent.name} />
-          )}
+          {agent.id !== "codex" &&
+            agent.status === "not_signed_in" &&
+            agent.command && (
+              <CopyCommand command={agent.command} agent={agent.name} />
+            )}
           {agent.status === "unknown" && (
             <Button
               type="button"
