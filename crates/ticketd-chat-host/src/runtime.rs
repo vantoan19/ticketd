@@ -5,7 +5,8 @@ use std::collections::{HashMap, VecDeque};
 
 use serde_json::Value;
 
-use crate::json_rpc::{CallOutcome, Connection, Peer, RpcError, WriteFailure};
+use crate::connection::WriteFailure;
+use crate::json_rpc::{CallOutcome, Connection, Peer, RpcError};
 use crate::{
     AutomationPromptAdmission, DeliveryEvidence, DispatchOutcome, EventKind, InteractionResolution,
     InterruptOutcome, NativeRequestId, NativeSubAgentId, NativeTurnId, Refusal, RespondOutcome,

@@ -13,6 +13,7 @@ mod codex;
 pub mod conditions;
 #[cfg(test)]
 mod conformance;
+mod connection;
 pub mod context;
 mod contract;
 pub mod diffstat;
