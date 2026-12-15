@@ -743,3 +743,275 @@ fn refused_attach_leaves_quarantined_bytes_in_quarantine() {
     assert!(!workspace.attachment(&file.id).unwrap().quarantined);
     assert!(active.exists() && !quarantined.exists());
 }
+
+#[test]
+fn refused_writes_linking_quarantined_attachments_keep_bytes_in_quarantine() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let file = workspace
+        .import_attachment_bytes("upload", "trace.txt", b"stay put", |_, _| true)
+        .unwrap();
+    workspace.quarantine_attachment(&file.id).unwrap();
+    let ws_id = workspace.attachment_workspace_id().unwrap();
+    let root = dir.path().join("workspace.sqlite3.attachments");
+    let active = root.join(&file.locator);
+    let quarantined = root.join(file.locator.replacen("/bytes/", "/quarantine/", 1));
+    let in_quarantine = || quarantined.exists() && !active.exists();
+    let link = format!("[trace](ticketd://attachment/{ws_id}/{})", file.id);
+    assert!(in_quarantine());
+
+    let ticket = workspace.create_ticket("Target").unwrap();
+
+    // 1. Body links quarantined file, then a nonexistent attachment ID in the same body.
+    assert!(
+        workspace
+            .change_ticket(
+                &ticket.reference,
+                ticketd_core::TicketPatch {
+                    body: Some(format!(
+                        "{link} [missing](ticketd://attachment/{ws_id}/zzzz)"
+                    )),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(in_quarantine());
+
+    // 2. Body indexes first, then a later ticket-change rule (missing blocker) fails.
+    assert!(
+        workspace
+            .apply_ticket_change(
+                &ticket.reference,
+                ticketd_core::TicketChange {
+                    patch: ticketd_core::TicketPatch {
+                        body: Some(link.clone()),
+                        ..Default::default()
+                    },
+                    add_blockers: vec!["T-404".into()],
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(in_quarantine());
+
+    // 3. Batch operation 1 links the file, operation 2 targets a missing ticket.
+    assert!(
+        workspace
+            .write(
+                Some("batch-refuse-quarantine"),
+                ticketd_core::WriteRequest::Batch {
+                    operations: vec![
+                        ticketd_core::BatchOperation::Change {
+                            ticket: ticket.reference.clone(),
+                            change: Box::new(ticketd_core::TicketChange {
+                                patch: ticketd_core::TicketPatch {
+                                    body: Some(link.clone()),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            }),
+                        },
+                        ticketd_core::BatchOperation::Change {
+                            ticket: "T-404".into(),
+                            change: Box::default(),
+                        },
+                    ],
+                },
+            )
+            .is_err()
+    );
+    assert!(workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(in_quarantine());
+
+    // 4. Activity indexes brief before existing_document_id check refuses a missing Document.
+    assert!(
+        workspace
+            .add_activity_with_details(&ticket.reference, &link, None, None, Some("doc-missing"))
+            .is_err()
+    );
+    assert!(workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(in_quarantine());
+
+    // 5. Once the enclosing write succeeds and commits, the bytes move back to active storage.
+    workspace
+        .write(
+            Some("batch-commit-restore"),
+            ticketd_core::WriteRequest::Batch {
+                operations: vec![ticketd_core::BatchOperation::Change {
+                    ticket: ticket.reference.clone(),
+                    change: Box::new(ticketd_core::TicketChange {
+                        patch: ticketd_core::TicketPatch {
+                            body: Some(link),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+                }],
+            },
+        )
+        .unwrap();
+    assert!(!workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(active.exists() && !quarantined.exists());
+}
+
+#[test]
+fn stuck_quarantined_attachment_can_be_repaired_and_purged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let file = workspace
+        .import_attachment_bytes("stuck", "stuck.txt", b"stuck bytes", |_, _| true)
+        .unwrap();
+    let root = dir.path().join("workspace.sqlite3.attachments");
+    let active = root.join(&file.locator);
+    let quarantined = root.join(file.locator.replacen("/bytes/", "/quarantine/", 1));
+
+    // Simulate pre-existing stuck row: quarantined=1 in SQLite while bytes remain in active storage.
+    drop(workspace);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE attachments SET quarantined=1 WHERE id=?1",
+            [&file.id],
+        )
+        .unwrap();
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    let review = workspace.attachment_cleanup_review(&file.id).unwrap();
+    assert!(review.eligible);
+    assert!(!review.purge_eligible);
+    assert!(active.exists() && !quarantined.exists());
+
+    // Re-running quarantine repairs the incomplete move into quarantine/.
+    let repaired = workspace.quarantine_attachment(&file.id).unwrap();
+    assert!(repaired.quarantined);
+    assert!(!active.exists() && quarantined.exists());
+
+    let after_repair = workspace.attachment_cleanup_review(&file.id).unwrap();
+    assert!(after_repair.purge_eligible);
+
+    let purged = workspace.purge_attachment(&file.id).unwrap();
+    assert_eq!(
+        purged.purge_state,
+        ticketd_core::AttachmentPurgeState::Purged
+    );
+    assert!(!quarantined.exists());
+}
+
+#[test]
+fn create_document_defers_quarantine_restore_until_commit_and_discards_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let file = workspace
+        .import_attachment_bytes("doc", "trace.txt", b"doc bytes", |_, _| true)
+        .unwrap();
+    workspace.quarantine_attachment(&file.id).unwrap();
+    let ws_id = workspace.attachment_workspace_id().unwrap();
+    let root = dir.path().join("workspace.sqlite3.attachments");
+    let active = root.join(&file.locator);
+    let quarantined = root.join(file.locator.replacen("/bytes/", "/quarantine/", 1));
+    let link = format!("See [trace](ticketd://attachment/{ws_id}/{})", file.id);
+
+    // Failed direct create_document rolls back without moving bytes or leaking deferred restores.
+    assert!(
+        workspace
+            .create_document(
+                Some("Fails"),
+                &format!("{link} and [missing](ticketd://attachment/{ws_id}/zzzz)")
+            )
+            .is_err()
+    );
+    assert!(workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(quarantined.exists() && !active.exists());
+
+    // A later unrelated write must not flush the rolled-back restore.
+    workspace.create_ticket("Unrelated write").unwrap();
+    assert!(workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(quarantined.exists() && !active.exists());
+
+    // Succeeding create_document restores bytes on commit.
+    workspace.create_document(Some("Succeeds"), &link).unwrap();
+    assert!(!workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(active.exists() && !quarantined.exists());
+}
+
+#[test]
+fn failed_set_ticket_attachment_leaves_bytes_in_quarantine_for_purge() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let file = workspace
+        .import_attachment_bytes("upload", "trace.txt", b"stay quarantined", |_, _| true)
+        .unwrap();
+    workspace.quarantine_attachment(&file.id).unwrap();
+    let ticket = workspace.create_ticket("Undo failure").unwrap();
+    let root = dir.path().join("workspace.sqlite3.attachments");
+    let active = root.join(&file.locator);
+    let quarantined = root.join(file.locator.replacen("/bytes/", "/quarantine/", 1));
+
+    let faults = rusqlite::Connection::open(&path).unwrap();
+    faults
+        .execute_batch(
+            "CREATE TRIGGER fail_undo BEFORE INSERT ON ticket_attachments BEGIN SELECT RAISE(ABORT, 'injected reference failure'); END;",
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .set_ticket_attachment(&ticket.reference, &file.id, true)
+            .is_err()
+    );
+    assert!(workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(quarantined.exists() && !active.exists());
+    assert_eq!(
+        workspace.purge_attachment(&file.id).unwrap().purge_state,
+        ticketd_core::AttachmentPurgeState::Purged
+    );
+}
+
+#[test]
+fn workspace_write_failure_at_request_outcome_discards_deferred_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let file = workspace
+        .import_attachment_bytes("write", "trace.txt", b"rollback write", |_, _| true)
+        .unwrap();
+    workspace.quarantine_attachment(&file.id).unwrap();
+    let ws_id = workspace.attachment_workspace_id().unwrap();
+    let root = dir.path().join("workspace.sqlite3.attachments");
+    let active = root.join(&file.locator);
+    let quarantined = root.join(file.locator.replacen("/bytes/", "/quarantine/", 1));
+    let link = format!("See [trace](ticketd://attachment/{ws_id}/{})", file.id);
+
+    let faults = rusqlite::Connection::open(&path).unwrap();
+    faults
+        .execute_batch(
+            "CREATE TRIGGER fail_request_outcome BEFORE INSERT ON request_outcomes BEGIN SELECT RAISE(ABORT, 'injected outcome failure'); END;",
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .write(
+                Some("doc-write-abort"),
+                ticketd_core::WriteRequest::CreateDocument {
+                    title: Some("Aborted".into()),
+                    summary: None,
+                    body: link,
+                },
+            )
+            .is_err()
+    );
+    assert!(workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(quarantined.exists() && !active.exists());
+
+    // Subsequent writes do not flush discarded outer_pending restores.
+    workspace.create_ticket("After abort").unwrap();
+    assert!(workspace.attachment(&file.id).unwrap().quarantined);
+    assert!(quarantined.exists() && !active.exists());
+}

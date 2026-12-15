@@ -262,6 +262,7 @@ impl Workspace {
         apply: impl FnOnce(&mut Workspace) -> Result<T, Error>,
     ) -> Result<T, Error> {
         self.connection.execute_batch("SAVEPOINT sync_incoming")?;
+        let guard = crate::write_scope::push_savepoint_frame(&self.connection);
         let result = (|| {
             let before: (i64, Option<String>) = self.connection.query_row(
                 "SELECT applying, origin FROM sync_capture",
@@ -282,11 +283,19 @@ impl Workspace {
             self.connection.execute_batch("RELEASE sync_incoming")?;
             Ok(applied)
         })();
-        if result.is_err() {
-            self.connection
-                .execute_batch("ROLLBACK TO sync_incoming; RELEASE sync_incoming")?;
+        match result {
+            Ok(applied) => {
+                guard.release(&self.connection)?;
+                Ok(applied)
+            }
+            Err(error) => {
+                let _ = self
+                    .connection
+                    .execute_batch("ROLLBACK TO sync_incoming; RELEASE sync_incoming");
+                guard.rollback();
+                Err(error)
+            }
         }
-        result
     }
 }
 

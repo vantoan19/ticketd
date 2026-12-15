@@ -871,6 +871,12 @@ pub struct Workspace {
     _lock: std::fs::File,
 }
 
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        crate::write_scope::discard_deferred_restores(&self.connection);
+    }
+}
+
 impl Workspace {
     pub fn open_default() -> Result<Self, Error> {
         Self::open(default_path()?)
