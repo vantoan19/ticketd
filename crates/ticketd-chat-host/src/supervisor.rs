@@ -40,9 +40,8 @@ use uuid::Uuid;
 use crate::host::{
     Activity, Board, CLOSE_TIMEOUT, CONTEXT_RECORD_NAME, ChatLive, ChatProblem, ChatView,
     ContextReport, ContextSource, DELIVERY_CONFIRMATION_TIMEOUT, HostError, HostLifecycle,
-    INTERRUPT_TIMEOUT, LiveInteraction, LiveSettings, ResumeMode, SNAPSHOT_ITEMS, SendMode,
-    SettingChangeState, StopState, TEXT_CHECKPOINT_INTERVAL, TEXT_UPDATE_INTERVAL, WorkspaceOpener,
-    is_refusal,
+    INTERRUPT_TIMEOUT, LiveInteraction, LiveSettings, ResumeMode, SendMode, SettingChangeState,
+    StopState, TEXT_CHECKPOINT_INTERVAL, TEXT_UPDATE_INTERVAL, WorkspaceOpener, is_refusal,
 };
 use crate::persistence::Persistence;
 use crate::preview::assistant_message;
@@ -74,7 +73,7 @@ use crate::{
     SubmissionId, SubmissionKind, Subscription, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome,
     TurnStarter,
 };
-use views::{HistorySource, JournalProgress, Views};
+use views::{AttachRequest, AttachSnapshot, HistorySource, JournalProgress, Views};
 
 /// How long a Chat whose last sub-agent just finished with no turn running stays working,
 /// for the harness to resume the main agent by itself (Claude Code does, a second or
@@ -678,6 +677,7 @@ impl Supervisor {
                 command = self.commands.recv() => match command {
                     Some(Command::Shutdown(why, reply)) => {
                         self.shutting_down = true;
+                        self.views.cancel_attaches();
                         let keep_permission_recovery = self.permissions.restart_pending()
                             && self.runtime.is_none()
                             && self.opening.is_none();
@@ -770,6 +770,9 @@ impl Supervisor {
                         self.turn_span().in_scope(|| self.on_opened(opened));
                     }
                 }
+                (request, committed, snapshot) = self.views.next_attach() => {
+                    self.complete_attach(request, committed, snapshot);
+                }
                 Some(done) = self.finished.recv(), if !self.shutting_down => {
                     self.turn_span().in_scope(|| self.on_done(done));
                 }
@@ -860,7 +863,11 @@ impl Supervisor {
                 load_earlier,
                 reply,
             } => {
-                let _ = reply.send(self.attach(start, load_earlier));
+                self.request_attach(AttachRequest {
+                    start,
+                    load_earlier,
+                    reply,
+                });
             }
             Command::SendUnattended { text, reply } => {
                 let Some(unattended) = self.unattended.clone() else {
@@ -1120,71 +1127,110 @@ impl Supervisor {
         self.read_context(ContextRefreshScope::LinkedInput, true);
     }
 
-    fn attach(
-        &mut self,
-        start: Option<i64>,
-        load_earlier: bool,
-    ) -> Result<(ChatView, Subscription), HostError> {
+    fn request_attach(&mut self, request: AttachRequest) {
         // Flush streamed text into the new view's snapshot and let the existing
         // views catch up before reading it.
         self.record(Vec::new());
         self.publish();
-        let chat = self.chat_id.clone();
-        let (committed, workspace_waiting) = {
-            let report = self.journal.confirmation();
-            (report.committed, report.waiting_for_workspace)
-        };
-        let cached = if workspace_waiting && !load_earlier {
-            self.cached_snapshot(start)?
-        } else {
-            None
-        };
-        let mut snapshot = if let Some(snapshot) = cached {
-            snapshot
-        } else {
-            match self
-                .core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))
-            {
-                Ok(snapshot) => {
+        self.views
+            .request_attach(request, self.commands.max_capacity());
+        self.read_next_attach();
+    }
+
+    fn read_next_attach(&mut self) {
+        let progress = JournalProgress::new(
+            self.journal.accepted_position(),
+            &self.journal.confirmation(),
+        );
+        self.views.read_for_attach(
+            progress,
+            &self.chat_id,
+            &self.open_workspace,
+            &self.persistence,
+        );
+    }
+
+    fn complete_attach(
+        &mut self,
+        request: Option<AttachRequest>,
+        committed: u64,
+        result: Result<AttachSnapshot, HostError>,
+    ) {
+        if let Some(request) = request.filter(|request| !request.reply.is_closed()) {
+            let result = self.lifecycle.serving().and_then(|()| {
+                if self
+                    .lifecycle
+                    .serves_workspace_generation(self.workspace_generation)
+                {
+                    result
+                } else {
+                    Err(HostError::Restoring)
+                }
+            });
+            let snapshot = match result {
+                Ok(AttachSnapshot::Workspace(snapshot)) => {
+                    if !self.views.snapshot_is_current(&snapshot, committed) {
+                        self.views.retry_attach(request);
+                        self.read_next_attach();
+                        return;
+                    }
                     self.views.remember_snapshot(&snapshot, committed, |id| {
                         self.interactions.contains_key(id)
                     });
-                    snapshot
+                    Ok(*snapshot)
                 }
-                Err(error)
-                    if error.kind() == FailureKind::WorkspaceLocked
-                        && !load_earlier
-                        && (self.runtime.is_some() || self.saving()) =>
-                {
-                    self.cached_snapshot(start)?.ok_or(error)?
+                Ok(AttachSnapshot::Cached { lock_error }) => {
+                    if let Some(error) = lock_error
+                        && self.runtime.is_none()
+                        && !self.saving()
+                    {
+                        Err(error.into())
+                    } else if let Some(snapshot) = self.views.cached_window(request.start) {
+                        Ok(snapshot)
+                    } else {
+                        // The cache disappeared after this read began. Obtain a fresh window.
+                        self.views.retry_attach(request);
+                        self.read_next_attach();
+                        return;
+                    }
                 }
-                Err(error) => return Err(error.into()),
-            }
-        };
-        self.views
-            .overlay(&mut snapshot, self.journal.deferred_batches());
-        if !load_earlier {
-            self.restore_streaming_responses(&mut snapshot);
+                Err(error) => Err(error),
+            };
+            let result = snapshot.map(|mut snapshot| {
+                self.views
+                    .overlay(&mut snapshot, self.journal.deferred_batches());
+                if !request.load_earlier {
+                    self.restore_streaming_responses(&mut snapshot);
+                }
+                let live = self.live();
+                self.views
+                    .attach(snapshot, live, self.journal.accepted_position())
+            });
+            let _ = request.reply.send(result);
         }
-        let live = self.live();
-        Ok(self
-            .views
-            .attach(snapshot, live, self.journal.accepted_position()))
+        self.read_next_attach();
     }
 
-    fn cached_snapshot(
-        &self,
+    #[cfg(test)]
+    async fn attach(
+        &mut self,
         start: Option<i64>,
-    ) -> Result<Option<ticketd_core::ChatSnapshot>, HostError> {
-        if let Some(snapshot) = self.views.cached_window(start)
-            && self
-                .lifecycle
-                .serves_workspace_generation(self.workspace_generation)
-            && !self.persistence.needs_rebind()?
-        {
-            return Ok(Some(snapshot));
+        load_earlier: bool,
+    ) -> Result<(ChatView, Subscription), HostError> {
+        let (reply, mut received) = oneshot::channel();
+        self.request_attach(AttachRequest {
+            start,
+            load_earlier,
+            reply,
+        });
+        loop {
+            tokio::select! {
+                result = &mut received => return result.map_err(|_| HostError::Quitting)?,
+                (request, committed, snapshot) = self.views.next_attach() => {
+                    self.complete_attach(request, committed, snapshot);
+                }
+            }
         }
-        Ok(None)
     }
 
     fn restore_streaming_responses(&self, snapshot: &mut ticketd_core::ChatSnapshot) {
@@ -4536,16 +4582,76 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn workspace_readback_does_not_starve_the_framed_harness_event_stream() {
-        a_storage_stall_does_not_starve_the_framed_harness(false).await;
+        a_storage_stall_does_not_starve_the_framed_harness(StalledStorage::History).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn journal_admission_does_not_starve_the_framed_harness_event_stream() {
-        a_storage_stall_does_not_starve_the_framed_harness(true).await;
+        a_storage_stall_does_not_starve_the_framed_harness(StalledStorage::Admission).await;
     }
 
-    async fn a_storage_stall_does_not_starve_the_framed_harness(stall_admission: bool) {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_cold_attach_does_not_starve_the_framed_harness_event_stream() {
+        a_storage_stall_does_not_starve_the_framed_harness(StalledStorage::Attach).await;
+    }
+
+    #[tokio::test]
+    async fn an_attach_refreshes_a_snapshot_older_than_the_adopted_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let first = supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![observed_tool("previous", ChatToolState::Completed)],
+                )?;
+                core.chat_history_window(&chat.id, 1, None, false)
+            })
+            .unwrap();
+        let start = first.items.first().unwrap().position();
+        let latest = supervisor
+            .core(|core| {
+                core.record_chat_observations(
+                    &chat.id,
+                    vec![observed_tool("current", ChatToolState::Completed)],
+                )?;
+                core.chat_history_window(&chat.id, 1, Some(start), true)
+            })
+            .unwrap();
+        supervisor.views.remember_snapshot(&latest, 0, |_| false);
+
+        let (reply, mut result) = oneshot::channel();
+        supervisor.complete_attach(
+            Some(AttachRequest {
+                start: Some(start),
+                load_earlier: true,
+                reply,
+            }),
+            0,
+            Ok(AttachSnapshot::Workspace(Box::new(first))),
+        );
+        assert!(matches!(
+            result.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        let (request, committed, snapshot) = supervisor.views.next_attach().await;
+        supervisor.complete_attach(request, committed, snapshot);
+        let (view, _) = result.await.unwrap().unwrap();
+        assert_eq!(view.snapshot.sequence, latest.sequence);
+        assert_eq!(view.snapshot.items, latest.items);
+    }
+
+    enum StalledStorage {
+        History,
+        Admission,
+        Attach,
+    }
+
+    async fn a_storage_stall_does_not_starve_the_framed_harness(stall_at: StalledStorage) {
         use crate::json_rpc::{CallOutcome, Connection, Incoming, Options, Peer, Response};
+
+        let stall_admission = matches!(stall_at, StalledStorage::Admission);
+        let stall_attach = matches!(stall_at, StalledStorage::Attach);
 
         struct StreamingHarness;
         impl Peer for StreamingHarness {
@@ -4592,7 +4698,11 @@ mod tests {
             },
         }));
         supervisor.wait_for_save().await.unwrap();
-        let (_view, _subscription) = supervisor.attach(None, false).unwrap();
+        let _initial = if stall_attach {
+            None
+        } else {
+            Some(supervisor.attach(None, false).await.unwrap())
+        };
         supervisor.views.history_changed();
 
         let open = supervisor.open_workspace.clone();
@@ -4629,7 +4739,19 @@ mod tests {
         let actor = tokio::spawn(supervisor.run());
 
         let progress = "{\"method\":\"progress\"}\n";
-        if stall_admission {
+        let mut attach_result = None;
+        if stall_attach {
+            let (reply, result) = oneshot::channel();
+            commands
+                .send(Command::Attach {
+                    start: None,
+                    load_earlier: false,
+                    reply,
+                })
+                .await
+                .unwrap();
+            attach_result = Some(result);
+        } else if stall_admission {
             harness.send("{\"method\":\"checkpoint-first\"}\n").await;
         } else {
             harness.send(progress).await;
@@ -4660,6 +4782,14 @@ mod tests {
             reply,
             Ok(Ok(CallOutcome::Reply(serde_json::Value::Bool(true))))
         ));
+        if let Some(result) = attach_result {
+            let (view, _) = timeout(Duration::from_secs(2), result)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(view.snapshot.chat.id, chat.id);
+        }
         if stall_admission {
             // While the head was held, neither checkpoint could pass it. The
             // real framed transport kept processing events all the way to the reply.
@@ -4704,7 +4834,7 @@ mod tests {
         drop(workspace);
         let (mut supervisor, _chat) =
             supervisor_with_store(path.clone(), FakeAdapter::codex(), Box::new(journal));
-        let (_view, _updates) = supervisor.attach(None, false).unwrap();
+        let (_view, _updates) = supervisor.attach(None, false).await.unwrap();
         let open = supervisor.open_workspace.clone();
         let (entered, started) = oneshot::channel();
         let (release, gate) = std::sync::mpsc::channel();
@@ -4878,7 +5008,7 @@ mod tests {
     async fn a_first_streamed_fragment_stays_between_its_earlier_and_later_steps() {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, _) = supervisor(dir.path().join("workspace.sqlite3"));
-        let (_, mut updates) = supervisor.attach(None, false).unwrap();
+        let (_, mut updates) = supervisor.attach(None, false).await.unwrap();
         queue_preview(
             &mut supervisor,
             vec![observed_tool("first", ChatToolState::Completed)],
@@ -4925,7 +5055,7 @@ mod tests {
     async fn a_late_subscriber_skips_preview_and_change_records_already_in_its_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
-        let (_, _earlier) = supervisor.attach(None, false).unwrap();
+        let (_, _earlier) = supervisor.attach(None, false).await.unwrap();
         supervisor
             .core(|core| {
                 core.record_chat_observations(
@@ -4942,7 +5072,7 @@ mod tests {
             &mut supervisor,
             vec![observed_tool("step", ChatToolState::Completed)],
         );
-        let (late, mut updates) = supervisor.attach(None, false).unwrap();
+        let (late, mut updates) = supervisor.attach(None, false).await.unwrap();
         assert!(late.snapshot.items.iter().any(|item| matches!(
             item, ChatItem::Tool(tool) if tool.id == "step" && tool.state == ChatToolState::Completed
         )));
@@ -5010,7 +5140,7 @@ mod tests {
                 )
             })
             .unwrap();
-        let (view, _updates) = supervisor.attach(None, false).unwrap();
+        let (view, _updates) = supervisor.attach(None, false).await.unwrap();
         let mut snapshot = view.snapshot;
         snapshot.earlier = true;
         supervisor.views.remember_snapshot(&snapshot, 0, |_| false);
@@ -5046,9 +5176,9 @@ mod tests {
         });
         supervisor.views.history_changed();
         supervisor.pump().await;
-        let (late, _) = supervisor.attach(None, false).unwrap();
+        let (late, _) = supervisor.attach(None, false).await.unwrap();
         let start = late.snapshot.items.first().unwrap().position();
-        let (resynced, _) = supervisor.attach(Some(start), false).unwrap();
+        let (resynced, _) = supervisor.attach(Some(start), false).await.unwrap();
         assert!(!checkout_attempted.load(Ordering::SeqCst));
         for snapshot in [late.snapshot, resynced.snapshot] {
             let mut messages = snapshot.items.into_iter().filter_map(|item| match item {
@@ -5109,7 +5239,7 @@ mod tests {
                 )
             })
             .unwrap();
-        let (_, mut updates) = supervisor.attach(None, false).unwrap();
+        let (_, mut updates) = supervisor.attach(None, false).await.unwrap();
         let tool = |id: &str| ChatObservation::Tool {
             tool_id: id.into(),
             turn_id: None,
@@ -5164,7 +5294,7 @@ mod tests {
 
         assert_eq!(supervisor.views.retired_through(), 1);
         let cursor = supervisor.views.cursor();
-        let (late, _) = supervisor.attach(None, false).unwrap();
+        let (late, _) = supervisor.attach(None, false).await.unwrap();
         assert!(!checkout_attempted.load(Ordering::SeqCst));
         assert_eq!(late.snapshot.sequence, cursor);
         assert!(late.snapshot.items.iter().any(|item| matches!(
@@ -5221,7 +5351,7 @@ mod tests {
                     )
                 })
                 .unwrap();
-            let (attached, _earlier) = supervisor.attach(None, false).unwrap();
+            let (attached, _earlier) = supervisor.attach(None, false).await.unwrap();
             let active = attached.snapshot.chat.active_turn.unwrap();
 
             let mut batch = ChatObservationBatch::new(chat.id.clone(), Vec::new());
@@ -5253,7 +5383,7 @@ mod tests {
                 vec![observed_tool("later", ChatToolState::Completed)],
             );
 
-            let (pending, _updates) = supervisor.attach(None, false).unwrap();
+            let (pending, _updates) = supervisor.attach(None, false).await.unwrap();
             assert_eq!(pending.snapshot.chat.active_turn, Some(active.clone()));
             let expected = supervisor
                 .core(|core| {
@@ -5278,7 +5408,7 @@ mod tests {
             supervisor.open_workspace = Arc::new(|| Err(Error::NoDataDirectory));
             supervisor.publish();
             assert_eq!(supervisor.views.retired_through(), 1);
-            let (late, _) = supervisor.attach(None, false).unwrap();
+            let (late, _) = supervisor.attach(None, false).await.unwrap();
             assert_eq!(late.snapshot.sequence, attached.snapshot.sequence);
             assert_eq!(late.snapshot.chat.active_turn, None);
             assert!(late.snapshot.items.contains(&ChatItem::Turn(expected)));
@@ -5292,7 +5422,7 @@ mod tests {
     async fn confirmed_projections_move_into_the_cache_even_after_the_last_view_detaches() {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
-        let (_, updates) = supervisor.attach(None, false).unwrap();
+        let (_, updates) = supervisor.attach(None, false).await.unwrap();
         drop(updates);
         for (position, id) in [(1, "first"), (2, "second")] {
             let batch = ChatObservationBatch::new(
