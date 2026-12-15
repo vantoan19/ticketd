@@ -51,11 +51,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** Save changes or submit a form with the single primary action on this surface. */
 export const Primary: Story = {
   tags: [
     "canonical",
     "manifest",
     "intent-save-changes",
+    "intent-submit-form",
     "intent-primary-action",
   ],
 };
