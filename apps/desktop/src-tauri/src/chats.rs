@@ -2011,10 +2011,7 @@ impl Chats {
         let Some(id) = account else {
             return self.options(harness_id).await;
         };
-        let options = codex_profile_adapter(harness_id, id)?
-            .options()
-            .await
-            .map_err(failed)?;
+        let options = codex_profile_adapter(harness_id, id)?.options().await;
         Ok(chat_reports::options_view("codex", "Codex", options))
     }
 
