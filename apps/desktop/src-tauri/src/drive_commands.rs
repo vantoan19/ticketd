@@ -193,6 +193,7 @@ pub async fn check_drive_upload(request_id: String) -> Result<UploadStatus, Brid
 #[derive(Default)]
 pub struct DrivePickerOperations(pub Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>);
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct DriveConfiguration {
     configured: bool,
@@ -301,6 +302,7 @@ pub fn drive_configuration() -> DriveConfiguration {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct DriveFiles {
     files: Vec<Attachment>,

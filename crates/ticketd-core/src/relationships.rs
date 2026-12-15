@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::write_scope::{self, WriteScope};
 use crate::{Error, Status, Ticket, Workspace, history, ticket_change};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prerequisite {
     pub reference: String,

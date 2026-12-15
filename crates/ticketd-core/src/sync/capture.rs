@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Workspace};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The kinds of record that are synced as a unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

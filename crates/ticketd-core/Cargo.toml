@@ -41,8 +41,10 @@ png = "0.18"
 saphyr = { version = "0.3", default-features = false }
 quick-xml = "0.42.0"
 zip.workspace = true
+ts-rs = { workspace = true, optional = true }
 
 [features]
+desktop-bindings = ["dep:ts-rs", "ticketd-source-sdk/desktop-bindings"]
 # Gives every new Workspace the device code KQ. For tests only: see src/device.rs.
 test-device-code = []
 # Builds the in-memory storage that sync tests run against. For tests only.

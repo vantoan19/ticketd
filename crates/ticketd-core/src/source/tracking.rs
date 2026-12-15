@@ -94,6 +94,7 @@ use crate::{Error, Status, Ticket, Workspace, duplicates, history};
 pub(super) mod provider_refresh;
 use provider_refresh::{apply_transfer, suppress_unconfirmed_transfers, unverified_identity_match};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Who may change a ticket's content now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,6 +105,7 @@ pub enum Ownership {
     Local,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How a ticket came to have an external identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,6 +114,7 @@ pub enum Origin {
     Published,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A failed refresh as recorded for freshness. Never contains a credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceFailure {
@@ -119,6 +122,7 @@ pub struct SourceFailure {
     pub message: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The canonical issue of an externally closed duplicate. It is information, not
 /// a local relationship: nothing here points at a local ticket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +153,7 @@ pub enum DuplicateTarget {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why an external duplicate target was not resolved to a local ticket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -157,20 +162,24 @@ pub enum TargetProblem {
     Cycle,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The external side of a ticket, as the clients see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketSource {
     pub provider: String,
     /// What people call the provider, as shown in settings.
     pub provider_name: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// An optional provider mark, cached with the ticket for other desktops.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_icon_svg: Option<String>,
     /// Where the issue lives, such as "owner/repo" (empty when the locator has no place).
     pub place: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     /// Formatted place label for the state line.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub place_label: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// A duplicate's short number when its target is in the same place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicate_number: Option<String>,
@@ -304,6 +313,7 @@ pub(crate) fn availability_projection(
     Ok(Some(SourceAvailability { unavailable }))
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Restricts a ticket list to externally owned or local tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceFilter {
@@ -339,6 +349,7 @@ pub struct RefreshOptions {
     pub now: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What a refresh failure is about, which decides what it may affect.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -354,9 +365,11 @@ pub enum FailureScope {
     Conversation,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefreshFailure {
     pub provider: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
     /// The ticket that could not be refreshed; absent when discovery itself failed
@@ -371,6 +384,7 @@ pub struct RefreshFailure {
     pub retry_after_secs: Option<u64>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefreshReport {
     /// References of tickets created by this refresh.

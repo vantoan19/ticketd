@@ -291,6 +291,7 @@ fn project_guide_mode(value: Option<&SyncValue>) -> ticketd_core::ProjectWorkflo
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ConflictSummary {
     kind: SyncKind,
@@ -298,12 +299,14 @@ pub struct ConflictSummary {
     reference: Option<String>,
     title: String,
     fields: Vec<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     field_labels: std::collections::BTreeMap<String, String>,
     detected_at: String,
     read: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// The Activity or Implementation evidence a conflicting field belongs to.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Section {
@@ -314,23 +317,29 @@ pub struct Section {
     name: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ConflictField {
     /// The key the choice is sent back under.
     field: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<String>,
     /// Set when the field is inside a section, whose key alone names nothing.
     section: Option<Section>,
     local: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     local_image_png: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     local_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     local_changed_at: Option<String>,
     remote: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_image_png: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     remote_changed_at: Option<String>,
@@ -339,6 +348,7 @@ pub struct ConflictField {
     detected_at: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct Conflict {
     kind: SyncKind,
@@ -532,6 +542,7 @@ fn conflict(
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Choice {
@@ -540,6 +551,7 @@ enum Choice {
     Edited,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// One field's decision as the interface sends it.
 #[derive(Debug, Deserialize)]
 pub struct Resolution {
@@ -623,6 +635,7 @@ impl Source {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct VersionEntry {
     id: String,
@@ -637,6 +650,7 @@ pub struct VersionEntry {
     oldest: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct VersionField {
     field: &'static str,
@@ -644,6 +658,7 @@ pub struct VersionField {
     current: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct VersionDetail {
     fields: Vec<VersionField>,
@@ -1012,6 +1027,7 @@ fn restore(
     Ok(())
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ExitReport {
     /// The first of what is left; `pending_total` counts all of it.
@@ -1195,6 +1211,7 @@ const STATUS_EVENT: &str = "sync-status";
 /// going offline and an expired sign-in move no change token.
 const STATUS_READ: Duration = Duration::from_secs(2);
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesktopSyncStatus {
     #[serde(flatten)]
@@ -1365,12 +1382,14 @@ pub fn sync_reconnect() -> Outcome<SyncStatus> {
     woken(Ok(status))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// The status after a download, and where the replaced Workspace was kept.
 #[derive(Debug, Serialize)]
 pub struct Downloaded {
     #[serde(flatten)]
     status: SyncStatus,
     safety_backup: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     sync_warning: Option<String>,
 }
@@ -1489,6 +1508,7 @@ pub fn sync_devices() -> Outcome<Vec<SyncDevice>> {
     Ok(open_workspace()?.sync_devices()?)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Deserialize)]
 pub struct SettingsChange {
     desktop_name: String,

@@ -156,6 +156,7 @@ use crate::{Error, Workspace};
 
 const REPOSITORIES: &str = "repositories";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A source's validated configuration as saved in the workspace.
 ///
 /// Saving a source records only how to discover issues. It does not import
@@ -169,19 +170,24 @@ pub struct SavedSource {
     /// The account the connection was validated as when the configuration was saved.
     pub account: String,
     pub saved_at: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secret_fields: Vec<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_secret_fields: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Display data from the last verified connection configuration.
 #[derive(Clone, Default, Serialize)]
 pub struct SourceConnectionPresentation {
     pub target_labels: std::collections::BTreeMap<String, String>,
     pub open_url: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_label: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_plural: Option<String>,
 }

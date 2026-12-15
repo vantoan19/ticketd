@@ -43,6 +43,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A Plan update a person or agent wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanUpdate {
@@ -56,6 +57,7 @@ pub struct PlanUpdate {
     pub details: Option<UpdateDetails>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The supporting Document as the chip shows it. `attached`: an existing Document was
 /// linked, not created by this update.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +67,7 @@ pub struct UpdateDetails {
     pub attached: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A change to the Plan itself that the Plan's Activity records on its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanEvent {
@@ -76,6 +79,7 @@ pub struct PlanEvent {
     pub change: PlanEventChange,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlanEventChange {
@@ -100,6 +104,7 @@ pub enum PlanEventChange {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PlanFeedEntry {
@@ -107,6 +112,7 @@ pub enum PlanFeedEntry {
     Automatic { event: PlanEvent },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Everything the Plan Record column needs except the feed, read in one snapshot.
 #[derive(Debug, Serialize)]
 pub struct PlanRecord {

@@ -77,6 +77,7 @@ use crate::{
 pub const GITHUB_INTEGRATION: &str = "github";
 const PUBLIC_HOST: &str = "github.com";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubRepositoryRule {
     pub repository: String,
@@ -85,6 +86,7 @@ pub struct GithubRepositoryRule {
     pub labels: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubRepository {
     #[serde(flatten)]
@@ -96,12 +98,14 @@ pub struct GithubRepository {
     pub error: Option<SourceFailure>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubMigrationNotice {
     pub repository: String,
     pub message: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubReadiness {
@@ -111,6 +115,7 @@ pub enum GithubReadiness {
     Unavailable,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubHost {
     pub host: String,
@@ -125,6 +130,7 @@ impl GithubHost {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubProjectSite {
     pub project: SourceRepositoryProject,
@@ -132,6 +138,7 @@ pub struct GithubProjectSite {
     pub login: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubIntegration {
     pub id: &'static str,

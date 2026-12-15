@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::project_remote::normalize_project_remote;
 use crate::{Error, Workspace, detect_project_remote};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
     pub id: String,
@@ -34,6 +35,7 @@ pub struct Project {
     pub archived: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ProjectArchiveOutcome {
     pub project: Project,

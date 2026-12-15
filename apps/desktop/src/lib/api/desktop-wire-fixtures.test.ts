@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import type { TicketPatch } from "./bindings/TicketPatch";
+import fixtures from "./bindings/wire-fixtures.json";
+import { planFeedEntrySchema } from "./plan-records";
+
+describe("Rust desktop wire examples", () => {
+  it("preserves omitted, null, and set Ticket project IDs", () => {
+    const { omitted, cleared, set } = fixtures.ticketPatch satisfies Record<
+      string,
+      TicketPatch
+    >;
+    expect(omitted).not.toHaveProperty("project_id");
+    expect(cleared).toHaveProperty("project_id", null);
+    expect(set).toHaveProperty("project_id", "project-id");
+    expect(set.expected_status_history_number).toBe(4_294_967_296);
+  });
+
+  it("parses the flattened Plan Activity event with nullable fields", () => {
+    expect(planFeedEntrySchema.parse(fixtures.planEvent)).toEqual({
+      type: "automatic",
+      event: {
+        kind: "plan_spec_changed",
+        id: "event-id",
+        plan_id: "plan-id",
+        occurred_at: "2026-12-15T12:00:00Z",
+        editing_agent: null,
+        from: "original-spec-id",
+        to: null,
+        to_heading: null,
+      },
+    });
+  });
+});

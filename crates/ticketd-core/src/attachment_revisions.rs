@@ -28,6 +28,7 @@ pub use duplicate_attachments::{DuplicateAttachmentCandidate, DuplicateAttachmen
 pub(crate) mod retention;
 pub use merge::{AttachmentMerge, MergedAttachmentSource};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentRevision {
     pub id: String,
@@ -35,17 +36,21 @@ pub struct AttachmentRevision {
     pub size_bytes: u64,
     pub first_saved_at: Option<String>,
     pub saved_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired_at: Option<String>,
     pub author: Option<String>,
     pub label: Option<String>,
     pub current: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_source: Option<MergedAttachmentSource>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentContentUpdate {
     pub attachment: Attachment,
