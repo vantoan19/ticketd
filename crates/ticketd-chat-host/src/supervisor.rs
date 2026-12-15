@@ -1041,6 +1041,7 @@ impl Supervisor {
             tracing::error!(
                 chat_id = %self.chat_id,
                 error_kind = error.diagnostic_name(),
+                failure_code = error.kind().code(),
                 error = storage_error_detail(error),
                 "chat storage failed"
             );
@@ -7597,7 +7598,8 @@ mod tests {
             .find(|event| event["message"] == "chat storage failed")
             .unwrap();
         assert_eq!(event["chat_id"], chat.id);
-        assert_eq!(event["error_kind"], "workspace_locked");
+        assert_eq!(event["error_kind"], "workspace_unavailable");
+        assert_eq!(event["failure_code"], "workspace_locked");
         assert!(
             event["error"]
                 .as_str()
