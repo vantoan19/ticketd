@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import RequireVitestPass from "./require-vitest-pass.mjs";
 
 const check = path.join(path.dirname(fileURLToPath(import.meta.url)), "check");
 
@@ -165,6 +166,28 @@ test("clippy runs on its own", () => {
   );
 });
 
+const reporters =
+  "--reporter default --reporter ../../scripts/require-vitest-pass.mjs";
+
+test("Vitest rejects a skipped-only workspace and accepts one passing case", (t) => {
+  const file = (...states) => ({
+    children: {
+      allTests: (state) => states.filter((result) => result === state).values(),
+    },
+  });
+  const reporter = new RequireVitestPass();
+  const skipped = file("skipped", "skipped");
+  const previous = process.exitCode;
+  t.after(() => {
+    process.exitCode = previous;
+  });
+  t.mock.method(console, "error", () => {});
+  reporter.onTestRunEnd([skipped, file("passed")], [], "passed");
+  assert.equal(process.exitCode, previous);
+  reporter.onTestRunEnd([skipped], [], "passed");
+  assert.equal(process.exitCode, 1);
+});
+
 test("ui shards every workspace except the single-file Claude bridge, which runs once", () => {
   const { workspaces } = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -177,12 +200,19 @@ test("ui shards every workspace except the single-file Claude bridge, which runs
   const first = run(["ui", "--partition", "1/3"]);
   assert.equal(first.status, 0);
   assert.deepEqual(first.calls, [
-    `npm run test ${sharded} -- --shard 1/3`,
-    `npm test --workspace ${bridge}`,
+    `npm run test ${sharded} -- --shard 1/3 ${reporters}`,
+    `npm test --workspace ${bridge} -- ${reporters}`,
   ]);
   const second = run(["ui", "--partition", "2/3"]);
   assert.equal(second.status, 0);
-  assert.deepEqual(second.calls, [`npm run test ${sharded} -- --shard 2/3`]);
+  assert.deepEqual(second.calls, [
+    `npm run test ${sharded} -- --shard 2/3 ${reporters}`,
+  ]);
+  const ci = run(["ui", "--partition", "1/4"], { env: { CI: "true" } });
+  assert.deepEqual(ci.calls, [
+    `npm run test ${sharded} -- --shard 1/4 ${reporters}`,
+    `npm test --workspace ${bridge} -- ${reporters}`,
+  ]);
 });
 
 test("custom ui partitions allow shards larger than a workspace's file count", () => {
@@ -193,6 +223,9 @@ test("custom ui partitions allow shards larger than a workspace's file count", (
 
 test("ui without a partition runs the whole frontend suite", () => {
   assert.deepEqual(run(["ui"]).calls, ["npm test"]);
+  assert.deepEqual(run(["ui"], { env: { CI: "true" } }).calls, [
+    `npm run test --workspaces -- ${reporters}`,
+  ]);
 });
 
 test("slow runs Clippy, then the Rust tests, then the frontend tests", () => {

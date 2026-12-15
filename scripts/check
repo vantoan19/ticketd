@@ -15,7 +15,7 @@
 # runners. Rust needs cargo-nextest for it (`cargo install cargo-nextest --locked`): the shard is
 # nextest's `--partition hash:k/n`, and doc-tests, which nextest cannot run, run in shard 1.
 # Without nextest, `rust` still runs every test with `cargo test`. The ui shard is vitest's
-# `--shard k/n` in each workspace. For CI's three-way split shard 1 runs the whole Claude bridge.
+# `--shard k/n` in each workspace. In CI and local three-way splits, shard 1 runs the whole Claude bridge.
 # In CI (CI is set) nextest uses the `ci` profile of .config/nextest.toml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -153,17 +153,20 @@ if runs slow rust && [[ -f Cargo.toml ]]; then
 fi
 
 if runs slow ui && [[ -f package.json ]]; then
-  if [[ -z "$partition" ]]; then
+  reporters=(--reporter default --reporter ../../scripts/require-vitest-pass.mjs)
+  if [[ -z "$partition" && -z "${CI:-}" ]]; then
     npm test
-  elif [[ "$shards" != 3 ]]; then
-    # Custom shard counts can exceed the number of files in a workspace.
+  elif [[ -z "$partition" ]]; then
+    npm run test --workspaces -- "${reporters[@]}"
+  elif [[ -z "${CI:-}" && "$shards" != 3 ]]; then
+    # Custom local shard counts can exceed the number of files in a workspace.
     npm run test --workspaces -- --shard "$partition" --passWithNoTests
   else
-    # The bridge has one test file. Run it once so every selected suite must collect tests.
+    # The bridge has one test file. Run it once so every selected suite must run tests.
     status=0
-    npm run test --workspace apps/desktop --workspace apps/docs -- --shard "$partition" || status=$?
+    npm run test --workspace apps/desktop --workspace apps/docs -- --shard "$partition" "${reporters[@]}" || status=$?
     if [[ "$shard" == 1 ]]; then
-      npm test --workspace apps/chat-bridge-claude || status=$?
+      npm test --workspace apps/chat-bridge-claude -- "${reporters[@]}" || status=$?
     fi
     exit "$status"
   fi

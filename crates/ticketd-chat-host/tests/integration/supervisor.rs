@@ -8804,20 +8804,6 @@ fn fixture_with_detailed_link_context(
 #[tokio::test]
 async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
     let (f, mut reads) = fixture_with_detailed_link_context(FakeAdapter::codex());
-    let complete_turn = async |number: usize| {
-        f.emit(turn_ended(
-            NativeTurnId::new(format!("turn-{number}")),
-            TurnOutcome::Completed,
-        ))
-        .await;
-        eventually(|| {
-            f.turns()
-                .get(number - 1)
-                .is_some_and(|turn| turn.state == ChatTurnState::Completed)
-                && f.journal_settled()
-        })
-        .await;
-    };
     let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
     let t1 = f.core().create_ticket("Ticket One").unwrap();
     f.core()
@@ -8839,7 +8825,7 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
         native_session: NativeSessionId::new("session-1"),
     })
     .await;
-    complete_turn(1).await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     f.wait_for_context_record().await;
 
     // 2. Agent unlinks T-1 via CLI and notifies views (`Command::Changed`), staying quiet.
@@ -8857,7 +8843,11 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
 
     f.send("quiet after unlink").await;
     f.wait_for_submissions(2).await;
-    complete_turn(2).await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
 
     // 3. Human manually re-links T-1 in UI; next turn must receive refreshed [T-1] context.
     f.core()
@@ -8874,7 +8864,11 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
     f.send("after ui relink").await;
     f.wait_for_submissions(3).await;
     reads.recv().await.unwrap();
-    complete_turn(3).await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-3"),
+        TurnOutcome::Completed,
+    ))
+    .await;
 
     // 4. Human unlinks the last link (Ok(None)), then re-links T-1; context must re-inject again.
     f.core()
@@ -8891,7 +8885,11 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
     f.send("after ui unlink").await;
     f.wait_for_submissions(4).await;
     reads.recv().await.unwrap();
-    complete_turn(4).await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-4"),
+        TurnOutcome::Completed,
+    ))
+    .await;
 
     f.core()
         .set_chat_link(

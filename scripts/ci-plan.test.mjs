@@ -108,6 +108,7 @@ const table = [
   [".gitattributes", ALL],
   ["scripts/check", ALL],
   ["scripts/check.test.mjs", ALL],
+  ["scripts/require-vitest-pass.mjs", ALL],
   ["scripts/ci-plan.mjs", ALL],
   [".github/workflows/quality.yml", ALL],
   [".github/workflows/pages.yml", ALL],
