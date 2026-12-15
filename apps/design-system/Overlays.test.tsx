@@ -2,6 +2,7 @@ import { composeStories } from "@storybook/react-vite";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "storybook/test";
 import { afterEach, expect, it } from "vitest";
+import * as menus from "@/components/ui/dropdown-menu.stories";
 import * as confirm from "@/components/ui/confirm-popover.stories";
 import * as popovers from "@/components/ui/popover.stories";
 import * as sheets from "@/components/ui/sheet.stories";
@@ -81,4 +82,23 @@ it("filters commands and runs the active option with Enter", async () => {
   await user.keyboard("Archive{Enter}");
   await waitFor(() => expect(document.activeElement).toBe(opener));
   expect(screen.getByRole("status").textContent).toBe("Archive report");
+});
+
+it("keeps a checkbox menu open and commits a single choice from its submenu", async () => {
+  const user = userEvent.setup();
+  const { Actions } = composeStories(menus);
+  render(<Actions showOptions />);
+  const trigger = screen.getByRole("button", { name: "Report actions" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  const choice = screen.getByRole("menuitemcheckbox", { name: "Show totals" });
+  choice.focus();
+  await user.keyboard(" ");
+  expect(choice.getAttribute("aria-checked")).toBe("true");
+  await user.keyboard("{ArrowDown}{ArrowRight}");
+  const recent = screen.getByRole("menuitemradio", { name: "Most recent" });
+  expect(recent.getAttribute("aria-checked")).toBe("true");
+  await user.keyboard("{ArrowDown}{Enter}");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(screen.getByRole("status").textContent).toContain("By title");
 });
