@@ -197,8 +197,9 @@ impl Fixture {
     /// A Chat whose first message was acknowledged and started `turn-1`.
     async fn chat(&self) -> String {
         let created = self.chats.create(self.input("first")).await.unwrap();
-        settle().await;
         assert_eq!(created.send_error, None);
+        self.wait_for_turn(&created.chat_id, ChatTurnState::Active)
+            .await;
         created.chat_id
     }
 
@@ -1606,6 +1607,7 @@ async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays
     })
     .await;
     f.fake.lose_process().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
     wait_until("the selected response is saved", || {
         messages(&f.core(), &id)
             .unwrap()
@@ -2035,7 +2037,7 @@ async fn a_fresh_session_excludes_attachment_only_messages_from_picked_history()
     let created = f.chats.create(input).await.unwrap();
     assert_eq!(created.send_error, None);
     let id = created.chat_id;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-1"),
     })
@@ -2044,7 +2046,7 @@ async fn a_fresh_session_excludes_attachment_only_messages_from_picked_history()
     assert!(original.text.is_empty());
     assert_eq!(original.attachments[0].name, "original.txt");
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
 
     f.chats
         .resume(
