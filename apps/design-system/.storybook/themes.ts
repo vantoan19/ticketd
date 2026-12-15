@@ -43,7 +43,7 @@ function fromDesktop(base: "light" | "dark") {
       inputTextColor: ink,
       inputBorderRadius: parseFloat(token("radius")),
       brandTitle: "ticketd Design System",
-      brandUrl: "./?path=/docs/overview--docs&globals=theme:" + base,
+      brandUrl: "./?path=/docs/overview--docs",
       brandTarget: "_self",
     });
   } finally {

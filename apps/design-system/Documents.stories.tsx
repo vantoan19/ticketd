@@ -120,7 +120,7 @@ function ReleaseDocuments() {
   useLayoutEffect(installDocuments, []);
   return (
     <TestReads>
-      <div className="flex h-dvh flex-col bg-surface">
+      <div className="context-view-wrapper flex h-dvh flex-col bg-surface">
         <Documents
           active
           capture={false}
