@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import console from "node:console";
 import {
   copyFileSync,
   existsSync,
@@ -8,6 +9,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import process from "node:process";
+import { URL } from "node:url";
 import { remote } from "webdriverio";
 
 const {

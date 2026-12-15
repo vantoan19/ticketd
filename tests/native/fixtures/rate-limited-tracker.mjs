@@ -1,5 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import process from "node:process";
 import { createInterface } from "node:readline";
+import { URL } from "node:url";
 
 const attempts = new URL("./attempt-count", import.meta.url);
 const description = {
