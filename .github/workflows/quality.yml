@@ -144,7 +144,11 @@ jobs:
         run: |
           args=(--partition "${{ matrix.shard }}/${{ matrix.shards }}")
           if [[ "$RUNNER_OS" != "Linux" ]]; then args+=(--no-doc); fi
+          # A restored target cache must not stand in for this shard's report.
+          report=target/nextest/ci/junit.xml
+          rm -f "$report"
           ./scripts/check rust "${args[@]}"
+          test -s "$report"
       - name: Upload test report
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
