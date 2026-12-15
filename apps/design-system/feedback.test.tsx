@@ -101,9 +101,13 @@ it("retains the full title on selection and bounds zoom", async () => {
   const region = within(
     screen.getByRole("region", { name: "Report dependencies" }),
   );
-  await userEvent.click(
-    region.getByRole("button", { name: /^T-DE2 Blocked Publish the weekly/ }),
+  const card = region.getByRole("button", {
+    name: /^T-DE2 Blocked Publish the weekly/,
+  });
+  expect(card.textContent?.replace(/\s+/g, " ")).toBe(
+    card.getAttribute("aria-label"),
   );
+  await userEvent.click(card);
   expect(
     screen.getByRole("heading", { name: /Publish the weekly report/ }),
   ).toBeDefined();
