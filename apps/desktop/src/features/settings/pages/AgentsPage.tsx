@@ -22,6 +22,8 @@ import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";
+import { AgentUsageSummary } from "@/features/sync-status/AgentUsageSummary";
+import { useAgentUsage } from "@/features/sync-status/agent-usage";
 
 /** Settings › Agents: the agents on this computer. */
 export function AgentsPage({ onOpen }: { onOpen: (id: string) => void }) {
@@ -40,7 +42,7 @@ export function AgentsPage({ onOpen }: { onOpen: (id: string) => void }) {
             onClick={checkAgain}
           >
             <RefreshCw aria-hidden="true" />
-            Check again
+            {checks.forcing ? "Refreshing…" : "Force refresh"}
           </Button>
         }
         caption={
@@ -96,6 +98,7 @@ function CheckedAgents({
   checkAgain: () => void;
   onOpen: (id: string) => void;
 }) {
+  const usage = useAgentUsage(checks.harnesses, false);
   if (checks.phase === "failed" && checks.harnesses.length === 0)
     return (
       <FailureState
@@ -120,6 +123,13 @@ function CheckedAgents({
             <AgentRow
               key={agent.id}
               agent={agent}
+              usage={
+                <AgentUsageSummary
+                  agent={agent}
+                  reading={usage.reading(agent)}
+                  now={usage.now}
+                />
+              }
               onOpen={onOpen}
               onCheckAgain={checkAgain}
             />
@@ -138,10 +148,12 @@ function AgentRow({
   agent,
   onOpen,
   onCheckAgain,
+  usage,
 }: {
   agent: HarnessStatus;
   onOpen: (id: string) => void;
   onCheckAgain: () => void;
+  usage: React.ReactNode;
 }) {
   const line = agentLine(agent);
   const description =
@@ -160,7 +172,17 @@ function AgentRow({
         />
       }
       title={agent.name}
-      description={description}
+      description={
+        <>
+          {description}
+          {agent.usable && (
+            <>
+              <br />
+              {usage}
+            </>
+          )}
+        </>
+      }
       onOpen={() => onOpen(agent.id)}
       openLabel={`Open ${agent.name}`}
       trailing={

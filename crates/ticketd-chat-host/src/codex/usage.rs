@@ -1,14 +1,10 @@
 //! Projects app-server account data into the device-local usage card.
 
-use std::{
-    hash::{BuildHasher, RandomState},
-    sync::OnceLock,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::{HarnessUsage, LoginState, UsageState, UsageWindow};
+use crate::{HarnessUsage, LoginState, UsageScope, UsageState, UsageWindow, device_usage_identity};
 
 use super::runtime::login_state;
 
@@ -21,18 +17,17 @@ pub(super) fn account_usage(reply: &Value) -> HarnessUsage {
     };
     let mut usage = HarnessUsage::empty(state);
     if login_state(reply) == LoginState::SignedIn {
-        static IDENTITIES: OnceLock<RandomState> = OnceLock::new();
         let identifiers = [
             text(&reply["userId"]),
             text(&account["userId"]),
+            text(&account["email"]),
             text(&account["workspaceId"]),
             reply
                 .pointer("/workspaceRouting/chatgptAccountId")
                 .and_then(text),
         ];
         if identifiers.iter().any(Option::is_some) {
-            let keys = IDENTITIES.get_or_init(RandomState::new);
-            usage.identity = Some(format!("{:016x}", keys.hash_one(identifiers)));
+            usage.identity = Some(device_usage_identity(identifiers));
         }
         usage.account = text(&account["email"])
             .or_else(|| text(&account["workspaceName"]))
@@ -86,12 +81,13 @@ pub(super) fn apply_limits(usage: &mut HarnessUsage, limits: &Value) {
             let is_legacy = id == legacy_id || key == legacy_id;
             let name = (!is_legacy).then(|| text(&bucket["limitName"]).unwrap_or(id));
             let fallback = if is_legacy { legacy } else { &Value::Null };
-            windows.extend(bucket_windows(bucket, fallback, name));
+            windows.extend(bucket_windows(bucket, fallback, name, id == "codex"));
             has_legacy_bucket |= is_legacy;
         }
     }
     if !has_legacy_bucket {
-        let primary: Vec<_> = bucket_windows(legacy, &Value::Null, None).collect();
+        let account_wide = text(&legacy["limitId"]).is_none_or(|id| id == "codex");
+        let primary: Vec<_> = bucket_windows(legacy, &Value::Null, None, account_wide).collect();
         windows.splice(..0, primary);
     }
     if let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) {
@@ -109,6 +105,7 @@ fn bucket_windows<'a>(
     bucket: &'a Value,
     fallback: &'a Value,
     name: Option<&'a str>,
+    account_wide: bool,
 ) -> impl Iterator<Item = UsageWindow> + 'a {
     ["primary", "secondary"].into_iter().filter_map(move |key| {
         let window = [&bucket[key], &fallback[key]].into_iter().find(|window| {
@@ -140,6 +137,9 @@ fn bucket_windows<'a>(
             resets_at: window["resetsAt"]
                 .as_u64()
                 .filter(|timestamp| (1..=253402300799).contains(timestamp)),
+            scope: text(&bucket["modelId"])
+                .map(|id| UsageScope::Model(Some(id.to_owned())))
+                .or_else(|| account_wide.then_some(UsageScope::Account)),
         })
     })
 }

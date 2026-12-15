@@ -42,9 +42,11 @@ const feedback: Record<Exclude<Phase, "idle">, string> = {
 export function CodexSystemLogin({
   agent,
   checkAgain,
+  usage,
 }: {
   agent: HarnessStatus | undefined;
   checkAgain: () => void | Promise<void>;
+  usage?: React.ReactNode;
 }) {
   const client = useChatClient();
   const [phase, setPhase] = useState<Phase>("idle");
@@ -139,7 +141,17 @@ export function CodexSystemLogin({
             </SettingsRowTile>
           }
           title="System login"
-          description={<span role="status">{message}</span>}
+          description={
+            <>
+              <span role="status">{message}</span>
+              {ready && usage && (
+                <>
+                  <br />
+                  {usage}
+                </>
+              )}
+            </>
+          }
           detail={
             <StatusLabel tone={busy ? "neutral" : (line?.tone ?? "neutral")}>
               {busy

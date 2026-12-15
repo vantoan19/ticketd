@@ -4,6 +4,8 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import { useAgentChecks } from "@/features/settings/agent-checks";
+import { AgentUsageSummary } from "@/features/sync-status/AgentUsageSummary";
+import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import {
   useContext,
   useEffect,
@@ -166,6 +168,7 @@ export function NewChat({
   const [recent] = useState(recentFolders);
   const { quotes, remove: removeQuote } = useQuotes(NEW_CHAT);
   const { checks, refresh, checkAgain } = useAgentChecks();
+  const usage = useAgentUsage(checks.harnesses, false);
   const harnesses =
     checks.harnesses.length || checks.phase === "done"
       ? checks.harnesses
@@ -973,6 +976,27 @@ export function NewChat({
             )}
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
+            {found.length > 0 && (
+              <div className="chat-fine flex flex-wrap items-center gap-2">
+                {harness && (
+                  <AgentUsageSummary
+                    agent={harness}
+                    reading={usage.reading(harness)}
+                    now={usage.now}
+                    model={pick.model ?? null}
+                  />
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  disabled={checks.forcing}
+                  onClick={checkAgain}
+                >
+                  {checks.forcing ? "Refreshing…" : "Force refresh"}
+                </Button>
+              </div>
+            )}
             {typed.trim() === "" && !saving && !harness?.problem && (
               <Suggestions
                 folder={folder}

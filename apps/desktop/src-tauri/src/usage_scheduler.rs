@@ -1,4 +1,4 @@
-//! Focus-gated 1-minute automatic refresh and push notifications for device-local
+//! Focus-gated automatic refresh and push notifications for device-local
 //! harness usage.
 
 use std::sync::Arc;
@@ -314,7 +314,50 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn defers_startup_refreshes_every_minute_when_active_and_pauses_when_inactive() {
+    async fn forced_readiness_settles_before_a_shared_post_click_usage_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path).unwrap());
+        let (probes, mut pending) = mpsc::unbounded_channel();
+        let chats = Chats::new(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            vec![Arc::new(ControlledUsageAdapter {
+                signed_in: Arc::new(AtomicBool::new(true)),
+                probes,
+            })],
+            Vec::new(),
+            None,
+        );
+        chats.harnesses().await.unwrap();
+        let mut readiness = chats.subscribe_readiness();
+        let host = chats.started_host().unwrap();
+        host.trigger_usage_refresh("codex");
+        let automatic = pending.recv().await.unwrap();
+
+        let first = tokio::spawn({
+            let chats = chats.clone();
+            async move { chats.force_refresh_harnesses().await.unwrap() }
+        });
+        let second = tokio::spawn({
+            let chats = chats.clone();
+            async move { chats.force_refresh_harnesses().await.unwrap() }
+        });
+        while readiness.recv().await.unwrap().harness_id != "codex" {}
+        assert!(!first.is_finished());
+        assert!(pending.try_recv().is_err());
+        reply(automatic, reported(10));
+
+        let after_click = pending.recv().await.unwrap();
+        assert!(!second.is_finished());
+        reply(after_click, reported(20));
+        first.await.unwrap();
+        second.await.unwrap();
+        assert_eq!(host.cached_usage("codex").unwrap().read_at, Some(20));
+        assert!(pending.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn defers_startup_refreshes_when_active_and_pauses_when_inactive() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         drop(Workspace::open(&path).unwrap());

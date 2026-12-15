@@ -125,7 +125,7 @@ async fn overlapping_usage_reads_share_a_probe_and_cache_within_ttl() {
         assert_eq!(codex_event.harness_id, "codex");
         assert_eq!(codex_event.usage.read_at, Some(1));
 
-        // Within the 1-minute TTL, cached reads return immediately without probing.
+        // Within the 3-minute TTL, cached reads return immediately without probing.
         assert_eq!(host.read_usage("codex").await.unwrap().read_at, Some(1));
         assert!(codex_reads.try_recv().is_err());
         assert_eq!(host.cached_usage("codex").unwrap().read_at, Some(1));
@@ -135,7 +135,7 @@ async fn overlapping_usage_reads_share_a_probe_and_cache_within_ttl() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn cached_usage_expires_after_one_minute() {
+async fn cached_usage_is_reused_until_three_minutes() {
     let (_dir, host, mut codex_reads, _claude_reads) = setup_host();
 
     let mut initial = Box::pin(host.read_usage("codex"));
@@ -143,8 +143,8 @@ async fn cached_usage_expires_after_one_minute() {
     reply(codex_reads.recv().await.unwrap(), reported(10));
     assert_eq!(initial.await.unwrap().read_at, Some(10));
 
-    // At 59 seconds, still a cache hit.
-    tokio::time::advance(USAGE_CACHE_TTL - Duration::from_secs(1)).await;
+    // At 2:59, still a cache hit.
+    tokio::time::advance(Duration::from_secs(179)).await;
     assert!(
         host.usage_due_harnesses(&["codex"], Instant::now())
             .is_empty()
@@ -152,7 +152,7 @@ async fn cached_usage_expires_after_one_minute() {
     assert_eq!(host.read_usage("codex").await.unwrap().read_at, Some(10));
     assert!(codex_reads.try_recv().is_err());
 
-    // At 60 seconds, the entry expires and triggers a new probe.
+    // At 3:00, the entry expires and triggers a new probe.
     tokio::time::advance(Duration::from_secs(1)).await;
     assert_eq!(
         host.usage_due_harnesses(&["codex"], Instant::now()),

@@ -147,6 +147,25 @@ pub struct UsageWindow {
     pub used_percent: f64,
     /// Unix seconds, when the harness supplies a reset.
     pub resets_at: Option<u64>,
+    /// Scope backed by provider identifiers. An absent scope makes no applicability claim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<UsageScope>,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageScope {
+    Account,
+    Model(Option<String>),
+}
+
+pub(crate) fn device_usage_identity(value: impl std::hash::Hash) -> String {
+    use std::hash::{BuildHasher, RandomState};
+    static IDENTITIES: std::sync::OnceLock<RandomState> = std::sync::OnceLock::new();
+    format!(
+        "{:016x}",
+        IDENTITIES.get_or_init(RandomState::new).hash_one(value)
+    )
 }
 
 /// Effective support for one operation, with the behavior it has and why we believe it.

@@ -204,7 +204,7 @@ test("publishes a settled agent during a slow check and starts a forced read aft
     "Claude Code",
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
   expect(client.harnesses).toHaveBeenCalledWith(true);
 
   await act(async () => finishForced(settled));
@@ -327,7 +327,7 @@ test("checks run again when the window regains focus, and Check again runs them 
     within(row("Codex")).queryByRole("button", { name: /Copy command/ }),
   ).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(3));
 });
 
