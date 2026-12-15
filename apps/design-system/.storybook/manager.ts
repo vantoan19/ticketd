@@ -11,7 +11,7 @@ import {
   Type,
   type LucideIcon,
 } from "lucide-react";
-import { Button } from "storybook/components";
+import { Button } from "storybook/internal/components";
 import {
   resolveTheme,
   systemThemeQuery,
