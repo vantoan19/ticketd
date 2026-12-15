@@ -31,6 +31,7 @@ use crate::{
     },
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct GithubPullRequest {
     pub repository: String,
@@ -72,6 +73,7 @@ fn repository_part(part: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// All authored records for the same PR, newest first.
 #[derive(Debug, Serialize)]
 pub struct LinkedPullRequest {
@@ -98,6 +100,7 @@ pub(crate) fn group_linked_evidence(
     groups
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubPullRequestRead {
@@ -110,6 +113,7 @@ pub enum GithubPullRequestRead {
     Refresh,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubPullRequestState {
@@ -119,6 +123,7 @@ pub enum GithubPullRequestState {
     Closed,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubPullRequestObservation {
     pub title: String,
@@ -142,6 +147,7 @@ impl GithubPullRequestObservation {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubPullRequestReviewDecision {
@@ -150,6 +156,7 @@ pub enum GithubPullRequestReviewDecision {
     Required,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubPullRequestReview {
     pub decision: GithubPullRequestReviewDecision,
@@ -158,6 +165,7 @@ pub struct GithubPullRequestReview {
     pub url: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubPullRequestCheckStatus {
@@ -169,6 +177,7 @@ pub enum GithubPullRequestCheckStatus {
     Unavailable,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubPullRequestCheckSource {
@@ -176,12 +185,14 @@ pub enum GithubPullRequestCheckSource {
     TestMerge,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubPullRequestRevision {
     pub sha: String,
     pub source: GithubPullRequestCheckSource,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubPullRequestCheckState {
@@ -227,6 +238,7 @@ impl GithubPullRequestCheckStatus {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubPullRequestCheck {
     pub id: String,
@@ -235,6 +247,7 @@ pub struct GithubPullRequestCheck {
     pub url: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubPullRequestChecks {
     pub status: GithubPullRequestCheckStatus,
@@ -243,6 +256,7 @@ pub struct GithubPullRequestChecks {
     pub items: Vec<GithubPullRequestCheck>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GithubPullRequestProblem {
@@ -256,6 +270,7 @@ pub enum GithubPullRequestProblem {
     RateLimited { retry_at: Option<DateTime<Utc>> },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct GithubPullRequestWatch {
     pub key: GithubPullRequest,
@@ -263,6 +278,7 @@ pub struct GithubPullRequestWatch {
     pub fresh_until: Option<DateTime<Utc>>,
     pub problem: Option<GithubPullRequestProblem>,
     pub login: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The sidecar's attempt order as a decimal string for the desktop bridge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attempt_order: Option<String>,

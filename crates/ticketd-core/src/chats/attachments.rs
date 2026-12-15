@@ -38,6 +38,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// History lists metadata. Snapshot bytes are read separately, within the owning Chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatAttachment {
@@ -46,6 +47,7 @@ pub struct ChatAttachment {
     pub media_type: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// In-memory input to the shared attachment preview stages. PDF bytes travel separately.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

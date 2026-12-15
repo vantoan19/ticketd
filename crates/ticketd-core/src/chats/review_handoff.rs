@@ -11,6 +11,7 @@ use super::{
 use crate::write_scope::{request_outcome, save_outcome};
 use crate::{Error, SendBackOutcome, Workspace, ticket_change, write_scope::WriteScope};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewHandoffUnavailable {
@@ -22,6 +23,7 @@ pub enum ReviewHandoffUnavailable {
     ReviewChanged,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewHandoff {

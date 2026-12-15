@@ -21,6 +21,7 @@ use crate::{Error, Workspace, automations::AUTOMATION_NAME_LIMIT};
 /// The harness key used by an Automation agent.
 pub use crate::harnesses::HarnessKey as AgentHarness;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What an Automation agent may do. Anything not allowed here is denied; the
 /// ticketd command line is always allowed and so is not a setting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +53,7 @@ impl Default for AutomationAgentTools {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Everything a person sets on an Automation agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationAgentSettings {
@@ -82,6 +84,7 @@ impl Default for AutomationAgentSettings {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationAgent {
     pub id: String,

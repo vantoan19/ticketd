@@ -35,6 +35,7 @@ mod usage;
 pub use removal::{WorktreeRemovalBlocker, WorktreeRemovalOutcome, WorktreeRemovalPreview};
 pub use usage::{ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewManagedWorktree {
@@ -42,12 +43,14 @@ pub struct NewManagedWorktree {
     pub branch: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct WorktreeBranchChoices {
     pub default_ref: String,
     pub local_branches: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorktreeAvailability {
@@ -58,6 +61,7 @@ pub enum WorktreeAvailability {
     Removed,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ManagedWorktree {
     pub id: Uuid,

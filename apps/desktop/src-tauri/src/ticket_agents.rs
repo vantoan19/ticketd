@@ -30,6 +30,7 @@ use crate::chat_view::{
 };
 use crate::chats::{Outcome, SUMMARY_ITEMS, live_requests_outside};
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// A pending request and its summary in compact views.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RequestView {
@@ -37,12 +38,14 @@ pub struct RequestView {
     pub summary: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WorkView {
     pub id: String,
     pub task: String,
     pub state: TicketWorkState,
     pub unidentified_sub_agent: bool,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<ticketd_core::RecordOrigin>,
 }
@@ -53,6 +56,7 @@ struct PendingRequests {
     question: Option<RequestView>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// One agent at work on a ticket. The field meanings are in the run contract
 /// (`TicketAgent` in `ticket-agents.ts`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -60,6 +64,7 @@ pub struct TicketAgentView {
     /// The Chat's id, or `{chat id}:{sub-agent id}`.
     pub id: String,
     pub chat_id: String,
+    #[cfg_attr(test, ts(type = "\"active\" | \"archived\" | \"trashed\""))]
     pub retention: &'static str,
     pub chat_title: String,
     /// The sub-agent's ID in its Chat; absent for the main agent.
@@ -74,11 +79,14 @@ pub struct TicketAgentView {
     /// The main agent's current step in words.
     pub doing: Option<String>,
     pub approval: Option<RequestView>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<RequestView>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// The live request still belongs to the ticket of a completed attempt.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub request_after_finish: bool,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work: Option<WorkView>,
 }

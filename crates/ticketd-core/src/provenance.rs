@@ -21,6 +21,7 @@ use crate::{Error, TicketWorkAction, Workspace, change_token, format, history};
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const LABEL_LEN: usize = 80;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Short labels captured at creation. The id identifies this fact, including
 /// an individual link action when an item is reused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,10 +33,12 @@ pub struct RecordOrigin {
     pub checkout_label: Option<String>,
     pub channel: Option<OriginChannel>,
     pub source_label: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_action: Option<TicketWorkAction>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OriginChannel {

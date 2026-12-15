@@ -22,6 +22,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub id: String,
@@ -31,6 +32,7 @@ pub struct Plan {
     #[serde(default)]
     pub spec_document_id: Option<String>,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct PlanCounts {
     pub todo: u64,
@@ -41,12 +43,14 @@ pub struct PlanCounts {
     #[serde(default)]
     pub duplicate: u64,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanDocument {
     pub id: String,
     pub heading: String,
     pub trashed: bool,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanView {
     pub plan: Plan,
@@ -54,18 +58,23 @@ pub struct PlanView {
     pub counts: PlanCounts,
     #[serde(default)]
     pub documents: Vec<PlanDocument>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     /// Latest updates for the Overview's In progress and In review rows, by reference.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub latest_updates: BTreeMap<String, LatestUpdate>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     /// When the Overview's members entered their current status, by reference.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub status_since: BTreeMap<String, String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// URL from the newest pull request evidence on the Plan's members.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Complete Plan work for the Overview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<PlanWork>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Aggregate work for the Plans index, read without hydrating any tickets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_summary: Option<PlanWorkSummary>,

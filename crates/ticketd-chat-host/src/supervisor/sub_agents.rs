@@ -1135,6 +1135,6 @@ impl Supervisor {
     /// Results are waiting to be told to the main agent and nothing blocks the wake. A
     /// paused queue does: they stay kept for the next input that can go, and are not work.
     pub(super) fn wake_waiting(&self) -> bool {
-        !self.sub_agents.unreported.is_empty() && !self.queue_paused
+        self.sub_agents.finished_waiting() && !self.queue_paused
     }
 }

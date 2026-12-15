@@ -39,6 +39,7 @@ pub const RESTORE_POINTS_KEPT: usize = 7;
 const FOLDER_SUFFIX: &str = ".restore-points";
 const LOCK: &str = ".lock";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why a restore point was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +54,7 @@ pub enum RestorePointKind {
     PreMigration,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// One copy to go back to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestorePoint {
@@ -67,11 +69,13 @@ pub struct RestorePoint {
     pub summary: Option<WorkspaceSummary>,
     /// Why it cannot be restored, or `None` when it can.
     pub problem: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// For a copy saved before an update: the version that updated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_version: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Every copy to go back to, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestorePointList {

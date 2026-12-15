@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 // A stable scope for the one local person, independent of editing attribution.
 pub(crate) const LOCAL_PERSON: &str = "local-person";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxEntry {
     pub id: i64,
@@ -34,11 +35,13 @@ pub struct InboxEntry {
     pub timestamp: String,
     pub read: bool,
     pub editing_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     /// True when the update this entry announces has since been deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The Inbox as its list and the sidebar count show it, read at once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InboxAttention {
@@ -51,6 +54,7 @@ pub struct InboxAttention {
     pub reminders: Vec<ReminderState>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AttentionEntry {
     #[serde(flatten)]
@@ -62,6 +66,7 @@ pub struct AttentionEntry {
     pub needs_you: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReviewState {
     pub reference: String,
@@ -69,6 +74,7 @@ pub struct ReviewState {
     pub latest_status_change: Option<crate::HistoryEntry>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReminderState {
     pub reference: String,

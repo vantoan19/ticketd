@@ -3,6 +3,10 @@ import { z } from "zod";
 import { attachmentSchema } from "./attachments";
 import { evidencePageSchema, evidenceSchema } from "./client";
 import { latestUpdateSchema } from "./progress";
+import type { PlanEvent as WirePlanEvent } from "./bindings/PlanEvent";
+import type { PlanFeedEntry as WirePlanFeedEntry } from "./bindings/PlanFeedEntry";
+import type { PlanUpdate as WirePlanUpdate } from "./bindings/PlanUpdate";
+import type { ValidatedWire } from "./validated-wire";
 
 export const updateDetailsSchema = lazySchema(() =>
   z.object({
@@ -82,8 +86,11 @@ export const planRecordSchema = lazySchema(() =>
   }),
 );
 
-export type PlanUpdate = z.infer<typeof planUpdateSchema>;
-export type PlanEvent = z.infer<typeof planEventSchema>;
+export type PlanUpdate = ValidatedWire<typeof planUpdateSchema, WirePlanUpdate>;
+export type PlanEvent = ValidatedWire<typeof planEventSchema, WirePlanEvent>;
 export type PlanEventKind = PlanEvent["kind"];
-export type PlanFeedEntry = z.infer<typeof planFeedEntrySchema>;
+export type PlanFeedEntry = ValidatedWire<
+  typeof planFeedEntrySchema,
+  WirePlanFeedEntry
+>;
 export type PlanRecord = z.infer<typeof planRecordSchema>;

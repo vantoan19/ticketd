@@ -8,6 +8,7 @@ use crate::{
     backup::{PRE_MIGRATION_MARKER, SAFETY_MARKER, missing_objects, table_exists},
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What a workspace holds, for comparing it with a backup before a restore.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSummary {
@@ -25,6 +26,7 @@ pub struct WorkspaceSummary {
     pub plans: u64,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The result of checking a backup file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -90,6 +92,7 @@ impl BackupCheck {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A backup file inspected without changing anything.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupInspection {
@@ -97,11 +100,13 @@ pub struct BackupInspection {
     pub check: BackupCheck,
     /// The workspace a restore would replace.
     pub current: WorkspaceSummary,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Present only after all database and attachment bytes pass verification.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachment_content: Option<AttachmentBackupContent>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentBackupContent {
     pub container_version: Option<u32>,
@@ -119,6 +124,7 @@ pub struct AttachmentBackupContent {
     pub remote_access_verified: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why a copy of the workspace was kept next to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -129,6 +135,7 @@ pub enum SafetyBackupKind {
     PreMigration,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A safety or pre-migration backup kept beside the workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SafetyBackup {

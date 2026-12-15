@@ -12,9 +12,11 @@ license.workspace = true
 workspace = true
 
 [features]
+desktop-bindings = ["dep:ts-rs", "ticketd-core/desktop-bindings"]
 test-support = []
 
 [dependencies]
+ts-rs = { workspace = true, optional = true }
 ticketd-process.workspace = true
 agent-client-protocol-schema = { version = "=1.21.2", default-features = false }
 async-trait = "0.1"

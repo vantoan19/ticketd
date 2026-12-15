@@ -95,7 +95,7 @@ impl OwnedChild {
     pub fn start_kill(&mut self) -> io::Result<()> {
         #[cfg(unix)]
         {
-            self.signal(rustix::process::Signal::KILL)
+            self.guardian.as_mut().map_or(Ok(()), Guardian::kill)
         }
         #[cfg(windows)]
         {
@@ -109,7 +109,7 @@ impl OwnedChild {
         {
             let status = self.child.wait().await?;
             if let Some(guardian) = &mut self.guardian {
-                guardian.signal(rustix::process::Signal::KILL)?;
+                guardian.kill()?;
                 guardian.child.wait().await?;
                 self.guardian = None;
             }
@@ -130,6 +130,7 @@ struct Guardian {
     child: tokio::process::Child,
     group: rustix::process::Pid,
     _lease: ChildStdin,
+    killed: bool,
 }
 
 #[cfg(unix)]
@@ -163,7 +164,17 @@ impl Guardian {
             child,
             group,
             _lease: lease,
+            killed: false,
         })
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        if !self.killed {
+            self.signal(rustix::process::Signal::KILL)?;
+            // A later wait must not signal a group already terminating.
+            self.killed = true;
+        }
+        Ok(())
     }
 
     fn signal(&self, signal: rustix::process::Signal) -> io::Result<()> {
@@ -180,7 +191,7 @@ impl Drop for Guardian {
         // Tokio may have reaped the guardian already after wait(); its group ID
         // can then be reused, so do not signal it again in that case.
         if self.child.id().is_some()
-            && let Err(error) = self.signal(rustix::process::Signal::KILL)
+            && let Err(error) = self.kill()
         {
             tracing::warn!(%error, "could not terminate the child process group");
         }

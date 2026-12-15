@@ -3,6 +3,9 @@ import { z } from "zod";
 import type { FlowList } from "@/features/automations/canvas-layout";
 import { ticketStatuses } from "@/lib/statuses";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
+import type { AutomationAgentSettings as WireAgentSettings } from "@/lib/api/bindings/AutomationAgentSettings";
+import type { AutomationRunSummary as WireRunSummary } from "@/lib/api/bindings/AutomationRunSummary";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 const invoke: <T>(command: BridgeCommand, args?: InvokeArgs) => Promise<T> =
   tauriInvoke;
@@ -30,8 +33,9 @@ export const automationAgentSettingsSchema = z.object({
   turn_limit: limitSchema,
   time_limit_minutes: limitSchema,
 });
-export type AutomationAgentSettings = z.infer<
-  typeof automationAgentSettingsSchema
+export type AutomationAgentSettings = ValidatedWire<
+  typeof automationAgentSettingsSchema,
+  WireAgentSettings
 >;
 
 const automationAgentSchema = automationAgentSettingsSchema.extend({
@@ -221,7 +225,7 @@ const listedRunSchema = automationRunSchema.extend({
   /** The Automation as it is called now. */
   automation_name: z.string(),
 });
-export type ListedRun = z.infer<typeof listedRunSchema>;
+export type ListedRun = ValidatedWire<typeof listedRunSchema, WireRunSummary>;
 
 /** The examples the empty page offers, as the core names them. */
 export type AutomationExample =

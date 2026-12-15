@@ -4220,7 +4220,7 @@ impl Supervisor {
 
     fn on_timer(&mut self) {
         let now = Instant::now();
-        if self.views.retry_due(now) {}
+        self.views.clear_expired_retry(now);
         if let Some(opening) = self.opening.take_if(|opening| opening.deadline <= now) {
             if opening.start_claimed.swap(true, Ordering::SeqCst) {
                 // The adapter may still open a process. The opening worker owns its cleanup.
@@ -4617,6 +4617,7 @@ mod tests {
         drop(workspace);
         let (mut supervisor, _chat) =
             supervisor_with_store(path.clone(), FakeAdapter::codex(), Box::new(journal));
+        let (_view, _updates) = supervisor.attach(None, false).unwrap();
         let open = supervisor.open_workspace.clone();
         let (entered, started) = oneshot::channel();
         let (release, gate) = std::sync::mpsc::channel();
@@ -4628,7 +4629,7 @@ mod tests {
             }
             open()
         });
-        supervisor.read_history(0);
+        supervisor.publish();
         timeout(Duration::from_secs(2), started)
             .await
             .unwrap()
@@ -5739,8 +5740,8 @@ mod tests {
         let generation = open(&mut automation, &chat).await;
         sub_agent_finishes_at_rest(&mut automation, generation).await;
         assert!(automation.dispatching.is_none());
-        assert!(automation.unreported.is_empty());
-        assert!(automation.wake_sent.is_none());
+        assert!(!automation.sub_agents.finished_waiting());
+        assert!(!automation.sub_agents.sending_wake());
     }
 
     #[tokio::test(start_paused = true)]

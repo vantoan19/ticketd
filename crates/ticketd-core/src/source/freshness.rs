@@ -101,6 +101,7 @@ fn retry_deadline(received: DateTime<Utc>, seconds: u64) -> Option<DateTime<Utc>
     })
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why and since when a ticket cannot be refreshed. Present only while it can't.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceUnavailable {
@@ -110,6 +111,7 @@ pub struct SourceUnavailable {
     pub since: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How a source is doing, decided here so clients only choose the wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -127,10 +129,12 @@ pub enum SourceHealth {
     Partial,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The last refresh outcome of one source, as persisted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceStatus {
     pub provider: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
     pub health: SourceHealth,

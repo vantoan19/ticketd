@@ -18,6 +18,7 @@ fn open_workspace() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error>
     crate::open_workspace()
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// An agent as the Agents list shows it: with the Automations that use it, which
 /// is why it cannot be deleted while there are any.
 #[derive(serde::Serialize)]
@@ -229,6 +230,7 @@ pub fn automation_run_taken_over_in(chat_id: String) -> Result<Option<ListedRun>
         .map_err(|error| error.to_string())
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum AgentChatSave {
@@ -236,6 +238,7 @@ enum AgentChatSave {
     Failed { detail: String },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct RunDetails {
     #[serde(flatten)]
@@ -320,6 +323,7 @@ pub async fn automation_stop_and_turn_off(
         .map_err(|error| error.to_string())
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// How many runs execute at once on this device, with what the setting starts at
 /// and the most it takes.
 #[derive(serde::Serialize)]

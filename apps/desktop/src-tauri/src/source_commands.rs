@@ -90,6 +90,8 @@ fn take_ownership(reference: String, request_id: String) -> Result<Ticket, Bridg
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DesktopSourceFailure"))]
 /// A source operation that failed. `code` is the core's stable kind, and
 /// `fields` carries per-field validation problems when the settings were invalid.
 #[derive(Debug, serde::Serialize)]
@@ -146,20 +148,27 @@ impl From<ticketd_core::source::SourceError> for SourceFailure {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
-struct SourceEntry {
+pub(super) struct SourceEntry {
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     development: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unavailable: bool,
     connector: ticketd_core::source::SourceDescription,
     saved: Option<ticketd_core::source::SavedSource>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     integration_revision: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     connection_presentation: Option<ticketd_core::source::SourceConnectionPresentation>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     next_id: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// The program behind a source a person added: what it runs and where from.
     #[serde(skip_serializing_if = "Option::is_none")]
     extension: Option<ticketd_core::source::ExtensionState>,
@@ -562,9 +571,10 @@ impl Drop for RegisteredRefresh<'_> {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-enum RefreshUpdate {
+pub(super) enum RefreshUpdate {
     Started,
     Progress(RefreshProgress),
 }
@@ -734,8 +744,10 @@ async fn resolve_publication(
     .await
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DesktopSourceHealth"))]
 #[derive(serde::Serialize)]
-struct SourceHealth {
+pub(super) struct SourceHealth {
     /// A refresh is running now (startup, periodic or explicit).
     refreshing: bool,
     sources: Vec<ticketd_core::source::SourceStatus>,
