@@ -71,12 +71,6 @@ it.each([
 );
 
 it("filters commands and runs the active option with Enter", async () => {
-  window.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-  Element.prototype.scrollIntoView ??= () => {};
   const user = userEvent.setup();
   render(<Search />);
   const opener = screen.getByRole("button", { name: "Find a command" });
