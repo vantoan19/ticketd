@@ -5428,6 +5428,7 @@ dependencies = [
  "thiserror 2.0.21",
  "ticketd-core",
  "ticketd-diagnostics",
+ "ticketd-process",
  "tokio",
  "tracing",
  "uuid",
@@ -5466,7 +5467,6 @@ dependencies = [
  "nix 0.31.3",
  "percent-encoding",
  "png",
- "process-wrap",
  "pulldown-cmark",
  "quick-xml",
  "regex",
@@ -5482,6 +5482,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ticketd-core",
+ "ticketd-process",
  "ticketd-remote-storage",
  "ticketd-s3",
  "ticketd-source-sdk",
@@ -5554,6 +5555,17 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-user-notifications",
+]
+
+[[package]]
+name = "ticketd-process"
+version = "0.2.0"
+dependencies = [
+ "process-wrap",
+ "rustix",
+ "tokio",
+ "tracing",
+ "windows",
 ]
 
 [[package]]
