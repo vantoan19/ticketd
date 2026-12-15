@@ -1,3 +1,4 @@
+use crate::command_dispatch::blocking;
 use std::{sync::Mutex, time::Duration};
 
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -5,7 +6,7 @@ use ticketd_core::{GithubPullRequest, GithubPullRequestRead, GithubPullRequestWa
 
 use crate::{BridgeFailure, open_workspace, wake};
 
-#[tauri::command(async)]
+#[tauri::command]
 fn ticket_pull_request_attention(
     references: Vec<String>,
 ) -> Result<Vec<ticketd_core::GithubPullRequestAttention>, BridgeFailure> {
@@ -118,7 +119,7 @@ pub(crate) async fn ticket_pull_requests(
     app: AppHandle,
 ) -> Result<Vec<GithubPullRequestWatch>, BridgeFailure> {
     let progress = app.clone();
-    let watches = tauri::async_runtime::spawn_blocking(move || {
+    let watches = blocking(move || {
         open_workspace().and_then(|workspace| {
             workspace.linked_pull_requests_with_progress(&reference, mode, || notify(&progress))
         })
@@ -132,7 +133,7 @@ pub(crate) async fn ticket_pull_requests(
 }
 
 command_family![
-    ticket_pull_request_attention,
+    ticket_pull_request_attention: blocking,
     classify_github_pull_request,
     ticket_pull_requests,
     set_foreground_pull_request_ticket,

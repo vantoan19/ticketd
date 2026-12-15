@@ -1,7 +1,7 @@
 use crate::{BridgeFailure, open_workspace};
 use ticketd_core::{Plan, PlanTicketMove, PlanView, Ticket, WriteRequest, WriteResult};
 
-#[tauri::command(async)]
+#[tauri::command]
 fn move_plan_tickets(
     references: Vec<String>,
     from_plan_id: Option<String>,
@@ -28,7 +28,7 @@ fn move_plan_tickets(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn list_plans(limit: Option<u32>, offset: Option<u32>) -> Result<Vec<Plan>, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
@@ -37,7 +37,7 @@ fn list_plans(limit: Option<u32>, offset: Option<u32>) -> Result<Vec<Plan>, Brid
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_plan_document(
     plan_id: String,
     document_id: String,
@@ -62,7 +62,7 @@ fn set_plan_document(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_plan_spec(
     plan_id: String,
     document_id: Option<String>,
@@ -85,7 +85,7 @@ fn set_plan_spec(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn show_plan(
     id: String,
     limit: Option<u32>,
@@ -113,28 +113,28 @@ fn show_plan(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn plan_flow(id: String) -> Result<ticketd_core::PlanFlow, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.plan_flow(&id))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn plan_activity(id: String, limit: u32) -> Result<Vec<ticketd_core::PlanActivity>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.latest_plan_activity(&id, limit))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn plan_files(id: String) -> Result<Vec<ticketd_core::PlanTicketFiles>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.plan_files(&id))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn open_plan_pull_request(
     app: tauri::AppHandle,
     id: String,
@@ -165,14 +165,14 @@ fn open_plan_pull_request(
         .map_err(|_| "Could not open the pull request in the browser".into())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn create_plan(name: String) -> Result<Plan, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.create_plan(&name))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn change_plan(
     id: String,
     name: Option<String>,
@@ -183,14 +183,14 @@ fn change_plan(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_plan_purpose(id: String, purpose: String) -> Result<Plan, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.set_plan_purpose(&id, &purpose))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_plan(reference: String, plan: Option<String>) -> Result<Ticket, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.set_plan(&reference, plan.as_deref(), None))
@@ -198,17 +198,17 @@ fn set_plan(reference: String, plan: Option<String>) -> Result<Ticket, BridgeFai
 }
 
 command_family![
-    list_plans,
-    show_plan,
-    plan_flow,
-    plan_activity,
-    plan_files,
-    open_plan_pull_request,
-    set_plan_document,
-    set_plan_spec,
-    create_plan,
-    change_plan,
-    set_plan_purpose,
-    set_plan,
-    move_plan_tickets,
+    list_plans: blocking,
+    show_plan: blocking,
+    plan_flow: blocking,
+    plan_activity: blocking,
+    plan_files: blocking,
+    open_plan_pull_request: blocking,
+    set_plan_document: blocking,
+    set_plan_spec: blocking,
+    create_plan: blocking,
+    change_plan: blocking,
+    set_plan_purpose: blocking,
+    set_plan: blocking,
+    move_plan_tickets: blocking,
 ];

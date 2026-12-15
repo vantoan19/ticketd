@@ -1,4 +1,6 @@
-use crate::{BridgeFailure, chat_commands, chats};
+use std::sync::Arc;
+
+use crate::{BridgeFailure, chat_commands, chats, command_dispatch::blocking};
 use ticketd_core::{Ticket, WriteRequest, WriteResult};
 
 #[derive(serde::Serialize)]
@@ -27,19 +29,25 @@ async fn send_back(
 }
 
 pub(super) async fn send_back_to_chat(
-    chats: &chats::Chats,
+    chats: &Arc<chats::Chats>,
     reference: &str,
     brief: String,
     request_id: &str,
     expected_status_history_number: i64,
 ) -> Result<SendBackResponse, BridgeFailure> {
-    let ticket = save_send_back(
-        chats,
-        reference,
-        brief,
-        request_id,
-        expected_status_history_number,
-    )?;
+    let writer = Arc::clone(chats);
+    let ticket_reference = reference.to_owned();
+    let id = request_id.to_owned();
+    let ticket = blocking(move || {
+        save_send_back(
+            &writer,
+            &ticket_reference,
+            brief,
+            &id,
+            expected_status_history_number,
+        )
+    })
+    .await??;
     let review_delivery = chats.schedule_review_handoff(reference, request_id).await;
     Ok(SendBackResponse {
         ticket,
@@ -80,7 +88,7 @@ async fn retry_review_handoff(
         .await)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn review_handoff_status(
     bridge: tauri::State<'_, chat_commands::ChatBridge>,
     reference: String,
@@ -111,24 +119,29 @@ async fn undo_send_back(
 }
 
 pub(super) async fn undo_send_back_in_chat(
-    chats: &chats::Chats,
+    chats: &Arc<chats::Chats>,
     reference: &str,
     send_request_id: &str,
     request_id: &str,
 ) -> Result<UndoSendBackResponse, BridgeFailure> {
-    let ticket = {
-        let mut workspace = chats.review_workspace()?;
+    let writer = Arc::clone(chats);
+    let ticket_reference = reference.to_owned();
+    let send_id = send_request_id.to_owned();
+    let id = request_id.to_owned();
+    let ticket = blocking(move || {
+        let mut workspace = writer.review_workspace()?;
         match workspace.write(
-            Some(request_id),
+            Some(&id),
             WriteRequest::UndoSendBack {
-                reference: reference.to_owned(),
-                send_request_id: send_request_id.to_owned(),
+                reference: ticket_reference,
+                send_request_id: send_id,
             },
         )? {
-            WriteResult::Ticket(ticket) => ticket,
-            _ => return Err("Unexpected Undo result".into()),
+            WriteResult::Ticket(ticket) => Ok(ticket),
+            _ => Err(BridgeFailure::from("Unexpected Undo result")),
         }
-    };
+    })
+    .await??;
     let (notified_chat_id, delivery_unconfirmed) = match chats
         .review_handoff_after_undo(reference, send_request_id)
         .await
@@ -147,5 +160,5 @@ command_family![
     send_back,
     undo_send_back,
     retry_review_handoff,
-    review_handoff_status,
+    review_handoff_status: blocking,
 ];

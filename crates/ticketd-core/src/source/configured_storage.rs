@@ -275,10 +275,6 @@ pub(super) fn tracked(connection: &Connection, only: Option<&str>) -> Result<Vec
     Ok(rows)
 }
 
-/// The route is checked again inside the write, after a possible removal or
-/// another connection's discovery. A removed ticket can only be claimed by
-/// actual discovery under the connection's current covering rules.
-
 pub(super) fn is_internal_job(id: &str) -> bool {
     GithubRefreshJob::parse(id).is_some()
 }

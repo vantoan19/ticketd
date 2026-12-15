@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ticketd_automation_runner::Runner;
-use ticketd_chat_host::testing::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_chat_host::{
     ApprovalDecision, Capabilities, Capability, ChatHost, CloseOutcome, EventKind, HarnessAdapter,
     HostError, InteractionKind, InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId,
@@ -27,6 +26,8 @@ use ticketd_core::{
         remote::{FakeRemote, RemoteStorage},
     },
 };
+use ticketd_test_support::chat::{FakeAdapter, Written, chat_host_with_memory};
+use ticketd_test_support::workspace::temp_workspace;
 
 #[path = "../../ticketd-chat-host/tests/support/mod.rs"]
 mod support;
@@ -97,8 +98,7 @@ impl Fixture {
                 },
             )
         };
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
+        let (dir, path) = temp_workspace().unwrap();
         let folder = dir.path().join("app");
         std::fs::create_dir(&folder).unwrap();
         let mut workspace = Workspace::open(&path).unwrap();

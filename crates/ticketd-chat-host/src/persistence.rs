@@ -1,5 +1,6 @@
 //! Accept Chat observations independently of the Workspace, then apply them in order.
 
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
@@ -23,6 +24,7 @@ const LIMIT_REACHED: &str = "Chat history waiting to save reached its local limi
 
 #[derive(Clone)]
 pub(crate) enum PendingObservation {
+    #[cfg(any(test, feature = "test-support"))]
     Memory {
         position: u64,
         generation: u64,
@@ -34,6 +36,7 @@ pub(crate) enum PendingObservation {
 impl PendingObservation {
     fn position(&self) -> u64 {
         match self {
+            #[cfg(any(test, feature = "test-support"))]
             Self::Memory { position, .. } => *position,
             Self::Durable(entry) => entry.position(),
         }
@@ -41,17 +44,19 @@ impl PendingObservation {
 
     fn batch(&self) -> &ChatObservationBatch {
         match self {
+            #[cfg(any(test, feature = "test-support"))]
             Self::Memory { batch, .. } => batch,
             Self::Durable(entry) => entry.batch(),
         }
     }
 
-    fn apply(&self, workspace: &mut Workspace, lifecycle: &HostLifecycle) -> Result<(), Error> {
+    fn apply(&self, workspace: &mut Workspace, _lifecycle: &HostLifecycle) -> Result<(), Error> {
         match self {
+            #[cfg(any(test, feature = "test-support"))]
             Self::Memory {
                 generation, batch, ..
             } => {
-                if lifecycle.workspace_generation() == *generation {
+                if _lifecycle.workspace_generation() == *generation {
                     workspace.apply_chat_observation_batch(batch)?;
                 }
             }
@@ -89,10 +94,12 @@ pub(crate) trait PendingStore: Send {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) type BeforeCleanup = Box<dyn Fn(&ChatObservationBatch) + Send>;
 
 pub(crate) struct DurableStore {
     journal: ChatJournal,
+    #[cfg(any(test, feature = "test-support"))]
     before_cleanup: Option<BeforeCleanup>,
 }
 
@@ -100,10 +107,11 @@ impl DurableStore {
     pub(crate) fn open(
         workspace: &Workspace,
         max_bytes: usize,
-        before_cleanup: Option<BeforeCleanup>,
+        #[cfg(any(test, feature = "test-support"))] before_cleanup: Option<BeforeCleanup>,
     ) -> Result<Self, Error> {
         Ok(Self {
             journal: ChatJournal::open_without_busy_wait(workspace, max_bytes)?,
+            #[cfg(any(test, feature = "test-support"))]
             before_cleanup,
         })
     }
@@ -121,6 +129,7 @@ impl PendingStore for DurableStore {
     }
 
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(before_cleanup) = &self.before_cleanup {
             before_cleanup(entry.batch());
         }
@@ -185,6 +194,7 @@ fn replay_with_retry<T>(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) struct MemoryStore {
     latest: u64,
     max_bytes: usize,
@@ -192,12 +202,14 @@ pub(crate) struct MemoryStore {
     pending: VecDeque<(PendingObservation, usize)>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Default for MemoryStore {
     fn default() -> Self {
         Self::with_bytes(MAX_PENDING_BYTES)
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl MemoryStore {
     pub(crate) fn with_bytes(max_bytes: usize) -> Self {
         Self {
@@ -209,6 +221,7 @@ impl MemoryStore {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl PendingStore for MemoryStore {
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
         let bytes = batch_bytes(batch)?;

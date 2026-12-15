@@ -6,13 +6,14 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use serde_json::json;
-use ticketd_chat_host::testing::{FakeAdapter, SubmitReply, Written};
 use ticketd_chat_host::{
     ApprovalDecision, Capabilities, Capability, DeliveryEvidence, EventKind, HarnessSettings,
     InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeTurnId, NoticeKind,
     Problem, ProblemKind, ProviderDetail, SettingOutcome, ToolStatus, TurnOutcome,
 };
 use ticketd_core::{ChatDelivery, ChatSubmissionIntent};
+use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
+use ticketd_test_support::workspace::temp_workspace;
 
 use crate::chat_view::BranchView;
 
@@ -113,8 +114,7 @@ impl Fixture {
     }
 
     async fn with_adapters(fake: FakeAdapter, claude: Option<FakeAdapter>) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
+        let (dir, path) = temp_workspace().unwrap();
         // The desktop creates its workspace before its session opens it.
         drop(Workspace::open(&path).unwrap());
         let mut adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(fake.clone())];
@@ -4497,6 +4497,11 @@ async fn a_refused_resend_asks_the_person_again_and_says_what_happened() {
         .resolve_uncertain(&id, &message_id, discard)
         .await
         .unwrap();
+    let host = f.chats.host().unwrap();
+    wait_until("the refused resend has finished saving its pause", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
     f.chats.resume_queue(&id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
     let (opened, _) = f.open(&id).await;

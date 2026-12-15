@@ -1331,7 +1331,7 @@ fn gather_discovery(
             .and_then(|checked| checked.verified.as_ref())
             .map(|checked| &checked.derived),
         engine,
-    ) && source_id.is_none_or(|id| configured_storage::runs_discovery(id))
+    ) && source_id.is_none_or(configured_storage::runs_discovery)
     {
         // A part read under narrower rules is new to a broader discovery.
         let scope = &derived.discovery_scope;
@@ -1773,6 +1773,9 @@ fn gather_conversations(
     Ok(())
 }
 
+/// The route is checked again inside the write, after a possible removal or
+/// another connection's discovery. A removed ticket can only be claimed by
+/// actual discovery under the connection's current covering rules.
 fn issue_can_refresh(
     connection: &Connection,
     issue: &ExternalIssue,

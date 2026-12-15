@@ -4,7 +4,7 @@ use ticketd_core::{
     WriteRequest, WriteResult,
 };
 
-#[tauri::command(async)]
+#[tauri::command]
 fn recent_documents(
     offset: u32,
     include_support: bool,
@@ -22,7 +22,7 @@ fn recent_documents(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn pinned_documents(
     offset: u32,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
@@ -32,7 +32,7 @@ fn pinned_documents(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn search_documents(
     query: String,
     tag: Option<String>,
@@ -49,7 +49,7 @@ fn search_documents(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn keep_document(id: String, request_id: String) -> Result<Document, BridgeFailure> {
     match open_workspace()
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::KeepDocument { id }))
@@ -60,21 +60,21 @@ fn keep_document(id: String, request_id: String) -> Result<Document, BridgeFailu
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_document_pin(id: String, pinned: bool) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.set_document_pin(&id, pinned))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn document_tags(id: String) -> Result<Vec<String>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.document_tags(&id))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_document_tag(
     id: String,
     tag: String,
@@ -92,7 +92,7 @@ fn set_document_tag(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_document_tag_group_value(
     id: String,
     group_id: String,
@@ -111,7 +111,7 @@ fn set_document_tag_group_value(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn all_documents(
     offset: u32,
     include_support: bool,
@@ -124,7 +124,7 @@ fn all_documents(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn current_work_documents(
     include_support: bool,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
@@ -134,7 +134,7 @@ fn current_work_documents(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn finished_documents(
     offset: u32,
     include_support: bool,
@@ -152,7 +152,7 @@ fn finished_documents(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn unlinked_documents(
     offset: u32,
     include_support: bool,
@@ -170,7 +170,7 @@ fn unlinked_documents(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn documents_by_title(
     offset: u32,
     include_support: bool,
@@ -188,7 +188,7 @@ fn documents_by_title(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn trashed_documents(
     offset: u32,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
@@ -198,7 +198,7 @@ fn trashed_documents(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_document_trashed(
     id: String,
     trashed: bool,
@@ -218,28 +218,28 @@ fn set_document_trashed(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn show_document(id: String) -> Result<Document, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.show_document(&id))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn document_row(id: String) -> Result<DocumentSummary, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.document_row(&id))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn document_version(id: String) -> Result<(String, bool), BridgeFailure> {
     open_workspace()
         .and_then(|w| w.document_version(&id))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn open_document(id: String) -> Result<Document, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.open_document(&id))
@@ -259,7 +259,7 @@ fn create_document_request(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn save_document(
     id: Option<String>,
     title: Option<String>,
@@ -294,14 +294,14 @@ fn save_document(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn context_link_markdown(reference: String) -> Result<String, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.context_link_markdown(&reference))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn document_context_links(
     id: String,
     offset: Option<u32>,
@@ -344,7 +344,7 @@ fn document_context_links(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn ticket_from_document(
     id: String,
     title: String,
@@ -369,7 +369,7 @@ fn ticket_from_document(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_ticket_document(
     reference: String,
     document_id: String,
@@ -395,30 +395,30 @@ fn set_ticket_document(
 }
 
 command_family![
-    context_link_markdown,
-    document_context_links,
-    ticket_from_document,
-    recent_documents,
-    keep_document,
-    pinned_documents,
-    search_documents,
-    set_document_pin,
-    document_tags,
-    set_document_tag,
-    set_document_tag_group_value,
-    all_documents,
-    trashed_documents,
-    current_work_documents,
-    finished_documents,
-    unlinked_documents,
-    documents_by_title,
-    set_document_trashed,
-    show_document,
-    document_row,
-    document_version,
-    open_document,
-    save_document,
-    set_ticket_document,
+    context_link_markdown: blocking,
+    document_context_links: blocking,
+    ticket_from_document: blocking,
+    recent_documents: blocking,
+    keep_document: blocking,
+    pinned_documents: blocking,
+    search_documents: blocking,
+    set_document_pin: blocking,
+    document_tags: blocking,
+    set_document_tag: blocking,
+    set_document_tag_group_value: blocking,
+    all_documents: blocking,
+    trashed_documents: blocking,
+    current_work_documents: blocking,
+    finished_documents: blocking,
+    unlinked_documents: blocking,
+    documents_by_title: blocking,
+    set_document_trashed: blocking,
+    show_document: blocking,
+    document_row: blocking,
+    document_version: blocking,
+    open_document: blocking,
+    save_document: blocking,
+    set_ticket_document: blocking,
 ];
 
 #[cfg(test)]

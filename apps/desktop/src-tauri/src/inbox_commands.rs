@@ -1,14 +1,14 @@
 use crate::{BridgeFailure, open_workspace, sync_commands};
 use ticketd_core::{InboxEntry, SidebarCounts, WriteRequest};
 
-#[tauri::command(async)]
+#[tauri::command]
 fn reminder(reference: String) -> Result<Option<String>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.reminder(&reference))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_reminder(
     reference: String,
     due_at: Option<String>,
@@ -25,7 +25,7 @@ fn set_reminder(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn inbox(
     offset: u32,
     limit: Option<u32>,
@@ -36,7 +36,7 @@ fn inbox(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub(super) fn sidebar_counts() -> Result<SidebarCounts, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
@@ -48,14 +48,14 @@ pub(super) fn sidebar_counts() -> Result<SidebarCounts, BridgeFailure> {
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn is_following(reference: String) -> Result<bool, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.is_following(&reference))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_following(
     reference: String,
     following: bool,
@@ -75,7 +75,7 @@ fn set_following(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_inbox_read(ids: Vec<i64>, read: bool, request_id: String) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::SetInboxRead { ids, read }))
@@ -84,7 +84,7 @@ fn set_inbox_read(ids: Vec<i64>, read: bool, request_id: String) -> Result<(), B
 }
 
 /// Every Inbox entry with whether it still needs the person, in one read.
-#[tauri::command(async)]
+#[tauri::command]
 fn inbox_attention() -> Result<ticketd_core::InboxAttention, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.inbox_attention())
@@ -92,12 +92,12 @@ fn inbox_attention() -> Result<ticketd_core::InboxAttention, BridgeFailure> {
 }
 
 command_family![
-    inbox_attention,
-    reminder,
-    set_reminder,
-    inbox,
-    is_following,
-    set_following,
-    set_inbox_read,
-    sidebar_counts,
+    inbox_attention: blocking,
+    reminder: blocking,
+    set_reminder: blocking,
+    inbox: blocking,
+    is_following: blocking,
+    set_following: blocking,
+    set_inbox_read: blocking,
+    sidebar_counts: blocking,
 ];

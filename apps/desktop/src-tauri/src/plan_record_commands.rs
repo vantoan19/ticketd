@@ -58,7 +58,7 @@ pub(crate) fn add_update(
     )
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn plan_record(plan_id: String) -> Result<PlanRecord, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.plan_record(&plan_id))
@@ -66,7 +66,7 @@ pub fn plan_record(plan_id: String) -> Result<PlanRecord, BridgeFailure> {
 }
 
 /// The Plan's ordinary Implementation evidence from `offset` on, for "show the rest".
-#[tauri::command(async)]
+#[tauri::command]
 pub fn plan_evidence_page(
     plan_id: String,
     offset: u32,
@@ -76,7 +76,7 @@ pub fn plan_evidence_page(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn plan_record_feed(
     plan_id: String,
     limit: u32,
@@ -90,14 +90,14 @@ pub fn plan_record_feed(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_plan_update(plan_id: String, id: String) -> Result<Option<PlanUpdate>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| get_update(&workspace, &plan_id, &id))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn add_plan_update(
     plan_id: String,
     brief: String,
@@ -116,7 +116,7 @@ pub fn add_plan_update(
     )
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn edit_plan_update(
     plan_id: String,
     id: String,
@@ -134,7 +134,7 @@ pub fn edit_plan_update(
         .and_then(update_of)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn delete_plan_update(
     plan_id: String,
     id: String,
@@ -151,7 +151,7 @@ pub fn delete_plan_update(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn add_plan_evidence(
     plan_id: String,
     input: EvidenceInput,
@@ -172,7 +172,7 @@ pub fn add_plan_evidence(
         .and_then(evidence_of)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn edit_plan_evidence(
     plan_id: String,
     id: String,
@@ -190,7 +190,7 @@ pub fn edit_plan_evidence(
         .and_then(evidence_of)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn delete_plan_evidence(
     plan_id: String,
     id: String,
@@ -211,7 +211,7 @@ pub fn delete_plan_evidence(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn set_plan_attachment(
     plan_id: String,
     attachment_id: String,
@@ -236,7 +236,7 @@ pub fn set_plan_attachment(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn mark_plan_updates_read(plan_id: String, through: String) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| workspace.mark_plan_updates_read(&plan_id, &through))
@@ -393,16 +393,16 @@ mod tests {
 }
 
 command_family![
-    plan_record,
-    plan_record_feed,
-    plan_evidence_page,
-    get_plan_update,
-    add_plan_update,
-    edit_plan_update,
-    delete_plan_update,
-    add_plan_evidence,
-    edit_plan_evidence,
-    delete_plan_evidence,
-    set_plan_attachment,
-    mark_plan_updates_read,
+    plan_record: blocking,
+    plan_record_feed: blocking,
+    plan_evidence_page: blocking,
+    get_plan_update: blocking,
+    add_plan_update: blocking,
+    edit_plan_update: blocking,
+    delete_plan_update: blocking,
+    add_plan_evidence: blocking,
+    edit_plan_evidence: blocking,
+    delete_plan_evidence: blocking,
+    set_plan_attachment: blocking,
+    mark_plan_updates_read: blocking,
 ];

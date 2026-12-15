@@ -1027,7 +1027,11 @@ impl Workspace {
             &ticket,
             destination.as_deref(),
         )?;
-        let (destination, destinations, empty_help) = target::preview_destinations(
+        let target::PreviewDestinations {
+            selected: destination,
+            available: destinations,
+            empty_help,
+        } = target::preview_destinations(
             &self.connection,
             scoped,
             provider,

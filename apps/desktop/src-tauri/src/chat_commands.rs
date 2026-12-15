@@ -1,5 +1,6 @@
 //! The Chat service over the bridge: commands for the Chat screens, the events they
 //! listen to, and what closing the window and quitting do while Chats are working.
+use crate::command_dispatch::blocking;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -218,7 +219,7 @@ pub fn watch_overview(app: &AppHandle) {
         let mut changed = loop {
             let started = {
                 let chats = chats.clone();
-                tauri::async_runtime::spawn_blocking(move || chats.changed()).await
+                blocking(move || chats.changed()).await
             };
             if let Ok(Ok(changed)) = started {
                 break changed;
@@ -556,7 +557,7 @@ pub async fn chat_mark_read(bridge: State<'_, ChatBridge>, chat_id: String) -> O
 }
 
 /// The person read the transcript through `item_id`; the New marker goes after it.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_read_through(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -589,7 +590,7 @@ pub async fn chat_set_pinned(
 }
 
 #[tauri::command]
-pub async fn chat_overview(bridge: State<'_, ChatBridge>) -> Outcome<ChatOverview<LabelDigest>> {
+pub fn chat_overview(bridge: State<'_, ChatBridge>) -> Outcome<ChatOverview<LabelDigest>> {
     overview_for_window(&bridge.chats)
 }
 
@@ -601,10 +602,7 @@ fn overview_for_window(chats: &Chats) -> Outcome<ChatOverview<LabelDigest>> {
 }
 
 #[tauri::command]
-pub async fn chat_list(
-    bridge: State<'_, ChatBridge>,
-    scope: ChatListFilter,
-) -> Outcome<Vec<Summary>> {
+pub fn chat_list(bridge: State<'_, ChatBridge>, scope: ChatListFilter) -> Outcome<Vec<Summary>> {
     bridge.chats.list(scope)
 }
 
@@ -658,12 +656,12 @@ pub async fn chat_harness_skills(
 }
 
 #[tauri::command]
-pub async fn chat_folder_use(bridge: State<'_, ChatBridge>, path: String) -> Outcome<usize> {
+pub fn chat_folder_use(bridge: State<'_, ChatBridge>, path: String) -> Outcome<usize> {
     bridge.chats.folder_use(&path)
 }
 
 /// The Project whose checkout holds a folder New Chat may use.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_folder_project(
     bridge: State<'_, ChatBridge>,
     path: String,
@@ -671,7 +669,7 @@ pub fn chat_folder_project(
     bridge.chats.folder_project(&path)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_branch_choices(
     bridge: State<'_, ChatBridge>,
     path: String,
@@ -679,7 +677,7 @@ pub fn chat_worktree_branch_choices(
     bridge.chats.worktree_branch_choices(&path)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_folders(
     bridge: State<'_, ChatBridge>,
 ) -> Outcome<Vec<ticketd_core::ManagedWorktree>> {
@@ -743,7 +741,7 @@ pub async fn chat_send(
         .await
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_capture_attachment(
     bridge: State<'_, ChatBridge>,
     attachment: AttachmentInput,
@@ -751,7 +749,7 @@ pub fn chat_capture_attachment(
     bridge.chats.capture_attachment(attachment)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_attachment_preview(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -767,7 +765,7 @@ pub async fn chat_attachment_pdf(
     attachment_id: String,
 ) -> Outcome<tauri::ipc::Response> {
     let chats = Arc::clone(&bridge.chats);
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         chats
             .attachment_pdf(&chat_id, &attachment_id)
             .map(tauri::ipc::Response::new)
@@ -780,7 +778,7 @@ pub async fn chat_attachment_pdf(
     })?
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_export_attachment(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -792,7 +790,7 @@ pub fn chat_export_attachment(
 
 /// Files and folders for the composer's `@` menu.
 #[tauri::command]
-pub async fn chat_files(
+pub fn chat_files(
     bridge: State<'_, ChatBridge>,
     path: String,
     query: String,
@@ -802,13 +800,13 @@ pub async fn chat_files(
 
 /// The Chats linked to one record, for its page; refetched when the overview changes.
 #[tauri::command]
-pub async fn chat_linked_to(bridge: State<'_, ChatBridge>, link: LinkRef) -> Outcome<Vec<Summary>> {
+pub fn chat_linked_to(bridge: State<'_, ChatBridge>, link: LinkRef) -> Outcome<Vec<Summary>> {
     bridge.chats.linked_to(&link)
 }
 
 /// The agents at work on one ticket, for its label; refetched when the overview changes.
 #[tauri::command]
-pub async fn chat_ticket_agents(
+pub fn chat_ticket_agents(
     bridge: State<'_, ChatBridge>,
     ticket_id: String,
 ) -> Outcome<Vec<TicketAgentView>> {
@@ -816,13 +814,13 @@ pub async fn chat_ticket_agents(
 }
 
 #[tauri::command]
-pub async fn chat_dismiss_ticket_work(bridge: State<'_, ChatBridge>, id: String) -> Outcome<()> {
+pub fn chat_dismiss_ticket_work(bridge: State<'_, ChatBridge>, id: String) -> Outcome<()> {
     bridge.chats.dismiss_ticket_work(&id)
 }
 
 /// The whole output of one step, which views carry only the last lines of until its
 /// row opens.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_step_output(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -863,7 +861,7 @@ pub async fn chat_reorder_queued(
         .await
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_check_queue_edits(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -911,7 +909,7 @@ pub async fn chat_change_setting(
     bridge.chats.change_setting(&chat_id, setting, &value).await
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_file_diff(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -921,7 +919,7 @@ pub fn chat_file_diff(
     bridge.chats.file_diff(&chat_id, &path, tool_id.as_deref())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_read_local_image(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -934,7 +932,7 @@ pub fn chat_read_local_image(
 /// system's default app for its type, as attachments open. A program or script is
 /// shown in the file manager instead of being run. Fails as `gone` when the
 /// file is no longer there.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_open_file(
     app: AppHandle,
     bridge: State<'_, ChatBridge>,
@@ -954,7 +952,7 @@ pub fn chat_open_file(
 }
 
 /// Opens the Chat's own folder in the file manager (Finder, File Explorer, Files).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_open_folder(
     app: AppHandle,
     bridge: State<'_, ChatBridge>,
@@ -970,7 +968,7 @@ pub fn chat_open_folder(
         })
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_git_status(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -979,7 +977,7 @@ pub fn chat_git_status(
     crate::chat_git::git_status_in_dir(&folder)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_git_commit(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -989,7 +987,7 @@ pub fn chat_git_commit(
     crate::chat_git::git_commit_in_dir(&folder, &message)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_git_open_pr(
     app: AppHandle,
     bridge: State<'_, ChatBridge>,
@@ -1152,7 +1150,7 @@ pub async fn chat_set_retention(
 }
 
 #[tauri::command]
-pub async fn chat_search_records(
+pub fn chat_search_records(
     bridge: State<'_, ChatBridge>,
     query: String,
 ) -> Outcome<Vec<LinkedRecord>> {
@@ -1193,7 +1191,7 @@ pub async fn chat_resume(
 }
 
 #[tauri::command]
-pub async fn chat_save_as_document(
+pub fn chat_save_as_document(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     item_id: String,
@@ -1206,7 +1204,7 @@ pub async fn chat_save_as_document(
 }
 
 #[tauri::command]
-pub async fn chat_suggestions(
+pub fn chat_suggestions(
     bridge: State<'_, ChatBridge>,
     folder: Option<String>,
     linked: Vec<String>,
@@ -1238,7 +1236,7 @@ pub async fn restore_workspace(
         .await;
     // Everything the background loops follow was replaced.
     crate::wake::CHANGED.notify();
-    if let Ok(overview) = overview_for_window(&chats) {
+    if let Ok(Ok(overview)) = blocking(move || overview_for_window(&chats)).await {
         let _ = app.emit(OVERVIEW_EVENT, overview);
     }
     restored
@@ -1589,41 +1587,41 @@ mod tests {
 
 command_family![
     restore_workspace,
-    chat_overview,
+    chat_overview: blocking,
     chat_set_notify,
     chat_mark_read,
-    chat_read_through,
-    chat_folder_project,
-    chat_worktree_branch_choices,
-    chat_worktree_folders,
+    chat_read_through: blocking,
+    chat_folder_project: blocking,
+    chat_worktree_branch_choices: blocking,
+    chat_worktree_folders: blocking,
     chat_mark_unread,
     chat_set_muted,
     chat_set_pinned,
-    chat_list,
+    chat_list: blocking,
     chat_harnesses,
     chat_harness_usage,
     chat_harness_usage_cached,
     chat_harness_catalog,
     chat_harness_options,
     chat_harness_skills,
-    chat_folder_use,
+    chat_folder_use: blocking,
     chat_create,
     chat_open,
     chat_close,
     chat_send,
-    chat_capture_attachment,
-    chat_export_attachment,
-    chat_attachment_preview,
+    chat_capture_attachment: blocking,
+    chat_export_attachment: blocking,
+    chat_attachment_preview: blocking,
     chat_attachment_pdf,
-    chat_linked_to,
-    chat_ticket_agents,
-    chat_dismiss_ticket_work,
-    chat_files,
-    chat_step_output,
+    chat_linked_to: blocking,
+    chat_ticket_agents: blocking,
+    chat_dismiss_ticket_work: blocking,
+    chat_files: blocking,
+    chat_step_output: blocking,
     chat_remove_queued,
     chat_reorder_queued,
     chat_confirm_queue_edit,
-    chat_check_queue_edits,
+    chat_check_queue_edits: blocking,
     chat_resume_queue,
     chat_send_queued_now,
     chat_stop,
@@ -1637,20 +1635,20 @@ command_family![
     chat_set_folder,
     chat_rename,
     chat_set_retention,
-    chat_search_records,
+    chat_search_records: blocking,
     chat_set_link,
     chat_set_sub_agent_ticket_link,
     chat_resume,
-    chat_save_as_document,
+    chat_save_as_document: blocking,
     chat_change_setting,
-    chat_suggestions,
-    chat_open_file,
-    chat_read_local_image,
-    chat_file_diff,
-    chat_open_folder,
-    chat_git_status,
-    chat_git_commit,
-    chat_git_open_pr,
+    chat_suggestions: blocking,
+    chat_open_file: blocking,
+    chat_read_local_image: blocking,
+    chat_file_diff: blocking,
+    chat_open_folder: blocking,
+    chat_git_status: blocking,
+    chat_git_commit: blocking,
+    chat_git_open_pr: blocking,
     chat_answer_quit,
     close_keeps_running,
 ];

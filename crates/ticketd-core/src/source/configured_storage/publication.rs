@@ -641,30 +641,37 @@ pub(super) fn record_publication_site(
     Ok(())
 }
 
+pub(super) struct PreviewDestinations {
+    pub(super) selected: Option<String>,
+    pub(super) available: Vec<String>,
+    pub(super) empty_help: Option<&'static str>,
+}
+
 pub(super) fn preview_destinations(
     connection: &Connection,
     scoped: &Engine,
     provider: &str,
     target: Option<&ConfiguredSource>,
     ticket: &Subject,
-    destination: Option<String>,
-    destinations: Vec<String>,
-) -> Result<(Option<String>, Vec<String>, Option<&'static str>), Error> {
-    let (destination, destinations, empty_help) = if target
-        .is_some_and(source::github_integration::is_integration_target)
-    {
-        let destinations = github_publication_repositories(connection, ticket)?;
-        let site = scoped.issue_site(provider)?.unwrap_or("github.com");
-        (
-            destination.map(|name| format!("{site}/{name}")),
-            destinations,
-            Some("Set a Project remote or add a GitHub repository in Settings › Ticket sources."),
-        )
-    } else {
-        (destination, destinations, None)
-    };
-    let empty_help = empty_help.filter(|_| destination.is_none() && destinations.is_empty());
-    Ok((destination, destinations, empty_help))
+    selected: Option<String>,
+    available: Vec<String>,
+) -> Result<PreviewDestinations, Error> {
+    if !target.is_some_and(source::github_integration::is_integration_target) {
+        return Ok(PreviewDestinations {
+            selected,
+            available,
+            empty_help: None,
+        });
+    }
+    let available = github_publication_repositories(connection, ticket)?;
+    let site = scoped.issue_site(provider)?.unwrap_or("github.com");
+    let empty_help = (selected.is_none() && available.is_empty())
+        .then_some("Set a Project remote or add a GitHub repository in Settings › Ticket sources.");
+    Ok(PreviewDestinations {
+        selected: selected.map(|name| format!("{site}/{name}")),
+        available,
+        empty_help,
+    })
 }
 
 pub(super) const DESTINATION_HOST_NOT_ALLOWED: &str =

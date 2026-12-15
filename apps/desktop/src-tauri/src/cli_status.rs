@@ -1,4 +1,5 @@
 //! Checks and installs the CLI that ships with the desktop app.
+use crate::command_dispatch::blocking;
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -112,7 +113,7 @@ pub async fn check_cli(
     refresh_path: Option<bool>,
 ) -> Result<CommandLineStatus, String> {
     let version = app.package_info().version.to_string();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let desktop = std::env::current_exe().ok();
         let status = current_status(desktop.as_deref(), &version, refresh_path.unwrap_or(false));
         let bundled = desktop
@@ -149,7 +150,7 @@ pub async fn install_cli(
     other: Option<OtherCli>,
 ) -> Result<CliInstallation, String> {
     let version = app.package_info().version.to_string();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         with_path_change(|desktop| {
             let bundled = checked_bundled_cli(desktop, &version)?;
             if let Some(expected) = &other {
@@ -172,7 +173,7 @@ pub async fn install_cli(
 #[tauri::command]
 pub async fn install_cli_in_user_bin(app: tauri::AppHandle) -> Result<CliInstallation, String> {
     let version = app.package_info().version.to_string();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         with_path_change(|desktop| {
             let bundled = checked_bundled_cli(desktop, &version)?;
             install_in_user_bin(&bundled).map_err(|err| err.to_string())

@@ -1,5 +1,6 @@
 use super::{BridgeFailure, open_workspace};
-#[tauri::command(async)]
+use crate::command_dispatch::blocking;
+#[tauri::command]
 pub fn drive_uploaded_copy_status(
     id: String,
 ) -> Result<Option<ticketd_core::drive::DriveCopyInspection>, BridgeFailure> {
@@ -36,7 +37,7 @@ pub struct SelectedUploadFolder {
     account: Option<String>,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn attachment_upload_destination()
 -> Result<ticketd_core::AttachmentUploadDestination, BridgeFailure> {
     open_workspace()
@@ -44,7 +45,7 @@ pub fn attachment_upload_destination()
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn begin_attachment_upload(
     request_id: String,
     explicit: Option<ticketd_core::AttachmentUploadDestination>,
@@ -54,7 +55,7 @@ pub fn begin_attachment_upload(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn set_attachment_upload_destination(
     destination: Option<DriveUploadDestination>,
     account: Option<String>,
@@ -95,7 +96,7 @@ pub async fn select_drive_upload_folder(
         }
         active.insert(operation_id.clone(), Arc::clone(&cancelled));
     }
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = blocking(move || {
         let session = PickerSession::begin_folder(
             DesktopOAuthClient::from_environment().map_err(BridgeFailure::from)?,
             Duration::from_secs(180),
@@ -146,7 +147,7 @@ pub struct UploadStatus {
     state: DriveUploadState,
     attachment: Option<Attachment>,
 }
-#[tauri::command(async)]
+#[tauri::command]
 pub fn open_drive_upload(app: tauri::AppHandle, request_id: String) -> Result<(), BridgeFailure> {
     let url = open_workspace()
         .and_then(|w| w.drive_upload_open_url(&request_id))
@@ -157,7 +158,7 @@ pub fn open_drive_upload(app: tauri::AppHandle, request_id: String) -> Result<()
 }
 #[tauri::command]
 pub async fn check_drive_upload(request_id: String) -> Result<UploadStatus, BridgeFailure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
         let operation = workspace
             .drive_upload(&request_id)
@@ -198,7 +199,7 @@ pub struct DriveConfiguration {
     message: String,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn drive_reference(id: String) -> Result<ticketd_core::drive::DriveReference, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.drive_reference(&id))
@@ -209,7 +210,7 @@ pub fn drive_reference(id: String) -> Result<ticketd_core::drive::DriveReference
 pub async fn check_drive_reference(
     id: String,
 ) -> Result<ticketd_core::drive::DriveAccess, BridgeFailure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
         let reference = workspace
             .drive_reference(&id)
@@ -249,7 +250,7 @@ pub async fn recover_drive_reference(
         }
         active.insert(operation_id.clone(), Arc::clone(&cancelled));
     }
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = blocking(move || {
         let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
         let session = workspace
             .begin_drive_reference_recovery(
@@ -326,7 +327,7 @@ pub async fn select_drive_files(
         }
         active.insert(operation_id.clone(), Arc::clone(&cancelled));
     }
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = blocking(move || {
         let session = PickerSession::begin(
             DesktopOAuthClient::from_environment().map_err(BridgeFailure::from)?,
             Duration::from_secs(180),
@@ -392,17 +393,17 @@ pub fn cancel_drive_selection(
 }
 
 command_family![
-    drive_configuration,
-    drive_reference,
-    drive_uploaded_copy_status,
+    drive_configuration: blocking,
+    drive_reference: blocking,
+    drive_uploaded_copy_status: blocking,
     check_drive_reference,
     recover_drive_reference,
     select_drive_files,
     select_drive_upload_folder,
-    attachment_upload_destination,
-    set_attachment_upload_destination,
-    begin_attachment_upload,
+    attachment_upload_destination: blocking,
+    set_attachment_upload_destination: blocking,
+    begin_attachment_upload: blocking,
     check_drive_upload,
-    open_drive_upload,
+    open_drive_upload: blocking,
     cancel_drive_selection,
 ];

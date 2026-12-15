@@ -6,7 +6,7 @@ use ticketd_core::{
 pub(super) type OpenWorkspace =
     Box<dyn Fn() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error> + Send + Sync>;
 
-#[tauri::command(async)]
+#[tauri::command]
 fn ticket_backlinks(
     reference: String,
     limit: u32,
@@ -17,7 +17,7 @@ fn ticket_backlinks(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn ticket_mention_passages(
     reference: String,
     source_reference: String,
@@ -31,7 +31,7 @@ fn ticket_mention_passages(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn ticket_document_mentions(
     reference: String,
     limit: u32,
@@ -42,21 +42,21 @@ fn ticket_document_mentions(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn ticket_history(reference: String) -> Result<Vec<serde_json::Value>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| ticket_credit::credited_history(&workspace, &reference))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn list_evidence(reference: String, offset: u32) -> Result<Vec<Evidence>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.evidence(&reference, 50, offset))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn ticket_evidence_page(
     reference: String,
     offset: u32,
@@ -66,7 +66,7 @@ fn ticket_evidence_page(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn add_evidence(
     reference: String,
     input: EvidenceInput,
@@ -90,7 +90,7 @@ fn add_evidence(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn edit_evidence(
     reference: String,
     id: String,
@@ -115,7 +115,7 @@ fn edit_evidence(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn delete_evidence(reference: String, id: String, request_id: String) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
@@ -132,7 +132,7 @@ fn delete_evidence(reference: String, id: String, request_id: String) -> Result<
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn undo_evidence_removal(deletion_request_id: String) -> Result<(), BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
@@ -148,28 +148,28 @@ fn undo_evidence_removal(deletion_request_id: String) -> Result<(), BridgeFailur
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn latest_update(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.latest_update(&reference))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn latest_review_report(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.latest_review_report(&reference))
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn first_agent_update() -> Result<Option<ticketd_core::AgentUpdate>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.first_agent_update())
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn activity_feed(
     workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
@@ -189,7 +189,7 @@ fn activity_feed(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn activity_update_count(
     workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
@@ -199,7 +199,7 @@ fn activity_update_count(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn get_activity(
     workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
@@ -214,7 +214,7 @@ fn get_activity(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn add_activity(
     workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
@@ -225,7 +225,7 @@ fn add_activity(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn add_activity_with_details(
     workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
@@ -250,7 +250,7 @@ fn add_activity_with_details(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn edit_activity(
     workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
@@ -262,7 +262,7 @@ fn edit_activity(
         .map_err(BridgeFailure::from)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn delete_activity(
     workspace: tauri::State<'_, OpenWorkspace>,
     reference: String,
@@ -274,26 +274,26 @@ fn delete_activity(
 }
 
 command_family![
-    ticket_history,
-    list_evidence,
-    ticket_evidence_page,
-    add_evidence,
-    edit_evidence,
-    delete_evidence,
-    undo_evidence_removal,
-    ticket_backlinks,
-    ticket_mention_passages,
-    ticket_document_mentions,
-    latest_update,
-    latest_review_report,
-    activity_feed,
-    activity_update_count,
-    first_agent_update,
-    get_activity,
-    add_activity,
-    add_activity_with_details,
-    edit_activity,
-    delete_activity,
+    ticket_history: blocking,
+    list_evidence: blocking,
+    ticket_evidence_page: blocking,
+    add_evidence: blocking,
+    edit_evidence: blocking,
+    delete_evidence: blocking,
+    undo_evidence_removal: blocking,
+    ticket_backlinks: blocking,
+    ticket_mention_passages: blocking,
+    ticket_document_mentions: blocking,
+    latest_update: blocking,
+    latest_review_report: blocking,
+    activity_feed: blocking,
+    activity_update_count: blocking,
+    first_agent_update: blocking,
+    get_activity: blocking,
+    add_activity: blocking,
+    add_activity_with_details: blocking,
+    edit_activity: blocking,
+    delete_activity: blocking,
 ];
 
 #[cfg(test)]
