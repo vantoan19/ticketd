@@ -3309,6 +3309,7 @@ async fn api_key_and_unknown_sign_in_are_their_own_statuses_with_an_explanation(
 async fn a_fresh_session_leaves_out_uncertain_input_unless_picked_and_marks_partial_text() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::TextDelta {
         turn: turn(),
         item: NativeItemId::new("m1"),
@@ -3316,13 +3317,20 @@ async fn a_fresh_session_leaves_out_uncertain_input_unless_picked_and_marks_part
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
     f.fake.script_submit(SubmitReply::LoseProcess);
     f.chats
         .send(&id, "maybe sent", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    let workspace = f.core();
+    wait_until("the uncertain input is saved", || {
+        messages(&workspace, &id)
+            .unwrap()
+            .iter()
+            .any(|message| message.text == "maybe sent" && message.awaits_decision())
+    })
+    .await;
     let uncertain = messages(&f.core(), &id)
         .unwrap()
         .into_iter()
@@ -3330,22 +3338,29 @@ async fn a_fresh_session_leaves_out_uncertain_input_unless_picked_and_marks_part
         .unwrap();
     assert!(uncertain.awaits_decision());
 
+    let next = f.submitted().len() + 1;
     f.chats.resume(&id, HistorySelection::All).await.unwrap();
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(next))
+        .await
+        .unwrap();
     let sent = f.submitted().pop().unwrap();
     assert!(!sent.contains("maybe sent"));
     assert!(sent.contains("Assistant (incomplete"));
     assert!(sent.contains("Half an ans"));
 
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
     let picked = HistorySelection::Picked {
         ids: vec![uncertain.id],
     };
+    let next = f.submitted().len() + 1;
     f.chats.resume(&id, picked).await.unwrap();
     f.chats.send(&id, "go on", SendMode::Auto).await.unwrap();
-    settle().await;
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(next))
+        .await
+        .unwrap();
     let sent = f.submitted().pop().unwrap();
     assert!(sent.contains("User (it is not known whether"));
     assert!(sent.contains("maybe sent"));

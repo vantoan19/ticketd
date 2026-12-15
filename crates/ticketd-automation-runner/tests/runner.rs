@@ -710,7 +710,13 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
     f.agent_working().await;
 
     let chat = f.chat();
-    eventually(|| f.core().chat_latest_turn(&chat).unwrap().is_some()).await;
+    eventually(|| {
+        f.core()
+            .chat_latest_turn(&chat)
+            .unwrap()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
     let writer = hold_workspace_writer(&f);
     tokio::time::advance(Duration::from_secs(4 * 60)).await;
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);

@@ -3596,6 +3596,12 @@ async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_e
         native_session: NativeSessionId::new("native-2"),
     })
     .await;
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(item, ChatItem::Session(session) if session.native_session_id == "native-2")
+        })
+    })
+    .await;
 
     assert_eq!(f.fake.opens()[1].session, SessionStart::New);
     assert_eq!(f.submits().len(), 1, "nothing was replayed");
