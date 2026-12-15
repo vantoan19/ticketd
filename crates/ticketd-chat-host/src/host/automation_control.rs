@@ -8,6 +8,9 @@ use tokio::sync::OwnedMutexGuard;
 use super::*;
 
 const TAKEOVER_RETRY: Duration = Duration::from_millis(125);
+// Stop can finish runtime cleanup while an admitted Prompt still has part of
+// its transport write window left.
+const STOP_PROMPT_TIMEOUT: Duration = WRITE_TIMEOUT.saturating_add(CLOSE_TIMEOUT);
 
 /// In-flight Prompt write fences by Workspace generation and Automation run ID.
 type PromptFences = HashMap<(u64, String), Weak<AsyncMutex<()>>>;
@@ -126,7 +129,7 @@ impl ChatHost {
             let saved = {
                 let _prompt = tokio::select! {
                     _ = caller.changed() => return Err(HostError::Quitting),
-                    prompt = host.wait_for_prompt_write(&run_id, generation) => prompt?,
+                    prompt = host.wait_for_prompt_write(&run_id, generation, CLOSE_TIMEOUT) => prompt?,
                 };
                 let chat = chat_id.clone();
                 let checking = host.clone();
@@ -281,15 +284,11 @@ impl ChatHost {
         &self,
         run_id: &str,
         generation: u64,
+        limit: Duration,
     ) -> Result<OwnedMutexGuard<()>, HostError> {
-        // An admitted Prompt can still be inside its transport write window
-        // after the runtime's initial close attempt has timed out.
-        timeout(
-            WRITE_TIMEOUT + CLOSE_TIMEOUT,
-            self.prompt_fence(run_id, generation).lock_owned(),
-        )
-        .await
-        .map_err(|_| HostError::Working)
+        timeout(limit, self.prompt_fence(run_id, generation).lock_owned())
+            .await
+            .map_err(|_| HostError::Working)
     }
 
     async fn automation_run_for_chat(
@@ -369,7 +368,9 @@ impl ChatHost {
             }
             let gate = self.begin_take_over(chat_id, &run_id, generation)?;
             let run = {
-                let _prompt = self.wait_for_prompt_write(&run_id, generation).await?;
+                let _prompt = self
+                    .wait_for_prompt_write(&run_id, generation, STOP_PROMPT_TIMEOUT)
+                    .await?;
                 let run = self.commit_live_stop(chat_id, generation).await?;
                 if let Some(run) = &run {
                     let _chats = self.chats();
@@ -424,7 +425,7 @@ impl ChatHost {
             gate => gate?,
         };
         let prompt = self
-            .wait_for_prompt_write(&owner.settings.run_id, generation)
+            .wait_for_prompt_write(&owner.settings.run_id, generation, STOP_PROMPT_TIMEOUT)
             .await?;
         self.check_route_workspace(generation)?;
         let host = self.clone();
@@ -663,7 +664,9 @@ impl ChatHost {
         tokio::spawn(async move {
             let closing = host.end_owned_unattended(&chat_id, &owner, StopReason::RunEnded);
             let committing = async {
-                let _prompt = host.wait_for_prompt_write(&run_id, generation).await?;
+                let _prompt = host
+                    .wait_for_prompt_write(&run_id, generation, STOP_PROMPT_TIMEOUT)
+                    .await?;
                 host.commit_automation_control(generation, None, move |workspace| {
                     Ok(workspace
                         .try_chat_write(|workspace| workspace.stop_automation_run(&run_id))?)
