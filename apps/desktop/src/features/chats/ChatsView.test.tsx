@@ -4614,6 +4614,42 @@ test("Check again shows only while the harness isn't ready, and a failed recheck
   expect(within(popover).queryByText("Not signed in")).toBeNull();
 });
 
+test("Chat context shows its named login when System login is signed out", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  await open(
+    one({ id: "c1", title: "Work Chat", codex_account: work }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        harnesses: async () => [
+          {
+            id: "codex",
+            name: "Codex",
+            status: "not_signed_in",
+            usable: false,
+          },
+        ],
+        trackCodexAccounts: async (ids) =>
+          ids.map((id) => ({
+            account_id: id,
+            harness_id: "codex",
+            status: {
+              id: "codex",
+              name: "Codex",
+              status: "ready",
+              usable: true,
+            },
+          })),
+      }),
+    },
+  );
+  fireEvent.click(button(/^Folder web-app/));
+  const context = await screen.findByRole("dialog", { name: "Chat context" });
+  expect(await within(context).findByText("Signed in")).toBeTruthy();
+  expect(within(context).queryByText("Not signed in")).toBeNull();
+});
+
 test("a check that never answers reads as Couldn't check after a while", async () => {
   await open(one({ id: "c1", title: "Limiter" }), undefined, {
     wrapClient: (client) => ({
