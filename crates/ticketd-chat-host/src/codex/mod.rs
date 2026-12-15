@@ -102,17 +102,25 @@ impl CodexAdapter {
     /// Start Codex's own browser sign-in for the selected home.
     pub async fn sign_in(
         &self,
-        mut cancel: tokio::sync::oneshot::Receiver<()>,
+        cancel: tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> CodexSignIn {
+        self.sign_in_with_identity(cancel, open_browser).await.0
+    }
+
+    async fn sign_in_with_identity(
+        &self,
+        mut cancel: tokio::sync::oneshot::Receiver<()>,
+        open_browser: impl FnOnce(&str) -> bool,
+    ) -> (CodexSignIn, Option<String>) {
         let Some(executable) = self.executable().await else {
-            return CodexSignIn::Unavailable;
+            return (CodexSignIn::Unavailable, None);
         };
         let Ok(reported) = version_output(&executable, &[]).await else {
-            return CodexSignIn::Unavailable;
+            return (CodexSignIn::Unavailable, None);
         };
         if discovery::parse_version(&reported).is_none_or(|found| found < MINIMUM_VERSION) {
-            return CodexSignIn::Unavailable;
+            return (CodexSignIn::Unavailable, None);
         }
         // Sign-in may emit sensitive provider information on stderr.
         let Ok(io) = spawn_configured(
@@ -126,26 +134,33 @@ impl CodexAdapter {
                 command.stderr(Stdio::null());
             },
         ) else {
-            return CodexSignIn::Unavailable;
+            return (CodexSignIn::Unavailable, None);
         };
         let outcome = login::sign_in_over(io, Options::default(), &mut cancel, open_browser).await;
         if self.home.is_none() || outcome != CodexSignIn::SignedIn {
-            return outcome;
+            return (outcome, None);
         }
         tokio::select! {
             biased;
-            _ = &mut cancel => CodexSignIn::Canceled,
-            login = self.probe_login(&executable) => {
-                if login == crate::LoginState::SignedIn {
-                    CodexSignIn::SignedIn
+            _ = &mut cancel => (CodexSignIn::Canceled, None),
+            identity = self.probe_account(&executable) => {
+                if let Some(identity) = identity.as_ref().and_then(runtime::account_identity) {
+                    (CodexSignIn::SignedIn, Some(identity))
                 } else {
-                    CodexSignIn::VerificationFailed
+                    (CodexSignIn::VerificationFailed, None)
                 }
             }
         }
     }
 
     async fn probe_login(&self, executable: &Path) -> crate::LoginState {
+        self.probe_account(executable)
+            .await
+            .as_ref()
+            .map_or(crate::LoginState::Unknown, runtime::login_state)
+    }
+
+    async fn probe_account(&self, executable: &Path) -> Option<serde_json::Value> {
         let io = spawn_configured(
             executable,
             ARGUMENTS,
@@ -160,9 +175,25 @@ impl CodexAdapter {
             },
         );
         match io {
-            Ok(io) => runtime::probe_login(io, Options::default()).await,
-            Err(_) => crate::LoginState::Unknown,
+            Ok(io) => runtime::probe_account(io, Options::default()).await,
+            Err(_) => None,
         }
+    }
+
+    /// Check that this local profile is still signed in to its confirmed account.
+    pub async fn account_ready(self, id: uuid::Uuid) -> Option<bool> {
+        let accounts = self.accounts.clone()?;
+        let adapter = self.for_account(id)?;
+        let Some(executable) = adapter.executable().await else {
+            return Some(false);
+        };
+        let reply = adapter.probe_account(&executable).await;
+        Some(
+            reply
+                .as_ref()
+                .and_then(runtime::account_identity)
+                .is_some_and(|identity| accounts.matches_identity(id, &identity).unwrap_or(false)),
+        )
     }
 
     async fn executable(&self) -> Option<PathBuf> {
@@ -504,7 +535,15 @@ impl HarnessAdapter for CodexAdapter {
             detail: Some(ProviderDetail::new("spawn", &error.to_string())),
             resets_at: None,
         })?;
-        runtime::open_over(io, &request, Options::default()).await
+        runtime::open_over(
+            io,
+            &request,
+            Options {
+                accounts: self.accounts.clone(),
+                ..Options::default()
+            },
+        )
+        .await
     }
 
     /// The choice opening applies: the pick, else the one the Chat's record kept.

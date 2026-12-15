@@ -3572,10 +3572,25 @@ impl Chats {
             .into_iter()
             .find(|descriptor| descriptor.key.as_str() == chat.harness)
             .ok_or_else(|| failed(format!("unknown harness '{}'", chat.harness)))?;
-        let status = self.read_harness_readiness(descriptor, true).await?;
-        if !status.usable {
-            return Err(failed(status.message.unwrap_or_default()));
-        }
+        let sign_in_unknown = if let Some(account) = &chat.codex_account {
+            if ticketd_chat_host::CodexAdapter::new()
+                .account_ready(account.id)
+                .await
+                != Some(true)
+            {
+                return Err(failed(format!(
+                    "Sign in to {} to continue this Chat.",
+                    account.name
+                )));
+            }
+            false
+        } else {
+            let status = self.read_harness_readiness(descriptor, true).await?;
+            if !status.usable {
+                return Err(failed(status.message.unwrap_or_default()));
+            }
+            status.status == HarnessState::SignInUnknown
+        };
         if matches!(
             self.live(chat_id).problem,
             Some(ChatProblem::OpenFailed { .. })
@@ -3595,8 +3610,8 @@ impl Chats {
                     ..
                 })
             );
-            if signed_out && status.status == HarnessState::SignInUnknown {
-                return Err(failed(status.message.unwrap_or_default()));
+            if signed_out && sign_in_unknown {
+                return Err(failed("Could not verify sign-in.".to_owned()));
             }
             lock(&self.checked).insert(chat_id.to_owned(), turn.id.clone());
             // No record changed, so the views are told to read the Chat again.

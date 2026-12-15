@@ -264,7 +264,24 @@ export function createHostChatClient(
       ),
     codexAccounts: async () =>
       z.array(codexAccountSchema).parse(await call("codex_accounts")),
-    signInToCodex: async (attempt, onProgress, name) => {
+    codexDefaultAccount: async () =>
+      z
+        .string()
+        .uuid()
+        .nullable()
+        .parse(await call("codex_default_account")),
+    setCodexDefaultAccount: async (accountId) => {
+      await run("codex_set_default_account", { accountId });
+    },
+    removeCodexAccount: async (accountId) => {
+      await run("codex_remove_account", { accountId });
+    },
+    codexAccountReady: async (accountId) =>
+      z
+        .boolean()
+        .nullable()
+        .parse(await call("codex_account_ready", { accountId })),
+    signInToCodex: async (attempt, onProgress, name, accountId) => {
       const progress = bridge.channel((message) => {
         const decoded = codexSignInProgressSchema.safeParse(message);
         if (decoded.success) onProgress(decoded.data);
@@ -274,6 +291,7 @@ export function createHostChatClient(
           attempt,
           progress,
           ...(name && { name }),
+          ...(accountId && { accountId }),
         }),
       );
     },
@@ -290,15 +308,13 @@ export function createHostChatClient(
         }),
       ),
     harnessSkills: async (harnessId, folder, codexAccountId) =>
-      z
-        .array(harnessSkillSchema)
-        .parse(
-          await call("chat_harness_skills", {
-            harnessId,
-            folder,
-            ...(codexAccountId && { codexAccountId }),
-          }),
-        ),
+      z.array(harnessSkillSchema).parse(
+        await call("chat_harness_skills", {
+          harnessId,
+          folder,
+          ...(codexAccountId && { codexAccountId }),
+        }),
+      ),
     pickFolder: () => bridge.pickFolder(),
     listProjectFolders: async () =>
       (await listProjects())

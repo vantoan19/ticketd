@@ -50,6 +50,10 @@ import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
 import { useSlowSave } from "@/features/chats/use-slow-save";
+import {
+  codexSignInFeedback,
+  useCodexSignIn,
+} from "@/features/chats/use-codex-sign-in";
 import { turnOutline } from "@/features/chats/chat-transcript-tools";
 import {
   ChatSearchContext,
@@ -638,6 +642,8 @@ function Conversation({
   showLinkedStrip,
   inspectorMaximized = false,
   composerBridge,
+  onNewChat,
+  visible,
 }: {
   snapshot: ChatSnapshot;
   items: TranscriptItem[];
@@ -658,6 +664,8 @@ function Conversation({
   showLinkedStrip: boolean;
   inspectorMaximized?: boolean | undefined;
   composerBridge?: ComposerBridgeControl | undefined;
+  onNewChat?: (() => void) | undefined;
+  visible: boolean;
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
@@ -729,6 +737,80 @@ function Conversation({
   const plan = runningPlan(items);
   const turnStartedAt = lastAsk(items);
   const messageBox = useRef<HTMLTextAreaElement>(null);
+  const activeAccount =
+    chat.harness.id === "codex" ? chat.codex_account : undefined;
+  const accountId = activeAccount?.id;
+  const [accountReady, setAccountReady] = useState<boolean | null>();
+  useEffect(() => {
+    if (!accountId || !visible) return;
+    let current = true;
+    void client.codexAccountReady(accountId).then(
+      (ready) => {
+        if (current) setAccountReady(ready);
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [accountId, client, visible]);
+  const needsCodexSignIn = Boolean(
+    accountId && problem?.kind === "not_signed_in",
+  );
+  const recoverAccount =
+    needsCodexSignIn ||
+    Boolean(accountId && accountReady !== undefined && accountReady !== true);
+  const accountMissing = Boolean(accountId && accountReady === null);
+  const accountName = activeAccount?.name ?? "System login";
+  const recovery = useCodexSignIn(async () => {
+    await client.checkAgain(id);
+    setAccountReady(true);
+    messageBox.current?.focus({ preventScroll: true });
+  });
+  const accountNotice = recoverAccount && (
+    <Alert flat tone="attention">
+      <AlertTitle>
+        {accountMissing
+          ? `${accountName} was removed`
+          : `${accountName} needs sign-in`}
+      </AlertTitle>
+      <AlertDescription>
+        {recovery.phase !== "idle" && recovery.phase !== "signed_in"
+          ? codexSignInFeedback[recovery.phase]
+          : accountMissing
+            ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
+            : `Sign in to ${accountName} to continue. Your draft stays here.`}
+      </AlertDescription>
+      <AlertActions
+        leading={
+          onNewChat && (
+            <Button type="button" size="sm" variant="ghost" onClick={onNewChat}>
+              New Chat
+            </Button>
+          )
+        }
+      >
+        {!accountMissing && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={recovery.busy && !recovery.canCancel}
+            onClick={() => {
+              if (recovery.canCancel) void recovery.cancel();
+              else void recovery.signIn(undefined, accountId);
+            }}
+          >
+            {recovery.busy
+              ? "Cancel sign-in"
+              : recovery.phase === "idle" || recovery.phase === "signed_in"
+                ? "Sign in again"
+                : "Retry sign-in"}
+          </Button>
+        )}
+      </AlertActions>
+    </Alert>
+  );
   const cancelPicking = () => {
     if (pickInFlight.current) return;
     restorePickFocus.current = true;
@@ -1160,12 +1242,13 @@ function Conversation({
     setAsked(null);
     return action;
   };
-  const submitMessage = (
+  const submitMessage = async (
     action: "send" | "queue",
     text: string,
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
   ) => {
+    if (recoverAccount) return "keep_draft" as const;
     const outgoingText = quotedMessage(quotes, text);
     const outgoingLinks = [...links, ...quoteLinks(quotes)];
     const submitted = draft.snapshot();
@@ -1519,16 +1602,17 @@ function Conversation({
             // glides as one block when something arrives or leaves.
             <div className="chat-tray" ref={setTray}>
               <DockSlot className="chat-tray-top">
-                {problem && (
-                  <ProblemNotice
-                    flat
-                    problem={problem}
-                    harness={harness}
-                    onAction={onNotice}
-                    resumeButton={resumeButton}
-                    folderPicker={folderPicker}
-                  />
-                )}
+                {accountNotice ||
+                  (problem && (
+                    <ProblemNotice
+                      flat
+                      problem={problem}
+                      harness={harness}
+                      onAction={onNotice}
+                      resumeButton={resumeButton}
+                      folderPicker={folderPicker}
+                    />
+                  ))}
                 <ActivityDock
                   chat={chat}
                   showQueue={false}
@@ -1680,7 +1764,7 @@ function Conversation({
                     hasAttachments,
                     hasImages,
                   );
-                  return answering && questionDraft?.pending
+                  return recoverAccount || (answering && questionDraft?.pending)
                     ? { ...controls, enabled: false }
                     : controls;
                 }}
@@ -1855,6 +1939,7 @@ export function ChatDetail({
   besideTicket,
   onToggleTicket,
   onInspectingChange,
+  onNewChat,
 }: {
   id: string;
   /** Where a narrow window's way back goes: the list this Chat replaced. */
@@ -1884,9 +1969,10 @@ export function ChatDetail({
   besideTicket?: BesideTicketProps | undefined;
   onToggleTicket?: (reference: string) => void;
   onInspectingChange?: ((inspecting: boolean) => void) | undefined;
+  onNewChat?: () => void;
 }) {
   const client = useChatClient();
-  const { fileTabs } = useChatFeature();
+  const { fileTabs, requestChat } = useChatFeature();
   const [localFileTabs] = useState(createChatFileTabs);
   const tabs = useMemo(
     () => (fileTabs ?? localFileTabs).forChat(id),
@@ -2727,6 +2813,8 @@ export function ChatDetail({
               showLinkedStrip={showLinkedStrip}
               inspectorMaximized={maximized}
               composerBridge={composerBridge}
+              onNewChat={onNewChat ?? (() => requestChat({ kind: "new" }))}
+              visible={visible}
             />
           )}
         </>

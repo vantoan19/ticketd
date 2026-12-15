@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use ticketd_core::ChatAttachmentContent;
 use tokio::time::timeout;
 
@@ -46,6 +47,7 @@ pub(super) struct Options {
     /// Ask `thread/backgroundTerminals/list` to reconcile background tasks (see
     /// `mapping::background`).
     pub reconcile_terminals: bool,
+    pub accounts: Option<super::CodexAccounts>,
 }
 
 impl Default for Options {
@@ -56,6 +58,7 @@ impl Default for Options {
             close_timeout: ADAPTER_CLOSE_TIMEOUT,
             list_settings: true,
             reconcile_terminals: true,
+            accounts: None,
         }
     }
 }
@@ -224,13 +227,13 @@ impl AppServer {
         }
     }
 
-    async fn read_login(&self) -> LoginState {
+    async fn read_account(&self) -> Option<Value> {
         match self
             .request("account/read", json!({"refreshToken": false}))
             .await
         {
-            CallOutcome::Reply(account) => login_state(&account),
-            _ => LoginState::Unknown,
+            CallOutcome::Reply(account) => Some(account),
+            _ => None,
         }
     }
 
@@ -258,11 +261,23 @@ impl AppServer {
 
     async fn open_thread(&self, request: &OpenRequest) -> Result<Capabilities, Problem> {
         let platform = self.initialize(true).await?;
-        if let Some(account) = &request.codex_account
-            && timeout(crate::CHECK_TIMEOUT, self.read_login()).await.ok()
-                != Some(LoginState::SignedIn)
-        {
-            return Err(super::account_unavailable(&account.name));
+        if let Some(account) = &request.codex_account {
+            let actual = timeout(crate::CHECK_TIMEOUT, self.read_account())
+                .await
+                .ok()
+                .flatten()
+                .as_ref()
+                .and_then(account_identity);
+            let verified = self.options.accounts.as_ref().is_some_and(|accounts| {
+                actual.as_ref().is_some_and(|identity| {
+                    accounts
+                        .matches_identity(account.id, identity)
+                        .unwrap_or(false)
+                })
+            });
+            if !verified {
+                return Err(super::account_unavailable(&account.name));
+            }
         }
         if request.unattended.is_some()
             && platform.as_deref() == Some("windows")
@@ -542,21 +557,46 @@ pub(super) async fn open_over(
 
 /// Asks app-server which account it would use. Reads no credential and starts no
 /// thread; the process is closed afterwards.
+#[cfg(test)]
 pub(super) async fn probe_login(io: Io, options: Options) -> LoginState {
+    probe_account(io, options)
+        .await
+        .as_ref()
+        .map_or(LoginState::Unknown, login_state)
+}
+
+pub(super) async fn probe_account(io: Io, options: Options) -> Option<Value> {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
         match connection.initialize(false).await {
-            Ok(_) => connection.read_login().await,
-            Err(_) => LoginState::Unknown,
+            Ok(_) => connection.read_account().await,
+            Err(_) => None,
         }
     };
     // A Codex that is slow to start (its MCP servers, say) is "not checked", not a
     // check that never ends.
-    let login = timeout(crate::CHECK_TIMEOUT, read)
-        .await
-        .unwrap_or(LoginState::Unknown);
+    let account = timeout(crate::CHECK_TIMEOUT, read).await.ok().flatten();
     connection.close().await;
-    login
+    account
+}
+
+pub(super) fn account_identity(reply: &Value) -> Option<String> {
+    if login_state(reply) != LoginState::SignedIn {
+        return None;
+    }
+    let identifier = ["/account/email", "/account/userId", "/userId"]
+        .iter()
+        .find_map(|field| {
+            reply
+                .pointer(field)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+        })?;
+    let workspace = ["/workspaceRouting/chatgptAccountId", "/account/workspaceId"]
+        .iter()
+        .find_map(|field| reply.pointer(field).and_then(Value::as_str));
+    let encoded = json!([identifier, workspace]).to_string();
+    Some(format!("{:x}", Sha256::digest(encoded)))
 }
 
 /// No session or turn is needed to read an account's usage. Check the account

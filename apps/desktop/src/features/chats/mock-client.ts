@@ -1355,6 +1355,13 @@ export function createMockChatClient(
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     harnesses: async () => harnesses,
     codexAccounts: async () => [],
+    codexDefaultAccount: async () => null,
+    setCodexDefaultAccount: async () => {},
+    removeCodexAccount: async () => {},
+    codexAccountReady: async (accountId) =>
+      (await client.codexAccounts()).some((account) => account.id === accountId)
+        ? true
+        : null,
     signInToCodex: async (_attempt, onProgress) => {
       onProgress("started");
       onProgress("browser_opened");

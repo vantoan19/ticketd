@@ -1298,6 +1298,7 @@ export type DroppedChatFiles = {
 };
 
 export const codexSignInOutcomeSchema = z.enum([
+  "different_account",
   "signed_in",
   "canceled",
   "failed",
@@ -1327,8 +1328,13 @@ export interface ChatClient {
     attempt: string,
     onProgress: (progress: CodexSignInProgress) => void,
     name?: string,
+    accountId?: string,
   ): Promise<CodexSignInOutcome>;
   codexAccounts(): Promise<CodexAccount[]>;
+  codexDefaultAccount(): Promise<string | null>;
+  setCodexDefaultAccount(accountId: string | null): Promise<void>;
+  removeCodexAccount(accountId: string): Promise<void>;
+  codexAccountReady(accountId: string): Promise<boolean | null>;
   cancelCodexSignIn(attempt: string): Promise<void>;
   /** Compiled-in harness data, without probing installations or starting Chat. */
   harnessCatalog(): Promise<HarnessInfo[]>;

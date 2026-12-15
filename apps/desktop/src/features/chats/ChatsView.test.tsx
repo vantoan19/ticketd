@@ -5463,6 +5463,68 @@ test("New Chat picks a named Codex account while System login is signed out", as
   expect(await screen.findByText("Account: Work")).toBeTruthy();
 });
 
+test("New Chat offers the default account and leaves an existing Chat's account alone", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([work, personal]);
+  let currentDefault = work.id;
+  vi.spyOn(client, "codexDefaultAccount").mockImplementation(
+    async () => currentDefault,
+  );
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await screen.findByRole("button", { name: "Account: Work" });
+  type("Use Work", "Describe a task or ask a question");
+  fireEvent.click(button("Start Chat"));
+  await screen.findByText("Account: Work");
+  currentDefault = personal.id;
+  fireEvent.click(screen.getByRole("button", { name: "New Chat" }));
+  await screen.findByRole("button", { name: "Account: Personal" });
+  expect(client.created.at(-1)?.codex_account_id).toBe(work.id);
+});
+
+test("a saved Chat recovers its original account and refocuses its draft", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  let ready = false;
+  const signIn = vi.fn(async () => {
+    ready = true;
+    return "signed_in" as const;
+  });
+  await open(
+    one(
+      { id: "recovery", title: "Review the login flow", codex_account: work },
+      [reply("read", "Prior response")],
+    ),
+    "Review the login flow",
+    {
+      wrapClient: (client) => ({
+        ...client,
+        codexAccountReady: async () => ready,
+        signInToCodex: signIn,
+      }),
+    },
+  );
+  const draft = await screen.findByRole("textbox", { name: /message/i });
+  fireEvent.change(draft, { target: { value: "Keep my next question" } });
+  expect(await screen.findByText("Work needs sign-in")).toBeTruthy();
+  expect(screen.getByText("Prior response")).toBeTruthy();
+  fireEvent.click(button("Sign in again"));
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  expect((draft as HTMLTextAreaElement).value).toBe("Keep my next question");
+  expect(signIn).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(Function),
+    undefined,
+    work.id,
+  );
+  expect(screen.queryByText("Work needs sign-in")).toBeNull();
+});
+
 test("New Chat shows why the Antigravity model check failed beside Default", async () => {
   localStorage.clear();
   const client = await open([]);
