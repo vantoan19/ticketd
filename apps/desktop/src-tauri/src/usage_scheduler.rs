@@ -330,8 +330,10 @@ mod tests {
         );
         chats.harnesses().await.unwrap();
         let mut readiness = chats.subscribe_readiness();
-        let host = chats.started_host().unwrap();
-        host.trigger_usage_refresh("codex");
+        let automatic_read = tokio::spawn({
+            let chats = chats.clone();
+            async move { chats.read_usage("codex", false).await.unwrap() }
+        });
         let automatic = pending.recv().await.unwrap();
 
         let first = tokio::spawn({
@@ -346,13 +348,19 @@ mod tests {
         assert!(!first.is_finished());
         assert!(pending.try_recv().is_err());
         reply(automatic, reported(10));
+        assert_eq!(automatic_read.await.unwrap().read_at, Some(10));
 
         let after_click = pending.recv().await.unwrap();
         assert!(!second.is_finished());
         reply(after_click, reported(20));
         first.await.unwrap();
         second.await.unwrap();
-        assert_eq!(host.cached_usage("codex").unwrap().read_at, Some(20));
+        let latest = chats
+            .cached_usages()
+            .into_iter()
+            .find(|update| update.harness_id == "codex")
+            .unwrap();
+        assert_eq!(latest.usage.read_at, Some(20));
         assert!(pending.try_recv().is_err());
     }
 
