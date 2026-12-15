@@ -28,7 +28,12 @@ async fn a_downloaded_release_becomes_the_executable_of_the_next_chat() {
             true
         })
         .await
-        .unwrap();
+        .unwrap_or_else(|error| {
+            panic!(
+                "installation failed after {:?}: {error:?}",
+                stages.lock().unwrap()
+            );
+        });
     assert_eq!(
         *stages.lock().unwrap(),
         [
@@ -37,6 +42,16 @@ async fn a_downloaded_release_becomes_the_executable_of_the_next_chat() {
             InstallStage::Activating,
         ]
     );
+
+    #[cfg(windows)]
+    {
+        let verified = std::fs::read_to_string(temp.path().join("verified-0.169.0")).unwrap();
+        assert_eq!(
+            managed.active().unwrap().canonicalize().unwrap(),
+            Path::new(&verified),
+            "activation must keep the verified executable at its original path"
+        );
+    }
 
     let Inspection::Installed {
         executable: selected,
@@ -109,6 +124,8 @@ fn fixture_codex(dir: &Path, version: &str) -> PathBuf {
 use std::io::{self, BufRead, Write};
 fn main() {
     if std::env::args().any(|arg| arg == "--version") {
+        let executable = std::env::current_exe().unwrap().canonicalize().unwrap();
+        std::fs::write(env!("TICKETD_RELEASE_FIXTURE_WITNESS"), executable.to_string_lossy().as_bytes()).unwrap();
         println!("codex-cli VERSION");
         return;
     }
@@ -135,6 +152,10 @@ fn main() {
         std::process::Command::new("rustc")
             .arg(&source)
             .args(["--crate-name", "codex_release_fixture"])
+            .env(
+                "TICKETD_RELEASE_FIXTURE_WITNESS",
+                dir.join(format!("verified-{version}"))
+            )
             .arg("-o")
             .arg(&executable)
             .status()
