@@ -1,5 +1,20 @@
 //! The independent, device-local store for accepted Chat observations.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "chat_observation_receipts",
+        "device-local receipts for replaying accepted Chat observations",
+        Unchanged,
+    ),
+    Table::omitted(
+        "chat_workspace_generation",
+        "device-local identity for the independent Chat journal",
+        Unchanged,
+    ),
+]);
+
 use std::{
     borrow::Borrow,
     fs::{File, OpenOptions},

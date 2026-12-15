@@ -398,6 +398,12 @@ fn refusal(check: BackupCheck) -> Option<String> {
         BackupCheck::NewerFormat {
             backup_version,
             supported_version,
+        } if backup_version == supported_version => {
+            "This backup uses newer Workspace migrations. Update ticketd to restore it.".to_owned()
+        }
+        BackupCheck::NewerFormat {
+            backup_version,
+            supported_version,
         } => format!(
             "This backup can't be restored by this version. It was saved by a newer ticketd (workspace format {backup_version}; this app reads up to {supported_version})."
         ),

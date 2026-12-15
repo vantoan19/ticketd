@@ -55,6 +55,12 @@ impl BackupCheck {
     pub fn refusal(&self) -> Option<String> {
         Some(match self {
             Self::Valid { .. } => return None,
+            Self::NewerFormat {
+                backup_version,
+                supported_version,
+            } if backup_version == supported_version => {
+                "this backup uses newer Workspace migrations; update ticketd to restore it".into()
+            }
             Self::NewerFormat { backup_version, .. } => {
                 Error::NewerSchema(i64::from(*backup_version)).to_string()
             }
@@ -277,13 +283,33 @@ fn check_backup_file(connection: &Connection, ladder: Ladder) -> Result<BackupCh
     if !(1..=FORMAT_VERSION).contains(&version) {
         return Ok(BackupCheck::NotTicketd);
     }
+    let applied = if version == FORMAT_VERSION && ladder == Ladder::Required {
+        if !table_exists(connection, "workspace_migrations")? {
+            return Ok(BackupCheck::MissingTables {
+                tables: vec!["workspace_migrations".into()],
+            });
+        }
+        match crate::format::recorded_migrations(connection) {
+            Ok(applied) => Some(applied),
+            Err(Error::UnknownWorkspaceMigration(_)) => {
+                return Ok(BackupCheck::NewerFormat {
+                    backup_version: supported_version(),
+                    supported_version: supported_version(),
+                });
+            }
+            Err(Error::Backup(reason)) => return Ok(BackupCheck::Damaged { reason }),
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
     if ladder == Ladder::Required {
-        let missing = missing_objects(connection, version)?;
+        let missing = missing_objects(connection, version, applied.as_ref())?;
         // Preview formats 101–103 have the next rung's Chat storage and no Document
         // summaries. Verify the complete preview schema before step 104 fills the gap.
         let complete_preview = (101..=103).contains(&version)
             && missing == ["documents.summary"]
-            && missing_objects(connection, version + 1)? == ["documents.summary"];
+            && missing_objects(connection, version + 1, None)? == ["documents.summary"];
         if !missing.is_empty() && !complete_preview {
             return Ok(BackupCheck::MissingTables { tables: missing });
         }

@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "request_outcomes",
+    "bookkeeping that makes a retried write return its first result",
+    Unchanged,
+)]);
+
 use crate::{
     Activity, ActivityPatch, BatchOperation, Document, DocumentPatch, Error, Evidence,
     EvidenceInput, InstructionMode, InstructionTopic, Plan, PlanTicketMove, Project,

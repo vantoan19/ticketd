@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "chat_attachments",
+    "device-local Chat snapshots retained with their bytes in complete Workspace backups",
+    Unchanged,
+)]);
+
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};

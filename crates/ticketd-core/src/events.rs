@@ -6,6 +6,14 @@
 //! transaction that makes the change without knowing about the log. Who made the
 //! change is the one thing a trigger cannot see; see [`set_actor`].
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "workspace_events",
+    "the device-local event log Automations read; kept 90 days",
+    Unchanged,
+)]);
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 

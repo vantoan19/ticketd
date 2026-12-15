@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "ticket_history",
+    "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id, sync_snapshot",
+    Moves,
+).legacy_export_order(31)]);
+
 use std::{fmt, str::FromStr};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};

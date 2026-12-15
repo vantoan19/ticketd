@@ -1,3 +1,21 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported(
+        "inbox_entries",
+        "id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent",
+        Moves,
+    )
+    .legacy_export_order(36),
+    Table::exported("ticket_follows", "person, ticket_id", Moves).legacy_export_order(34),
+    Table::exported(
+        "ticket_reminders",
+        "person, ticket_id, due_at, delivered",
+        Moves,
+    )
+    .legacy_export_order(35),
+]);
+
 use crate::{Error, Workspace};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};

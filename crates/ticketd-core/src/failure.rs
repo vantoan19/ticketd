@@ -250,6 +250,7 @@ impl Error {
             | Self::SyncFileIdentityCollision
             | Self::Sync(_)
             | Self::NewerSchema(_)
+            | Self::UnknownWorkspaceMigration(_)
             | Self::DevWorkspaceMigrationBlocked { .. }
             | Self::ChatJournal(_) => FailureKind::Failed,
         }

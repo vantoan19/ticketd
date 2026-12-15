@@ -1,6 +1,14 @@
 //! The facts known when a ticket record was made. The target can arrive
 //! separately from its origin, and edits never replace creation facts.
 
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "record_origins",
+    "id, kind, record_id, ticket_id, created_at, actor, device_label, checkout_label, channel, source_label, from_status, to_status, work_action",
+    Moves,
+).legacy_export_order(33)]);
+
 use std::path::Path;
 
 use rusqlite::{Connection, Row, params};

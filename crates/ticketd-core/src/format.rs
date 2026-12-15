@@ -1,13 +1,11 @@
 //! The Workspace format: which shape of Workspace file a ticketd can read.
 //!
-//! The ladder below is the single source of truth. A Workspace at format version V is
-//! exactly what running steps 1 through V over an empty database leaves behind, so the
-//! backup check (`backup_review`) builds V in memory and compares, instead of keeping
-//! its own lists of tables, columns and triggers. Step bodies stay beside the domain
-//! code whose tables they create; the ones with no domain home are at the bottom.
+//! The numbered ladder defines historic Workspace formats. The current format adds a
+//! ledger of applied named migrations. Backup validation replays that recorded subset
+//! over the numbered baseline. Migration bodies stay with the records they change.
 //!
-//! Only this module writes `PRAGMA user_version`, after each step and inside the one
-//! transaction that runs them all. A step that changes it is a bug and fails the run.
+//! Only this module writes `PRAGMA user_version`, inside the transaction that applies
+//! the migrations. A migration that changes it fails the run.
 //!
 //! The ladder is history: change the shape of an old step and every backup saved by
 //! the code that shipped it stops validating. `format-ledger.txt` and the fixtures in
@@ -27,16 +25,28 @@ use crate::{
     upload_destination, versions,
 };
 
-/// The workspace format version this application reads and writes. The next
-/// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 134;
+pub(crate) mod named;
+mod table;
+use table::ChangeToken::Moves;
+pub(crate) use table::{ChangeToken, Storage, Table, exported_tables};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "tickets",
+    "number, id, reference, title, status, body, project_id, plan_id, trashed, updated_at",
+    Moves,
+)
+.legacy_export_order(29)]);
+
+const LAST_NUMBERED_VERSION: i64 = 134;
+/// Compatibility epoch for Workspaces that record named migrations.
+pub const FORMAT_VERSION: i64 = 135;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
 type Step = fn(&Transaction<'_>, i64) -> Result<(), Error>;
 
 /// Every step in order. Entry `n` takes a Workspace from format version `n - 1` to `n`.
-const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
+const LADDER: [(i64, Step); LAST_NUMBERED_VERSION as usize] = [
     (1, |tx, _| tx.execute_batch(TICKETS).map_err(Into::into)),
     (2, |tx, _| tx.execute_batch(TICKET_BODY).map_err(Into::into)),
     (3, |tx, _| history::migrate(tx)),
@@ -263,8 +273,25 @@ pub(crate) fn migrate(connection: &mut Connection, from: i64) -> Result<(), Erro
     migrate_to(connection, from, FORMAT_VERSION, |_, _| Ok(()))
 }
 
-/// Runs the steps from `from` (exclusive) to `target` (inclusive). `after_step` sees the
-/// database after each step, with `user_version` already moved on to that step's version.
+pub(crate) fn needs_upgrade(connection: &Connection, version: i64) -> Result<bool, Error> {
+    if version > FORMAT_VERSION {
+        return Err(Error::NewerSchema(version));
+    }
+    if version < FORMAT_VERSION {
+        return Ok(true);
+    }
+    let applied = recorded_migrations(connection)?;
+    Ok(applied.len() < table::migrations().count())
+}
+
+pub(crate) fn recorded_migrations(connection: &Connection) -> Result<BTreeSet<String>, Error> {
+    let applied = named::applied(connection)?;
+    named::validate_applied(&named::ordered(table::migrations())?, &applied)?;
+    Ok(applied)
+}
+
+/// Runs the numbered steps and, for the current format, the named migrations.
+/// `after_step` observes the database after each numbered step for the historical ledger.
 fn migrate_to(
     connection: &mut Connection,
     from: i64,
@@ -279,6 +306,24 @@ fn run(
     connection: &mut Connection,
     from: i64,
     target: i64,
+    after_step: impl FnMut(i64, &Connection) -> Result<(), Error>,
+) -> Result<(), Error> {
+    run_migrations(
+        ladder,
+        connection,
+        (from, target),
+        &named::ordered(table::migrations())?,
+        None,
+        after_step,
+    )
+}
+
+fn run_migrations(
+    ladder: &[(i64, Step)],
+    connection: &mut Connection,
+    (from, target): (i64, i64),
+    ordered: &[&named::Migration],
+    selected: Option<&BTreeSet<String>>,
     mut after_step: impl FnMut(i64, &Connection) -> Result<(), Error>,
 ) -> Result<(), Error> {
     // Schema51 rebuilds the parent attachment table without cascading into
@@ -299,6 +344,13 @@ fn run(
         transaction.pragma_update(None, "user_version", version)?;
         after_step(*version, &transaction)?;
     }
+    if target == FORMAT_VERSION {
+        if from < FORMAT_VERSION {
+            transaction.execute_batch(named::CREATE_LEDGER)?;
+        }
+        named::apply(&transaction, ordered, selected)?;
+        transaction.pragma_update(None, "user_version", FORMAT_VERSION)?;
+    }
     let violations: i64 =
         transaction.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
@@ -317,12 +369,26 @@ fn user_version(connection: &Connection) -> Result<i64, Error> {
     Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
 }
 
-/// A new Workspace at format version `version`, in memory: what the ladder leaves
-/// after steps 1 through `version`, and nothing else.
+/// Builds a new in-memory Workspace at `version` using its migrations.
 pub(crate) fn scratch(version: i64) -> Result<Connection, Error> {
+    scratch_with_migrations(version, None)
+}
+
+fn scratch_with_migrations(
+    version: i64,
+    selected: Option<&BTreeSet<String>>,
+) -> Result<Connection, Error> {
     let mut connection = Connection::open_in_memory()?;
     document_links::register_heading_function(&connection)?;
-    migrate_to(&mut connection, 0, version, |_, _| Ok(()))?;
+    let ordered = named::ordered(table::migrations())?;
+    run_migrations(
+        &LADDER,
+        &mut connection,
+        (0, version),
+        &ordered,
+        selected,
+        |_, _| Ok(()),
+    )?;
     Ok(connection)
 }
 
@@ -339,8 +405,7 @@ pub(crate) fn is_empty_database(connection: &Connection) -> Result<bool, Error> 
 /// and refreshing the per-workspace identity fields (`device.code` and
 /// `chat_workspace_generation.generation`).
 ///
-/// The template is built solely by running [`LADDER`] steps `1..=FORMAT_VERSION` (ADR 0014),
-/// never from a hand-maintained schema copy.
+/// The template comes from the numbered and named migrations (ADRs 0014 and 0051).
 pub(crate) fn clone_empty_workspace(
     path: &std::path::Path,
     flags: rusqlite::OpenFlags,
@@ -391,9 +456,8 @@ fn refresh_cloned_workspace_identity(
     Ok(())
 }
 
-/// Builds a single-file SQLite image of an empty Workspace at [`FORMAT_VERSION`] by running
-/// [`LADDER`] from `0` to [`FORMAT_VERSION`].
-fn template_bytes_from_ladder() -> Result<Vec<u8>, Error> {
+/// Builds a single-file SQLite image of an empty Workspace at the current format.
+fn template_bytes_from_migrations() -> Result<Vec<u8>, Error> {
     let source = scratch(FORMAT_VERSION)?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("template.sqlite3");
@@ -410,7 +474,7 @@ fn in_process_template_bytes() -> Result<&'static [u8], Error> {
     if let Some(bytes) = TEMPLATE.get() {
         return Ok(bytes.as_slice());
     }
-    let bytes = template_bytes_from_ladder()?;
+    let bytes = template_bytes_from_migrations()?;
     Ok(TEMPLATE.get_or_init(|| bytes).as_slice())
 }
 
@@ -447,13 +511,25 @@ fn has_valid_template_header(path: &std::path::Path) -> Result<bool, Error> {
     Ok(version == FORMAT_VERSION)
 }
 
+#[cfg(any(test, feature = "test-template-db"))]
+fn has_current_template(path: &std::path::Path) -> Result<bool, Error> {
+    if !has_valid_template_header(path)? {
+        return Ok(false);
+    }
+    let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    Ok(matches!(
+        needs_upgrade(&connection, FORMAT_VERSION),
+        Ok(false)
+    ))
+}
+
 /// Ensures `path` holds a complete, valid empty Workspace template for [`FORMAT_VERSION`],
 /// populating it once under an exclusive lock and installing it via atomic rename so concurrent
 /// test processes never observe a half-written file.
 #[cfg(any(test, feature = "test-template-db"))]
 fn ensure_shared_template_file(path: &std::path::Path) -> Result<(), Error> {
     use fs2::FileExt;
-    if has_valid_template_header(path)? {
+    if has_current_template(path)? {
         return Ok(());
     }
     if let Some(parent) = path.parent()
@@ -463,10 +539,10 @@ fn ensure_shared_template_file(path: &std::path::Path) -> Result<(), Error> {
     }
     let lock = crate::backup::lock_file(path)?;
     FileExt::lock_exclusive(&lock)?;
-    if has_valid_template_header(path)? {
+    if has_current_template(path)? {
         return Ok(());
     }
-    let bytes = template_bytes_from_ladder()?;
+    let bytes = template_bytes_from_migrations()?;
     let mut staged_name = path.file_name().map_or_else(
         || std::ffi::OsString::from("template"),
         std::ffi::OsStr::to_os_string,
@@ -480,7 +556,7 @@ fn ensure_shared_template_file(path: &std::path::Path) -> Result<(), Error> {
     std::fs::write(&staged, &bytes)?;
     if let Err(error) = std::fs::rename(&staged, path) {
         let _ = std::fs::remove_file(&staged);
-        if !has_valid_template_header(path)? {
+        if !has_current_template(path)? {
             return Err(error.into());
         }
     }
@@ -503,7 +579,7 @@ fn shared_template_path() -> Result<Option<&'static std::path::Path>, Error> {
     Ok(Some(SHARED.get_or_init(|| path).as_path()))
 }
 
-/// Writes a new Workspace file at format version `version`, built by the real ladder
+/// Writes a new Workspace file at format version `version`, built by the real migrations
 /// and holding no rows. Tests seed it with SQL that is valid at that version and then
 /// open, back up or restore it.
 #[cfg(feature = "test-schema")]
@@ -597,7 +673,7 @@ impl Objects {
     }
 }
 
-/// The schema objects a Workspace at `version` must have, from the ladder.
+/// The schema objects at `version`, including all named migrations for the current format.
 ///
 /// The ladder is fixed for the life of the process, so each version is built once and kept:
 /// every backup check asks, and building one takes dozens of migration steps.
@@ -619,6 +695,18 @@ pub(crate) fn objects_at(version: i64) -> Result<Objects, Error> {
         .unwrap_or_else(PoisonError::into_inner)
         .insert(version, objects.clone());
     Ok(objects)
+}
+
+pub(crate) fn objects_for_backup(
+    version: i64,
+    applied: Option<&BTreeSet<String>>,
+) -> Result<Objects, Error> {
+    if let Some(applied) = applied
+        && applied.len() < table::migrations().count()
+    {
+        return Objects::read(&scratch_with_migrations(version, Some(applied))?);
+    }
+    objects_at(version)
 }
 
 fn objects_from_template_or_ladder(version: i64) -> Result<Objects, Error> {

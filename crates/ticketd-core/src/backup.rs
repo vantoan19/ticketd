@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "last_backup",
+    "device-local record of the last backup",
+    Unchanged,
+)]);
+
 use std::{
     borrow::BorrowMut,
     fs::{File, OpenOptions},
@@ -123,8 +131,12 @@ pub(crate) fn table_exists(connection: &Connection, table: &str) -> Result<bool,
 /// Context identities, derived indexes and capture triggers are all part of that check:
 /// missing triggers silently corrupt subsequent writes after a restore, and without its
 /// sync capture triggers a restored Workspace would silently stop uploading edits.
-pub(crate) fn missing_objects(connection: &Connection, version: i64) -> Result<Vec<String>, Error> {
-    let expected = crate::format::objects_at(version)?;
+pub(crate) fn missing_objects(
+    connection: &Connection,
+    version: i64,
+    applied: Option<&std::collections::BTreeSet<String>>,
+) -> Result<Vec<String>, Error> {
+    let expected = crate::format::objects_for_backup(version, applied)?;
     Ok(expected.missing_from(&crate::format::Objects::read(connection)?))
 }
 
@@ -148,7 +160,10 @@ fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error
     let check = check_backup(connection, ladder)?;
     match &check {
         BackupCheck::Valid { .. } => Ok(()),
-        BackupCheck::NewerFormat { backup_version, .. } => {
+        BackupCheck::NewerFormat {
+            backup_version,
+            supported_version,
+        } if backup_version > supported_version => {
             Err(Error::NewerSchema(i64::from(*backup_version)))
         }
         other => Err(Error::Backup(other.refusal().unwrap_or_default())),

@@ -1,3 +1,12 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "workspace_instructions",
+    "id, active_guide_id, trashed_guide_id",
+    Moves,
+)
+.legacy_export_order(12)]);
+
 use crate::documents::{summary_columns, summary_from_row};
 use crate::format::add_column_if_missing;
 use crate::{Document, DocumentPatch, DocumentSummary, Error, Workspace};

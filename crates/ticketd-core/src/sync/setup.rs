@@ -5,6 +5,17 @@
 //! One Workspace syncs to one folder. Nothing here deletes a record or a file
 //! in the storage; disconnecting only forgets the folder.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "sync_attachments",
+        "device-local Workspace sync state",
+        Unchanged,
+    ),
+    Table::omitted("sync_state", "device-local Workspace sync state", Unchanged),
+]);
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,

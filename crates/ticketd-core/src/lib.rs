@@ -694,6 +694,8 @@ pub enum Error {
         "workspace schema version {0} is newer than this application supports; update ticketd to open it"
     )]
     NewerSchema(i64),
+    #[error("workspace uses unknown migration {0:?}; update ticketd to open it")]
+    UnknownWorkspaceMigration(String),
     #[error(
         "refusing to migrate default workspace {} from format version {current_version} to {target_version} in a development build; set TICKETD_TEST_WORKSPACE to a disposable workspace file, or set TICKETD_ALLOW_DEV_MIGRATION=1 to migrate it",
         workspace.display()
@@ -1043,14 +1045,12 @@ impl Workspace {
             if legacy {
                 return Err(Error::LegacyEffortWorkspace);
             }
-            if version > FORMAT_VERSION {
-                return Err(Error::NewerSchema(version));
-            }
-            if version > 0 && version < FORMAT_VERSION {
+            let needs_upgrade = format::needs_upgrade(&connection, version)?;
+            if version > 0 && needs_upgrade {
                 migration_guard.check(path, version)?;
                 tell(UpgradeState::NeedsUpgrade);
             }
-            if version == FORMAT_VERSION {
+            if !needs_upgrade {
                 connection.pragma_update(None, "foreign_keys", "ON")?;
                 if last.get().is_some() {
                     tell(UpgradeState::Done);
@@ -1087,14 +1087,12 @@ impl Workspace {
             if legacy {
                 return Err(Error::LegacyEffortWorkspace);
             }
-            if version > FORMAT_VERSION {
-                return Err(Error::NewerSchema(version));
-            }
+            let needs_upgrade = format::needs_upgrade(&connection, version)?;
             if version == 0 && format::is_empty_database(&connection)? {
                 drop(connection);
                 session::remove_wal_files(path)?;
                 format::clone_empty_workspace(path, flags)?;
-            } else if version < FORMAT_VERSION {
+            } else if needs_upgrade {
                 if version > 0 {
                     migration_guard.check(path, version)?;
                 }

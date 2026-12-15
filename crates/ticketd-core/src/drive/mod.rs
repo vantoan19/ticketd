@@ -1,5 +1,14 @@
 //! Google Drive references, blob uploads and Workspace sync storage. Only sync rewrites
 //! files, and only ones it created; nothing here deletes or changes sharing.
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "drive_references",
+    "attachment_id, connection_id, file_id, metadata",
+    Moves,
+)
+.legacy_export_order(9)]);
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -10,7 +19,7 @@ mod provider;
 pub use provider::*;
 mod oauth;
 pub use oauth::*;
-mod uploads;
+pub(crate) mod uploads;
 pub use uploads::*;
 pub(crate) mod copies;
 mod upload_provider;

@@ -1,11 +1,176 @@
 use std::{fmt::Write as _, path::Path};
 
+use super::table::Export;
 use super::*;
 
 #[test]
-fn the_ladder_has_no_gaps_and_ends_at_the_format_version() {
+fn every_workspace_table_declares_its_export_and_change_token_policy() {
+    let actual = Objects::read(&scratch(FORMAT_VERSION).unwrap()).unwrap();
+    let tables = table::current().unwrap();
+    assert_eq!(
+        actual.tables,
+        tables.keys().map(|name| name.to_string()).collect()
+    );
+    for (name, table) in tables {
+        for event in ["INSERT", "UPDATE", "DELETE"] {
+            assert_eq!(
+                actual
+                    .triggers
+                    .contains(&format!("workspace_change_{name}_{event}")),
+                table.change_token == ChangeToken::Moves,
+                "{name} {event} change-token policy"
+            );
+        }
+        match &table.export {
+            Export::Columns(columns, omitted) => {
+                let mut classified = BTreeSet::new();
+                for column in columns
+                    .split(", ")
+                    .chain(omitted.iter().map(|(column, reason)| {
+                        assert!(
+                            !reason.is_empty(),
+                            "missing export omission reason for {name}.{column}"
+                        );
+                        *column
+                    }))
+                {
+                    assert!(
+                        classified.insert(format!("{name}.{column}")),
+                        "duplicate export policy for {name}.{column}"
+                    );
+                }
+                let prefix = format!("{name}.");
+                let present = actual
+                    .columns
+                    .iter()
+                    .filter(|column| column.starts_with(&prefix))
+                    .cloned()
+                    .collect();
+                assert_eq!(classified, present, "{name} export policy");
+            }
+            Export::Omitted(reason) => assert!(
+                !reason.is_empty(),
+                "missing export omission reason for {name}"
+            ),
+        }
+    }
+}
+
+const CREATE_A: named::Migration = named::Migration {
+    id: "a.create",
+    requires: &[],
+    apply: |tx| Ok(tx.execute_batch("CREATE TABLE sample_a (id INTEGER PRIMARY KEY)")?),
+    tables: &[Table::exported("sample_a", "id", ChangeToken::Moves)],
+};
+
+const CREATE_B: named::Migration = named::Migration {
+    id: "b.create",
+    requires: &[],
+    apply: |tx| Ok(tx.execute_batch("CREATE TABLE sample_b (id INTEGER PRIMARY KEY)")?),
+    tables: &[Table::omitted(
+        "sample_b",
+        "private cache",
+        ChangeToken::Unchanged,
+    )],
+};
+
+const POPULATE: named::Migration = named::Migration {
+    id: "a-and-b.populate",
+    requires: &["a.create", "b.create"],
+    apply: |tx| {
+        Ok(tx.execute_batch("INSERT INTO sample_a VALUES (1); INSERT INTO sample_b VALUES (2)")?)
+    },
+    tables: &[],
+};
+
+#[test]
+fn independent_named_migrations_converge_and_honor_dependencies() {
+    let ordered = named::ordered([&POPULATE, &CREATE_B, &CREATE_A]).unwrap();
+    let mut results = Vec::new();
+    for first in [&CREATE_A, &CREATE_B] {
+        let mut branch = scratch(LAST_NUMBERED_VERSION).unwrap();
+        run_migrations(
+            &LADDER,
+            &mut branch,
+            (LAST_NUMBERED_VERSION, FORMAT_VERSION),
+            &[first],
+            None,
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        let applied = named::applied(&branch).unwrap();
+        assert_eq!(applied, [first.id.to_owned()].into());
+        let mut scratch = scratch(LAST_NUMBERED_VERSION).unwrap();
+        run_migrations(
+            &LADDER,
+            &mut scratch,
+            (LAST_NUMBERED_VERSION, FORMAT_VERSION),
+            &ordered,
+            Some(&applied),
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(
+            Objects::read(&scratch).unwrap(),
+            Objects::read(&branch).unwrap()
+        );
+        for _ in 0..2 {
+            run_migrations(
+                &LADDER,
+                &mut branch,
+                (FORMAT_VERSION, FORMAT_VERSION),
+                &ordered,
+                None,
+                |_, _| Ok(()),
+            )
+            .unwrap();
+        }
+        assert_eq!(named::applied(&branch).unwrap().len(), 3);
+        let state: (i64, i64, i64) = branch.query_row(
+            "SELECT sample_a.id, sample_b.id, workspace_changes.token FROM sample_a, sample_b, workspace_changes", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        ).unwrap();
+        assert_eq!(state, (1, 2, 1));
+        results.push(Objects::read(&branch).unwrap());
+    }
+    assert_eq!(results[0], results[1]);
+    assert!(named::ordered([&POPULATE, &CREATE_A]).is_err());
+    assert!(named::ordered([&CREATE_A, &CREATE_A]).is_err());
+    assert!(named::validate_applied(&ordered, &[POPULATE.id.to_owned()].into()).is_err());
+}
+
+#[test]
+fn failed_named_upgrade_rolls_back_the_epoch_schema_and_the_ledger() {
+    let failure = named::Migration {
+        id: "a.fail",
+        requires: &[CREATE_A.id],
+        apply: |tx| {
+            Ok(tx.execute_batch(
+                "INSERT INTO sample_a VALUES (1); INSERT INTO sample_a VALUES (1)",
+            )?)
+        },
+        tables: &[],
+    };
+    let mut connection = scratch(LAST_NUMBERED_VERSION).unwrap();
+    let before = Objects::read(&connection).unwrap();
+    let ordered = named::ordered([&failure, &CREATE_A]).unwrap();
+    let result = run_migrations(
+        &LADDER,
+        &mut connection,
+        (LAST_NUMBERED_VERSION, FORMAT_VERSION),
+        &ordered,
+        None,
+        |_, _| Ok(()),
+    );
+    assert!(result.is_err());
+    assert_eq!(user_version(&connection).unwrap(), LAST_NUMBERED_VERSION);
+    assert_eq!(Objects::read(&connection).unwrap(), before);
+}
+
+#[test]
+fn the_numbered_ladder_has_no_gaps_and_stays_frozen() {
     let versions: Vec<i64> = LADDER.iter().map(|(version, _)| *version).collect();
-    let expected: Vec<i64> = (1..=FORMAT_VERSION).collect();
+    let expected: Vec<i64> = (1..=134).collect();
     assert_eq!(versions, expected);
 }
 
@@ -133,30 +298,35 @@ fn ledger() -> String {
          TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::\n",
     );
     let mut previous = Objects::default();
-    migrate_to(&mut connection, 0, FORMAT_VERSION, |version, connection| {
-        let current = Objects::read(connection)?;
-        let _ = write!(text, "\n## {version}\n");
-        let mut changed = false;
-        for (sign, from, to) in [("+", &previous, &current), ("-", &current, &previous)] {
-            for (kind, before, after) in [
-                ("table", &from.tables, &to.tables),
-                ("column", &from.columns, &to.columns),
-                ("trigger", &from.triggers, &to.triggers),
-                ("view", &from.views, &to.views),
-                ("unique index", &from.unique_indexes, &to.unique_indexes),
-            ] {
-                for name in after.difference(before) {
-                    let _ = writeln!(text, "{sign} {kind} {name}");
-                    changed = true;
+    migrate_to(
+        &mut connection,
+        0,
+        LAST_NUMBERED_VERSION,
+        |version, connection| {
+            let current = Objects::read(connection)?;
+            let _ = write!(text, "\n## {version}\n");
+            let mut changed = false;
+            for (sign, from, to) in [("+", &previous, &current), ("-", &current, &previous)] {
+                for (kind, before, after) in [
+                    ("table", &from.tables, &to.tables),
+                    ("column", &from.columns, &to.columns),
+                    ("trigger", &from.triggers, &to.triggers),
+                    ("view", &from.views, &to.views),
+                    ("unique index", &from.unique_indexes, &to.unique_indexes),
+                ] {
+                    for name in after.difference(before) {
+                        let _ = writeln!(text, "{sign} {kind} {name}");
+                        changed = true;
+                    }
                 }
             }
-        }
-        if !changed {
-            text.push_str("(no table, column, trigger or unique index changes)\n");
-        }
-        previous = current;
-        Ok(())
-    })
+            if !changed {
+                text.push_str("(no table, column, trigger or unique index changes)\n");
+            }
+            previous = current;
+            Ok(())
+        },
+    )
     .unwrap();
     text
 }

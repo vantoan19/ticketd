@@ -1,5 +1,64 @@
 //! Device-local issue-import rules and account choices for the built-in integration.
 
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "github_legacy_accounts",
+        "device-local migration records for GitHub accounts",
+        Unchanged,
+    ),
+    Table::omitted(
+        "github_legacy_repository_rules",
+        "device-local GitHub import rules pending review",
+        Moves,
+    ),
+    Table::omitted(
+        "github_legacy_status",
+        "device-local GitHub refresh status before migration",
+        Unchanged,
+    ),
+    Table::omitted(
+        "github_legacy_ticket_bindings",
+        "device-local GitHub discovery affinity before migration",
+        Unchanged,
+    ),
+    Table::omitted(
+        "github_project_logins",
+        "device-local GitHub login choices for Projects",
+        Moves,
+    ),
+    Table::exported(
+        "github_publication_context",
+        "attempt_id, host, login, account_key, tracker_started_at",
+        Moves,
+    )
+    .legacy_export_order(52),
+    Table::omitted(
+        "github_repository_rules",
+        "device-local GitHub issue import rules",
+        Moves,
+    ),
+    Table::omitted(
+        "github_repository_status",
+        "device-local GitHub repository refresh scheduling and coverage",
+        Moves,
+    ),
+    Table::omitted(
+        "github_ticket_bindings",
+        "device-local GitHub ticket refresh bindings",
+        Moves,
+    ),
+    Table::omitted(
+        "github_tracked_status",
+        "device-local refresh status for GitHub tickets outside import rules",
+        Moves,
+    ),
+]);
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};

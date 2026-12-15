@@ -4,6 +4,31 @@
 //! The rules (blank briefs, evidence validation, Details Documents) are shared with tickets.
 //! These writes never check whether the Plan is archived: an archived Plan stays writable.
 
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("plan_attachments", "plan_id, attachment_id", Moves).legacy_export_order(26),
+    Table::exported(
+        "plan_events",
+        "number, id, plan_id, kind, from_value, to_value, evidence_kind, occurred_at, editing_agent",
+        Moves,
+    ).legacy_export_order(25),
+    Table::exported(
+        "plan_evidence",
+        "number, id, plan_id, kind, name, value, created_at, updated_at, editing_agent, versions",
+        Moves,
+    ).legacy_export_order(24),
+    Table::exported("plan_update_reads", "plan_id, seen_through", Unchanged).legacy_export_order(27),
+    Table::exported(
+        "plan_updates",
+        "number, id, plan_id, brief, reported_at, updated_at, editing_agent, supporting_document_id",
+        Moves,
+    ).legacy_export_order(23),
+]);
+
 use crate::{
     ActivityPatch, Attachment, ChatLinkKind, Error, Evidence, EvidenceInput, EvidenceKind,
     EvidenceViewPage, GithubPullRequest, LatestUpdate, Plan, UpdateBrief, Workspace,

@@ -1,3 +1,20 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported(
+        "contextual_relationships",
+        "kind, source_id, target_id",
+        Moves,
+    )
+    .legacy_export_order(44),
+    Table::exported(
+        "dependencies",
+        "blocker_id, dependent_id, created_at",
+        Moves,
+    )
+    .legacy_export_order(43),
+]);
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
