@@ -7,6 +7,7 @@ pub mod drive_sim;
 pub mod fake_source;
 pub mod old_workspace;
 pub mod s3_live;
+#[path = "../../../ticketd-s3/tests/support/s3_sim.rs"]
 pub mod s3_sim;
 pub mod sync_desks;
 pub mod worktree_git;
