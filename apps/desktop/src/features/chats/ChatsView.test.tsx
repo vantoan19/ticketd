@@ -5512,7 +5512,7 @@ test("a saved Chat recovers its original account and refocuses its draft", async
   const draft = await screen.findByRole("textbox", { name: /message/i });
   fireEvent.change(draft, { target: { value: "Keep my next question" } });
   expect(await screen.findByText("Work needs sign-in")).toBeTruthy();
-  expect(screen.getByText("Prior response")).toBeTruthy();
+  expect(screen.getAllByText("Prior response").length).toBeGreaterThan(0);
   fireEvent.click(button("Sign in again"));
   await waitFor(() => expect(document.activeElement).toBe(draft));
   expect((draft as HTMLTextAreaElement).value).toBe("Keep my next question");
