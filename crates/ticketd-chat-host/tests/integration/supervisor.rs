@@ -259,6 +259,7 @@ impl Fixture {
     }
 
     async fn request_approval(&self) -> String {
+        let (_, mut view) = self.host.attach(&self.chat.id).await.unwrap();
         self.emit(EventKind::InteractionRequested(InteractionRequest {
             request: NativeRequestId::new("approval-1"),
             turn: None,
@@ -272,9 +273,21 @@ impl Fixture {
             detail: None,
         }))
         .await;
-        let live = self.live().await;
-        assert_eq!(live.activity, Activity::WaitingForYou);
-        live.interactions[0].interaction_id.clone()
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(update) = view.next().await {
+                if let ChatUpdate::Live(live) = update
+                    && let Some(interaction) = live.interactions.iter().find(|interaction| {
+                        interaction.interaction_id.ends_with(":request:approval-1")
+                    })
+                {
+                    assert_eq!(live.activity, Activity::WaitingForYou);
+                    return interaction.interaction_id.clone();
+                }
+            }
+            panic!("the Chat view closed before reporting the approval");
+        })
+        .await
+        .expect("the live Chat should report the requested approval")
     }
 }
 

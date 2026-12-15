@@ -37,42 +37,20 @@ fn send(supervisor: &mut Supervisor, generation: RuntimeGeneration, kind: EventK
     supervisor.on_event(Some(RuntimeEvent { generation, kind }));
 }
 
-/// The stored task, once the Chat's journal has applied it: polls (bounded) until `ready`
-/// holds, since the journal is applied on another thread and elapsed time proves nothing.
-async fn task_when(
+/// These fixtures drive the supervisor directly. Complete the journal's
+/// admission and Workspace drain before checking the stored task.
+async fn task(
+    supervisor: &mut Supervisor,
     path: &Path,
     chat: &Chat,
     native: &str,
-    ready: impl Fn(&ticketd_core::ChatBackgroundTask) -> bool,
 ) -> ticketd_core::ChatBackgroundTask {
-    let mut last = None;
-    for _ in 0..500 {
-        tokio::task::yield_now().await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        last = Workspace::open(path)
-            .unwrap()
-            .chat_background_task(&chat.id, native)
-            .unwrap();
-        if last.as_ref().is_some_and(&ready) {
-            break;
-        }
-        // Real time for the blocking apply to finish.
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    last.unwrap()
-}
-
-async fn task(path: &Path, chat: &Chat, native: &str) -> ticketd_core::ChatBackgroundTask {
-    task_when(path, chat, native, |_| true).await
-}
-
-async fn task_in(
-    path: &Path,
-    chat: &Chat,
-    native: &str,
-    state: BackgroundTaskState,
-) -> ticketd_core::ChatBackgroundTask {
-    task_when(path, chat, native, |task| task.state == state).await
+    supervisor.wait_for_save().await.unwrap();
+    Workspace::open(path)
+        .unwrap()
+        .chat_background_task(&chat.id, native)
+        .unwrap()
+        .unwrap()
 }
 
 fn stop_requests(fake: &FakeAdapter) -> Vec<(String, Option<String>)> {
@@ -108,9 +86,7 @@ async fn stopping_one_task_asks_the_harness_and_records_the_person_when_it_ends(
     );
     // Asked is not stopped: the record changes with the harness's report.
     assert_eq!(
-        task_in(&path, &chat, "t1", BackgroundTaskState::Running)
-            .await
-            .state,
+        task(&mut supervisor, &path, &chat, "t1").await.state,
         BackgroundTaskState::Running
     );
     send(
@@ -118,7 +94,7 @@ async fn stopping_one_task_asks_the_harness_and_records_the_person_when_it_ends(
         generation,
         EventKind::BackgroundTaskEnded(end("t1", BackgroundTaskOutcome::Stopped(Who::Harness))),
     );
-    let stored = task_in(&path, &chat, "t1", BackgroundTaskState::Stopped).await;
+    let stored = task(&mut supervisor, &path, &chat, "t1").await;
     assert_eq!(stored.state, BackgroundTaskState::Stopped);
     assert_eq!(stored.stopped_by, Some(BackgroundTaskStopper::Person));
     assert!(supervisor.background_tasks.is_empty());
@@ -222,7 +198,7 @@ async fn a_list_taken_before_an_unwritten_end_does_not_reopen_the_task() {
     let (mut supervisor, chat) = supervisor_with(path.clone(), FakeAdapter::codex());
     let generation = open(&mut supervisor, &chat).await;
     send(&mut supervisor, generation, started_event("t1", None));
-    task(&path, &chat, "t1").await;
+    task(&mut supervisor, &path, &chat, "t1").await;
 
     // The end and the older list arrive before the store has applied the end.
     send(
@@ -239,9 +215,7 @@ async fn a_list_taken_before_an_unwritten_end_does_not_reopen_the_task() {
     );
     assert!(supervisor.background_tasks.is_empty());
     assert_eq!(
-        task_in(&path, &chat, "t1", BackgroundTaskState::Failed)
-            .await
-            .state,
+        task(&mut supervisor, &path, &chat, "t1").await.state,
         BackgroundTaskState::Failed
     );
 
@@ -263,18 +237,14 @@ async fn an_unnamed_restart_of_an_ended_task_stays_live_before_the_store_applies
         EventKind::BackgroundTaskEnded(end("t1", BackgroundTaskOutcome::Completed)),
     );
     assert_eq!(
-        task_in(&path, &chat, "t1", BackgroundTaskState::Completed)
-            .await
-            .state,
+        task(&mut supervisor, &path, &chat, "t1").await.state,
         BackgroundTaskState::Completed
     );
 
     send(&mut supervisor, generation, started_event("t1", None));
     assert!(supervisor.background_tasks.contains_key("t1"));
     assert_eq!(
-        task_in(&path, &chat, "t1", BackgroundTaskState::Running)
-            .await
-            .state,
+        task(&mut supervisor, &path, &chat, "t1").await.state,
         BackgroundTaskState::Running
     );
 }
@@ -419,12 +389,15 @@ async fn reopened_chat_ignores_task_frames_for_previous_runs() {
             ..end("task", BackgroundTaskOutcome::Completed)
         }),
     );
-    supervisor.wait_for_save().await.unwrap();
-    task_in(&path, &chat, "task", BackgroundTaskState::Completed).await;
+    assert_eq!(
+        task(&mut supervisor, &path, &chat, "task").await.state,
+        BackgroundTaskState::Completed,
+    );
 
     supervisor
         .close_runtime(StopReason::ExplicitResume, false)
         .await;
+    supervisor.wait_for_save().await.unwrap();
     let reopened = open(&mut supervisor, &chat).await;
     send(
         &mut supervisor,
