@@ -8,17 +8,17 @@ use crate::{Error, Ticket, Workspace};
 
 use super::super::{
     self as source, ConfigValues, ConfiguredSource, Engine, ExternalIdentity, ExternalIssue,
-    ExternalRef, FetchedIssue, SourceError, github,
+    ExternalRef, FetchedIssue, SourceError, SourceFailure, github,
 };
 use super::{
-    DiscoveryRead, FailureScope, Found, Gathered, RefreshTransfers, Tracked, failure_of,
-    older_observation, refresh_failure, ticket_for_identity,
+    DiscoveryRead, FailureScope, Found, Gathered, ProviderRun, RefreshTransfers, Tracked,
+    failure_of, older_observation, refresh_failure, ticket_for_identity,
 };
 
 /// A legacy issue and a discovery result may describe the same issue. Hold
 /// imports until a person confirms the host, including for tickets now local.
 /// The issue may have moved while retaining its database ID.
-pub(super) fn unverified_github_match(
+pub(super) fn unverified_identity_match(
     connection: &Connection,
     identity: &ExternalIdentity,
 ) -> Result<Option<String>, Error> {
@@ -697,4 +697,283 @@ pub(super) fn apply_transfer(
         [&ticket.ticket_id],
     )?;
     Ok(true)
+}
+
+/// Format version 87: repository identity for import routing and offline backfill.
+/// Legacy GitHub rows can supply it immediately when their saved location is consistent.
+pub(crate) fn migrate_issue_repository(connection: &Connection) -> Result<(), Error> {
+    let present: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('external_identities') WHERE name = 'repository')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        connection.execute_batch(
+            "ALTER TABLE external_identities ADD COLUMN repository TEXT COLLATE NOCASE",
+        )?;
+    }
+    let mut pending = connection.prepare(
+        "SELECT ticket_id, locator, url FROM external_identities WHERE provider = ?1 AND repository IS NULL",
+    )?;
+    let rows = pending
+        .query_map([source::github::PROVIDER], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut update = connection
+        .prepare("UPDATE external_identities SET repository = ?2 WHERE ticket_id = ?1")?;
+    for (id, locator, url) in rows {
+        if let Some(repository) = source::github::repository_from_issue_url(&locator, &url) {
+            update.execute(params![id, repository])?;
+        }
+    }
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS external_identities_repository ON external_identities(provider, repository) WHERE repository IS NOT NULL",
+    )?;
+    Ok(())
+}
+
+/// Format version 88: GitHub Enterprise identities need the host as well as the
+/// database ID. This covers local takeover provenance and saved duplicate targets.
+pub(crate) fn migrate_github_issue_hosts(connection: &Connection) -> Result<(), Error> {
+    use source::github::{
+        PROVIDER, issue_id_host, repository_from_issue_url, scope_legacy_issue_id, web_host_for_api,
+    };
+
+    let mut identities = connection.prepare(
+        "SELECT ticket_id, external_id, repository, locator, url FROM external_identities WHERE provider = ?1",
+    )?;
+    let rows = identities
+        .query_map([PROVIDER], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (ticket, id, repository, locator, url) in rows {
+        let canonical_repository = match repository.as_deref() {
+            Some(remote) => remote.split_once('/').and_then(|(host, name)| {
+                let web_host = web_host_for_api(host);
+                (web_host != host).then(|| format!("{web_host}/{name}"))
+            }),
+            None => repository_from_issue_url(&locator, &url),
+        };
+        let host = canonical_repository
+            .as_deref()
+            .or(repository.as_deref())
+            .and_then(|remote| remote.split_once('/'))
+            .map(|(host, _)| host);
+        let scoped = scope_legacy_issue_id(&id, host).filter(|scoped| scoped != &id);
+        if canonical_repository.is_some() || scoped.is_some() {
+            connection.execute(
+                "UPDATE external_identities SET external_id = COALESCE(?2, external_id), repository = COALESCE(?3, repository) WHERE ticket_id = ?1",
+                params![ticket, scoped, canonical_repository],
+            )?;
+        }
+    }
+
+    // Both records can retain an issue ID even after it is no longer fetchable.
+    for (select, update) in [
+        (
+            "SELECT r.ticket_id, r.external_id, r.locator, r.url, i.external_id
+             FROM external_duplicate_targets r LEFT JOIN external_identities i ON i.ticket_id = r.ticket_id AND i.provider = r.provider
+             WHERE r.provider = ?1 AND r.external_id IS NOT NULL",
+            "UPDATE external_duplicate_targets SET external_id = ?2 WHERE ticket_id = ?1",
+        ),
+        (
+            "SELECT r.id, r.external_id, r.locator, r.url, i.external_id
+             FROM publication_attempts r LEFT JOIN external_identities i ON i.ticket_id = r.ticket_id AND i.provider = r.provider
+             WHERE r.provider = ?1 AND r.external_id IS NOT NULL",
+            "UPDATE publication_attempts SET external_id = ?2 WHERE id = ?1",
+        ),
+    ] {
+        let mut related = connection.prepare(select)?;
+        let rows = related
+            .query_map([PROVIDER], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (record, id, locator, url, owner) in rows {
+            let repository = locator
+                .zip(url)
+                .and_then(|(locator, url)| repository_from_issue_url(&locator, &url));
+            let host = repository
+                .as_deref()
+                .and_then(|remote| remote.split_once('/'))
+                .map(|(host, _)| host)
+                .or_else(|| owner.as_deref().and_then(issue_id_host));
+            if let Some(scoped) = scope_legacy_issue_id(&id, host).filter(|scoped| scoped != &id) {
+                connection.execute(update, params![record, scoped])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Format 97. Previous GitHub identities excluded the port. Upgrade only an
+/// identity whose stored issue URL corroborates the locator and the new site.
+pub(crate) fn migrate_github_issue_sites(connection: &Connection) -> Result<(), Error> {
+    let mut select = connection.prepare(
+        "SELECT ticket_id, external_id, locator, url FROM external_identities WHERE provider = 'github'",
+    )?;
+    let rows = select
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (ticket_id, old, locator, url) in rows {
+        let Some(site) = github::issue_site_from_url(&locator, &url) else {
+            continue;
+        };
+        let Some(scoped) = github::scope_host_only_issue_id(&old, &site) else {
+            continue;
+        };
+        let partition = github::legacy_reference_partition(github::PROVIDER, &scoped, &locator);
+        connection.execute(
+            "UPDATE external_identities SET external_id = ?2, partition = ?3 WHERE ticket_id = ?1
+               AND NOT EXISTS(SELECT 1 FROM external_identities WHERE provider = 'github' AND external_id = ?2)",
+            params![ticket_id, scoped, partition],
+        )?;
+    }
+    for (select, update) in [
+        (
+            "SELECT ticket_id, external_id, locator, url FROM external_duplicate_targets
+             WHERE provider = 'github' AND external_id IS NOT NULL AND locator IS NOT NULL AND url IS NOT NULL",
+            "UPDATE external_duplicate_targets SET external_id = ?2 WHERE ticket_id = ?1",
+        ),
+        (
+            "SELECT id, external_id, locator, url FROM publication_attempts
+             WHERE provider = 'github' AND external_id IS NOT NULL AND locator IS NOT NULL AND url IS NOT NULL",
+            "UPDATE publication_attempts SET external_id = ?2 WHERE id = ?1",
+        ),
+    ] {
+        let mut statement = connection.prepare(select)?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?, row.get::<_, String>(3)?))
+        })?.collect::<Result<Vec<_>, _>>()?;
+        for (row, old, locator, url) in rows {
+            if let Some(scoped) = github::issue_site_from_url(&locator, &url)
+                .and_then(|site| github::scope_host_only_issue_id(&old, &site))
+            {
+                connection.execute(update, params![row, scoped])?;
+            }
+        }
+    }
+
+    let mut statement = connection.prepare(
+        "SELECT c.id, c.site, c.derived_configuration, s.read_partitions
+         FROM source_connections c LEFT JOIN source_connection_status s ON c.id = s.connection_id
+         WHERE c.provider = 'github'",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (id, site, derived, read) in rows {
+        let host = github::site_host(&site);
+        if host == site {
+            continue;
+        }
+        let old_prefix = format!("@{host}/");
+        let scope_partition = |part: &mut String| {
+            if let Some(repository) = part.strip_prefix(&old_prefix) {
+                *part = format!("@{site}/{repository}");
+            }
+        };
+        if let Some(derived) = derived {
+            let mut derived: source::DerivedConfiguration = serde_json::from_str(&derived)?;
+            derived.partitions.iter_mut().for_each(scope_partition);
+            connection.execute(
+                "UPDATE source_connections SET derived_configuration = ?2 WHERE id = ?1",
+                params![id, serde_json::to_string(&derived)?],
+            )?;
+        }
+        if let Some(read) = read {
+            let mut read: Vec<String> = serde_json::from_str(&read)?;
+            read.iter_mut().for_each(scope_partition);
+            connection.execute(
+                "UPDATE source_connection_status SET read_partitions = ?2 WHERE connection_id = ?1",
+                params![id, serde_json::to_string(&read)?],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn hold_unverified_identity(
+    transaction: &Connection,
+    issue: &ExternalIssue,
+    partition: Option<&String>,
+    runs: &mut [ProviderRun],
+    failures: &mut Vec<Found>,
+) -> Result<bool, Error> {
+    let Some(reference) = unverified_identity_match(transaction, &issue.reference.identity)? else {
+        return Ok(false);
+    };
+    let message = github_host_confirmation(&reference);
+    if let Some(run) = runs
+        .iter_mut()
+        .find(|run| run.provider == issue.reference.identity.provider)
+    {
+        run.skipped.push(message.clone());
+        // A held issue leaves the repository's first read incomplete.
+        if let Some(part) = partition
+            && run.read_partitions.contains(part)
+        {
+            run.read_partitions.retain(|read| read != part);
+            run.skipped_partitions.push(part.clone());
+        }
+    }
+    if !failures.iter().any(|found| {
+        found.reference.as_deref() == Some(&reference) && found.failure.message == message
+    }) {
+        failures.push(Found {
+            provider: issue.reference.identity.provider.clone(),
+            reference: Some(reference),
+            conversation_of: None,
+            scope: FailureScope::Partition,
+            failure: SourceFailure {
+                code: "github_host_unverified".into(),
+                message,
+            },
+        });
+    }
+    Ok(true)
+}
+
+pub(super) fn transfer_candidates<'a>(
+    rechecks: &'a HashMap<String, Vec<String>>,
+    provider: &str,
+    external_id: &str,
+) -> Option<&'a [String]> {
+    rechecks
+        .get(external_id)
+        .filter(|_| provider == github::PROVIDER)
+        .map(Vec::as_slice)
 }

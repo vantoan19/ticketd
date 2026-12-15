@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use super::{
     ConfigValues, ConfiguredSource, ConnectionInfo, DiscoveryPreview, Engine, FieldIssue,
-    SavedSource, SourceError, SourceFailure, SourceRepositoryProject, github, stale_source,
+    SavedSource, SourceError, SourceFailure, SourceRepositoryProject,
+    configured_storage::GithubRefreshJob, github, stale_source,
 };
 use crate::{
     Error, Workspace, project_remote::normalize_project_remote, projects, read_scope, write_scope,
@@ -1076,42 +1077,6 @@ fn pending_legacy_failure(
         code,
         message: messages.join("\n"),
     }))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum GithubRefreshJob<'a> {
-    Rule(&'a str),
-    Tracked(&'a str),
-    Legacy(&'a str),
-}
-
-impl<'a> GithubRefreshJob<'a> {
-    const RULE_PREFIX: &str = "github:";
-    const TRACKED_PREFIX: &str = "github-tracked:";
-    const LEGACY_PREFIX: &str = "github-legacy:";
-
-    pub(super) fn parse(id: &'a str) -> Option<Self> {
-        if let Some(repository) = id.strip_prefix(Self::RULE_PREFIX) {
-            Some(Self::Rule(repository))
-        } else if let Some(repository) = id.strip_prefix(Self::TRACKED_PREFIX) {
-            Some(Self::Tracked(repository))
-        } else {
-            id.strip_prefix(Self::LEGACY_PREFIX).map(Self::Legacy)
-        }
-    }
-
-    pub(super) fn id(self) -> String {
-        let (prefix, subject) = match self {
-            Self::Rule(repository) => (Self::RULE_PREFIX, repository),
-            Self::Tracked(repository) => (Self::TRACKED_PREFIX, repository),
-            Self::Legacy(connection) => (Self::LEGACY_PREFIX, connection),
-        };
-        format!("{prefix}{subject}")
-    }
-
-    pub(super) fn discover(self) -> bool {
-        matches!(self, Self::Rule(_))
-    }
 }
 
 pub(super) fn repository_for_partition(partition: &str) -> String {
