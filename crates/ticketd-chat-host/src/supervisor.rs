@@ -623,7 +623,7 @@ pub(crate) struct Supervisor {
     /// One rejected ending can be retried while this supervisor remains alive.
     pending_ending: Option<PendingObservedEnding>,
     subscribers: Vec<AttachedView>,
-    reading_history: bool,
+    history_reader: Option<JoinHandle<()>>,
     retry_history_at: Option<Instant>,
     cursor: i64,
     last_live: Option<ChatLive>,
@@ -793,7 +793,7 @@ impl Supervisor {
             pending_stop_pause: None,
             pending_ending: None,
             subscribers: Vec::new(),
-            reading_history: false,
+            history_reader: None,
             retry_history_at: None,
             cursor: 0,
             last_live: None,
@@ -849,7 +849,7 @@ impl Supervisor {
                         let keep_permission_recovery = self.permission_restart_pending
                             && self.runtime.is_none()
                             && self.opening.is_none();
-                        let unconfirmed = self.stop_runtime(why).await;
+                        let mut unconfirmed = self.stop_runtime(why).await;
                         if self.saving() {
                             let _ = self.wait_for_save_bounded().await;
                         }
@@ -891,6 +891,13 @@ impl Supervisor {
                             let _ = reply.send(unconfirmed);
                             continue;
                         }
+                        if !self.finish_history_read().await {
+                            let reason = unconfirmed.get_or_insert_with(String::new);
+                            if !reason.is_empty() {
+                                reason.push_str(". ");
+                            }
+                            reason.push_str("the Chat history read was still running at shutdown");
+                        }
                         self.board.report(&self.chat_id, self.number, None);
                         self.commands.close();
                         drop(self);
@@ -912,6 +919,7 @@ impl Supervisor {
                     None => {
                         self.shutting_down = true;
                         self.stop_runtime(StopReason::Quit).await;
+                        let _ = self.finish_history_read().await;
                         self.board.report(&self.chat_id, self.number, None);
                         return;
                     }
@@ -1877,6 +1885,7 @@ impl Supervisor {
                 let silent_link_seq = open()
                     .and_then(|core| core.chat_silent_link_change_seq(&chat_id))
                     .ok();
+                drop(open);
                 (silent_link_seq, source(&chat_id))
             })
             .await
@@ -6686,26 +6695,39 @@ impl Supervisor {
     }
 
     fn read_history(&mut self, committed: u64) {
-        if self.reading_history || self.retry_history_at.is_some_and(|at| at > Instant::now()) {
+        if self.shutting_down
+            || self.history_reader.is_some()
+            || self.retry_history_at.is_some_and(|at| at > Instant::now())
+        {
             return;
         }
         self.retry_history_at = None;
         if !std::mem::take(&mut self.unpublished) && committed <= self.preview.retired_through() {
             return;
         }
-        self.reading_history = true;
         let chat = self.chat_id.clone();
         let open = self.open_workspace.clone();
         let done = self.done.clone();
         let cursor = self.cursor;
-        tokio::task::spawn_blocking(move || {
+        self.history_reader = Some(tokio::task::spawn_blocking(move || {
             let result = open().and_then(|workspace| workspace.chat_changes(&chat, cursor, 500));
+            drop(open);
             let _ = done.send(Done::HistoryRead {
                 cursor,
                 committed,
                 result,
             });
-        });
+        }));
+    }
+
+    async fn finish_history_read(&mut self) -> bool {
+        let Some(reader) = self.history_reader.take() else {
+            return true;
+        };
+        // A blocking read already in flight retains the Workspace journal owner
+        // through its opener. Keep the shutdown receipt behind that release.
+        reader.abort();
+        timeout(CLOSE_TIMEOUT, reader).await.is_ok()
     }
 
     fn on_history_read(
@@ -6714,7 +6736,7 @@ impl Supervisor {
         committed: u64,
         result: Result<ticketd_core::ChatCatchUp, Error>,
     ) {
-        self.reading_history = false;
+        self.history_reader = None;
         if self.cursor != cursor {
             // An attach with no prior subscribers already advanced the cursor.
             self.unpublished = true;
@@ -6951,6 +6973,61 @@ mod tests {
         actor.await.unwrap();
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_releases_the_durable_journal_after_an_outstanding_history_read() {
+        use crate::persistence::DurableStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&path).unwrap();
+        let journal = DurableStore::open(&workspace, MAX_PENDING_BYTES, None).unwrap();
+        drop(workspace);
+        let (mut supervisor, _chat) =
+            supervisor_with_store(path.clone(), FakeAdapter::codex(), Box::new(journal));
+        let open = supervisor.open_workspace.clone();
+        let (entered, started) = oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(Some((entered, gate)));
+        supervisor.open_workspace = Arc::new(move || {
+            if let Some((entered, gate)) = gate.lock().unwrap().take() {
+                let _ = entered.send(());
+                let _ = gate.recv_timeout(Duration::from_secs(3));
+            }
+            open()
+        });
+        supervisor.read_history(0);
+        timeout(Duration::from_secs(2), started)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let (commands, receiver) = mpsc::channel(1);
+        supervisor.commands = receiver;
+        let actor = tokio::spawn(supervisor.run());
+        let (reply, mut stopped) = oneshot::channel();
+        commands
+            .send(Command::Shutdown(StopReason::Quit, reply))
+            .await
+            .unwrap();
+        let completed_while_held = timeout(Duration::from_millis(150), &mut stopped).await;
+        let _ = release.send(());
+        assert!(
+            completed_while_held.is_err(),
+            "shutdown confirmed while the reader still owned the journal"
+        );
+        assert_eq!(
+            timeout(Duration::from_secs(2), stopped)
+                .await
+                .unwrap()
+                .unwrap(),
+            None
+        );
+        actor.await.unwrap();
+
+        let reopened = Workspace::open(&path).unwrap();
+        assert!(DurableStore::open(&reopened, MAX_PENDING_BYTES, None).is_ok());
+    }
+
     fn supervisor(path: PathBuf) -> (Supervisor, Chat) {
         supervisor_with(path, FakeAdapter::codex())
     }
@@ -7142,7 +7219,7 @@ mod tests {
         supervisor.confirmations = receiver;
         supervisor.on_confirmation(report);
         supervisor.publish();
-        if supervisor.reading_history {
+        if supervisor.history_reader.is_some() {
             let saved = supervisor.finished.recv().await.unwrap();
             supervisor.on_done(saved);
         }
