@@ -130,7 +130,7 @@ const failureSchema = lazySchema(() =>
     code: z.enum(failureCodes).catch("failed"),
     index: z.number().nullish(),
     cause: z.enum(failureCodes).nullish().catch(null),
-    safety_backup: z.string().optional(),
+    safety_backup: z.string().nullish(),
     message: z.string(),
     fields: z
       .array(z.object({ field: z.string().nullish(), message: z.string() }))
@@ -149,7 +149,7 @@ export function toFailure(reason: unknown): BridgeFailure {
       parsed.data.index ?? null,
       parsed.data.fields ?? [],
       parsed.data.cause ?? null,
-      parsed.data.safety_backup,
+      parsed.data.safety_backup ?? undefined,
     );
   return new BridgeFailure(
     "failed",

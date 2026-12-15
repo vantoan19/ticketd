@@ -23,8 +23,9 @@ stdout. Export is a portable snapshot, not an import or restore command.
 Backup preserves workspace data and retained retry outcomes.
 
 `restore-workspace BACKUP_PATH` replaces the workspace after closing the desktop
-and other ticketd operations. It retains a safety backup and prints
-`{"restored":WORKSPACE_FILE,"safety_backup":PATH}`; keep that result. This operation affects the entire workspace, unlike `restore
+and other ticketd operations. When a workspace already existed at the target, it
+retains a safety backup and prints `{"restored":WORKSPACE_FILE,"safety_backup":PATH}`
+(`safety_backup` is omitted when the target was empty); keep that result. This operation affects the entire workspace, unlike `restore
 T-KQ1` or `document restore DOCUMENT_ID`, which restore items from trash.
 
 ## Personal data

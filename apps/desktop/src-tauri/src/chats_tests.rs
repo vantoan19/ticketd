@@ -2503,7 +2503,7 @@ async fn an_installed_restore_with_a_sync_warning_reconciles_chats_and_dispatche
         })
         .await
         .unwrap();
-    assert!(Path::new(&restored.safety_path).is_file());
+    assert!(Path::new(restored.safety_path.as_deref().unwrap()).is_file());
     assert!(
         restored
             .warning
@@ -4586,13 +4586,19 @@ fn an_incomplete_backup_is_refused_listing_what_it_lacks_without_calling_it_tabl
 
 #[test]
 fn a_restore_that_replaced_the_data_is_a_success_whatever_followed_it() {
-    let safety = || PathBuf::from("/backups/safety.sqlite3");
+    let safety = || Some(PathBuf::from("/backups/safety.sqlite3"));
     let clean = restore_outcome(safety(), None, Ok(()), 0);
-    assert_eq!(clean.safety_path, "/backups/safety.sqlite3");
+    assert_eq!(
+        clean.safety_path.as_deref(),
+        Some("/backups/safety.sqlite3")
+    );
     assert_eq!(clean.warning, None);
 
     let unstopped = restore_outcome(safety(), None, Ok(()), 2);
-    assert_eq!(unstopped.safety_path, "/backups/safety.sqlite3");
+    assert_eq!(
+        unstopped.safety_path.as_deref(),
+        Some("/backups/safety.sqlite3")
+    );
     assert!(unstopped.warning.unwrap().contains("2 Chat"));
 
     let unchecked = restore_outcome(
@@ -4601,11 +4607,20 @@ fn a_restore_that_replaced_the_data_is_a_success_whatever_followed_it() {
         Err(failed("disk")),
         1,
     );
-    assert_eq!(unchecked.safety_path, "/backups/safety.sqlite3");
+    assert_eq!(
+        unchecked.safety_path.as_deref(),
+        Some("/backups/safety.sqlite3")
+    );
     let warning = unchecked.warning.unwrap();
     assert!(
         warning.contains("sync failed") && warning.contains("disk") && warning.contains("1 Chat")
     );
+
+    let into_empty = restore_outcome(None, None, Ok(()), 0);
+    assert_eq!(into_empty.safety_path, None);
+    assert_eq!(into_empty.warning, None);
+    let encoded = serde_json::to_value(&into_empty).unwrap();
+    assert!(encoded.get("safety_path").is_none(), "{encoded}");
 }
 
 fn responses<'a>(changes: &'a [Value], item: &str) -> Vec<&'a str> {

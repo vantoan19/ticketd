@@ -341,7 +341,7 @@ export function Choose({
   status: SyncStatus;
   /** What step 1 said; unknown when the app was reopened here. */
   intent: SetupIntent | null;
-  onDownloaded: (safetyBackup: string, syncWarning?: string) => void;
+  onDownloaded: (safetyBackup: string | null, syncWarning?: string) => void;
   onReplaced: () => Promise<void>;
 }) {
   const now = useNow();
@@ -650,7 +650,10 @@ export function Choose({
                   void onReplaced();
                 throw reason;
               }
-              onDownloaded(replaced.safety_backup, replaced.sync_warning);
+              onDownloaded(
+                replaced.safety_backup ?? null,
+                replaced.sync_warning,
+              );
               void onReplaced();
               return replaced;
             }, "replace this Workspace");

@@ -1376,7 +1376,8 @@ pub fn sync_reconnect() -> Outcome<SyncStatus> {
 pub struct Downloaded {
     #[serde(flatten)]
     status: SyncStatus,
-    safety_backup: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    safety_backup: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sync_warning: Option<String>,
 }
@@ -1389,7 +1390,10 @@ impl Downloaded {
         let (status, outcome) = outcome.read_installed(|| workspace.sync_status())?;
         Ok(Self {
             status,
-            safety_backup: outcome.safety_backup.display().to_string(),
+            safety_backup: outcome
+                .safety_backup
+                .as_ref()
+                .map(|path| path.display().to_string()),
             sync_warning: outcome.sync_warning(),
         })
     }
@@ -1628,7 +1632,7 @@ mod tests {
 
         let outcome =
             ticketd_core::RestoreOutcome::from_installation(Err(Error::RestoreInstalled {
-                safety: safety.clone().into(),
+                safety: Some(safety.clone().into()),
                 source: Box::new(std::io::Error::other("final directory sync fault").into()),
             }))
             .unwrap();
@@ -1639,6 +1643,12 @@ mod tests {
         let details = failure["message"].as_str().unwrap();
         assert!(details.contains("no such table: sync_state"), "{details}");
         assert!(details.contains("final directory sync fault"), "{details}");
+
+        let without_safety = ticketd_core::RestoreOutcome::from_installation(Ok(None)).unwrap();
+        let issue = Downloaded::read_installed(&desks.here, without_safety).unwrap_err();
+        let failure = serde_json::to_value(BridgeFailure::from(issue)).unwrap();
+        assert_eq!(failure["code"], "installed_workspace_unavailable");
+        assert!(failure.get("safety_backup").is_none(), "{failure}");
     }
 
     fn patch(status: Status, project: &str) -> TicketPatch {

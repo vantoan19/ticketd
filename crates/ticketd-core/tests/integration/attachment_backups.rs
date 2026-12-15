@@ -391,7 +391,11 @@ fn failed_atomic_replacement_rolls_back_files_and_keeps_a_complete_safety_copy()
         .open(&path)
         .unwrap();
     let error = Workspace::restore(&path, &older).unwrap_err();
-    let ticketd_core::Error::Restore { safety, .. } = error else {
+    let ticketd_core::Error::Restore {
+        safety: Some(safety),
+        ..
+    } = error
+    else {
         panic!("{error}")
     };
     drop(held);

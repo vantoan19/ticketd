@@ -161,7 +161,7 @@ fn a_workspace_is_uploaded_to_its_own_folder_and_another_desk_replaces_its_own_w
         .sync_download_workspace(&desks.remote, &existing.folder_id)
         .unwrap();
     // Nothing is merged: its own work is in the safety backup only.
-    assert!(safety.is_file());
+    assert!(safety.is_some_and(|path| path.is_file()));
     assert_eq!(titles(&b), Vec::<String>::new());
     let status = b.sync_status().unwrap();
     assert_eq!(status.connection, SyncConnection::Connected);

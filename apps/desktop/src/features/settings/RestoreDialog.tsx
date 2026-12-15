@@ -42,7 +42,7 @@ type Phase =
   | {
       name: "done";
       inspection: BackupInspection;
-      safetyPath: string;
+      safetyPath: string | null;
       /** What could not be confirmed around a restore that did happen. */
       warning: string;
       /** Workspace sync was on, so it is off here now. */
@@ -358,13 +358,13 @@ export function RestoreDialog({
     setFailure(null);
     setPhase({ name: "restoring", inspection });
     const wasSyncing = syncing;
-    let safetyPath: string;
+    let safetyPath: string | null;
     let warning: string;
     try {
       await recovery.flush();
       await drainSubAgentLinkWrites(chatClient);
       const restored = await client.restoreWorkspace(file);
-      safetyPath = restored.safety_path;
+      safetyPath = restored.safety_path ?? null;
       warning = restored.warning ?? "";
     } catch (reason) {
       setPhase({ name: "review", inspection });
@@ -452,13 +452,22 @@ export function RestoreDialog({
       }
       {...(done
         ? {
-            primaryLabel: `Show in ${manager}`,
             cancelLabel: "Done",
             showClose: false,
             blockedReason: null,
-            footerNote:
-              "To undo, restore “Before restoring” in Settings › Backups & export.",
-            onSubmit: () => void reveal(phase.safetyPath),
+            ...(phase.safetyPath
+              ? {
+                  primaryLabel: `Show in ${manager}`,
+                  footerNote:
+                    "To undo, restore “Before restoring” in Settings › Backups & export.",
+                  onSubmit: () => {
+                    if (phase.safetyPath) void reveal(phase.safetyPath);
+                  },
+                }
+              : {
+                  primaryLabel: null,
+                  onSubmit: presence.close,
+                }),
           }
         : invalid
           ? {
@@ -627,20 +636,22 @@ export function RestoreDialog({
             {phase.inspection.check.summary.tickets} tickets,{" "}
             {phase.inspection.check.summary.activities} activities.
           </p>
-          <div className="restore-safety">
-            <span className="restore-safety-text">
-              <span className="restore-safety-label">
-                Safety backup of the previous workspace
+          {phase.safetyPath && (
+            <div className="restore-safety">
+              <span className="restore-safety-text">
+                <span className="restore-safety-label">
+                  Safety backup of the previous workspace
+                </span>
+                <PathText path={phase.safetyPath} />
               </span>
-              <PathText path={phase.safetyPath} />
-            </span>
-            {/* Show in Finder is the footer's primary. */}
-            <CopyButton
-              text={phase.safetyPath}
-              label="Copy path"
-              subject={phase.safetyPath}
-            />
-          </div>
+              {/* Show in Finder is the footer's primary. */}
+              <CopyButton
+                text={phase.safetyPath}
+                label="Copy path"
+                subject={phase.safetyPath}
+              />
+            </div>
+          )}
           {phase.wasSyncing && (
             <p>
               Workspace sync is off on this computer. It offers to rejoin on the

@@ -89,7 +89,7 @@ export function SyncSettings({
 }) {
   const { status } = useSyncStatus();
   const [downloaded, setDownloaded] = useState<{
-    safetyBackup: string;
+    safetyBackup: string | null;
     syncWarning: string | undefined;
   }>();
   // What step 1 of setup said, kept while the person signs in and chooses.
@@ -108,7 +108,9 @@ export function SyncSettings({
       {/* A warning about the replacement is visible even during the first sync. */}
       {downloaded && (downloaded.syncWarning || !status?.first_sync) && (
         <Replaced
-          safetyBackup={plainPath(downloaded.safetyBackup)}
+          safetyBackup={
+            downloaded.safetyBackup ? plainPath(downloaded.safetyBackup) : null
+          }
           syncWarning={downloaded.syncWarning}
         />
       )}
@@ -146,12 +148,12 @@ export function SyncSettings({
 const plainPath = (path: string) =>
   path.replace(/^\\\\\?\\(UNC\\)?/, (_, unc?: string) => (unc ? "\\\\" : ""));
 
-/** Says where the Workspace a download replaced was kept: its file's name, and a way to it. */
+/** Says where the Workspace a download replaced was kept, if one existed: its file's name, and a way to it. */
 function Replaced({
   safetyBackup,
   syncWarning,
 }: {
-  safetyBackup: string;
+  safetyBackup: string | null;
   syncWarning: string | undefined;
 }) {
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -188,25 +190,38 @@ function Replaced({
     <div className="sync-block">
       <Alert role="status" tone={syncWarning ? "attention" : "neutral"}>
         <AlertTitle>This Workspace was replaced</AlertTitle>
-        <AlertDescription>
-          A safety backup of the Workspace this computer had before is kept.
-          <span className="sync-safety-path">
-            <PathText path={safetyBackup} />
-          </span>
-          {syncWarning && <p>The final save to disk could not be confirmed.</p>}
-          {skipped > 0 && (
-            <span>
-              {skipped === 1
-                ? `1 file in ${place} could not be read and was skipped.`
-                : `${skipped} files in ${place} could not be read and were skipped.`}{" "}
-              See Inbox.
-            </span>
-          )}
-        </AlertDescription>
-        <AlertActions>
-          <RevealButton path={safetyBackup} onFailure={setFailure} />
-          {syncWarning && <FailureDetails details={syncWarning} />}
-        </AlertActions>
+        {(safetyBackup || syncWarning || skipped > 0) && (
+          <AlertDescription>
+            {safetyBackup && (
+              <>
+                A safety backup of the Workspace this computer had before is
+                kept.
+                <span className="sync-safety-path">
+                  <PathText path={safetyBackup} />
+                </span>
+              </>
+            )}
+            {syncWarning && (
+              <p>The final save to disk could not be confirmed.</p>
+            )}
+            {skipped > 0 && (
+              <span>
+                {skipped === 1
+                  ? `1 file in ${place} could not be read and was skipped.`
+                  : `${skipped} files in ${place} could not be read and were skipped.`}{" "}
+                See Inbox.
+              </span>
+            )}
+          </AlertDescription>
+        )}
+        {(safetyBackup || syncWarning) && (
+          <AlertActions>
+            {safetyBackup && (
+              <RevealButton path={safetyBackup} onFailure={setFailure} />
+            )}
+            {syncWarning && <FailureDetails details={syncWarning} />}
+          </AlertActions>
+        )}
         <Failure>{failure}</Failure>
       </Alert>
     </div>

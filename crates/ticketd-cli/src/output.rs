@@ -201,11 +201,12 @@ pub struct BackupSaved {
 }
 
 /// `ticketd restore-workspace`: the workspace file now holding the backup, and the
-/// complete copy of what it replaced.
+/// safety copy of what it replaced when a file existed there before.
 #[derive(Serialize)]
 pub struct Restored {
     pub restored: std::path::PathBuf,
-    pub safety_backup: std::path::PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub safety_backup: Option<std::path::PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync_warning: Option<String>,
 }

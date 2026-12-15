@@ -15,16 +15,17 @@ use crate::{
     backup_archive, backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
 };
 
-/// The installed Workspace's safety copy and any warning about the final directory sync.
+/// The installed Workspace's safety copy (when a Workspace existed at the
+/// destination) and any warning about the final directory sync.
 pub struct RestoreOutcome {
-    pub safety_backup: PathBuf,
+    pub safety_backup: Option<PathBuf>,
     pub(crate) sync_error: Option<Box<Error>>,
 }
 
 impl RestoreOutcome {
     /// Convert the restore result for callers that can report a successful install
     /// together with its warning.
-    pub fn from_installation(installation: Result<PathBuf, Error>) -> Result<Self, Error> {
+    pub fn from_installation(installation: Result<Option<PathBuf>, Error>) -> Result<Self, Error> {
         let (safety_backup, sync_error) = match installation {
             Ok(safety) => (safety, None),
             Err(Error::RestoreInstalled { safety, source }) => (safety, Some(source)),
@@ -201,12 +202,13 @@ pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
 }
 
 impl Workspace {
-    pub fn restore_default(path: impl AsRef<Path>) -> Result<PathBuf, Error> {
+    pub fn restore_default(path: impl AsRef<Path>) -> Result<Option<PathBuf>, Error> {
         Self::restore(default_path()?, path)
     }
 
-    /// Restore only when no workspace connection is open. Returns a complete
-    /// safety backup, including all retained bytes of the previous workspace.
+    /// Restore only when no workspace connection is open. Returns the safety
+    /// backup path when a Workspace file already existed at the destination,
+    /// including all retained bytes of that previous workspace.
     ///
     /// The restored Workspace is not connected to a sync folder, whatever the
     /// backup or the replaced Workspace was: a run against the folder would
@@ -217,7 +219,7 @@ impl Workspace {
     pub fn restore(
         workspace: impl AsRef<Path>,
         backup: impl AsRef<Path>,
-    ) -> Result<PathBuf, Error> {
+    ) -> Result<Option<PathBuf>, Error> {
         Self::restore_from(workspace.as_ref(), backup.as_ref(), false, None)
     }
 
@@ -227,7 +229,7 @@ impl Workspace {
         workspace: impl AsRef<Path>,
         backup: impl AsRef<Path>,
         cutoff: &SettledChatJournalCutoff,
-    ) -> Result<PathBuf, Error> {
+    ) -> Result<Option<PathBuf>, Error> {
         Self::restore_from(workspace.as_ref(), backup.as_ref(), false, Some(cutoff))
     }
 
@@ -238,7 +240,7 @@ impl Workspace {
         backup: &Path,
         keep_sync_folder: bool,
         cutoff: Option<&SettledChatJournalCutoff>,
-    ) -> Result<PathBuf, Error> {
+    ) -> Result<Option<PathBuf>, Error> {
         backup_review::require_backup_file(backup)?;
         let folder = workspace
             .parent()
@@ -283,7 +285,7 @@ impl Workspace {
         backup: &Path,
         keep_sync_folder: bool,
         cutoff: &SettledChatJournalCutoff,
-    ) -> Result<PathBuf, Error> {
+    ) -> Result<Option<PathBuf>, Error> {
         // Warm sessions elsewhere are asked to let go first (ADR 0016).
         let _lock = session::lock_exclusive(workspace, session::RELEASE_WAIT)?;
         cutoff.verify_path(workspace)?;
@@ -342,7 +344,8 @@ impl Workspace {
         }
 
         // All potentially failing staging work happens before touching live data.
-        let current = if workspace.exists() {
+        let target_exists = workspace.exists();
+        let current = if target_exists {
             Connection::open(&workspace)?
         } else {
             Connection::open_in_memory()?
@@ -407,18 +410,25 @@ impl Workspace {
         drop(restored);
         staged.as_file().sync_all()?;
         let root = backup_archive::attachment_root(&workspace);
-        let safety = sibling(
-            &reported_workspace,
-            &format!("{}{}.sqlite3", backup::SAFETY_MARKER, Uuid::new_v4()),
-        );
-        backup::save_snapshot(&current, &root, &safety, false).map_err(|source| {
-            Error::SafetyCopy {
-                source: Box::new(source),
-            }
-        })?;
-        // The fence before the swap: everything committed is in the replaced file, which
-        // the safety copy already holds, and no WAL is left to replay into the new one.
-        session::single_file(&current)?;
+        // Only copy the replaced Workspace when a file already existed there;
+        // restoring to an empty target path has nothing to preserve.
+        let safety = if target_exists {
+            let safety = sibling(
+                &reported_workspace,
+                &format!("{}{}.sqlite3", backup::SAFETY_MARKER, Uuid::new_v4()),
+            );
+            backup::save_snapshot(&current, &root, &safety, false).map_err(|source| {
+                Error::SafetyCopy {
+                    source: Box::new(source),
+                }
+            })?;
+            // The fence before the swap: everything committed is in the replaced file, which
+            // the safety copy already holds, and no WAL is left to replay into the new one.
+            session::single_file(&current)?;
+            Some(safety)
+        } else {
+            None
+        };
         drop(current);
         session::remove_wal_files(&workspace)?;
         let journal = RestoreJournal {

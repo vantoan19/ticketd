@@ -262,18 +262,20 @@ export const syncApi = {
   uploadWorkspace: () => status(invoke("sync_upload_workspace")),
 
   /**
-   * `sync_download_workspace`: saves a safety backup, replaces this desktop's
-   * Workspace with the one in `folderId` and starts the first download. Answers
-   * with the new status, the path of the safety backup and any restore warning.
+   * `sync_download_workspace`: saves a safety backup when replacing an existing
+   * Workspace, replaces this desktop's Workspace with the one in `folderId`
+   * and starts the first download. Answers with the new status, the path of
+   * any safety backup and any restore warning.
    */
-  async downloadWorkspace(
-    folderId: string,
-  ): Promise<
-    SyncStatus & { safety_backup: string; sync_warning?: string | undefined }
+  async downloadWorkspace(folderId: string): Promise<
+    SyncStatus & {
+      safety_backup?: string | null | undefined;
+      sync_warning?: string | undefined;
+    }
   > {
     return statusSchema
       .extend({
-        safety_backup: z.string(),
+        safety_backup: z.string().nullish(),
         sync_warning: z.string().optional(),
       })
       .parse(await invoke("sync_download_workspace", { folderId }));

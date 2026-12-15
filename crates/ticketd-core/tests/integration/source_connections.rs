@@ -1322,7 +1322,7 @@ fn restoring_a_legacy_backup_preserves_the_devices_own_settings() {
     assert!(restored.saved_sources().unwrap().is_empty());
     assert!(restored.github_repositories().unwrap().is_empty());
 
-    let safety = Workspace::restore(&current, &backup).unwrap();
+    let safety = Workspace::restore(&current, &backup).unwrap().unwrap();
     let mut restored = Workspace::open(&current).unwrap();
     let notices = restored.reconcile_github_migration(|_, _| None).unwrap();
     assert!(notices[0].message.contains("device-account"));

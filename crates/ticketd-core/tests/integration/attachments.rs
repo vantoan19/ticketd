@@ -1139,7 +1139,7 @@ fn backup_restore_and_safety_copy_preserve_retained_snapshots() {
     let complete = dir.path().join("complete.sqlite3");
     workspace.backup(&complete).unwrap();
     drop(workspace);
-    let safety = Workspace::restore(&path, &old).unwrap();
+    let safety = Workspace::restore(&path, &old).unwrap().unwrap();
     let workspace = Workspace::open(&path).unwrap();
     assert!(workspace.attachments(50, 0).unwrap().is_empty());
     drop(workspace);
