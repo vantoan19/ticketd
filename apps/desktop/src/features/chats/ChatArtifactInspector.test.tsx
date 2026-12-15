@@ -226,6 +226,16 @@ function inspectorChat(): MockChat {
   };
 }
 
+function simulateNativeDialog(trigger: HTMLElement) {
+  const dialog = trigger.closest("dialog")!;
+  // jsdom doesn't implement the native dialog's top-layer methods.
+  Object.defineProperties(dialog, {
+    show: { value: () => dialog.setAttribute("open", "") },
+    showModal: { value: () => dialog.setAttribute("open", "") },
+    close: { value: () => dialog.removeAttribute("open") },
+  });
+}
+
 test.each([1500, 480])(
   "Quick Look returns to the same file reader before Escape returns to the draft and opener at %ipx",
   async (width) => {
@@ -246,13 +256,7 @@ test.each([1500, 480])(
     expect(screen.getByRole("group", { name: "Preview files" })).toBeTruthy();
     reader.scrollTop = 126;
     const expand = screen.getByRole("button", { name: "Expand to Quick Look" });
-    const dialog = expand.closest("dialog")!;
-    // jsdom doesn't implement the native dialog's top-layer methods.
-    Object.defineProperties(dialog, {
-      show: { value: () => dialog.setAttribute("open", "") },
-      showModal: { value: () => dialog.setAttribute("open", "") },
-      close: { value: () => dialog.removeAttribute("open") },
-    });
+    simulateNativeDialog(expand);
     await user.click(expand);
     const quickLook = screen.getByRole("dialog", {
       name: "Quick Look: notes.txt",
@@ -261,8 +265,22 @@ test.each([1500, 480])(
     expect(within(quickLook).getByRole("region", { name: "notes.txt" })).toBe(
       reader,
     );
-    expect(document.activeElement).toBe(
-      within(quickLook).getByRole("button", { name: "Close Quick Look" }),
+    const closeQuickLook = within(quickLook).getByRole("button", {
+      name: "Close Quick Look",
+    });
+    expect(document.activeElement).toBe(closeQuickLook);
+    await user.click(
+      await within(quickLook).findByRole("button", { name: "Find" }),
+    );
+    const find = within(quickLook).getByRole("textbox", {
+      name: "Find in the text",
+    });
+    closeQuickLook.focus();
+    if (width === 1500) await user.keyboard("{Escape}");
+    else fireEvent(quickLook, new Event("cancel", { cancelable: true }));
+    expect(find.isConnected).toBe(false);
+    expect(screen.getByRole("dialog", { name: "Quick Look: notes.txt" })).toBe(
+      quickLook,
     );
     reader.scrollTop = 294;
     await user.keyboard("{Escape}");
@@ -282,6 +300,74 @@ test.each([1500, 480])(
     );
   },
 );
+
+test("Quick Look keeps a scriptless pane frame through resizing and restores that same frame", async () => {
+  const user = userEvent.setup();
+  const { client } = setup(inspectorChat());
+  vi.mocked(client.attachmentPreview).mockResolvedValue({
+    kind: "html",
+    text: "<h1>Release report</h1><p>Checks passed.</p>",
+  });
+  const { workspace, layout } = await openChat("Inspector conversation");
+  const chat = within(
+    screen.getByRole("region", { name: "Inspector conversation" }),
+  );
+  await user.click(chat.getByRole("button", { name: "notes.txt" }));
+  const paneFrame =
+    await screen.findByLabelText<HTMLIFrameElement>("Report: notes.txt");
+  Object.defineProperties(paneFrame, {
+    offsetWidth: { value: 440 },
+    offsetHeight: { value: 620 },
+  });
+  const expand = screen.getByRole("button", { name: "Expand to Quick Look" });
+  simulateNativeDialog(expand);
+  await user.click(expand);
+  const dialog = screen.getByRole("dialog", { name: "Quick Look: notes.txt" });
+  const popupFrame = within(dialog)
+    .getAllByLabelText<HTMLIFrameElement>("Report: notes.txt")
+    .find((frame) => frame !== paneFrame)!;
+  expect(paneFrame.getAttribute("aria-hidden")).toBe("true");
+  expect(paneFrame.style.width).toBe("440px");
+  expect(paneFrame.style.height).toBe("620px");
+  expect(paneFrame.getAttribute("sandbox")).toBe("");
+  expect(popupFrame.getAttribute("sandbox")).toBe("");
+
+  resize(workspace, 784);
+  if (layout) resize(layout, 736);
+  expect(screen.getByRole("dialog", { name: "Quick Look: notes.txt" })).toBe(
+    dialog,
+  );
+  expect(popupFrame.isConnected).toBe(true);
+  resize(workspace, 1500);
+  if (layout) resize(layout, 1240);
+  await user.keyboard("{Escape}");
+
+  expect(screen.getByLabelText("Report: notes.txt")).toBe(paneFrame);
+  expect(paneFrame.getAttribute("aria-hidden")).toBeNull();
+  expect(popupFrame.isConnected).toBe(false);
+});
+
+test("closing after a direct file switch returns to the new transcript position and opener", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation");
+  const chat = within(
+    screen.getByRole("region", { name: "Inspector conversation" }),
+  );
+  const first = chat.getByRole("button", { name: "notes.txt" });
+  const second = chat.getByRole("button", { name: "appendix.txt" });
+  const transcript = first.closest<HTMLElement>(".chat-scroll")!;
+  transcript.scrollTop = 30;
+  await user.click(first);
+  transcript.scrollTop = 530;
+  await user.click(second);
+  transcript.scrollTop = 850;
+  await user.click(
+    screen.getByRole("button", { name: "Close Artifact inspector" }),
+  );
+  expect(document.activeElement).toBe(second);
+  expect(transcript.scrollTop).toBe(530);
+});
 
 test("closing the file drawer with its button returns focus to the transcript file", async () => {
   const user = userEvent.setup();
@@ -751,7 +837,7 @@ test("preserves the selected Preview mode and scroll offset across 1200 <-> 784 
       screen.getByRole("region", { name: "Inspector conversation" }),
     ).getByRole("button", { name: "notes.txt" }),
   );
-  await screen.findByText("Side-by-side attachment preview");
+  await within(inspector).findByText("Side-by-side attachment preview");
 
   const scrollBox = inspector.querySelector(
     ".inspect-stage-scroll:not([hidden])",

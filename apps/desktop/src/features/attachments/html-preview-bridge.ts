@@ -83,6 +83,11 @@ const previewMessage = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("escape"), nonce }),
   z.strictObject({
+    type: z.literal("reading-position-saved"),
+    nonce,
+    requestId: z.int().positive(),
+  }),
+  z.strictObject({
     type: z.literal("metrics"),
     nonce,
     width: dimension,
@@ -129,6 +134,7 @@ const previewMessage = z.discriminatedUnion("type", [
 // Activation can stay active across several messages from one gesture.
 const EXTERNAL_LINK_INTERVAL = 1000;
 const CANVAS_SAMPLE_INTERVAL = 500;
+const READING_POSITION_TIMEOUT = 150;
 
 function externalLinkDestination(value: string) {
   let url: URL;
@@ -174,13 +180,22 @@ export function useHtmlPreviewBridge(
     token: string;
     requestId: number;
   } | null>(null);
-  const measureLayout = useCallback(() => {
-    if (!session) return;
-    iframe.current?.contentWindow?.postMessage(
-      { type: "measure-layout", nonce: session.nonce },
-      session.origin,
-    );
-  }, [iframe, session]);
+  const lastReadingCapture = useRef(0);
+  const pendingReadingCapture = useRef<{
+    token: string;
+    requestId: number;
+    finish: () => void;
+  } | null>(null);
+  const measureLayout = useCallback(
+    (target: Window | null | undefined) => {
+      if (!session) return;
+      target?.postMessage(
+        { type: "measure-layout", nonce: session.nonce },
+        session.origin,
+      );
+    },
+    [session],
+  );
   const receive = useEffectEvent((event: MessageEvent<unknown>) => {
     const frame = iframe.current;
     if (
@@ -237,6 +252,14 @@ export function useHtmlPreviewBridge(
         break;
       case "escape":
         if (focused()) callbacks.onEscape?.();
+        break;
+      case "reading-position-saved":
+        if (
+          pendingReadingCapture.current?.token === session.token &&
+          pendingReadingCapture.current.requestId === data.requestId
+        ) {
+          pendingReadingCapture.current.finish();
+        }
         break;
       case "metrics":
         if (data.clientWidth <= data.viewportWidth)
@@ -316,6 +339,36 @@ export function useHtmlPreviewBridge(
   }
   return {
     measureLayout,
+    captureReadingPosition: () => {
+      const target = iframe.current?.contentWindow;
+      if (!session || !target) return;
+      pendingReadingCapture.current?.finish();
+      const requestId = ++lastReadingCapture.current;
+      return new Promise<void>((resolve) => {
+        const finish = () => {
+          window.clearTimeout(timer);
+          pendingReadingCapture.current = null;
+          resolve();
+        };
+        const timer = window.setTimeout(finish, READING_POSITION_TIMEOUT);
+        pendingReadingCapture.current = {
+          token: session.token,
+          requestId,
+          finish,
+        };
+        target.postMessage(
+          { type: "save-reading-position", nonce: session.nonce, requestId },
+          session.origin,
+        );
+      });
+    },
+    restoreReadingPosition: () => {
+      if (!session) return;
+      iframe.current?.contentWindow?.postMessage(
+        { type: "restore-reading-position", nonce: session.nonce },
+        session.origin,
+      );
+    },
     checkLocation: () => {
       const target = iframe.current?.contentWindow;
       if (!session || !target) return;

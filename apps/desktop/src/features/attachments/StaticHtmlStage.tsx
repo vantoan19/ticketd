@@ -1,8 +1,11 @@
 import {
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
+  useState,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from "react";
 import { Info } from "lucide-react";
@@ -16,8 +19,12 @@ import { prepareReport } from "./html-report";
  * touch and scrollbar scrolling and mouse selection need no focus and carry on.
  * Tab stays in the containing stage so Escape can return to the conversation.
  */
-function useFocusStaysOutside(frame: RefObject<HTMLIFrameElement | null>) {
+function useFocusStaysOutside(
+  frame: RefObject<HTMLIFrameElement | null>,
+  active: boolean,
+) {
   useEffect(() => {
+    if (!active) return;
     let check: ReturnType<typeof setTimeout> | undefined;
     const onBlur = () => {
       // Focus arrives in the frame after the window's blur; look once it settled.
@@ -37,7 +44,7 @@ function useFocusStaysOutside(frame: RefObject<HTMLIFrameElement | null>) {
       clearTimeout(check);
       window.removeEventListener("blur", onBlur);
     };
-  }, [frame]);
+  }, [active, frame]);
 }
 
 /** A sent Chat file is a bounded snapshot owned by that Chat. */
@@ -45,13 +52,32 @@ export function StaticHtmlStage({
   title,
   content,
   renderUnusable,
+  quickLook = false,
+  capturePaneSize,
 }: {
   title: string;
   content: string;
   renderUnusable: (reason: string) => ReactNode;
+  quickLook?: boolean | undefined;
+  capturePaneSize?: Ref<() => void> | undefined;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  useFocusStaysOutside(frame);
+  const popupFrame = useRef<HTMLIFrameElement>(null);
+  const [paneSize, setPaneSize] = useState<{ width: number; height: number }>();
+  useImperativeHandle(
+    capturePaneSize,
+    () => () => {
+      const element = frame.current;
+      if (element)
+        setPaneSize({
+          width: element.offsetWidth,
+          height: element.offsetHeight,
+        });
+    },
+    [],
+  );
+  useFocusStaysOutside(frame, !quickLook);
+  useFocusStaysOutside(popupFrame, quickLook);
   const report = useMemo(() => prepareReport(content), [content]);
   if (report.unusable)
     return renderUnusable(
@@ -59,8 +85,15 @@ export function StaticHtmlStage({
         ? "This report needs scripts or files outside the preview."
         : "This report has no content ticketd can display.",
     );
+  const reportFrame = {
+    "aria-label": `Report: ${title}`,
+    tabIndex: -1,
+    sandbox: "",
+    referrerPolicy: "no-referrer",
+    srcDoc: report.srcdoc,
+  } as const;
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {(report.scripts || report.external) && (
         <p className="m-0 flex min-h-9 shrink-0 items-center gap-2 px-4">
           <Info aria-hidden="true" className="size-3.5 shrink-0" />
@@ -69,13 +102,24 @@ export function StaticHtmlStage({
       )}
       <iframe
         ref={frame}
-        className="min-h-0 w-full flex-1 border-0"
-        aria-label={`Report: ${title}`}
-        tabIndex={-1}
-        sandbox=""
-        referrerPolicy="no-referrer"
-        srcDoc={report.srcdoc}
+        className={
+          quickLook
+            ? "invisible absolute border-0"
+            : "min-h-0 w-full flex-1 border-0"
+        }
+        style={quickLook ? paneSize : undefined}
+        inert={quickLook}
+        aria-hidden={quickLook || undefined}
+        {...reportFrame}
       />
+      {quickLook && (
+        // Keep the scriptless pane frame at its original size and reading position.
+        <iframe
+          ref={popupFrame}
+          className="min-h-0 w-full flex-1 border-0"
+          {...reportFrame}
+        />
+      )}
     </div>
   );
 }

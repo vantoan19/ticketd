@@ -7,12 +7,13 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Attachment, HtmlPreviewSession } from "@/lib/api/attachments";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
-import { HtmlStage } from "./HtmlStage";
+import { HtmlStage, type HtmlStageCommands } from "./HtmlStage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./pdf-document", () => ({
@@ -114,6 +115,48 @@ function preview(attempt = 0) {
     />
   );
 }
+
+test("reading position commands stay bound to the live report frame", async () => {
+  const commands = createRef<HtmlStageCommands>();
+  render(
+    <HtmlStage
+      workspace="workspace"
+      file={file}
+      attempt={0}
+      commands={commands}
+      onRetry={vi.fn()}
+    />,
+  );
+  const frame = await report();
+  send(frame, {
+    type: "location",
+    path: "index.html",
+    documentId: "e".repeat(32),
+  });
+  const post = vi.spyOn(frame.contentWindow!, "postMessage");
+  const capture = commands.current?.captureReadingPosition();
+  expect(capture).toBeInstanceOf(Promise);
+  expect(post).toHaveBeenCalledWith(
+    { type: "save-reading-position", requestId: 1, nonce: session.nonce },
+    session.origin,
+  );
+  let acknowledged = false;
+  void capture?.then(() => {
+    acknowledged = true;
+  });
+  send(frame, { type: "reading-position-saved", requestId: 2 });
+  await Promise.resolve();
+  expect(acknowledged).toBe(false);
+  send(frame, { type: "reading-position-saved", requestId: 1 });
+  await capture;
+  expect(acknowledged).toBe(true);
+  commands.current?.restoreReadingPosition();
+  expect(post).toHaveBeenCalledWith(
+    { type: "restore-reading-position", nonce: session.nonce },
+    session.origin,
+  );
+  expect(await report()).toBe(frame);
+});
 
 test("a wide HTML report stays hidden until its fitted layout is ready", async () => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(432);
