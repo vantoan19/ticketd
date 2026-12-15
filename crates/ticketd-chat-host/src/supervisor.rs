@@ -4917,7 +4917,11 @@ mod tests {
         assert!(DurableStore::open(&reopened, MAX_PENDING_BYTES, None).is_ok());
     }
 
-    async fn send_text(supervisor: &mut Supervisor, text: &str, mode: SendMode) {
+    async fn send_text(
+        supervisor: &mut Supervisor,
+        text: &str,
+        mode: SendMode,
+    ) -> ChatInputReceipt {
         supervisor
             .send(
                 mode,
@@ -4929,7 +4933,7 @@ mod tests {
                 }),
             )
             .await
-            .unwrap();
+            .unwrap()
     }
 
     fn supervisor(path: PathBuf) -> (Supervisor, Chat) {
