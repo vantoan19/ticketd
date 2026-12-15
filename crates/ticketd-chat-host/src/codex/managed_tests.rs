@@ -2,7 +2,10 @@
 
 use super::managed::{InstallError, InstallStage, ManagedCodex, Release};
 use super::*;
-use crate::{EventKind, RuntimeGeneration, SessionStart, StartSettings};
+use crate::{
+    DispatchOutcome, EventKind, RuntimeGeneration, SessionStart, StartSettings, Submission,
+    SubmissionId, SubmissionKind, TurnOutcome,
+};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
@@ -135,6 +138,8 @@ fn main() {
             r#"{"userAgent":"fixture"}"#
         } else if line.contains("thread/start") {
             r#"{"thread":{"id":"managed-VERSION"},"model":"fixture"}"#
+        } else if line.contains("turn/start") {
+            r#"{"turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}"#
         } else if line.contains("account/read") {
             r#"{"account":{"type":"chatgpt"}}"#
         } else if line.contains("model/list") {
@@ -144,6 +149,15 @@ fn main() {
         };
         println!("{{\"id\":{id},\"result\":{result}}}");
         io::stdout().flush().unwrap();
+        if line.contains("turn/start") {
+            println!("{}", r#"{"method":"turn/started","params":{"threadId":"managed-VERSION","turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}}"#);
+            io::stdout().flush().unwrap();
+            while !std::path::Path::new("finish-update-turn").is_file() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            println!("{}", r#"{"method":"turn/completed","params":{"threadId":"managed-VERSION","turn":{"id":"fixture-turn","status":"completed","items":[],"error":null}}}"#);
+            io::stdout().flush().unwrap();
+        }
     }
 }
 "##.replace("VERSION", version);
@@ -176,12 +190,19 @@ while IFS= read -r line; do
   [ -n "$id" ] || continue
   case "$line" in
     *thread/start*) result='{"thread":{"id":"managed-VERSION"},"model":"fixture"}';;
+    *turn/start*) result='{"turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}';;
     *account/read*) result='{"account":{"type":"chatgpt"}}';;
     *initialize*) result='{"userAgent":"fixture"}';;
     *model/list*) result='{"data":[]}';;
     *) result='{}';;
   esac
   printf '{"id":%s,"result":%s}\n' "$id" "$result"
+  case "$line" in
+    *turn/start*)
+      printf '%s\n' '{"method":"turn/started","params":{"threadId":"managed-VERSION","turn":{"id":"fixture-turn","status":"inProgress","items":[],"error":null}}}'
+      while [ ! -f finish-update-turn ]; do sleep 0.01; done
+      printf '%s\n' '{"method":"turn/completed","params":{"threadId":"managed-VERSION","turn":{"id":"fixture-turn","status":"completed","items":[],"error":null}}}';;
+  esac
 done
 "##
     .replace("VERSION", version);
@@ -223,4 +244,97 @@ fn release_server(executable: &Path) -> (String, String) {
         stream.write_all(&bytes).unwrap();
     });
     (url, digest)
+}
+
+#[tokio::test]
+async fn a_managed_update_preserves_the_old_runtime_and_can_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let managed = ManagedCodex::at(temp.path().join("managed"));
+    let old = fixture_codex(temp.path(), "0.168.0");
+    let (url, digest) = release_server(&old);
+    managed
+        .install(&Release::fixture_version(url, digest, "0.168.0"), |_| true)
+        .await
+        .unwrap();
+    let old_path = managed.active().unwrap();
+    let mut adapter = CodexAdapter::with_executable(temp.path().join("missing"));
+    adapter.managed = Some(managed.clone());
+    let request = || OpenRequest {
+        generation: RuntimeGeneration(1),
+        chat_id: "update-fixture".to_owned(),
+        working_directory: temp.path().to_owned(),
+        session: SessionStart::New,
+        unattended: None,
+        ticketd_cli: None,
+        taken_over: false,
+        recorded_settings: None,
+        settings: StartSettings::default(),
+    };
+    let mut original = adapter.open(request()).await.unwrap();
+    assert!(
+        matches!(original.events.recv().await.unwrap().kind, EventKind::SessionIdentified { native_session } if native_session.0 == "managed-0.168.0")
+    );
+
+    let started = original
+        .runtime
+        .submit(Submission {
+            submission: SubmissionId::new("update-turn"),
+            generation: RuntimeGeneration(1),
+            kind: SubmissionKind::StartTurn,
+            text: "Complete after the Codex update".to_owned(),
+            attachments: Vec::new(),
+        })
+        .await;
+    assert!(matches!(
+        started,
+        DispatchOutcome::Written | DispatchOutcome::Acknowledged { .. }
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !matches!(
+            original.events.recv().await.unwrap().kind,
+            EventKind::TurnStarted { .. }
+        ) {}
+    })
+    .await
+    .unwrap();
+
+    let next = fixture_codex(temp.path(), "0.169.0");
+    for interrupted in [false, true] {
+        let (url, digest) = release_server(&next);
+        let release = Release::fixture(url, if interrupted { digest } else { "0".repeat(64) });
+        let result = adapter
+            .update(&release, |stage| {
+                !interrupted || stage != InstallStage::Activating
+            })
+            .await;
+        if interrupted {
+            assert!(matches!(result, Err(InstallError::Canceled)));
+        } else {
+            assert!(matches!(result, Err(InstallError::Digest)));
+        }
+        assert_eq!(managed.active().as_deref(), Some(old_path.as_path()));
+    }
+
+    let (url, digest) = release_server(&next);
+    adapter
+        .update(&Release::fixture(url, digest), |_| true)
+        .await
+        .unwrap();
+    assert!(old_path.is_file());
+    std::fs::write(temp.path().join("finish-update-turn"), "").unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if let EventKind::TurnEnded { outcome, .. } = original.events.recv().await.unwrap().kind
+            {
+                assert_eq!(outcome, TurnOutcome::Completed);
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let mut updated = adapter.open(request()).await.unwrap();
+    assert!(
+        matches!(updated.events.recv().await.unwrap().kind, EventKind::SessionIdentified { native_session } if native_session.0 == "managed-0.169.0")
+    );
 }

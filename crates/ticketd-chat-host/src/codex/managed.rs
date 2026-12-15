@@ -23,13 +23,14 @@ const MAX_EXTRACTED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(super) struct Release {
+    version: &'static str,
     url: String,
     digest: String,
 }
 
 impl Release {
     // Pin the compatible release and each digest to the official OpenAI GitHub release.
-    fn recommended() -> Option<Self> {
+    pub(super) fn recommended() -> Option<Self> {
         let (target, digest) = match (std::env::consts::OS, std::env::consts::ARCH) {
             ("macos", "aarch64") => (
                 "aarch64-apple-darwin",
@@ -46,6 +47,7 @@ impl Release {
             _ => return None,
         };
         Some(Self {
+            version: VERSION,
             url: format!(
                 "https://github.com/openai/codex/releases/download/rust-v{VERSION}/codex-package-{target}.tar.gz"
             ),
@@ -55,8 +57,43 @@ impl Release {
 
     #[cfg(test)]
     pub(super) fn fixture(url: String, digest: String) -> Self {
-        Self { url, digest }
+        Self::fixture_version(url, digest, VERSION)
     }
+
+    #[cfg(test)]
+    pub(super) fn fixture_version(url: String, digest: String, version: &'static str) -> Self {
+        Self {
+            version,
+            url,
+            digest,
+        }
+    }
+
+    pub(super) fn update_from(&self, installed: Option<&str>) -> CodexUpdate {
+        match (
+            installed.and_then(parse_version),
+            parse_version(self.version),
+        ) {
+            (Some(installed), Some(recommended)) if recommended >= MINIMUM_VERSION => {
+                if installed < recommended {
+                    CodexUpdate::Available {
+                        version: self.version,
+                    }
+                } else {
+                    CodexUpdate::Current
+                }
+            }
+            _ => CodexUpdate::Unavailable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum CodexUpdate {
+    Available { version: &'static str },
+    Current,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -75,6 +112,14 @@ pub enum InstallError {
     NoLocalFolder,
     #[error("The installation was canceled.")]
     Canceled,
+    #[error(
+        "The selected Codex installation is managed outside ticketd. Check the installation and try again."
+    )]
+    UnmanagedUpdate,
+    #[error("No compatible update is available for the selected Codex installation.")]
+    NoUpdate,
+    #[error("Couldn’t check the installed Codex version. Check the installation and try again.")]
+    UpdateUnavailable,
     #[error("The download didn’t match the official release checksum. Download it again.")]
     Digest,
     #[error("The Codex package could not be read. Download it again.")]
@@ -118,7 +163,13 @@ impl ManagedCodex {
     }
 
     pub fn recommended_version() -> Option<&'static str> {
-        Release::recommended().map(|_| VERSION)
+        Release::recommended().map(|release| release.version)
+    }
+
+    pub fn check_update(installed: Option<&str>) -> CodexUpdate {
+        Release::recommended().map_or(CodexUpdate::Unavailable, |release| {
+            release.update_from(installed)
+        })
     }
 
     pub fn active(&self) -> Option<PathBuf> {
@@ -158,6 +209,7 @@ impl ManagedCodex {
         let download_directory = self.root.clone();
         let cancel_download = DownloadGuard::default();
         let canceled = Arc::clone(&cancel_download.0);
+        let expected_version = release.version;
         let release = release.clone();
         let archive =
             tokio::task::spawn_blocking(move || download(&release, &download_directory, &canceled))
@@ -184,10 +236,11 @@ impl ManagedCodex {
         let version = version_output(&executable, &[])
             .await
             .map_err(|_| InstallError::Version)?;
-        let expected = parse_version(VERSION).filter(|version| *version >= MINIMUM_VERSION);
+        let expected =
+            parse_version(expected_version).filter(|version| *version >= MINIMUM_VERSION);
         if expected.is_none()
             || parse_version(&version) != expected
-            || version.trim() != format!("codex-cli {VERSION}")
+            || version.trim() != format!("codex-cli {expected_version}")
         {
             return Err(InstallError::Version);
         }

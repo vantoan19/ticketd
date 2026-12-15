@@ -29,10 +29,18 @@ const PROGRESS = {
   canceling: "Canceling installation…",
 };
 
+type Operation = "install" | "update";
+
 type Action =
-  | { status: "idle" | "canceled" | "installed" }
-  | { status: "working"; stage: CodexInstallStage | "starting" | "canceling" }
-  | { status: "failed"; message: string };
+  | { status: "idle" }
+  | ({ operation: Operation } & (
+      | { status: "canceled" | "installed" }
+      | {
+          status: "working";
+          stage: CodexInstallStage | "starting" | "canceling";
+        }
+      | { status: "failed"; message: string }
+    ));
 
 export function CodexInstallation({
   agent,
@@ -43,10 +51,12 @@ export function CodexInstallation({
 }) {
   const [info, setInfo] = useState<CodexInstallationInfo | null | undefined>();
   const [action, setAction] = useState<Action>({ status: "idle" });
+  const [check, setCheck] = useState(0);
+  const { path, version } = agent;
 
   useEffect(() => {
     let current = true;
-    void codexInstallationInfo().then(
+    void codexInstallationInfo(version ?? null).then(
       (result) => {
         if (current) setInfo(result);
       },
@@ -57,46 +67,55 @@ export function CodexInstallation({
     return () => {
       current = false;
     };
-  }, []);
+  }, [path, version, check]);
 
   const supported = Boolean(info?.recommended_version);
   const compatible = Boolean(agent.path && agent.status !== "incompatible");
   const detected = Boolean(agent.path || agent.version);
-  const canInstall = !compatible && supported;
+  const canInstall =
+    supported &&
+    (agent.status === "not_installed" || agent.status === "incompatible");
+  const managed = Boolean(path && path === info?.managed_executable);
   const source = !info
     ? "Installation source unknown"
-    : agent.path === info.managed_executable
+    : managed
       ? "Managed by ticketd"
       : "System installation";
   const line = agentLine(agent);
 
-  function install() {
-    setAction({ status: "working", stage: "starting" });
-    void installCodex((stage) => {
+  function recheck() {
+    setCheck((current) => current + 1);
+    checkAgain();
+  }
+
+  function install(operation: Operation) {
+    setAction({ status: "working", operation, stage: "starting" });
+    void installCodex(operation, (stage) => {
       setAction((current) =>
         current.status !== "working" || current.stage === "canceling"
           ? current
-          : { status: "working", stage },
+          : { status: "working", operation, stage },
       );
     }).then(
       (result) => {
-        setAction(result);
-        if (result.status === "installed") {
-          void codexInstallationInfo().then(setInfo, () => setInfo(null));
-          checkAgain();
-        }
+        setAction({ ...result, operation });
+        if (result.status === "installed") recheck();
       },
       () =>
         setAction({
           status: "failed",
-          message: "Couldn’t start the install. Try again.",
+          operation,
+          message:
+            operation === "update"
+              ? "Couldn’t start the update. Try again."
+              : "Couldn’t start the install. Try again.",
         }),
     );
   }
 
   function cancel() {
     if (action.status !== "working") return;
-    setAction({ status: "working", stage: "canceling" });
+    setAction({ ...action, stage: "canceling" });
     void cancelCodexInstallation().catch(() => {
       setAction((current) =>
         current.status === "working" && current.stage === "canceling"
@@ -161,11 +180,27 @@ export function CodexInstallation({
                 }
                 onClick={cancel}
               >
-                Cancel installation
+                {action.operation === "update"
+                  ? "Cancel update"
+                  : "Cancel installation"}
               </Button>
             }
           >
-            <span role="status">{PROGRESS[action.stage]}</span>
+            <span role="status">
+              {action.operation === "update"
+                ? action.stage === "starting"
+                  ? "Starting update…"
+                  : action.stage === "canceling"
+                    ? "Canceling update…"
+                    : `${PROGRESS[action.stage]} Your current turn can finish.`
+                : PROGRESS[action.stage]}
+            </span>
+          </SettingsListFooter>
+        ) : action.status === "installed" && action.operation === "update" ? (
+          <SettingsListFooter>
+            <span role="status">
+              Codex updated. The next launch will use the new version.
+            </span>
           </SettingsListFooter>
         ) : action.status === "installed" && !compatible ? (
           <SettingsListFooter
@@ -189,7 +224,7 @@ export function CodexInstallation({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={install}
+                onClick={() => install("install")}
               >
                 {action.status === "failed"
                   ? "Retry installation"
@@ -208,7 +243,15 @@ export function CodexInstallation({
               </>
             )}
           </SettingsListFooter>
-        ) : !compatible && info !== undefined ? (
+        ) : detected || agent.status === "unknown" ? (
+          <CodexUpdateFooter
+            info={info}
+            managed={managed}
+            action={action}
+            update={() => install("update")}
+            checkAgain={recheck}
+          />
+        ) : info !== undefined ? (
           <SettingsListFooter>
             {info
               ? "Managed installation is unavailable on this platform."
@@ -217,5 +260,66 @@ export function CodexInstallation({
         ) : null}
       </SettingsList>
     </SettingsSection>
+  );
+}
+
+function CodexUpdateFooter({
+  info,
+  managed,
+  action,
+  update,
+  checkAgain,
+}: {
+  info: CodexInstallationInfo | null | undefined;
+  managed: boolean;
+  action: Action;
+  update: () => void;
+  checkAgain: () => void;
+}) {
+  const release = info?.update;
+  const failed = action.status === "failed" && action.operation === "update";
+  const canceled =
+    action.status === "canceled" && action.operation === "update";
+  const canUpdate = managed && release?.status === "available";
+  return (
+    <SettingsListFooter
+      actions={
+        info !== undefined && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={canUpdate ? update : checkAgain}
+          >
+            {canUpdate
+              ? failed || canceled
+                ? "Retry update"
+                : "Update Codex"
+              : "Check again"}
+          </Button>
+        )
+      }
+    >
+      {failed ? (
+        <span role="alert">
+          {action.message} Your working installation is still available.
+        </span>
+      ) : canceled ? (
+        <span role="status">
+          Update canceled. Your working installation is still available.
+        </span>
+      ) : release?.status === "available" ? (
+        <>
+          Version {release.version} is available.
+          {!managed && " Use your usual installer to update Codex."}
+        </>
+      ) : release?.status === "current" ? (
+        "No compatible updates available."
+      ) : info === undefined ? (
+        <span role="status">Checking for compatible updates…</span>
+      ) : (
+        "Update check unavailable."
+      )}
+    </SettingsListFooter>
   );
 }

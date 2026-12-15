@@ -539,7 +539,11 @@ function opusOptions(): HarnessOptions {
 test("Codex shows the system executable selected for new Chats", async () => {
   vi.mocked(invoke).mockImplementation(async (cmd) =>
     cmd === "codex_installation"
-      ? { recommended_version: "0.169.0", managed_executable: null }
+      ? {
+          recommended_version: "0.169.0",
+          managed_executable: null,
+          update: { status: "current" },
+        }
       : null,
   );
   render(<Settings client={spied()} />);
@@ -552,6 +556,9 @@ test("Codex shows the system executable selected for new Chats", async () => {
   ).toBeTruthy();
   expect(within(installation).getByText("0.169.0")).toBeTruthy();
   expect(installation.textContent).toContain("/opt/homebrew/bin/codex");
+  expect(
+    within(installation).getByText("No compatible updates available."),
+  ).toBeTruthy();
   expect(
     within(installation).queryByRole("button", { name: "Install Codex" }),
   ).toBeNull();
@@ -578,6 +585,7 @@ test("Codex installation can be canceled, retried after a failure, and checked a
       return {
         recommended_version: "0.169.0",
         managed_executable: installed ? managed : null,
+        update: { status: installed ? "current" : "unavailable" },
       };
     }
     if (cmd === "install_codex") {
@@ -623,4 +631,107 @@ test("Codex installation can be canceled, retried after a failure, and checked a
   finish?.({ status: "installed" });
   await screen.findByText("Managed by ticketd");
   expect(screen.getByText("codex-cli 0.169.0")).toBeTruthy();
+});
+test("Settings offers and retries an update for the selected managed Codex", async () => {
+  const managed = "/local/ticketd/agents/codex/releases/old/bin/codex";
+  const client = spied(
+    BOARD.map((agent) =>
+      agent.id === "codex"
+        ? { ...agent, path: managed, version: "codex-cli 0.168.0" }
+        : agent,
+    ),
+  );
+  let updated = false;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "codex_installation") {
+      return {
+        recommended_version: "0.169.0",
+        managed_executable: updated ? "/local/new/bin/codex" : managed,
+        update: updated
+          ? { status: "current" }
+          : { status: "available", version: "0.169.0" },
+      };
+    }
+    if (cmd === "update_codex") {
+      if (updated) return { status: "installed" };
+      return {
+        status: "failed",
+        message: "The package could not be verified.",
+      };
+    }
+    return null;
+  });
+  render(<Settings client={client} initial="agent:codex" />);
+  const installation = await screen.findByRole("region", {
+    name: "Installation",
+  });
+  expect(within(installation).getByText("codex-cli 0.168.0")).toBeTruthy();
+  const update = await within(installation).findByRole("button", {
+    name: "Update Codex",
+  });
+  expect(within(installation).getByText(/0\.169\.0 is available/)).toBeTruthy();
+  fireEvent.click(update);
+  expect(
+    (await within(installation).findByRole("alert")).textContent,
+  ).toContain("The package could not be verified.");
+  expect(within(installation).getByText("codex-cli 0.168.0")).toBeTruthy();
+  updated = true;
+  vi.mocked(client.harnesses).mockResolvedValue(
+    BOARD.map((agent) =>
+      agent.id === "codex"
+        ? {
+            ...agent,
+            path: "/local/new/bin/codex",
+            version: "codex-cli 0.169.0",
+          }
+        : agent,
+    ),
+  );
+  fireEvent.click(
+    within(installation).getByRole("button", { name: "Retry update" }),
+  );
+  expect(
+    await within(installation).findByText(
+      "Codex updated. The next launch will use the new version.",
+    ),
+  ).toBeTruthy();
+  expect(
+    await within(installation).findByText("codex-cli 0.169.0"),
+  ).toBeTruthy();
+});
+
+test("Settings can recheck an unavailable update check for an external Codex", async () => {
+  let checked = false;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd !== "codex_installation") return null;
+    return {
+      recommended_version: "0.169.0",
+      managed_executable: "/local/ticketd/bin/codex",
+      update: checked
+        ? { status: "available", version: "0.169.0" }
+        : { status: "unavailable" },
+    };
+  });
+  const client = spied(
+    BOARD.map((agent) =>
+      agent.id === "codex" ? { ...agent, version: "0.168.0" } : agent,
+    ),
+  );
+  render(<Settings client={client} initial="agent:codex" />);
+  const installation = await screen.findByRole("region", {
+    name: "Installation",
+  });
+  await within(installation).findByText("Update check unavailable.");
+  checked = true;
+  fireEvent.click(
+    within(installation).getByRole("button", { name: "Check again" }),
+  );
+  expect(
+    await within(installation).findByText(
+      /Use your usual installer to update Codex/,
+    ),
+  ).toBeTruthy();
+  expect(
+    within(installation).queryByRole("button", { name: "Update Codex" }),
+  ).toBeNull();
 });

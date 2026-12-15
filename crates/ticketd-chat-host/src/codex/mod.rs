@@ -44,7 +44,7 @@ use discovery::{LaunchEnvironment, Os};
 pub use login::CodexSignIn;
 use runtime::Options;
 
-pub use managed::{InstallError, InstallStage, ManagedCodex};
+pub use managed::{CodexUpdate, InstallError, InstallStage, ManagedCodex};
 
 const ARGUMENTS: &[&str] = &["app-server"];
 
@@ -75,6 +75,34 @@ impl CodexAdapter {
         Self {
             selected: Some(executable.into()),
             managed: None,
+        }
+    }
+
+    pub async fn update_managed(
+        &self,
+        progress: impl Fn(InstallStage) -> bool,
+    ) -> Result<(), InstallError> {
+        let release = managed::Release::recommended().ok_or(InstallError::Unsupported)?;
+        self.update(&release, progress).await
+    }
+
+    async fn update(
+        &self,
+        release: &managed::Release,
+        progress: impl Fn(InstallStage) -> bool,
+    ) -> Result<(), InstallError> {
+        let managed = self.managed.as_ref().ok_or(InstallError::NoLocalFolder)?;
+        let active = managed.active().ok_or(InstallError::UnmanagedUpdate)?;
+        if self.executable().await.as_ref() != Some(&active) {
+            return Err(InstallError::UnmanagedUpdate);
+        }
+        let installed = version_output(&active, &[])
+            .await
+            .map_err(|_| InstallError::UpdateUnavailable)?;
+        match release.update_from(Some(&installed)) {
+            CodexUpdate::Available { .. } => managed.install(release, progress).await,
+            CodexUpdate::Current => Err(InstallError::NoUpdate),
+            CodexUpdate::Unavailable => Err(InstallError::UpdateUnavailable),
         }
     }
 
