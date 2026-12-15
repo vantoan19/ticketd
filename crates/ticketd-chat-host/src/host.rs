@@ -2885,10 +2885,13 @@ mod tests {
         ));
         let mut gate = host.taking_over()[&next.chat_id][0].clone();
         second_reply.send(None).unwrap();
-        tokio::time::timeout(Duration::from_secs(1), gate.wait_for(|done| *done))
-            .await
-            .unwrap()
-            .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            gate.wait_for(|stage| *stage == TakeoverStage::Finished),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         host.resume_queue(&first).await.unwrap();
         assert!(!host.is_unattended(&next.chat_id));
     }
