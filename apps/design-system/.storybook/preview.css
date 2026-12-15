@@ -1,0 +1,11 @@
+@import "../../desktop/src/styles.css";
+
+/* Vite's default scan starts in this workspace. Include the desktop UI utilities. */
+@source "../../desktop/src";
+
+.sb-show-main,
+.sbdocs.sbdocs-wrapper,
+.sbdocs.sbdocs-preview .docs-story {
+  background: var(--background);
+  color: var(--foreground);
+}

@@ -1,0 +1,87 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
+import { Button } from "./button";
+
+const meta = {
+  title: "Components/Button",
+  component: Button,
+  tags: ["autodocs"],
+  parameters: {
+    docs: {
+      description: {
+        component: [
+          "Use one primary action per surface. For a secondary action on a recessed tray, choose paper.",
+          "[Button source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/button.tsx) · [Interaction guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/components.md#control-and-state-recipes)",
+        ].join("\n\n"),
+      },
+    },
+    controls: { include: ["children", "variant", "size", "busy", "disabled"] },
+  },
+  args: {
+    children: "Save changes",
+    variant: "default",
+    size: "default",
+    disabled: false,
+    busy: false,
+    onClick: fn(),
+  },
+  argTypes: {
+    children: { name: "Label", control: "text" },
+    variant: {
+      control: "select",
+      options: [
+        "default",
+        "secondary",
+        "outline",
+        "paper",
+        "ghost",
+        "destructive",
+        "link",
+      ],
+    },
+    size: {
+      control: "select",
+      options: ["default", "xs", "compact", "quiet", "sm", "lg"],
+    },
+  },
+} satisfies Meta<typeof Button>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Primary: Story = {
+  tags: [
+    "canonical",
+    "manifest",
+    "intent-save-changes",
+    "intent-primary-action",
+  ],
+};
+
+export const Secondary: Story = {
+  args: { variant: "secondary", children: "Cancel" },
+};
+
+export const Destructive: Story = {
+  args: { variant: "destructive", children: "Delete draft" },
+};
+
+export const Disabled: Story = {
+  args: { disabled: true },
+  parameters: {
+    docs: {
+      description: { story: "Disable Save changes until the draft has edits." },
+    },
+  },
+};
+
+export const Busy: Story = {
+  args: { busy: true, children: "Saving…" },
+  parameters: {
+    docs: {
+      description: {
+        story: "While saving, retain focus and prevent duplicate submissions.",
+      },
+    },
+  },
+};

@@ -1,0 +1,10 @@
+{
+  "extends": "../desktop/tsconfig.json",
+  "include": [
+    ".storybook",
+    "*.ts",
+    "*.tsx",
+    "../desktop/src/**/*.d.ts",
+    "../desktop/src/**/*.stories.tsx"
+  ]
+}

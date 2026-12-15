@@ -47,6 +47,8 @@ const rules = [
   { match: startsWith("apps/desktop/src-tauri/"), ...ALL },
   // Every desktop change runs the browser check against the rendered app.
   { match: startsWith("apps/desktop/"), ...DESKTOP },
+  // The design system builds on the frontend lane, without the desktop shell.
+  { match: startsWith("apps/design-system/"), ...FRONTEND },
   // The website is an npm workspace; its tests and Pages check run in the frontend shards.
   { match: startsWith("apps/docs/"), ...FRONTEND },
   { match: startsWith("crates/"), ...RUST },
