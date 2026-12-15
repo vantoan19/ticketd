@@ -239,7 +239,7 @@ export function RightChatSidebar({
   openedFromDetails,
   compact,
   maximized,
-  drawerHost: responsiveDrawerHost,
+  drawerHost,
   returnFocus,
   tabStore,
   besideTicket,
@@ -280,14 +280,6 @@ export function RightChatSidebar({
   onReturnFileFocus: () => boolean;
 }) {
   const { chat, items } = snapshot;
-  const [quickLookHost, setQuickLookHost] = useState<{
-    drawer: HTMLDivElement | null;
-  } | null>(null);
-  if (!inspecting && quickLookHost) setQuickLookHost(null);
-  // Swapping the Sheet and rail would remount a reader while Quick Look is open.
-  const drawerHost = quickLookHost
-    ? quickLookHost.drawer
-    : responsiveDrawerHost;
   const { status: gitStatus } = useChatGitStatus(chat);
   const {
     open: openTabs,
@@ -853,12 +845,69 @@ export function RightChatSidebar({
       )}
     </div>
   );
+  const reviewingFile = inspecting && selectedMode === "preview";
   function closePanel() {
     // ChatsView restores ticket focus. File and task drawers return to their opener.
     closedFromInspecting.current =
-      drawerHost !== null && inspecting && selectedMode !== "ticket";
+      drawerHost !== null &&
+      inspecting &&
+      !reviewingFile &&
+      selectedMode !== "ticket";
     if (inspecting) onCloseInspector();
     else close();
+  }
+
+  function focusMainComposer() {
+    const target = (
+      drawerHost ?? returnFocus.current?.closest(".chat-layout")
+    )?.querySelector<HTMLTextAreaElement>(
+      ".chat-pane form.chat-composer textarea",
+    );
+    if (target && !target.closest("[inert], [hidden]")) {
+      target.focus({ preventScroll: true });
+      target.setSelectionRange(target.value.length, target.value.length);
+    }
+  }
+
+  const inspector = (
+    <ChatArtifactInspector
+      snapshot={snapshot}
+      store={tabStore}
+      workspace={workspace}
+      besideTicket={besideTicket}
+      compact={compact}
+      maximized={maximized}
+      drawerHost={reviewingFile ? drawerHost : null}
+      openedFromDetails={openedFromDetails}
+      allowFloatingComposer={allowFloatingComposer}
+      {...(canReview !== undefined && { canReview })}
+      composerBridge={composerBridge}
+      selectedMode={selectedMode}
+      onSelectMode={setSelectedMode}
+      scrollPositionsRef={scrollPositionsRef}
+      onBackToDetails={onBackToDetails}
+      onToggleMaximize={onToggleMaximize}
+      onClose={closePanel}
+      onSendReviewClose={() => {
+        if (!reviewingFile) focusComposerOnClose.current = true;
+        onCloseInspector();
+        if (reviewingFile) requestAnimationFrame(focusMainComposer);
+      }}
+    />
+  );
+  if (open && reviewingFile) {
+    return (
+      <aside
+        id={id}
+        data-chat-sidebar={drawerHost ? "drawer" : "rail"}
+        data-mode="inspector"
+        data-file-preview-host=""
+        role={drawerHost ? "none" : undefined}
+        aria-label={drawerHost ? undefined : "Artifact inspector"}
+      >
+        {inspector}
+      </aside>
+    );
   }
 
   const content = (
@@ -869,30 +918,7 @@ export function RightChatSidebar({
           {drawerHost && (
             <SheetTitle className="sr-only">Artifact inspector</SheetTitle>
           )}
-          <ChatArtifactInspector
-            snapshot={snapshot}
-            store={tabStore}
-            workspace={workspace}
-            besideTicket={besideTicket}
-            compact={compact}
-            maximized={maximized}
-            allowFloatingComposer={allowFloatingComposer}
-            {...(canReview !== undefined && { canReview })}
-            composerBridge={composerBridge}
-            selectedMode={selectedMode}
-            onSelectMode={setSelectedMode}
-            scrollPositionsRef={scrollPositionsRef}
-            onBackToDetails={onBackToDetails}
-            onToggleMaximize={onToggleMaximize}
-            onQuickLookChange={(open) => {
-              setQuickLookHost(open ? { drawer: responsiveDrawerHost } : null);
-            }}
-            onClose={closePanel}
-            onSendReviewClose={() => {
-              focusComposerOnClose.current = true;
-              onCloseInspector();
-            }}
-          />
+          {inspector}
         </>
       )}
     </>
@@ -910,9 +936,6 @@ export function RightChatSidebar({
         container={drawerHost}
         data-chat-sidebar="drawer"
         data-mode={inspecting ? "inspector" : "details"}
-        data-file-preview={
-          inspecting && selectedMode === "preview" ? "" : undefined
-        }
         showCloseButton={false}
         returnFocus={returnFocus}
         onEscapeKeyDown={(event) => {
@@ -936,13 +959,6 @@ export function RightChatSidebar({
                 ".chat-inspector",
               );
             if (inspectorRoot) {
-              if (inspectorRoot.hasAttribute("data-chat-quick-look")) {
-                event.preventDefault();
-                inspectorRoot.dispatchEvent(
-                  new Event("cancel", { cancelable: true }),
-                );
-                return;
-              }
               const escapeEvent = new CustomEvent("ticketd:inspector-escape", {
                 cancelable: true,
               });
@@ -977,20 +993,7 @@ export function RightChatSidebar({
             focusComposerOnClose.current = false;
             closedFromInspecting.current = false;
             event.preventDefault();
-            requestAnimationFrame(() => {
-              const target = (
-                drawerHost ?? returnFocus.current?.closest(".chat-layout")
-              )?.querySelector<HTMLTextAreaElement>(
-                ".chat-pane form.chat-composer textarea",
-              );
-              if (target && !target.closest("[inert], [hidden]")) {
-                target.focus({ preventScroll: true });
-                target.setSelectionRange(
-                  target.value.length,
-                  target.value.length,
-                );
-              }
-            });
+            requestAnimationFrame(focusMainComposer);
             return;
           }
           if (closedFromInspecting.current) {

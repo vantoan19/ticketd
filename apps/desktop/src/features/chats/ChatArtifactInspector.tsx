@@ -171,6 +171,8 @@ export function ChatArtifactInspector({
   besideTicket,
   compact,
   maximized,
+  drawerHost,
+  openedFromDetails,
   allowFloatingComposer,
   canReview: canReviewProp,
   composerBridge,
@@ -180,7 +182,6 @@ export function ChatArtifactInspector({
   footer,
   onBackToDetails,
   onToggleMaximize,
-  onQuickLookChange,
   onClose,
   onSendReviewClose,
 }: {
@@ -190,6 +191,8 @@ export function ChatArtifactInspector({
   besideTicket?: BesideTicketProps | undefined;
   compact: boolean;
   maximized: boolean;
+  drawerHost?: HTMLDivElement | null;
+  openedFromDetails?: boolean;
   allowFloatingComposer?: boolean | undefined;
   canReview?: boolean | undefined;
   composerBridge?: InspectorComposerBridgeStore | undefined;
@@ -199,7 +202,6 @@ export function ChatArtifactInspector({
   footer?: ReactNode | undefined;
   onBackToDetails: () => void;
   onToggleMaximize: () => void;
-  onQuickLookChange?: ((open: boolean) => void) | undefined;
   onClose: () => void;
   onSendReviewClose?: (() => void) | undefined;
 }) {
@@ -460,6 +462,8 @@ export function ChatArtifactInspector({
   useBackLayer(quickLook, () => setQuickLook(false));
   const previewControl = useRef<HTMLButtonElement>(null);
   const modalOpen = useRef(false);
+  const wasQuickLook = useRef(false);
+  const modal = quickLook || Boolean(drawerHost);
   const expanding = useRef(0);
   const readerPosition = useRef<QuickLookReadingPosition>(null);
   const returnPosition = useRef<{
@@ -490,19 +494,61 @@ export function ChatArtifactInspector({
     )
       return;
     returnPosition.current = position;
-    onQuickLookChange?.(true);
     setQuickLook(true);
   }
 
   useLayoutEffect(() => {
-    if (!inspectorRoot || modalOpen.current === quickLook) return;
-    modalOpen.current = quickLook;
-    inspectorRoot.close();
-    if (quickLook) {
+    if (!inspectorRoot || !drawerHost) return;
+    function positionDrawer(panel: HTMLElement, host: HTMLElement) {
+      const { top, right, bottom, left, width, height } =
+        host.getBoundingClientRect();
+      const zoom = host.offsetWidth ? width / host.offsetWidth || 1 : 1;
+      panel.style.setProperty("--chat-drawer-top", `${top / zoom}px`);
+      panel.style.setProperty(
+        "--chat-drawer-right",
+        `${(window.innerWidth - right) / zoom}px`,
+      );
+      panel.style.setProperty("--chat-drawer-width", `${width / zoom}px`);
+      panel.style.setProperty("--chat-drawer-height", `${height / zoom}px`);
+      panel.style.setProperty(
+        "--chat-drawer-backdrop",
+        `inset(${top}px ${window.innerWidth - right}px ${window.innerHeight - bottom}px ${left}px)`,
+      );
+    }
+    const measure = () => positionDrawer(inspectorRoot, drawerHost);
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
+    observer?.observe(drawerHost);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [drawerHost, inspectorRoot]);
+
+  useLayoutEffect(() => {
+    if (!inspectorRoot) return;
+    const toggledQuickLook = wasQuickLook.current !== quickLook;
+    wasQuickLook.current = quickLook;
+    if (modalOpen.current !== modal) {
+      modalOpen.current = modal;
+      const focused = document.activeElement;
       // Moving a connected iframe to a portal would restart its document.
-      inspectorRoot.showModal();
-    } else {
-      inspectorRoot.show();
+      inspectorRoot.close();
+      if (modal) inspectorRoot.showModal();
+      else inspectorRoot.show();
+      if (
+        !toggledQuickLook &&
+        focused instanceof HTMLElement &&
+        inspectorRoot.contains(focused)
+      )
+        focused.focus({ preventScroll: true });
+    }
+    if (!toggledQuickLook) return;
+    if (!quickLook) {
       const position = returnPosition.current;
       returnPosition.current = null;
       if (position && position.key === stageTab?.key) {
@@ -512,10 +558,9 @@ export function ChatArtifactInspector({
         }
         readerPosition.current?.restore?.();
       }
-      onQuickLookChange?.(false);
     }
     previewControl.current?.focus({ preventScroll: true });
-  }, [inspectorRoot, onQuickLookChange, quickLook, stageTab?.key]);
+  }, [inspectorRoot, modal, quickLook, stageTab?.key]);
 
   const messageIndex = previewingFile
     ? messageFiles.findIndex((target) => chatFileKey(target) === stageTab.key)
@@ -623,11 +668,14 @@ export function ChatArtifactInspector({
   };
   const hasReviewBar = canReview && reviewComments.length > 0;
 
-  function escapeQuickLook() {
+  function escapeInspector() {
     const escape = new CustomEvent("ticketd:inspector-escape", {
       cancelable: true,
     });
-    if (inspectorRoot?.dispatchEvent(escape)) setQuickLook(false);
+    if (!inspectorRoot?.dispatchEvent(escape)) return;
+    if (quickLook) setQuickLook(false);
+    else if (openedFromDetails) onBackToDetails();
+    else onClose();
   }
 
   const inspector = (
@@ -635,32 +683,42 @@ export function ChatArtifactInspector({
       className="chat-inspector"
       ref={setInspectorRoot}
       open
-      role={quickLook ? "dialog" : "region"}
+      role={modal ? "dialog" : "region"}
       aria-label={
         quickLook
           ? `Quick Look: ${stageTab?.title}`
-          : "Artifact inspector reader"
+          : drawerHost
+            ? "Artifact inspector"
+            : "Artifact inspector reader"
       }
-      aria-modal={quickLook || undefined}
+      aria-modal={modal || undefined}
+      data-chat-file-drawer={drawerHost ? "" : undefined}
       data-chat-quick-look={quickLook ? "" : undefined}
       onCancel={(event) => {
         event.preventDefault();
-        escapeQuickLook();
+        if (modal) escapeInspector();
       }}
       onKeyDown={(event) => {
         if (
-          quickLook &&
+          modal &&
           event.key === "Escape" &&
           !event.defaultPrevented &&
           !event.nativeEvent.isComposing
         ) {
           event.preventDefault();
           event.stopPropagation();
-          escapeQuickLook();
+          if (
+            event.target instanceof Element &&
+            event.target.closest(
+              'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+            )
+          )
+            return;
+          escapeInspector();
         }
       }}
       onClick={(event) => {
-        if (!quickLook || event.target !== event.currentTarget) return;
+        if (!modal || event.target !== event.currentTarget) return;
         const { left, top, right, bottom } =
           event.currentTarget.getBoundingClientRect();
         if (
@@ -669,7 +727,8 @@ export function ChatArtifactInspector({
           event.clientY < top ||
           event.clientY > bottom
         ) {
-          setQuickLook(false);
+          if (quickLook) setQuickLook(false);
+          else onClose();
         }
       }}
     >
@@ -905,7 +964,7 @@ export function ChatArtifactInspector({
     </dialog>
   );
   return (
-    <TooltipLayer container={quickLook ? inspectorRoot : null}>
+    <TooltipLayer container={modal ? inspectorRoot : null}>
       {inspector}
     </TooltipLayer>
   );

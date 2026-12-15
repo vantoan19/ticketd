@@ -128,7 +128,7 @@ export function AttachmentCard({
             />
             <span className="sr-only">Kept version </span>
             {keptVersionLabel}
-            {(missing || stateWord(file)) && (
+            {(missing || stateWord(file) || still?.kind === "text") && (
               <>
                 <span aria-hidden="true"> · </span>
                 {caption}

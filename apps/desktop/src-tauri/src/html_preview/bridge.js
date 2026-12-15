@@ -518,21 +518,52 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
   }
 
   let savedReadingPosition;
+  let restoringReadingPosition;
   let restoreTimer;
-  function restoreReadingPosition() {
-    if (!savedReadingPosition) return;
+  let lastScrolledElement;
+  function stopReadingRestore() {
     clearTimeout(restoreTimer);
-    restoreTimer = setTimeout(() => {
-      restoreTimer = undefined;
-      const { left, top } = savedReadingPosition;
-      savedReadingPosition = undefined;
-      window.scrollTo({ left, top, behavior: "instant" });
-    }, 100);
+    restoreTimer = undefined;
+    restoringReadingPosition = undefined;
   }
-  // Fit can resize the frame again after the viewer returns to its pane.
-  window.addEventListener("resize", () => {
-    if (restoreTimer !== undefined) restoreReadingPosition();
-  });
+
+  function applyReadingPosition() {
+    if (!restoringReadingPosition) return;
+    const { left, top, width, height, nested } = restoringReadingPosition;
+    window.scrollTo({ left, top, behavior: "instant" });
+    const scroller = nested?.target.deref();
+    if (nested && scroller?.isConnected) {
+      scroller.scrollTo({
+        left: nested.left,
+        top: nested.top,
+        behavior: "instant",
+      });
+      if (
+        scroller.scrollLeft !== nested.left ||
+        scroller.scrollTop !== nested.top
+      )
+        return;
+    }
+    if (
+      window.innerWidth === width &&
+      window.innerHeight === height &&
+      window.scrollX === left &&
+      window.scrollY === top
+    )
+      stopReadingRestore();
+  }
+
+  // Fit may resize the viewport after the pane reopens, but the timer never writes scroll.
+  window.addEventListener("resize", applyReadingPosition);
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (event.isTrusted) stopReadingRestore();
+      },
+      { capture: true, passive: true },
+    );
+  }
 
   window.addEventListener("message", (event) => {
     const data = event.data;
@@ -552,14 +583,31 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       return;
     }
     if (data.type === "restore-reading-position") {
-      restoreReadingPosition();
+      if (!savedReadingPosition) return;
+      stopReadingRestore();
+      restoringReadingPosition = savedReadingPosition;
+      savedReadingPosition = undefined;
+      restoreTimer = setTimeout(stopReadingRestore, 300);
+      applyReadingPosition();
       return;
     }
     if (!Number.isSafeInteger(data.requestId) || data.requestId <= 0) return;
     if (data.type === "save-reading-position") {
-      clearTimeout(restoreTimer);
-      restoreTimer = undefined;
-      savedReadingPosition = { left: window.scrollX, top: window.scrollY };
+      const scroller = lastScrolledElement?.deref();
+      savedReadingPosition = restoringReadingPosition ?? {
+        left: window.scrollX,
+        top: window.scrollY,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        nested: scroller?.isConnected
+          ? {
+              target: lastScrolledElement,
+              left: scroller.scrollLeft,
+              top: scroller.scrollTop,
+            }
+          : undefined,
+      };
+      stopReadingRestore();
       send("reading-position-saved", { requestId: data.requestId });
     } else if (data.type === "check-location") {
       const path = pagePath(location.pathname);
@@ -720,7 +768,15 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
   prefersDark.addEventListener("change", scheduleLayout);
   forcedColors.addEventListener("change", scheduleLayout);
   window.addEventListener("resize", scheduleLayout);
-  window.addEventListener("scroll", scheduleLayout, true);
+  window.addEventListener(
+    "scroll",
+    (event) => {
+      if (event.target instanceof Element && !findElements.has(event.target))
+        lastScrolledElement = new WeakRef(event.target);
+      scheduleLayout();
+    },
+    true,
+  );
   new MutationObserver((changes) => {
     const authored = changes.filter(({ target }) => !findElements.has(target));
     if (
