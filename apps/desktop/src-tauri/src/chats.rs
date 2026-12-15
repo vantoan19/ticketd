@@ -3596,7 +3596,7 @@ impl Chats {
                 && matches!(
                     TurnEnding::of(turn),
                     Some(TurnEnding::Failed {
-                        kind: ProblemKind::UsageLimit,
+                        kind: ProblemKind::QuotaExhausted,
                         ..
                     })
                 )
