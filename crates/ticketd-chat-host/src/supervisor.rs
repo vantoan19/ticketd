@@ -33,7 +33,7 @@ use ticketd_core::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use tracing::Instrument;
 use uuid::Uuid;
 
@@ -711,8 +711,12 @@ impl Supervisor {
                                 .shutdown_save
                                 .set(save.map_or(Ok(self.journal.accepted_position()), Err));
                         }
-                        if why == StopReason::TurnedOff && self.unattended.is_some() {
-                            self.finish_unattended_shutdown(why);
+                        if why == StopReason::TurnedOff && !self.finish_unattended_shutdown(why).await {
+                            let reason = unconfirmed.get_or_insert_with(String::new);
+                            if !reason.is_empty() {
+                                reason.push_str(". ");
+                            }
+                            reason.push_str("the Automation Prompt was not confirmed set aside at shutdown");
                         }
                         let keep_automation_recovery = why == StopReason::RunEnded
                             && self.unattended.is_some()
@@ -2286,20 +2290,42 @@ impl Supervisor {
         });
     }
 
-    fn finish_unattended_shutdown(&mut self, why: StopReason) {
+    async fn finish_unattended_shutdown(&mut self, why: StopReason) -> bool {
         let Some(unattended) = self.unattended.take() else {
-            return;
+            return true;
         };
         // On can open a replacement as soon as Off returns. Set the run's input
         // aside before handing the Chat back, and tell the waiter why it stopped.
-        if let Some(message_id) = unattended.first_message.get() {
+        let settled = if let Some(message_id) = unattended.first_message.get().cloned() {
+            self.views.history_changed();
             let chat_id = self.chat_id.clone();
-            let _ = self.write(|workspace| {
-                set_aside_first_message(workspace, &chat_id, message_id, why);
-                Ok(())
+            let open = self.open_workspace.clone();
+            let deadline = Instant::now() + CLOSE_TIMEOUT;
+            let mut worker = tokio::task::spawn_blocking(move || {
+                let mut workspace = open().map_err(HostError::Core)?;
+                if Instant::now() >= deadline {
+                    return Err(HostError::Working);
+                }
+                workspace
+                    .try_chat_write(|workspace| {
+                        set_aside_first_message(workspace, &chat_id, &message_id, why)
+                    })
+                    .map_err(HostError::Core)
             });
-        }
+            match timeout_at(deadline, &mut worker).await {
+                Ok(result) => matches!(result, Ok(Ok(()))),
+                Err(_) => {
+                    // A started checkout may return later. It checks the deadline
+                    // before mutating, and the Prompt cannot enter ordinary dispatch.
+                    worker.abort();
+                    false
+                }
+            }
+        } else {
+            true
+        };
         unattended.turned_off.send_replace(true);
+        settled
     }
 
     /// Stops the owned runtime with bounded cleanup and records that contact ended.

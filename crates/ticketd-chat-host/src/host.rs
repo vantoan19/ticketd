@@ -1883,7 +1883,7 @@ impl ChatHost {
         let (chat_id, message_id) = (chat_id.to_owned(), message_id.to_owned());
         let _ = tokio::task::spawn_blocking(move || {
             if let Ok(mut workspace) = open() {
-                set_aside_first_message(&mut workspace, &chat_id, &message_id, why);
+                let _ = set_aside_first_message(&mut workspace, &chat_id, &message_id, why);
             }
         })
         .await;
@@ -2498,6 +2498,71 @@ mod tests {
         );
         assert!(!host.is_unattended(&chat));
         assert!(!host.chats().contains_key(&chat));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn turning_off_during_a_prompt_checkout_reports_unconfirmed_and_fences_the_prompt() {
+        let (dir, original, run_id, chat) = running_automation(1);
+        let path = dir.path().join("workspace.sqlite3");
+        let opener_path = path.clone();
+        let prompt = original
+            .workspace()
+            .unwrap()
+            .save_automation_chat_prompt(&chat, &run_id, "Agent Prompt")
+            .unwrap();
+        drop(original);
+
+        let (entered, checkout) = oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let stall = Arc::new(Mutex::new(None));
+        let opener = stall.clone();
+        let host = ChatHost::new(
+            Arc::new(move || {
+                let stall = opener.lock().unwrap().take();
+                if let Some((entered, held)) = stall {
+                    let _ = oneshot::Sender::send(entered, ());
+                    let _ = std::sync::mpsc::Receiver::recv_timeout(
+                        &held,
+                        CLOSE_TIMEOUT + Duration::from_secs(4),
+                    );
+                }
+                WorkspaceSession::for_file(&opener_path)?.workspace()
+            }),
+            Vec::new(),
+        )
+        .unwrap();
+        let registered = agent(&host, &run_id);
+        registered.first_message.set(prompt.id.clone()).unwrap();
+        assert!(host.register_unattended(&chat, registered).unwrap());
+        host.sender(&chat).unwrap();
+        *stall.lock().unwrap() = Some((entered, held));
+
+        let turning_off = tokio::spawn({
+            let host = host.clone();
+            async move { host.turn_off().await }
+        });
+        timeout(Duration::from_secs(2), checkout)
+            .await
+            .unwrap()
+            .unwrap();
+        let warnings = timeout(CLOSE_TIMEOUT + Duration::from_secs(2), turning_off)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(warnings.iter().any(|warning| {
+            warning.chat_id == chat
+                && warning
+                    .reason
+                    .contains("Automation Prompt was not confirmed set aside")
+        }));
+
+        host.turn_on();
+        let mut workspace = Workspace::open(&path).unwrap();
+        assert_eq!(workspace.chat_queue(&chat).unwrap(), [prompt.clone()]);
+        assert!(matches!(workspace.try_record_chat_queue_submission(
+            &chat, &prompt.id, "ordinary-attempt", ticketd_core::ChatSubmissionIntent::NewTurn,
+        ), Err(Error::Chat(detail)) if detail.contains("owning Automation run")));
+        release.send(()).unwrap();
     }
 
     #[tokio::test(start_paused = true)]

@@ -6,7 +6,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ticketd_core::{ChatItem, ChatObservation, Workspace};
+use ticketd_core::{ChatItem, ChatObservation, Error, Workspace};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -270,32 +270,26 @@ pub(crate) fn set_aside_first_message(
     chat_id: &str,
     message_id: &str,
     why: StopReason,
-) {
+) -> Result<(), Error> {
     // An already delivered Prompt needs no write. In particular, do not wait
     // for a competing writer merely to find that there is nothing to set aside.
-    let Ok(Some(ChatItem::Message(message))) = workspace.chat_history_item(chat_id, message_id)
-    else {
-        return;
+    let Some(ChatItem::Message(message)) = workspace.chat_history_item(chat_id, message_id)? else {
+        return Ok(());
     };
-    let set_aside = if message.queued && !message.editing {
-        workspace
-            .set_aside_queued_chat_input(chat_id, message_id)
-            .is_ok()
+    if message.queued && !message.editing {
+        workspace.set_aside_queued_chat_input(chat_id, message_id)?;
     } else if message.awaits_decision() {
-        workspace
-            .discard_uncertain_chat_submission(chat_id, message_id)
-            .is_ok()
+        workspace.discard_uncertain_chat_submission(chat_id, message_id)?;
     } else {
-        false
-    };
-    if set_aside {
-        let notice = ChatObservation::Notice {
-            notice_id: uuid::Uuid::new_v4().to_string(),
-            text: format!("{}.", why.words()),
-            from_harness: false,
-        };
-        let _ = workspace.record_chat_observations(chat_id, vec![notice]);
+        return Ok(());
     }
+    let notice = ChatObservation::Notice {
+        notice_id: uuid::Uuid::new_v4().to_string(),
+        text: format!("{}.", why.words()),
+        from_harness: false,
+    };
+    let _ = workspace.record_chat_observations(chat_id, vec![notice]);
+    Ok(())
 }
 
 /// What the supervisor's live state says ended the turn, if it does. Chat storage

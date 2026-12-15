@@ -2203,6 +2203,24 @@ fn automation_prompt_command_id(chat_id: &str) -> String {
     format!("{chat_id}{AUTOMATION_PROMPT_REQUEST_SUFFIX}")
 }
 
+fn require_ordinary_submission(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<(), Error> {
+    // An interrupted shutdown can leave the Prompt in the queue. Its marked
+    // receipt still limits delivery to the owning Automation run.
+    if matches!(
+        automation_prompt_receipt(connection, chat_id)?,
+        Some(AutomationPromptReceipt::Marked(id)) if id == message_id
+    ) {
+        return Err(invalid(
+            "only the owning Automation run can submit this Prompt",
+        ));
+    }
+    Ok(())
+}
+
 enum AutomationPromptReceipt {
     Marked(String),
     Unmarked(String),
@@ -4970,6 +4988,8 @@ impl Workspace {
                 ) {
                     return Err(invalid("only the Automation Prompt can be submitted"));
                 }
+            } else {
+                require_ordinary_submission(connection, chat_id, message_id)?;
             }
             let chat = read_chat(connection, chat_id)?;
             if chat.trashed {
@@ -5043,6 +5063,7 @@ impl Workspace {
         attempt_id: &str,
     ) -> Result<ChatMessage, Error> {
         self.chat_write(|connection| {
+            require_ordinary_submission(connection, chat_id, message_id)?;
             let chat = read_chat(connection, chat_id)?;
             if chat.trashed {
                 return Err(Error::ChatTrashed(chat_id.to_owned()));
