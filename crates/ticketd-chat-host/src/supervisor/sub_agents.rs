@@ -2,6 +2,17 @@
 
 use super::*;
 
+pub(super) enum PreparedSubAgentInput {
+    Ready {
+        handle: Arc<dyn HarnessRuntime>,
+        request: SendSubAgentRequest,
+    },
+    Stale {
+        request: SendSubAgentRequest,
+        error: HostError,
+    },
+}
+
 /// What the Chat keeps of a sub-agent of this session, for the words ticketd says about it.
 struct SubAgentNote {
     /// The sub-agent that started it; `None` when the main agent did.
@@ -843,23 +854,10 @@ impl Supervisor {
         }
     }
 
-    /// Saves the input once the current runtime confirms this sub-agent can receive it.
-    pub(super) fn prepare_sub_agent_input(
-        &mut self,
-        native_id: String,
-        text: String,
-    ) -> Result<(Arc<dyn HarnessRuntime>, SendSubAgentRequest), HostError> {
-        let shared_failure = {
-            let report = self.journal.confirmation();
-            report
-                .failure
-                .clone()
-                .or_else(|| report.admission_failure.clone())
-        };
-        if let Some(detail) = shared_failure {
-            return Err(HostError::StorageFailed(detail));
-        }
-        self.recover_storage()?;
+    fn sub_agent_input_target(
+        &self,
+        native_id: &str,
+    ) -> Result<(&Runtime, SubmissionKind), HostError> {
         let unsupported = HostError::SubAgentInputRefused(Refusal::Unsupported);
         if self.unattended.is_some()
             || self.closing
@@ -874,53 +872,108 @@ impl Supervisor {
         let Some(runtime) = self
             .runtime
             .as_ref()
-            .filter(|runtime| runtime.sub_agent_input.direct_input.contains(&native_id))
+            .filter(|runtime| runtime.sub_agent_input.direct_input.contains(native_id))
         else {
             return Err(unsupported);
         };
-        let handle = runtime.handle.clone();
-        let generation = runtime.generation;
-        let kind = if self.sub_agents.running.contains_key(&native_id) {
+        let kind = if self.sub_agents.running.contains_key(native_id) {
             let run = self
                 .sub_agents
                 .sub_agent_runs
-                .get(&native_id)
+                .get(native_id)
                 .ok_or(HostError::SubAgentInputRefused(Refusal::StartUnconfirmed))?;
             SubmissionKind::Steer {
                 expected_turn: NativeTurnId::new(run),
             }
-        } else if runtime.sub_agent_input.starts.contains_key(&native_id) {
+        } else if runtime.sub_agent_input.starts.contains_key(native_id) {
             return Err(HostError::SubAgentInputRefused(Refusal::StartUnconfirmed));
         } else {
             SubmissionKind::StartTurn
         };
-        let intent = match kind {
+        Ok((runtime, kind))
+    }
+
+    /// Saves the input before handing it to the Harness. Events are drained while
+    /// storage is pending, so the saved request needs its route checked again.
+    pub(super) async fn prepare_sub_agent_input(
+        &mut self,
+        native_id: String,
+        text: String,
+    ) -> Result<PreparedSubAgentInput, HostError> {
+        let shared_failure = {
+            let report = self.journal.confirmation();
+            report
+                .failure
+                .clone()
+                .or_else(|| report.admission_failure.clone())
+        };
+        if let Some(detail) = shared_failure {
+            return Err(HostError::StorageFailed(detail));
+        }
+        self.recover_storage()?;
+        let (runtime, kind) = self.sub_agent_input_target(&native_id)?;
+        let handle = runtime.handle.clone();
+        let intent = match &kind {
             SubmissionKind::StartTurn => ChatSubmissionIntent::NewTurn,
             SubmissionKind::Steer { .. } => ChatSubmissionIntent::Steer,
         };
-        let submission = SubmissionId(Uuid::new_v4().to_string());
+        let request = SendSubAgentRequest {
+            generation: runtime.generation,
+            sub_agent: NativeSubAgentId(native_id),
+            submission: SubmissionId(Uuid::new_v4().to_string()),
+            kind,
+            text,
+        };
         let chat = self.chat_id.clone();
-        self.write(|core| {
-            core.begin_chat_sub_agent_input(&chat, &native_id, &submission.0, &text, intent)
-        })?;
-        if matches!(kind, SubmissionKind::StartTurn)
+        let request = self
+            .write_user_input(move |core| {
+                core.begin_chat_sub_agent_input(
+                    &chat,
+                    &request.sub_agent.0,
+                    &request.submission.0,
+                    &request.text,
+                    intent,
+                )?;
+                Ok(request)
+            })
+            .await?;
+        let refusal = if !self
+            .lifecycle
+            .serves_workspace_generation(self.workspace_generation)
+        {
+            Some(HostError::SubAgentInputRefused(Refusal::RuntimeClosed))
+        } else {
+            match self.sub_agent_input_target(&request.sub_agent.0) {
+                Ok((runtime, _)) if runtime.generation != request.generation => {
+                    Some(HostError::SubAgentInputRefused(Refusal::StaleGeneration {
+                        current: runtime.generation,
+                    }))
+                }
+                Ok((_, kind)) if kind != request.kind => {
+                    let active = match kind {
+                        SubmissionKind::StartTurn => None,
+                        SubmissionKind::Steer { expected_turn } => Some(expected_turn),
+                    };
+                    Some(HostError::SubAgentInputRefused(Refusal::TurnMismatch {
+                        active,
+                    }))
+                }
+                Ok(_) => None,
+                Err(error) => Some(error),
+            }
+        };
+        if let Some(error) = refusal {
+            return Ok(PreparedSubAgentInput::Stale { request, error });
+        }
+        if matches!(request.kind, SubmissionKind::StartTurn)
             && let Some(runtime) = &mut self.runtime
         {
             runtime
                 .sub_agent_input
                 .starts
-                .insert(native_id.clone(), submission.clone());
+                .insert(request.sub_agent.0.clone(), request.submission.clone());
         }
-        Ok((
-            handle,
-            SendSubAgentRequest {
-                generation,
-                sub_agent: NativeSubAgentId(native_id),
-                submission,
-                kind,
-                text,
-            },
-        ))
+        Ok(PreparedSubAgentInput::Ready { handle, request })
     }
 
     pub(super) fn has_pending_sub_agent_start(&self) -> bool {
@@ -955,6 +1008,40 @@ impl Supervisor {
             reply_id,
         }])
         .map_err(HostError::StorageFailed)
+    }
+
+    pub(super) fn reply_after_sub_agent_settlement(
+        &mut self,
+        sub_agent: &NativeSubAgentId,
+        submission: &SubmissionId,
+        evidence: ChatSubAgentInputOutcome,
+        if_not_accepted: HostError,
+        reply: Reply<()>,
+    ) {
+        let reply_id = Uuid::new_v4().to_string();
+        let committed = self
+            .persistence
+            .sub_agent_reply(self.number, reply_id.clone());
+        if let Err(error) =
+            self.stage_sub_agent_settlement(sub_agent, submission, evidence, Some(reply_id.clone()))
+        {
+            self.persistence.discard_sub_agent_reply(&reply_id);
+            let _ = reply.send(Err(error));
+            return;
+        }
+        tokio::spawn(async move {
+            let result = committed
+                .await
+                .unwrap_or(Err(HostError::Quitting))
+                .and_then(|accepted| {
+                    if accepted {
+                        Ok(())
+                    } else {
+                        Err(if_not_accepted)
+                    }
+                });
+            let _ = reply.send(result);
+        });
     }
 
     /// The person stops one sub-agent. Only a background one that runs now can be stopped

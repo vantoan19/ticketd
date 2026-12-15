@@ -958,8 +958,8 @@ impl Supervisor {
                 native_id,
                 text,
                 reply,
-            } => match self.prepare_sub_agent_input(native_id, text) {
-                Ok((handle, request)) => {
+            } => match self.prepare_sub_agent_input(native_id, text).await {
+                Ok(sub_agents::PreparedSubAgentInput::Ready { handle, request }) => {
                     let done = self.done.clone();
                     tokio::spawn(async move {
                         let sub_agent = request.sub_agent.clone();
@@ -974,6 +974,15 @@ impl Supervisor {
                             reply,
                         });
                     });
+                }
+                Ok(sub_agents::PreparedSubAgentInput::Stale { request, error }) => {
+                    self.reply_after_sub_agent_settlement(
+                        &request.sub_agent,
+                        &request.submission,
+                        ChatSubAgentInputOutcome::NotSent,
+                        error,
+                        reply,
+                    );
                 }
                 Err(error) => {
                     let _ = reply.send(Err(error));
@@ -3325,45 +3334,28 @@ impl Supervisor {
                         ChatSubAgentInputOutcome::Accepted {
                             native_run_id: turn.0,
                         },
-                        Some(HostError::SubAgentInputUnconfirmed),
+                        HostError::SubAgentInputUnconfirmed,
                     ),
                     DispatchOutcome::NotSent(reason) => (
                         ChatSubAgentInputOutcome::NotSent,
-                        Some(HostError::SubAgentInputRefused(reason)),
+                        HostError::SubAgentInputRefused(reason),
                     ),
                     DispatchOutcome::Rejected { reason } => (
                         ChatSubAgentInputOutcome::NotSent,
-                        Some(HostError::SubAgentInputRejected(reason)),
+                        HostError::SubAgentInputRejected(reason),
                     ),
                     DispatchOutcome::Written | DispatchOutcome::UnknownAfterLoss => (
                         ChatSubAgentInputOutcome::Uncertain,
-                        Some(HostError::SubAgentInputUnconfirmed),
+                        HostError::SubAgentInputUnconfirmed,
                     ),
                 };
-                let reply_id = Uuid::new_v4().to_string();
-                let committed = self
-                    .persistence
-                    .sub_agent_reply(self.number, reply_id.clone());
-                if let Err(error) = self.stage_sub_agent_settlement(
+                self.reply_after_sub_agent_settlement(
                     &sub_agent,
                     &submission,
                     evidence,
-                    Some(reply_id.clone()),
-                ) {
-                    self.persistence.discard_sub_agent_reply(&reply_id);
-                    let _ = reply.send(Err(error));
-                    return;
-                }
-                tokio::spawn(async move {
-                    let result = committed
-                        .await
-                        .unwrap_or(Err(HostError::Quitting))
-                        .and_then(|accepted| match error {
-                            Some(error) if !accepted => Err(error),
-                            _ => Ok(()),
-                        });
-                    let _ = reply.send(result);
-                });
+                    error,
+                    reply,
+                );
             }
             Done::Context {
                 generation,
@@ -5897,6 +5889,109 @@ mod tests {
         let generation = opened.generation;
         supervisor.on_opened(opened).await;
         generation
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sub_agent_run_that_changes_during_checkout_never_receives_the_saved_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let fake = FakeAdapter::codex();
+        let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
+        let generation = open(&mut supervisor, &chat).await;
+        let started = |run: &str| {
+            EventKind::SubAgentStarted(crate::SubAgentStart {
+                sub_agent: NativeSubAgentId::new("child"),
+                run: Some(run.into()),
+                parent: None,
+                tool: None,
+                started_by_person: false,
+                background: true,
+                native: serde_json::json!({"description": "Worker"}),
+            })
+        };
+        supervisor.on_event(Some(RuntimeEvent {
+            generation,
+            kind: started("run-1"),
+        }));
+        supervisor.on_event(Some(RuntimeEvent {
+            generation,
+            kind: EventKind::SubAgentDirectInput {
+                sub_agent: NativeSubAgentId::new("child"),
+                available: true,
+            },
+        }));
+        supervisor.wait_for_save().await.unwrap();
+
+        let workspace = Workspace::open(&path).unwrap();
+        let open_workspace = supervisor.open_workspace.clone();
+        let (entered, mut waiting) = oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(Some((entered, blocked)));
+        supervisor.open_workspace = Arc::new(move || {
+            let gate = gate.lock().unwrap().take();
+            if let Some((entered, blocked)) = gate {
+                entered.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            open_workspace()
+        });
+        let (reply, mut answered) = oneshot::channel();
+        let sending = supervisor.on_command(Command::SendSubAgent {
+            native_id: "child".into(),
+            text: "Only for the first run".into(),
+            reply,
+        });
+        let changed = async {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while matches!(waiting.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the input checkout never began"
+                );
+                tokio::task::yield_now().await;
+            }
+            assert!(fake.emit(started("run-2")).await);
+            while !workspace
+                .chat_snapshot(&chat.id, 50)
+                .unwrap()
+                .sub_agents
+                .iter()
+                .any(|agent| {
+                    agent.latest().and_then(|run| run.native_run_id.as_deref()) == Some("run-2")
+                })
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the new run did not pass the held checkout"
+                );
+                tokio::task::yield_now().await;
+            }
+            release.send(()).unwrap();
+        };
+        tokio::join!(sending, changed);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let refused = loop {
+            match answered.try_recv() {
+                Ok(reply) => break reply,
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the stale input was never settled"
+                    );
+                    tokio::task::yield_now().await;
+                }
+                Err(error) => panic!("the stale input lost its caller reply: {error}"),
+            }
+        };
+        assert!(matches!(
+            refused,
+            Err(HostError::SubAgentInputRefused(Refusal::TurnMismatch { active: Some(run) }))
+                if run == NativeTurnId::new("run-2")
+        ));
+        assert!(!workspace.chat_snapshot(&chat.id, 50).unwrap().items.iter().any(|item| {
+            matches!(item, ChatItem::Message(message) if message.text == "Only for the first run")
+        }));
     }
 
     #[tokio::test]
