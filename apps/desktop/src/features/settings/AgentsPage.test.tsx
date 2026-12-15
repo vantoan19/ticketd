@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ChatClientContext,
@@ -34,6 +35,9 @@ import { workspaceClient } from "@/lib/api/workspace";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockResolvedValue(null),
+  Channel: class {
+    onmessage?: (value: unknown) => void;
+  },
 }));
 vi.mock("@/lib/api/workspace", () => ({
   workspaceClient: { openLink: vi.fn(), info: vi.fn() },
@@ -53,6 +57,7 @@ vi.mock("@/lib/api/notifications", () => ({
 }));
 
 beforeEach(() => {
+  vi.mocked(invoke).mockReset().mockResolvedValue(null);
   vi.mocked(sourcesClient.list).mockResolvedValue([]);
   vi.mocked(cliClient.check).mockRejectedValue(new Error("no"));
   vi.mocked(agentSkillsClient.list).mockRejectedValue(new Error("no"));
@@ -87,7 +92,7 @@ const BOARD = [
     id: "codex",
     name: "Codex",
     status: "not_signed_in",
-    version: "0.98.0",
+    version: "0.169.0",
     path: "/opt/homebrew/bin/codex",
     command: "codex login",
     sign_in_command: "codex login",
@@ -308,7 +313,7 @@ test("the nav's dot follows the same check: no usable agent needs setup", async 
   expect(client.harnesses).toHaveBeenCalledTimes(1);
 });
 
-test("a row opens its agent in place: breadcrumb, back control, sign-in, program, and the sidebar stays on Agents", async () => {
+test("an Agents row opens its page with the same sidebar selection and a back control", async () => {
   rememberPick("claude-code", {
     model: "opus",
     effort: "high",
@@ -331,7 +336,7 @@ test("a row opens its agent in place: breadcrumb, back control, sign-in, program
     screen.getByRole("navigation", { name: "Breadcrumb" }).textContent,
   ).toBe("AIAgentsClaude Code");
   expect(screen.getByRole("button", { name: "Back to Agents" })).toBeTruthy();
-  expect(navItem("Agents").getAttribute("aria-current")).toBe("page");
+  expect(navItem("Claude Code").getAttribute("aria-current")).toBe("page");
   expect(
     screen.getByText("Runs your Chats with its own sign-in and settings."),
   ).toBeTruthy();
@@ -492,3 +497,94 @@ function opusOptions(): HarnessOptions {
     },
   };
 }
+
+test("Codex shows the system executable selected for new Chats", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) =>
+    cmd === "codex_installation"
+      ? { recommended_version: "0.169.0", managed_executable: null }
+      : null,
+  );
+  render(<Settings client={spied()} />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Codex" }),
+  );
+  const installation = await screen.findByRole("region", {
+    name: "Installation",
+  });
+  expect(
+    await within(installation).findByText("System installation"),
+  ).toBeTruthy();
+  expect(within(installation).getByText("0.169.0")).toBeTruthy();
+  expect(installation.textContent).toContain("/opt/homebrew/bin/codex");
+  expect(
+    within(installation).queryByRole("button", { name: "Install Codex" }),
+  ).toBeNull();
+});
+
+test("Codex installation can be canceled, retried after a failure, and checked after success", async () => {
+  const managed =
+    "C:/Local/ticketd/agents/codex/releases/fixture/bin/codex.exe";
+  const client = spied([
+    BOARD[0],
+    {
+      ...BOARD[1],
+      status: "not_installed",
+      path: undefined,
+      version: undefined,
+    },
+    BOARD[2],
+  ]);
+  const before = await client.harnesses();
+  let installed = false;
+  let finish: ((result: unknown) => void) | undefined;
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "codex_installation") {
+      return {
+        recommended_version: "0.169.0",
+        managed_executable: installed ? managed : null,
+      };
+    }
+    if (cmd === "install_codex") {
+      const channel = (
+        args as { progress: { onmessage: (value: unknown) => void } }
+      ).progress;
+      channel.onmessage("downloading");
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    }
+    if (cmd === "cancel_codex_installation") {
+      finish?.({ status: "canceled" });
+    }
+    return null;
+  });
+  render(<Settings client={client} initial="agent:codex" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Install Codex" }));
+  await screen.findByText("Downloading Codex…");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel installation" }));
+  await screen.findByText("Installation canceled.");
+
+  fireEvent.click(screen.getByRole("button", { name: "Install Codex" }));
+  finish?.({ status: "failed", message: "Check your connection and retry." });
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Check your connection and retry.",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry installation" }));
+  installed = true;
+  vi.mocked(client.harnesses).mockResolvedValue(
+    before.map((agent) =>
+      agent.id === "codex"
+        ? {
+            ...agent,
+            status: "not_signed_in",
+            path: managed,
+            version: "codex-cli 0.169.0",
+          }
+        : agent,
+    ),
+  );
+  finish?.({ status: "installed" });
+  await screen.findByText("Managed by ticketd");
+  expect(screen.getByText("codex-cli 0.169.0")).toBeTruthy();
+});
