@@ -322,6 +322,27 @@ async fn options_are_asked_once_per_version_and_say_why_when_there_are_none() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn harness_readiness_is_reused_until_fifteen_minutes_after_completion() {
+    let f = Fixture::new().await;
+    let current = || async {
+        f.chats
+            .harnesses()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|status| status.id == "codex")
+            .unwrap()
+            .status
+    };
+    assert_eq!(current().await, HarnessState::Ready);
+    f.fake.set_inspection(Inspection::NotInstalled);
+    tokio::time::advance(Duration::from_secs(14 * 60 + 59)).await;
+    assert_eq!(current().await, HarnessState::Ready);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(current().await, HarnessState::NotInstalled);
+}
+
+#[tokio::test(start_paused = true)]
 async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
     let f = Fixture::new().await;
     let installed = |login| Inspection::Installed {
@@ -335,7 +356,7 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     f.fake.set_options(codex_options());
     let initial = f.chats.options("codex").await.unwrap();
@@ -369,9 +390,9 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
 
     // Becoming unusable clears the cache so returning to usable re-asks immediately.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.chats.options("codex").await.unwrap();
     assert_eq!(f.fake.options_asked(), 3);
 }
@@ -390,7 +411,7 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     // Start a probe before sign-out and hold it open across invalidation.
     f.fake.set_options(codex_options());
@@ -403,9 +424,9 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
 
     // Sign out and sign back in at the same CLI version, with updated models.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     let mut refreshed_options = codex_options();
     refreshed_options

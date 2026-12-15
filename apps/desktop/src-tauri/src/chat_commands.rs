@@ -609,8 +609,15 @@ pub async fn chat_list(
 }
 
 #[tauri::command]
-pub async fn chat_harnesses(bridge: State<'_, ChatBridge>) -> Outcome<Vec<HarnessStatus>> {
-    bridge.chats.harnesses().await
+pub async fn chat_harnesses(
+    bridge: State<'_, ChatBridge>,
+    force: Option<bool>,
+) -> Outcome<Vec<HarnessStatus>> {
+    if force.unwrap_or(false) {
+        bridge.chats.harnesses_with(true).await
+    } else {
+        bridge.chats.harnesses().await
+    }
 }
 
 #[tauri::command]

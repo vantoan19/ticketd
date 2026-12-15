@@ -1295,7 +1295,13 @@ export interface ChatClient {
   subscribeOverview(listener: (overview: ChatOverview) => void): Unsubscribe;
   listChats(scope: Retention): Promise<ChatSummary[]>;
   /** Probes installation and sign-in again on every call. */
-  harnesses(): Promise<HarnessStatus[]>;
+  harnesses(force?: boolean): Promise<HarnessStatus[]>;
+  onHarnessReadiness?(
+    listener: (update: {
+      harness_id: string;
+      status: HarnessStatus | null;
+    }) => void,
+  ): Unsubscribe;
   /** Compiled-in harness data, without probing installations or starting Chat. */
   harnessCatalog(): Promise<HarnessInfo[]>;
   /** What a harness offers before a session; asked of the harness once per version. */
@@ -1520,7 +1526,8 @@ export const unavailableChatClient: ChatClient = new Proxy({} as ChatClient, {
     if (
       method === "subscribeOverview" ||
       method === "onQuitRequested" ||
-      method === "onOpenRequested"
+      method === "onOpenRequested" ||
+      method === "onHarnessReadiness"
     )
       return () => () => {};
     return async () => {

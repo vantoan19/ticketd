@@ -38,10 +38,8 @@ import { PathText } from "@/components/ui/path-text";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import {
   useChatClient,
-  type ChatClient,
   type ChatState,
   type ContextUsage,
-  type HarnessStatus,
 } from "@/features/chats/client";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -53,6 +51,7 @@ import { contextLabel, folderLabel } from "@/features/chats/model";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useChatGitStatus } from "@/features/chats/chat-git";
+import { useAgentChecks } from "@/features/settings/agent-checks";
 import "./chat-git.css";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 import {
@@ -64,20 +63,6 @@ import {
 
 /** A check that has not answered by then reads as "Couldn't check". */
 const CHECK_TIMEOUT_MS = 8_000;
-
-/**
- * The last answer per harness, per client: reopening the popover shows it while
- * the check runs again, instead of "Checking…" every time.
- */
-const lastChecks = new WeakMap<ChatClient, Map<string, HarnessStatus | null>>();
-function checksOf(client: ChatClient) {
-  let checks = lastChecks.get(client);
-  if (!checks) {
-    checks = new Map();
-    lastChecks.set(client, checks);
-  }
-  return checks;
-}
 
 /** The folder's Project icon, else the folder; a missing folder says so. */
 function FolderLead({ chat }: { chat: ChatState }) {
@@ -153,40 +138,21 @@ export function FolderGroup({ chat }: { chat: ChatState }) {
 }
 
 function HarnessGroup({ chat }: { chat: ChatState }) {
-  const client = useChatClient();
   const id = chat.harness.id;
-  const known = checksOf(client);
-  // undefined: no answer yet; null: the check failed or never answered.
-  const [status, setStatus] = useState<HarnessStatus | null | undefined>(() =>
-    known.get(id),
-  );
-  const [checks, setChecks] = useState(0);
-  const [checking, setChecking] = useState(true);
+  const { checks, checkAgain } = useAgentChecks();
+  const found = checks.harnesses.find((item) => item.id === id);
+  const waiting =
+    !found && (checks.phase === "idle" || checks.phase === "loading");
+  const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
-    let current = true;
-    const answer = (found: HarnessStatus | null) => {
-      if (!current) return;
-      known.set(id, found);
-      setStatus(found);
-      setChecking(false);
-    };
-    const timer = setTimeout(() => answer(null), CHECK_TIMEOUT_MS);
-    client.harnesses().then(
-      (found) => {
-        clearTimeout(timer);
-        answer(found.find((item) => item.id === id) ?? null);
-      },
-      // A check that failed says nothing about the sign-in: not "Signed in".
-      () => {
-        clearTimeout(timer);
-        answer(null);
-      },
-    );
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [client, known, id, checks]);
+    if (!waiting) return;
+    const timer = setTimeout(() => setTimedOut(true), CHECK_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  const status =
+    checks.phase === "failed"
+      ? null
+      : (found ?? (waiting && !timedOut ? undefined : null));
   const word = status?.word;
   const ready = status != null && !word;
   const version = status?.version;
@@ -199,9 +165,7 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
           <span className="chat-pop-truncate">{chat.harness.name}</span>
         </span>
         <span className="chat-pop-status" role="status">
-          {/* Opening shows the last answer while it checks again; asking
-              to check again says it is checking. */}
-          {status === undefined || (checking && checks > 0) ? (
+          {status === undefined || checks.forcing ? (
             "Checking…"
           ) : status ? (
             <>
@@ -235,10 +199,10 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
           variant="ghost"
           size="xs"
           data-recheck=""
-          disabled={checking}
+          disabled={checks.forcing}
           onClick={() => {
-            setChecking(true);
-            setChecks((count) => count + 1);
+            setTimedOut(false);
+            void checkAgain();
           }}
         >
           Check again
