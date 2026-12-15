@@ -28,6 +28,11 @@ const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(150);
 const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(700);
 
+enum WorkspaceAccess {
+    Read,
+    Write,
+}
+
 struct PendingRuntimeLoss {
     ending: TurnEnding,
     turn: Option<ChatTurnReceipt>,
@@ -367,9 +372,14 @@ impl Supervisor {
 
     pub(super) async fn read_user_input<T: Send + 'static>(
         &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+        call: impl FnOnce(&Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
-        self.run_input_storage(SEND_INPUT_BUSY_TIMEOUT, call).await
+        self.run_workspace_io(
+            WorkspaceAccess::Read,
+            Some(SEND_INPUT_BUSY_TIMEOUT),
+            move |workspace| call(workspace),
+        )
+        .await
     }
 
     pub(super) async fn write_user_input<T: Send + 'static>(
@@ -396,9 +406,45 @@ impl Supervisor {
         result
     }
 
+    pub(super) async fn read_workspace_command<T: Send + 'static>(
+        &mut self,
+        call: impl FnOnce(&Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        self.run_workspace_io(WorkspaceAccess::Read, None, move |workspace| {
+            call(workspace)
+        })
+        .await
+    }
+
+    pub(super) async fn write_workspace_command<T: Send + 'static>(
+        &mut self,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        self.views.history_changed();
+        let result = self
+            .run_workspace_io(WorkspaceAccess::Write, None, call)
+            .await;
+        if let Err(HostError::Core(error)) = &result
+            && !is_refusal(error)
+        {
+            self.mark_storage_failed(error);
+        }
+        result
+    }
+
     pub(super) async fn run_input_storage<T: Send + 'static>(
         &mut self,
         busy_timeout: Duration,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        self.run_workspace_io(WorkspaceAccess::Write, Some(busy_timeout), call)
+            .await
+    }
+
+    async fn run_workspace_io<T: Send + 'static>(
+        &mut self,
+        access: WorkspaceAccess,
+        busy_timeout: Option<Duration>,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         if self.journal.input_checkout_running() {
@@ -423,7 +469,11 @@ impl Supervisor {
                 if worker_lease.swap(true, Ordering::SeqCst) {
                     return Err(HostError::Working);
                 }
-                Ok(workspace.try_chat_write_within(busy_timeout, call)?)
+                let value = match busy_timeout {
+                    Some(wait) => workspace.try_chat_write_within(wait, call)?,
+                    None => call(&mut workspace)?,
+                };
+                Ok(value)
             })();
             let _ = reply.send(checked_out);
         }));
@@ -432,14 +482,17 @@ impl Supervisor {
             .await
         {
             Ok(result) => result,
-            Err(_) if !lease.swap(true, Ordering::SeqCst) => {
-                // No operation has claimed this checkout. The worker checks
-                // the same lease before it can execute a late write.
-                return Err(HostError::Working);
+            Err(_) => {
+                let claimed = lease.swap(true, Ordering::SeqCst);
+                if matches!(access, WorkspaceAccess::Read) || !claimed {
+                    // Cancel an unclaimed checkout before it can run later.
+                    // A claimed read can finish without changing Chat storage.
+                    return Err(HostError::Working);
+                }
+                // The write may already be durable. Keep processing events
+                // while awaiting the real outcome.
+                self.drive(answer).await
             }
-            // The write may already be durable. Keep processing events while
-            // awaiting the real result instead of telling the caller to retry.
-            Err(_) => self.drive(answer).await,
         };
         self.journal.input_checkout = None;
         completed.map_err(|_| HostError::Quitting)?

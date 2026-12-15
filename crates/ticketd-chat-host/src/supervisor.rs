@@ -1019,13 +1019,15 @@ impl Supervisor {
                     .iter()
                     .map(|(input, _)| input.id.clone())
                     .collect();
-                let result = self.write(|core| {
-                    core.reorder_queued_message(&chat_id, &expected_order, &order, &sending)
-                });
-                let _ = reply.send(result.map_err(Into::into));
+                let result = self
+                    .write_workspace_command(move |core| {
+                        core.reorder_queued_message(&chat_id, &expected_order, &order, &sending)
+                    })
+                    .await;
+                let _ = reply.send(result);
             }
             Command::PrepareQueueEdit { message_id, reply } => {
-                let draft = self.prepare_queue_edit(&message_id);
+                let draft = self.prepare_queue_edit(message_id.clone()).await;
                 let prepared = draft.is_ok();
                 if reply.send(draft).is_ok() && prepared {
                     self.prepared_queue_edits.insert(message_id);
@@ -1036,7 +1038,7 @@ impl Supervisor {
                 transfer_id,
                 reply,
             } => {
-                let _ = reply.send(self.confirm_queue_edit(&message_id, &transfer_id));
+                let _ = reply.send(self.confirm_queue_edit(message_id, transfer_id).await);
             }
             Command::Respond {
                 interaction_id,
@@ -1050,7 +1052,8 @@ impl Supervisor {
             Command::Trash(reply) => {
                 let chat = self.chat_id.clone();
                 let result = async {
-                    self.write(|core| core.set_chat_trashed(&chat, true))?;
+                    self.write_workspace_command(move |core| core.set_chat_trashed(&chat, true))
+                        .await?;
                     let unconfirmed = self.stop_runtime(StopReason::Trashed).await;
                     // Retention already committed. A pending history save has its
                     // own status and must not change the result of moving to Trash.
@@ -1575,7 +1578,8 @@ impl Supervisor {
             self.wait_for_save_bounded().await?;
         }
         let chat = self.chat_id.clone();
-        self.write(|core| core.set_chat_queue_paused(&chat, false))?;
+        self.write_workspace_command(move |core| core.set_chat_queue_paused(&chat, false))
+            .await?;
         self.prepared_queue_edits.clear();
         // The person asked for the queue to run: it opens a session when none is live.
         self.queue_start = Some(QueueStart::Person);
@@ -1597,10 +1601,14 @@ impl Supervisor {
         }
         let chat = self.chat_id.clone();
         let queued = self
-            .core(|core| core.chat_queue(&chat))?
+            .read_workspace_command(move |core| core.chat_queue(&chat))
+            .await?
             .into_iter()
             .find(|message| message.id == message_id && !message.editing)
             .ok_or_else(|| Error::Chat("this input is not in the queue".to_owned()))?;
+        if self.active.is_some() && self.steering().is_none() {
+            return Err(HostError::Working);
+        }
         if self.active.is_some()
             && self.images_refused(true)
             && queued
@@ -1656,40 +1664,44 @@ impl Supervisor {
         Ok(())
     }
 
-    fn prepare_queue_edit(
-        &self,
-        message_id: &str,
+    async fn prepare_queue_edit(
+        &mut self,
+        message_id: String,
     ) -> Result<(String, Vec<ChatAttachmentContent>), HostError> {
-        if self.is_sending(message_id) {
+        if self.is_sending(&message_id) {
             return Err(HostError::Working);
         }
         let chat = self.chat_id.clone();
-        self.core(|core| {
+        self.read_workspace_command(move |core| {
             core.read(|core| {
                 let message = core
                     .chat_queue(&chat)?
                     .into_iter()
                     .find(|message| message.id == message_id)
                     .ok_or_else(|| Error::Chat("this input is not in the queue".to_owned()))?;
-                let attachments = core.chat_message_attachment_contents(&chat, message_id)?;
+                let attachments = core.chat_message_attachment_contents(&chat, &message_id)?;
                 Ok((message.text, attachments))
             })
         })
-        .map_err(Into::into)
+        .await
     }
 
-    fn confirm_queue_edit(
+    async fn confirm_queue_edit(
         &mut self,
-        message_id: &str,
-        transfer_id: &str,
+        message_id: String,
+        transfer_id: String,
     ) -> Result<bool, HostError> {
-        if self.is_sending(message_id) {
+        if self.is_sending(&message_id) {
             return Ok(false);
         }
         let chat = self.chat_id.clone();
-        let held =
-            self.write(|core| core.confirm_chat_queue_edit(&chat, message_id, transfer_id))?;
-        self.prepared_queue_edits.remove(message_id);
+        let edited = message_id.clone();
+        let held = self
+            .write_workspace_command(move |core| {
+                core.confirm_chat_queue_edit(&chat, &edited, &transfer_id)
+            })
+            .await?;
+        self.prepared_queue_edits.remove(&message_id);
         Ok(held)
     }
 
@@ -1738,8 +1750,9 @@ impl Supervisor {
     }
 
     async fn stop_requested(&mut self) -> Result<(), HostError> {
-        let wait_for_pause = !self.journal.waiting_for_admission();
-        let paused = self.request_stop().await;
+        let pause_queue = !self.stop_finds_it_working_at_rest().await;
+        let wait_for_pause = pause_queue && !self.journal.waiting_for_admission();
+        let paused = self.request_stop(pause_queue);
         let stopped = self.stop_sub_agents_or_pending_start().await;
         if paused.is_ok()
             && wait_for_pause
@@ -1755,11 +1768,11 @@ impl Supervisor {
     /// harness then does, and keeps all unsent input. Where only sub-agents work there is
     /// nothing to hold back, and the pause would outlive the Stop: with no turn to end, no
     /// later wake or message would be dispatched, and the Chat would read as working.
-    async fn request_stop(&mut self) -> Result<(), HostError> {
-        let paused = if self.stop_finds_it_working_at_rest().await {
-            Ok(())
-        } else {
+    fn request_stop(&mut self, pause_queue: bool) -> Result<(), HostError> {
+        let paused = if pause_queue {
             self.stage_stop_pause()
+        } else {
+            Ok(())
         };
         self.clear_direct();
         self.resend = None;
@@ -1831,13 +1844,24 @@ impl Supervisor {
             return Err(HostError::Working);
         }
         let chat = self.chat_id.clone();
-        if self.core(|core| core.chat(&chat))?.trashed {
-            return Err(Error::ChatTrashed(chat).into());
-        }
-        let requires_link_context = self.context.is_some()
-            && self.core(|core| core.chat_input_requires_link_context(&chat, &message_id))?;
+        let lookup_chat = chat.clone();
+        let lookup_message = message_id.clone();
+        let linked_context = self.context.is_some();
+        let requires_link_context = self
+            .read_workspace_command(move |core| {
+                if core.chat(&lookup_chat)?.trashed {
+                    return Err(Error::ChatTrashed(lookup_chat));
+                }
+                Ok(linked_context
+                    && core.chat_input_requires_link_context(&lookup_chat, &lookup_message)?)
+            })
+            .await?;
         self.confirm_permission_restart_cleanup().await?;
-        self.write(|core| core.set_chat_queue_paused(&chat, true))?;
+        if self.active.is_some() || self.unconfirmed_start.is_some() {
+            return Err(HostError::Working);
+        }
+        self.write_workspace_command(move |core| core.set_chat_queue_paused(&chat, true))
+            .await?;
         self.clear_direct();
         self.problem = None;
         self.resend = Some(PendingInput {
@@ -6854,7 +6878,7 @@ mod tests {
         }));
         supervisor.on_event(Some(tool_update(Some("Checks underway".to_owned()))));
 
-        supervisor.request_stop().await.unwrap();
+        supervisor.stop_requested().await.unwrap();
         supervisor.wait_for_save().await.unwrap();
 
         let snapshot = supervisor
@@ -7410,7 +7434,7 @@ mod tests {
             }],
         });
 
-        supervisor.request_stop().await.unwrap();
+        supervisor.stop_requested().await.unwrap();
         let dispatch = supervisor.dispatching.take().unwrap();
         supervisor.not_accepted(dispatch, false, "rejected".to_owned());
 
