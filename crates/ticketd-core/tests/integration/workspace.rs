@@ -4695,18 +4695,43 @@ mod duplicate_review_outcomes {
 
     #[test]
     fn the_preview_names_the_normalized_source_and_refuses_an_oversized_review() {
-        let (_dir, mut ws) = workspace();
+        let (dir, mut ws) = workspace();
         tickets(&mut ws, 1);
         let preview = ws.preview_dependency_move("T-KQ1", "T-KQ2").unwrap();
         assert_eq!(preview.source, "T-KQ1");
-        for n in 0..1001 {
-            let dependent = ws.create_ticket(&format!("Dependent {n}")).unwrap();
-            block(&mut ws, "T-KQ1", &dependent.reference);
+
+        // Seed both directions in one transaction to avoid 2,000 individual writes.
+        let source = ws.show_ticket("T-KQ1").unwrap().id;
+        let mut db = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let tx = db.transaction().unwrap();
+        for n in 1..=1000 {
+            let id = uuid::Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO tickets (id, reference, title, status) VALUES (?1, ?2, 'Neighbor', 'Todo')",
+                [&id, &format!("T-AB{n}")],
+            )
+            .unwrap();
+            let edge = if n <= 500 {
+                [&source, &id]
+            } else {
+                [&id, &source]
+            };
+            tx.execute(
+                "INSERT INTO dependencies (blocker_id, dependent_id) VALUES (?1, ?2)",
+                edge,
+            )
+            .unwrap();
         }
-        let error = ws
-            .preview_duplicate_dependencies("T-KQ1", "T-KQ2")
-            .unwrap_err();
-        assert!(matches!(error, Error::InvalidBatch(_)), "{error}");
+        tx.commit().unwrap();
+
+        let preview = ws.preview_duplicate_dependencies("T-KQ1", "T-KQ2").unwrap();
+        assert_eq!(preview.edges.len(), 1000);
+
+        block(&mut ws, "T-KQ1", "T-KQ3");
+        assert!(matches!(
+            ws.preview_duplicate_dependencies("T-KQ1", "T-KQ2"),
+            Err(Error::InvalidBatch(message)) if message.contains("1000")
+        ));
     }
 
     #[test]
