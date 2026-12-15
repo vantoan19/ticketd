@@ -1001,25 +1001,25 @@ export function NewChat({
                         setAccountPick(id === "system" ? null : id)
                       }
                     >
-                        <DropdownMenuRadioItem
-                          value="system"
-                          textValue="System login"
-                          aria-label="System login"
-                          aria-describedby={systemUsageId}
-                        >
-                          <div className="flex flex-col items-start gap-1">
-                            System login
-                            <span id={systemUsageId}>
-                              {harness && (
-                                <AgentUsageSummary
-                                  agent={harness}
-                                  reading={usage.reading(harness)}
-                                  now={usage.now}
-                                  model={pick.model ?? null}
-                                />
-                              )}
-                            </span>
-                          </div>
+                      <DropdownMenuRadioItem
+                        value="system"
+                        textValue="System login"
+                        aria-label="System login"
+                        aria-describedby={systemUsageId}
+                      >
+                        <div className="flex flex-col items-start gap-1">
+                          System login
+                          <span id={systemUsageId}>
+                            {harness && (
+                              <AgentUsageSummary
+                                agent={harness}
+                                reading={usage.reading(harness)}
+                                now={usage.now}
+                                model={pick.model ?? null}
+                              />
+                            )}
+                          </span>
+                        </div>
                       </DropdownMenuRadioItem>
                       {accounts.map((account) => (
                         <DropdownMenuRadioItem
