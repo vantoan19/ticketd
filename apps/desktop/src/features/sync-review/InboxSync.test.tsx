@@ -2,6 +2,7 @@ import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -40,6 +41,7 @@ vi.mock("@/lib/sync-review-api", () => ({
     notices: vi.fn(),
     setRead: vi.fn(),
     conflict: vi.fn(() => new Promise(() => {})),
+    resolve: vi.fn(),
   },
 }));
 
@@ -91,6 +93,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 test("a conflict is an Inbox entry that opens the comparison", async () => {
@@ -103,6 +106,89 @@ test("a conflict is an Inbox entry that opens the comparison", async () => {
   expect(screen.getByRole("dialog", { name: "Review changes" })).toBeTruthy();
   expect(select).not.toHaveBeenCalled();
   expect(syncReview.setRead).toHaveBeenCalledWith(["guid-12"], true);
+});
+
+test.each([
+  { outcome: "removes its row when no fields remain", newField: false },
+  {
+    outcome: "keeps its row when a new conflicting field arrives",
+    newField: true,
+  },
+])("resolving a conflict $outcome", async ({ newField }) => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const other = {
+    ...conflict,
+    id: "guid-13",
+    reference: "T-KQ13",
+    title: "Review the audit log",
+  };
+  const arriving = {
+    ...conflict,
+    id: "guid-14",
+    reference: "T-KQ14",
+    title: "Review the new retention setting",
+  };
+  let conflicts = [{ ...conflict, fields: ["body"] }, other];
+  vi.mocked(syncReview.conflicts).mockImplementation(async () => conflicts);
+  vi.mocked(syncReview.conflict).mockResolvedValueOnce({
+    ...conflict,
+    local_device: "Laptop",
+    fields: [
+      {
+        field: "body",
+        section: null,
+        local: "Keep five attempts.",
+        remote: "Keep ten attempts.",
+        local_changed_at: hours(2),
+        remote_changed_at: hours(2),
+        remote_device: "Desktop",
+        detected_at: conflict.detected_at,
+      },
+    ],
+  });
+  vi.mocked(syncReview.resolve).mockImplementationOnce(async () => {
+    conflicts = newField
+      ? [{ ...conflict, fields: ["status"] }, other, arriving]
+      : [other, arriving];
+  });
+  render(
+    <InboxTriageProvider active>
+      <Inbox revision={0} select={select} onBrowse={vi.fn()} />
+    </InboxTriageProvider>,
+  );
+  const row = await screen.findByRole("button", {
+    name: /Rate-limit failed login attempts.*Needs review/,
+  });
+  await screen.findByText(other.title);
+  act(() => row.focus());
+  fireEvent.click(row);
+  const dialog = screen.getByRole("dialog", { name: "Review changes" });
+  await within(dialog).findByRole("radio", {
+    name: "Description from this desktop",
+  });
+  if (newField) conflicts = [conflict, other, arriving];
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  if (newField) {
+    expect(
+      entryOf(conflict.title).getByText(
+        "Needs review · Status changed on two desktops",
+      ),
+    ).toBeTruthy();
+  } else {
+    expect(screen.queryByText(conflict.title)).toBeNull();
+  }
+  expect(screen.getByText(other.title)).toBeTruthy();
+  expect(screen.queryByText(arriving.title)).toBeNull();
+  expect(select).not.toHaveBeenCalled();
 });
 
 test("an unread conflict is not announced as all caught up, a read one is", async () => {

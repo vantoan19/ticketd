@@ -8368,6 +8368,91 @@ async fn turning_chat_off_and_on_keeps_waiting_for_the_previous_permission_runti
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_chat_resumes_its_native_session_in_the_replacement_folder() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let original = f._dir.path().join("original");
+    let replacement = f._dir.path().join("replacement");
+    std::fs::create_dir(&original).unwrap();
+    std::fs::create_dir(&replacement).unwrap();
+    f.core()
+        .set_chat_execution_folder(&f.chat.id, original.to_str().unwrap(), false)
+        .unwrap();
+
+    f.send("first input").await;
+    let first = f.wait_for_submissions(1).await.remove(0);
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("native-1"),
+    })
+    .await;
+    f.emit(EventKind::SettingsState(settings("ask"))).await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let picks = [(SettingKey::Model, "gpt-b"), (SettingKey::Effort, "high")];
+    for (setting, value) in picks {
+        f.host
+            .change_setting(&f.chat.id, setting, value)
+            .await
+            .unwrap();
+    }
+    eventually(|| {
+        f.host.live()[&f.chat.id]
+            .settings
+            .as_ref()
+            .is_some_and(|settings| {
+                picks.iter().all(|&(key, value)| {
+                    settings
+                        .reported
+                        .get(key)
+                        .and_then(|setting| setting.current.as_deref())
+                        == Some(value)
+                })
+            })
+    })
+    .await;
+    f.core().set_chat_queue_paused(&f.chat.id, true).unwrap();
+    f.queue("keep held").await;
+    std::fs::remove_dir(&original).unwrap();
+    f.core()
+        .set_chat_execution_folder(&f.chat.id, replacement.to_str().unwrap(), false)
+        .unwrap();
+    f.host.notify_changed(&f.chat.id).await.unwrap();
+
+    f.send("after recovery").await;
+    let submits = f.wait_for_submissions(2).await;
+    let opens = f.fake.opens();
+    assert_eq!(
+        opens.len(),
+        2,
+        "the old directory's runtime must be replaced"
+    );
+    assert_eq!(
+        opens[1].working_directory.canonicalize().unwrap(),
+        replacement.canonicalize().unwrap()
+    );
+    assert_eq!(
+        opens[1].session,
+        SessionStart::Resume(NativeSessionId::new("native-1"))
+    );
+    assert_eq!(
+        (
+            opens[1].settings.model.as_deref(),
+            opens[1].settings.effort.as_deref()
+        ),
+        (Some("gpt-b"), Some("high"))
+    );
+    assert_eq!(submits[1].generation, opens[1].generation);
+    assert_ne!(submits[1].generation, first.generation);
+    assert_eq!(
+        submits
+            .iter()
+            .map(|input| input.text.as_str())
+            .collect::<Vec<_>>(),
+        ["first input", "after recovery"]
+    );
+    assert_eq!(f.queued(), ["keep held"]);
+    assert_eq!(f.first_ending(), Some(TurnEnding::Completed));
+}
+
+#[tokio::test(start_paused = true)]
 async fn native_only_recovery_opens_an_empty_session_when_native_history_is_missing() {
     let f = Fixture::new(FakeAdapter::new(
         &ticketd_core::harnesses::ANTIGRAVITY,
@@ -9535,6 +9620,63 @@ mod background {
         assert!(f.queued().is_empty());
         // A turn is working again: Working outranks Monitoring.
         assert_eq!(status(&f).await.rank, Rank::Working);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn changing_the_folder_leaves_background_work_running_until_queued_input_dispatches() {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("start background work").await;
+        f.emit(EventKind::SubAgentStarted(
+            ticketd_chat_host::SubAgentStart {
+                sub_agent: NativeSubAgentId::new("child"),
+                run: None,
+                parent: None,
+                tool: None,
+                started_by_person: false,
+                background: true,
+                native: serde_json::json!({"description": "Slow check"}),
+            },
+        ))
+        .await;
+        f.emit(EventKind::BackgroundTaskStarted(start(
+            "sh",
+            BackgroundTaskKind::Command,
+            Some("child"),
+        )))
+        .await;
+        f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        assert_eq!(f.first_ending(), Some(TurnEnding::Completed));
+        let before = f.live().await;
+        assert_eq!((before.sub_agents, before.background_tasks), (1, 1));
+
+        let replacement = f._dir.path().join("replacement");
+        std::fs::create_dir(&replacement).unwrap();
+        f.core()
+            .set_chat_execution_folder(&f.chat.id, replacement.to_str().unwrap(), false)
+            .unwrap();
+        f.host.notify_changed(&f.chat.id).await.unwrap();
+        settle().await;
+
+        let after = f.live().await;
+        assert_eq!((after.sub_agents, after.background_tasks), (1, 1));
+        assert!(stops(&f).is_empty());
+        assert!(!closed(&f));
+
+        let closing = f.fake.hold_next_close();
+        f.queue("use the recovered folder").await;
+        assert_eq!(stops(&f), ["sh"]);
+        assert!(closed(&f));
+        assert_eq!(f.fake.opens().len(), 1);
+
+        closing.send(()).unwrap();
+        let submissions = f.wait_for_submissions(2).await;
+        let opens = f.fake.opens();
+        assert_eq!(opens.len(), 2);
+        assert_eq!(
+            opens[1].working_directory.canonicalize().unwrap(),
+            replacement.canonicalize().unwrap()
+        );
+        assert_eq!(submissions[1].generation, opens[1].generation);
     }
 
     #[tokio::test(start_paused = true)]

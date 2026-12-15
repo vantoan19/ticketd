@@ -713,22 +713,36 @@ function FilterChips(p: Props & { menu: FiltersMenuState }) {
         ...element.querySelectorAll<HTMLElement>("[data-filter-chip]"),
       ];
       const tail = element.querySelector<HTMLElement>("[data-filter-tail]");
-      const limit =
+      const style = getComputedStyle(element);
+      const gap = parseFloat(style.columnGap) || 0;
+      const room =
         element.clientWidth -
-        (tail?.offsetWidth ?? 0) -
-        // The "+N more" button, when some chips will be hidden.
-        72;
+        (parseFloat(style.paddingLeft) || 0) -
+        (parseFloat(style.paddingRight) || 0) -
+        (tail ? tail.getBoundingClientRect().width + gap : 0);
+
+      // Flex shrinking can make unreadable chips appear to fit.
+      element.setAttribute("data-measuring", "");
+      const widths = items.map((item) => item.getBoundingClientRect().width);
+      element.removeAttribute("data-measuring");
+
+      const fullWidth =
+        widths.reduce((total, width) => total + width, 0) +
+        gap * Math.max(0, widths.length - 1);
+      if (widths.length === all.length && fullWidth <= room) {
+        setFits(all.length);
+        return;
+      }
+
+      // Reserve room for "+N more" and its gap.
+      let remaining = room - 72;
       let count = 0;
-      for (const item of items) {
-        if (item.offsetLeft + item.offsetWidth > limit && count > 0) break;
+      for (const width of widths) {
+        if (width > remaining) break;
+        remaining -= width + gap;
         count += 1;
       }
-      const everything =
-        items.length === 0 ||
-        (items.at(-1)!.offsetLeft + items.at(-1)!.offsetWidth <=
-          element.clientWidth - (tail?.offsetWidth ?? 0) &&
-          items.length === all.length);
-      setFits(everything ? all.length : Math.max(1, count));
+      setFits(Math.max(1, count));
     };
     setFits(all.length);
     const frame = requestAnimationFrame(measure);

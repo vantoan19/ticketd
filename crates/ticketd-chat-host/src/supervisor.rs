@@ -241,6 +241,7 @@ struct FinishedOpen {
 
 struct Runtime {
     generation: RuntimeGeneration,
+    execution_folder: String,
     worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
     /// Unique per process, so record IDs derived from native IDs never collide with
     /// those of an earlier runtime or an earlier run of ticketd.
@@ -283,6 +284,7 @@ enum QueueStart {
 
 struct Opening {
     generation: RuntimeGeneration,
+    execution_folder: String,
     worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
     origin: ChatSessionOrigin,
     native_session: Option<NativeSessionId>,
@@ -917,7 +919,7 @@ impl Supervisor {
             if !self.saving() {
                 self.send_held_settings();
             }
-            self.pump();
+            self.pump().await;
             // Dispatch preparation can fail without sending anything that would wake us.
             self.stop_if_storage_failed().await;
             self.publish();
@@ -3368,20 +3370,28 @@ impl Supervisor {
         })
     }
 
+    fn preserve_model_and_effort_for_reopen(&mut self) {
+        let Some(settings) = self
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.settings.as_ref())
+        else {
+            return;
+        };
+        self.start_settings.model = settings
+            .model
+            .as_ref()
+            .and_then(|model| model.current.clone());
+        self.start_settings.effort = settings
+            .effort
+            .as_ref()
+            .and_then(|effort| effort.current.clone());
+    }
+
     async fn reopen_for_permission(&mut self, value: String) {
+        // The replacement opens with the last confirmed settings and any later picks.
+        self.preserve_model_and_effort_for_reopen();
         if let Some(runtime) = &self.runtime {
-            // Resuming restores native history. The replacement must open with the
-            // settings the harness last confirmed, overlaid with any later picks.
-            if let Some(settings) = &runtime.settings {
-                self.start_settings.model = settings
-                    .model
-                    .as_ref()
-                    .and_then(|model| model.current.clone());
-                self.start_settings.effort = settings
-                    .effort
-                    .as_ref()
-                    .and_then(|effort| effort.current.clone());
-            }
             let mut model_changed = false;
             let mut effort_picked = false;
             for change in &runtime.setting_changes {
@@ -3640,6 +3650,7 @@ impl Supervisor {
         );
         self.opening = Some(Opening {
             generation,
+            execution_folder: chat.execution_folder.clone(),
             worktree_use,
             origin,
             native_session,
@@ -3671,6 +3682,14 @@ impl Supervisor {
     /// Stops the owned runtime with bounded cleanup and records that contact ended.
     /// Returns why cleanup could not be confirmed, if it could not.
     async fn stop_runtime(&mut self, why: StopReason) -> Option<String> {
+        self.stop_runtime_inner(why, false).await
+    }
+
+    async fn stop_runtime_inner(
+        &mut self,
+        why: StopReason,
+        retain_on_unconfirmed: bool,
+    ) -> Option<String> {
         if self.lifecycle.has_retired_permission_runtime(&self.chat_id) {
             return self
                 .lifecycle
@@ -3681,7 +3700,7 @@ impl Supervisor {
         // meanwhile is recorded as ticketd's stop and not as the person's.
         let before = self.shut_down_for.replace(why);
         self.closing = true;
-        let unconfirmed = self.close_runtime(why).await;
+        let unconfirmed = self.close_runtime(why, retain_on_unconfirmed).await;
         self.closing = false;
         if !self.shutting_down {
             self.shut_down_for = before;
@@ -3702,7 +3721,11 @@ impl Supervisor {
         self.lifecycle.serving()
     }
 
-    async fn close_runtime(&mut self, why: StopReason) -> Option<String> {
+    async fn close_runtime(
+        &mut self,
+        why: StopReason,
+        retain_on_unconfirmed: bool,
+    ) -> Option<String> {
         self.record(Vec::new());
         let deadline = Instant::now() + CLOSE_TIMEOUT;
         while self.opening.is_some() {
@@ -3826,7 +3849,8 @@ impl Supervisor {
         }
         self.runtime_gone(ending, false);
         if let Some(reason) = &unconfirmed {
-            let retired = permission_restart
+            let retired = retain_on_unconfirmed
+                || permission_restart
                 || self.stopping_for_person.is_some()
                 || self.unattended.is_some()
                 || worktree_use.is_some();
@@ -3993,7 +4017,7 @@ impl Supervisor {
     /// Dispatches the next input when nothing else is in flight. Input the person just
     /// sent goes first; queued input follows only while a runtime is live and the queue
     /// is not paused, so viewing or restoring a Chat never starts work.
-    fn pump(&mut self) {
+    async fn pump(&mut self) {
         self.wake_polled = Instant::now();
         if let Some(ContextRefresh::RetryAt { armed, .. }) = &mut self.refreshing {
             *armed = false;
@@ -4078,6 +4102,14 @@ impl Supervisor {
             self.direct.clear();
             self.prepared_queue_edits.clear();
             self.resend = None;
+            return;
+        }
+        let folder_changed = self
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.execution_folder != chat.execution_folder);
+        if folder_changed && !idle {
+            // An accepted Turn keeps its directory. Input waits for the replacement.
             return;
         }
         if !idle && self.steering().is_none() {
@@ -4216,6 +4248,22 @@ impl Supervisor {
             }
             if self.refreshing.is_some() && input.requires_link_context {
                 self.arm_context_retry();
+                return;
+            }
+            if folder_changed {
+                // Closing also ends background work. Wait until an eligible input
+                // needs the recovered folder, then close before resuming there.
+                self.preserve_model_and_effort_for_reopen();
+                let direct = std::mem::take(&mut self.direct);
+                let resend = self.resend.take();
+                let saved_reply = self.saved_reply.take();
+                self.stop_runtime_inner(StopReason::ExplicitResume, true)
+                    .await;
+                self.direct = direct;
+                self.resend = resend;
+                self.saved_reply = saved_reply;
+                self.queue_start.get_or_insert(QueueStart::Person);
+                self.queue_read_retry_at = Some(Instant::now());
                 return;
             }
             let direct = if resend.is_some() {
@@ -4819,6 +4867,7 @@ impl Supervisor {
                     };
                 self.runtime = Some(Runtime {
                     generation,
+                    execution_folder: opening.execution_folder,
                     worktree_use: opening.worktree_use,
                     run: Uuid::new_v4().to_string(),
                     handle: opened.runtime,
@@ -6885,7 +6934,7 @@ mod tests {
             Err(Error::NoDataDirectory)
         });
         supervisor.unpublished = true;
-        supervisor.pump();
+        supervisor.pump().await;
         let (late, _) = supervisor.attach(None, false).unwrap();
         let start = late.snapshot.items.first().unwrap().position();
         let (resynced, _) = supervisor.attach(Some(start), false).unwrap();
@@ -7336,7 +7385,7 @@ mod tests {
             request: Uuid::new_v4(),
             context: Ok(Some("old links".to_owned())),
         });
-        supervisor.pump();
+        supervisor.pump().await;
         assert!(supervisor.dispatching.is_none());
         assert_eq!(supervisor.refreshing, reading);
 
@@ -7345,7 +7394,7 @@ mod tests {
             request: latest,
             context: Ok(Some("new links".to_owned())),
         });
-        supervisor.pump();
+        supervisor.pump().await;
         assert_eq!(
             supervisor.pending_link_context().map(Arc::as_ref),
             Some("new links")
@@ -7566,7 +7615,7 @@ mod tests {
         supervisor
             .send(None, "reply", SendMode::Auto, &[], None)
             .unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         supervisor.dispatching.as_mut().unwrap().early_rejection =
             Some("harness rejected the request".to_owned());
         let latest = Uuid::new_v4();
@@ -7586,7 +7635,7 @@ mod tests {
 
         supervisor.wait_for_save().await.unwrap();
         supervisor.resume_queue().await.unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         assert_eq!(
             supervisor.pending_link_context().map(Arc::as_ref),
             Some("new links")
@@ -7626,7 +7675,7 @@ mod tests {
         assert_eq!(
             timeout(
                 CLOSE_TIMEOUT,
-                supervisor.close_runtime(StopReason::TurnedOff)
+                supervisor.close_runtime(StopReason::TurnedOff, false)
             )
             .await
             .unwrap(),
@@ -7670,7 +7719,7 @@ mod tests {
         tokio::time::advance(WAKE_SETTLE).await;
         supervisor.on_timer();
         supervisor.wait_for_save().await.unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -7736,7 +7785,7 @@ mod tests {
         let input = supervisor
             .send(None, "first", SendMode::Auto, &[], None)
             .unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         let first_attempt = supervisor.dispatching.as_ref().unwrap().attempt.clone();
 
         for _ in 0..MAX_PENDING_CONTEXTS {
@@ -7745,7 +7794,7 @@ mod tests {
             supervisor.on_timer();
             supervisor.wait_for_save().await.unwrap();
             supervisor.request_resend(input.id.clone()).await.unwrap();
-            supervisor.pump();
+            supervisor.pump().await;
             assert!(supervisor.dispatching.is_some());
         }
         assert_eq!(supervisor.pending_contexts.len(), MAX_PENDING_CONTEXTS);
@@ -7765,7 +7814,7 @@ mod tests {
         supervisor
             .send(None, "second", SendMode::Auto, &[], None)
             .unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         let first_turn = NativeTurnId::new("first");
         supervisor.on_event(Some(RuntimeEvent {
             generation,
@@ -7835,7 +7884,7 @@ mod tests {
             let original = supervisor
                 .send(None, "first", SendMode::Auto, &[], None)
                 .unwrap();
-            supervisor.pump();
+            supervisor.pump().await;
             let first_attempt = supervisor.dispatching.as_ref().unwrap().attempt.clone();
             supervisor.on_dispatched(DispatchOutcome::Written);
             tokio::time::advance(DELIVERY_CONFIRMATION_TIMEOUT).await;
@@ -7847,7 +7896,7 @@ mod tests {
             supervisor
                 .send(None, "second", SendMode::Auto, &[], None)
                 .unwrap();
-            supervisor.pump();
+            supervisor.pump().await;
             let later_attempt = supervisor.dispatching.as_ref().unwrap().attempt.clone();
             let first = NativeTurnId::new("first");
             let later = NativeTurnId::new("second");
@@ -7962,12 +8011,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, _chat) = supervisor(dir.path().join("workspace.sqlite3"));
         supervisor.wake_after = Some(Instant::now() + WAKE_SETTLE);
-        supervisor.pump();
+        supervisor.pump().await;
         // The deadline passes between the pump's look and the next wait.
         tokio::time::advance(WAKE_SETTLE).await;
         assert_eq!(supervisor.next_timer(), supervisor.wake_after);
         // Once looked at again and still blocked, it does not keep waking the loop.
-        supervisor.pump();
+        supervisor.pump().await;
         assert_ne!(supervisor.next_timer(), supervisor.wake_after);
     }
 
@@ -8602,7 +8651,7 @@ mod tests {
         assert!(!live.waking);
 
         supervisor.resume_queue().await.unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         assert!(supervisor.dispatching.is_some());
         assert_eq!(supervisor.live().activity, Activity::Working);
     }
@@ -8754,7 +8803,7 @@ mod tests {
         })
         .await;
 
-        let unconfirmed = supervisor.close_runtime(StopReason::TurnedOff).await;
+        let unconfirmed = supervisor.close_runtime(StopReason::TurnedOff, false).await;
         supervisor.wait_for_save().await.unwrap();
 
         // The retained handle was closed, found not to have exited, and nothing claims

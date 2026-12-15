@@ -114,6 +114,50 @@ describe("QuickCaptureApp", () => {
     expect(screen.getByRole("button", { name: "Plan: No Plan" })).toBeTruthy();
   });
 
+  it("grows the native window when a staged image exceeds the visible capture body", async () => {
+    const observations = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(element: Element) {
+          observations.set(element, this.callback);
+        }
+        disconnect() {
+          observations.clear();
+        }
+      },
+    );
+    const geometry = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.matches(".qc-root")) return new DOMRect(0, 0, 580, 248);
+        const contentHeight =
+          this.matches(".qc-content") && this.querySelector(".qc-file-card")
+            ? 245
+            : 151;
+        return new DOMRect(0, 0, 580, contentHeight);
+      });
+    try {
+      const client = makeClient();
+      const user = userEvent.setup();
+      const { container } = render(<QuickCaptureApp client={client} />);
+      expect(client.resize).toHaveBeenLastCalledWith(248);
+
+      await user.click(
+        await screen.findByRole("button", { name: "Screenshot" }),
+      );
+      await screen.findByRole("button", { name: "Preview screenshot-1.png" });
+      const content = container.querySelector(".qc-content")!;
+      observations.get(content)?.([], {} as ResizeObserver);
+
+      expect(client.resize).toHaveBeenLastCalledWith(342);
+    } finally {
+      geometry.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("stages multiple screenshots and pasted images, allows removal, and submits with Cmd+Enter", async () => {
     const user = userEvent.setup();
     let captureCount = 0;

@@ -36,6 +36,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Item } from "@/components/ui/item";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -614,37 +615,41 @@ export function AutomationsView({
                       : "On";
               return (
                 <li key={automation.id}>
-                  <button
-                    type="button"
-                    className="chat-row"
-                    // One that is run by hand is neither on nor off.
-                    data-off={
-                      (!automation.enabled &&
-                        automation.trigger?.kind !== "by_hand") ||
-                      undefined
-                    }
-                    aria-current={automation.id === openId ? "true" : undefined}
-                    onClick={() => setOpenId(automation.id)}
-                  >
-                    <span className="chat-row-mark">
-                      <Workflow size={14} aria-hidden />
-                    </span>
-                    <Tooltip
-                      overflowOnly
-                      content={automation.name.trim() || "New Automation"}
+                  <Item asChild variant="navigator">
+                    <button
+                      type="button"
+                      className="chat-row"
+                      // One that is run by hand is neither on nor off.
+                      data-off={
+                        (!automation.enabled &&
+                          automation.trigger?.kind !== "by_hand") ||
+                        undefined
+                      }
+                      aria-current={
+                        automation.id === openId ? "true" : undefined
+                      }
+                      onClick={() => setOpenId(automation.id)}
                     >
-                      <span className="chat-row-title">
-                        {automation.name.trim() || "New Automation"}
+                      <span className="chat-row-mark">
+                        <Workflow size={14} aria-hidden />
                       </span>
-                    </Tooltip>
-                    <span className="chat-row-time">
-                      {latest && chatTime(latest.created_at)}
-                    </span>
-                    <span className="chat-row-sub">
-                      {state && <span>{state}</span>}
-                      {startedBy(automation.trigger)}
-                    </span>
-                  </button>
+                      <Tooltip
+                        overflowOnly
+                        content={automation.name.trim() || "New Automation"}
+                      >
+                        <span className="chat-row-title">
+                          {automation.name.trim() || "New Automation"}
+                        </span>
+                      </Tooltip>
+                      <span className="chat-row-time">
+                        {latest && chatTime(latest.created_at)}
+                      </span>
+                      <span className="chat-row-sub">
+                        {state && <span>{state}</span>}
+                        {startedBy(automation.trigger)}
+                      </span>
+                    </button>
+                  </Item>
                 </li>
               );
             })}
@@ -659,32 +664,34 @@ export function AutomationsView({
           >
             {agents?.map((agent) => (
               <li key={agent.id}>
-                <button
-                  type="button"
-                  className="chat-row"
-                  aria-current={agent.id === openId ? "true" : undefined}
-                  onClick={() => setOpenId(agent.id)}
-                >
-                  <span className="chat-row-mark">
-                    <Bot size={14} aria-hidden />
-                  </span>
-                  <Tooltip
-                    overflowOnly
-                    content={agent.name.trim() || "New agent"}
+                <Item asChild variant="navigator">
+                  <button
+                    type="button"
+                    className="chat-row"
+                    aria-current={agent.id === openId ? "true" : undefined}
+                    onClick={() => setOpenId(agent.id)}
                   >
-                    <span className="chat-row-title">
-                      {agent.name.trim() || "New agent"}
+                    <span className="chat-row-mark">
+                      <Bot size={14} aria-hidden />
                     </span>
-                  </Tooltip>
-                  <span className="chat-row-time" />
-                  <span className="chat-row-sub">
-                    <span>
-                      {harnessCatalog.find(
-                        (entry) => entry.id === agent.harness,
-                      )?.name ?? agent.harness}
+                    <Tooltip
+                      overflowOnly
+                      content={agent.name.trim() || "New agent"}
+                    >
+                      <span className="chat-row-title">
+                        {agent.name.trim() || "New agent"}
+                      </span>
+                    </Tooltip>
+                    <span className="chat-row-time" />
+                    <span className="chat-row-sub">
+                      <span>
+                        {harnessCatalog.find(
+                          (entry) => entry.id === agent.harness,
+                        )?.name ?? agent.harness}
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                </Item>
               </li>
             ))}
           </ul>

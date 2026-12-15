@@ -29,7 +29,7 @@ export type SyncEntry = {
   file?: true;
 };
 
-function fromConflict(conflict: ConflictSummary): SyncEntry {
+export function fromConflict(conflict: ConflictSummary): SyncEntry {
   return {
     id: conflict.id,
     reference: conflict.reference,

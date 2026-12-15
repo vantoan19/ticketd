@@ -328,8 +328,11 @@ export function InboxTriageCard() {
       }
       let action: (() => void) | undefined;
       if (matchesShortcut(event, "inbox-primary")) action = primary;
-      else if (matchesShortcut(event, "inbox-read")) action = () => mark(!read);
-      else if (matchesShortcut(event, "inbox-reply")) action = reply;
+      else if (matchesShortcut(event, "inbox-read")) {
+        // A focused Inbox row handles E for its own entry.
+        if (target.closest(".inbox-ticket")) return;
+        action = () => mark(!read);
+      } else if (matchesShortcut(event, "inbox-reply")) action = reply;
       else if (matchesShortcut(event, "inbox-remind"))
         action = () => {
           if (!reminderReason) setSnoozeRequest((n) => n + 1);

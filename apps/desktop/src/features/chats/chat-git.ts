@@ -111,12 +111,13 @@ export async function refreshChatGitStatus(
       notifyRecord(record);
     },
   );
-  record.inflight = run.finally(() => {
-    if (record.inflight === run) {
+  const pending = run.finally(() => {
+    if (record.inflight === pending) {
       record.inflight = undefined;
     }
   });
-  await record.inflight;
+  record.inflight = pending;
+  await pending;
   return record.snapshot.status;
 }
 

@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
   ArrowRight,
@@ -248,6 +249,7 @@ export function ProblemNotice({
   problem,
   harness,
   onAction,
+  resumeButton,
   folderPicker,
   alternativeAction,
   flat = false,
@@ -256,6 +258,7 @@ export function ProblemNotice({
   problem: Problem;
   harness: string;
   onAction: (action: Exclude<ButtonAction, "copy-command">) => void;
+  resumeButton?: Ref<HTMLButtonElement>;
   folderPicker?: ReactNode;
   alternativeAction?: ReactNode;
   flat?: boolean;
@@ -385,6 +388,7 @@ export function ProblemNotice({
                           : "outline"
                       }
                       size={actionSize}
+                      ref={action === "resume" ? resumeButton : undefined}
                       onClick={() => onAction(action)}
                     >
                       {ACTION_LABEL[action]}
@@ -667,6 +671,11 @@ function Conversation({
   useEffect(() => void arrivals.delete(id), [id]);
   const [resuming, setResuming] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const [submittingPick, setSubmittingPick] = useState(false);
+  const pickInFlight = useRef(false);
+  const resumeButton = useRef<HTMLButtonElement>(null);
+  const pickCancelButton = useRef<HTMLButtonElement>(null);
+  const restorePickFocus = useRef(false);
   const [saving, setSaving] = useState<ViewResponse | ItemOf<"plan"> | null>(
     null,
   );
@@ -720,6 +729,16 @@ function Conversation({
   const plan = runningPlan(items);
   const turnStartedAt = lastAsk(items);
   const messageBox = useRef<HTMLTextAreaElement>(null);
+  const cancelPicking = () => {
+    if (pickInFlight.current) return;
+    restorePickFocus.current = true;
+    setPicked(null);
+  };
+  useLayoutEffect(() => {
+    if (picked || !restorePickFocus.current) return;
+    restorePickFocus.current = false;
+    (resumeButton.current ?? messageBox.current)?.focus();
+  }, [picked]);
   const retrySend = useRef<(() => void) | null>(null);
   const dock = useRef<HTMLDivElement>(null);
   // The pane's status line rises from the transcript, 8px above the tray, so
@@ -750,6 +769,24 @@ function Conversation({
     // either order. Moving elsewhere while recovery runs keeps focus there.
     if (document.activeElement === document.body) messageBox.current?.focus();
   }, [composerShown, freshStarts]);
+  const resumePicked = () => {
+    if (!picked?.size || pickInFlight.current) return;
+    pickInFlight.current = true;
+    setSubmittingPick(true);
+    void run(
+      client.resume(id, { kind: "picked", ids: [...picked] }),
+      "resume the Chat",
+    )
+      .then(() => {
+        setPicked((current) => (current === picked ? null : current));
+        setFreshStarts((count) => count + 1);
+      })
+      .catch(() => {})
+      .finally(() => {
+        pickInFlight.current = false;
+        setSubmittingPick(false);
+      });
+  };
   const { quotes, remove: removeQuote } = useQuotes(id);
   // A quote added from elsewhere puts the person in the box after it.
   const quoteCount = useRef(quotes.length);
@@ -912,15 +949,25 @@ function Conversation({
    */
   const onPaneKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (inspectorMaximized) return;
-    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    if (
+      event.key !== "Escape" ||
+      event.nativeEvent.isComposing ||
+      event.defaultPrevented
+    )
+      return;
+    const target = event.target as Element;
+    if (target.closest(LAYER) || document.querySelector(LAYER)) return;
+    if (picked) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelPicking();
+      return;
+    }
     // A beside ticket owns Escape except from the message box itself, where
     // the same empty-box shortcut can still stop the running Main Chat turn.
     if (beside && event.target !== messageBox.current) return;
     // With only sub-agents running Esc does nothing: stopping them takes Stop.
-    if (event.defaultPrevented || !stoppable || !turnRuns(chat) || picked)
-      return;
-    const target = event.target as Element;
-    if (target.closest(LAYER) || document.querySelector(LAYER)) return;
+    if (!stoppable || !turnRuns(chat)) return;
     if (
       performance.now() -
         Math.max(layerClosedAt.current, searchClosedAt.current) <
@@ -1334,14 +1381,17 @@ function Conversation({
                 contentRef={content}
                 lead={historyControl}
                 picked={picked ?? undefined}
-                onPick={(itemId, include) =>
+                pickDisabled={submittingPick}
+                onPick={(itemId, include) => {
+                  if (pickInFlight.current) return;
                   setPicked((current) => {
+                    if (!current) return current;
                     const next = new Set(current);
                     if (include) next.add(itemId);
                     else next.delete(itemId);
                     return next;
-                  })
-                }
+                  });
+                }}
               />
             </div>
           </ReadingContext>
@@ -1377,17 +1427,19 @@ function Conversation({
             />
           )}
           <div className="sr-only" aria-live="polite">
-            {pending[0]
-              ? pending.length > 1 && chat.has_composer && !picked && !trashed
-                ? ""
-                : requestLabel(
-                    pending[0],
-                    undefined,
-                    requestAskerTitle(pending[0], chat.sub_agents),
-                  )
-              : chat.stopping
-                ? "Stopping…"
-                : turnStatus(chat, items)}
+            {submittingPick
+              ? "Resuming with picked messages…"
+              : pending[0]
+                ? pending.length > 1 && chat.has_composer && !picked && !trashed
+                  ? ""
+                  : requestLabel(
+                      pending[0],
+                      undefined,
+                      requestAskerTitle(pending[0], chat.sub_agents),
+                    )
+                : chat.stopping
+                  ? "Stopping…"
+                  : turnStatus(chat, items)}
           </div>
           {changeLine && (
             <p className="chat-fine" role="alert">
@@ -1417,22 +1469,23 @@ function Conversation({
                 is included.
               </span>
               <span className="chat-spacer" />
-              <Button variant="ghost" size="sm" onClick={() => setPicked(null)}>
+              <Button
+                ref={pickCancelButton}
+                variant="ghost"
+                size="sm"
+                disabled={submittingPick}
+                onClick={cancelPicking}
+              >
                 Cancel
               </Button>
               <Button
                 size="sm"
                 disabled={picked.size === 0}
-                onClick={() =>
-                  quietly(
-                    client
-                      .resume(id, { kind: "picked", ids: [...picked] })
-                      .then(() => setPicked(null)),
-                    "resume the Chat",
-                  )
-                }
+                // Keep focus here so the pane still owns Escape while waiting.
+                aria-disabled={submittingPick || undefined}
+                onClick={resumePicked}
               >
-                Resume
+                {submittingPick ? "Resuming…" : "Resume"}
               </Button>
             </div>
           ) : trashed ? (
@@ -1449,6 +1502,7 @@ function Conversation({
                 problem={problem}
                 harness={harness}
                 onAction={onNotice}
+                resumeButton={resumeButton}
                 folderPicker={folderPicker}
               />
             )
@@ -1465,6 +1519,7 @@ function Conversation({
                     problem={problem}
                     harness={harness}
                     onAction={onNotice}
+                    resumeButton={resumeButton}
                     folderPicker={folderPicker}
                   />
                 )}
@@ -1728,7 +1783,10 @@ function Conversation({
           harness={harness}
           messageCount={messageCount}
           onResume={(history) => client.resume(id, history)}
-          onPickMessages={() => setPicked(new Set())}
+          onPickMessages={() => {
+            if (!pickInFlight.current) setPicked(new Set());
+          }}
+          pickReturnFocus={pickCancelButton}
         />
         {saving && (
           <SaveDocumentDialog
@@ -1791,7 +1849,7 @@ export function ChatDetail({
   /** The title to show until the Chat is read, when the opener knows it. */
   title?: string | undefined;
   /** What ticketd says above the composer about this Chat, where it is open. */
-  notice?: ReactNode;
+  notice?: ReactNode | ((snapshot: ChatSnapshot) => ReactNode);
   /** The person asked for the full width. */
   expanded: boolean;
   /** The list is not beside this pane (expanded, or the window is narrow). */
@@ -1847,6 +1905,8 @@ export function ChatDetail({
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [linking, setLinking] = useState(false);
   const chat = snapshot?.chat;
+  const chatNotice =
+    typeof notice === "function" ? snapshot && notice(snapshot) : notice;
   const savingSlowly = useSlowSave(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
@@ -1875,9 +1935,11 @@ export function ChatDetail({
       element?.closest<HTMLElement>(".plan-workspace") ?? element;
     setDrawerHost(element);
   }, []);
-  const fileOpener = useRef<{ chatId: string; element?: HTMLElement } | null>(
-    null,
-  );
+  const fileOpener = useRef<{
+    chatId: string;
+    element?: HTMLElement;
+    taskId?: string;
+  } | null>(null);
   const restoreFileFocus = useCallback(() => {
     const element =
       fileOpener.current?.chatId === id
@@ -1903,7 +1965,14 @@ export function ChatDetail({
   }
   const openPreview = useCallback<OpenChatFile>(
     (file, opener) => {
-      fileOpener.current = { chatId: id, ...(opener && { element: opener }) };
+      fileOpener.current = {
+        chatId: id,
+        ...(opener && { element: opener }),
+        ...(file.kind === "background-task" &&
+          opener?.dataset.chatTaskId === file.taskId && {
+            taskId: file.taskId,
+          }),
+      };
       if (!opener?.closest(".chat-inspector")) {
         setOpenedByDetails(Boolean(opener?.closest("[data-chat-sidebar]")));
       }
@@ -1944,31 +2013,48 @@ export function ChatDetail({
     if (inspecting) return;
     const pendingRestore = pendingRestoreRef.current;
     if (!pendingRestore) return;
-    pendingRestoreRef.current = null;
-    const sidebar = layout.current?.querySelector<HTMLElement>(
-      "[data-chat-sidebar]",
-    );
     if (pendingRestore === "back") {
-      if (sidebar?.contains(document.activeElement)) return;
-      const opener =
-        fileOpener.current?.chatId === id
-          ? fileOpener.current.element
-          : undefined;
-      if (
-        opener?.isConnected &&
-        opener.closest("[data-chat-sidebar]") &&
-        !opener.closest('[hidden], [inert], [aria-hidden="true"]')
-      ) {
-        opener.focus({ preventScroll: true });
-        return;
-      }
-      sidebar
-        ?.querySelector<HTMLElement>("[data-chat-sidebar-heading]")
-        ?.focus({ preventScroll: true });
-      return;
+      // The inspector drawer and the details rail use different breakpoints.
+      const frame = window.requestAnimationFrame(() => {
+        pendingRestoreRef.current = null;
+        const active = document.activeElement;
+        if (
+          active instanceof HTMLElement &&
+          active !== document.body &&
+          active !== sidebarToggle.current &&
+          !active.closest(".chat-inspector")
+        ) {
+          return;
+        }
+        const sidebar = layout.current?.querySelector<HTMLElement>(
+          '[data-chat-sidebar][data-mode="details"]',
+        );
+        const origin =
+          fileOpener.current?.chatId === id ? fileOpener.current : undefined;
+        const opener = origin?.taskId
+          ? Array.from(
+              sidebar?.querySelectorAll<HTMLButtonElement>(
+                "[data-chat-task-id]",
+              ) ?? [],
+            ).find((row) => row.dataset.chatTaskId === origin.taskId)
+          : origin?.element;
+        if (
+          opener?.isConnected &&
+          sidebar?.contains(opener) &&
+          !opener.closest('[hidden], [inert], [aria-hidden="true"]')
+        ) {
+          opener.focus({ preventScroll: true });
+          return;
+        }
+        sidebar
+          ?.querySelector<HTMLElement>("[data-chat-sidebar-heading]")
+          ?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(frame);
     }
+    pendingRestoreRef.current = null;
     restoreFileFocus();
-  }, [id, inspecting, restoreFileFocus]);
+  }, [id, compact, inspecting, restoreFileFocus]);
   const toggleSignal = useMemo(
     () => (chat && !panelOpen ? detailsSignal(chat, approvalCount) : null),
     [chat, panelOpen, approvalCount],
@@ -2619,7 +2705,7 @@ export function ChatDetail({
               focusRequest={focusRequest}
               requestTarget={requestTarget}
               {...(onRequestsAnswered && { onRequestsAnswered })}
-              notice={notice}
+              notice={chatNotice}
               openSubAgent={openSubAgent}
               showSubAgent={showSubAgent}
               openPreview={openPreview}

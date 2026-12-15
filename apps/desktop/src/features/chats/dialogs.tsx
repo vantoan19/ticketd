@@ -3,7 +3,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { useId, useState } from "react";
+import { useId, useState, type RefObject } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,6 +28,7 @@ export function ResumeDialog({
   messageCount,
   onResume,
   onPickMessages,
+  pickReturnFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -36,6 +37,7 @@ export function ResumeDialog({
   onResume: (history: HistorySelection) => Promise<void>;
   /** "Let me pick messages…" hands over to the transcript's pick mode. */
   onPickMessages: () => void;
+  pickReturnFocus?: RefObject<HTMLButtonElement | null>;
 }) {
   const [choice, setChoice] = useState<Choice>("last_response");
   const [busy, setBusy] = useState(false);
@@ -67,6 +69,7 @@ export function ResumeDialog({
     <DialogShell
       open={open}
       onOpenChange={onOpenChange}
+      {...(pickReturnFocus && { returnFocus: pickReturnFocus })}
       title="Resume in a fresh session"
       primaryLabel="Resume"
       blockedReason={null}

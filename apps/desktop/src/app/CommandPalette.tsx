@@ -25,6 +25,7 @@ import { ReminderDateTime } from "@/features/tickets/ReminderDateTime";
 import { localValue } from "@/features/tickets/reminder-time";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
 import { Button } from "@/components/ui/button";
+import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import {
   Bot,
   RefreshCw,
@@ -348,10 +349,10 @@ export function CommandPalette({
       setCustom(false);
     }
   }
-  const navigated = useRef(false);
+  const navigated = useRef<"main" | "new-chat" | null>(null);
   useEffect(() => {
     if (!open) return;
-    navigated.current = false;
+    navigated.current = null;
     // A fast reopen can reuse the mounted dialog, so Radix skips its mount autofocus.
     queueMicrotask(() => {
       const field = input.current;
@@ -422,8 +423,8 @@ export function CommandPalette({
       ].map((item) => [item.id, item]),
     ).values(),
   ].slice(0, 8);
-  const run = (action: () => void) => {
-    navigated.current = true;
+  const run = (action: () => void, focus: "main" | "new-chat" = "main") => {
+    navigated.current = focus;
     onOpenChange(false);
     action();
   };
@@ -443,7 +444,7 @@ export function CommandPalette({
           showCloseButton={false}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            navigated.current = false;
+            navigated.current = null;
             setHighlight(undefined);
             setQuery("");
             setScope(initialScope);
@@ -453,13 +454,31 @@ export function CommandPalette({
           onCloseAutoFocus={(event) => {
             if (navigated.current) {
               event.preventDefault();
-              // A create command opens a dialog whose autofocus must win.
+              // A create command can open a dialog that owns its own focus.
               if (
-                !document.querySelector(
+                document.querySelector(
                   '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
                 )
               )
-                document.getElementById("main-content")?.focus();
+                return;
+              const main = document.getElementById("main-content");
+              if (navigated.current === "new-chat") {
+                if (
+                  document.activeElement !== main &&
+                  preserveNewerFocus(event)
+                )
+                  return;
+                // The palette traps focus until closing, after New Chat's
+                // composer has already attempted to take it.
+                const composer = main?.querySelector<HTMLTextAreaElement>(
+                  ".chat-new-composer textarea",
+                );
+                if (composer && !composer.closest("[hidden], [inert]")) {
+                  composer.focus({ preventScroll: true });
+                  return;
+                }
+              }
+              main?.focus();
             }
           }}
           onEscapeKeyDown={(event) => {
@@ -1220,7 +1239,12 @@ export function CommandPalette({
                             : undefined
                         }
                         disabled={!!createDisabledReason}
-                        onSelect={() => run(() => create(item.id))}
+                        onSelect={() =>
+                          run(
+                            () => create(item.id),
+                            item.id === "chat" ? "new-chat" : "main",
+                          )
+                        }
                       >
                         <item.icon aria-hidden="true" />
                         <span className="flex-1">

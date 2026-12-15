@@ -45,13 +45,16 @@ html.qc-window body {
   white-space: nowrap;
 }
 
+.qc-content-scroll {
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .qc-content {
   padding: 16px 20px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-height: 0;
-  overflow-y: auto;
 }
 
 .qc-drop-active {

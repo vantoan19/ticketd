@@ -9,7 +9,6 @@ export function TicketPeek({
   children,
   properties,
   beforeTitle,
-  sections,
   onOpen,
   select,
   revision,
@@ -17,14 +16,13 @@ export function TicketPeek({
   children: ReactNode;
   properties?: ReactNode;
   beforeTitle?: ReactNode;
-  sections?: ReactNode;
   onOpen: () => void;
   select: (reference: string) => void;
   revision: number;
 }) {
   const { record: ticket } = useOpenTicket();
   return (
-    <div className="detail-document">
+    <>
       {beforeTitle}
       <h1 className="detail-title">{ticket.title}</h1>
       {properties}
@@ -45,8 +43,7 @@ export function TicketPeek({
         </div>
       </div>
       <TicketPeekFooter onOpen={onOpen} />
-      {sections}
-    </div>
+    </>
   );
 }
 

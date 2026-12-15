@@ -898,6 +898,7 @@ fn surroundings(
         frozen_workflow_guide: workspace.chat_workflow_guide_view(&chat.id)?,
         checked_turn,
         folder_missing,
+        automation_ended_without_work: workspace.automation_chat_ended_without_work(&chat.id)?,
         shared_with,
         first_line,
         project: chat_project(chat, &workspace.list_projects()?),

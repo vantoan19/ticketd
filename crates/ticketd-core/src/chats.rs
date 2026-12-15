@@ -4259,6 +4259,43 @@ impl Workspace {
         owns_running_chat(&self.connection, chat_id, run_id)
     }
 
+    /// A finished agent step offers no work to take over if its Chat only has
+    /// undelivered input and ticketd's local notes.
+    pub fn automation_chat_ended_without_work(&self, chat_id: &str) -> Result<bool, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let ended_without_turn: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chats c
+                   JOIN automation_run_steps s ON s.chat_id = c.id AND s.run_id = c.automation_run_id
+                   WHERE c.id = ?1 AND s.status <> 'running'
+                   AND NOT EXISTS (SELECT 1 FROM chat_turns t WHERE t.chat_id = c.id))",
+                [chat_id],
+                |row| row.get(0),
+            )?;
+            if !ended_without_turn {
+                return Ok(false);
+            }
+            let history = read_history(connection, chat_id, i64::MIN, i64::MAX, None)?;
+            Ok(history.items.iter().all(|item| match item {
+                ChatItem::Message(message) => {
+                    message.role == ChatRole::User
+                        && message.turn_id.is_none()
+                        && matches!(
+                            message.standing(),
+                            ChatInputStanding::Queued | ChatInputStanding::SetAside
+                        )
+                }
+                ChatItem::Notice(notice) => {
+                    !notice.from_harness && notice.sub_agents_stopped.is_none()
+                }
+                ChatItem::Session(session) => session.origin != ChatSessionOrigin::FreshSession,
+                ChatItem::Turn(_)
+                | ChatItem::Tool(_)
+                | ChatItem::Interaction(_)
+                | ChatItem::SubAgentRun(_) => false,
+            }))
+        })
+    }
+
     fn save_input(
         &mut self,
         command_id: Option<&str>,

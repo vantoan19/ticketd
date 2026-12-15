@@ -104,6 +104,53 @@ test("a change made by the CLI appears in a section of the open page", async () 
   ).toBeTruthy();
 });
 
+test("leaving the Board peek layout keeps the current file preview open", async () => {
+  const attachment = {
+    id: "proof-file",
+    display_name: "proof.log",
+    original_filename: "proof.log",
+    size_bytes: 16,
+    kind: "local_snapshot",
+    locator: "proof-file/bytes/proof.log",
+  };
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "ticket_attachments") return [attachment];
+    if (command === "attachment_workspace_id") return "workspace-test";
+    if (command === "attachment_preview")
+      return {
+        attachment,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return answer(command, args);
+  });
+  const view = (openFromPeek?: () => void) => (
+    <TestOpenTicket ticket={ticket}>
+      <TicketPage
+        active
+        openFromPeek={openFromPeek}
+        projects={[]}
+        plans={[]}
+        select={vi.fn()}
+        noteTarget={null}
+        mention={null}
+        onMention={vi.fn()}
+      />
+    </TestOpenTicket>
+  );
+  const { rerender } = render(view(vi.fn()));
+  fireEvent.click(await screen.findByRole("button", { name: "proof.log" }));
+  const preview = await screen.findByRole("dialog", { name: "proof.log" });
+
+  rerender(view());
+
+  expect(screen.getByRole("dialog", { name: "proof.log" })).toBe(preview);
+});
+
 test.each([true, false])(
   "TicketPage shows unified Chats in rail=%s only when linked entries exist and opens sub-agents directly",
   async (rail) => {
