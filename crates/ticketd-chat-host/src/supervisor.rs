@@ -2542,6 +2542,7 @@ impl Supervisor {
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
         let turn = self.active.as_ref().map(|turn| turn.turn_id.clone());
         let open = self.open_workspace.clone();
+        let saving_at_start = self.saving();
         let (reply, answer) = oneshot::channel();
         self.queue_reader = Some(tokio::task::spawn_blocking(move || {
             let result = open().and_then(|workspace| read(&workspace));
@@ -2557,7 +2558,7 @@ impl Supervisor {
             && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
             && turn.as_ref() == self.active.as_ref().map(|turn| &turn.turn_id)
             && self.journal.failure().is_none()
-            && !self.saving()
+            && (saving_at_start || !self.saving())
         {
             return Some(result);
         }
