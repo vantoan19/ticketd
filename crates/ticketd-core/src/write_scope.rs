@@ -10,16 +10,17 @@
 //! 6. read the result back.
 //!
 //! [`run`] and [`Workspace::in_write_scope`] own steps 1 and 5 and the commit or rollback
-//! around them; [`WriteScope`] answers step 2. An operation states only steps 3, 4 and 6.
+//! around them. The Ticket change module answers step 2, and each operation owns its domain rule.
 //! A scope nests: a write that calls other writes (a batch, a ticket created from a
 //! Document) runs them inside its own scope, and the outermost one has the last word on
 //! the events.
 
 use std::ops::Deref;
+use std::time::Duration;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
-use crate::{Error, Ticket, Workspace, events, relationships, ticket_from_row};
+use crate::{Error, FailureKind, Workspace, events};
 
 /// A locked, open transaction in which a write reads and changes the Workspace. It derefs
 /// to the connection for the operation's own queries.
@@ -40,70 +41,6 @@ impl<'a> WriteScope<'a> {
     pub(crate) fn of(connection: &'a Connection) -> Self {
         Self { connection }
     }
-
-    /// The id of the ticket to change. The ticket must exist and not be in Trash.
-    pub(crate) fn editable(&self, reference: &str) -> Result<String, Error> {
-        let id = relationships::id(self.connection, reference)?;
-        ensure_editable(self.connection, &id)?;
-        Ok(id)
-    }
-
-    /// The ticket to change, without its relationships. It must exist and not be in Trash.
-    pub(crate) fn editable_ticket(&self, reference: &str) -> Result<Ticket, Error> {
-        let ticket = self.ticket_even_if_trashed(reference)?;
-        ensure_editable(self.connection, &ticket.id)?;
-        Ok(ticket)
-    }
-
-    /// The id of a ticket that may be in Trash. Only a write that the Workspace allows on
-    /// a ticket in Trash asks for this: restoring it, or detaching it from a visible
-    /// ticket.
-    pub(crate) fn even_if_trashed(&self, reference: &str) -> Result<String, Error> {
-        relationships::id(self.connection, reference)
-    }
-
-    /// The ticket, without its relationships, whether or not it is in Trash. For a rule that
-    /// must be answered before the ticket is checked for editability.
-    pub(crate) fn ticket_even_if_trashed(&self, reference: &str) -> Result<Ticket, Error> {
-        use rusqlite::OptionalExtension;
-        self.connection
-            .query_row(
-                "SELECT id, reference, title, status, body, project_id, plan_id, trashed, number AS local_number FROM tickets WHERE reference = ?1",
-                [reference],
-                ticket_from_row,
-            )
-            .optional()?
-            .ok_or_else(|| Error::NotFound(reference.to_owned()))
-    }
-
-    /// Refuse a ticket in Trash, for an id already resolved.
-    pub(crate) fn ensure_editable(&self, id: &str) -> Result<(), Error> {
-        ensure_editable(self.connection, id)
-    }
-
-    /// Detaching two tickets from each other is allowed while either one is visible:
-    /// refuse only when both are in Trash, naming the second.
-    pub(crate) fn ensure_either_editable(&self, first: &str, second: &str) -> Result<(), Error> {
-        let first_trashed: bool = self.connection.query_row(
-            "SELECT trashed FROM tickets WHERE id = ?1",
-            [first],
-            |row| row.get(0),
-        )?;
-        ensure_editable(self.connection, if first_trashed { second } else { first })
-    }
-}
-
-/// Refuse a ticket in Trash. Every ticket mutation checks this inside its write scope.
-pub(crate) fn ensure_editable(connection: &Connection, id: &str) -> Result<(), Error> {
-    let (trashed, reference): (bool, String) = connection.query_row(
-        "SELECT trashed, reference FROM tickets WHERE id = ?1",
-        [id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    if trashed {
-        return Err(Error::Trashed(reference));
-    }
-    Ok(())
 }
 
 /// Take the write lock before reading any invariant the write depends on. A savepoint
@@ -114,6 +51,30 @@ pub(crate) fn lock(connection: &Connection) -> Result<(), Error> {
         .prepare_cached("UPDATE tickets SET number = number WHERE 0")?
         .execute([])?;
     Ok(())
+}
+
+/// Opens an immediate transaction without consulting the Workspace schema.
+pub(crate) fn begin_immediate(connection: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(connection, TransactionBehavior::Immediate)
+}
+
+/// Chat records and their change entries commit together. Retry only a busy
+/// begin, before the operation has run.
+pub(crate) fn run_chat<T>(
+    connection: &Connection,
+    retry_before_write: bool,
+    operation: impl FnOnce(&Connection) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let transaction = match begin_immediate(connection).map_err(Error::from) {
+        Err(error) if retry_before_write && error.kind() == FailureKind::WorkspaceLocked => {
+            std::thread::sleep(Duration::from_millis(25));
+            begin_immediate(connection)?
+        }
+        result => result?,
+    };
+    let result = operation(&transaction)?;
+    transaction.commit()?;
+    Ok(result)
 }
 
 // Every scope uses one savepoint name. Scopes nest strictly, and `RELEASE` and
@@ -182,6 +143,21 @@ pub(crate) fn run<T>(
 }
 
 impl Workspace {
+    pub(crate) fn with_chat_busy_timeout<T>(
+        &mut self,
+        timeout: Duration,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.connection.busy_timeout(timeout)?;
+        let result = operation(self);
+        let restored = self
+            .connection
+            .busy_timeout(crate::session::WORKSPACE_BUSY_TIMEOUT);
+        let result = result?;
+        restored?;
+        Ok(result)
+    }
+
     /// Like [`run`], for a write that calls other Workspace writes and so needs the whole
     /// Workspace rather than the connection.
     pub(crate) fn in_write_scope<T>(

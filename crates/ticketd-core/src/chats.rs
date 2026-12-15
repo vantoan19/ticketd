@@ -102,7 +102,6 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -110,7 +109,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Error, FailureKind, Workspace};
+use crate::{Error, Workspace, write_scope};
 
 pub(crate) mod attachments;
 pub use attachments::{
@@ -3449,7 +3448,7 @@ impl Workspace {
 
     /// Like [`Self::try_chat_write`], but waits up to `timeout` for a brief competing
     /// Workspace writer (such as another Chat's journal commit) before returning
-    /// [`FailureKind::WorkspaceLocked`].
+    /// [`crate::FailureKind::WorkspaceLocked`].
     pub fn try_chat_write_within<T>(
         &mut self,
         timeout: std::time::Duration,
@@ -3458,55 +3457,12 @@ impl Workspace {
         self.with_chat_busy_timeout(timeout, operation)
     }
 
-    pub(crate) fn with_chat_busy_timeout<T>(
-        &mut self,
-        timeout: std::time::Duration,
-        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.connection.busy_timeout(timeout)?;
-        let result = operation(self);
-        let restored = self
-            .connection
-            .busy_timeout(crate::session::WORKSPACE_BUSY_TIMEOUT);
-        let result = result?;
-        restored?;
-        Ok(result)
-    }
-
     /// One immediate transaction: records and their change entries commit together or not at all.
     fn chat_write<T>(
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.chat_write_with_retry(write, true)
-    }
-
-    fn chat_write_with_retry<T>(
-        &mut self,
-        write: impl FnOnce(&Connection) -> Result<T, Error>,
-        mut retry_available: bool,
-    ) -> Result<T, Error> {
-        loop {
-            match self
-                .connection
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            {
-                Ok(transaction) => {
-                    let result = write(&transaction)?;
-                    transaction.commit()?;
-                    return Ok(result);
-                }
-                Err(error) => {
-                    let error = Error::from(error);
-                    if !retry_available || error.kind() != FailureKind::WorkspaceLocked {
-                        return Err(error);
-                    }
-                    // A failed BEGIN did no work. Retry once before running the write.
-                    retry_available = false;
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-            }
-        }
+        write_scope::run_chat(&self.connection, true, write)
     }
 
     fn update_chat(
@@ -4098,23 +4054,20 @@ impl Workspace {
         if through.is_none() && !chat.marked_unread {
             return Ok((chat, false));
         }
-        self.chat_write_with_retry(
-            |connection| {
-                // Another view may have marked the same outcome while this write
-                // waited. Keep the observed position and log only a change we made.
-                let changed = connection.execute(
-                    "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0
+        write_scope::run_chat(&self.connection, retry, |connection| {
+            // Another view may have marked the same outcome while this write
+            // waited. Keep the observed position and log only a change we made.
+            let changed = connection.execute(
+                "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0
                      WHERE id = ?1 AND (seen_through < ?2 OR marked_unread = 1)",
-                    params![id, through.unwrap_or(0)],
-                )? != 0;
-                if changed {
-                    log(connection, id, "chat", id)?;
-                    trim(connection, id)?;
-                }
-                Ok((read_chat(connection, id)?, changed))
-            },
-            retry,
-        )
+                params![id, through.unwrap_or(0)],
+            )? != 0;
+            if changed {
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok((read_chat(connection, id)?, changed))
+        })
     }
 
     /// Mark as unread: the Chat reads as unread until it is next seen. Its last outcome
