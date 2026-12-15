@@ -70,6 +70,9 @@ impl PendingObservation {
 
 pub(crate) trait PendingStore: Send {
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error>;
+    fn max_batch_bytes(&self) -> usize {
+        MAX_PENDING_BYTES
+    }
     fn first(&self) -> Result<Option<PendingObservation>, Error>;
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error>;
 
@@ -99,6 +102,7 @@ pub(crate) type BeforeCleanup = Box<dyn Fn(&ChatObservationBatch) + Send>;
 
 pub(crate) struct DurableStore {
     journal: ChatJournal,
+    max_bytes: usize,
     #[cfg(any(test, feature = "test-support"))]
     before_cleanup: Option<BeforeCleanup>,
 }
@@ -111,6 +115,7 @@ impl DurableStore {
     ) -> Result<Self, Error> {
         Ok(Self {
             journal: ChatJournal::open_without_busy_wait(workspace, max_bytes)?,
+            max_bytes,
             #[cfg(any(test, feature = "test-support"))]
             before_cleanup,
         })
@@ -118,6 +123,10 @@ impl DurableStore {
 }
 
 impl PendingStore for DurableStore {
+    fn max_batch_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
     fn accept(&mut self, _generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
         self.journal.accept(batch)
     }
@@ -223,6 +232,10 @@ impl MemoryStore {
 
 #[cfg(any(test, feature = "test-support"))]
 impl PendingStore for MemoryStore {
+    fn max_batch_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
         let bytes = batch_bytes(batch)?;
         if self.pending.len() >= MAX_PENDING_BATCHES || bytes > self.max_bytes - self.bytes {
@@ -325,6 +338,7 @@ pub(crate) struct Persistence {
     // Take the store before state when an operation needs both. SQLite calls keep
     // the journal binding serialized without holding the drain state lock.
     store: Mutex<Box<dyn PendingStore>>,
+    max_batch_bytes: usize,
     state: Mutex<State>,
     active_drains: watch::Sender<usize>,
     confirmation: watch::Sender<Confirmation>,
@@ -341,6 +355,7 @@ impl Persistence {
         store: Box<dyn PendingStore>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            max_batch_bytes: store.max_batch_bytes(),
             store: Mutex::new(store),
             state: Mutex::new(State {
                 draining: false,
@@ -427,6 +442,12 @@ impl Persistence {
         let mut state = self.state();
         if generation != self.lifecycle.workspace_generation() {
             return Err(WORKSPACE_CHANGED.into());
+        }
+        // A batch larger than the entire store can never be retried. Refuse
+        // it before it can hold later recovery records behind it.
+        if bytes > self.max_batch_bytes {
+            drop(state);
+            return Err(self.fail_admission(batch, &Error::ChatJournal(LIMIT_REACHED.into())));
         }
         if state.deferred_batches >= MAX_PENDING_BATCHES
             || bytes > MAX_PENDING_BYTES - state.deferred_bytes
