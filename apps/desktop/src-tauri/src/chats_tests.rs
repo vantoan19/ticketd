@@ -1606,7 +1606,13 @@ async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    wait_until("the selected response is saved", || {
+        messages(&f.core(), &id)
+            .unwrap()
+            .iter()
+            .any(|message| message.complete && message.text == "The plan is ready.")
+    })
+    .await;
 
     let selection = HistorySelection::LastMessages { count: 2 };
     f.chats.resume(&id, selection).await.unwrap();
@@ -1626,7 +1632,11 @@ async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays
         }
     )));
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    wait_until("the fresh session receives the follow-up", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    assert_eq!(f.submitted().len(), 2);
     let sent = f.submitted().pop().unwrap();
     assert!(sent.contains("User:\nfirst") && sent.contains("Assistant:\nThe plan is ready."));
     assert!(sent.ends_with("\n\ncontinue"));
@@ -2059,7 +2069,11 @@ async fn a_fresh_session_excludes_attachment_only_messages_from_picked_history()
         }
     )));
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    wait_until("the fresh session receives the follow-up", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    assert_eq!(f.submitted().len(), 2);
     assert_eq!(f.submitted().last().map(String::as_str), Some("continue"));
 }
 
@@ -2159,7 +2173,10 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
     )));
     f.chats.resume_queue(&id).await.unwrap();
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    wait_until("the fresh session receives the follow-up", || {
+        f.submitted().len() >= 2
+    })
+    .await;
     assert_eq!(f.submitted(), ["first", "continue"]);
 }
 
@@ -2232,7 +2249,10 @@ async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list(
     );
     assert_eq!(archived[0].preview.as_deref(), Some("The plan is ready."));
     f.chats.set_retention(&id, Retention::Trash).await.unwrap();
-    assert_eq!(f.chats.working(), 0, "trash stops it");
+    wait_until("trashing the Chat publishes its stopped state", || {
+        f.chats.working() == 0
+    })
+    .await;
     f.chats
         .set_retention(&id, Retention::Restore)
         .await

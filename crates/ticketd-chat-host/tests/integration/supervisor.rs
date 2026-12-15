@@ -748,12 +748,12 @@ async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
         })
         .unwrap();
     eventually(|| {
-        f.fake.written().iter().any(|written| {
-        matches!(written, Written::Interrupt(request) if request.expected_turn == turn_1())
-    })
+        f.host.live()[&f.chat.id].stop.is_some()
+            && f.fake.written().iter().any(|written| {
+                matches!(written, Written::Interrupt(request) if request.expected_turn == turn_1())
+            })
     })
     .await;
-    assert!(f.host.live()[&f.chat.id].stop.is_some());
     f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
