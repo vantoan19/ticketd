@@ -1,6 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { test, expect } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, test, expect } from "vitest";
 import { Coverage } from "./Coverage";
+
+afterEach(cleanup);
 
 test("inspect family states, follow the checks and filter the inventory", () => {
   const row = {
@@ -39,7 +41,7 @@ test("inspect family states, follow the checks and filter the inventory", () => 
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "field" },
   });
-  expect(screen.queryByText("dialog")).toBeNull();
+  expect(screen.queryByText("Dialog")).toBeNull();
   expect(
     screen.getByRole("link", { name: "Failed save" }).getAttribute("href"),
   ).toContain("/story/fields--error");
@@ -49,16 +51,51 @@ test("inspect family states, follow the checks and filter the inventory", () => 
   fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
   fireEvent.click(screen.getByRole("checkbox"));
   expect(screen.getByText("Review focus")).toBeTruthy();
-  expect(screen.queryByText("field")).toBeNull();
+  expect(screen.queryByText("Field")).toBeNull();
 });
 
 test("the generated inventory loads when available and fresh checkouts explain how to generate it", async () => {
   const { existsSync } = await import("node:fs");
-  const { container, unmount } = render(<Coverage />);
+  const { container } = render(<Coverage />);
   if (existsSync("../../target/catalog-coverage.json")) {
     expect(container.querySelectorAll("article").length).toBeGreaterThan(0);
   } else {
     expect(container.textContent).toContain("npm run coverage");
   }
-  unmount();
+});
+
+test("Coverage finds the Ticket picker by component name or readable label", () => {
+  const row = {
+    section: "Product Components",
+    label: "ticket-picker",
+    id: "tickets--pick",
+    docs: null,
+    source: null,
+    states: [],
+    parts: [],
+    tests: [],
+    review: [],
+    accessibility: true,
+  };
+  const { getByRole, getByText, queryByText } = render(
+    <Coverage
+      report={{
+        rows: [row, { ...row, label: "tag-picker" }],
+        errors: [],
+        other: [],
+      }}
+    />,
+  );
+  for (const value of [
+    "TicketPicker",
+    "ticketPicker",
+    "ticket picker",
+    "ticket-picker",
+    "ticketpicker",
+  ]) {
+    fireEvent.change(getByRole("searchbox"), { target: { value } });
+    expect(getByRole("status").textContent).toContain("1 of 2");
+    expect(getByText("Ticket picker")).toBeTruthy();
+    expect(queryByText("Tag picker")).toBeNull();
+  }
 });
