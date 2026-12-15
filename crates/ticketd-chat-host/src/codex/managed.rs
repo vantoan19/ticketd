@@ -155,27 +155,32 @@ impl ManagedCodex {
         }
         let releases = self.root.join("releases");
         fs::create_dir_all(&releases)?;
-        let stage = tempfile::tempdir_in(&self.root)?;
+        let download_directory = self.root.clone();
         let cancel_download = DownloadGuard::default();
         let canceled = Arc::clone(&cancel_download.0);
         let release = release.clone();
-        let (archive, stage) = tokio::task::spawn_blocking(move || {
-            let archive = download(&release, stage.path(), &canceled)?;
-            Ok::<_, InstallError>((archive, stage))
-        })
-        .await
-        .map_err(io::Error::other)??;
+        let archive =
+            tokio::task::spawn_blocking(move || download(&release, &download_directory, &canceled))
+                .await
+                .map_err(io::Error::other)??;
         if !progress(InstallStage::Verifying) {
             return Err(InstallError::Canceled);
         }
-        let stage = tokio::task::spawn_blocking(move || {
-            extract(archive, stage.path())?;
-            Ok::<_, InstallError>(stage)
+
+        // Windows can keep an executable's directory in use after a version check.
+        // Extract to its final location and publish only by changing the selection file.
+        let id = Uuid::new_v4().to_string();
+        let package = tempfile::Builder::new()
+            .prefix(&id)
+            .rand_bytes(0)
+            .tempdir_in(releases)?;
+        let package = tokio::task::spawn_blocking(move || {
+            extract(archive, package.path())?;
+            Ok::<_, InstallError>(package)
         })
         .await
         .map_err(io::Error::other)??;
-        let package = stage.path().join("package");
-        let executable = package.join(executable_name());
+        let executable = package.path().join(executable_name());
         let version = version_output(&executable, &[])
             .await
             .map_err(|_| InstallError::Version)?;
@@ -190,19 +195,13 @@ impl ManagedCodex {
         if !progress(InstallStage::Activating) {
             return Err(InstallError::Canceled);
         }
-        let id = Uuid::new_v4().to_string();
         let mut selection = NamedTempFile::new_in(&self.root)?;
         selection.write_all(id.as_bytes())?;
         selection.as_file().sync_all()?;
-        // Publish only after the entire verified package is in its immutable location.
-        // A prior runtime can keep using its release directory after selection changes.
-        let destination = releases.join(id);
-        fs::rename(package, &destination)?;
-        if let Err(error) = selection.persist(self.root.join("current")) {
-            // This unique directory was never selected by a Chat.
-            let _ = fs::remove_dir_all(destination);
-            return Err(error.error.into());
-        }
+        selection
+            .persist(self.root.join("current"))
+            .map_err(|error| error.error)?;
+        let _ = package.keep();
         Ok(())
     }
 }
@@ -256,9 +255,7 @@ fn download(release: &Release, path: &Path, canceled: &AtomicBool) -> Result<Fil
     Ok(archive)
 }
 
-fn extract(archive: File, path: &Path) -> Result<(), InstallError> {
-    let package = path.join("package");
-    fs::create_dir(&package)?;
+fn extract(archive: File, package: &Path) -> Result<(), InstallError> {
     let mut archive = tar::Archive::new(GzDecoder::new(archive));
     let mut size = 0u64;
     for entry in archive.entries().map_err(|_| InstallError::Package)? {
@@ -268,7 +265,7 @@ fn extract(archive: File, path: &Path) -> Result<(), InstallError> {
         if size > MAX_EXTRACTED_BYTES || !(kind.is_file() || kind.is_dir()) {
             return Err(InstallError::Package);
         }
-        if !entry.unpack_in(&package)? {
+        if !entry.unpack_in(package)? {
             return Err(InstallError::Package);
         }
     }
