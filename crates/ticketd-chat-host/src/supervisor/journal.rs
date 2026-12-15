@@ -507,6 +507,11 @@ impl Supervisor {
                                 self.supersede_queue_resume();
                                 self.views.cancel_attaches();
                                 self.pending_shutdown = Some(why);
+                                if why == StopReason::TimeLimit
+                                    && let Some(unattended) = &self.unattended
+                                {
+                                    self.pending_shutdown_save = Some(unattended.begin_shutdown_save());
+                                }
                                 let claimed = lease.swap(true, Ordering::SeqCst);
                                 let cleanup = Box::pin(self.stop_runtime(why)).await;
                                 if !claimed {

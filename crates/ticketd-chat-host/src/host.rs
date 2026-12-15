@@ -1823,13 +1823,13 @@ impl ChatHost {
                     if !prompt_settled_by_takeover
                         && let Some(message_id) = unattended.first_message.get()
                     {
-                        let saved = match unattended.shutdown_save.get() {
-                            Some(Ok(position)) => host
-                                .wait_for_unattended_save(*position, generation)
+                        let saved = match unattended.shutdown_position().await {
+                            Ok(Some(position)) => host
+                                .wait_for_unattended_save(position, generation)
                                 .await
                                 .is_ok(),
-                            Some(Err(_)) => false,
-                            None => true,
+                            Err(_) => false,
+                            Ok(None) => true,
                         };
                         if saved {
                             host.set_aside_first_prompt(&chat_id, message_id, why, generation)

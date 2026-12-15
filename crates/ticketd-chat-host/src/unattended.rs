@@ -14,6 +14,9 @@ use crate::host::{Activity, ChatHost, ChatLive, ChatProblem, HostError};
 use crate::supervisor::{Command, CommandSender};
 use crate::{ProblemKind, StopReason, TurnEnding, Unattended};
 
+type ShutdownSave = Option<Result<u64, String>>;
+pub(crate) type ShutdownSaveSender = watch::Sender<ShutdownSave>;
+
 /// The registration shared by the Automation waiter and its supervisor.
 pub(crate) struct UnattendedChat {
     pub(crate) settings: Unattended,
@@ -23,7 +26,7 @@ pub(crate) struct UnattendedChat {
     pub(crate) turned_off: watch::Sender<bool>,
     pub(crate) turn_id: OnceLock<String>,
     pub(crate) ending: OnceLock<ObservedEnd>,
-    pub(crate) shutdown_save: OnceLock<Result<u64, String>>,
+    shutdown_save: OnceLock<watch::Receiver<ShutdownSave>>,
 }
 
 /// The first terminal observation of this registration's Turn, fenced by its
@@ -51,6 +54,24 @@ impl UnattendedChat {
             ending: OnceLock::new(),
             shutdown_save: OnceLock::new(),
         })
+    }
+
+    pub(crate) fn begin_shutdown_save(&self) -> ShutdownSaveSender {
+        let (finish, saved) = watch::channel(None);
+        let _ = self.shutdown_save.set(saved);
+        finish
+    }
+
+    pub(crate) async fn shutdown_position(&self) -> Result<Option<u64>, HostError> {
+        let Some(mut saved) = self.shutdown_save.get().cloned() else {
+            return Ok(None);
+        };
+        let position = saved
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| HostError::StorageFailed("Chat journal admission did not finish.".into()))?
+            .clone();
+        position.transpose().map_err(HostError::StorageFailed)
     }
 }
 
@@ -128,15 +149,9 @@ impl ChatHost {
             return Ok(TurnEnd::TakenOver);
         }
         if matches!(ended, Ok(ref end) if !matches!(end, TurnEnd::TakenOver | TurnEnd::Stopped(_)))
-            && let Some(save) = unattended.shutdown_save.get()
+            && let Some(position) = unattended.shutdown_position().await?
         {
-            self.wait_for_unattended_save(
-                *save
-                    .as_ref()
-                    .map_err(|detail| HostError::StorageFailed(detail.clone()))?,
-                generation,
-            )
-            .await?;
+            self.wait_for_unattended_save(position, generation).await?;
         }
         self.wait_for_takeover(chat_id, generation).await;
         ended

@@ -554,6 +554,7 @@ pub(crate) struct Supervisor {
     board: Arc<Board>,
     commands: CommandMailbox,
     pending_shutdown: Option<StopReason>,
+    pending_shutdown_save: Option<crate::unattended::ShutdownSaveSender>,
     accepted_stop_epoch: u64,
     stop_revision: u64,
     done: mpsc::UnboundedSender<Done>,
@@ -722,6 +723,7 @@ impl Supervisor {
             board,
             commands,
             pending_shutdown: None,
+            pending_shutdown_save: None,
             accepted_stop_epoch: 0,
             stop_revision: 0,
             done,
@@ -807,23 +809,35 @@ impl Supervisor {
                         if self.saving() {
                             let _ = self.wait_for_save_bounded().await;
                         }
-                        if self.admission_running() || self.journal.rechecking_admission() {
+                        let wait_for_timeout_admission = why == StopReason::TimeLimit
+                            && self.unattended.is_some()
+                            && self.journal.failure().is_none()
+                            && self.journal.waiting_for_admission();
+                        if (!wait_for_timeout_admission && self.admission_running())
+                            || self.journal.rechecking_admission()
+                        {
                             let reason = unconfirmed.get_or_insert_with(String::new);
                             if !reason.is_empty() {
                                 reason.push_str(". ");
                             }
                             reason.push_str("the Chat journal operation was still running at shutdown");
                         }
-                        if let Some(unattended) = &self.unattended {
-                            let save = self.journal.failure().cloned().or_else(|| {
-                                self.journal.waiting_for_admission().then(|| {
-                                    "Chat history is still waiting for the local journal.".into()
-                                })
+                        let pending_save = self.unattended.as_ref().and_then(|unattended| {
+                            let finish = self.pending_shutdown_save.take()
+                                .unwrap_or_else(|| unattended.begin_shutdown_save());
+                            let save = (!wait_for_timeout_admission).then(|| {
+                                let failure = self.journal.failure().cloned().or_else(|| {
+                                    self.journal.waiting_for_admission().then(|| {
+                                        "Chat history is still waiting for the local journal.".into()
+                                    })
+                                });
+                                failure.map_or(Ok(self.journal.accepted_position()), Err)
                             });
-                            let _ = unattended
-                                .shutdown_save
-                                .set(save.map_or(Ok(self.journal.accepted_position()), Err));
-                        }
+                            if save.is_some() {
+                                finish.send_replace(save);
+                            }
+                            wait_for_timeout_admission.then_some(finish)
+                        });
                         if why == StopReason::TurnedOff && !self.finish_unattended_shutdown(why).await {
                             let reason = unconfirmed.get_or_insert_with(String::new);
                             if !reason.is_empty() {
@@ -864,10 +878,24 @@ impl Supervisor {
                             }
                             reason.push_str("the Chat history read was still running at shutdown");
                         }
+                        let (reply, admission) = if let Some(finish) = pending_save {
+                            // The Harness has closed. The run still needs the real journal position.
+                            let _ = reply.send(unconfirmed.take());
+                            let result = self.wait_for_admission().await
+                                .map(|()| self.journal.accepted_position())
+                                .map_err(|error| error.to_string());
+                            (None, Some((finish, result)))
+                        } else {
+                            (Some(reply), None)
+                        };
                         self.board.report(&self.chat_id, self.number, None);
                         self.commands.close();
                         drop(self);
-                        let _ = reply.send(unconfirmed);
+                        if let Some((finish, result)) = admission {
+                            finish.send_replace(Some(result));
+                        } else if let Some(reply) = reply {
+                            let _ = reply.send(unconfirmed);
+                        }
                         return;
                     }
                     Some(routed) => {

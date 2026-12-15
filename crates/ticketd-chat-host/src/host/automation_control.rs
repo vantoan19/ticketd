@@ -449,14 +449,8 @@ impl ChatHost {
             } else {
                 false
             };
-            if let Some(save) = owner.shutdown_save.get() {
-                host.wait_for_unattended_save(
-                    *save
-                        .as_ref()
-                        .map_err(|detail| HostError::StorageFailed(detail.clone()))?,
-                    generation,
-                )
-                .await?;
+            if let Some(position) = owner.shutdown_position().await? {
+                host.wait_for_unattended_save(position, generation).await?;
             }
             if agent_chat != chat_id
                 && let Some(message_id) = owner.first_message.get()

@@ -755,6 +755,10 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
     )
     .await;
     let writer = hold_workspace_writer(&f);
+    // Keep the ending out of the journal as well as the Workspace until after close.
+    let journal_writer =
+        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal_writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     tokio::time::advance(Duration::from_secs(4 * 60)).await;
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
     assert!(!interrupted(&f));
@@ -765,11 +769,22 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
     )
     .await;
     f.end_turn(TurnOutcome::Interrupted).await;
+    eventually_with(
+        || {
+            f.fake
+                .written()
+                .iter()
+                .any(|entry| matches!(entry, Written::Close(_)))
+        },
+        || describe("the stopped harness to close while both writers hold their locks"),
+    )
+    .await;
     tokio::time::advance(ticketd_chat_host::CLOSE_TIMEOUT * 2).await;
     tokio::task::yield_now().await;
     assert!(f.first_turn_ending().is_none());
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
 
+    journal_writer.execute_batch("COMMIT").unwrap();
     writer.execute_batch("COMMIT").unwrap();
     eventually_with(
         || f.runs()[0].status == AutomationRunStatus::NeedsAttention,
