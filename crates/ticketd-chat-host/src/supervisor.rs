@@ -569,6 +569,7 @@ pub(crate) struct Supervisor {
     task_output: Vec<(String, Option<String>, String, u64)>,
     /// Retained run IDs for rejecting stale frames without reading the Workspace.
     task_runs: HashMap<String, ChatBackgroundTaskRuns>,
+    task_ends_before_start: HashMap<String, Option<String>>,
     /// Direct sub-agents that finished with no turn running and have not been told to the
     /// main agent, for a harness that never resumes it by itself.
     unreported: Vec<Finished>,
@@ -806,6 +807,7 @@ impl Supervisor {
             background_tasks: HashMap::new(),
             task_output: Vec::new(),
             task_runs: HashMap::new(),
+            task_ends_before_start: HashMap::new(),
             unreported: Vec::new(),
             wake_after: None,
             wake_polled: Instant::now(),

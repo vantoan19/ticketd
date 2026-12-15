@@ -260,12 +260,14 @@ impl ChatBackgroundTaskRuns {
     }
 
     pub fn end(&mut self, incoming: Option<String>) {
-        if matches!(
-            classify_run(&self.run_id, &incoming, |run| self
-                .earlier_runs
-                .contains(run)),
-            Run::Current
-        ) {
+        if !self.ended
+            && matches!(
+                classify_run(&self.run_id, &incoming, |run| self
+                    .earlier_runs
+                    .contains(run)),
+                Run::Current
+            )
+        {
             self.observe_run(incoming.as_deref());
             self.ended = true;
         }

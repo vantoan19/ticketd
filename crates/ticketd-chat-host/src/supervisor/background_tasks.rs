@@ -138,6 +138,7 @@ impl Supervisor {
         let native = start.task.0.clone();
         let turn_id = self.active.as_ref().map(|active| active.turn_id.clone());
         let owner = start.owner.map(|owner| owner.0);
+        self.task_ends_before_start.remove(&native);
         let announced_run = start.run.clone();
         self.record(vec![ChatObservation::BackgroundTaskStarted {
             native_id: native.clone(),
@@ -350,7 +351,11 @@ impl Supervisor {
         if let Some(run) = settled {
             self.background_tasks.remove(&native);
             // Until the end is written, a list taken before it still names the task.
-            self.task_runs.entry(native).or_default().end(run);
+            if let Some(known) = self.task_runs.get_mut(&native) {
+                known.end(run);
+            } else {
+                self.task_ends_before_start.insert(native, run);
+            }
         }
     }
 
@@ -372,6 +377,15 @@ impl Supervisor {
                 .task_runs
                 .get(&start.task.0)
                 .is_some_and(|stored| stored.ignores_snapshot(start.run.as_deref()))
+                && !self
+                    .task_ends_before_start
+                    .get(&start.task.0)
+                    .is_some_and(|ended| {
+                        start
+                            .run
+                            .as_ref()
+                            .is_none_or(|run| ended.as_ref() == Some(run))
+                    })
             {
                 self.task_started(start, run);
             }
@@ -681,6 +695,7 @@ impl Supervisor {
         }
         self.background_tasks.clear();
         self.task_runs.clear();
+        self.task_ends_before_start.clear();
         self.task_output.clear();
     }
 }
