@@ -13,4 +13,6 @@ on the main branch. To inspect local edits, open
 
 Run `npm test --workspace @ticketd/design-system` for the story and component
 checks. Run `npm run build:design-system` to build the local site in
-`apps/design-system/dist`. Neither the desktop build nor the public docs publish it.
+`apps/design-system/dist`. The build writes its checkout commit to
+`dist/revision.txt`. Local uncommitted edits appear in the build but have no
+commit of their own. Neither the desktop build nor the public docs publish it.

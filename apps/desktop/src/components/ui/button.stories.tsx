@@ -26,6 +26,8 @@ const meta = {
     onClick: fn(),
   },
   argTypes: {
+    disabled: { control: "inline-radio", options: [false, true] },
+    busy: { control: "inline-radio", options: [false, true] },
     children: { name: "Label", control: "text" },
     variant: {
       control: "select",
