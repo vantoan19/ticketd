@@ -1661,7 +1661,7 @@ pub(crate) fn retain_connections(
         let mut upgraded = Connection::open_in_memory()?;
         crate::backup::copy(current, &mut upgraded)?;
         let version = upgraded.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        crate::format::migrate(&mut upgraded, version)?;
+        crate::workspace_storage::SCHEMA.migrate(&mut upgraded, version)?;
         return retain_connections(restored, &upgraded);
     }
     let has_connections: bool = current.query_row(
@@ -1699,7 +1699,7 @@ pub(crate) fn retain_connections(
             && !crate::backup::table_exists(restored, "source_secret_references")?)
     {
         let version = restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        crate::format::migrate(restored, version)?;
+        crate::workspace_storage::SCHEMA.migrate(restored, version)?;
     }
     if has_github_settings {
         github_integration::forget_device_settings(restored)?;

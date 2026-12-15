@@ -289,7 +289,7 @@ fn check_backup_file(connection: &Connection, ladder: Ladder) -> Result<BackupCh
                 tables: vec!["workspace_migrations".into()],
             });
         }
-        match crate::format::recorded_migrations(connection) {
+        match crate::workspace_storage::SCHEMA.recorded_migrations(connection) {
             Ok(applied) => Some(applied),
             Err(Error::UnknownWorkspaceMigration(_)) => {
                 return Ok(BackupCheck::NewerFormat {
@@ -375,7 +375,7 @@ pub(crate) fn open_backup(path: &Path) -> Result<Connection, Error> {
         }
         other => other.into(),
     })?;
-    crate::session::configure(&connection)?;
+    crate::workspace_storage::configure(&connection)?;
     connection.execute_batch("BEGIN")?;
     Ok(connection)
 }

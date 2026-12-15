@@ -162,7 +162,7 @@ impl Workspace {
         open: impl FnOnce() -> Result<WorkspaceGuard, Error>,
         started: impl FnOnce(),
     ) -> Result<DailyRestorePointOutcome, Error> {
-        let path = crate::backup::resolve(path.as_ref())?;
+        let path = crate::workspace_lock::resolve(path.as_ref())?;
         let folder = points_folder(&path);
         let now = Local::now().fixed_offset();
         if folder.is_dir() {
