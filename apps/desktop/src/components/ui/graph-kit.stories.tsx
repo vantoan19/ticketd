@@ -41,9 +41,7 @@ function Dependencies({
           key={ticket.reference}
           reference={ticket.reference}
           title={ticket.title}
-          aria-label={
-            ticket.reference + " " + ticket.title + ", " + ticket.meta
-          }
+          aria-label={`${ticket.reference} ${ticket.meta} ${ticket.title}`}
           icon={<Ticket />}
           aria-pressed={selected === ticket}
           selected={selected === ticket}
@@ -125,6 +123,7 @@ function Dependencies({
         <GraphPanelSection title={first ? "Blocks" : "Blocked by"} count={1}>
           <GraphRow
             icon={<Ticket />}
+            label={`${related.reference} ${related.meta} ${related.title}`}
             reference={related.reference}
             title={related.title}
             caption={related.meta}
