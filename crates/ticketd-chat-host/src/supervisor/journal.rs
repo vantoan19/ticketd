@@ -304,13 +304,6 @@ impl Supervisor {
         result
     }
 
-    pub(super) fn write_input<T>(
-        &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.write_input_within(Duration::ZERO, call)
-    }
-
     pub(super) async fn read_user_input<T: Send + 'static>(
         &mut self,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
@@ -389,22 +382,6 @@ impl Supervisor {
         };
         self.journal.input_checkout = None;
         completed.map_err(|_| HostError::Quitting)?
-    }
-
-    pub(super) fn write_input_within<T>(
-        &mut self,
-        timeout: Duration,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.views.history_changed();
-        let result = self.core(|workspace| workspace.try_chat_write_within(timeout, call));
-        if let Err(error) = &result
-            && error.kind() != FailureKind::WorkspaceLocked
-            && !is_refusal(error)
-        {
-            self.mark_storage_failed(error);
-        }
-        result
     }
 
     pub(super) fn mark_storage_failed(&mut self, error: &Error) {
