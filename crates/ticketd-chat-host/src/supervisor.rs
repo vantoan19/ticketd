@@ -7744,7 +7744,7 @@ mod tests {
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
         let first = supervisor.finished.recv().await.unwrap();
         assert!(
-            matches!(first, Done::Context { silent_link_seq: Some(seq), .. } if seq == first_seq)
+            matches!(first, Done::Context { generation: runtime, silent_link_seq: Some(seq), .. } if runtime == generation && seq == first_seq)
         );
 
         // Even if another CLI unlink arrives mid-read and Done::Context returns the same
