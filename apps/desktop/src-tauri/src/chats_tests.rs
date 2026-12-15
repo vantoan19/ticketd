@@ -4983,6 +4983,7 @@ async fn a_message_whose_session_did_not_open_is_back_in_the_queue() {
 async fn contact_lost_mid_turn_is_told_once() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::TextDelta {
         turn: turn(),
         item: NativeItemId::new("m1"),
@@ -4990,7 +4991,7 @@ async fn contact_lost_mid_turn_is_told_once() {
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
 
     let (opened, _) = f.open(&id).await;
     let markers = opened

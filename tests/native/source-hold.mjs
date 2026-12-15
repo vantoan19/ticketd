@@ -118,9 +118,20 @@ try {
     await click(settingsPage("ticket-sources"));
     await click(`//tbody//button[.//span[normalize-space(text())="${name}"]]`);
 
-    const status = await browser.$(delayed);
-    await status.waitForDisplayed({ timeout: 15000 });
-    assert.equal(await status.getText(), `${name} sync is delayed`);
+    const expectedStatus = `${name} sync is delayed`;
+    await browser.waitUntil(
+      async () => {
+        const status = await browser.$(delayed);
+        return (
+          (await status.isDisplayed()) &&
+          (await status.getText()) === expectedStatus
+        );
+      },
+      {
+        timeout: 15000,
+        timeoutMsg: `The connection did not show ${expectedStatus}`,
+      },
+    );
     const sync = await browser.$(syncSection);
     const action = await browser.$(syncNow);
     await action.waitForEnabled();

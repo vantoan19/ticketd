@@ -611,6 +611,9 @@ impl Supervisor {
             .is_some_and(|at| at <= Instant::now());
         if !due
             || self.sub_agents.unreported.is_empty()
+            // A command can arrive while the queue read is on the blocking pool.
+            || !self.commands.ordinary.is_empty()
+            || !self.commands.control.is_empty()
             || chat.queue_paused
             || self.unattended.is_some()
             || self.shutting_down
