@@ -102,7 +102,7 @@ test("rust --no-doc skips doc-tests, and only applies to rust", () => {
 test("rust uses the ci nextest profile when CI is set", () => {
   const { calls } = run(["rust", "--partition=3/3"], { env: { CI: "true" } });
   assert.deepEqual(calls, [
-    "cargo nextest run --workspace --locked --profile ci --partition hash:3/3",
+    "cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:3/3",
   ]);
 });
 
@@ -165,11 +165,29 @@ test("clippy runs on its own", () => {
   );
 });
 
-test("ui partition k/n becomes a vitest shard in every workspace", () => {
-  const { status, calls } = run(["ui", "--partition", "2/3"]);
-  assert.equal(status, 0);
-  assert.deepEqual(calls, [
-    "npm run test --workspaces -- --shard 2/3 --passWithNoTests",
+test("ui shards every workspace except the single-file Claude bridge, which runs once", () => {
+  const { workspaces } = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  const bridge = "apps/chat-bridge-claude";
+  const sharded = workspaces
+    .filter((workspace) => workspace !== bridge)
+    .map((workspace) => `--workspace ${workspace}`)
+    .join(" ");
+  const first = run(["ui", "--partition", "1/3"]);
+  assert.equal(first.status, 0);
+  assert.deepEqual(first.calls, [
+    `npm run test ${sharded} -- --shard 1/3`,
+    `npm test --workspace ${bridge}`,
+  ]);
+  const second = run(["ui", "--partition", "2/3"]);
+  assert.equal(second.status, 0);
+  assert.deepEqual(second.calls, [`npm run test ${sharded} -- --shard 2/3`]);
+});
+
+test("custom ui partitions allow shards larger than a workspace's file count", () => {
+  assert.deepEqual(run(["ui", "--partition", "7/8"]).calls, [
+    "npm run test --workspaces -- --shard 7/8 --passWithNoTests",
   ]);
 });
 

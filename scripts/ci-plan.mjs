@@ -49,6 +49,12 @@ const rules = [
   { match: startsWith("apps/desktop/"), ...DESKTOP },
   // The website is an npm workspace; its tests and Pages check run in the frontend shards.
   { match: startsWith("apps/docs/"), ...FRONTEND },
+  // The desktop opener permission test reads the bundled Linear shortcut URL.
+  {
+    match: oneOf("crates/ticketd-source-linear/description.json"),
+    ...RUST,
+    frontend: true,
+  },
   { match: startsWith("crates/"), ...RUST },
   // skills/ticketd/SKILL.md is embedded by ticketd-core (agent_skills.rs).
   { match: startsWith("skills/"), ...RUST },
