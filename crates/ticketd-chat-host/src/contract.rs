@@ -1473,6 +1473,30 @@ pub trait HarnessAdapter: Send + Sync {
     /// Probes the installation, login and capabilities without starting a session.
     async fn inspect(&self) -> Inspection;
 
+    /// Device-local named profiles available for tracking, and the configured default.
+    fn usage_profiles(&self) -> (Vec<uuid::Uuid>, Option<uuid::Uuid>) {
+        (Vec::new(), None)
+    }
+
+    /// Installation facts shared by a harness with multiple local accounts.
+    async fn inspect_installation(&self) -> Option<Inspection> {
+        None
+    }
+
+    /// Checks one login against the shared installation.
+    async fn inspect_login(
+        &self,
+        _executable: &std::path::Path,
+        _account_id: Option<uuid::Uuid>,
+    ) -> LoginState {
+        LoginState::Unknown
+    }
+
+    /// Reads usage for a verified named account without opening a Chat.
+    async fn read_profile_usage(&self, _account_id: uuid::Uuid) -> HarnessUsage {
+        HarnessUsage::empty(UsageState::NotReported)
+    }
+
     /// Reads the harness's account and usage without opening a Chat.
     async fn read_usage(&self) -> HarnessUsage {
         HarnessUsage::empty(UsageState::NotReported)

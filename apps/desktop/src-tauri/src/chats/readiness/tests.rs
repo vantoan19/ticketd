@@ -170,3 +170,376 @@ async fn invalidation_discards_an_obsolete_probe_before_it_can_publish() {
     }
     assert!(updates.try_recv().is_err());
 }
+
+type ProfileProbe = (Option<Uuid>, oneshot::Sender<ticketd_chat_host::LoginState>);
+type UsageProbe = (
+    Option<Uuid>,
+    oneshot::Sender<ticketd_chat_host::HarnessUsage>,
+);
+
+struct ProfileAdapter {
+    profiles: Mutex<(Vec<Uuid>, Option<Uuid>)>,
+    installs: AtomicU64,
+    logins: mpsc::UnboundedSender<ProfileProbe>,
+    usage: mpsc::UnboundedSender<UsageProbe>,
+    runtimes: HashMap<Uuid, ticketd_chat_host::testing::FakeAdapter>,
+}
+
+impl HarnessAdapter for ProfileAdapter {
+    fn harness(&self) -> Harness {
+        &CODEX
+    }
+
+    fn usage_profiles(&self) -> (Vec<Uuid>, Option<Uuid>) {
+        lock(&self.profiles).clone()
+    }
+
+    fn inspect<'a, 'async_trait>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Inspection> + Send + 'async_trait>>
+    where
+        'a: 'async_trait,
+        Self: 'async_trait,
+    {
+        panic!("Codex login checks share installation facts")
+    }
+
+    fn inspect_installation<'a, 'async_trait>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Option<Inspection>> + Send + 'async_trait>>
+    where
+        'a: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            self.installs.fetch_add(1, Ordering::Relaxed);
+            Some(Inspection::Installed {
+                executable: PathBuf::from("fixture-codex"),
+                version: Some("codex 0.172.0".to_owned()),
+                login: ticketd_chat_host::LoginState::Unknown,
+                capabilities: ticketd_chat_host::Capabilities {
+                    steering: ticketd_chat_host::Capability::Unknown {
+                        reason: String::new(),
+                    },
+                },
+            })
+        })
+    }
+
+    fn inspect_login<'a, 'b, 'async_trait>(
+        &'a self,
+        _path: &'b std::path::Path,
+        id: Option<Uuid>,
+    ) -> Pin<Box<dyn Future<Output = ticketd_chat_host::LoginState> + Send + 'async_trait>>
+    where
+        'a: 'async_trait,
+        'b: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let (done, result) = oneshot::channel();
+            self.logins.send((id, done)).unwrap();
+            result.await.unwrap()
+        })
+    }
+
+    fn read_profile_usage<'a, 'async_trait>(
+        &'a self,
+        id: Uuid,
+    ) -> Pin<Box<dyn Future<Output = ticketd_chat_host::HarnessUsage> + Send + 'async_trait>>
+    where
+        'a: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(self.read(Some(id)))
+    }
+
+    fn read_usage<'a, 'async_trait>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = ticketd_chat_host::HarnessUsage> + Send + 'async_trait>>
+    where
+        'a: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(self.read(None))
+    }
+
+    fn open<'a, 'async_trait>(
+        &'a self,
+        request: OpenRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<OpenedRuntime, Problem>> + Send + 'async_trait>>
+    where
+        'a: 'async_trait,
+        Self: 'async_trait,
+    {
+        self.runtimes[&request.codex_account.as_ref().unwrap().id].open(request)
+    }
+}
+
+impl ProfileAdapter {
+    async fn read(&self, id: Option<Uuid>) -> ticketd_chat_host::HarnessUsage {
+        let (done, result) = oneshot::channel();
+        self.usage.send((id, done)).unwrap();
+        result.await.unwrap()
+    }
+}
+
+fn usage(used: f64) -> ticketd_chat_host::HarnessUsage {
+    use ticketd_chat_host::{HarnessUsage, UsageScope, UsageState, UsageWindow};
+    let mut reading = HarnessUsage::empty(UsageState::Reported);
+    reading.identity = Some("fixture".to_owned());
+    reading.read_at = Some(1);
+    reading.windows.push(UsageWindow {
+        label: "Weekly".to_owned(),
+        used_percent: used,
+        resets_at: None,
+        scope: Some(UsageScope::Account),
+    });
+    reading
+}
+
+#[tokio::test(start_paused = true)]
+async fn named_profiles_refresh_independently_and_force_checks_the_idle_account() {
+    use ticketd_chat_host::LoginState::SignedIn;
+
+    let work = Uuid::from_u128(1);
+    let personal = Uuid::from_u128(2);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let (login_tx, mut login_rx) = mpsc::unbounded_channel();
+    let (usage_tx, mut usage_rx) = mpsc::unbounded_channel();
+    let adapter = Arc::new(ProfileAdapter {
+        profiles: Mutex::new((vec![work, personal], Some(work))),
+        installs: AtomicU64::new(0),
+        logins: login_tx,
+        usage: usage_tx,
+        runtimes: [work, personal]
+            .into_iter()
+            .map(|id| (id, ticketd_chat_host::testing::FakeAdapter::codex()))
+            .collect(),
+    });
+    let chats = Chats::new(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![adapter.clone()],
+        Vec::new(),
+        None,
+    );
+    let mut updated = chats.subscribe_readiness();
+    let tracked = chats.track_codex_accounts(HashSet::from([work])).unwrap();
+    assert_eq!(tracked[0].account_id, Some(work));
+    assert!(tracked[0].status.is_none());
+    chats.refresh_due_readiness();
+    let (id, done) = login_rx.recv().await.unwrap();
+    assert_eq!(id, Some(work));
+    assert!(login_rx.try_recv().is_err());
+    done.send(SignedIn).unwrap();
+    assert_eq!(updated.recv().await.unwrap().account_id, Some(work));
+    let host = chats.started_usage_host().unwrap();
+    assert_eq!(chats.ready_usage_targets(&host), [UsageTarget::codex(work)]);
+    host.trigger_target_usage(UsageTarget::codex(work));
+    let (_, old_work) = usage_rx.recv().await.unwrap();
+
+    let forcing = {
+        let chats = chats.clone();
+        tokio::spawn(async move { chats.force_refresh_harnesses().await.unwrap() })
+    };
+    let mut logins = HashMap::new();
+    for _ in 0..3 {
+        let (id, done) = login_rx.recv().await.unwrap();
+        logins.insert(id, done);
+    }
+    assert_eq!(adapter.installs.load(Ordering::Relaxed), 2);
+    logins
+        .remove(&Some(personal))
+        .unwrap()
+        .send(SignedIn)
+        .unwrap();
+    let (id, done) = usage_rx.recv().await.unwrap();
+    assert_eq!(id, Some(personal));
+    let mut usage_updates = host.subscribe_usage();
+    assert!(done.send(usage(25.0)).is_ok());
+    let personal_update = usage_updates.recv().await.unwrap();
+    assert_eq!(personal_update.account_id, Some(personal));
+    assert_eq!(personal_update.usage.windows[0].used_percent, 25.0);
+    assert!(!forcing.is_finished());
+
+    // A login change starts a new generation while an older usage response is delayed.
+    chats.invalidate_codex_login(Some(work), true, false);
+    assert!(old_work.send(usage(99.0)).is_ok());
+    logins.remove(&Some(work)).unwrap().send(SignedIn).unwrap();
+    logins.remove(&None).unwrap().send(SignedIn).unwrap();
+    let (id, done) = usage_rx.recv().await.unwrap();
+    assert_eq!(id, None);
+    assert!(done.send(usage(50.0)).is_ok());
+    assert_eq!(forcing.await.unwrap().len(), 3);
+    assert!(
+        host.cached_usages()
+            .iter()
+            .all(|update| update.account_id != Some(work))
+    );
+
+    chats.invalidate_codex_login(Some(work), false, false);
+    *lock(&adapter.profiles) = (vec![work, personal], Some(personal));
+    chats.track_codex_accounts(HashSet::new()).unwrap();
+    tokio::time::advance(Duration::from_secs(3 * 60)).await;
+    assert_eq!(
+        host.due_usage_targets(&chats.ready_usage_targets(&host), Instant::now())
+            .len(),
+        2
+    );
+    assert!(chats.refresh_due_readiness().unwrap() > Instant::now());
+    assert!(login_rx.try_recv().is_err());
+
+    // The 15-minute login clock is independent of the 3-minute usage clock.
+    tokio::time::advance(Duration::from_secs(12 * 60)).await;
+    chats.refresh_due_readiness();
+    let mut due = HashSet::new();
+    for _ in 0..2 {
+        let (id, reply) = login_rx.recv().await.unwrap();
+        due.insert(id);
+        reply.send(SignedIn).unwrap();
+    }
+    assert_eq!(due, HashSet::from([Some(personal), None]));
+    assert!(login_rx.try_recv().is_err());
+
+    let mut chats_by_account = HashMap::new();
+    for (id, name) in [(work, "Work"), (personal, "Personal")] {
+        let account = ticketd_core::CodexAccount {
+            id,
+            name: name.to_owned(),
+        };
+        let saved = chats
+            .workspace()
+            .unwrap()
+            .create_chat_for_first_message(
+                &Uuid::new_v4().to_string(),
+                ticketd_core::NewChat {
+                    title: Some(name.to_owned()),
+                    harness: "codex".to_owned(),
+                    execution_folder: dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: vec![],
+                },
+                ticketd_core::ChatStartPicks {
+                    codex_account: Some(&account),
+                    ..Default::default()
+                },
+                "Start checking",
+                &[],
+            )
+            .unwrap();
+        host.send(&saved.id, None, "Start checking", SendMode::Auto)
+            .await
+            .unwrap();
+        chats_by_account.insert(id, saved.id);
+    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while host.live().values().filter(|live| live.running).count() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    chats.refresh_due_readiness();
+    let (id, reply) = login_rx.recv().await.unwrap();
+    assert_eq!(
+        id,
+        Some(work),
+        "a background Chat keeps its own account eligible after changing the default"
+    );
+    reply.send(SignedIn).unwrap();
+
+    let work_chat = &chats_by_account[&work];
+    let final_turn = ticketd_chat_host::EventKind::TurnEnded {
+        turn: ticketd_chat_host::NativeTurnId::new("turn-1"),
+        outcome: ticketd_chat_host::TurnOutcome::Failed(Problem {
+            kind: ProblemKind::QuotaExhausted,
+            message: "Fixture reached the Work limit".to_owned(),
+            detail: None,
+            resets_at: None,
+        }),
+        submissions: Vec::new(),
+    };
+    assert!(adapter.runtimes[&work].emit(final_turn).await);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if chats
+                .workspace()
+                .unwrap()
+                .chat_latest_turn(work_chat)
+                .ok()
+                .flatten()
+                .is_some_and(|turn| turn.state == ChatTurnState::Failed)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let check_again = {
+        let chats = chats.clone();
+        let work_chat = work_chat.clone();
+        tokio::spawn(async move { chats.check_again(&work_chat).await })
+    };
+    let (rechecked_id, reply) = login_rx.recv().await.unwrap();
+    assert_eq!(rechecked_id, Some(work));
+    reply.send(SignedIn).unwrap();
+    let (reread_id, done) = usage_rx.recv().await.unwrap();
+    assert_eq!(reread_id, Some(work));
+    assert!(done.send(usage(9.0)).is_ok());
+    check_again.await.unwrap().unwrap();
+
+    let replacement = Uuid::from_u128(3);
+    *lock(&adapter.profiles) = (vec![personal, replacement], Some(personal));
+    chats.invalidate_codex_login(Some(work), false, true);
+    let accounts = chats
+        .track_codex_accounts(HashSet::from([work, replacement]))
+        .unwrap();
+    assert!(
+        accounts
+            .iter()
+            .any(|account| account.account_id == Some(work) && account.removed)
+    );
+    assert!(
+        accounts
+            .iter()
+            .any(|account| account.account_id == Some(replacement) && account.status.is_none())
+    );
+    assert!(
+        !host
+            .cached_usages()
+            .iter()
+            .any(|update| update.account_id == Some(work))
+    );
+    assert_eq!(
+        chats
+            .workspace()
+            .unwrap()
+            .chat(work_chat)
+            .unwrap()
+            .codex_account
+            .unwrap()
+            .id,
+        work
+    );
+
+    let path = dir.path().join("workspace.sqlite3");
+    let restarted = Chats::new(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![adapter],
+        Vec::new(),
+        None,
+    );
+    assert!(restarted.cached_usages().is_empty());
+    assert!(
+        restarted
+            .track_codex_accounts(HashSet::from([replacement]))
+            .unwrap()[0]
+            .status
+            .is_none()
+    );
+}

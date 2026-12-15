@@ -1,4 +1,5 @@
-use std::sync::{Mutex, PoisonError};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::{AppHandle, State, Url, ipc::Channel};
 use tauri_plugin_opener::OpenerExt;
@@ -8,6 +9,8 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::chat_commands::ChatBridge;
+use crate::chats::ChatFailure;
+use crate::chats::{Chats, HarnessReadiness};
 
 type ActiveAttempt = (Uuid, Option<oneshot::Sender<()>>);
 
@@ -25,6 +28,25 @@ impl Drop for SignInLease<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+    }
+}
+
+struct LoginCheck {
+    chats: Arc<Chats>,
+    account_id: Option<Uuid>,
+}
+
+impl LoginCheck {
+    fn pause(chats: Arc<Chats>, account_id: Option<Uuid>) -> Self {
+        chats.invalidate_codex_login(account_id, true, false);
+        Self { chats, account_id }
+    }
+}
+
+impl Drop for LoginCheck {
+    fn drop(&mut self) {
+        self.chats
+            .invalidate_codex_login(self.account_id, false, false);
     }
 }
 
@@ -69,6 +91,7 @@ pub async fn codex_sign_in(
     let adapter = CodexAdapter::new();
     if let Some(id) = account_id {
         let accounts = local_accounts()?;
+        let _check = LoginCheck::pause(bridge.chats(), Some(id));
         Ok(accounts
             .sign_in_again(adapter, id, cancel, open_browser)
             .await)
@@ -86,9 +109,8 @@ pub async fn codex_sign_in(
                 }
             })
     } else {
-        let outcome = adapter.sign_in(cancel, open_browser).await;
-        bridge.chats().invalidate_harness_readiness("codex");
-        Ok(outcome)
+        let _check = LoginCheck::pause(bridge.chats(), None);
+        Ok(adapter.sign_in(cancel, open_browser).await)
     }
 }
 
@@ -111,14 +133,20 @@ pub fn codex_default_account() -> Result<Option<Uuid>, &'static str> {
 }
 
 #[tauri::command]
-pub fn codex_set_default_account(account_id: Option<Uuid>) -> Result<(), &'static str> {
+pub fn codex_set_default_account(
+    bridge: State<'_, ChatBridge>,
+    account_id: Option<Uuid>,
+) -> Result<(), &'static str> {
     local_accounts()?
         .set_default(account_id)
-        .map_err(|_| "Could not set the default Codex account.")
+        .map_err(|_| "Could not set the default Codex account.")?;
+    bridge.chats().notify_usage_activity();
+    Ok(())
 }
 
 #[tauri::command]
 pub fn codex_remove_account(
+    bridge: State<'_, ChatBridge>,
     state: State<'_, CodexSignInState>,
     account_id: Uuid,
 ) -> Result<(), &'static str> {
@@ -126,9 +154,22 @@ pub fn codex_remove_account(
     if active.is_some() {
         return Err("Finish or cancel Codex sign-in before removing an account.");
     }
-    local_accounts()?
+    let accounts = local_accounts()?;
+    let chats = bridge.chats();
+    chats.invalidate_codex_login(Some(account_id), true, false);
+    let result = accounts
         .remove(account_id)
-        .map_err(|_| "Could not remove the Codex account.")
+        .map_err(|_| "Could not remove the Codex account.");
+    chats.invalidate_codex_login(Some(account_id), false, result.is_ok());
+    result
+}
+
+#[tauri::command]
+pub(crate) fn codex_track_accounts(
+    bridge: State<'_, ChatBridge>,
+    account_ids: HashSet<Uuid>,
+) -> Result<Vec<HarnessReadiness>, ChatFailure> {
+    bridge.chats().track_codex_accounts(account_ids)
 }
 
 #[tauri::command]

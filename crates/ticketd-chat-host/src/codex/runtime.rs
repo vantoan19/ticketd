@@ -602,6 +602,17 @@ pub(super) fn account_identity(reply: &Value) -> Option<String> {
 /// No session or turn is needed to read an account's usage. Check the account
 /// again after the rate-limit request, which takes a network round trip.
 pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
+    read_usage(io, options, None).await
+}
+
+pub(super) async fn probe_profile_usage(io: Io, options: Options, expected: &str) -> HarnessUsage {
+    read_usage(io, options, Some(expected)).await
+}
+
+async fn read_usage(io: Io, options: Options, expected: Option<&str>) -> HarnessUsage {
+    let matches_profile = |reply: &Value| {
+        expected.is_none_or(|expected| account_identity(reply).as_deref() == Some(expected))
+    };
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
         connection.initialize(false).await.ok()?;
@@ -615,6 +626,9 @@ pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
             Some(result)
         };
         let before = account().await?;
+        if !matches_profile(&before) {
+            return Some(HarnessUsage::empty(UsageState::SignedOut));
+        }
         if login_state(&before) != LoginState::SignedIn {
             return Some(super::usage::account_usage(&before));
         }
@@ -623,6 +637,9 @@ pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
             .request("account/rateLimits/read", Value::Null)
             .await;
         let after = account().await?;
+        if !matches_profile(&after) {
+            return Some(HarnessUsage::empty(UsageState::SignedOut));
+        }
         if updates != connection.rpc.state().peer.account_updates {
             return None;
         }

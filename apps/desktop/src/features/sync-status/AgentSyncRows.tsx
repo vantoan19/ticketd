@@ -284,18 +284,46 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
           current.length || namedProfiles.length ? (
             <div className="flex flex-col gap-2">
               {current.length > 0 && (
-                <SyncStatusUsageWindows windows={current} now={now} />
+                <div className="flex min-w-0 flex-col gap-1">
+                  {namedProfiles.length > 0 && (
+                    <span className="font-medium">System login</span>
+                  )}
+                  <SyncStatusUsageWindows
+                    windows={current}
+                    now={now}
+                    showRemaining={agent.id === "codex"}
+                  />
+                </div>
               )}
               {namedProfiles.map(({ id, name }) => {
                 const profile = namedAccountAgent(id, profileReadiness);
-                const windows = profile
-                  ? visibleUsageWindows(usage.reading(profile), now)
-                  : [];
+                const reading = profile ? usage.reading(profile) : undefined;
+                const windows = visibleUsageWindows(reading, now);
+                const readAt = reading?.observation?.read_at;
+                const readAge =
+                  readAt != null
+                    ? ago(new Date(readAt * 1000).toISOString(), now)
+                    : null;
+                const old =
+                  readAt != null && now - readAt * 1000 >= USAGE_FRESH_MS;
                 return (
                   <div key={id} className="flex min-w-0 flex-col gap-1">
                     <span className="font-medium wrap-anywhere">{name}</span>
                     {windows.length > 0 ? (
-                      <SyncStatusUsageWindows windows={windows} now={now} />
+                      <>
+                        <span className="text-muted-foreground">
+                          {old ? "Last read" : "Read"} {readAge}
+                          {!online
+                            ? " · Offline"
+                            : reading?.answer !== reading?.observation &&
+                              " · Couldn’t refresh usage"}
+                        </span>
+                        <SyncStatusUsageWindows
+                          windows={windows}
+                          now={now}
+                          showRemaining
+                        />
+                      </>
                     ) : (
                       <CodexAccountUsage agent={profile} usage={usage} />
                     )}

@@ -224,6 +224,80 @@ impl CodexAdapter {
         )
     }
 
+    async fn profile_login(&self, executable: &Path, id: uuid::Uuid) -> crate::LoginState {
+        use crate::LoginState;
+        let Some(accounts) = &self.accounts else {
+            return LoginState::SignedOut;
+        };
+        let Some(adapter) = self.clone().for_account(id) else {
+            return LoginState::SignedOut;
+        };
+        let Some(reply) = adapter.probe_account(executable).await else {
+            return LoginState::Unknown;
+        };
+        let Some(identity) = runtime::account_identity(&reply) else {
+            return LoginState::SignedOut;
+        };
+        match accounts.matches_identity(id, &identity) {
+            Ok(true) => LoginState::SignedIn,
+            Ok(false) => LoginState::SignedOut,
+            Err(_) => LoginState::Unknown,
+        }
+    }
+
+    async fn installation(&self) -> Inspection {
+        let Some(executable) = self.executable().await else {
+            return Inspection::NotInstalled;
+        };
+        let reported = match version_output(&executable, &[]).await {
+            Ok(reported) => reported,
+            Err(reason) => return Inspection::ProbeFailed { reason },
+        };
+        let version = Some(reported.trim().to_owned());
+        if discovery::parse_version(&reported)
+            .is_some_and(|found| found < discovery::MINIMUM_VERSION)
+        {
+            return Inspection::Incompatible {
+                executable,
+                version,
+                requirement: discovery::version_requirement(),
+            };
+        }
+        Inspection::Installed {
+            capabilities: discovery::capabilities(Some(&reported)),
+            executable,
+            version,
+            login: crate::LoginState::Unknown,
+        }
+    }
+
+    async fn usage(&self, expected: Option<&str>) -> HarnessUsage {
+        let Some(executable) = self.executable().await else {
+            return HarnessUsage::empty(UsageState::Unavailable);
+        };
+        // Readiness already checks the version. This probe discards stderr because
+        // the harness may write account details to it.
+        match spawn_configured(
+            &executable,
+            ARGUMENTS,
+            Serving::Nothing,
+            self.harness(),
+            None,
+            |command| {
+                configure_home(command, self.home.as_deref());
+                command.stderr(Stdio::null());
+            },
+        ) {
+            Ok(io) => match expected {
+                Some(expected) => {
+                    runtime::probe_profile_usage(io, Options::default(), expected).await
+                }
+                None => runtime::probe_usage(io, Options::default()).await,
+            },
+            Err(_) => HarnessUsage::empty(UsageState::Unavailable),
+        }
+    }
+
     async fn executable(&self) -> Option<PathBuf> {
         let system = match &self.selected {
             Some(selected) => selected.is_file().then(|| selected.clone()),
@@ -418,52 +492,71 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     async fn inspect(&self) -> Inspection {
-        let Some(executable) = self.executable().await else {
-            return Inspection::NotInstalled;
-        };
-        let reported = match version_output(&executable, &[]).await {
-            Ok(reported) => reported,
-            Err(reason) => return Inspection::ProbeFailed { reason },
-        };
-        let version = Some(reported.trim().to_owned());
-        if discovery::parse_version(&reported)
-            .is_some_and(|found| found < discovery::MINIMUM_VERSION)
+        let mut installation = self.installation().await;
+        if let Inspection::Installed {
+            executable, login, ..
+        } = &mut installation
         {
-            return Inspection::Incompatible {
-                executable,
-                version,
-                requirement: discovery::version_requirement(),
-            };
+            *login = self.probe_login(executable).await;
         }
-        let login = self.probe_login(&executable).await;
-        Inspection::Installed {
-            capabilities: discovery::capabilities(Some(&reported)),
-            executable,
-            version,
-            login,
+        installation
+    }
+
+    fn usage_profiles(&self) -> (Vec<uuid::Uuid>, Option<uuid::Uuid>) {
+        let Some(accounts) = &self.accounts else {
+            return (Vec::new(), None);
+        };
+        (
+            accounts
+                .list()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|account| account.id)
+                .collect(),
+            accounts.default_account().ok().flatten(),
+        )
+    }
+
+    async fn inspect_installation(&self) -> Option<Inspection> {
+        Some(self.installation().await)
+    }
+
+    async fn inspect_login(
+        &self,
+        executable: &Path,
+        account_id: Option<uuid::Uuid>,
+    ) -> crate::LoginState {
+        let Some(id) = account_id else {
+            return self.probe_login(executable).await;
+        };
+        self.profile_login(executable, id).await
+    }
+
+    async fn read_profile_usage(&self, id: uuid::Uuid) -> HarnessUsage {
+        let Some(accounts) = &self.accounts else {
+            return HarnessUsage::empty(UsageState::SignedOut);
+        };
+        let Some(adapter) = self.clone().for_account(id) else {
+            return HarnessUsage::empty(UsageState::SignedOut);
+        };
+        let Ok(expected) = accounts.identity(id) else {
+            return HarnessUsage::empty(UsageState::SignedOut);
+        };
+        let result = adapter.usage(Some(&expected)).await;
+        if accounts
+            .identity(id)
+            .as_deref()
+            .is_ok_and(|actual| actual == expected)
+            && accounts.get(id).is_ok_and(|account| account.is_some())
+        {
+            result
+        } else {
+            HarnessUsage::empty(UsageState::SignedOut)
         }
     }
 
     async fn read_usage(&self) -> HarnessUsage {
-        let Some(executable) = self.executable().await else {
-            return HarnessUsage::empty(UsageState::Unavailable);
-        };
-        // Readiness already checks the version. This probe discards stderr because
-        // the harness may write account details to it.
-        match spawn_configured(
-            &executable,
-            ARGUMENTS,
-            Serving::Nothing,
-            self.harness(),
-            None,
-            |command| {
-                configure_home(command, self.home.as_deref());
-                command.stderr(Stdio::null());
-            },
-        ) {
-            Ok(io) => runtime::probe_usage(io, Options::default()).await,
-            Err(_) => HarnessUsage::empty(UsageState::Unavailable),
-        }
+        self.usage(None).await
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {
