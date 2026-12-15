@@ -1038,7 +1038,7 @@ impl Supervisor {
         if self.storage_failed.is_none() {
             tracing::error!(
                 chat_id = %self.chat_id,
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 error = storage_error_detail(error),
                 "chat storage failed"
             );

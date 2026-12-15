@@ -14,8 +14,8 @@ use ticketd_core::{
     DocumentPatch, Error, RecordKind, Status, SyncKind, SyncPartKind, SyncRecord, SyncValue,
     TicketPatch, TicketTagIcon, Version, Workspace, WriteRequest,
     drive::{
-        DesktopOAuthClient, DriveError, DriveErrorKind, DriveRemote, GoogleTransport,
-        PickerSession, PlatformCredentialStore,
+        DesktopOAuthClient, DriveError, DriveRemote, GoogleTransport, PickerSession,
+        PlatformCredentialStore,
     },
     sync::{
         AttachmentAvailability, AttachmentDownload, MAX_FILE_BYTES, S3Binding, SetupOptions,
@@ -104,7 +104,7 @@ fn learn_service(workspace: &mut Workspace, s3: S3Binding) -> S3Binding {
         },
         Err(error) => {
             tracing::warn!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 %error,
                 "could not record the S3 service of the sync binding"
             );
@@ -178,7 +178,7 @@ pub fn at_launch() {
     });
     if let Err(error) = prepared {
         tracing::warn!(
-            error_kind = error.kind().code(),
+            error_kind = error.diagnostic_name(),
             %error,
             "could not prepare Workspace sync"
         );
@@ -1129,13 +1129,7 @@ fn failed(error: impl std::fmt::Display) -> BridgeFailure {
 /// (closed, cancelled or timed out) and an unreachable Google each have their
 /// own code. Anything else stays a plain failure.
 fn sign_in_failure(error: DriveError) -> BridgeFailure {
-    let code = match error.kind {
-        DriveErrorKind::Unconfigured => "drive_unconfigured",
-        DriveErrorKind::Cancelled => "sign_in_cancelled",
-        DriveErrorKind::Offline => "offline",
-        _ => "failed",
-    };
-    BridgeFailure::coded(code, error.message)
+    BridgeFailure::coded(error.sign_in_code(), error.message)
 }
 
 /// Google sign-in in the system browser. Returns the connection the credential
@@ -1319,7 +1313,7 @@ fn follow_uploads(workspace: &mut Workspace) {
     let remote = drive(&connection);
     if let Err(error) = workspace.follow_sync_uploads(remote.as_ref()) {
         tracing::warn!(
-            error_kind = error.kind().code(),
+            error_kind = error.diagnostic_name(),
             %error,
             "could not move uploads into the sync folder"
         );
@@ -1336,7 +1330,7 @@ fn follow_uploads_after_replace<W: std::ops::DerefMut<Target = Workspace>>(
     match reopen() {
         Ok(mut workspace) => follow_uploads(&mut workspace),
         Err(error) => tracing::warn!(
-            error_kind = error.kind().code(),
+            error_kind = error.diagnostic_name(),
             %error,
             "could not reopen the Workspace to move uploads into the sync folder"
         ),
@@ -2452,6 +2446,7 @@ mod tests {
     #[test]
     fn a_failed_sign_in_keeps_the_reason_it_failed_for() {
         let code = |kind| sign_in_failure(DriveError::new(kind, "why")).code;
+        use ticketd_core::drive::DriveErrorKind;
         assert_eq!(code(DriveErrorKind::Unconfigured), "drive_unconfigured");
         assert_eq!(code(DriveErrorKind::Cancelled), "sign_in_cancelled");
         assert_eq!(code(DriveErrorKind::Offline), "offline");

@@ -94,7 +94,7 @@ impl AutomationRunner {
     pub fn start_up(&self) {
         if let Err(error) = self.get() {
             tracing::error!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 %error,
                 "the Automation runner could not start"
             );

@@ -1528,7 +1528,7 @@ impl Workspace {
         let (workspace, outcome) = self.sync_download_with_safety_copy(remote, folder_id, None)?;
         if let Some(error) = outcome.sync_error {
             tracing::warn!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 %error,
                 "workspace replacement directory sync failed"
             );
