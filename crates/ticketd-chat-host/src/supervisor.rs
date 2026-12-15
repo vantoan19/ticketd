@@ -7145,11 +7145,17 @@ mod tests {
         blocked.store(true, Ordering::SeqCst);
         let (reply, result) = oneshot::channel();
         let ((), emitted) = tokio::join!(supervisor.resume(ResumeMode::Native, reply), async {
-            assert!(
-                fake.written()
+            timeout(Duration::from_secs(2), async {
+                while !fake
+                    .written()
                     .iter()
                     .any(|written| matches!(written, Written::Interrupt(_)))
-            );
+                {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap();
             fake.emit(EventKind::TurnEnded {
                 turn,
                 outcome: TurnOutcome::Completed,
