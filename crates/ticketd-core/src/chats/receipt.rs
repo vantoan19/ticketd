@@ -92,7 +92,7 @@ impl ChatReceiptReader {
     }
 
     fn read_boundary(&self) -> Result<EndBoundary, Error> {
-        let lock = std::fs::File::open(crate::backup::lock_path(&self.0))?;
+        let lock = std::fs::File::open(crate::workspace_lock::lock_path(&self.0))?;
         fs2::FileExt::try_lock_shared(&lock)?;
         let connection = Connection::open_with_flags(&self.0, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         connection.busy_timeout(std::time::Duration::ZERO)?;
@@ -1286,5 +1286,11 @@ mod tests {
         };
         assert_eq!(activities(first.chat_receipt_reader()), 0);
         assert_eq!(activities(second.chat_receipt_reader()), 1);
+    }
+}
+
+impl crate::WorkspaceGuard {
+    pub fn chat_receipt_reader(&self) -> ChatReceiptReader {
+        ChatReceiptReader(self.workspace_path().to_owned())
     }
 }

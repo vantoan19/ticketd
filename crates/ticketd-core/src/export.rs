@@ -11,7 +11,7 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |tx| {
             let mut result = Map::new();
             result.insert("format_version".into(), Value::from(3));
-            for (table, columns) in crate::format::exported_tables()? {
+            for (table, columns) in crate::workspace_storage::SCHEMA.exported_tables()? {
                 let mut statement =
                     tx.prepare(&format!("SELECT {columns} FROM {table} ORDER BY rowid"))?;
                 let names: Vec<String> = statement

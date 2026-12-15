@@ -8,7 +8,6 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
 
 use std::{
     borrow::BorrowMut,
-    fs::{File, OpenOptions},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -29,45 +28,6 @@ pub struct BackupRecord {
     pub path: String,
     /// UTC time the backup finished, as an RFC 3339 timestamp.
     pub completed_at: String,
-}
-
-/// The Workspace file `path` names, with links followed, also before it exists.
-pub(crate) fn resolve(path: &Path) -> Result<PathBuf, Error> {
-    Ok(match path.canonicalize() {
-        Ok(path) => path,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let parent = path
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            parent
-                .canonicalize()
-                .map_err(|e| crate::path_error("workspace folder", parent, e))?
-                .join(
-                    path.file_name()
-                        .ok_or_else(|| Error::Backup("invalid workspace path".into()))?,
-                )
-        }
-        Err(error) => return Err(error.into()),
-    })
-}
-
-/// The lock file beside a Workspace, given its resolved path.
-pub(crate) fn lock_path(resolved: &Path) -> PathBuf {
-    let mut name = resolved.as_os_str().to_os_string();
-    name.push(".lock");
-    PathBuf::from(name)
-}
-
-pub(crate) fn lock_file(path: &Path) -> Result<File, Error> {
-    let resolved = resolve(path)?;
-    let name = lock_path(&resolved);
-    Ok(OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(name)?)
 }
 
 /// Copies `source` into `destination`, which is left a single file whatever the
@@ -136,7 +96,7 @@ pub(crate) fn missing_objects(
     version: i64,
     applied: Option<&std::collections::BTreeSet<String>>,
 ) -> Result<Vec<String>, Error> {
-    let expected = crate::format::objects_for_backup(version, applied)?;
+    let expected = crate::workspace_storage::SCHEMA.objects_for_backup(version, applied)?;
     Ok(expected.missing_from(&crate::format::Objects::read(connection)?))
 }
 
@@ -417,7 +377,7 @@ pub(crate) fn save_snapshot_packed(
     // while pinning the database snapshot and capturing the matching file inventory.
     let barrier = if let Some(path) = source.path().filter(|path| !path.is_empty()) {
         let barrier = Connection::open(path)?;
-        crate::session::configure(&barrier)?;
+        crate::workspace_storage::configure(&barrier)?;
         barrier.execute_batch("BEGIN IMMEDIATE")?;
         Some(barrier)
     } else {

@@ -123,6 +123,8 @@ pub use sync_files::{MissingTarget, SyncKind, SyncPart, SyncPartKind, SyncRecord
 mod hydrate;
 mod read_scope;
 mod session;
+mod workspace_lock;
+mod workspace_storage;
 pub use session::{WorkspaceGuard, WorkspaceSession};
 mod tag_filters;
 pub use tag_filters::LibraryTagFilter;
@@ -284,7 +286,7 @@ pub use readiness::Readiness;
 mod format;
 pub use format::FORMAT_VERSION;
 #[cfg(feature = "test-schema")]
-pub use format::create_workspace_at_format_version;
+pub use workspace_storage::create_workspace_at_format_version;
 
 /// What to add to "ticket ... was not found" when the text cannot be a reference.
 /// Identifiers (UUIDs) are left alone: the mistake there is not the format.
@@ -992,7 +994,7 @@ impl Workspace {
         // let go (ADR 0016).
         let mut release: Option<session::ReleaseRequest> = None;
         loop {
-            let lock = backup::lock_file(path)?;
+            let lock = workspace_lock::lock_file(path)?;
             if let Err(error) = FileExt::try_lock_shared(&lock) {
                 if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                     return Err(error.into());
@@ -1012,7 +1014,7 @@ impl Workspace {
             }
             if restore::pending(path) {
                 drop(lock);
-                let recovery_lock = backup::lock_file(path)?;
+                let recovery_lock = workspace_lock::lock_file(path)?;
                 if let Err(error) = FileExt::try_lock_exclusive(&recovery_lock) {
                     if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                         return Err(error.into());
@@ -1036,7 +1038,7 @@ impl Workspace {
             {
                 return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
             }
-            session::configure(&connection)?;
+            crate::workspace_storage::configure(&connection)?;
             let version: i64 =
                 connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
             let legacy: bool = connection.query_row(
@@ -1046,7 +1048,8 @@ impl Workspace {
             if legacy {
                 return Err(Error::LegacyEffortWorkspace);
             }
-            let needs_upgrade = format::needs_upgrade(&connection, version)?;
+            let needs_upgrade =
+                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
             if version > 0 && needs_upgrade {
                 migration_guard.check(path, version)?;
                 tell(UpgradeState::NeedsUpgrade);
@@ -1063,7 +1066,7 @@ impl Workspace {
             }
             drop(connection);
             drop(lock);
-            let lock = backup::lock_file(path)?;
+            let lock = workspace_lock::lock_file(path)?;
             if let Err(error) = FileExt::try_lock_exclusive(&lock) {
                 if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                     return Err(error.into());
@@ -1078,7 +1081,7 @@ impl Workspace {
             }
             release = None;
             let mut connection = Connection::open_with_flags(path, flags)?;
-            session::configure(&connection)?;
+            crate::workspace_storage::configure(&connection)?;
             let version: i64 =
                 connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
             let legacy: bool = connection.query_row(
@@ -1088,11 +1091,12 @@ impl Workspace {
             if legacy {
                 return Err(Error::LegacyEffortWorkspace);
             }
-            let needs_upgrade = format::needs_upgrade(&connection, version)?;
+            let needs_upgrade =
+                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
             if version == 0 && format::is_empty_database(&connection)? {
                 drop(connection);
                 session::remove_wal_files(path)?;
-                format::clone_empty_workspace(path, flags)?;
+                crate::workspace_storage::clone_empty_workspace(path, flags)?;
             } else if needs_upgrade {
                 if version > 0 {
                     migration_guard.check(path, version)?;
@@ -1117,7 +1121,7 @@ impl Workspace {
                 if version > 0 {
                     tell(UpgradeState::Upgrading);
                 }
-                let result = format::migrate(&mut connection, version);
+                let result = crate::workspace_storage::SCHEMA.migrate(&mut connection, version);
                 if let Err(source) = result {
                     return Err(match backup {
                         Some(backup) => Error::Migration {
