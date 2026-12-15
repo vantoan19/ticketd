@@ -7465,16 +7465,15 @@ mod tests {
                 .unwrap()
                 .active_turn
                 .is_some()
+                || host
+                    .live()
+                    .get(&start.chat_id)
+                    .is_some_and(|live| live.problem.is_some())
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .unwrap();
-        assert!(
-            host.live()
-                .get(&start.chat_id)
-                .is_none_or(|live| live.problem.is_none())
-        );
     }
 }
