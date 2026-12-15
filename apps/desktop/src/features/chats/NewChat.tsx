@@ -6,9 +6,12 @@ import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import { useAgentChecks } from "@/features/settings/agent-checks";
 import { AgentUsageSummary } from "@/features/sync-status/AgentUsageSummary";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
+import { agentPageId } from "@/features/settings/settings-sections";
+import { SettingsNavigation } from "@/lib/settings-navigation";
 import {
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -22,6 +25,7 @@ import {
   GitBranch,
   LoaderCircle,
   Maximize2,
+  UserRound,
   Minimize2,
   X,
 } from "lucide-react";
@@ -29,6 +33,11 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -37,6 +46,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import {
   ChatError,
   useChatClient,
+  type CodexAccount,
   type HarnessOptions,
   type LinkedRecord,
   type NewWorktree,
@@ -145,6 +155,7 @@ export function NewChat({
   crumb?: ReactNode;
 }) {
   const client = useChatClient();
+  const systemUsageId = useId();
   const beside = useContext(BesideTicket) !== null;
   const draft = draftOf(client, NEW_CHAT);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
@@ -423,14 +434,45 @@ export function NewChat({
     : (found.find((item) => item.id === remembered && item.usable) ??
       found.find((item) => item.usable) ??
       found[0]);
-  const ready = harness?.usable ?? false;
+  const goToSettings = useContext(SettingsNavigation);
+  const [accounts, setAccounts] = useState<CodexAccount[]>([]);
+  const [accountPick, setAccountPick] = useState<string | null>();
+  const accountId =
+    harness?.id === "codex"
+      ? accountPick === undefined
+        ? pendingCreate?.request.codex_account_id
+        : accountPick
+      : null;
+  const selectedAccount = accounts.find((account) => account.id === accountId);
+  const systemSignInNeeded = harness?.status === "not_signed_in";
+  const ready = accountId
+    ? Boolean(selectedAccount && (harness?.usable || systemSignInNeeded))
+    : (harness?.usable ?? false);
+  const harnessProblem =
+    accountId && systemSignInNeeded ? null : harness?.problem;
+  useEffect(() => {
+    if (harness?.id !== "codex") return;
+    let current = true;
+    void client.codexAccounts().then(
+      (profiles) => {
+        if (current) setAccounts(profiles);
+      },
+      (reason: unknown) => {
+        if (current) setFailure(chatFailure(reason, "list Codex accounts"));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, harness?.id, seenFocus]);
   // What each usable harness offers, asked once per harness version by the host.
   const [options, setOptions] = useState<Record<string, HarnessOptions>>({});
-  const harnessKey = harness?.usable ? harness.id : null;
+  const usableHarness = ready ? harness?.id : undefined;
+  const harnessKey = accountId ?? usableHarness;
   useEffect(() => {
-    if (!harnessKey) return;
+    if (!harnessKey || !usableHarness) return;
     let current = true;
-    client.harnessOptions(harnessKey).then(
+    client.harnessOptions(usableHarness, accountId ?? undefined).then(
       (found) =>
         current && setOptions((known) => ({ ...known, [harnessKey]: found })),
       (reason: unknown) =>
@@ -438,7 +480,7 @@ export function NewChat({
         setOptions((known) => ({
           ...known,
           [harnessKey]: {
-            harness_id: harnessKey,
+            harness_id: usableHarness,
             models: [],
             unavailable: describeFailure(reason, "list models").sentence,
           },
@@ -447,8 +489,17 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [client, harnessKey, harness?.path, harness?.version, seenFocus, probe]);
-  const offered = harness ? options[harness.id] : undefined;
+  }, [
+    client,
+    harnessKey,
+    usableHarness,
+    accountId,
+    harness?.path,
+    harness?.version,
+    seenFocus,
+    probe,
+  ]);
+  const offered = harnessKey ? options[harnessKey] : undefined;
   // The last pick for this harness while the harness still offers it, else
   // its listed defaults: what the picker shows is what the first turn runs on.
   const [picks, setPicks] = useState<Record<string, Pick>>({});
@@ -533,7 +584,12 @@ export function NewChat({
       skills: canListSkills
         ? {
             folder: displayFolder,
-            load: () => client.harnessSkills("codex", displayFolder),
+            load: () =>
+              client.harnessSkills(
+                "codex",
+                displayFolder,
+                accountId ?? undefined,
+              ),
           }
         : undefined,
       harness: harness?.name ?? "Harness",
@@ -542,6 +598,7 @@ export function NewChat({
       client,
       currentLinks,
       displayFolder,
+      accountId,
       folderName,
       harness?.name,
       commands,
@@ -767,6 +824,7 @@ export function NewChat({
                   };
                   const requestInput = {
                     harness_id: harness.id,
+                    ...(accountId && { codex_account_id: accountId }),
                     // Mentioned and quoted records link with the first message (21.4).
                     links: firstMessageLinks(mentioned),
                     message,
@@ -917,6 +975,74 @@ export function NewChat({
                     />
                   )}
               </div>
+              {codex && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact"
+                      disabled={saving}
+                    >
+                      <UserRound aria-hidden />
+                      <span>
+                        Account:{" "}
+                        {selectedAccount?.name ??
+                          (accountId ? "Unavailable" : "System login")}
+                      </span>
+                      <ChevronDown aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuLabel>Codex account</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={accountId ?? "system"}
+                      onValueChange={(id) =>
+                        setAccountPick(id === "system" ? null : id)
+                      }
+                    >
+                        <DropdownMenuRadioItem
+                          value="system"
+                          textValue="System login"
+                          aria-label="System login"
+                          aria-describedby={systemUsageId}
+                        >
+                          <div className="flex flex-col items-start gap-1">
+                            System login
+                            <span id={systemUsageId}>
+                              {harness && (
+                                <AgentUsageSummary
+                                  agent={harness}
+                                  reading={usage.reading(harness)}
+                                  now={usage.now}
+                                  model={pick.model ?? null}
+                                />
+                              )}
+                            </span>
+                          </div>
+                      </DropdownMenuRadioItem>
+                      {accounts.map((account) => (
+                        <DropdownMenuRadioItem
+                          key={account.id}
+                          value={account.id}
+                        >
+                          {account.name}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                    {goToSettings && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onSelect={() => goToSettings(agentPageId("codex"))}
+                        >
+                          Manage accounts
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {currentLinks.map((record) => (
                 <RecordChip
                   key={`${record.kind}:${record.id}`}
@@ -978,7 +1104,7 @@ export function NewChat({
               actions come next in Tab order. */}
             {found.length > 0 && (
               <div className="chat-fine flex flex-wrap items-center gap-2">
-                {harness && (
+                {harness && (!codex || !accountId) && (
                   <AgentUsageSummary
                     agent={harness}
                     reading={usage.reading(harness)}
@@ -997,7 +1123,7 @@ export function NewChat({
                 </Button>
               </div>
             )}
-            {typed.trim() === "" && !saving && !harness?.problem && (
+            {typed.trim() === "" && !saving && !harnessProblem && (
               <Suggestions
                 folder={folder}
                 linked={links.flatMap((record) =>
@@ -1014,9 +1140,9 @@ export function NewChat({
               </p>
             )}
             {/* While the picker is open it shows this notice itself. */}
-            {harness?.problem && !pickerOpen && (
+            {harness && harnessProblem && !pickerOpen && (
               <ProblemNotice
-                problem={harness.problem}
+                problem={harnessProblem}
                 harness={harness.name}
                 onAction={recheckHarnesses}
               />

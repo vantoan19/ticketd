@@ -207,6 +207,7 @@ pub struct OpenRequest {
     /// The Chat the runtime serves, given to the harness process as
     /// `ticketd_core::CHAT_ID_VARIABLE` so the ticketd CLI it runs credits that Chat.
     pub chat_id: String,
+    pub codex_account: Option<ticketd_core::CodexAccount>,
     pub working_directory: PathBuf,
     pub session: SessionStart,
     /// Set for the Chat of an Automation run. `None` leaves the model, permissions and

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { UserRound } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Plus, UserRound } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import {
   useChatClient,
+  type CodexAccount,
   type CodexSignInOutcome,
   type HarnessStatus,
 } from "@/features/chats/client";
@@ -39,15 +41,7 @@ const feedback: Record<Exclude<Phase, "idle">, string> = {
   unavailable: "Codex isn’t available. Check the installation below.",
 };
 
-export function CodexSystemLogin({
-  agent,
-  checkAgain,
-  usage,
-}: {
-  agent: HarnessStatus | undefined;
-  checkAgain: () => void | Promise<void>;
-  usage?: React.ReactNode;
-}) {
+function useCodexSignIn(checkAgain: () => void | Promise<void>) {
   const client = useChatClient();
   const [phase, setPhase] = useState<Phase>("idle");
   const current = useRef<string | null>(null);
@@ -59,26 +53,30 @@ export function CodexSystemLogin({
     };
   }, [client]);
 
-  async function signIn() {
+  async function signIn(name?: string) {
     if (current.current) return;
     const attempt = crypto.randomUUID();
     current.current = attempt;
     setPhase("launching");
     let outcome: CodexSignInOutcome = "failed";
     try {
-      outcome = await client.signInToCodex(attempt, (progress) => {
-        if (attempt !== current.current) {
-          void client.cancelCodexSignIn(attempt).catch(() => {});
-          return;
-        }
-        setPhase((previous) =>
-          previous === "canceling"
-            ? previous
-            : progress === "started"
-              ? "opening"
-              : "waiting",
-        );
-      });
+      outcome = await client.signInToCodex(
+        attempt,
+        (progress) => {
+          if (attempt !== current.current) {
+            void client.cancelCodexSignIn(attempt).catch(() => {});
+            return;
+          }
+          setPhase((previous) =>
+            previous === "canceling"
+              ? previous
+              : progress === "started"
+                ? "opening"
+                : "waiting",
+          );
+        },
+        name,
+      );
       if (attempt !== current.current) return;
       if (outcome === "signed_in") setPhase("checking");
       await checkAgain();
@@ -90,6 +88,7 @@ export function CodexSystemLogin({
         setPhase(outcome);
       }
     }
+    return outcome;
   }
 
   async function cancel() {
@@ -103,10 +102,6 @@ export function CodexSystemLogin({
     }
   }
 
-  if (!agent && phase === "idle") return null;
-
-  const line = agent ? agentLine(agent) : undefined;
-  const ready = agent?.status === "ready";
   const busy =
     phase === "launching" ||
     phase === "opening" ||
@@ -114,6 +109,54 @@ export function CodexSystemLogin({
     phase === "canceling" ||
     phase === "checking";
   const canCancel = phase === "opening" || phase === "waiting";
+  return { phase, busy, canCancel, signIn, cancel };
+}
+
+export function CodexSystemLogin({
+  agent,
+  checkAgain,
+  usage,
+}: {
+  agent: HarnessStatus | undefined;
+  checkAgain: () => void | Promise<void>;
+  usage?: React.ReactNode;
+}) {
+  const client = useChatClient();
+  const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(checkAgain);
+  const [accounts, setAccounts] = useState<CodexAccount[]>([]);
+  const [listFailed, setListFailed] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [addedMessage, setAddedMessage] = useState("");
+  const addButton = useRef<HTMLButtonElement>(null);
+  const installed = Boolean(agent);
+  async function refreshAccounts() {
+    try {
+      setAccounts(await client.codexAccounts());
+      setListFailed(false);
+    } catch {
+      setListFailed(true);
+    }
+  }
+  useEffect(() => {
+    if (!installed) return;
+    let current = true;
+    void client.codexAccounts().then(
+      (profiles) => {
+        if (current) setAccounts(profiles);
+      },
+      () => {
+        if (current) setListFailed(true);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, installed]);
+
+  if (!agent && phase === "idle") return null;
+
+  const line = agent ? agentLine(agent) : undefined;
+  const ready = agent?.status === "ready";
   const retry = !busy && phase !== "idle" && (phase !== "signed_in" || !ready);
   const message =
     phase === "idle" || (phase === "signed_in" && ready)
@@ -132,7 +175,26 @@ export function CodexSystemLogin({
           : "Check again";
 
   return (
-    <SettingsSection title="Accounts">
+    <SettingsSection
+      title="Accounts"
+      actions={
+        <Button
+          ref={addButton}
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!agent || busy}
+          aria-expanded={adding}
+          onClick={() => {
+            setAddedMessage("");
+            setAdding(true);
+          }}
+        >
+          <Plus aria-hidden />
+          Add account
+        </Button>
+      }
+    >
       <SettingsList>
         <SettingsRow
           leading={
@@ -177,7 +239,118 @@ export function CodexSystemLogin({
             </Button>
           }
         />
+        {accounts.map((account) => (
+          <SettingsRow
+            key={account.id}
+            leading={
+              <SettingsRowTile>
+                <UserRound aria-hidden />
+              </SettingsRowTile>
+            }
+            title={account.name}
+          />
+        ))}
+        {adding && (
+          <AddCodexAccount
+            refresh={refreshAccounts}
+            onClose={(message) => {
+              setAdding(false);
+              setAddedMessage(message);
+              addButton.current?.focus();
+            }}
+          />
+        )}
       </SettingsList>
+      {listFailed && (
+        <p role="status">
+          Couldn’t list Codex accounts.{" "}
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => void refreshAccounts()}
+          >
+            Retry
+          </Button>
+        </p>
+      )}
+      {addedMessage && <p role="status">{addedMessage}</p>}
     </SettingsSection>
+  );
+}
+
+function AddCodexAccount({
+  refresh,
+  onClose,
+}: {
+  refresh: () => Promise<void>;
+  onClose: (message: string) => void;
+}) {
+  const label = useId();
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
+  const [name, setName] = useState("");
+  const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(
+    async () => {},
+  );
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!name.trim() || busy) return;
+        void signIn(name.trim()).then(async (result) => {
+          if (result === "signed_in") {
+            await refresh();
+            onClose("Codex account added.");
+          } else if (result === "canceled") {
+            onClose("Sign-in canceled.");
+          }
+        });
+      }}
+    >
+      <SettingsRow
+        title={<label htmlFor={label}>Account name</label>}
+        description={
+          <>
+            <Input
+              id={label}
+              value={name}
+              maxLength={80}
+              disabled={busy}
+              ref={field}
+              onChange={(event) => setName(event.currentTarget.value)}
+            />
+            {phase !== "idle" && phase !== "signed_in" && (
+              <span role="status">
+                {phase === "verification_failed"
+                  ? "Couldn’t verify this Codex account."
+                  : feedback[phase]}
+              </span>
+            )}
+          </>
+        }
+        trailing={
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy && !canCancel}
+              onClick={() => {
+                if (canCancel) void cancel();
+                else onClose("");
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" disabled={busy || !name.trim()}>
+              Sign in
+            </Button>
+          </div>
+        }
+      />
+    </form>
   );
 }

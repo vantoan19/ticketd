@@ -3678,6 +3678,7 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_set_pinned,
             chat_commands::chat_list,
             chat_commands::chat_harnesses,
+            codex_sign_in_commands::codex_accounts,
             codex_sign_in_commands::codex_sign_in,
             codex_sign_in_commands::codex_cancel_sign_in,
             codex_install_commands::codex_installation,

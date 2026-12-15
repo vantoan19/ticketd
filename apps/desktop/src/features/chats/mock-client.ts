@@ -1354,6 +1354,7 @@ export function createMockChatClient(
         .map(summary)
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     harnesses: async () => harnesses,
+    codexAccounts: async () => [],
     signInToCodex: async (_attempt, onProgress) => {
       onProgress("started");
       onProgress("browser_opened");
@@ -1412,6 +1413,7 @@ export function createMockChatClient(
     async createChat(input) {
       const key = JSON.stringify([
         input.harness_id,
+        input.codex_account_id,
         input.folder,
         input.links.map(({ kind, id }) => [kind, id]),
         input.message,
@@ -1430,7 +1432,17 @@ export function createMockChatClient(
         return { chat_id: existing.id };
       }
       const harness = harnesses.find((item) => item.id === input.harness_id);
-      if (!harness?.usable)
+      const account = input.codex_account_id
+        ? (await client.codexAccounts()).find(
+            (item) => item.id === input.codex_account_id,
+          )
+        : undefined;
+      if (input.codex_account_id && (!account || harness?.id !== "codex"))
+        throw new ChatError("failed", "The Codex account is unavailable.");
+      if (
+        !harness ||
+        (!harness.usable && !(account && harness.status === "not_signed_in"))
+      )
         throw new ChatError("failed", "The harness is not ready.");
       if (
         input.attachments?.length &&
@@ -1452,6 +1464,7 @@ export function createMockChatClient(
             input.attachments?.[0]?.name ||
             "Untitled Chat",
           harness: { id: harness.id, name: harness.name },
+          ...(account && { codex_account: account }),
           folder: {
             path,
             name: path.split("/").at(-1) ?? path,

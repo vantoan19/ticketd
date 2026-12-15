@@ -651,8 +651,12 @@ pub fn chat_harness_catalog(bridge: State<'_, ChatBridge>) -> Vec<crate::chats::
 pub async fn chat_harness_options(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
+    codex_account_id: Option<uuid::Uuid>,
 ) -> Outcome<crate::chat_reports::HarnessOptionsView> {
-    bridge.chats.options(&harness_id).await
+    bridge
+        .chats
+        .chat_options(&harness_id, codex_account_id)
+        .await
 }
 
 #[tauri::command]
@@ -660,8 +664,12 @@ pub async fn chat_harness_skills(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
     folder: Option<String>,
+    codex_account_id: Option<uuid::Uuid>,
 ) -> Outcome<Vec<ticketd_chat_host::HarnessSkill>> {
-    bridge.chats.skills(&harness_id, folder.as_deref()).await
+    bridge
+        .chats
+        .skills(&harness_id, folder.as_deref(), codex_account_id)
+        .await
 }
 
 #[tauri::command]

@@ -224,6 +224,16 @@ impl AppServer {
         }
     }
 
+    async fn read_login(&self) -> LoginState {
+        match self
+            .request("account/read", json!({"refreshToken": false}))
+            .await
+        {
+            CallOutcome::Reply(account) => login_state(&account),
+            _ => LoginState::Unknown,
+        }
+    }
+
     /// Whether Codex's Windows sandbox can start, asked before an unattended run's
     /// first turn so the run fails at once instead of on its first command. A Codex
     /// that does not know the question, or cannot answer it, is not blocked: the
@@ -248,6 +258,12 @@ impl AppServer {
 
     async fn open_thread(&self, request: &OpenRequest) -> Result<Capabilities, Problem> {
         let platform = self.initialize(true).await?;
+        if let Some(account) = &request.codex_account
+            && timeout(crate::CHECK_TIMEOUT, self.read_login()).await.ok()
+                != Some(LoginState::SignedIn)
+        {
+            return Err(super::account_unavailable(&account.name));
+        }
         if request.unattended.is_some()
             && platform.as_deref() == Some("windows")
             && let Some(problem) = self.windows_sandbox_problem().await
@@ -530,13 +546,7 @@ pub(super) async fn probe_login(io: Io, options: Options) -> LoginState {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
         match connection.initialize(false).await {
-            Ok(_) => match connection
-                .request("account/read", json!({"refreshToken": false}))
-                .await
-            {
-                CallOutcome::Reply(account) => login_state(&account),
-                _ => LoginState::Unknown,
-            },
+            Ok(_) => connection.read_login().await,
             Err(_) => LoginState::Unknown,
         }
     };

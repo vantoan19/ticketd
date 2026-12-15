@@ -820,7 +820,12 @@ function Conversation({
         codex && !folder.missing
           ? {
               folder: folder.path,
-              load: () => client.harnessSkills("codex", folder.path),
+              load: () =>
+                client.harnessSkills(
+                  "codex",
+                  folder.path,
+                  chat.codex_account?.id,
+                ),
             }
           : undefined,
       harness,
@@ -834,6 +839,7 @@ function Conversation({
       folder.missing,
       folder.name,
       folder.path,
+      chat.codex_account?.id,
       harness,
     ],
   );
@@ -1514,7 +1520,7 @@ function Conversation({
             // glides as one block when something arrives or leaves.
             <div className="chat-tray" ref={setTray}>
               <DockSlot className="chat-tray-top">
-                {!problem && (
+                {!problem && !chat.codex_account && (
                   <ChatUsageProblem
                     harnessId={chat.harness.id}
                     model={chat.settings?.model?.current ?? null}
@@ -1724,6 +1730,13 @@ function Conversation({
               />
               {(() => {
                 const whisper: ReactNode[] = [];
+                if (chat.harness.id === "codex") {
+                  whisper.push(
+                    <span key="account" className="chat-fine">
+                      Account: {chat.codex_account?.name ?? "System login"}
+                    </span>,
+                  );
+                }
                 if (plan) whisper.push(<PlanPill key="plan" item={plan} />);
                 if (runningAgents(chat) > 0) {
                   whisper.push(

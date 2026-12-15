@@ -349,7 +349,7 @@ impl Chats {
                     Some(previous) => (previous != binding, previous != binding),
                 }
             };
-            if invalidated {
+            if invalidated || binding.is_none() {
                 host.invalidate_usage(id);
             }
             status.usage_generation = host.usage_generation(id);
