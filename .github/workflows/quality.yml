@@ -141,10 +141,6 @@ jobs:
       # Fast checks already run tsc --noEmit, so build:bundle skips the redundant typecheck here.
       - run: npm run build:bundle
       - name: Test Rust workspace
-        # Overlap temporary Workspace I/O on the sharded runners. Nextest still reserves
-        # every slot for the Windows CLI tests with fixed subprocess deadlines.
-        env:
-          NEXTEST_TEST_THREADS: ${{ runner.os == 'Linux' && 'num-cpus' || '6' }}
         run: |
           args=(--partition "${{ matrix.shard }}/${{ matrix.shards }}")
           if [[ "$RUNNER_OS" != "Linux" ]]; then args+=(--no-doc); fi
