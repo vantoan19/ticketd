@@ -14,13 +14,10 @@ cargo run -p ticketd-cli -- workspace   # verify path before any write
 
 ## Fast iteration and checks
 
-- **Desktop build prerequisite:** Run `npm run build` once before workspace-wide Cargo builds or desktop checks; Tauri embeds `apps/desktop/dist` and bundles the Claude bridge executable.
-- **Iterate narrowly:**
-  - Rust: `cargo test -p ticketd-core --test <name> --locked` or `cargo test -p ticketd-cli --test <name> --locked`
-  - Frontend: `npm test --workspace @ticketd/desktop -- <path/to/file.test.tsx>`
-  - Docs site: `npm run build:docs && node apps/docs/check-pages.mjs && npm test --workspace @ticketd/docs`
-  - Non-compiling checks (Markdown, links/ADRs/size, versions, scripts, fmt, lint, types): `./scripts/check fast`
-- **Before handoff:** Run `./scripts/check`. Start with small, focused tests and expand only for meaningful risk. Preview which CI lanes your branch will trigger with `./scripts/check plan "$(git merge-base origin/main HEAD)"`.
+- Run `npm run build` before workspace-wide Cargo builds or desktop checks. Tauri embeds `apps/desktop/dist` and bundles the Claude bridge executable.
+- [Choose a focused test](docs/agents/quality.md#choose-a-focused-test) before adding coverage or reproducing a failure. The guide includes Rust module filters, Vitest selectors, script tests and CI shards.
+- Check the docs site with `npm run build:docs && node apps/docs/check-pages.mjs && npm test --workspace @ticketd/docs`. Run non-compiling checks with `./scripts/check fast`.
+- Preview CI lanes with `./scripts/check plan "$(git merge-base origin/main HEAD)"`. Run `./scripts/check` before handoff.
 
 ## Where code lives
 
