@@ -115,6 +115,40 @@ function preview(attempt = 0) {
   );
 }
 
+test("a wide HTML report stays hidden until its fitted layout is ready", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(432);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(632);
+  render(preview());
+  const frame = await report();
+  const page = frame.parentElement;
+  if (!page) throw new Error("The report page is unavailable.");
+  const metrics = (width: number, viewportWidth: number) =>
+    send(frame, {
+      type: "metrics",
+      width,
+      height: 600,
+      viewportWidth,
+      clientWidth: viewportWidth,
+    });
+
+  send(frame, {
+    type: "location",
+    path: "index.html",
+    documentId: "e".repeat(32),
+  });
+  expect(getComputedStyle(page).visibility).toBe("hidden");
+  expect(screen.getByRole("status", { name: "Loading preview" })).toBeTruthy();
+  metrics(800, 400);
+  expect(getComputedStyle(page).visibility).toBe("hidden");
+  metrics(960, 800);
+  expect(getComputedStyle(page).visibility).toBe("hidden");
+  metrics(960, 960);
+  expect(getComputedStyle(page).visibility).toBe("visible");
+  expect(screen.queryByRole("status", { name: "Loading preview" })).toBeNull();
+  expect(page.style.width).toBe("400px");
+  expect(frame.style.width).toBe("960px");
+});
+
 test.each([
   [
     "HTTPS://EXAMPLE.TEST:443/assets/../preview%20reference?view=all#report",
