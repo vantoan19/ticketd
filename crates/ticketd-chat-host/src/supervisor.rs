@@ -9140,7 +9140,7 @@ mod tests {
         drop(workspace);
 
         let fake = FakeAdapter::claude();
-        let host = crate::testing::chat_host_with_durable_pending_bytes(
+        let host = crate::test_hooks::chat_host_with_durable_pending_bytes(
             Arc::new({
                 let path = path.clone();
                 move || WorkspaceSession::for_file(&path)?.workspace()

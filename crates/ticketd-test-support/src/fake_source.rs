@@ -1,7 +1,7 @@
 //! An in-memory ticket source controlled by the workflow tests and conformance
 //! driver. Hooks run outside the mutex so tests can interleave Workspace writes.
-// Some controls are specific to one of the integration test targets.
-#![allow(dead_code, clippy::unwrap_used)]
+#![cfg_attr(test, allow(dead_code))] // Source conformance uses only part of the fixture API.
+#![allow(clippy::unwrap_used)]
 
 use std::{
     collections::BTreeMap,

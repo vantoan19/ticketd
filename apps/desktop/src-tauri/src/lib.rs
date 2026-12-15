@@ -59,8 +59,7 @@ mod webview_report;
 mod workspace_commands;
 mod workspace_session;
 #[cfg(test)]
-#[path = "../../../../crates/ticketd-core/tests/support/worktree_git.rs"]
-mod worktree_git;
+use ticketd_test_support::workspace::worktree_git;
 mod worktree_storage_commands;
 
 use source_commands::{

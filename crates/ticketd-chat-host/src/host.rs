@@ -725,6 +725,7 @@ impl ChatHost {
             adapters,
             context,
             crate::persistence::MAX_PENDING_BYTES,
+            #[cfg(any(test, feature = "test-support"))]
             None,
         )
     }
@@ -734,17 +735,21 @@ impl ChatHost {
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
         max_bytes: usize,
-        before_cleanup: Option<crate::persistence::BeforeCleanup>,
+        #[cfg(any(test, feature = "test-support"))] before_cleanup: Option<
+            crate::persistence::BeforeCleanup,
+        >,
     ) -> Result<Self, HostError> {
         let mut workspace = open_workspace()?;
         let store = Box::new(crate::persistence::DurableStore::open(
             &workspace,
             max_bytes,
+            #[cfg(any(test, feature = "test-support"))]
             before_cleanup,
         )?);
         Self::start(open_workspace, adapters, context, &mut workspace, store)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_observation_store(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
