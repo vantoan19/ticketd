@@ -180,17 +180,49 @@ export function BulkControls({
   // After the whole listed page, the rest of the result (list B-02).
   const canSelectMatching = !canSelectMore && total > selection.length;
   const [selecting, setSelecting] = useState(false);
+  const [trackedSelection, setTrackedSelection] = useState(selection);
+  const [trackedFailure, setTrackedFailure] = useState(failure);
+  if (trackedSelection !== selection || trackedFailure !== failure) {
+    setTrackedSelection(selection);
+    setTrackedFailure(failure);
+    if (selecting) setSelecting(false);
+  }
+  const matchingRequest = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      matchingRequest.current += 1;
+    };
+  }, []);
   async function selectMatching() {
+    const requestId = ++matchingRequest.current;
+    const stillCurrent = bulk.captureSelectionGuard();
     setSelecting(true);
     try {
-      bulk.selectAll(await matchingReferences());
+      const references = await matchingReferences();
+      if (
+        !mounted.current ||
+        matchingRequest.current !== requestId ||
+        !stillCurrent()
+      )
+        return;
+      bulk.selectAll(references);
     } catch (reason) {
+      if (
+        !mounted.current ||
+        matchingRequest.current !== requestId ||
+        !stillCurrent()
+      )
+        return;
       statusLine.show({
         tone: "error",
         message: `Couldn't select every matching ticket. ${describeFailure(reason, "select tickets").sentence}`,
       });
     } finally {
-      setSelecting(false);
+      if (mounted.current && matchingRequest.current === requestId)
+        setSelecting(false);
     }
   }
   const organize = (
