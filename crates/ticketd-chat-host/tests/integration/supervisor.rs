@@ -304,10 +304,13 @@ fn start_host(
 }
 
 fn workspace_opener(path: &std::path::Path, storage_up: &Arc<AtomicBool>) -> WorkspaceOpener {
-    let (path, storage_up) = (path.to_owned(), storage_up.clone());
+    // Desktop retains its WorkspaceSession between checkouts. Keep the same
+    // warm pool here; fixtures that simulate checkout failure supply an opener.
+    let session = WorkspaceSession::for_file(path).unwrap();
+    let storage_up = storage_up.clone();
     Arc::new(move || {
         if storage_up.load(Ordering::SeqCst) {
-            WorkspaceSession::for_file(&path)?.workspace()
+            session.workspace()
         } else {
             Err(Error::NoDataDirectory)
         }
