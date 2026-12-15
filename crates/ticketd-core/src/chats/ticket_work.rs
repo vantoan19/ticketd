@@ -412,36 +412,17 @@ impl Workspace {
             let canonical =
                 serde_json::to_string(&("ticket_work", &chat_id, action, reference, text))?;
             if let Some(id) = request_id {
-                let previous: Option<(String, String)> = scope
-                    .query_row(
-                        "SELECT request, outcome FROM request_outcomes WHERE id = ?1",
-                        [id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .optional()?;
-                if let Some((request, result)) = previous {
-                    if request != canonical {
-                        return Err(Error::RequestConflict(id.to_owned()));
-                    }
-                    return Ok(serde_json::from_str(&result)?);
+                if let Some(result) = crate::write_scope::replay_outcome(scope, id, &canonical)? {
+                    return Ok(result);
                 }
-                let reserved: bool = scope.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM attachment_upload_destinations WHERE request_id = ?1)",
-                    [id], |row| row.get(0),
-                )?;
-                if reserved {
-                    return Err(Error::RequestConflict(id.to_owned()));
-                }
+                crate::upload_destination::reject_reserved_request(scope, id)?;
             }
             let ticket = scope.editable_ticket(reference)?;
             let chat = read_chat(scope, &chat_id)?;
             let worker = Worker::resolve(scope, &chat, call.as_deref(), &ticket.reference)?;
             let result = record(scope, &chat, worker, &ticket.id, action, text)?;
             if let Some(id) = request_id {
-                scope.execute(
-                    "INSERT INTO request_outcomes (id, request, outcome) VALUES (?1, ?2, ?3)",
-                    params![id, canonical, serde_json::to_string(&result)?],
-                )?;
+                crate::write_scope::save_outcome(scope, id, &canonical, &result)?;
             }
             Ok(result)
         })

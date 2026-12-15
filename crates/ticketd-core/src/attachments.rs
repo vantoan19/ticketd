@@ -332,19 +332,10 @@ impl Workspace {
         if crate::drive::upload_request_claimed(&self.connection, request_id)? {
             return Err(Error::RequestConflict(request_id.into()));
         }
-        let previous: Option<(String, String)> = self
-            .connection
-            .query_row(
-                "SELECT request, outcome FROM request_outcomes WHERE id=?1",
-                [request_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((previous, outcome)) = previous {
-            if previous != request {
-                return Err(Error::RequestConflict(request_id.into()));
-            }
-            return match serde_json::from_str(&outcome)? {
+        if let Some(outcome) =
+            crate::write_scope::replay_outcome(&self.connection, request_id, request)?
+        {
+            return match outcome {
                 WriteResult::Attachment(file) => replay_attachment(&self.connection, file),
                 _ => Err(Error::RequestConflict(request_id.into())),
             };
@@ -442,15 +433,11 @@ impl Workspace {
                     return Ok(Err(Error::RequestConflict(completed.request_id.clone())));
                 }
             } else {
-                tx.execute(
-                    "INSERT INTO request_outcomes(id, request, outcome) VALUES (?1, ?2, ?3)",
-                    params![
-                        completed.request_id,
-                        completed.request,
-                        serde_json::to_string(&WriteResult::Attachment(
-                            completed.attachment.clone()
-                        ))?
-                    ],
+                crate::write_scope::save_outcome(
+                    tx,
+                    &completed.request_id,
+                    &completed.request,
+                    &WriteResult::Attachment(completed.attachment.clone()),
                 )?;
             }
             Ok(Ok(()))

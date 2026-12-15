@@ -470,7 +470,7 @@ impl Workspace {
     ) -> Result<T, Error> {
         // A single read transaction binds the Chat ownership lookup to the BLOB handle.
         // An attachment removed and replaced by another writer cannot reuse that row here.
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = crate::read_scope::begin_snapshot(&self.connection)?;
         let (rowid, name, media_type) = tx
             .query_row(
                 "SELECT a.rowid, a.name, a.media_type FROM chat_attachments a

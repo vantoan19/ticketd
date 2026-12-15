@@ -1983,7 +1983,7 @@ impl Workspace {
         collision: Option<&CollisionHolder>,
     ) -> Result<(), Error> {
         let id = file.key.id.as_str();
-        let transaction = self.connection.savepoint()?;
+        let transaction = crate::write_scope::begin_savepoint(&mut self.connection)?;
         let mut seen = stored(&transaction, kind, id)?;
         seen.newer = state != UnreadableRecord::Invalid;
         // Which file was last synced stays as it was: nothing of this one
@@ -2514,7 +2514,7 @@ impl Workspace {
     /// The removal is an ordinary change, so it uploads; every device holding the
     /// same edges removes the same ones.
     fn drop_loops(&mut self) -> Result<(), Error> {
-        let transaction = self.connection.savepoint()?;
+        let transaction = crate::write_scope::begin_savepoint(&mut self.connection)?;
         let edges = |sql: &str| -> Result<Vec<BlockedBy>, Error> {
             let mut statement = transaction.prepare(sql)?;
             let edges = statement

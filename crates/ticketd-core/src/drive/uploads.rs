@@ -448,9 +448,7 @@ impl Workspace {
         }
         operation.state = DriveUploadState::Completed;
         operation.provenance = Some(file.clone());
-        let tx = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::write_scope::begin_immediate(&self.connection)?;
         let current: String = tx.query_row(
             "SELECT operation FROM drive_upload_operations WHERE request_id=?1",
             [&operation.request_id],

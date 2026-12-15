@@ -63,31 +63,32 @@ pub(crate) fn apply(connection: &Connection, batch: &ChatObservationBatch) -> Re
     let mut start = batch.turn_start.clone();
     let mut end = batch.turn_end.clone();
     for observation in &batch.observations {
-        connection.execute_batch("SAVEPOINT chat_observation")?;
-        let receipt = match observation {
-            ChatObservation::TurnStarted { .. } => start.as_mut(),
-            ChatObservation::TurnEnded { .. } | ChatObservation::CaptureAgentChanges { .. } => {
-                end.as_mut()
-            }
-            _ => None,
-        };
-        if let Err(error) = observe(connection, chat_id, observation.clone(), receipt) {
-            let Error::Chat(reason) = error else {
-                return Err(error);
+        crate::write_scope::run_savepoint(connection, || {
+            let receipt = match observation {
+                ChatObservation::TurnStarted { .. } => start.as_mut(),
+                ChatObservation::TurnEnded { .. } | ChatObservation::CaptureAgentChanges { .. } => {
+                    end.as_mut()
+                }
+                _ => None,
             };
-            connection.execute_batch("ROLLBACK TO chat_observation")?;
-            observe(
-                connection,
-                chat_id,
-                ChatObservation::Notice {
-                    notice_id: uuid::Uuid::new_v4().to_string(),
-                    text: format!("An observation was not recorded: {reason}"),
-                    from_harness: false,
-                },
-                None,
-            )?;
-        }
-        connection.execute_batch("RELEASE chat_observation")?;
+            if let Err(error) = observe(connection, chat_id, observation.clone(), receipt) {
+                let Error::Chat(reason) = error else {
+                    return Err(error);
+                };
+                crate::write_scope::rewind_savepoint(connection)?;
+                observe(
+                    connection,
+                    chat_id,
+                    ChatObservation::Notice {
+                        notice_id: uuid::Uuid::new_v4().to_string(),
+                        text: format!("An observation was not recorded: {reason}"),
+                        from_harness: false,
+                    },
+                    None,
+                )?;
+            }
+            Ok(())
+        })?;
     }
     if let Some(loss) = &batch.runtime_loss {
         lose_contact(

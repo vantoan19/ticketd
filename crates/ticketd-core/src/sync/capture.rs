@@ -272,32 +272,25 @@ impl Workspace {
         device: Option<&str>,
         apply: impl FnOnce(&mut Workspace) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.connection.execute_batch("SAVEPOINT sync_incoming")?;
-        let result = (|| {
-            let before: (i64, Option<String>) = self.connection.query_row(
+        self.in_savepoint(|workspace| {
+            let before: (i64, Option<String>) = workspace.connection.query_row(
                 "SELECT applying, origin FROM sync_capture",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
-            self.connection.execute(
+            workspace.connection.execute(
                 "UPDATE sync_capture SET applying = 1, origin = ?1",
                 [device],
             )?;
-            let logged = crate::events::head(&self.connection)?;
-            let applied = apply(self)?;
-            crate::events::fold_into_creation(&self.connection, logged)?;
-            self.connection.execute(
+            let logged = crate::events::head(&workspace.connection)?;
+            let applied = apply(workspace)?;
+            crate::events::fold_into_creation(&workspace.connection, logged)?;
+            workspace.connection.execute(
                 "UPDATE sync_capture SET applying = ?1, origin = ?2",
                 params![before.0, before.1],
             )?;
-            self.connection.execute_batch("RELEASE sync_incoming")?;
             Ok(applied)
-        })();
-        if result.is_err() {
-            self.connection
-                .execute_batch("ROLLBACK TO sync_incoming; RELEASE sync_incoming")?;
-        }
-        result
+        })
     }
 }
 

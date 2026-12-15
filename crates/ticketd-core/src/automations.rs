@@ -840,10 +840,10 @@ impl Workspace {
         may_switch_off: bool,
     ) -> Result<Automation, Error> {
         let definition = tidied(definition)?;
-        // Keeps its own savepoint rather than the write scope: a draft that would switch
+        // Uses an explicit savepoint: a draft that would switch
         // the Automation off rolls its edit back and still succeeds, which a scope
         // (committed on `Ok`) cannot express. It logs no Workspace event to fold.
-        let transaction = self.connection.savepoint()?;
+        let transaction = crate::write_scope::begin_savepoint(&mut self.connection)?;
         crate::write_scope::lock(&transaction)?;
         // A schedule counts again from a change to what starts the Automation, so
         // an old count never fires the new schedule at once. One that could not be

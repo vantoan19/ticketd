@@ -10,9 +10,8 @@ use crate::{
     Activity, ActivityPatch, BatchOperation, Document, DocumentPatch, Error, Evidence,
     EvidenceInput, InstructionMode, InstructionTopic, Plan, PlanTicketMove, Project,
     ProjectWorkflowGuideChoice, RelationshipKind, Status, Ticket, TicketChange, TicketPatch,
-    Workspace,
+    Workspace, write_scope,
 };
-use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 /// A request ID covers the entire operation, including attribution, order and all supplied
@@ -501,14 +500,7 @@ pub(crate) fn migrate_source_state_outcomes(
 
 impl Workspace {
     fn undo_evidence_removal(&self, request_id: &str) -> Result<(), Error> {
-        let receipt: Option<(String, String)> = self
-            .connection
-            .query_row(
-                "SELECT request, outcome FROM request_outcomes WHERE id = ?1",
-                [request_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
+        let receipt = write_scope::request_outcome(&self.connection, request_id)?;
         let Some((request, outcome)) = receipt else {
             return Err(Error::EvidenceNotFound(request_id.into()));
         };
@@ -635,62 +627,31 @@ impl Workspace {
             None
         };
         let canonical = serde_json::to_string(&request)?;
-        self.connection.execute_batch("BEGIN IMMEDIATE")?;
-        let result = (|| {
-            if let Some(id) = request_id {
-                let stored: Option<(String, String)> = self
-                    .connection
-                    .query_row(
-                        "SELECT request, outcome FROM request_outcomes WHERE id = ?1",
-                        [id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .optional()?;
-                if let Some((previous, outcome)) = stored {
-                    if previous != canonical {
-                        return Err(Error::RequestConflict(id.to_owned()));
+        self.in_immediate_write(|workspace| {
+            if let Some(id) = request_id
+                && let Some(result) =
+                    write_scope::replay_outcome(&workspace.connection, id, &canonical)?
+            {
+                return match result {
+                    WriteResult::Attachment(file) => {
+                        crate::attachments::replay_attachment(&workspace.connection, file)
+                            .map(WriteResult::Attachment)
                     }
-                    let result = serde_json::from_str(&outcome)?;
-                    return match result {
-                        WriteResult::Attachment(file) => {
-                            crate::attachments::replay_attachment(&self.connection, file)
-                                .map(WriteResult::Attachment)
-                        }
-                        other => Ok(other),
-                    };
-                }
+                    other => Ok(other),
+                };
             }
             if let Some(id) = request_id {
-                let reserved: bool = self.connection.query_row("SELECT EXISTS(SELECT 1 FROM attachment_upload_destinations WHERE request_id=?1)", [id], |r| r.get(0))?;
-                if reserved {
-                    return Err(Error::RequestConflict(id.into()));
-                }
+                crate::upload_destination::reject_reserved_request(&workspace.connection, id)?;
             }
             if !can_edit_instructions {
-                self.check_cli_document_edit(&request)?;
+                workspace.check_cli_document_edit(&request)?;
             }
-            let outcome = self.execute_write(request)?;
+            let outcome = workspace.execute_write(request)?;
             if let Some(id) = request_id {
-                self.connection.execute(
-                    "INSERT INTO request_outcomes (id, request, outcome) VALUES (?1, ?2, ?3)",
-                    params![id, canonical, serde_json::to_string(&outcome)?],
-                )?;
+                write_scope::save_outcome(&workspace.connection, id, &canonical, &outcome)?;
             }
             Ok(outcome)
-        })();
-        match result {
-            Ok(outcome) => {
-                if let Err(error) = self.connection.execute_batch("COMMIT") {
-                    let _ = self.connection.execute_batch("ROLLBACK");
-                    return Err(error.into());
-                }
-                Ok(outcome)
-            }
-            Err(error) => {
-                let _ = self.connection.execute_batch("ROLLBACK");
-                Err(error)
-            }
-        }
+        })
     }
     fn check_cli_document_edit(&self, request: &WriteRequest) -> Result<(), Error> {
         let document_id = match request {

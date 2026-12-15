@@ -18,7 +18,9 @@
 use std::ops::Deref;
 use std::time::Duration;
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Savepoint, Transaction, TransactionBehavior};
+
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{Error, FailureKind, Workspace, events};
 
@@ -58,6 +60,10 @@ pub(crate) fn begin_immediate(connection: &Connection) -> rusqlite::Result<Trans
     Transaction::new_unchecked(connection, TransactionBehavior::Immediate)
 }
 
+pub(crate) fn begin_savepoint(connection: &mut Connection) -> rusqlite::Result<Savepoint<'_>> {
+    connection.savepoint()
+}
+
 /// Chat records and their change entries commit together. Retry only a busy
 /// begin, before the operation has run.
 pub(crate) fn run_chat<T>(
@@ -77,11 +83,57 @@ pub(crate) fn run_chat<T>(
     Ok(result)
 }
 
+pub(crate) fn request_outcome(
+    connection: &Connection,
+    request_id: &str,
+) -> Result<Option<(String, String)>, Error> {
+    Ok(connection
+        .query_row(
+            "SELECT request, outcome FROM request_outcomes WHERE id = ?1",
+            [request_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+/// Replay the original saved result when the request text matches exactly.
+pub(crate) fn replay_outcome<T: DeserializeOwned>(
+    connection: &Connection,
+    request_id: &str,
+    request: &str,
+) -> Result<Option<T>, Error> {
+    let Some((previous, outcome)) = request_outcome(connection, request_id)? else {
+        return Ok(None);
+    };
+    if previous != request {
+        return Err(Error::RequestConflict(request_id.to_owned()));
+    }
+    Ok(Some(serde_json::from_str(&outcome)?))
+}
+
+pub(crate) fn save_outcome<T: Serialize + ?Sized>(
+    connection: &Connection,
+    request_id: &str,
+    request: &str,
+    outcome: &T,
+) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO request_outcomes (id, request, outcome) VALUES (?1, ?2, ?3)",
+        rusqlite::params![request_id, request, serde_json::to_string(outcome)?],
+    )?;
+    Ok(())
+}
+
 // Every scope uses one savepoint name. Scopes nest strictly, and `RELEASE` and
 // `ROLLBACK TO` act on the innermost savepoint of a name, which is the scope's own.
 const OPEN: &str = "SAVEPOINT write_scope";
 const RELEASE: &str = "RELEASE write_scope";
 const ROLL_BACK: &str = "ROLLBACK TO write_scope; RELEASE write_scope";
+
+/// Rewind the innermost scope while leaving it open for a recovery write.
+pub(crate) fn rewind_savepoint(connection: &Connection) -> Result<(), Error> {
+    Ok(connection.execute_batch("ROLLBACK TO write_scope")?)
+}
 
 /// A savepoint that has been opened and locked.
 struct Open {
@@ -107,6 +159,22 @@ fn roll_back(connection: &Connection) {
     let _ = connection.execute_batch(ROLL_BACK);
 }
 
+fn finish<T>(
+    connection: &Connection,
+    result: Result<T, Error>,
+    commit: &str,
+    rollback: &str,
+) -> Result<T, Error> {
+    let result = result.and_then(|value| {
+        connection.execute_batch(commit)?;
+        Ok(value)
+    });
+    if result.is_err() {
+        let _ = connection.execute_batch(rollback);
+    }
+    result
+}
+
 fn leave<T>(connection: &Connection, open: Open, result: Result<T, Error>) -> Result<T, Error> {
     // A write may create a ticket and then fill it in; it counts as one creation. A write
     // that logged no event has nothing to fold.
@@ -116,19 +184,7 @@ fn leave<T>(connection: &Connection, open: Open, result: Result<T, Error>) -> Re
         }
         Ok(value)
     });
-    match result {
-        Ok(value) => {
-            if let Err(error) = connection.execute_batch(RELEASE) {
-                roll_back(connection);
-                return Err(error.into());
-            }
-            Ok(value)
-        }
-        Err(error) => {
-            roll_back(connection);
-            Err(error)
-        }
-    }
+    finish(connection, result, RELEASE, ROLL_BACK)
 }
 
 /// Run `operation` in a write scope on `connection`: committed (released into the
@@ -142,7 +198,36 @@ pub(crate) fn run<T>(
     leave(connection, open, result)
 }
 
+/// Runs an internal savepoint whose caller manages its own event ordering.
+pub(crate) fn run_savepoint<T>(
+    connection: &Connection,
+    operation: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    connection.execute_batch(OPEN)?;
+    finish(connection, operation(), RELEASE, ROLL_BACK)
+}
+
 impl Workspace {
+    pub(crate) fn in_savepoint<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.connection.execute_batch(OPEN)?;
+        let result = operation(self);
+        finish(&self.connection, result, RELEASE, ROLL_BACK)
+    }
+
+    /// Keeps domain writes and their replay receipt in one atomic transaction.
+    /// Nested write scopes still fold events at their own boundaries.
+    pub(crate) fn in_immediate_write<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.connection.execute_batch("BEGIN IMMEDIATE")?;
+        let result = operation(self);
+        finish(&self.connection, result, "COMMIT", "ROLLBACK")
+    }
+
     pub(crate) fn with_chat_busy_timeout<T>(
         &mut self,
         timeout: Duration,

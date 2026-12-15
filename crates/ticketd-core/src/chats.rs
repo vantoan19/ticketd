@@ -109,7 +109,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Error, Workspace, write_scope};
+use crate::write_scope::{self, request_outcome, save_outcome};
+use crate::{Error, Workspace};
 
 pub(crate) mod attachments;
 pub use attachments::{
@@ -2171,19 +2172,6 @@ fn replay_chat_creation(
     Ok(Some(replay(read_chat(connection, &id)?)))
 }
 
-fn request_outcome(
-    connection: &Connection,
-    command_id: &str,
-) -> Result<Option<(String, String)>, Error> {
-    Ok(connection
-        .query_row(
-            "SELECT request, outcome FROM request_outcomes WHERE id = ?1",
-            [command_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?)
-}
-
 fn once(
     connection: &Connection,
     command_id: Option<&str>,
@@ -2194,39 +2182,12 @@ fn once(
         return create();
     };
     let request = request.to_string();
-    if let Some(id) = previous_outcome(connection, command_id, &request)? {
+    if let Some(id) = crate::write_scope::replay_outcome(connection, command_id, &request)? {
         return Ok(id);
     }
     let id = create()?;
     save_outcome(connection, command_id, &request, &id)?;
     Ok(id)
-}
-
-fn save_outcome(
-    connection: &Connection,
-    command_id: &str,
-    request: &str,
-    outcome: &str,
-) -> Result<(), Error> {
-    connection.execute(
-        "INSERT INTO request_outcomes (id, request, outcome) VALUES (?1, ?2, ?3)",
-        params![command_id, request, serde_json::to_string(outcome)?],
-    )?;
-    Ok(())
-}
-
-fn previous_outcome(
-    connection: &Connection,
-    command_id: &str,
-    request: &str,
-) -> Result<Option<String>, Error> {
-    if let Some((previous, outcome)) = request_outcome(connection, command_id)? {
-        if previous != request {
-            return Err(Error::RequestConflict(command_id.to_owned()));
-        }
-        return Ok(Some(serde_json::from_str(&outcome)?));
-    }
-    Ok(None)
 }
 
 const AUTOMATION_PROMPT_REQUEST_SUFFIX: &str = ":first";
