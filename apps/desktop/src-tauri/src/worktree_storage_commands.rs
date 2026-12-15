@@ -109,3 +109,11 @@ pub async fn worktree_storage_remove(
     .await
     .map_err(BridgeFailure::from)?
 }
+
+command_family![
+    worktree_storage_list,
+    worktree_storage_measure,
+    worktree_storage_open_folder,
+    worktree_storage_preview_removal,
+    worktree_storage_remove,
+];

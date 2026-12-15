@@ -155,7 +155,7 @@ pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
 pub(crate) mod background_tasks;
 pub use background_tasks::{
     BACKGROUND_TASK_OUTPUT_LIMIT, BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind,
-    BackgroundTaskState, BackgroundTaskStopper, ChatBackgroundTask,
+    BackgroundTaskState, BackgroundTaskStopper, ChatBackgroundTask, ChatBackgroundTaskRuns,
 };
 pub(crate) mod journal;
 mod observation_batch;
@@ -5686,6 +5686,17 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |connection| {
             read_chat(connection, chat_id)?;
             background_tasks::read_all(connection, chat_id)
+        })
+    }
+
+    /// Retained run metadata used to handle incoming task frames without a Workspace read.
+    pub fn chat_background_task_runs(
+        &self,
+        chat_id: &str,
+    ) -> Result<std::collections::HashMap<String, ChatBackgroundTaskRuns>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_chat(connection, chat_id)?;
+            background_tasks::read_runs(connection, chat_id)
         })
     }
 

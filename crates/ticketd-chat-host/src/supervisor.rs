@@ -15,12 +15,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use ticketd_core::{
-    Chat, ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
-    ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
-    ChatObservation, ChatObservationBatch, ChatOwner, ChatRole, ChatRuntimeLoss, ChatSessionOrigin,
-    ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionIntent, ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter,
-    ChatTurnState, Error, FailureKind, Workspace,
+    Chat, ChatAttachmentContent, ChatBackgroundTaskRuns, ChatContextRecord, ChatInputChange,
+    ChatInputReceipt, ChatInteractionKind, ChatInteractionState, ChatItem, ChatMessage,
+    ChatMessageNote, ChatMessageNoteKind, ChatObservation, ChatObservationBatch, ChatOwner,
+    ChatRole, ChatRuntimeLoss, ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome,
+    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnOrigin,
+    ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error, FailureKind, Workspace,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -85,6 +85,8 @@ const WAKE_SETTLE: Duration = Duration::from_millis(500);
 /// The most of a sub-agent's last message that the person's next message carries.
 const FINISHED_REPORT_LIMIT: usize = 1_500;
 
+// Includes the adapter's write and reply windows.
+const HARNESS_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 const QUEUE_READ_RETRY: Duration = Duration::from_millis(250);
 const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 /// Bounded busy wait for saving a person's Chat input so brief same-process writes
@@ -196,8 +198,14 @@ pub(crate) enum Command {
 /// The result of an adapter call that ran in its own task.
 enum Done {
     OpenCleanupComplete,
+    HistoryRead {
+        cursor: i64,
+        committed: u64,
+        result: Result<ticketd_core::ChatCatchUp, Error>,
+    },
     Dispatched {
-        outcome: DispatchOutcome,
+        attempt_id: String,
+        outcome: Option<DispatchOutcome>,
     },
     SubAgentDispatched {
         sub_agent: NativeSubAgentId,
@@ -209,6 +217,7 @@ enum Done {
     Context {
         generation: RuntimeGeneration,
         request: Uuid,
+        silent_link_seq: Option<i64>,
         context: Result<Option<String>, String>,
     },
     Interrupted {
@@ -241,6 +250,8 @@ struct FinishedOpen {
     result: Result<OpenedRuntime, Problem>,
     accepted: oneshot::Sender<()>,
     context: Result<Option<String>, String>,
+    previous_context: Option<ChatContextRecord>,
+    task_runs: HashMap<String, ChatBackgroundTaskRuns>,
 }
 
 struct Runtime {
@@ -270,7 +281,6 @@ struct Runtime {
     /// Latest `chats.silent_link_change_seq` accounted for by this runtime's link context.
     seen_silent_link_seq: Option<i64>,
     /// Snapshot of `chats.silent_link_change_seq` captured when the in-flight `refresh_context` began.
-    refresh_silent_link_seq: Option<i64>,
     /// The session has processed context carrying the Chat's frozen guide or its absence.
     workflow_guide_given: bool,
     /// When the session compacted, kept for a context report that comes later.
@@ -287,6 +297,7 @@ enum QueueStart {
 }
 
 struct Opening {
+    deadline: Instant,
     generation: RuntimeGeneration,
     execution_folder: String,
     worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
@@ -556,9 +567,9 @@ pub(crate) struct Supervisor {
     background_tasks: HashMap<String, background_tasks::LiveTask>,
     /// Task output not written yet: (task, run, text, bytes dropped before it), in order.
     task_output: Vec<(String, Option<String>, String, u64)>,
-    /// Tasks seen ending here, with their run, until a started frame begins them again: a
-    /// list taken before the end must not reopen what the end has not yet written.
-    ended_tasks: HashMap<String, Option<String>>,
+    /// Retained run IDs for rejecting stale frames without reading the Workspace.
+    task_runs: HashMap<String, ChatBackgroundTaskRuns>,
+    task_ends_before_start: HashMap<String, Option<String>>,
     /// Direct sub-agents that finished with no turn running and have not been told to the
     /// main agent, for a harness that never resumes it by itself.
     unreported: Vec<Finished>,
@@ -612,6 +623,8 @@ pub(crate) struct Supervisor {
     /// One rejected ending can be retried while this supervisor remains alive.
     pending_ending: Option<PendingObservedEnding>,
     subscribers: Vec<AttachedView>,
+    reading_history: bool,
+    retry_history_at: Option<Instant>,
     cursor: i64,
     last_live: Option<ChatLive>,
     show_text_at: Option<Instant>,
@@ -780,6 +793,8 @@ impl Supervisor {
             pending_stop_pause: None,
             pending_ending: None,
             subscribers: Vec::new(),
+            reading_history: false,
+            retry_history_at: None,
             cursor: 0,
             last_live: None,
             show_text_at: None,
@@ -791,7 +806,8 @@ impl Supervisor {
             sub_agent_notes: HashMap::new(),
             background_tasks: HashMap::new(),
             task_output: Vec::new(),
-            ended_tasks: HashMap::new(),
+            task_runs: HashMap::new(),
+            task_ends_before_start: HashMap::new(),
             unreported: Vec::new(),
             wake_after: None,
             wake_polled: Instant::now(),
@@ -948,11 +964,13 @@ impl Supervisor {
     /// The earliest moment a timer needs the supervisor.
     fn next_timer(&self) -> Option<Instant> {
         [
+            self.opening.as_ref().map(|opening| opening.deadline),
             self.show_text_at,
             self.checkpoint_at,
             self.stop_deadline,
             self.unconfirmed_deadline,
             self.queue_read_retry_at,
+            self.retry_history_at,
             self.wake_until,
             self.wake_after.filter(|at| *at > self.wake_polled),
             self.stale_tasks_due(),
@@ -967,17 +985,8 @@ impl Supervisor {
     // Core access
     // ------------------------------------------------------------------
 
-    // ponytail: SQLite runs on the supervisor task; move to spawn_blocking if a slow
-    // disk shows up as stalled Chats.
     fn core<T>(&self, call: impl FnOnce(&mut Workspace) -> Result<T, Error>) -> Result<T, Error> {
-        let mut workspace = (self.open_workspace)().or_else(|error| {
-            if error.kind() != FailureKind::WorkspaceLocked {
-                return Err(error);
-            }
-            // Retry opening once, before the caller can write anything.
-            std::thread::sleep(Duration::from_millis(25));
-            (self.open_workspace)()
-        })?;
+        let mut workspace = (self.open_workspace)()?;
         call(&mut workspace)
     }
 
@@ -1032,6 +1041,7 @@ impl Supervisor {
             tracing::error!(
                 chat_id = %self.chat_id,
                 error_kind = error.diagnostic_name(),
+                failure_code = error.kind().code(),
                 error = storage_error_detail(error),
                 "chat storage failed"
             );
@@ -1517,7 +1527,9 @@ impl Supervisor {
                     tokio::spawn(async move {
                         let sub_agent = request.sub_agent.clone();
                         let submission = request.submission.clone();
-                        let outcome = handle.send_sub_agent(request).await;
+                        let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.send_sub_agent(request))
+                            .await
+                            .unwrap_or(DispatchOutcome::Written);
                         let _ = done.send(Done::SubAgentDispatched {
                             sub_agent,
                             submission,
@@ -1771,7 +1783,9 @@ impl Supervisor {
                 setting,
                 value: value.clone(),
             };
-            let outcome = handle.change_setting(change).await;
+            let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.change_setting(change))
+                .await
+                .unwrap_or(SettingOutcome::Unconfirmed);
             let _ = done.send(Done::SettingChanged {
                 generation,
                 setting,
@@ -1806,9 +1820,9 @@ impl Supervisor {
     /// Reads the ticketd context again for the live session. Without one there is nothing
     /// to tell: the next session reads the context when it opens.
     fn refresh_context(&mut self, mut scope: ContextRefreshScope) {
-        if self.context.is_none() {
+        let Some(source) = self.context.clone() else {
             return;
-        }
+        };
         if let Some(opening) = &mut self.opening {
             if opening.context_changed != Some(ContextRefreshScope::NextTurn) {
                 opening.context_changed = Some(scope);
@@ -1846,39 +1860,33 @@ impl Supervisor {
             }
             None => false,
         };
-        let refresh_silent_link_seq = self
-            .core(|core| core.chat_silent_link_change_seq(&self.chat_id))
-            .ok();
-        if let Some(runtime) = &mut self.runtime {
-            runtime.refresh_silent_link_seq = refresh_silent_link_seq;
-        }
         let request = Uuid::new_v4();
         self.refreshing = Some(ContextRefresh::Reading {
             request,
             retrying,
             scope,
         });
-        self.spawn_context_read(move |context| Done::Context {
-            generation,
-            request,
-            context,
-        });
-    }
-
-    fn spawn_context_read(
-        &self,
-        make_done: impl FnOnce(Result<Option<String>, String>) -> Done + Send + 'static,
-    ) {
-        let Some(source) = self.context.clone() else {
-            return;
-        };
-        let (done, chat_id) = (self.done.clone(), self.chat_id.clone());
+        let (done, chat_id, open) = (
+            self.done.clone(),
+            self.chat_id.clone(),
+            self.open_workspace.clone(),
+        );
         tokio::spawn(async move {
-            // It runs the CLI and can take seconds: off the async threads.
-            let context = tokio::task::spawn_blocking(move || source(&chat_id))
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()));
-            let _ = done.send(make_done(context));
+            let (silent_link_seq, context) = tokio::task::spawn_blocking(move || {
+                // Capture the causal sequence before asking the CLI for the context.
+                let silent_link_seq = open()
+                    .and_then(|core| core.chat_silent_link_change_seq(&chat_id))
+                    .ok();
+                (silent_link_seq, source(&chat_id))
+            })
+            .await
+            .unwrap_or_else(|error| (None, Err(error.to_string())));
+            let _ = done.send(Done::Context {
+                generation,
+                request,
+                silent_link_seq,
+                context,
+            });
         });
     }
 
@@ -2773,8 +2781,17 @@ impl Supervisor {
         };
         let done = self.done.clone();
         tokio::spawn(async move {
-            let outcome = handle.submit_with_admission(submission, None).await;
-            let _ = done.send(Done::Dispatched { outcome });
+            let attempt_id = submission.submission.0.clone();
+            let outcome = timeout(
+                HARNESS_CALL_TIMEOUT,
+                handle.submit_with_admission(submission, None),
+            )
+            .await
+            .ok();
+            let _ = done.send(Done::Dispatched {
+                attempt_id,
+                outcome,
+            });
         });
     }
 
@@ -2944,7 +2961,13 @@ impl Supervisor {
             && let Some(runtime) = &self.runtime
         {
             let handle = runtime.handle.clone();
-            tokio::spawn(async move { handle.refresh_sub_agent_direct_input(sub_agent).await });
+            tokio::spawn(async move {
+                let _ = timeout(
+                    HARNESS_CALL_TIMEOUT,
+                    handle.refresh_sub_agent_direct_input(sub_agent),
+                )
+                .await;
+            });
         }
     }
 
@@ -3068,7 +3091,14 @@ impl Supervisor {
             generation,
             sub_agent: NativeSubAgentId::new(native_id),
         };
-        match self.drive(handle.stop_sub_agent(request)).await {
+        match self
+            .drive(timeout(
+                HARNESS_CALL_TIMEOUT,
+                handle.stop_sub_agent(request),
+            ))
+            .await
+            .unwrap_or(StopSubAgentOutcome::Unconfirmed)
+        {
             StopSubAgentOutcome::Asked => {
                 // What it started stops with it.
                 let tasks = self.stop_tasks_of_sub_agent(native_id);
@@ -3214,14 +3244,16 @@ impl Supervisor {
         // their turn otherwise.
         let tasks = self.stop_requests_for(None, background_tasks::TaskStop::Person);
         tokio::spawn(async move {
-            let outcome = handle.interrupt(request).await;
+            let outcome = timeout(INTERRUPT_TIMEOUT, handle.interrupt(request))
+                .await
+                .unwrap_or(InterruptOutcome::Unconfirmed);
             let _ = done.send(Done::Interrupted {
                 generation,
                 outcome,
             });
             // The sub-agents run on when their parent's turn is interrupted (Codex): ask
             // each to stop too, after the turn, in one order.
-            handle.interrupt_sub_agents(generation).await;
+            let _ = timeout(CLOSE_TIMEOUT, handle.interrupt_sub_agents(generation)).await;
             background_tasks::ask_task_stops(&handle, generation, &done, tasks).await;
         });
     }
@@ -3276,7 +3308,9 @@ impl Supervisor {
         };
         let (handle, done) = (runtime.handle.clone(), self.done.clone());
         tokio::spawn(async move {
-            let outcome = handle.respond(request).await;
+            let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.respond(request))
+                .await
+                .unwrap_or(RespondOutcome::UnknownAfterLoss);
             let _ = done.send(Done::Responded {
                 interaction_id,
                 response,
@@ -3636,6 +3670,7 @@ impl Supervisor {
         let chat_span = self.span.clone();
         let lifecycle = self.lifecycle.clone();
         let worker_use = worktree_use.clone();
+        let open_workspace = self.open_workspace.clone();
         let worker = tokio::spawn(
             async move {
                 // Reading the context runs the CLI and can take seconds: off the async threads.
@@ -3649,6 +3684,26 @@ impl Supervisor {
                     .await
                     .ok()
                     .flatten();
+                let read_chat = request.chat_id.clone();
+                let (previous_context, task_runs) = tokio::task::spawn_blocking(move || {
+                    let Ok(workspace) = open_workspace() else {
+                        return Default::default();
+                    };
+                    let previous = (origin == ChatSessionOrigin::NativeResume)
+                        .then(|| {
+                            workspace
+                                .chat_latest_context_record(&read_chat, CONTEXT_RECORD_NAME)
+                                .ok()
+                                .flatten()
+                        })
+                        .flatten();
+                    let tasks = workspace
+                        .chat_background_task_runs(&read_chat)
+                        .unwrap_or_default();
+                    (previous, tasks)
+                })
+                .await
+                .unwrap_or_default();
                 if worker_start.swap(true, Ordering::SeqCst) {
                     return;
                 }
@@ -3663,6 +3718,8 @@ impl Supervisor {
                     result,
                     accepted,
                     context,
+                    previous_context,
+                    task_runs,
                 });
                 // The old worker may have timed out waiting for this open. Close a
                 // late process before allowing a replacement worker to start.
@@ -3679,6 +3736,7 @@ impl Supervisor {
             .instrument(chat_span),
         );
         self.opening = Some(Opening {
+            deadline: Instant::now() + HARNESS_CALL_TIMEOUT,
             generation,
             execution_folder: chat.execution_folder.clone(),
             worktree_use,
@@ -4574,24 +4632,40 @@ impl Supervisor {
             });
         tokio::spawn(async move {
             let attempt_id = submission.submission.0.clone();
-            let outcome = handle.submit_with_admission(submission, admission).await;
-            if let DispatchOutcome::NotSent(refusal) = &outcome
-                && prompt_admission_refused(refusal)
-                && lifecycle.serving().is_ok()
-                && let Ok(mut workspace) = open_workspace()
-                && lifecycle.serves_workspace_generation(workspace_generation)
-            {
-                // The actor may already be closing after the run ended. Settle
-                // known non-delivery even if it can no longer receive Done.
-                let _ = workspace.record_chat_observations(
-                    &chat,
-                    vec![ChatObservation::SubmissionNotDelivered {
-                        attempt_id,
-                        detail: Some(refusal.reason().to_owned()),
-                    }],
-                );
+            let outcome = timeout(
+                HARNESS_CALL_TIMEOUT,
+                handle.submit_with_admission(submission, admission),
+            )
+            .await
+            .ok();
+            let admission_refusal = match &outcome {
+                Some(DispatchOutcome::NotSent(refusal)) if prompt_admission_refused(refusal) => {
+                    Some((attempt_id.clone(), refusal.reason().to_owned()))
+                }
+                _ => None,
+            };
+            let _ = done.send(Done::Dispatched {
+                attempt_id,
+                outcome,
+            });
+            if let Some((attempt_id, detail)) = admission_refusal {
+                // The actor may already be closing. Settle the known non-delivery
+                // independently without delaying its dispatch completion.
+                tokio::task::spawn_blocking(move || {
+                    if lifecycle.serving().is_ok()
+                        && let Ok(mut workspace) = open_workspace()
+                        && lifecycle.serves_workspace_generation(workspace_generation)
+                    {
+                        let _ = workspace.record_chat_observations(
+                            &chat,
+                            vec![ChatObservation::SubmissionNotDelivered {
+                                attempt_id,
+                                detail: Some(detail),
+                            }],
+                        );
+                    }
+                });
             }
-            let _ = done.send(Done::Dispatched { outcome });
         });
         DispatchProgress::Finished
     }
@@ -4664,7 +4738,38 @@ impl Supervisor {
     fn on_done(&mut self, done: Done) {
         match done {
             Done::OpenCleanupComplete => {}
-            Done::Dispatched { outcome } => self.on_dispatched(outcome),
+            Done::HistoryRead {
+                cursor,
+                committed,
+                result,
+            } => self.on_history_read(cursor, committed, result),
+            Done::Dispatched {
+                attempt_id,
+                outcome,
+            } => {
+                if self
+                    .dispatching
+                    .as_ref()
+                    .is_some_and(|dispatch| dispatch.attempt == attempt_id)
+                {
+                    if let Some(outcome) = outcome {
+                        self.on_dispatched(outcome);
+                    } else {
+                        // The adapter may have written the input before it stopped answering.
+                        self.on_dispatched(DispatchOutcome::Written);
+                        if self.unconfirmed_start.as_ref() == Some(&attempt_id) {
+                            self.unconfirmed_start = None;
+                            self.unconfirmed_deadline = None;
+                            self.delivery_unconfirmed(attempt_id);
+                        } else {
+                            self.settle_unconfirmed_steers(
+                                "the harness did not reply in time",
+                                Some(&attempt_id),
+                            );
+                        }
+                    }
+                }
+            }
             Done::SubAgentDispatched {
                 sub_agent,
                 submission,
@@ -4708,6 +4813,7 @@ impl Supervisor {
             Done::Context {
                 generation,
                 request,
+                silent_link_seq,
                 context,
             } => {
                 let Some(ContextRefresh::Reading {
@@ -4724,10 +4830,7 @@ impl Supervisor {
                 }
                 self.refreshing = None;
                 let silent_change_pending = self.runtime.as_ref().is_some_and(|runtime| {
-                    match (
-                        runtime.seen_silent_link_seq,
-                        runtime.refresh_silent_link_seq,
-                    ) {
+                    match (runtime.seen_silent_link_seq, silent_link_seq) {
                         (Some(seen), Some(refresh)) => seen != refresh,
                         _ => true,
                     }
@@ -4739,10 +4842,9 @@ impl Supervisor {
                         if self.link_context_given() != Some(context.as_str())
                             || silent_change_pending =>
                     {
-                        let silent_link_seq = self.runtime.as_mut().and_then(|runtime| {
-                            runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
-                            runtime.refresh_silent_link_seq
-                        });
+                        if let Some(runtime) = &mut self.runtime {
+                            runtime.seen_silent_link_seq = silent_link_seq;
+                        }
                         self.set_session_context(context, silent_link_seq);
                     }
                     Ok(None) => {
@@ -4750,12 +4852,12 @@ impl Supervisor {
                         self.session_context_silent_link_seq = None;
                         if let Some(runtime) = &mut self.runtime {
                             runtime.link_context = None;
-                            runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
+                            runtime.seen_silent_link_seq = silent_link_seq;
                         }
                     }
                     Ok(Some(_)) => {
                         if let Some(runtime) = &mut self.runtime {
-                            runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
+                            runtime.seen_silent_link_seq = silent_link_seq;
                         }
                     }
                     Err(error) => self.context_read_failed(error, retrying, scope),
@@ -4863,6 +4965,8 @@ impl Supervisor {
             result,
             accepted,
             context,
+            previous_context,
+            task_runs,
         } = opened;
         let Some(opening) = self
             .opening
@@ -4875,18 +4979,7 @@ impl Supervisor {
             Ok(opened) => {
                 self.start_settings = StartSettings::default();
                 self.permission_restart_pending = false;
-                // A resumed session remembers confirmed context, which may
-                // have carried only the guide. An unreadable record is treated
-                // as absent, so context is sent again.
-                let previous_context = if opening.origin == ChatSessionOrigin::NativeResume {
-                    self.core(|core| {
-                        core.chat_latest_context_record(&self.chat_id, CONTEXT_RECORD_NAME)
-                    })
-                    .ok()
-                    .flatten()
-                } else {
-                    None
-                };
+                self.task_runs = task_runs;
                 let silent_changed_since_context =
                     match (&previous_context, opening.silent_link_seq) {
                         (Some(previous), Some(seq)) => {
@@ -4921,7 +5014,6 @@ impl Supervisor {
                     workflow_guide_given,
                     link_context,
                     seen_silent_link_seq: opening.silent_link_seq,
-                    refresh_silent_link_seq: opening.silent_link_seq,
                     compacted_at: None,
                     settings: None,
                     setting_changes: Vec::new(),
@@ -6275,6 +6367,30 @@ impl Supervisor {
 
     fn on_timer(&mut self) {
         let now = Instant::now();
+        if self.retry_history_at.is_some_and(|at| at <= now) {
+            self.retry_history_at = None;
+        }
+        if let Some(opening) = self.opening.take_if(|opening| opening.deadline <= now) {
+            if opening.start_claimed.swap(true, Ordering::SeqCst) {
+                // The adapter may still open a process. The opening worker owns its cleanup.
+                self.lifecycle.hold_pending_open_cleanup(&self.chat_id);
+            } else {
+                opening.worker.abort();
+            }
+            let problem = Problem {
+                kind: crate::ProblemKind::Other,
+                message: "The harness did not finish starting in time.".to_owned(),
+                detail: None,
+                resets_at: None,
+            };
+            if let Some(reply) = opening.reply {
+                let _ = reply.send(Err(HostError::Harness(problem.clone())));
+            }
+            self.pause(ChatProblem::OpenFailed {
+                problem,
+                native_resume: opening.origin == ChatSessionOrigin::NativeResume,
+            });
+        }
         if self.context_retry_at().is_some_and(|at| at <= now) {
             self.retry_link_context();
         }
@@ -6334,16 +6450,8 @@ impl Supervisor {
         if self.subscribers.is_empty() || !self.preview.has_unpublished_through(through) {
             return;
         }
-        let (committed, workspace_waiting) = {
-            let report = self.confirmations.borrow();
-            (report.committed, report.waiting_for_workspace)
-        };
-        if !workspace_waiting && self.accepted <= committed && self.publish_changes(true) {
-            self.preview
-                .retire_committed(committed, |id| self.interactions.contains_key(id), None);
-        } else {
-            self.publish_previews_through(through);
-        }
+        // The authoritative catch-up may still be reading SQLite.
+        self.publish_previews_through(through);
     }
 
     /// A notice from the harness. One it repeats word for word (the same unknown
@@ -6535,10 +6643,8 @@ impl Supervisor {
 
         // A later batch can be blocked even when an earlier batch already committed.
         // Keep that prefix available to the preview feed until views can read it.
-        let new_commits = committed > self.preview.retired_through();
-        if !workspace_waiting && self.accepted <= committed && self.publish_changes(new_commits) {
-            self.preview
-                .retire_committed(committed, |id| self.interactions.contains_key(id), None);
+        if !workspace_waiting && self.accepted <= committed {
+            self.read_history(committed);
         }
         self.publish_live(live);
         if !self.subscribers.is_empty() {
@@ -6579,66 +6685,97 @@ impl Supervisor {
         }
     }
 
-    fn publish_changes(&mut self, new_commits: bool) -> bool {
+    fn read_history(&mut self, committed: u64) {
+        if self.reading_history || self.retry_history_at.is_some_and(|at| at > Instant::now()) {
+            return;
+        }
+        self.retry_history_at = None;
+        if !std::mem::take(&mut self.unpublished) && committed <= self.preview.retired_through() {
+            return;
+        }
+        self.reading_history = true;
         let chat = self.chat_id.clone();
-        self.unpublished |= new_commits;
-        // Streamed text between checkpoints writes nothing, so there is nothing to read.
-        while std::mem::take(&mut self.unpublished) {
-            let cursor = self.cursor;
-            match self.core(|core| core.chat_changes(&chat, cursor, 500)) {
-                Ok(ticketd_core::ChatCatchUp::Changes {
-                    mut changes,
-                    sequence,
-                    more,
-                }) => {
-                    self.cursor = sequence;
-                    if let Some(history) = &mut self.attached_history {
-                        history.committed(&changes, sequence);
+        let open = self.open_workspace.clone();
+        let done = self.done.clone();
+        let cursor = self.cursor;
+        tokio::task::spawn_blocking(move || {
+            let result = open().and_then(|workspace| workspace.chat_changes(&chat, cursor, 500));
+            let _ = done.send(Done::HistoryRead {
+                cursor,
+                committed,
+                result,
+            });
+        });
+    }
+
+    fn on_history_read(
+        &mut self,
+        cursor: i64,
+        committed: u64,
+        result: Result<ticketd_core::ChatCatchUp, Error>,
+    ) {
+        self.reading_history = false;
+        if self.cursor != cursor {
+            // An attach with no prior subscribers already advanced the cursor.
+            self.unpublished = true;
+            return;
+        }
+        match result {
+            Ok(ticketd_core::ChatCatchUp::Changes {
+                mut changes,
+                sequence,
+                more,
+            }) => {
+                self.cursor = sequence;
+                if let Some(history) = &mut self.attached_history {
+                    history.committed(&changes, sequence);
+                }
+                // A persisted checkpoint can be shorter than the text already shown.
+                for change in &mut changes {
+                    if let ticketd_core::ChatRecord::Item(ChatItem::Message(message)) =
+                        &mut change.record
+                        && !message.complete
+                        && let Some(buffer) = self
+                            .text
+                            .iter()
+                            .find(|buffer| buffer.message_id == message.id)
+                        && buffer.shown > message.text.len()
+                    {
+                        message.text = buffer.text[..buffer.shown].to_owned();
                     }
-                    // A persisted checkpoint can be shorter than the text already
-                    // shown. Keep the live prefix until an authoritative final item.
-                    for change in &mut changes {
-                        if let ticketd_core::ChatRecord::Item(ChatItem::Message(message)) =
-                            &mut change.record
-                            && !message.complete
-                            && let Some(buffer) = self
-                                .text
-                                .iter()
-                                .find(|buffer| buffer.message_id == message.id)
-                            && buffer.shown > message.text.len()
-                        {
-                            message.text = buffer.text[..buffer.shown].to_owned();
+                }
+                if !changes.is_empty() {
+                    for subscriber in &self.subscribers {
+                        let first = changes.partition_point(|change| {
+                            change.sequence <= subscriber.changes_through
+                        });
+                        if first < changes.len() {
+                            subscriber
+                                .publisher
+                                .push(ChatUpdate::Changes(changes[first..].to_vec()));
                         }
                     }
-                    if !changes.is_empty() {
-                        for subscriber in &self.subscribers {
-                            let first = changes.partition_point(|change| {
-                                change.sequence <= subscriber.changes_through
-                            });
-                            if first < changes.len() {
-                                subscriber
-                                    .publisher
-                                    .push(ChatUpdate::Changes(changes[first..].to_vec()));
-                            }
-                        }
-                    }
-                    self.unpublished = more;
                 }
-                Ok(ticketd_core::ChatCatchUp::Resync) => {
-                    self.attached_history = None;
-                    for subscriber in self.subscribers.drain(..) {
-                        subscriber.publisher.resync();
-                    }
-                    return true;
-                }
-                // Storage trouble is reported by the write that hits it.
-                Err(_) => {
-                    self.unpublished = true;
-                    return false;
+                self.unpublished |= more;
+                if !more {
+                    self.preview.retire_committed(
+                        committed,
+                        |id| self.interactions.contains_key(id),
+                        None,
+                    );
                 }
             }
+            Ok(ticketd_core::ChatCatchUp::Resync) => {
+                self.attached_history = None;
+                for subscriber in self.subscribers.drain(..) {
+                    subscriber.publisher.resync();
+                }
+            }
+            Err(_) => {
+                self.unpublished = true;
+                self.retry_history_at = Some(Instant::now() + QUEUE_READ_RETRY);
+            }
         }
-        true
     }
 
     fn publish_live(&mut self, live: ChatLive) {
@@ -6713,6 +6850,106 @@ mod tests {
     use ticketd_core::{ChatLink, ChatLinkKind, NewChat, WorkspaceSession};
 
     mod background;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn workspace_readback_does_not_starve_the_framed_harness_event_stream() {
+        use crate::json_rpc::{CallOutcome, Connection, Incoming, Options, Peer, Response};
+
+        struct StreamingHarness;
+        impl Peer for StreamingHarness {
+            type Call = ();
+
+            fn replied(&mut self, (): (), _: &crate::json_rpc::Reply, _: bool) -> Vec<EventKind> {
+                Vec::new()
+            }
+
+            fn received(&mut self, frame: Incoming) -> (Vec<EventKind>, Option<Response>) {
+                let events = if matches!(frame, Incoming::Notification { .. }) {
+                    vec![EventKind::TextDelta {
+                        turn: NativeTurnId::new("turn"),
+                        item: NativeItemId::new("item"),
+                        text: ".".to_owned(),
+                    }]
+                } else {
+                    Vec::new()
+                };
+                (events, None)
+            }
+
+            fn disconnected(&mut self) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let generation = open(&mut supervisor, &chat).await;
+        supervisor.on_event(Some(RuntimeEvent {
+            generation,
+            kind: EventKind::TurnStarted {
+                turn: NativeTurnId::new("turn"),
+                origin: None,
+            },
+        }));
+        supervisor.wait_for_save().await.unwrap();
+        let (_view, _subscription) = supervisor.attach(None, false).unwrap();
+        supervisor.unpublished = true;
+
+        let open = supervisor.open_workspace.clone();
+        let (entered, waiting) = oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(Some((entered, gate)));
+        supervisor.open_workspace = Arc::new(move || {
+            if let Some((entered, gate)) = gate.lock().unwrap().take() {
+                let _ = entered.send(());
+                let _ = gate.recv_timeout(Duration::from_secs(8));
+            }
+            open()
+        });
+
+        let (mut harness, io) = crate::scripted::pipes();
+        let (connection, events, _) = Connection::start(
+            io,
+            StreamingHarness,
+            generation,
+            Options {
+                harness: &ticketd_core::harnesses::CODEX,
+                include_version: false,
+                reply_timeout: Duration::from_secs(3),
+            },
+        );
+        supervisor.runtime.as_mut().unwrap().events = events;
+        let (commands, receiver) = mpsc::channel(1);
+        supervisor.commands = receiver;
+        let actor = tokio::spawn(supervisor.run());
+
+        let progress = "{\"method\":\"progress\"}\n";
+        harness.send(progress).await;
+        timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        let request = tokio::spawn(async move {
+            connection
+                .call("probe", |_| Ok((serde_json::Value::Null, ())))
+                .await
+        });
+        let id = harness.written().await["id"].clone();
+        harness
+            .send(&progress.repeat(crate::EVENT_BUFFER + 2))
+            .await;
+        harness
+            .send(&format!("{{\"id\":{id},\"result\":true}}\n"))
+            .await;
+
+        let reply = timeout(Duration::from_secs(2), request).await;
+        let _ = release.send(());
+        assert!(matches!(
+            reply,
+            Ok(Ok(CallOutcome::Reply(serde_json::Value::Bool(true))))
+        ));
+        drop(commands);
+        harness.exit(0);
+        actor.await.unwrap();
+    }
 
     fn supervisor(path: PathBuf) -> (Supervisor, Chat) {
         supervisor_with(path, FakeAdapter::codex())
@@ -6905,6 +7142,10 @@ mod tests {
         supervisor.confirmations = receiver;
         supervisor.on_confirmation(report);
         supervisor.publish();
+        if supervisor.reading_history {
+            let saved = supervisor.finished.recv().await.unwrap();
+            supervisor.on_done(saved);
+        }
         supervisor.subscribers[1].publisher.push(ChatUpdate::Resync);
 
         let mut changed = Vec::new();
@@ -7131,6 +7372,8 @@ mod tests {
         confirmation.send_replace(report.clone());
         supervisor.on_confirmation(report);
         supervisor.publish();
+        let saved = supervisor.finished.recv().await.unwrap();
+        supervisor.on_done(saved);
         assert_eq!(
             next_steps(&mut updates).await,
             [("first".into(), true), ("second".into(), true)]
@@ -7356,7 +7599,8 @@ mod tests {
             .find(|event| event["message"] == "chat storage failed")
             .unwrap();
         assert_eq!(event["chat_id"], chat.id);
-        assert_eq!(event["error_kind"], "workspace_locked");
+        assert_eq!(event["error_kind"], "workspace_unavailable");
+        assert_eq!(event["failure_code"], "workspace_locked");
         assert!(
             event["error"]
                 .as_str()
@@ -7432,6 +7676,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: Uuid::new_v4(),
+            silent_link_seq: Some(0),
             context: Ok(Some("old links".to_owned())),
         });
         supervisor.pump().await;
@@ -7441,6 +7686,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: latest,
+            silent_link_seq: Some(0),
             context: Ok(Some("new links".to_owned())),
         });
         supervisor.pump().await;
@@ -7474,7 +7720,7 @@ mod tests {
             (t1, t2)
         };
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.context = Some(Arc::new(|_| Ok(None)));
+        supervisor.context = Some(Arc::new(|_| Ok(Some("linked: T-1".to_owned()))));
         supervisor.runtime.as_mut().unwrap().link_context = Some("linked: T-1".into());
         assert_eq!(
             supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
@@ -7499,14 +7745,10 @@ mod tests {
         assert!(first_seq > 0);
 
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
-        assert_eq!(
-            supervisor.runtime.as_ref().unwrap().refresh_silent_link_seq,
-            Some(first_seq)
+        let first = supervisor.finished.recv().await.unwrap();
+        assert!(
+            matches!(first, Done::Context { generation: runtime, silent_link_seq: Some(seq), .. } if runtime == generation && seq == first_seq)
         );
-        let req = match supervisor.refreshing {
-            Some(ContextRefresh::Reading { request, .. }) => request,
-            other => panic!("expected ContextRefresh::Reading, got {other:?}"),
-        };
 
         // Even if another CLI unlink arrives mid-read and Done::Context returns the same
         // "linked: T-1" string previously delivered, it must re-inject and keep the mid-read change pending.
@@ -7526,11 +7768,7 @@ mod tests {
             .unwrap();
         assert!(second_seq > first_seq);
 
-        supervisor.on_done(Done::Context {
-            generation,
-            request: req,
-            context: Ok(Some("linked: T-1".to_owned())),
-        });
+        supervisor.on_done(first);
         assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
         assert_eq!(
             supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
@@ -7541,15 +7779,8 @@ mod tests {
         // once and then catches up to second_seq.
         supervisor.session_context = None;
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
-        let next_req = match supervisor.refreshing {
-            Some(ContextRefresh::Reading { request, .. }) => request,
-            other => panic!("expected ContextRefresh::Reading, got {other:?}"),
-        };
-        supervisor.on_done(Done::Context {
-            generation,
-            request: next_req,
-            context: Ok(Some("linked: T-1".to_owned())),
-        });
+        let next = supervisor.finished.recv().await.unwrap();
+        supervisor.on_done(next);
         assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
         assert_eq!(
             supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
@@ -7604,6 +7835,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: first_req,
+            silent_link_seq: Some(silent_seq),
             context: Err("transient storage error".to_owned()),
         });
         assert_eq!(
@@ -7622,6 +7854,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: retry_req,
+            silent_link_seq: Some(silent_seq),
             context: Ok(Some("linked: T-1".to_owned())),
         });
         assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
@@ -7650,6 +7883,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: req,
+            silent_link_seq: Some(0),
             context: Ok(Some("linked: T-1".to_owned())),
         });
         assert_eq!(supervisor.session_context, None);
@@ -7676,11 +7910,10 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: latest,
+            silent_link_seq: Some(0),
             context: Ok(Some("new links".to_owned())),
         });
-        supervisor.on_done(Done::Dispatched {
-            outcome: DispatchOutcome::Written,
-        });
+        supervisor.on_dispatched(DispatchOutcome::Written);
 
         supervisor.wait_for_save().await.unwrap();
         supervisor.resume_queue().await.unwrap();

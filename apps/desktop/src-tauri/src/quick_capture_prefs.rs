@@ -263,3 +263,5 @@ mod tests {
         assert!(normalize_shortcut(Some("Alt++T".to_owned())).is_err());
     }
 }
+
+command_family![quick_capture_settings, set_quick_capture_settings,];

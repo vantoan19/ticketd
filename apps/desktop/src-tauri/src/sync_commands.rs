@@ -2678,3 +2678,33 @@ mod tests {
         assert_eq!(named(&desks.here), "Mina's MacBook");
     }
 }
+
+command_family![
+    sync_conflicts,
+    sync_conflict,
+    resolve_sync_conflict,
+    sync_notices,
+    set_sync_read,
+    record_versions,
+    record_version,
+    restore_record_version,
+    sync_flush_on_exit,
+    sync_status,
+    sync_connect,
+    use_another_google_account,
+    use_sync_uploads_folder,
+    sync_setup_options,
+    sync_upload_workspace,
+    sync_reconnect,
+    sync_download_workspace,
+    sync_now,
+    sync_recover,
+    sync_disconnect,
+    sync_open_folder,
+    sync_settings,
+    sync_devices,
+    set_sync_settings,
+    attachment_availability,
+    download_attachment,
+    download_attachment_revision,
+];

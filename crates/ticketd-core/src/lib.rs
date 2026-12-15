@@ -201,13 +201,13 @@ pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};
 pub mod drive;
 mod embedded_attachments;
-pub mod s3;
 pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftRetention};
 pub use attachments::{
     Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
     DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
     TicketFile,
 };
+pub use ticketd_s3 as s3;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
@@ -253,21 +253,21 @@ pub use chats::{
     BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper, CHAT_AGENT_CHANGES_LIMIT,
     CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT,
     CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment,
-    ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask, ChatCatchUp, ChatChange,
-    ChatContextRecord, ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk,
-    ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
-    ChatGuidePreview, ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding,
-    ChatInstructionProject, ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem,
-    ChatLink, ChatLinkKind, ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter,
-    ChatMessage, ChatMessageNote, ChatMessageNoteKind, ChatNotice, ChatObservation,
-    ChatObservationBatch, ChatOwner, ChatPatch, ChatPlannedWrite, ChatPlannedWriteKind,
-    ChatProjectMatch, ChatQueueEdit, ChatReceiptReader, ChatRecord, ChatRole, ChatRuntimeLoss,
-    ChatSession, ChatSessionOrigin, ChatSnapshot, ChatStartPicks, ChatSubAgent,
-    ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool, ChatToolState, ChatTurn,
-    ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState, ChatWorkflowGuide,
-    ChatWorkflowGuideStatus, ChatWorkflowGuideView, ChatWriteCredit, CliChatLinkResult,
-    CliChatLinksResult, FolderChat, NewChat, PreparedChatInput, ReviewHandoff,
+    ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask, ChatBackgroundTaskRuns,
+    ChatCatchUp, ChatChange, ChatContextRecord, ChatCreationReplay, ChatDelivery,
+    ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff,
+    ChatFileDiffKind, ChatFilePatch, ChatGuidePreview, ChatHistoryPage, ChatInputChange,
+    ChatInputReceipt, ChatInputStanding, ChatInstructionProject, ChatInteraction,
+    ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkScope,
+    ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
+    ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch,
+    ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit, ChatReceiptReader,
+    ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin, ChatSnapshot,
+    ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState,
+    ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool,
+    ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
+    ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWorkflowGuideView, ChatWriteCredit,
+    CliChatLinkResult, CliChatLinksResult, FolderChat, NewChat, PreparedChatInput, ReviewHandoff,
     ReviewHandoffUnavailable, SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent,
     TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
     TicketWriteCredits, TicketWritingAgent, sub_agent_title,

@@ -1943,6 +1943,56 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
     assert_eq!(f.submits()[1].text, "later");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_nonreturning_submit_preserves_late_evidence_and_does_not_block_stop_or_quit() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let _reply = f.fake.hold_next_submit();
+    let first = f.send("first").await;
+    let submissions = f.wait_for_submissions(1).await;
+    f.queue("keep queued").await;
+    tokio::time::timeout(Duration::from_secs(2), f.host.stop(&f.chat.id))
+        .await
+        .expect("Stop must finish while the adapter call is still pending")
+        .unwrap();
+
+    tokio::time::advance(Duration::from_secs(46)).await;
+    settle().await;
+    assert_eq!(
+        f.message(&first.id).attempts[0].delivery,
+        ChatDelivery::Uncertain
+    );
+    assert_eq!(f.submits().len(), 1);
+
+    f.emit(EventKind::TurnStarted {
+        turn: turn_1(),
+        origin: None,
+    })
+    .await;
+    f.emit(EventKind::SubmissionEvidence {
+        submission: submissions[0].submission.clone(),
+        evidence: DeliveryEvidence::Acknowledged { turn: turn_1() },
+    })
+    .await;
+    assert_eq!(
+        f.message(&first.id).attempts[0].delivery,
+        ChatDelivery::Acknowledged
+    );
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .any(|written| matches!(written, Written::Interrupt(_)))
+    );
+
+    let _close = f.fake.hold_next_close();
+    let warnings = tokio::time::timeout(Duration::from_secs(20), f.host.quit())
+        .await
+        .expect("Quit must finish while adapter calls are still pending");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
+}
+
 /// A leading `/command` starts a turn of its own: sending it during a turn queues it.
 #[tokio::test(start_paused = true)]
 async fn a_slash_command_sent_during_a_turn_waits_in_the_queue_for_a_new_turn() {

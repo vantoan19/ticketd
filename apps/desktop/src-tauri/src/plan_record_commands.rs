@@ -391,3 +391,18 @@ mod tests {
         assert_eq!(w.change_token().unwrap(), after);
     }
 }
+
+command_family![
+    plan_record,
+    plan_record_feed,
+    plan_evidence_page,
+    get_plan_update,
+    add_plan_update,
+    edit_plan_update,
+    delete_plan_update,
+    add_plan_evidence,
+    edit_plan_evidence,
+    delete_plan_evidence,
+    set_plan_attachment,
+    mark_plan_updates_read,
+];

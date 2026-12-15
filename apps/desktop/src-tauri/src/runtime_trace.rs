@@ -89,7 +89,7 @@ fn runtime_trace_write_held_elsewhere() {
     let locked = Instant::now();
     let write = std::thread::spawn(move || {
         let started = Instant::now();
-        let changed = crate::change_ticket(
+        let changed = crate::ticket_commands::change_ticket(
             ticket.reference.clone(),
             TicketPatch {
                 status: Some(Status::Done),
@@ -102,9 +102,9 @@ fn runtime_trace_write_held_elsewhere() {
     let mut reads = Vec::new();
     for _ in 0..20 {
         let started = Instant::now();
-        crate::workspace_change_token().unwrap();
-        crate::sidebar_counts().unwrap();
-        crate::show_ticket(ticket_reference()).unwrap();
+        crate::workspace_commands::workspace_change_token().unwrap();
+        crate::inbox_commands::sidebar_counts().unwrap();
+        crate::ticket_commands::show_ticket(ticket_reference()).unwrap();
         reads.push(started.elapsed());
         std::thread::sleep(Duration::from_millis(100));
     }

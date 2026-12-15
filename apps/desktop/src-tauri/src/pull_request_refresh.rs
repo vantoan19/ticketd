@@ -5,6 +5,15 @@ use ticketd_core::{GithubPullRequest, GithubPullRequestRead, GithubPullRequestWa
 
 use crate::{BridgeFailure, open_workspace, wake};
 
+#[tauri::command(async)]
+fn ticket_pull_request_attention(
+    references: Vec<String>,
+) -> Result<Vec<ticketd_core::GithubPullRequestAttention>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.ticket_pull_request_attention(&references))
+        .map_err(BridgeFailure::from)
+}
+
 const CACHE_CHANGED: &str = "pull-request-observations-changed";
 const POLL: Duration = Duration::from_secs(5);
 
@@ -121,3 +130,10 @@ pub(crate) async fn ticket_pull_requests(
     }
     Ok(watches)
 }
+
+command_family![
+    ticket_pull_request_attention,
+    classify_github_pull_request,
+    ticket_pull_requests,
+    set_foreground_pull_request_ticket,
+];

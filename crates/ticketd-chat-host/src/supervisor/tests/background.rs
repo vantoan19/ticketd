@@ -393,3 +393,61 @@ async fn an_unanswered_chat_stop_of_a_task_is_reported_and_may_be_asked_again() 
     assert!(supervisor.stop_sub_agents_or_pending_start().await.is_ok());
     assert_eq!(stop_requests(&fake).len(), 2);
 }
+
+#[tokio::test(start_paused = true)]
+async fn reopened_chat_ignores_task_frames_for_previous_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let (mut supervisor, chat) = supervisor(path.clone());
+    let generation = open(&mut supervisor, &chat).await;
+    let started = |run: &str| BackgroundTaskStart {
+        run: Some(run.to_owned()),
+        ..start("task", BackgroundTaskKind::Command, None)
+    };
+    for run in ["prior", "ended"] {
+        send(
+            &mut supervisor,
+            generation,
+            EventKind::BackgroundTaskStarted(started(run)),
+        );
+    }
+    send(
+        &mut supervisor,
+        generation,
+        EventKind::BackgroundTaskEnded(BackgroundTaskEnd {
+            run: Some("ended".to_owned()),
+            ..end("task", BackgroundTaskOutcome::Completed)
+        }),
+    );
+    supervisor.wait_for_save().await.unwrap();
+    task_in(&path, &chat, "task", BackgroundTaskState::Completed).await;
+
+    supervisor
+        .close_runtime(StopReason::ExplicitResume, false)
+        .await;
+    let reopened = open(&mut supervisor, &chat).await;
+    send(
+        &mut supervisor,
+        reopened,
+        EventKind::BackgroundTasksSnapshot(crate::BackgroundTasksSnapshot {
+            running: vec![started("prior"), started("ended")],
+        }),
+    );
+    assert_eq!(supervisor.live().background_tasks, 0);
+
+    send(
+        &mut supervisor,
+        reopened,
+        EventKind::BackgroundTaskStarted(started("current")),
+    );
+    send(
+        &mut supervisor,
+        reopened,
+        EventKind::BackgroundTaskStarted(started("prior")),
+    );
+    assert_eq!(supervisor.live().background_tasks, 1);
+    assert_eq!(
+        supervisor.background_tasks["task"].run.as_deref(),
+        Some("current")
+    );
+}

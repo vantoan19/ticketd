@@ -11,8 +11,8 @@
 //! - It completes with the same condition a single write has (`If-None-Match: *` for an
 //!   Attachment, which is written once), so S3 refuses it if another desktop finished first.
 use super::*;
-use crate::s3::S3Response;
-use crate::s3::xml::{ListedPart, created_upload, parts_page, uploads_page};
+use crate::S3Response;
+use crate::xml::{ListedPart, created_upload, parts_page, uploads_page};
 
 const MIB: u64 = 1024 * 1024;
 /// The size of a part unless the file needs bigger ones to fit in [`MAX_PARTS`].
@@ -105,7 +105,7 @@ fn completion(response: S3Response) -> Result<S3Response, RemoteError> {
     if response.status != 200 {
         return Ok(response);
     }
-    if let Some(error) = crate::s3::client::error_of(&response) {
+    if let Some(error) = crate::client::error_of(&response) {
         let status = match error.code.as_str() {
             "PreconditionFailed" => 412,
             "ConditionalRequestConflict" => 409,
@@ -182,7 +182,7 @@ impl S3Remote<'_> {
                 body: completion_body(&plan, &etags).as_bytes(),
             })?;
             let response = completion(response)?;
-            let code = crate::s3::client::error_of(&response).map(|error| error.code);
+            let code = crate::client::error_of(&response).map(|error| error.code);
             match response.status {
                 200 => {
                     let version = self.committed_version(&response)?;
@@ -273,7 +273,7 @@ impl S3Remote<'_> {
                 headers: &headers,
                 body: &bytes,
             })?;
-            let code = crate::s3::client::error_of(&response).map(|error| error.code);
+            let code = crate::client::error_of(&response).map(|error| error.code);
             match (response.status, code.as_deref()) {
                 (200, _) => {
                     *etag = Some(response.header("etag").ok_or_else(unreadable)?.to_owned());
@@ -398,7 +398,7 @@ impl S3Remote<'_> {
             let response = self.client.send(&S3Call::get(object, &query))?;
             match response.status {
                 200 => {}
-                404 if crate::s3::client::error_of(&response)
+                404 if crate::client::error_of(&response)
                     .is_some_and(|error| error.code == "NoSuchUpload") =>
                 {
                     return Ok(None);
