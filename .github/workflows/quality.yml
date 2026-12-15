@@ -226,7 +226,9 @@ jobs:
       - name: Test the S3 adapter on MinIO
         env:
           TICKETD_S3_TEST_REQUIRED: "1"
-        run: cargo test -p ticketd-core --locked --no-fail-fast --test integration -- remote_contract::live_ s3_live::live_
+        # Both suites share one MinIO server and now run in the same test binary.
+        # Isolate cases while keeping the competing clients inside each case.
+        run: cargo test -p ticketd-core --locked --no-fail-fast --test integration -- --test-threads=1 remote_contract::live_ s3_live::live_
       - name: MinIO log
         if: failure()
         run: docker logs ticketd-minio-test
