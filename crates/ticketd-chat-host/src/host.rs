@@ -3,7 +3,7 @@
 
 mod automation_control;
 
-use automation_control::{Control, TakeOver};
+use automation_control::{Control, ReplyPayload, ReplyRoute, TakeOver};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -997,6 +997,8 @@ impl ChatHost {
         change: Option<ChatInputChange>,
     ) -> Result<ChatInputReceipt, HostError> {
         self.serving()?;
+        self.refresh_journal_workspace()?;
+        let generation = self.workspace_generation();
         if self.check_agent_cleanup(chat_id).is_err()
             && let Some(command_id) = command_id
         {
@@ -1020,21 +1022,29 @@ impl ChatHost {
                 return Ok(receipt);
             }
         }
-        if let Some(receipt) = self
+        let ReplyPayload {
+            attachments,
+            change,
+        } = match self
             .try_automation_reply(
                 chat_id,
                 command_id,
                 text,
                 mode,
-                &attachments,
-                change.as_ref(),
+                generation,
+                ReplyPayload {
+                    attachments,
+                    change,
+                },
             )
             .await?
         {
-            return Ok(receipt);
-        }
+            ReplyRoute::Saved(receipt) => return Ok(receipt),
+            ReplyRoute::Ordinary(payload) => payload,
+        };
         let (command_id, text) = (command_id.map(str::to_owned), text.to_owned());
-        self.ask(chat_id, |reply| Command::Send {
+        let sender = self.sender_for(chat_id, Some(generation), false)?;
+        Self::ask_sender(sender, |reply| Command::Send {
             command_id,
             text,
             mode,
@@ -1496,8 +1506,15 @@ impl ChatHost {
         chat_id: &str,
         command: impl FnOnce(Reply<T>) -> Command,
     ) -> Result<T, HostError> {
+        Self::ask_sender(self.sender(chat_id)?, command).await
+    }
+
+    async fn ask_sender<T>(
+        sender: mpsc::Sender<Command>,
+        command: impl FnOnce(Reply<T>) -> Command,
+    ) -> Result<T, HostError> {
         let (reply, answer) = oneshot::channel();
-        self.sender(chat_id)?
+        sender
             .send(command(reply))
             .await
             .map_err(|_| HostError::Quitting)?;
@@ -1508,7 +1525,7 @@ impl ChatHost {
     // ponytail: supervisors and idle runtimes live until quit or trash; add an idle
     // timeout when the number of open harness processes becomes a cost.
     fn sender(&self, chat_id: &str) -> Result<mpsc::Sender<Command>, HostError> {
-        self.sender_for(chat_id, None)
+        self.sender_for(chat_id, None, false)
     }
 
     fn sender_after_take_over(
@@ -1516,7 +1533,7 @@ impl ChatHost {
         gate: &TakeOver,
         generation: u64,
     ) -> Result<mpsc::Sender<Command>, HostError> {
-        self.sender_for(&gate.chat_id, Some(generation))
+        self.sender_for(&gate.chat_id, Some(generation), true)
     }
 
     /// Checked with the route lock, so a restore cannot finish before this route
@@ -1564,16 +1581,16 @@ impl ChatHost {
     fn sender_for(
         &self,
         chat_id: &str,
-        takeover_generation: Option<u64>,
+        generation: Option<u64>,
+        takeover: bool,
     ) -> Result<mpsc::Sender<Command>, HostError> {
         self.serving()?;
         self.refresh_journal_workspace()?;
-        let workspace_generation =
-            takeover_generation.unwrap_or_else(|| self.workspace_generation());
+        let workspace_generation = generation.unwrap_or_else(|| self.workspace_generation());
         {
             let chats = self.chats();
             self.check_route_workspace(workspace_generation)?;
-            if takeover_generation.is_none() {
+            if !takeover {
                 self.check_agent_cleanup(chat_id)?;
             }
             if let Some(commands) = chats.get(chat_id).filter(|c| !c.is_closed()) {
@@ -1592,10 +1609,10 @@ impl ChatHost {
         // Checked again under the lock `stop_all` uses, so a request racing shutdown
         // cannot add a supervisor after the running ones were stopped.
         self.check_route_workspace(workspace_generation)?;
-        if takeover_generation.is_none() {
+        if !takeover {
             self.check_agent_cleanup(chat_id)?;
         }
-        let unattended = if takeover_generation.is_some() {
+        let unattended = if takeover {
             None
         } else {
             self.settings(chat_id)
@@ -2213,6 +2230,61 @@ mod tests {
                 .automation_chat_run_id(&chat_id)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn canceling_a_reply_waiting_for_the_prompt_fence_releases_its_takeover() {
+        let (_dir, host, run_id, chat_id) = running_automation(1);
+        register_agent(&host, &run_id, &chat_id);
+        let prompt = host
+            .prompt_fence(&run_id, host.workspace_generation())
+            .lock_owned()
+            .await;
+        let caller = {
+            let host = host.clone();
+            let chat_id = chat_id.clone();
+            tokio::spawn(async move {
+                host.send(
+                    &chat_id,
+                    Some("canceled-takeover"),
+                    "Stop waiting",
+                    SendMode::Queue,
+                )
+                .await
+            })
+        };
+        tokio::time::timeout(CLOSE_TIMEOUT, async {
+            while !host.inner.automation_control.pending(&chat_id) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the reply reserved the takeover gate");
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        tokio::time::timeout(CLOSE_TIMEOUT, async {
+            while host.inner.automation_control.pending(&chat_id) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("canceling before the write releases the takeover gate");
+        drop(prompt);
+        assert_eq!(
+            host.workspace()
+                .unwrap()
+                .automation_chat_run_id(&chat_id)
+                .unwrap()
+                .as_deref(),
+            Some(run_id.as_str())
+        );
+        assert!(
+            host.workspace()
+                .unwrap()
+                .chat_queue(&chat_id)
+                .unwrap()
+                .is_empty()
         );
     }
 

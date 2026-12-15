@@ -43,21 +43,23 @@ impl Control {
 pub(super) struct TakeOver {
     host: ChatHost,
     pub(super) chat_id: String,
-    siblings: Vec<String>,
+    siblings: Mutex<Vec<String>>,
     finished: watch::Sender<bool>,
 }
 
 impl TakeOver {
-    /// Called under the route lock to fence every sibling before cleanup.
-    pub(super) fn cover_steps(&mut self, run: &AutomationRun) {
+    /// The gate becomes visible before ownership changes. No routing lock or
+    /// SQLite operation is needed to extend it to the run's other Chats.
+    pub(super) fn cover_steps(&self, run: &AutomationRun) {
         let mut taking_over = self.host.taking_over();
+        let mut siblings = self.siblings.lock().unwrap_or_else(PoisonError::into_inner);
         for chat_id in run.steps.iter().filter_map(|step| step.chat_id.as_ref()) {
-            if *chat_id != self.chat_id && !self.siblings.contains(chat_id) {
+            if *chat_id != self.chat_id && !siblings.contains(chat_id) {
                 taking_over
                     .entry(chat_id.clone())
                     .or_default()
                     .push(self.finished.subscribe());
-                self.siblings.push(chat_id.clone());
+                siblings.push(chat_id.clone());
             }
         }
     }
@@ -67,7 +69,12 @@ impl Drop for TakeOver {
     fn drop(&mut self) {
         let mut taking_over = self.host.taking_over();
         let done = self.finished.subscribe();
-        for chat_id in std::iter::once(&self.chat_id).chain(&self.siblings) {
+        for chat_id in std::iter::once(&self.chat_id).chain(
+            self.siblings
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter(),
+        ) {
             if let Some(gates) = taking_over.get_mut(chat_id) {
                 gates.retain(|gate| !gate.same_channel(&done));
                 if gates.is_empty() {
@@ -79,6 +86,16 @@ impl Drop for TakeOver {
     }
 }
 
+pub(super) struct ReplyPayload {
+    pub(super) attachments: Vec<ChatAttachmentContent>,
+    pub(super) change: Option<ChatInputChange>,
+}
+
+pub(super) enum ReplyRoute {
+    Saved(ChatInputReceipt),
+    Ordinary(ReplyPayload),
+}
+
 impl ChatHost {
     pub(super) async fn try_automation_reply(
         &self,
@@ -86,10 +103,9 @@ impl ChatHost {
         command_id: Option<&str>,
         text: &str,
         mode: SendMode,
-        attachments: &[ChatAttachmentContent],
-        change: Option<&ChatInputChange>,
-    ) -> Result<Option<ChatInputReceipt>, HostError> {
-        let generation = self.workspace_generation();
+        generation: u64,
+        payload: ReplyPayload,
+    ) -> Result<ReplyRoute, HostError> {
         let run_id = match self.settings(chat_id) {
             Some(owner) => Some(owner.settings.run_id.clone()),
             None => {
@@ -101,62 +117,68 @@ impl ChatHost {
             }
         };
         let Some(run_id) = run_id else {
-            return Ok(None);
+            return Ok(ReplyRoute::Ordinary(payload));
         };
-        let mut gate = self.begin_take_over(chat_id, &run_id, generation)?;
+        let gate = self.begin_take_over(chat_id, &run_id, generation)?;
         let command_id = command_id.map(str::to_owned);
         let host = self.clone();
         let chat_id = chat_id.to_owned();
         let text = text.to_owned();
-        let attachments = attachments.to_vec();
-        let change = change.cloned();
+        let payload = Arc::new(payload);
+        let gate = Arc::new(gate);
+        let (requester, mut caller) = watch::channel(());
         // A committed reply must finish taking control even if the caller leaves.
-        tokio::spawn(async move {
+        let result = tokio::spawn(async move {
             let saved = {
-                let _prompt = host.wait_for_prompt_write(&run_id, generation).await?;
+                let _prompt = tokio::select! {
+                    _ = caller.changed() => return Err(HostError::Quitting),
+                    prompt = host.wait_for_prompt_write(&run_id, generation) => prompt?,
+                };
                 let chat = chat_id.clone();
                 let checking = host.clone();
-                let saved = host
-                    .commit_automation_control(generation, move |workspace| {
-                        let Some(harness) = workspace.automation_chat_harness(&chat)? else {
-                            return Ok(None);
-                        };
-                        if let Err(refusal) =
-                            checking.check_attachment_input(&harness, &attachments)
+                let fence = gate.clone();
+                let input = payload.clone();
+                host.commit_automation_control(generation, Some(caller), move |workspace| {
+                    let ReplyPayload {
+                        attachments,
+                        change,
+                    } = input.as_ref();
+                    let Some(harness) = workspace.automation_chat_harness(&chat)? else {
+                        return Ok(None);
+                    };
+                    if let Err(refusal) = checking.check_attachment_input(&harness, attachments) {
+                        if let Some(command_id) = &command_id
+                            && let Some(receipt) = workspace
+                                .replay_automation_chat_reply_with_change(
+                                    command_id,
+                                    &chat,
+                                    &text,
+                                    attachments,
+                                    change.as_ref(),
+                                )?
                         {
-                            if let Some(command_id) = &command_id
-                                && let Some(receipt) = workspace
-                                    .replay_automation_chat_reply_with_change(
-                                        command_id,
-                                        &chat,
-                                        &text,
-                                        &attachments,
-                                        change.as_ref(),
-                                    )?
-                            {
-                                return Ok(Some((receipt, None)));
-                            }
-                            return Err(refusal);
+                            return Ok(Some((receipt, None)));
                         }
-                        let reply = PreparedChatInput::new(
-                            command_id.as_deref(),
-                            &chat,
-                            &text,
-                            &attachments,
-                            change.as_ref(),
-                        )?;
-                        Ok(Some(workspace.save_prepared_automation_chat_reply(reply)?))
-                    })
-                    .await?;
-                if let Some((_, Some(run))) = &saved {
-                    let _routes = host.chats();
-                    host.check_route_workspace(generation)?;
-                    gate.cover_steps(run);
-                }
-                saved
+                        return Err(refusal);
+                    }
+                    let reply = PreparedChatInput::new(
+                        command_id.as_deref(),
+                        &chat,
+                        &text,
+                        attachments,
+                        change.as_ref(),
+                    )?;
+                    Ok(Some(
+                        workspace.save_guarded_automation_chat_reply(reply, |run| {
+                            fence.cover_steps(run)
+                        })?,
+                    ))
+                })
+                .await?
             };
             let Some((receipt, run)) = saved else {
-                return Ok(None);
+                let payload = Arc::into_inner(payload).ok_or(HostError::Working)?;
+                return Ok(ReplyRoute::Ordinary(payload));
             };
             if let Some(run) = run {
                 let (_, unconfirmed) = host.finish_take_over(&chat_id, run, generation).await;
@@ -178,10 +200,11 @@ impl ChatHost {
                     }
                 }
             }
-            Ok(Some(receipt))
+            Ok(ReplyRoute::Saved(receipt))
         })
-        .await
-        .map_err(|_| HostError::Quitting)?
+        .await;
+        drop(requester);
+        result.map_err(|_| HostError::Quitting)?
     }
 
     /// Stops all agents of the run before allowing a new ordinary session.
@@ -238,7 +261,7 @@ impl ChatHost {
         Ok(TakeOver {
             host: self.clone(),
             chat_id,
-            siblings,
+            siblings: Mutex::new(siblings),
             finished,
         })
     }
@@ -328,7 +351,7 @@ impl ChatHost {
             if let Some((id, owner)) = sibling {
                 return self.stop_live_automation(chat_id, &id, owner).await;
             }
-            let mut gate = self.begin_take_over(chat_id, &run_id, generation)?;
+            let gate = self.begin_take_over(chat_id, &run_id, generation)?;
             let run = {
                 let _prompt = self.wait_for_prompt_write(&run_id, generation).await?;
                 let run = self.commit_live_stop(chat_id, generation).await?;
@@ -392,7 +415,6 @@ impl ChatHost {
         let chat_id = chat_id.to_owned();
         let agent_chat = agent_chat.to_owned();
         tokio::spawn(async move {
-            let mut gate = gate;
             let closing = host.end_owned_unattended(&agent_chat, &owner, StopReason::TakenOver);
             let committing = host.commit_live_stop(&chat_id, generation);
             // Poll the close first: it detaches exactly this owner before the
@@ -500,7 +522,7 @@ impl ChatHost {
         generation: u64,
     ) -> Result<Option<AutomationRun>, HostError> {
         let chat_id = chat_id.to_owned();
-        self.commit_automation_control(generation, move |workspace| {
+        self.commit_automation_control(generation, None, move |workspace| {
             Ok(workspace
                 .try_chat_write(|workspace| workspace.take_over_automation_run(&chat_id, false))?)
         })
@@ -510,6 +532,7 @@ impl ChatHost {
     async fn commit_automation_control<T: Send + 'static>(
         &self,
         generation: u64,
+        caller: Option<watch::Receiver<()>>,
         apply: impl Fn(&mut ticketd_core::Workspace) -> Result<T, HostError> + Send + Sync + 'static,
     ) -> Result<T, HostError> {
         let open = self.inner.persistence.workspace_opener(generation);
@@ -517,10 +540,26 @@ impl ChatHost {
         let deadline = Instant::now() + CLOSE_TIMEOUT;
         loop {
             self.check_route_workspace(generation)?;
-            let (host, open, apply) = (self.clone(), open.clone(), apply.clone());
+            let (host, open, apply, caller) =
+                (self.clone(), open.clone(), apply.clone(), caller.clone());
             let result = tokio::task::spawn_blocking(move || {
+                if caller
+                    .as_ref()
+                    .is_some_and(|caller| caller.has_changed().is_err())
+                {
+                    return Err(HostError::Quitting);
+                }
                 let mut workspace = open().map_err(HostError::Core)?;
                 host.check_route_workspace(generation)?;
+                if caller
+                    .as_ref()
+                    .is_some_and(|caller| caller.has_changed().is_err())
+                {
+                    return Err(HostError::Quitting);
+                }
+                if Instant::now() >= deadline {
+                    return Err(HostError::Working);
+                }
                 apply(&mut workspace)
             })
             .await
@@ -576,11 +615,10 @@ impl ChatHost {
         let host = self.clone();
         let run_id = run_id.to_owned();
         tokio::spawn(async move {
-            let mut gate = gate;
             let closing = host.end_owned_unattended(&chat_id, &owner, StopReason::RunEnded);
             let committing = async {
                 let _prompt = host.wait_for_prompt_write(&run_id, generation).await?;
-                host.commit_automation_control(generation, move |workspace| {
+                host.commit_automation_control(generation, None, move |workspace| {
                     Ok(workspace
                         .try_chat_write(|workspace| workspace.stop_automation_run(&run_id))?)
                 })
