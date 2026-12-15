@@ -29,7 +29,7 @@ use crate::{
 
 /// The workspace format version this application reads and writes. The next
 /// format change bumps this and adds one step to [`LADDER`]; nothing else holds the number.
-pub const FORMAT_VERSION: i64 = 134;
+pub const FORMAT_VERSION: i64 = 135;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -248,6 +248,9 @@ const LADDER: [(i64, Step); FORMAT_VERSION as usize] = [
         crate::attachment_revisions::retention::migrate(tx)
     }),
     (134, |tx, _| crate::attachment_revisions::merge::migrate(tx)),
+    (135, |tx, _| {
+        add_column_if_missing(tx, "chats", "codex_account", "TEXT")
+    }),
 ];
 
 /// Takes a Workspace at format version `from` to the current one, or creates it when

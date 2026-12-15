@@ -207,6 +207,7 @@ fn a_chat_creation_receipt_with_only_start_picks_still_replays() {
                 Some(command_id),
                 new_chat.clone(),
                 prior_request,
+                None,
             )
         })
         .unwrap();
@@ -226,6 +227,53 @@ fn a_chat_creation_receipt_with_only_start_picks_still_replays() {
             ChatStartPicks::default(),
             "First message",
             &[],
+        ),
+        Err(Error::RequestConflict(_))
+    ));
+}
+
+#[test]
+fn a_named_codex_chat_keeps_its_account_when_the_workspace_reopens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let account = CodexAccount {
+        id: Uuid::new_v4(),
+        name: "Work".to_owned(),
+    };
+    let chat = NewChat {
+        title: None,
+        harness: "codex".into(),
+        execution_folder: "/work/app".into(),
+        folder_managed: true,
+        links: Vec::new(),
+    };
+    let created = workspace
+        .create_chat_for_first_message(
+            "named-codex",
+            chat.clone(),
+            ChatStartPicks {
+                codex_account: Some(&account),
+                ..ChatStartPicks::default()
+            },
+            "Hello",
+            &[],
+        )
+        .unwrap();
+    drop(workspace);
+
+    let workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.chat(&created.id).unwrap().codex_account,
+        Some(account)
+    );
+    assert!(matches!(
+        workspace.replay_chat_creation(
+            "named-codex",
+            &chat,
+            ChatStartPicks::default(),
+            "Hello",
+            &[]
         ),
         Err(Error::RequestConflict(_))
     ));

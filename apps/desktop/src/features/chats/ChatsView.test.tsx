@@ -5432,6 +5432,37 @@ test("New Chat picks harness, model and effort in one composer picker and starts
   );
 });
 
+test("New Chat picks a named Codex account while System login is signed out", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([work, personal]);
+  client.setHarnesses([
+    { id: "codex", name: "Codex", status: "not_signed_in" },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  const picker = await screen.findByRole("button", {
+    name: "Account: System login",
+  });
+  fireEvent.keyDown(picker, { key: "ArrowDown" });
+  const system = await screen.findByRole("menuitemradio", {
+    name: "System login",
+  });
+  expect(system.getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("menuitemradio", { name: "Personal" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Work" }));
+  type("Use the Work profile", "Describe a task or ask a question");
+  fireEvent.click(button("Start Chat"));
+  await waitFor(() =>
+    expect(client.created.at(-1)?.codex_account_id).toBe(work.id),
+  );
+  expect(await screen.findByText("Account: Work")).toBeTruthy();
+});
+
 test("New Chat shows why the Antigravity model check failed beside Default", async () => {
   localStorage.clear();
   const client = await open([]);
