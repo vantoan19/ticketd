@@ -7,6 +7,7 @@
 
 mod background_tasks;
 mod journal;
+mod permissions;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
@@ -32,9 +33,9 @@ use uuid::Uuid;
 use crate::host::{
     Activity, Board, CLOSE_TIMEOUT, CONTEXT_RECORD_NAME, ChatLive, ChatProblem, ChatView,
     ContextReport, ContextSource, DELIVERY_CONFIRMATION_TIMEOUT, HostError, HostLifecycle,
-    INTERRUPT_TIMEOUT, LiveInteraction, LiveSettingChange, LiveSettings, ResumeMode,
-    SNAPSHOT_ITEMS, SendMode, SettingChangeState, StopState, TEXT_CHECKPOINT_INTERVAL,
-    TEXT_UPDATE_INTERVAL, WorkspaceOpener, is_refusal,
+    INTERRUPT_TIMEOUT, LiveInteraction, LiveSettings, ResumeMode, SNAPSHOT_ITEMS, SendMode,
+    SettingChangeState, StopState, TEXT_CHECKPOINT_INTERVAL, TEXT_UPDATE_INTERVAL, WorkspaceOpener,
+    is_refusal,
 };
 use crate::persistence::Persistence;
 use crate::preview::{AttachedHistory, Preview, assistant_message};
@@ -42,10 +43,7 @@ use crate::records::{
     FILES_RECORD_NAME, FilesRecord, PLAN_RECORD_NAME, PlanRecord, REASONING_RECORD_NAME,
     ReasoningRecord,
 };
-use crate::{
-    HarnessCommand, HarnessSettings, SettingChange, SettingKey, SettingOutcome, StartSettings,
-    StopReason, TurnEnding,
-};
+use crate::{HarnessCommand, SettingKey, SettingOutcome, StartSettings, StopReason, TurnEnding};
 
 /// Now, in milliseconds since the Unix epoch.
 fn now_millis() -> i64 {
@@ -279,8 +277,7 @@ struct Runtime {
     workflow_guide_given: bool,
     /// When the session compacted, kept for a context report that comes later.
     compacted_at: Option<i64>,
-    settings: Option<HarnessSettings>,
-    setting_changes: Vec<LiveSettingChange>,
+    settings: permissions::RuntimeSettings,
     commands: Vec<HarnessCommand>,
 }
 
@@ -607,17 +604,8 @@ pub(crate) struct Supervisor {
     unpublished: bool,
     /// A context read or its paced retry. Unrelated steering can continue.
     refreshing: Option<ContextRefresh>,
-    /// The person's picks for the next session, new or resumed: New Chat's, or a change
-    /// made while no session ran. Kept until one opens.
-    start_settings: StartSettings,
-    reopen_for_permission: Option<String>,
-    /// A permission restart may only resume native history, unless the person
-    /// explicitly chooses a fresh session. The restriction survives failed opens.
-    permission_restart_pending: bool,
+    permissions: permissions::PermissionSettings,
     lifecycle: Arc<HostLifecycle>,
-    /// The latest observed settings for this Chat, including permission choices.
-    /// Shared with the next session after local admission.
-    recorded_settings: Option<String>,
 }
 
 async fn next_event(runtime: &mut Option<Runtime>) -> Option<RuntimeEvent> {
@@ -776,11 +764,8 @@ impl Supervisor {
             closing: false,
             unpublished: true,
             refreshing: None,
-            start_settings: StartSettings::default(),
-            reopen_for_permission: None,
-            permission_restart_pending: false,
+            permissions: permissions::PermissionSettings::new(chat.effective_settings.clone()),
             lifecycle,
-            recorded_settings: chat.effective_settings.clone(),
         };
         (supervisor, sender)
     }
@@ -802,7 +787,7 @@ impl Supervisor {
                 command = self.commands.recv() => match command {
                     Some(Command::Shutdown(why, reply)) => {
                         self.shutting_down = true;
-                        let keep_permission_recovery = self.permission_restart_pending
+                        let keep_permission_recovery = self.permissions.restart_pending()
                             && self.runtime.is_none()
                             && self.opening.is_none();
                         let mut unconfirmed = self.stop_runtime(why).await;
@@ -900,7 +885,7 @@ impl Supervisor {
             }
             self.stop_if_storage_failed().await;
             if !self.journal.waiting_for_admission()
-                && let Some(value) = self.reopen_for_permission.take()
+                && let Some(value) = self.permissions.take_reopen()
             {
                 self.reopen_for_permission(value).await;
             }
@@ -962,47 +947,6 @@ impl Supervisor {
         self.saved_reply = None;
         self.queue_read_retry_at = None;
         self.direct.clear();
-    }
-
-    /// Keeps the person's latest permission change the runtime has not answered (held
-    /// for the turn's end, or on its way) for the next session, saved with the Chat: the
-    /// runtime it was meant for is going away, and the next one must not open with the
-    /// mode they left.
-    fn keep_unanswered_permission(&mut self) {
-        let unanswered = self
-            .pending_setting(SettingKey::Permission)
-            .map(|change| change.value.clone());
-        if let Some(value) = unanswered {
-            // Kept for the next session whether or not it could be saved.
-            let _ = self.record_permission(&value);
-            self.start_settings.permission = Some(value);
-        }
-    }
-
-    /// A setting change is on its way to the harness. Nothing is dispatched until it
-    /// is answered, so the next turn runs on the settings the person last chose.
-    fn setting_on_its_way(&self) -> bool {
-        self.runtime.as_ref().is_some_and(|runtime| {
-            runtime
-                .setting_changes
-                .iter()
-                .any(|change| change.state == SettingChangeState::Sent)
-        })
-    }
-
-    /// The latest change for this setting that the harness has yet to answer.
-    fn pending_setting(&self, setting: SettingKey) -> Option<&LiveSettingChange> {
-        self.runtime
-            .as_ref()?
-            .setting_changes
-            .iter()
-            .rfind(|change| {
-                change.setting == setting
-                    && matches!(
-                        change.state,
-                        SettingChangeState::Held | SettingChangeState::Sent
-                    )
-            })
     }
 
     // ------------------------------------------------------------------
@@ -1211,34 +1155,9 @@ impl Supervisor {
                 value,
                 reply,
             } => {
-                let before = (
-                    self.recorded_settings.clone(),
-                    self.start_settings.permission.clone(),
-                );
-                let state = self.change_setting(setting, value);
-                let result = async {
-                    if self.runtime.is_none()
-                        && state == SettingChangeState::Held
-                        && self.journal.waiting_for_admission()
-                    {
-                        // An idle permission pick should survive a restart before
-                        // the person sends the next message. A busy journal keeps
-                        // it held: the admission retry saves it without another pick.
-                        if let Ok(Err(error)) =
-                            timeout(CLOSE_TIMEOUT, self.wait_for_admission()).await
-                        {
-                            // The journal refused the pick after staging it: it was
-                            // never saved, so the Chat keeps showing the mode it had.
-                            (self.recorded_settings, self.start_settings.permission) = before;
-                            return Err(error);
-                        }
-                    }
-                    Ok(state)
-                }
-                .await;
-                let _ = reply.send(result);
+                let _ = reply.send(self.change_requested_setting(setting, value).await);
             }
-            Command::StartWith(settings) => self.start_settings = settings,
+            Command::StartWith(settings) => self.permissions.start_with(settings),
             Command::PrepareFirstSend { settings, reply } => {
                 self.prepare_first_send(settings, reply).await;
             }
@@ -1247,163 +1166,6 @@ impl Supervisor {
             // can depend on the folder too, such as its branch.
             Command::Changed => self.last_live = None,
             Command::Shutdown(..) => {}
-        }
-    }
-
-    /// Refuses a value the harness did not offer, holds a change while a turn runs and
-    /// otherwise sends it now.
-    fn change_setting(&mut self, setting: SettingKey, value: String) -> SettingChangeState {
-        let busy = self.active.is_some()
-            || self.dispatching.is_some()
-            || self.unconfirmed_start.is_some()
-            || self.setting_on_its_way();
-        let Some(runtime) = &mut self.runtime else {
-            return self.pick_for_next_session(setting, value);
-        };
-        let state = match runtime.settings.as_ref().and_then(|s| s.get(setting)) {
-            None => SettingChangeState::Done(SettingOutcome::Unsupported),
-            Some(reported) => match reported.refusal(&value) {
-                Some(reason) => SettingChangeState::Done(SettingOutcome::Refused { reason }),
-                None if busy => SettingChangeState::Held,
-                None => SettingChangeState::Sent,
-            },
-        };
-        // A change still on its way stays tracked until the harness answers it, whatever
-        // is asked meanwhile: nothing is dispatched before then (`setting_on_its_way`).
-        runtime
-            .setting_changes
-            .retain(|change| change.setting != setting || change.state == SettingChangeState::Sent);
-        runtime.setting_changes.push(LiveSettingChange {
-            setting,
-            value: value.clone(),
-            state: state.clone(),
-        });
-        if state == SettingChangeState::Sent {
-            self.send_setting(setting, value);
-        }
-        state
-    }
-
-    /// With no session running, the permission can still be chosen: the next session,
-    /// new or resumed, opens with it. Held until then, so the trigger shows it as the
-    /// mode the next message runs in.
-    fn pick_for_next_session(&mut self, setting: SettingKey, value: String) -> SettingChangeState {
-        let refused = |reason: &str| {
-            SettingChangeState::Done(SettingOutcome::Refused {
-                reason: reason.to_owned(),
-            })
-        };
-        let shown = self.settings_before_session();
-        let Some(offered) = shown.as_ref().and_then(|shown| shown.get(setting)) else {
-            return refused(if self.opening.is_some() {
-                "the session is starting"
-            } else {
-                "no session is running"
-            });
-        };
-        if let Some(reason) = offered.refusal(&value) {
-            return SettingChangeState::Done(SettingOutcome::Refused { reason });
-        }
-        match setting {
-            // The shown mode must be the one the Chat reopens in.
-            SettingKey::Permission if self.record_permission(&value).is_err() => {
-                return refused("the change could not be saved");
-            }
-            SettingKey::Permission => self.start_settings.permission = Some(value),
-            // Only the permission is shown before a session.
-            SettingKey::Model | SettingKey::Effort => return refused("no session is running"),
-        }
-        SettingChangeState::Held
-    }
-
-    /// Saves `value` with the Chat as the permission its next session opens with, as
-    /// soon as the change is accepted, ordered with the Harness's settings reports.
-    fn record_permission(&mut self, value: &str) -> Result<(), HostError> {
-        let Some(updated) = self.adapter.as_ref().and_then(|adapter| {
-            adapter.record_permission(self.recorded_settings.as_deref(), value)
-        }) else {
-            return Ok(());
-        };
-        // A permission restart can retry after its choice was already accepted.
-        if self.recorded_settings.as_deref() == Some(updated.as_str()) {
-            return Ok(());
-        }
-        self.record_effective_settings(updated)
-            .map_err(HostError::StorageFailed)
-    }
-
-    fn record_effective_settings(&mut self, settings: String) -> Result<(), String> {
-        self.stage_observations(vec![ChatObservation::EffectiveSettings {
-            settings: settings.clone(),
-        }])?;
-        self.recorded_settings = Some(settings);
-        Ok(())
-    }
-
-    /// The settings shown while no session runs or opens: the permission its next
-    /// session starts with, as the adapter reads the pick and the Chat's record. An
-    /// Automation's agent shows none: its settings are the agent's.
-    fn settings_before_session(&self) -> Option<HarnessSettings> {
-        if self.unattended.is_some() || self.opening.is_some() || self.runtime.is_some() {
-            return None;
-        }
-        let permission = self.adapter.as_ref()?.permission_before_session(
-            self.recorded_settings.as_deref(),
-            self.start_settings.permission.as_deref(),
-        )?;
-        Some(HarnessSettings {
-            model: None,
-            effort: None,
-            permission: Some(permission),
-        })
-    }
-
-    fn send_setting(&self, setting: SettingKey, value: String) {
-        let Some(runtime) = &self.runtime else {
-            return;
-        };
-        let (handle, done, generation) = (
-            runtime.handle.clone(),
-            self.done.clone(),
-            runtime.generation,
-        );
-        tokio::spawn(async move {
-            let change = SettingChange {
-                generation,
-                setting,
-                value: value.clone(),
-            };
-            let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.change_setting(change))
-                .await
-                .unwrap_or(SettingOutcome::Unconfirmed);
-            let _ = done.send(Done::SettingChanged {
-                generation,
-                setting,
-                value,
-                outcome,
-            });
-        });
-    }
-
-    /// Sends the changes held during a turn once no turn runs or is starting.
-    fn send_held_settings(&mut self) {
-        if self.active.is_some()
-            || self.dispatching.is_some()
-            || self.unconfirmed_start.is_some()
-            || self.setting_on_its_way()
-        {
-            return;
-        }
-        let change = self.runtime.as_mut().and_then(|runtime| {
-            runtime
-                .setting_changes
-                .iter_mut()
-                .find(|change| change.state == SettingChangeState::Held)
-        });
-        if let Some(change) = change {
-            change.state = SettingChangeState::Sent;
-            let (setting, value) = (change.setting, change.value.clone());
-            self.send_setting(setting, value);
         }
     }
 
@@ -2118,7 +1880,7 @@ impl Supervisor {
         let Some(model_setting) = self
             .runtime
             .as_ref()
-            .and_then(|runtime| runtime.settings.as_ref())
+            .and_then(|runtime| runtime.settings.reported())
             .and_then(|settings| settings.model.as_ref())
         else {
             return;
@@ -2841,11 +2603,11 @@ impl Supervisor {
                 return;
             }
         };
-        self.start_settings = settings;
+        self.permissions.start_with(settings);
         // Codex can identify a thread before saving any native history. A
         // first-send retry can start over if no input or turn was recorded.
         let (session, origin, preamble) = if chat.native_session_id.is_some()
-            && !self.permission_restart_pending
+            && !self.permissions.restart_pending()
             && self
                 .core(|core| {
                     Ok(core.chat_first_input_text(&chat.id)?.is_none()
@@ -2933,109 +2695,6 @@ impl Supervisor {
         })
     }
 
-    fn preserve_model_and_effort_for_reopen(&mut self) {
-        let Some(settings) = self
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.settings.as_ref())
-        else {
-            return;
-        };
-        self.start_settings.model = settings
-            .model
-            .as_ref()
-            .and_then(|model| model.current.clone());
-        self.start_settings.effort = settings
-            .effort
-            .as_ref()
-            .and_then(|effort| effort.current.clone());
-    }
-
-    async fn reopen_for_permission(&mut self, value: String) {
-        // The replacement opens with the last confirmed settings and any later picks.
-        self.preserve_model_and_effort_for_reopen();
-        if let Some(runtime) = &self.runtime {
-            let mut model_changed = false;
-            let mut effort_picked = false;
-            for change in &runtime.setting_changes {
-                if change.state == SettingChangeState::Held {
-                    let target = match change.setting {
-                        SettingKey::Model => {
-                            model_changed =
-                                self.start_settings.model.as_ref() != Some(&change.value);
-                            &mut self.start_settings.model
-                        }
-                        SettingKey::Effort => {
-                            effort_picked = true;
-                            &mut self.start_settings.effort
-                        }
-                        SettingKey::Permission => &mut self.start_settings.permission,
-                    };
-                    *target = Some(change.value.clone());
-                }
-            }
-            self.start_settings.retain_effort_if_supported = model_changed && !effort_picked;
-        }
-        self.start_settings.permission.get_or_insert(value);
-        self.permission_restart_pending = true;
-        let direct = std::mem::take(&mut self.direct);
-        let resend = self.resend.take();
-        // End ownership before checking storage. A paused queue can still be
-        // sent to directly.
-        let unconfirmed = self.stop_runtime(StopReason::ExplicitResume).await;
-        // Chat Off or Restore may be waiting on the old process too.
-        if unconfirmed.is_some() || self.lifecycle.serving().is_err() {
-            self.hold_queue();
-            if let Some(value) = self.start_settings.permission.clone() {
-                let _ = self.record_permission(&value);
-            }
-            if unconfirmed.is_none() {
-                self.direct = direct;
-                self.resend = resend;
-            }
-            return;
-        }
-        let chat = match self.core(|core| core.chat(&self.chat_id)) {
-            Ok(chat) if !chat.trashed => chat,
-            result => {
-                self.hold_queue();
-                if let Err(error) = result
-                    && !is_refusal(&error)
-                {
-                    self.journal.fail(error.to_string());
-                }
-                return;
-            }
-        };
-        self.direct = direct;
-        self.resend = resend;
-        let (session, origin, preamble) = native_session(&chat);
-        self.open(&chat, session, origin, preamble, None);
-    }
-
-    fn prepare_permission_restart(&mut self, origin: ChatSessionOrigin) -> Result<(), HostError> {
-        if self.lifecycle.has_retired_permission_runtime(&self.chat_id) {
-            return Err(HostError::PermissionRestartCleanupUnconfirmed);
-        }
-        if let Some(detail) = self.journal.failure() {
-            return Err(HostError::StorageFailed(detail.clone()));
-        }
-        // Save the requested mode before the open, including when only a later
-        // recovery can open the session.
-        if let Some(value) = self.start_settings.permission.clone() {
-            self.record_permission(&value)?;
-        }
-        if origin == ChatSessionOrigin::New {
-            return Err(HostError::Harness(Problem {
-                kind: crate::ProblemKind::NativeHistoryUnavailable,
-                message: "The native session is unavailable for the permission restart".to_owned(),
-                detail: None,
-                resets_at: None,
-            }));
-        }
-        Ok(())
-    }
-
     // ------------------------------------------------------------------
     // Runtime lifetime
     // ------------------------------------------------------------------
@@ -3060,7 +2719,7 @@ impl Supervisor {
             }
             return;
         }
-        if self.permission_restart_pending
+        if self.permissions.restart_pending()
             && let Err(error) = self.prepare_permission_restart(origin)
         {
             if let HostError::Harness(problem) = &error {
@@ -3079,8 +2738,8 @@ impl Supervisor {
         if self.journal.waiting_for_admission() {
             if let Some(reply) = reply {
                 let _ = reply.send(Err(HostError::Working));
-            } else if self.permission_restart_pending {
-                self.reopen_for_permission = self.start_settings.permission.clone();
+            } else if self.permissions.restart_pending() {
+                self.permissions.retry_reopen();
             }
             return;
         }
@@ -3155,9 +2814,9 @@ impl Supervisor {
             working_directory: folder,
             // The person's picks for this session, new or resumed; what the Chat ran
             // with before is in `recorded_settings`.
-            settings: self.start_settings.clone(),
+            settings: self.permissions.start_picks(),
             session,
-            recorded_settings: self.recorded_settings.clone(),
+            recorded_settings: self.permissions.recorded().cloned(),
             unattended: self.unattended.as_ref().map(|run| run.settings.clone()),
             ticketd_cli: None,
             taken_over,
@@ -3295,19 +2954,6 @@ impl Supervisor {
         unconfirmed
     }
 
-    /// Checks the previous generation on an explicit retry before opening a replacement.
-    async fn confirm_permission_restart_cleanup(&self) -> Result<(), HostError> {
-        if self
-            .lifecycle
-            .close_retired_permission_runtime(&self.chat_id)
-            .await
-            .is_some()
-        {
-            return Err(HostError::PermissionRestartCleanupUnconfirmed);
-        }
-        self.lifecycle.serving()
-    }
-
     async fn close_runtime(
         &mut self,
         why: StopReason,
@@ -3416,7 +3062,7 @@ impl Supervisor {
             self.send_task_stops(tasks).await;
         }
         let permission_restart =
-            why == StopReason::ExplicitResume && self.permission_restart_pending;
+            why == StopReason::ExplicitResume && self.permissions.restart_pending();
         // Losing the event stream, even while this waited for the interrupt, does not
         // prove that the process exited: the retained handle is always closed.
         let unconfirmed = self.drive(bounded_close(handle.as_ref())).await;
@@ -4383,45 +4029,7 @@ impl Supervisor {
                 value,
                 outcome,
             } => {
-                let Some(runtime) = self
-                    .runtime
-                    .as_mut()
-                    .filter(|runtime| runtime.generation == generation)
-                else {
-                    return;
-                };
-                if outcome == SettingOutcome::Applied
-                    && let Some(reported) = runtime
-                        .settings
-                        .as_mut()
-                        .and_then(|settings| settings.get_mut(setting))
-                {
-                    reported.current = Some(value.clone());
-                }
-                // A later change of the same setting replaced this one.
-                let Some(change) = runtime.setting_changes.iter_mut().find(|change| {
-                    change.setting == setting
-                        && change.value == value
-                        && change.state == SettingChangeState::Sent
-                }) else {
-                    return;
-                };
-                change.state = SettingChangeState::Done(outcome.clone());
-                if setting == SettingKey::Permission {
-                    if outcome == SettingOutcome::ReopenSession {
-                        self.reopen_for_permission = Some(value);
-                    } else if outcome == SettingOutcome::Applied {
-                        // The harness already runs it: unsaved, this process still opens
-                        // the next session with it.
-                        if self.record_permission(&value).is_err() {
-                            self.start_settings.permission = Some(value);
-                        }
-                    } else {
-                        // Nothing runs on a mode the person left: the queue waits for
-                        // them, and the dock says why the change did not take.
-                        self.hold_queue();
-                    }
-                }
+                self.on_setting_changed(generation, setting, value, outcome);
             }
         }
     }
@@ -4444,8 +4052,7 @@ impl Supervisor {
         let _ = accepted.send(());
         let result = match result {
             Ok(opened) => {
-                self.start_settings = StartSettings::default();
-                self.permission_restart_pending = false;
+                self.permissions.opened();
                 self.task_runs = task_runs;
                 let silent_changed_since_context =
                     match (&previous_context, opening.silent_link_seq) {
@@ -4482,8 +4089,7 @@ impl Supervisor {
                     link_context,
                     seen_silent_link_seq: opening.silent_link_seq,
                     compacted_at: None,
-                    settings: None,
-                    setting_changes: Vec::new(),
+                    settings: permissions::RuntimeSettings::default(),
                     commands: Vec::new(),
                 });
                 if opening.preamble.is_some() {
@@ -4525,7 +4131,7 @@ impl Supervisor {
                 // or be explicitly resent after uncertain delivery.
                 let can_open_fresh = problem.kind == crate::ProblemKind::NativeHistoryUnavailable
                     && opening.origin == ChatSessionOrigin::NativeResume
-                    && !self.permission_restart_pending
+                    && !self.permissions.restart_pending()
                     && matches!(
                         self.core(|core| {
                             if let Some(input) = &self.resend
@@ -5589,7 +5195,7 @@ impl Supervisor {
             }
             EventKind::SettingsState(settings) => {
                 if let Some(runtime) = &mut self.runtime {
-                    runtime.settings = Some(settings);
+                    runtime.settings.report(settings);
                 }
             }
             EventKind::CommandsListed(commands) => {
@@ -6048,12 +5654,7 @@ impl Supervisor {
             },
             context: self.runtime.as_ref().and_then(|r| r.context.clone()),
             settings: match &self.runtime {
-                Some(runtime) => runtime.settings.clone().map(|reported| {
-                    Box::new(LiveSettings {
-                        reported,
-                        changes: runtime.setting_changes.clone(),
-                    })
-                }),
+                Some(runtime) => runtime.settings.live(),
                 None => self.settings_before_session().map(|reported| {
                     Box::new(LiveSettings {
                         reported,
