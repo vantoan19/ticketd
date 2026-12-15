@@ -1977,7 +1977,7 @@ impl Supervisor {
         let ready = async {
             self.recover_storage().await?;
             self.confirm_permission_restart_cleanup().await?;
-            self.chat_for_resume().map_err(HostError::from)
+            self.chat_for_resume().await
         }
         .await;
         let chat = match ready {
@@ -1987,18 +1987,30 @@ impl Supervisor {
                 return;
             }
         };
-        self.permissions.start_with(settings);
         // Codex can identify a thread before saving any native history. A
         // first-send retry can start over if no input or turn was recorded.
-        let (session, origin, preamble) = if chat.native_session_id.is_some()
-            && !self.permissions.restart_pending()
-            && self
-                .core(|core| {
-                    Ok(core.chat_first_input_text(&chat.id)?.is_none()
-                        && core.chat_latest_turn(&chat.id)?.is_none())
-                })
-                .unwrap_or(false)
-        {
+        let retry_empty_session =
+            if chat.native_session_id.is_some() && !self.permissions.restart_pending() {
+                let chat_id = chat.id.clone();
+                match self
+                    .read_workspace_bounded(move |core| {
+                        Ok(core.chat_first_input_text(&chat_id)?.is_none()
+                            && core.chat_latest_turn(&chat_id)?.is_none())
+                    })
+                    .await
+                {
+                    Some(result) => result.unwrap_or(false),
+                    None => {
+                        let error = self.lifecycle.serving().err().unwrap_or(HostError::Working);
+                        let _ = reply.send(Err(error));
+                        return;
+                    }
+                }
+            } else {
+                false
+            };
+        self.permissions.start_with(settings);
+        let (session, origin, preamble) = if retry_empty_session {
             (SessionStart::New, ChatSessionOrigin::New, None)
         } else {
             native_session(&chat)
@@ -2011,8 +2023,8 @@ impl Supervisor {
             let _ = reply.send(Err(HostError::Busy));
             return;
         }
-        if let Err(error) = self.chat_for_resume() {
-            let _ = reply.send(Err(error.into()));
+        if let Err(error) = self.chat_for_resume().await {
+            let _ = reply.send(Err(error));
             return;
         }
         if self.native_history_only()
@@ -2047,10 +2059,10 @@ impl Supervisor {
             return;
         }
         // Another Workspace connection can change or trash the Chat during cleanup.
-        let chat = match self.chat_for_resume() {
+        let chat = match self.chat_for_resume().await {
             Ok(chat) => chat,
             Err(error) => {
-                let _ = reply.send(Err(error.into()));
+                let _ = reply.send(Err(error));
                 return;
             }
         };
@@ -2065,10 +2077,15 @@ impl Supervisor {
         self.open(&chat, session, origin, preamble, Some(reply));
     }
 
-    fn chat_for_resume(&self) -> Result<Chat, Error> {
-        let chat = self.core(|core| core.chat(&self.chat_id))?;
+    async fn chat_for_resume(&mut self) -> Result<Chat, HostError> {
+        let chat_id = self.chat_id.clone();
+        let result = self
+            .read_workspace_bounded(move |core| core.chat(&chat_id))
+            .await;
+        self.lifecycle.serving()?;
+        let chat = result.ok_or(HostError::Working)??;
         if chat.trashed {
-            return Err(Error::ChatTrashed(chat.id));
+            return Err(Error::ChatTrashed(chat.id).into());
         }
         Ok(chat)
     }
@@ -2627,9 +2644,9 @@ impl Supervisor {
             .and_then(|runtime| runtime.capabilities.steering.behavior().copied())
     }
 
-    /// Read dispatch candidates while draining Harness events. Keep at most
-    /// one outstanding read even when the Workspace misses the read deadline.
-    async fn read_queue_workspace<T: Send + 'static>(
+    /// Read while draining Harness events. A timed-out checkout occupies
+    /// the reader slot until the worker exits.
+    async fn read_workspace_bounded<T: Send + 'static>(
         &mut self,
         read: impl FnOnce(&ticketd_core::Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Option<Result<T, Error>> {
@@ -2678,6 +2695,13 @@ impl Supervisor {
             return Some(result);
         }
         None
+    }
+
+    async fn read_workspace_bounded<T: Send + 'static>(
+        &mut self,
+        read: impl FnOnce(&ticketd_core::Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Option<Result<T, Error>> {
+        self.read_workspace_within(QUEUE_READ_TIMEOUT, read).await
     }
 
     /// Dispatches the next input when nothing else is in flight. Input the person just
