@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear", "crates/ticketd-macos-notifications", "apps/desktop/src-tauri"]
-default-members = ["crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear"]
+members = ["crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear", "crates/ticketd-macos-notifications", "apps/desktop/src-tauri"]
+default-members = ["crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear"]
 exclude = ["vendor/wry-0.57.1"]
 resolver = "3"
 
@@ -13,6 +13,7 @@ repository = "https://github.com/vantoan19/ticketd"
 license = "MIT"
 
 [workspace.dependencies]
+ticketd-process = { path = "crates/ticketd-process" }
 ticketd-remote-storage = { path = "crates/ticketd-remote-storage" }
 ticketd-s3 = { path = "crates/ticketd-s3" }
 ticketd-source-sdk = { path = "crates/ticketd-source-sdk" }
