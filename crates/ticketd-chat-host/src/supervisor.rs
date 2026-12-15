@@ -660,17 +660,14 @@ impl Supervisor {
     async fn run(mut self) {
         loop {
             let timer = self.next_timer();
-            let journal_retry = self
-                .journal
-                .retry_at()
-                .filter(|_| self.journal.failure().is_none());
             tokio::select! {
-                Some(report) = self.journal.confirmation_changed() => {
-                    self.on_confirmation(report);
-                }
-                () = sleep_until_some(journal_retry) => {
-                    let _ = self.retry_deferred();
-                }
+                event = self.journal.next_event() => match event {
+                    journal::JournalEvent::Confirmed(report) => self.on_confirmation(report),
+                    journal::JournalEvent::Retry => self.retry_deferred(),
+                    journal::JournalEvent::AdmissionFinished(result) => {
+                        let _ = self.receive_admission(result);
+                    }
+                },
                 command = self.commands.recv() => match command {
                     Some(Command::Shutdown(why, reply)) => {
                         self.shutting_down = true;
@@ -679,7 +676,14 @@ impl Supervisor {
                             && self.opening.is_none();
                         let mut unconfirmed = self.stop_runtime(why).await;
                         if self.saving() {
-                            let _ = self.wait_for_save_bounded().await;
+                            let saved = self.wait_for_save_bounded().await;
+                            if self.admission_running() && saved.is_err() {
+                                let reason = unconfirmed.get_or_insert_with(String::new);
+                                if !reason.is_empty() {
+                                    reason.push_str(". ");
+                                }
+                                reason.push_str("the Chat journal write was still running at shutdown");
+                            }
                         }
                         if let Some(unattended) = &self.unattended {
                             let save = self.journal.failure().cloned().or_else(|| {
@@ -1616,8 +1620,16 @@ impl Supervisor {
     }
 
     async fn stop_requested(&mut self) -> Result<(), HostError> {
+        let wait_for_pause = !self.journal.waiting_for_admission();
         let paused = self.request_stop();
         let stopped = self.stop_sub_agents_or_pending_start().await;
+        if paused.is_ok()
+            && wait_for_pause
+            && self.admission_running()
+            && let Ok(attempted) = timeout(CLOSE_TIMEOUT, self.wait_for_admission_attempt()).await
+        {
+            attempted?;
+        }
         paused.and(stopped)
     }
 
@@ -4508,6 +4520,15 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn workspace_readback_does_not_starve_the_framed_harness_event_stream() {
+        a_storage_stall_does_not_starve_the_framed_harness(false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn journal_admission_does_not_starve_the_framed_harness_event_stream() {
+        a_storage_stall_does_not_starve_the_framed_harness(true).await;
+    }
+
+    async fn a_storage_stall_does_not_starve_the_framed_harness(stall_admission: bool) {
         use crate::json_rpc::{CallOutcome, Connection, Incoming, Options, Peer, Response};
 
         struct StreamingHarness;
@@ -4519,14 +4540,20 @@ mod tests {
             }
 
             fn received(&mut self, frame: Incoming) -> (Vec<EventKind>, Option<Response>) {
-                let events = if matches!(frame, Incoming::Notification { .. }) {
-                    vec![EventKind::TextDelta {
+                let events = match frame {
+                    Incoming::Notification { method, .. } if method.starts_with("checkpoint-") => {
+                        vec![EventKind::MessageCompleted {
+                            turn: NativeTurnId::new("turn"),
+                            item: NativeItemId::new(method.clone()),
+                            text: method,
+                        }]
+                    }
+                    Incoming::Notification { .. } => vec![EventKind::TextDelta {
                         turn: NativeTurnId::new("turn"),
                         item: NativeItemId::new("item"),
                         text: ".".to_owned(),
-                    }]
-                } else {
-                    Vec::new()
+                    }],
+                    _ => Vec::new(),
                 };
                 (events, None)
             }
@@ -4535,7 +4562,11 @@ mod tests {
         }
 
         let dir = tempfile::tempdir().unwrap();
-        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let store = AdmissionGate::default();
+        let (stall, batches) = (store.stall.clone(), store.committed_batches.clone());
+        let path = dir.path().join("workspace.sqlite3");
+        let (mut supervisor, chat) =
+            supervisor_with_store(path, FakeAdapter::codex(), Box::new(store));
         let generation = open(&mut supervisor, &chat).await;
         supervisor.on_event(Some(RuntimeEvent {
             generation,
@@ -4551,14 +4582,19 @@ mod tests {
         let open = supervisor.open_workspace.clone();
         let (entered, waiting) = oneshot::channel();
         let (release, gate) = std::sync::mpsc::channel();
-        let gate = std::sync::Mutex::new(Some((entered, gate)));
-        supervisor.open_workspace = Arc::new(move || {
-            if let Some((entered, gate)) = gate.lock().unwrap().take() {
-                let _ = entered.send(());
-                let _ = gate.recv_timeout(Duration::from_secs(8));
-            }
-            open()
-        });
+        if stall_admission {
+            *stall.lock().unwrap() = Some((entered, gate));
+        } else {
+            let gate = std::sync::Mutex::new(Some((entered, gate)));
+            supervisor.open_workspace = Arc::new(move || {
+                let stall = gate.lock().unwrap().take();
+                if let Some((entered, gate)) = stall {
+                    let _ = entered.send(());
+                    let _ = gate.recv_timeout(Duration::from_secs(8));
+                }
+                open()
+            });
+        }
 
         let (mut harness, io) = crate::scripted::pipes();
         let (connection, events, _) = Connection::start(
@@ -4577,7 +4613,11 @@ mod tests {
         let actor = tokio::spawn(supervisor.run());
 
         let progress = "{\"method\":\"progress\"}\n";
-        harness.send(progress).await;
+        if stall_admission {
+            harness.send("{\"method\":\"checkpoint-first\"}\n").await;
+        } else {
+            harness.send(progress).await;
+        }
         timeout(Duration::from_secs(2), waiting)
             .await
             .unwrap()
@@ -4591,6 +4631,9 @@ mod tests {
         harness
             .send(&progress.repeat(crate::EVENT_BUFFER + 2))
             .await;
+        if stall_admission {
+            harness.send("{\"method\":\"checkpoint-second\"}\n").await;
+        }
         harness
             .send(&format!("{{\"id\":{id},\"result\":true}}\n"))
             .await;
@@ -4601,6 +4644,34 @@ mod tests {
             reply,
             Ok(Ok(CallOutcome::Reply(serde_json::Value::Bool(true))))
         ));
+        if stall_admission {
+            // While the head was held, neither checkpoint could pass it. The
+            // real framed transport kept processing events all the way to the reply.
+            let accepted = || {
+                batches
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|batch| &batch.observations)
+                    .filter_map(|observation| match observation {
+                        ChatObservation::AssistantText { text, .. }
+                            if text.starts_with("checkpoint-") =>
+                        {
+                            Some(text.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            timeout(Duration::from_secs(3), async {
+                while accepted().len() < 2 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(accepted(), ["checkpoint-first", "checkpoint-second"]);
+        }
         drop(commands);
         harness.exit(0);
         actor.await.unwrap();
@@ -4711,8 +4782,11 @@ mod tests {
         (supervisor, chat)
     }
 
+    type StorageStall = (oneshot::Sender<()>, std::sync::mpsc::Receiver<()>);
+
     #[derive(Default)]
     struct AdmissionGate {
+        stall: Arc<std::sync::Mutex<Option<StorageStall>>>,
         blocked: Arc<AtomicBool>,
         store: MemoryStore,
         committed_batches: Arc<std::sync::Mutex<Vec<Arc<ChatObservationBatch>>>>,
@@ -4721,6 +4795,11 @@ mod tests {
     impl PendingStore for AdmissionGate {
         fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
             self.check_writable()?;
+            let stall = self.stall.lock().unwrap().take();
+            if let Some((entered, release)) = stall {
+                let _ = entered.send(());
+                let _ = release.recv_timeout(Duration::from_secs(8));
+            }
             self.store.accept(generation, batch)
         }
 
