@@ -376,6 +376,12 @@ fn health_of(
     }
 }
 
+pub(super) struct ScheduledConnection {
+    pub(super) id: String,
+    pub(super) hold_until: u64,
+    pub(super) last_success_millis: Option<u64>,
+}
+
 impl Workspace {
     /// Each saved or previously run source's persisted status, by provider.
     pub fn source_statuses(&self) -> Result<Vec<SourceStatus>, Error> {
@@ -423,8 +429,8 @@ impl Workspace {
                     message: message.unwrap_or_default(),
                 });
                 let has_healthy_job: bool = row.get(10)?;
-                let newer_hold: bool = row.get(11)?;
-                let health = if newer_hold {
+                let hold_has_priority: bool = row.get(11)?;
+                let health = if hold_has_priority {
                     SourceHealth::Delayed
                 } else if has_healthy_job && error.is_some() {
                     SourceHealth::Partial
@@ -463,7 +469,7 @@ impl Workspace {
         Ok(rows)
     }
 
-    pub(super) fn source_schedule(&self) -> Result<Vec<(String, u64)>, Error> {
+    pub(super) fn source_schedule(&self) -> Result<Vec<ScheduledConnection>, Error> {
         self.read(|workspace| {
             let connection = &workspace.connection;
             let mut jobs = super::refresh_sources_configuration(connection)?
@@ -474,15 +480,18 @@ impl Workspace {
             jobs.into_iter()
                 .map(|job| {
                     let (queries, id) = status_queries(&job);
-                    let hold = connection
-                        .prepare_cached(queries.retry_at)?
-                        .query_row([id], |row| row.get::<_, Option<i64>>(0))
+                    let (hold, last_success): (Option<i64>, Option<String>) = connection
+                        .prepare_cached(queries.timing)?
+                        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
                         .optional()?
-                        .flatten();
-                    Ok((
-                        job,
-                        hold.and_then(|time| u64::try_from(time).ok()).unwrap_or(0),
-                    ))
+                        .unwrap_or_default();
+                    Ok(ScheduledConnection {
+                        id: job,
+                        hold_until: hold.and_then(|time| u64::try_from(time).ok()).unwrap_or(0),
+                        last_success_millis: last_success
+                            .and_then(|time| DateTime::parse_from_rfc3339(&time).ok())
+                            .and_then(|time| u64::try_from(time.timestamp_millis()).ok()),
+                    })
                 })
                 .collect()
         })

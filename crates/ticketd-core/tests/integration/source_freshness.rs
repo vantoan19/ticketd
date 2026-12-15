@@ -563,6 +563,36 @@ fn a_rate_limit_beyond_one_hour_is_clamped_and_none_uses_the_five_minute_default
 }
 
 #[test]
+fn a_restored_local_hold_without_attempt_metadata_is_delayed() {
+    let f = Fixture::new();
+    let destination = f.dir.path().join("workspace.sqlite3");
+    let portable = f.dir.path().join("portable.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&portable, 134).unwrap();
+    drop(f.workspace);
+    {
+        let legacy = rusqlite::Connection::open(&destination).unwrap();
+        legacy
+            .execute(
+                "INSERT INTO source_connection_status (connection_id, retry_after)
+                 VALUES ('fake', '2026-02-01T01:00:00.000Z')",
+                [],
+            )
+            .unwrap();
+    }
+
+    Workspace::restore(&destination, &portable).unwrap();
+    let workspace = Workspace::open(destination).unwrap();
+    let status = workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(status.last_attempt_at, None);
+    assert_eq!(status.last_refreshed_at, None);
+    assert_eq!(
+        status.retry_after.as_deref(),
+        Some("2026-02-01T01:00:00.000Z")
+    );
+    assert_eq!(status.health, SourceHealth::Delayed);
+}
+
+#[test]
 fn a_preexisting_multi_year_hold_in_sqlite_is_capped_when_scheduled() {
     let f = Fixture::new();
     f.publish(issue(1, T0));
@@ -966,6 +996,79 @@ fn a_rate_limit_delays_the_next_run_by_what_the_source_asked() {
         not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
         1800
     );
+}
+
+#[test]
+fn a_full_refresh_from_another_workspace_resets_the_desktop_schedule() {
+    let f = Fixture::new();
+    f.publish(issue(1, T0));
+    let clock = ManualClock::at(DAY);
+    let coordinator = coordinator(&clock);
+    let open = || f.open_workspace();
+    f.remote(|r| r.outage = Some(Failure::RateLimited(Some(3600))));
+    ran(coordinator.tick(&f.engine, &open).unwrap());
+    assert_eq!(
+        not_due_in(coordinator.tick(&f.engine, &open).unwrap()),
+        3600
+    );
+
+    clock.advance(60);
+    f.remote(|r| r.outage = None);
+    let mut cli = f.open_workspace().unwrap();
+    let report = cli
+        .refresh_sources(
+            &f.engine,
+            &RefreshOptions {
+                ticket: None,
+                now: Some("2026-02-01T00:01:00Z".into()),
+            },
+        )
+        .unwrap();
+    assert!(report.failures.is_empty());
+    assert_eq!(cli.source_hold_until().unwrap(), None);
+    assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 300);
+    clock.advance(300);
+    ran(coordinator.tick(&f.engine, &open).unwrap());
+}
+
+#[test]
+fn a_late_desktop_failure_cannot_back_off_after_a_newer_full_refresh() {
+    let f = Fixture::new();
+    f.publish(issue(1, T0));
+    let clock = ManualClock::at(DAY);
+    let coordinator = coordinator(&clock);
+    let open = || f.open_workspace();
+    let cli_clock = clock.clone();
+    let cli_path = f.dir.path().join("workspace.sqlite3");
+    let fake = f.fake.clone();
+    f.remote(|remote| {
+        remote.before_discovery = Some(Arc::new(move || {
+            cli_clock.advance(60);
+            let mut engine = Engine::new();
+            engine.register(Box::new(fake.clone())).unwrap();
+            let mut cli = Workspace::open(&cli_path).unwrap();
+            let report = cli
+                .refresh_sources(
+                    &engine,
+                    &RefreshOptions {
+                        ticket: None,
+                        now: Some("2026-02-01T00:01:00Z".into()),
+                    },
+                )
+                .unwrap();
+            assert!(report.failures.is_empty());
+            fake.0.lock().unwrap().outage = Some(Failure::RateLimited(Some(3600)));
+        }));
+    });
+
+    let old = ran(coordinator.tick(&f.engine, &open).unwrap());
+    assert_eq!(old.retry_after_secs(), Some(3600));
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+    assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 300);
+    clock.advance(300);
+    f.remote(|remote| remote.outage = Some(Failure::Unavailable));
+    ran(coordinator.tick(&f.engine, &open).unwrap());
+    assert_eq!(not_due_in(coordinator.tick(&f.engine, &open).unwrap()), 600);
 }
 
 #[test]

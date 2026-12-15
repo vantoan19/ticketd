@@ -25,7 +25,7 @@ use std::{
 
 use super::{
     Engine, RefreshControl, RefreshOptions, RefreshReport, SourceError, SourceRefreshActivity,
-    refresh_activity::RefreshActivity, tracking::RefreshRun,
+    freshness::ScheduledConnection, refresh_activity::RefreshActivity, tracking::RefreshRun,
 };
 use crate::{Error, Workspace};
 
@@ -108,9 +108,21 @@ struct ConnectionSchedule {
     next_due: u64,
     failures: u32,
     observed_hold: Option<ObservedHold>,
+    // The newest local attempt or persisted full success this schedule reflects.
+    seen_through_millis: Option<u64>,
 }
 
 impl ConnectionSchedule {
+    fn observe_success(&mut self, last_success_millis: Option<u64>, interval_secs: u64) {
+        if let Some(success) = last_success_millis
+            && Some(success) > self.seen_through_millis
+        {
+            self.seen_through_millis = Some(success);
+            self.failures = 0;
+            self.next_due = success.div_ceil(1000).saturating_add(interval_secs);
+        }
+    }
+
     /// Caps any unpersisted hold beyond `MAX_RATE_LIMIT_SECS` on first sight so
     /// intermediate ticks do not slide the deadline forward.
     fn resolve_hold(&mut self, raw_hold: u64, cap: u64) -> u64 {
@@ -303,11 +315,11 @@ impl RefreshCoordinator {
         let mut sources = workspace.source_schedule()?;
         let needs_persist = {
             let state = self.lock();
-            sources.iter().any(|(id, raw_hold)| {
-                *raw_hold > cap
+            sources.iter().any(|source| {
+                source.hold_until > cap
                     && !matches!(
-                        state.connections.get(id).and_then(|s| s.observed_hold),
-                        Some(observed) if observed.raw == *raw_hold
+                        state.connections.get(&source.id).and_then(|s| s.observed_hold),
+                        Some(observed) if observed.raw == source.hold_until
                     )
             })
         };
@@ -330,7 +342,12 @@ impl RefreshCoordinator {
             let mut state = self.lock();
             let mut due = Vec::new();
             let mut wait = u64::MAX;
-            for (index, (id, raw_hold)) in sources.into_iter().enumerate() {
+            for (index, source) in sources.into_iter().enumerate() {
+                let ScheduledConnection {
+                    id,
+                    hold_until,
+                    last_success_millis,
+                } = source;
                 let schedule =
                     state
                         .connections
@@ -341,8 +358,10 @@ impl RefreshCoordinator {
                             ),
                             failures: 0,
                             observed_hold: None,
+                            seen_through_millis: last_success_millis,
                         });
-                let hold = schedule.resolve_hold(raw_hold, cap);
+                schedule.observe_success(last_success_millis, self.policy.interval_secs);
+                let hold = schedule.resolve_hold(hold_until, cap);
                 let next = schedule.next_due.max(hold);
                 if now >= next {
                     due.push(id);
@@ -372,7 +391,7 @@ impl RefreshCoordinator {
             &|| timestamp(self.clock.now_secs()),
             Some(&self.activity),
         );
-        self.feed_connections(&due, result).map(Run::Ran)
+        self.feed_connections(&due, now, result).map(Run::Ran)
     }
 
     /// An explicit refresh of everything, or of one ticket by reference.
@@ -395,9 +414,10 @@ impl RefreshCoordinator {
         self.run_explicit(false, engine.refresh_control(), || {
             let mut workspace = open()?;
             let workspace = workspace.borrow_mut();
+            let started_at = self.clock.now_secs();
             let options = RefreshOptions {
                 ticket: ticket.map(str::to_owned),
-                now: timestamp(self.clock.now_secs()),
+                now: timestamp(started_at),
             };
             let due = if let Some(id) = connection {
                 vec![id.to_owned()]
@@ -419,7 +439,7 @@ impl RefreshCoordinator {
                 ticket.is_none().then_some(&self.activity),
             );
             if ticket.is_none() {
-                self.feed_connections(&due, result)
+                self.feed_connections(&due, started_at, result)
             } else {
                 result.map(|run| run.report.for_client())
             }
@@ -429,6 +449,7 @@ impl RefreshCoordinator {
     fn feed_connections(
         &self,
         fallback: &[String],
+        started_at: u64,
         result: Result<RefreshRun, Error>,
     ) -> Result<RefreshReport, Error> {
         if matches!(result, Err(Error::Source(SourceError::RefreshCanceled))) {
@@ -447,19 +468,20 @@ impl RefreshCoordinator {
                     next_due: now,
                     failures: 0,
                     observed_hold: None,
+                    seen_through_millis: None,
                 });
-            let failure = result.as_ref().ok().and_then(|run| {
-                run.report.failures.iter().find(|failure| {
+            schedule.seen_through_millis = schedule
+                .seen_through_millis
+                .max(Some(started_at.saturating_mul(1000)));
+            let failed = result.as_ref().map_or(true, |run| {
+                run.report.failures.iter().any(|failure| {
                     failure.connection_id.as_deref() == Some(id) && failure.interrupts()
                 })
             });
-            let wait = self.policy.delay_after_run(
-                &mut schedule.failures,
-                failure.is_some() || result.is_err(),
-                failure
-                    .and_then(|failure| failure.retry_after_secs)
-                    .unwrap_or(0),
-            );
+            // The next tick reads the authoritative tracker hold from SQLite.
+            let wait = self
+                .policy
+                .delay_after_run(&mut schedule.failures, failed, 0);
             schedule.next_due = now.saturating_add(wait);
             schedule.observed_hold = None;
         }

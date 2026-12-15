@@ -36,7 +36,7 @@ pub(super) struct StatusQueries {
     pub(super) success: &'static str,
     pub(super) failure: &'static str,
     pub(super) hold: &'static str,
-    pub(super) retry_at: &'static str,
+    pub(super) timing: &'static str,
 }
 
 pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
@@ -68,7 +68,7 @@ pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
                      END
                      WHERE (julianday(last_refreshed_at) IS NULL OR julianday(last_refreshed_at) <= julianday(?4))
                        AND (julianday(retry_attempt_at) IS NULL OR julianday(retry_attempt_at) <= julianday(?4))"),
-                retry_at: concat!("SELECT CAST(strftime('%s', retry_after) AS INTEGER) FROM ", $table, " WHERE ", $key, " = ?1"),
+                timing: concat!("SELECT CAST(strftime('%s', retry_after) AS INTEGER), last_refreshed_at FROM ", $table, " WHERE ", $key, " = ?1"),
             }
         };
     }
@@ -84,6 +84,8 @@ pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
     }
 }
 
+// A connection can have a hold from the conversation read in the same full
+// refresh, or from a portable restore with no attempt metadata.
 pub(super) fn status_catalog<'a>(
     connection: &'a Connection,
     sources: &[ConfiguredSource],
@@ -117,8 +119,14 @@ pub(super) fn status_catalog<'a>(
          )
          SELECT c.provider, s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
                 s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, c.id, 0,
-                (s.retry_after IS NOT NULL AND julianday(s.retry_attempt_at) IS NOT NULL AND
-                 (julianday(s.last_attempt_at) IS NULL OR julianday(s.retry_attempt_at) > julianday(s.last_attempt_at)))
+                CASE
+                    WHEN s.retry_after IS NULL THEN 0
+                    WHEN julianday(s.last_attempt_at) IS NULL THEN 1
+                    WHEN julianday(s.retry_attempt_at) > julianday(s.last_attempt_at) THEN 1
+                    WHEN s.error_code IS NULL THEN julianday(s.retry_attempt_at) IS NULL OR
+                        julianday(s.retry_attempt_at) = julianday(s.last_attempt_at)
+                    ELSE 0
+                END
          FROM source_connections c LEFT JOIN source_connection_status s ON s.connection_id = c.id
          UNION ALL
          SELECT p.provider, s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
