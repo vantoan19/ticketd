@@ -6,12 +6,16 @@
   "type": "module",
   "scripts": {
     "dev": "storybook dev --host 127.0.0.1 --port 6006 --disable-telemetry",
-    "find": "node -e \"require('node:fs').mkdirSync('../../target', {recursive:true})\" && storybook index --disable-telemetry --loglevel error --output-file ../../target/catalog-index.json && node --disable-warning=ExperimentalWarning find-cli.mjs",
+    "find": "npm run --silent index && node --disable-warning=ExperimentalWarning find-cli.mjs",
     "build": "storybook build --output-dir dist --disable-telemetry && git rev-parse HEAD > dist/revision.txt",
     "format:check": "prettier --check . --ignore-path ../../.prettierignore",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "eslint . --max-warnings 0 && npm run coverage",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "index": "node -e \"require('node:fs').mkdirSync('../../target', {recursive:true})\" && storybook index --disable-telemetry --loglevel error --output-file ../../target/catalog-index.json",
+    "coverage": "npm run --silent index && node --disable-warning=ExperimentalWarning audit-catalog.mjs",
+    "predev": "npm run coverage -- --report-only",
+    "prebuild": "npm run coverage"
   },
   "devDependencies": {
     "@storybook/addon-docs": "11.0.5",
