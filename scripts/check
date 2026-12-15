@@ -15,8 +15,8 @@
 # runners. Rust needs cargo-nextest for it (`cargo install cargo-nextest --locked`): the shard is
 # nextest's `--partition hash:k/n`, and doc-tests, which nextest cannot run, run in shard 1.
 # Without nextest, `rust` still runs every test with `cargo test`. The ui shard is vitest's
-# `--shard k/n` in each workspace. In CI (CI is set) nextest uses the `ci` profile of
-# .config/nextest.toml.
+# `--shard k/n` in each workspace. For CI's three-way split shard 1 runs the whole Claude bridge.
+# In CI (CI is set) nextest uses the `ci` profile of .config/nextest.toml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -134,7 +134,7 @@ fi
 if runs slow rust && [[ -f Cargo.toml ]]; then
   if cargo nextest --version > /dev/null 2>&1; then
     args=(--workspace --locked)
-    if [[ -n "${CI:-}" ]]; then args+=(--profile ci); fi
+    if [[ -n "${CI:-}" ]]; then args+=(--profile ci --no-tests fail); fi
     if [[ -n "$partition" ]]; then args+=(--partition "hash:$shard/$shards"); fi
     cargo nextest run "${args[@]}"
     # nextest does not run doc-tests. Run them once, in the first shard, unless --no-doc is set.
@@ -153,12 +153,18 @@ if runs slow rust && [[ -f Cargo.toml ]]; then
 fi
 
 if runs slow ui && [[ -f package.json ]]; then
-  if [[ -n "$partition" ]]; then
-    # A shard of a small workspace can be empty, so only the sharded run passes with no tests.
-    # The flag is not in the test scripts: vitest rejects it twice, and an unsharded run with
-    # zero tests should fail.
-    npm run test --workspaces -- --shard "$shard/$shards" --passWithNoTests
-  else
+  if [[ -z "$partition" ]]; then
     npm test
+  elif [[ "$shards" != 3 ]]; then
+    # Custom shard counts can exceed the number of files in a workspace.
+    npm run test --workspaces -- --shard "$partition" --passWithNoTests
+  else
+    # The bridge has one test file. Run it once so every selected suite must collect tests.
+    status=0
+    npm run test --workspace apps/desktop --workspace apps/docs -- --shard "$partition" || status=$?
+    if [[ "$shard" == 1 ]]; then
+      npm test --workspace apps/chat-bridge-claude || status=$?
+    fi
+    exit "$status"
   fi
 fi
