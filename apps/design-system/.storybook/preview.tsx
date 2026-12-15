@@ -5,11 +5,11 @@ import {
 import type { Preview } from "@storybook/react-vite";
 import { useLayoutEffect, useState, type PropsWithChildren } from "react";
 import { GLOBALS_UPDATED } from "storybook/internal/core-events";
-import { themes } from "storybook/theming";
+import "./preview.css";
+import { catalogThemes } from "./themes";
 import { CatalogTheme } from "../theme";
 import { MotionProvider } from "@/components/ui/motion";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import "./preview.css";
 
 // Match the desktop's token and utility selectors, including content portalled
 // to body. The native theme preference and window client stay out of the preview.
@@ -41,7 +41,14 @@ const preview: Preview = {
   parameters: {
     options: {
       storySort: {
-        order: ["Overview", "Foundations", "Components", "Patterns", "Screens"],
+        order: [
+          "Overview",
+          "Foundations",
+          "Components",
+          "Interaction Patterns",
+          "Product Examples",
+          "Developing with AI",
+        ],
       },
     },
     docs: {
@@ -65,7 +72,7 @@ const preview: Preview = {
         return (
           <DocsContainer
             context={context}
-            theme={dark ? themes.dark : themes.light}
+            theme={dark ? catalogThemes.dark : catalogThemes.light}
           >
             <CatalogTheme value={dark ? "dark" : "light"}>
               {children}

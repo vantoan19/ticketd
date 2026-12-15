@@ -11,6 +11,9 @@ it("keeps the chosen theme when leaving Overview for a story or guide", () => {
       document.baseURI,
     ).searchParams;
   expect(destination("Components").get("globals")).toBe("theme:light");
+  expect(destination("Components").get("path")).toBe(
+    "/docs/components-button--docs",
+  );
   rerender(
     <CatalogTheme value="dark">
       <Overview />
@@ -24,4 +27,7 @@ it("keeps the chosen theme when leaving Overview for a story or guide", () => {
   ]) {
     expect(destination(label).get("globals")).toBe("theme:dark");
   }
+  expect(
+    destination("Developers Try a Button and inspect its props").get("path"),
+  ).toBe("/story/components-button--primary");
 });

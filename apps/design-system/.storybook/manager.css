@@ -1,0 +1,56 @@
+/* Keep the native tree, keyboard handling, search and contextual actions. */
+a[href^="./?path=/docs/overview--docs"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font:
+    600 var(--text-wordmark)/var(--text-ui-line) Geist,
+    sans-serif;
+  letter-spacing: var(--text-reading-heading-tracking);
+  color: var(--foreground);
+}
+a[href^="./?path=/docs/overview--docs"]::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  flex: none;
+  background: url("./brand/ticketd-icon.svg") center / contain no-repeat;
+}
+.sidebar-item[data-item-id] {
+  font-size: var(--text-meta);
+}
+/* Storybook positions each tree row itself and paints selection on ::before. */
+.sidebar-item[data-item-id][data-selected="true"] {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.sidebar-item[data-item-id][data-selected="true"]::before {
+  background: var(--accent);
+  border-radius: var(--radius);
+}
+.sidebar-item[data-item-id][data-selected="true"] svg {
+  color: currentColor;
+}
+.catalog-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  vertical-align: middle;
+  color: inherit;
+}
+.catalog-label svg {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+/* Only replace Storybook's type glyph when our label supplies its own. */
+.sidebar-item:has(.catalog-label) svg[type] {
+  display: none;
+}
+[data-nodetype="root"][data-item-id] {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+[role="toolbar"] button {
+  border-radius: var(--radius);
+}

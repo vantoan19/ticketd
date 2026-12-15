@@ -184,3 +184,34 @@
   font-weight: 600;
   letter-spacing: var(--text-ticket-title-tracking);
 }
+.catalog-demo {
+  min-height: 124px;
+  margin: 20px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 16px;
+  background: radial-gradient(var(--border) 1px, transparent 1px) center / 12px
+    12px var(--background);
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border);
+}
+.catalog-states > div {
+  display: grid;
+  grid-template-columns: minmax(138px, 1fr) 3fr;
+  align-items: center;
+  justify-items: start;
+  gap: 12px;
+  padding-block: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.catalog-states > div > span {
+  color: var(--muted-foreground);
+}
+@media (max-width: 480px) {
+  .catalog-states > div {
+    grid-template-columns: 1fr;
+  }
+}

@@ -6,6 +6,18 @@ import "./catalog.css";
 
 const repo = "https://github.com/vantoan19/ticketd/blob/main/";
 
+export function PrimaryStoryLink() {
+  const theme = useContext(CatalogTheme);
+  return (
+    <a
+      href={`./?path=/story/components-button--primary&globals=theme:${theme}`}
+      target="_parent"
+    >
+      Button → Primary
+    </a>
+  );
+}
+
 export function Overview() {
   const theme = useContext(CatalogTheme);
   const link = (path: string) => `./?path=/${path}&globals=theme:${theme}`;
@@ -27,7 +39,7 @@ export function Overview() {
             Foundations <ArrowRight />
           </span>
         </a>
-        <a href={button} target="_parent">
+        <a href={link("docs/components-button--docs")} target="_parent">
           <div aria-hidden="true">
             <Button asChild variant="ghost" size="sm">
               <span>Cancel</span>
@@ -76,21 +88,21 @@ export function Overview() {
         <a href={button} target="_parent">
           <MousePointer2 />
           <span>
-            Developers<small>Try a Button and inspect its props</small>
+            Developers <small>Try a Button and inspect its props</small>
           </span>
           <ArrowRight />
         </a>
         <a href={foundations} target="_parent">
           <PanelsTopLeft />
           <span>
-            Designers<small>Compare color and type across themes</small>
+            Designers <small>Compare color and type across themes</small>
           </span>
           <ArrowRight />
         </a>
         <a href={link("docs/developing-with-ai--docs")} target="_parent">
           <Bot />
           <span>
-            AI agents<small>Find the design rules for a UI change</small>
+            AI agents <small>Find the design rules for a UI change</small>
           </span>
           <ArrowRight />
         </a>

@@ -6,6 +6,14 @@
 .sb-show-main,
 .sbdocs.sbdocs-wrapper,
 .sbdocs.sbdocs-preview .docs-story {
-  background: var(--background);
+  background: var(--surface);
   color: var(--foreground);
+}
+
+.sbdocs.sbdocs-wrapper {
+  padding: 40px clamp(16px, 4vw, 40px);
+}
+
+.sbdocs.sbdocs-content {
+  max-width: 770px;
 }

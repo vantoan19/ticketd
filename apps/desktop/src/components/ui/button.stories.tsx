@@ -5,7 +5,6 @@ import { Button } from "./button";
 const meta = {
   title: "Components/Button",
   component: Button,
-  tags: ["autodocs"],
   parameters: {
     docs: {
       description: {
