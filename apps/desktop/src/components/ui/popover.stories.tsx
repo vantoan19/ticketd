@@ -1,3 +1,4 @@
+import { useExampleDialog } from "../../../../design-system/use-example-dialog";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useId, useState } from "react";
 import { Button } from "./button";
@@ -21,20 +22,21 @@ function LabelEditor({
 }) {
   const id = useId();
   const errorId = useId();
-  const [open, setOpen] = useState(false);
+  const { dialog, close } = useExampleDialog();
   const [label, setLabel] = useState("Draft");
   const [draft, setDraft] = useState(label);
   const invalid = !draft.trim();
   return (
     <div className="flex flex-col items-center gap-2">
       <span role="status">{label}</span>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={dialog.open} onOpenChange={dialog.onOpenChange}>
         <PopoverTrigger asChild>
           <Button variant="outline" size="sm">
             Edit label
           </Button>
         </PopoverTrigger>
         <PopoverContent
+          onCloseAutoFocus={dialog.onExitComplete}
           side={side}
           align={align}
           variant="form-footer"
@@ -44,9 +46,10 @@ function LabelEditor({
             onSubmit={(e) => {
               e.preventDefault();
               if (draft.trim()) {
-                setLabel(draft.trim());
-                setDraft(draft.trim());
-                setOpen(false);
+                close(() => {
+                  setLabel(draft.trim());
+                  setDraft(draft.trim());
+                });
               }
             }}
           >
@@ -72,10 +75,7 @@ function LabelEditor({
                     size="compact"
                     variant="ghost"
                     type="button"
-                    onClick={() => {
-                      setDraft(label);
-                      setOpen(false);
-                    }}
+                    onClick={() => close(() => setDraft(label))}
                   >
                     Cancel
                   </Button>
