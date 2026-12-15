@@ -1,3 +1,4 @@
+import { useExampleDialog } from "./use-example-dialog";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,7 @@ const initialReport = {
 function EditReport() {
   const [saved, setSaved] = useState(initialReport);
   const [draft, setDraft] = useState(saved);
-  const [open, setOpen] = useState(false);
+  const { dialog, show, close } = useExampleDialog();
   const [failed, setFailed] = useState(false);
   const titleId = useId();
   const errorId = useId();
@@ -35,9 +36,10 @@ function EditReport() {
       setFailed(true);
       return;
     }
-    setSaved(draft);
-    setFailed(false);
-    setOpen(false);
+    close(() => {
+      setSaved(draft);
+      setFailed(false);
+    });
   }
 
   return (
@@ -57,15 +59,16 @@ function EditReport() {
           {saved.totals && " · Totals"}
         </p>
       </div>
-      <Button onClick={() => setOpen(true)}>Edit report</Button>
+      <Button onClick={show}>Edit report</Button>
       <DialogShell
         title="Edit report"
-        open={open}
-        onOpenChange={setOpen}
-        onCancel={() => {
-          setDraft(saved);
-          setFailed(false);
-        }}
+        {...dialog}
+        onCancel={() =>
+          close(() => {
+            setDraft(saved);
+            setFailed(false);
+          })
+        }
         primaryLabel="Save changes"
         blockedReason={invalid ? "Enter a report title to save." : null}
         onSubmit={save}

@@ -1,3 +1,4 @@
+import { useExampleDialog } from "./use-example-dialog";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { MessageSquare, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -61,13 +62,11 @@ function ToolResult({ evidence = false }: { evidence?: boolean }) {
 }
 
 function ReviewDialog({
-  open,
-  setOpen,
+  review,
   replacement,
   onDecision,
 }: {
-  open: boolean;
-  setOpen: (open: boolean) => void;
+  review: ReturnType<typeof useExampleDialog>;
   replacement: string;
   onDecision: (comment: string) => void;
 }) {
@@ -75,19 +74,19 @@ function ReviewDialog({
   const field = useId();
   const note = comment.trim();
   function decide() {
-    setOpen(false);
-    onDecision(note);
-    setComment("");
+    review.close(() => {
+      onDecision(note);
+      setComment("");
+    });
   }
   return (
     <DialogShell
       size="lg"
       title="Review report.md"
-      open={open}
-      onOpenChange={setOpen}
+      {...review.dialog}
       description="Approve this sample change or leave a comment and send it back. The next sample revision adds the review date."
       primaryLabel="Approve changes"
-      onCancel={() => setComment("")}
+      onCancel={() => review.close(() => setComment(""))}
       blockedReason={
         note ? "Send back your comment or clear it to approve." : null
       }
@@ -159,7 +158,7 @@ function SampleTurn({ start }: { start: Start }) {
   );
   const [includeCount, setIncludeCount] = useState(true);
 
-  const [review, setReview] = useState(false);
+  const review = useExampleDialog();
   const [notes, setNotes] = useState<string[]>([]);
   const current = status[stage];
   const checked =
@@ -373,7 +372,7 @@ function SampleTurn({ start }: { start: Start }) {
             <p className="flex-1 basis-48">
               Review the proposed summary before approving.
             </p>
-            <Button size="sm" onClick={() => setReview(true)}>
+            <Button size="sm" onClick={review.show}>
               Review changes
             </Button>
           </div>
@@ -381,8 +380,7 @@ function SampleTurn({ start }: { start: Start }) {
         {stage === "approved" && <p>{replacement}</p>}
       </div>
       <ReviewDialog
-        open={review}
-        setOpen={setReview}
+        review={review}
         replacement={replacement}
         onDecision={(comment) => {
           if (comment) {

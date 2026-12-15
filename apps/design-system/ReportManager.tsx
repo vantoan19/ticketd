@@ -1,3 +1,4 @@
+import { useExampleDialog } from "./use-example-dialog";
 import { useId, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,7 @@ export function ReportManager({
     delete next[draftKey];
     setDrafts(next);
   }
-  const [open, setOpen] = useState(false);
+  const { dialog, show, close } = useExampleDialog();
   const [failed, setFailed] = useState(false);
   const [result, setResult] = useState("");
   const nextId = useRef(reports.length + 1);
@@ -61,10 +62,10 @@ export function ReportManager({
         : null;
 
   function begin(action: Operation) {
+    show();
     setOperation(action);
     setFailed(false);
     setResult("");
-    setOpen(true);
   }
 
   function submit() {
@@ -76,19 +77,23 @@ export function ReportManager({
       }
       setItems(items.filter((item) => item.id !== operation.report.id));
       setResult("Deleted " + operation.report.title);
-    } else if (operation.kind === "edit") {
-      setItems(
-        items.map((item) =>
-          item.id === operation.report.id ? { ...item, title: name } : item,
-        ),
-      );
-      setResult("Saved " + name);
-    } else {
-      setItems([...items, { id: nextId.current++, title: name }]);
-      setResult("Created " + name);
+      close(clearDraft);
+      return;
     }
-    clearDraft();
-    setOpen(false);
+    close(() => {
+      if (operation.kind === "edit") {
+        setItems(
+          items.map((item) =>
+            item.id === operation.report.id ? { ...item, title: name } : item,
+          ),
+        );
+        setResult("Saved " + name);
+      } else {
+        setItems([...items, { id: nextId.current++, title: name }]);
+        setResult("Created " + name);
+      }
+      clearDraft();
+    });
   }
 
   return (
@@ -159,10 +164,9 @@ export function ReportManager({
         </p>
       </ManagementPage>
       <DialogShell
-        open={open}
-        onOpenChange={setOpen}
+        {...dialog}
         onCancel={() => {
-          if (!removing) clearDraft();
+          if (!removing) close(clearDraft);
         }}
         size={removing ? "sm" : "md"}
         title={

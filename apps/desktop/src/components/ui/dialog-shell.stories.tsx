@@ -1,3 +1,4 @@
+import { useExampleDialog } from "../../../../design-system/use-example-dialog";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, useId } from "react";
 import { Trash2 } from "lucide-react";
@@ -17,7 +18,7 @@ import { Input } from "./input";
 function ReviewDialog({ size }: { size: "sm" | "md" | "lg" }) {
   const id = useId();
   const errorId = useId();
-  const [open, setOpen] = useState(false);
+  const { dialog, show, close } = useExampleDialog();
   const [name, setName] = useState("Release notes");
   const [draft, setDraft] = useState(name);
   const [removed, setRemoved] = useState(false);
@@ -31,7 +32,7 @@ function ReviewDialog({ size }: { size: "sm" | "md" | "lg" }) {
           Restore draft
         </Button>
       ) : (
-        <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        <Button size="sm" variant="outline" onClick={show}>
           {remove
             ? "Delete draft"
             : size === "lg"
@@ -41,8 +42,7 @@ function ReviewDialog({ size }: { size: "sm" | "md" | "lg" }) {
       )}
       <DialogShell
         size={size}
-        open={open}
-        onOpenChange={setOpen}
+        {...dialog}
         title={
           remove
             ? "Move draft to Trash?"
@@ -59,15 +59,16 @@ function ReviewDialog({ size }: { size: "sm" | "md" | "lg" }) {
         primaryVariant={remove ? "destructive" : "default"}
         primaryIcon={remove ? <Trash2 /> : null}
         blockedReason={invalid ? "Add a title to save." : null}
-        onCancel={() => setDraft(name)}
-        onSubmit={() => {
-          if (remove) setRemoved(true);
-          else {
-            setName(draft.trim());
-            setDraft(draft.trim());
-          }
-          setOpen(false);
-        }}
+        onCancel={() => close(() => setDraft(name))}
+        onSubmit={() =>
+          close(() => {
+            if (remove) setRemoved(true);
+            else {
+              setName(draft.trim());
+              setDraft(draft.trim());
+            }
+          })
+        }
       >
         {remove ? (
           name
