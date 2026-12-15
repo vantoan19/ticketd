@@ -6,14 +6,6 @@ import * as stories from "./Edit.stories";
 
 const { Recover } = composeStories(stories);
 
-// Radix measures the switch and scrolls the active option in a real browser.
-window.ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-};
-Element.prototype.scrollIntoView ??= () => {};
-
 it(
   "retains the edited report on failure and returns focus after a keyboard retry",
   { timeout: 30000 },

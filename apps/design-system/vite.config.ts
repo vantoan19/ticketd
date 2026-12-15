@@ -11,15 +11,13 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    setupFiles: ["./.storybook/vitest.setup.ts"],
     projects: [
       { extends: true, test: { name: "unit" } },
       {
         extends: true,
         plugins: [storybookTest({ storybookUrl: "http://127.0.0.1:6006" })],
-        test: {
-          name: "storybook",
-          setupFiles: ["./.storybook/vitest.setup.ts"],
-        },
+        test: { name: "storybook" },
       },
     ],
   },
