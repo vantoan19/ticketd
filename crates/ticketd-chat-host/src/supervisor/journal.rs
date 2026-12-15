@@ -367,7 +367,8 @@ impl Supervisor {
             Some(SEND_INPUT_BUSY_TIMEOUT),
             move |workspace| call(workspace),
         )
-        .await
+        .await?
+        .map_err(Into::into)
     }
 
     pub(super) async fn write_user_input<T: Send + 'static>(
@@ -384,14 +385,16 @@ impl Supervisor {
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.views.history_changed();
-        let result = self.run_input_storage(busy_timeout, call).await;
-        if let Err(HostError::Core(error)) = &result
+        let result = self
+            .run_workspace_io(WorkspaceAccess::Write, Some(busy_timeout), call)
+            .await?;
+        if let Err(error) = &result
             && error.kind() != FailureKind::WorkspaceLocked
             && !is_refusal(error)
         {
             self.mark_storage_failed(error);
         }
-        result
+        result.map_err(Into::into)
     }
 
     pub(super) async fn read_workspace_command<T: Send + 'static>(
@@ -401,7 +404,8 @@ impl Supervisor {
         self.run_workspace_io(WorkspaceAccess::Read, None, move |workspace| {
             call(workspace)
         })
-        .await
+        .await?
+        .map_err(Into::into)
     }
 
     pub(super) async fn write_workspace_command<T: Send + 'static>(
@@ -411,13 +415,13 @@ impl Supervisor {
         self.views.history_changed();
         let result = self
             .run_workspace_io(WorkspaceAccess::Write, None, call)
-            .await;
-        if let Err(HostError::Core(error)) = &result
+            .await?;
+        if let Err(error) = &result
             && !is_refusal(error)
         {
             self.mark_storage_failed(error);
         }
-        result
+        result.map_err(Into::into)
     }
 
     pub(super) async fn run_input_storage<T: Send + 'static>(
@@ -426,7 +430,8 @@ impl Supervisor {
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.run_workspace_io(WorkspaceAccess::Write, Some(busy_timeout), call)
-            .await
+            .await?
+            .map_err(Into::into)
     }
 
     async fn run_workspace_io<T: Send + 'static>(
@@ -434,7 +439,7 @@ impl Supervisor {
         access: WorkspaceAccess,
         busy_timeout: Option<Duration>,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
-    ) -> Result<T, HostError> {
+    ) -> Result<Result<T, Error>, HostError> {
         if self.journal.input_checkout_running() {
             return Err(HostError::Working);
         }
@@ -445,9 +450,12 @@ impl Supervisor {
         let worker_lease = lease.clone();
         let (reply, mut answer) = oneshot::channel();
         self.journal.input_checkout = Some(spawn_blocking(move || {
-            let checked_out = (|| -> Result<T, HostError> {
+            let checked_out = (|| -> Result<Result<T, Error>, HostError> {
                 lifecycle.serving()?;
-                let mut workspace = open()?;
+                let mut workspace = match open() {
+                    Ok(workspace) => workspace,
+                    Err(error) => return Ok(Err(error)),
+                };
                 lifecycle.serving()?;
                 if generation != lifecycle.workspace_generation() {
                     return Err(HostError::StorageFailed(
@@ -457,11 +465,10 @@ impl Supervisor {
                 if worker_lease.swap(true, Ordering::SeqCst) {
                     return Err(HostError::Working);
                 }
-                let value = match busy_timeout {
-                    Some(wait) => workspace.try_chat_write_within(wait, call)?,
-                    None => call(&mut workspace)?,
-                };
-                Ok(value)
+                Ok(match busy_timeout {
+                    Some(wait) => workspace.try_chat_write_within(wait, call),
+                    None => call(&mut workspace),
+                })
             })();
             let _ = reply.send(checked_out);
         }));
