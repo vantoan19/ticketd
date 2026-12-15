@@ -108,13 +108,7 @@ impl ChatHost {
     ) -> Result<ReplyRoute, HostError> {
         let run_id = match self.settings(chat_id) {
             Some(owner) => Some(owner.settings.run_id.clone()),
-            None => {
-                let open = self.inner.persistence.workspace_opener(generation);
-                let chat_id = chat_id.to_owned();
-                tokio::task::spawn_blocking(move || open()?.automation_chat_run_id(&chat_id))
-                    .await
-                    .map_err(|_| HostError::Quitting)??
-            }
+            None => self.automation_run_for_chat(chat_id, generation).await?,
         };
         let Some(run_id) = run_id else {
             return Ok(ReplyRoute::Ordinary(payload));
@@ -296,6 +290,26 @@ impl ChatHost {
         .map_err(|_| HostError::Working)
     }
 
+    async fn automation_run_for_chat(
+        &self,
+        chat_id: &str,
+        generation: u64,
+    ) -> Result<Option<String>, HostError> {
+        let open = self.inner.persistence.workspace_opener(generation);
+        let chat_id = chat_id.to_owned();
+        let mut read =
+            tokio::task::spawn_blocking(move || open()?.automation_chat_run_id(&chat_id));
+        let result = match timeout(CLOSE_TIMEOUT, &mut read).await {
+            Ok(result) => result,
+            Err(_) => {
+                read.abort();
+                return Err(HostError::Working);
+            }
+        };
+        self.check_route_workspace(generation)?;
+        Ok(result.map_err(|_| HostError::Quitting)??)
+    }
+
     /// The person's Stop: pauses queue dispatch and asks the harness to interrupt the
     /// active turn. In the Chat of an Automation run that is going, it takes the run
     /// over, which stops the agent by closing its unattended harness. It means the
@@ -340,7 +354,7 @@ impl ChatHost {
         }
         let mut sibling_cleanup_unconfirmed = false;
         let generation = self.workspace_generation();
-        let run_id = self.workspace()?.automation_chat_run_id(chat_id)?;
+        let run_id = self.automation_run_for_chat(chat_id, generation).await?;
         if let Some(run_id) = run_id {
             let sibling = self.unattended().iter().find_map(|(id, owner)| {
                 (owner.workspace_generation == generation
@@ -486,8 +500,8 @@ impl ChatHost {
             host.wait_for_takeover(&agent_chat, generation).await;
             host.check_route_workspace(generation)?;
             if host
-                .workspace()?
-                .automation_chat_run_id(&chat_id)?
+                .automation_run_for_chat(&chat_id, generation)
+                .await?
                 .is_some()
             {
                 // The holder ended without taking the run over.
@@ -538,11 +552,14 @@ impl ChatHost {
         let open = self.inner.persistence.workspace_opener(generation);
         let apply = Arc::new(apply);
         let deadline = Instant::now() + CLOSE_TIMEOUT;
+        let mut previous_lock = None;
         loop {
             self.check_route_workspace(generation)?;
             let (host, open, apply, caller) =
                 (self.clone(), open.clone(), apply.clone(), caller.clone());
-            let result = tokio::task::spawn_blocking(move || {
+            let lease = Arc::new(AtomicBool::new(false));
+            let worker_lease = lease.clone();
+            let mut write = tokio::task::spawn_blocking(move || {
                 if caller
                     .as_ref()
                     .is_some_and(|caller| caller.has_changed().is_err())
@@ -557,19 +574,31 @@ impl ChatHost {
                 {
                     return Err(HostError::Quitting);
                 }
-                if Instant::now() >= deadline {
+                if Instant::now() >= deadline || worker_lease.swap(true, Ordering::AcqRel) {
                     return Err(HostError::Working);
                 }
                 apply(&mut workspace)
-            })
-            .await
+            });
+            let result = match timeout_at(deadline, &mut write).await {
+                Ok(result) => result,
+                Err(_) if !lease.swap(true, Ordering::AcqRel) => {
+                    write.abort();
+                    return Err(previous_lock.unwrap_or(HostError::Working));
+                }
+                // A started write may commit. Keep its result as the caller's outcome.
+                Err(_) => write.await,
+            }
             .map_err(|_| HostError::Quitting)?;
             match result {
                 Err(HostError::Core(error)) if error.kind() == FailureKind::WorkspaceLocked => {
                     if Instant::now() + TAKEOVER_RETRY > deadline {
                         return Err(error.into());
                     }
+                    previous_lock = Some(error.into());
                     sleep(TAKEOVER_RETRY).await;
+                }
+                Err(HostError::Working) if Instant::now() >= deadline => {
+                    return Err(previous_lock.unwrap_or(HostError::Working));
                 }
                 other => return other,
             }

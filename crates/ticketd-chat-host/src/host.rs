@@ -2188,7 +2188,7 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn an_automation_reply_stops_waiting_for_a_locked_workspace() {
         let (dir, host, run_id, chat_id) = running_automation(1);
         register_agent(&host, &run_id, &chat_id);
@@ -2207,10 +2207,10 @@ mod tests {
         .await
         .expect("the reply has its own lock deadline")
         .unwrap_err();
-        assert!(matches!(
-            failure,
-            HostError::Core(error) if error.kind() == FailureKind::WorkspaceLocked
-        ));
+        assert!(
+            matches!(&failure, HostError::Core(error) if error.kind() == FailureKind::WorkspaceLocked),
+            "expected the Workspace lock failure, got {failure:?}"
+        );
         assert!(host.taking_over().is_empty());
 
         lock.execute_batch("COMMIT").unwrap();
