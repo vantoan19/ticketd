@@ -1945,25 +1945,31 @@ export function ChatDetail({
   const restoreFileFocus = useCallback(() => {
     const origin =
       fileOpener.current?.chatId === id ? fileOpener.current : null;
-    const element = origin?.element?.isConnected
-      ? origin.element
-      : origin?.card?.querySelector<HTMLElement>("button, a[href]");
     if (origin?.transcript?.element.isConnected) {
       origin.transcript.element.scrollTop = origin.transcript.top;
     }
-    if (
-      !element?.isConnected ||
-      element.closest('[hidden], [inert], [aria-hidden="true"]')
-    ) {
-      requestAnimationFrame(() => {
-        layout.current
-          ?.querySelector<HTMLElement>("#chat-heading")
-          ?.focus({ preventScroll: true });
-      });
-      return false;
+    function focusOpener() {
+      const element = origin?.element?.isConnected
+        ? origin.element
+        : origin?.card?.querySelector<HTMLElement>("button, a[href]");
+      if (
+        !element?.isConnected ||
+        element.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        return false;
+      }
+      element.focus({ preventScroll: true });
+      return document.activeElement === element;
     }
-    element.focus({ preventScroll: true });
-    return true;
+    if (focusOpener()) return true;
+    requestAnimationFrame(() => {
+      // The Sheet can still hide the transcript during the closing commit.
+      if (fileOpener.current !== origin || focusOpener()) return;
+      layout.current
+        ?.querySelector<HTMLElement>("#chat-heading")
+        ?.focus({ preventScroll: true });
+    });
+    return false;
   }, [id]);
   const [openedByDetails, setOpenedByDetails] = useState(false);
   if (!inspecting && openedByDetails) {
@@ -1973,12 +1979,10 @@ export function ChatDetail({
     (file, opener, messageFiles = []) => {
       const scroller = opener?.closest<HTMLElement>(".chat-scroll");
       const card = opener?.closest<HTMLElement>("[data-chat-file-opener]");
-      const transcript =
-        tabs.snapshot().active &&
-        fileOpener.current?.chatId === id &&
-        fileOpener.current.transcript?.element === scroller
-          ? fileOpener.current.transcript
-          : scroller && { element: scroller, top: scroller.scrollTop };
+      const transcript = scroller && {
+        element: scroller,
+        top: scroller.scrollTop,
+      };
       fileOpener.current = {
         chatId: id,
         ...(opener && { element: opener }),

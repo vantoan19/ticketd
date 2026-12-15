@@ -28,7 +28,10 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip, TooltipLayer } from "@/components/ui/tooltip";
 import { isPersistent } from "@/features/chats/background-task-words";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
-import { ChatFileStage } from "@/features/chats/ChatFileStage";
+import {
+  ChatFileStage,
+  type QuickLookReadingPosition,
+} from "@/features/chats/ChatFileStage";
 import { ChatGitInspectorBar } from "@/features/chats/ChatGitInspectorBar";
 import {
   FloatingComposerPill,
@@ -177,6 +180,7 @@ export function ChatArtifactInspector({
   footer,
   onBackToDetails,
   onToggleMaximize,
+  onQuickLookChange,
   onClose,
   onSendReviewClose,
 }: {
@@ -195,6 +199,7 @@ export function ChatArtifactInspector({
   footer?: ReactNode | undefined;
   onBackToDetails: () => void;
   onToggleMaximize: () => void;
+  onQuickLookChange?: ((open: boolean) => void) | undefined;
   onClose: () => void;
   onSendReviewClose?: (() => void) | undefined;
 }) {
@@ -455,18 +460,21 @@ export function ChatArtifactInspector({
   useBackLayer(quickLook, () => setQuickLook(false));
   const previewControl = useRef<HTMLButtonElement>(null);
   const modalOpen = useRef(false);
+  const expanding = useRef(0);
+  const readerPosition = useRef<QuickLookReadingPosition>(null);
   const returnPosition = useRef<{
     key: string;
     scroll: { element: HTMLElement; top: number; left: number }[];
   } | null>(null);
 
-  function expandFile() {
+  async function expandFile() {
     const stage = stageRef.current;
     if (!stageTab || !stage) return;
+    const expansion = ++expanding.current;
     const scrollers = stage.querySelectorAll<HTMLElement>(
       ".attachment-preview-stage, .attachment-report-viewport",
     );
-    returnPosition.current = {
+    const position = {
       key: stageTab.key,
       scroll: [stage, ...scrollers].map((element) => ({
         element,
@@ -474,6 +482,15 @@ export function ChatArtifactInspector({
         left: element.scrollLeft,
       })),
     };
+    await readerPosition.current?.capture();
+    if (
+      expanding.current !== expansion ||
+      stageRef.current !== stage ||
+      !stage.isConnected
+    )
+      return;
+    returnPosition.current = position;
+    onQuickLookChange?.(true);
     setQuickLook(true);
   }
 
@@ -493,10 +510,12 @@ export function ChatArtifactInspector({
           element.scrollTop = top;
           element.scrollLeft = left;
         }
+        readerPosition.current?.restore?.();
       }
+      onQuickLookChange?.(false);
     }
     previewControl.current?.focus({ preventScroll: true });
-  }, [inspectorRoot, quickLook, stageTab?.key]);
+  }, [inspectorRoot, onQuickLookChange, quickLook, stageTab?.key]);
 
   const messageIndex = previewingFile
     ? messageFiles.findIndex((target) => chatFileKey(target) === stageTab.key)
@@ -604,6 +623,13 @@ export function ChatArtifactInspector({
   };
   const hasReviewBar = canReview && reviewComments.length > 0;
 
+  function escapeQuickLook() {
+    const escape = new CustomEvent("ticketd:inspector-escape", {
+      cancelable: true,
+    });
+    if (inspectorRoot?.dispatchEvent(escape)) setQuickLook(false);
+  }
+
   const inspector = (
     <dialog
       className="chat-inspector"
@@ -619,7 +645,7 @@ export function ChatArtifactInspector({
       data-chat-quick-look={quickLook ? "" : undefined}
       onCancel={(event) => {
         event.preventDefault();
-        setQuickLook(false);
+        escapeQuickLook();
       }}
       onKeyDown={(event) => {
         if (
@@ -630,7 +656,7 @@ export function ChatArtifactInspector({
         ) {
           event.preventDefault();
           event.stopPropagation();
-          setQuickLook(false);
+          escapeQuickLook();
         }
       }}
       onClick={(event) => {
@@ -649,7 +675,9 @@ export function ChatArtifactInspector({
     >
       <div className="detail-header inspect-header">
         {quickLook ? (
-          <h2 className="ui-section-title truncate">{stageTab?.title}</h2>
+          <h2 className="min-w-0 truncate text-sm font-medium">
+            {stageTab?.title}
+          </h2>
         ) : (
           <button
             type="button"
@@ -662,7 +690,7 @@ export function ChatArtifactInspector({
           </button>
         )}
         {!quickLook && previewingFile && (
-          <span className="ui-section-title min-w-0 flex-1 truncate px-2">
+          <span className="min-w-0 flex-1 truncate px-2 text-sm font-medium">
             {stageTab.title}
           </span>
         )}
@@ -671,7 +699,9 @@ export function ChatArtifactInspector({
             <IconButton
               ref={previewControl}
               label={quickLook ? "Close Quick Look" : "Expand to Quick Look"}
-              onClick={quickLook ? () => setQuickLook(false) : expandFile}
+              onClick={
+                quickLook ? () => setQuickLook(false) : () => void expandFile()
+              }
             >
               {quickLook ? <X aria-hidden /> : <Maximize2 aria-hidden />}
             </IconButton>
@@ -815,6 +845,8 @@ export function ChatArtifactInspector({
                     tab={tab}
                     active={isStageActive}
                     canReview={canReview}
+                    quickLook={quickLook && isStageActive}
+                    readingPosition={isStageActive ? readerPosition : undefined}
                   />
                 </div>
               );

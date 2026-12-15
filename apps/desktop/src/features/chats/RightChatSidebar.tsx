@@ -239,7 +239,7 @@ export function RightChatSidebar({
   openedFromDetails,
   compact,
   maximized,
-  drawerHost,
+  drawerHost: responsiveDrawerHost,
   returnFocus,
   tabStore,
   besideTicket,
@@ -280,6 +280,14 @@ export function RightChatSidebar({
   onReturnFileFocus: () => boolean;
 }) {
   const { chat, items } = snapshot;
+  const [quickLookHost, setQuickLookHost] = useState<{
+    drawer: HTMLDivElement | null;
+  } | null>(null);
+  if (!inspecting && quickLookHost) setQuickLookHost(null);
+  // Swapping the Sheet and rail would remount a reader while Quick Look is open.
+  const drawerHost = quickLookHost
+    ? quickLookHost.drawer
+    : responsiveDrawerHost;
   const { status: gitStatus } = useChatGitStatus(chat);
   const {
     open: openTabs,
@@ -876,6 +884,9 @@ export function RightChatSidebar({
             scrollPositionsRef={scrollPositionsRef}
             onBackToDetails={onBackToDetails}
             onToggleMaximize={onToggleMaximize}
+            onQuickLookChange={(open) => {
+              setQuickLookHost(open ? { drawer: responsiveDrawerHost } : null);
+            }}
             onClose={closePanel}
             onSendReviewClose={() => {
               focusComposerOnClose.current = true;
@@ -925,18 +936,18 @@ export function RightChatSidebar({
                 ".chat-inspector",
               );
             if (inspectorRoot) {
-              const escapeEvent = new CustomEvent("ticketd:inspector-escape", {
-                cancelable: true,
-              });
-              if (!inspectorRoot.dispatchEvent(escapeEvent)) {
-                event.preventDefault();
-                return;
-              }
               if (inspectorRoot.hasAttribute("data-chat-quick-look")) {
                 event.preventDefault();
                 inspectorRoot.dispatchEvent(
                   new Event("cancel", { cancelable: true }),
                 );
+                return;
+              }
+              const escapeEvent = new CustomEvent("ticketd:inspector-escape", {
+                cancelable: true,
+              });
+              if (!inspectorRoot.dispatchEvent(escapeEvent)) {
+                event.preventDefault();
                 return;
               }
             }

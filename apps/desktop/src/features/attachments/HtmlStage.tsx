@@ -55,6 +55,8 @@ const PAGE_INSET = 16;
 export type HtmlStageCommands = {
   openFind: () => void;
   handleEscape: () => boolean;
+  captureReadingPosition: () => Promise<void> | undefined;
+  restoreReadingPosition: () => void;
 };
 
 function previewPageBase(session: HtmlPreviewSession) {
@@ -477,7 +479,8 @@ function HtmlReport({
   });
   const { measureLayout } = bridge;
   useLayoutEffect(() => {
-    if (measuringNaturalWidth || (readyDocument && !fitted)) measureLayout();
+    if (measuringNaturalWidth || (readyDocument && !fitted))
+      measureLayout(frame.current?.contentWindow);
   }, [fitted, frameWidth, measureLayout, measuringNaturalWidth, readyDocument]);
 
   function dismissExternalLink() {
@@ -602,6 +605,9 @@ function HtmlReport({
   useImperativeHandle(commands, () => ({
     openFind: () => openFind(),
     handleEscape,
+    captureReadingPosition: () =>
+      readyDocument ? bridge.captureReadingPosition() : undefined,
+    restoreReadingPosition: bridge.restoreReadingPosition,
   }));
   useLayoutEffect(() => {
     if (finding) {

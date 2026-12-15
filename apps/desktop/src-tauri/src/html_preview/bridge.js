@@ -517,6 +517,23 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     });
   }
 
+  let savedReadingPosition;
+  let restoreTimer;
+  function restoreReadingPosition() {
+    if (!savedReadingPosition) return;
+    clearTimeout(restoreTimer);
+    restoreTimer = setTimeout(() => {
+      restoreTimer = undefined;
+      const { left, top } = savedReadingPosition;
+      savedReadingPosition = undefined;
+      window.scrollTo({ left, top, behavior: "instant" });
+    }, 100);
+  }
+  // Fit can resize the frame again after the viewer returns to its pane.
+  window.addEventListener("resize", () => {
+    if (restoreTimer !== undefined) restoreReadingPosition();
+  });
+
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (
@@ -534,8 +551,17 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       reportLayout(true);
       return;
     }
+    if (data.type === "restore-reading-position") {
+      restoreReadingPosition();
+      return;
+    }
     if (!Number.isSafeInteger(data.requestId) || data.requestId <= 0) return;
-    if (data.type === "check-location") {
+    if (data.type === "save-reading-position") {
+      clearTimeout(restoreTimer);
+      restoreTimer = undefined;
+      savedReadingPosition = { left: window.scrollX, top: window.scrollY };
+      send("reading-position-saved", { requestId: data.requestId });
+    } else if (data.type === "check-location") {
       const path = pagePath(location.pathname);
       send("location-confirmed", {
         requestId: data.requestId,

@@ -2,12 +2,14 @@ import {
   useCallback,
   memo,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type KeyboardEventHandler,
   type ReactNode,
+  type Ref,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -47,6 +49,11 @@ import {
 import "@/features/attachments/attachment-preview.css";
 
 type Result<T> = { value: T } | { failure: FailureDescription };
+
+export type QuickLookReadingPosition = {
+  capture: () => Promise<void> | void;
+  restore?: () => void;
+};
 
 /** Read the selected file only, and never apply a result after its tab leaves. */
 function useStageRead<T>(read: () => Promise<T>, action: string) {
@@ -189,19 +196,31 @@ function FileAction({
 function WorkspaceStage({
   tab,
   active,
+  readingPosition,
 }: {
   tab: Extract<ChatFileTab, { kind: "attachment" }>;
   active: boolean;
+  readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   const preview = usePreview(tab.target);
   const { file, busy } = preview;
   const stage = useRef<HTMLDivElement>(null);
   const htmlCommands = useRef<HtmlStageCommands>(null);
+  const dismissTextFind = useRef<() => boolean>(null);
+  useImperativeHandle(
+    readingPosition,
+    () => ({
+      capture: () => htmlCommands.current?.captureReadingPosition(),
+      restore: () => htmlCommands.current?.restoreReadingPosition(),
+    }),
+    [],
+  );
   useLayoutEffect(() => {
     if (!active) return;
     const inspector = stage.current?.closest(".chat-inspector");
     const dismissReaderLayer = (event: Event) => {
-      if (htmlCommands.current?.handleEscape()) event.preventDefault();
+      if (htmlCommands.current?.handleEscape() || dismissTextFind.current?.())
+        event.preventDefault();
     };
     inspector?.addEventListener("ticketd:inspector-escape", dismissReaderLayer);
     return () =>
@@ -257,6 +276,7 @@ function WorkspaceStage({
         stageTabIndex={0}
         preview={preview}
         htmlStageCommands={htmlCommands}
+        dismissTextFind={dismissTextFind}
         htmlPreviewActive={active}
         onHtmlEscape={() => {
           // A verified Escape from the focused frame follows the same Chat layers.
@@ -282,13 +302,39 @@ function SnapshotStage({
   preview,
   attempt,
   retry,
+  quickLook,
+  readingPosition,
 }: {
   title: string;
   preview: ChatAttachmentPreview;
   attempt: number;
   retry: () => void;
+  quickLook?: boolean | undefined;
+  readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const capturePaneSize = useRef<() => void>(null);
+  const dismissFind = useRef<() => boolean>(null);
+  useImperativeHandle(
+    readingPosition,
+    () => ({
+      capture: () => capturePaneSize.current?.(),
+    }),
+    [],
+  );
+  useLayoutEffect(() => {
+    if (!readingPosition) return;
+    const inspector = scrollerRef.current?.closest(".chat-inspector");
+    const dismissReaderLayer = (event: Event) => {
+      if (dismissFind.current?.()) event.preventDefault();
+    };
+    inspector?.addEventListener("ticketd:inspector-escape", dismissReaderLayer);
+    return () =>
+      inspector?.removeEventListener(
+        "ticketd:inspector-escape",
+        dismissReaderLayer,
+      );
+  }, [readingPosition]);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (
@@ -320,6 +366,8 @@ function SnapshotStage({
             title={title}
             content={preview.text}
             renderUnusable={unusable}
+            quickLook={quickLook}
+            capturePaneSize={capturePaneSize}
           />
         );
       case "text": {
@@ -330,6 +378,7 @@ function SnapshotStage({
             content={preview.text}
             scope={{ total_bytes: size, shown_bytes: size, partial: false }}
             reachable={false}
+            dismissFind={dismissFind}
           />
         );
       }
@@ -360,9 +409,13 @@ function SnapshotStage({
 function SentStage({
   chatId,
   tab,
+  quickLook,
+  readingPosition,
 }: {
   chatId: string;
   tab: Extract<ChatFileTab, { kind: "sent" }>;
+  quickLook?: boolean | undefined;
+  readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   const client = useChatClient();
   const read = useCallback(
@@ -391,6 +444,8 @@ function SentStage({
           preview={result.value}
           attempt={attempt}
           retry={retry}
+          quickLook={quickLook}
+          readingPosition={readingPosition}
         />
       )}
     </InsetStage>
@@ -544,17 +599,36 @@ export const ChatFileStage = memo(function ChatFileStage({
   tab,
   active = true,
   canReview = true,
+  quickLook,
+  readingPosition,
 }: {
   chatId: string;
   tab: ChatFileTab;
   active?: boolean;
   canReview?: boolean;
+  quickLook?: boolean | undefined;
+  readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   switch (tab.kind) {
     case "attachment":
-      return <WorkspaceStage key={tab.key} tab={tab} active={active} />;
+      return (
+        <WorkspaceStage
+          key={tab.key}
+          tab={tab}
+          active={active}
+          readingPosition={readingPosition}
+        />
+      );
     case "sent":
-      return <SentStage key={tab.key} chatId={chatId} tab={tab} />;
+      return (
+        <SentStage
+          key={tab.key}
+          chatId={chatId}
+          tab={tab}
+          quickLook={quickLook}
+          readingPosition={readingPosition}
+        />
+      );
     case "diff":
       return (
         <DiffStage
