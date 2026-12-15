@@ -192,6 +192,11 @@ impl Fixture {
             .collect()
     }
 
+    fn journal_settled(&self) -> bool {
+        ticketd_core::ChatJournalCutoff::capture(&self.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+    }
+
     /// How the Chat's first turn ended, as the supervisor stored it.
     fn first_ending(&self) -> Option<TurnEnding> {
         TurnEnding::of(&self.turns()[0])
@@ -1067,14 +1072,10 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     )
     .unwrap();
 
-    let startup_settled = || {
-        ChatJournalCutoff::capture(&f.path)
-            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
-    };
     f.send("first Chat").await;
     // The second Send should start before the deliberate sidecar lock, once the
     // first Chat's startup writes have settled.
-    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && startup_settled())
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && f.journal_settled())
         .await;
     f.host
         .send(&second.id, None, "second Chat", SendMode::Auto)
@@ -1083,7 +1084,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     eventually(|| {
         f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
             && f.core().chat(&second.id).unwrap().active_turn.is_some()
-            && startup_settled()
+            && f.journal_settled()
     })
     .await;
     let (_, mut view) = f.host.attach(&second.id).await.unwrap();
@@ -1267,13 +1268,14 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     let mut f = Fixture::new(FakeAdapter::codex());
     f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
     f.send("first").await;
-    f.queue("keep queued").await;
     eventually(|| {
         f.turns()
             .first()
             .is_some_and(|turn| turn.state == ChatTurnState::Active)
+            && f.journal_settled()
     })
     .await;
+    f.queue("keep queued").await;
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let before = ticketd_core::ChatJournalCutoff::capture(&f.path)
@@ -8802,6 +8804,20 @@ fn fixture_with_detailed_link_context(
 #[tokio::test]
 async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
     let (f, mut reads) = fixture_with_detailed_link_context(FakeAdapter::codex());
+    let complete_turn = async |number: usize| {
+        f.emit(turn_ended(
+            NativeTurnId::new(format!("turn-{number}")),
+            TurnOutcome::Completed,
+        ))
+        .await;
+        eventually(|| {
+            f.turns()
+                .get(number - 1)
+                .is_some_and(|turn| turn.state == ChatTurnState::Completed)
+                && f.journal_settled()
+        })
+        .await;
+    };
     let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
     let t1 = f.core().create_ticket("Ticket One").unwrap();
     f.core()
@@ -8823,7 +8839,7 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
         native_session: NativeSessionId::new("session-1"),
     })
     .await;
-    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    complete_turn(1).await;
     f.wait_for_context_record().await;
 
     // 2. Agent unlinks T-1 via CLI and notifies views (`Command::Changed`), staying quiet.
@@ -8841,11 +8857,7 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
 
     f.send("quiet after unlink").await;
     f.wait_for_submissions(2).await;
-    f.emit(turn_ended(
-        NativeTurnId::new("turn-2"),
-        TurnOutcome::Completed,
-    ))
-    .await;
+    complete_turn(2).await;
 
     // 3. Human manually re-links T-1 in UI; next turn must receive refreshed [T-1] context.
     f.core()
@@ -8862,11 +8874,7 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
     f.send("after ui relink").await;
     f.wait_for_submissions(3).await;
     reads.recv().await.unwrap();
-    f.emit(turn_ended(
-        NativeTurnId::new("turn-3"),
-        TurnOutcome::Completed,
-    ))
-    .await;
+    complete_turn(3).await;
 
     // 4. Human unlinks the last link (Ok(None)), then re-links T-1; context must re-inject again.
     f.core()
@@ -8883,11 +8891,7 @@ async fn agent_unlink_syncs_live_link_context_so_later_ui_relink_reinjects() {
     f.send("after ui unlink").await;
     f.wait_for_submissions(4).await;
     reads.recv().await.unwrap();
-    f.emit(turn_ended(
-        NativeTurnId::new("turn-4"),
-        TurnOutcome::Completed,
-    ))
-    .await;
+    complete_turn(4).await;
 
     f.core()
         .set_chat_link(
