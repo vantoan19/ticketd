@@ -2,13 +2,14 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ticketd_core::{
     ChatObservation, ChatObservationBatch, ChatRuntimeLoss, ChatTurnReceipt, Error, FailureKind,
     Workspace,
 };
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinError, JoinHandle, spawn_blocking};
 use tokio::time::{Instant, sleep_until, timeout};
 
@@ -27,6 +28,7 @@ const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 /// (such as another Chat's `synchronous = FULL` journal commit on Windows) settle
 /// cleanly while prolonged external Workspace locks still fail promptly.
 const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(150);
+const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(700);
 
 struct PendingRuntimeLoss {
     ending: TurnEnding,
@@ -75,6 +77,7 @@ pub(super) struct Journal {
     deferred: VecDeque<DeferredObservation>,
     admission_retry_at: Option<Instant>,
     admission: Option<JoinHandle<Result<Admission, String>>>,
+    input_checkout: Option<JoinHandle<()>>,
     admission_unconfirmed: bool,
     /// A refused attempt left an intact FIFO that Retry storage can admit.
     retained_prefix: bool,
@@ -92,6 +95,7 @@ impl Journal {
             deferred: VecDeque::new(),
             admission_retry_at: None,
             admission: None,
+            input_checkout: None,
             admission_unconfirmed: false,
             retained_prefix: false,
             pending_stop_pause: None,
@@ -329,20 +333,53 @@ impl Supervisor {
         busy_timeout: Duration,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
+        if self
+            .journal
+            .input_checkout
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
+            return Err(HostError::Working);
+        }
         let open = self.open_workspace.clone();
         let lifecycle = self.lifecycle.clone();
         let generation = self.workspace_generation;
-        let work = tokio::task::spawn_blocking(move || -> Result<T, HostError> {
-            let mut workspace = open()?;
-            if generation != lifecycle.workspace_generation() {
-                return Err(HostError::StorageFailed(
-                    "The Workspace changed while saving Chat input.".into(),
-                ));
+        let lease = Arc::new(AtomicBool::new(false));
+        let worker_lease = lease.clone();
+        let (reply, mut answer) = oneshot::channel();
+        self.journal.input_checkout = Some(spawn_blocking(move || {
+            let checked_out = (|| -> Result<T, HostError> {
+                lifecycle.serving()?;
+                let mut workspace = open()?;
+                lifecycle.serving()?;
+                if generation != lifecycle.workspace_generation() {
+                    return Err(HostError::StorageFailed(
+                        "The Workspace changed while saving Chat input.".into(),
+                    ));
+                }
+                if worker_lease.swap(true, Ordering::SeqCst) {
+                    return Err(HostError::Working);
+                }
+                Ok(workspace.try_chat_write_within(busy_timeout, call)?)
+            })();
+            let _ = reply.send(checked_out);
+        }));
+        let completed = match self
+            .drive(timeout(INPUT_CHECKOUT_TIMEOUT, &mut answer))
+            .await
+        {
+            Ok(result) => result,
+            Err(_) if !lease.swap(true, Ordering::SeqCst) => {
+                // No operation has claimed this checkout. The worker checks
+                // the same lease before it can execute a late write.
+                return Err(HostError::Working);
             }
-            lifecycle.serving()?;
-            Ok(workspace.try_chat_write_within(busy_timeout, call)?)
-        });
-        self.drive(work).await.map_err(|_| HostError::Quitting)?
+            // The write may already be durable. Keep processing events while
+            // awaiting the real result instead of telling the caller to retry.
+            Err(_) => self.drive(answer).await,
+        };
+        self.journal.input_checkout = None;
+        completed.map_err(|_| HostError::Quitting)?
     }
 
     pub(super) fn write_input_within<T>(

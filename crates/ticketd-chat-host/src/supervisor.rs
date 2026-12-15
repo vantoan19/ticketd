@@ -4917,6 +4917,58 @@ mod tests {
         assert!(DurableStore::open(&reopened, MAX_PENDING_BYTES, None).is_ok());
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_input_checkout_cannot_write_after_its_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let open = supervisor.open_workspace.clone();
+        let (entered, waiting) = oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let stall = std::sync::Mutex::new(Some((entered, gate)));
+        supervisor.open_workspace = Arc::new(move || {
+            let gate = stall.lock().unwrap().take();
+            if let Some((entered, release)) = gate {
+                let _ = entered.send(());
+                let _ = release.recv_timeout(Duration::from_secs(5));
+            }
+            open()
+        });
+        let input = Arc::new(UserInput {
+            command_id: Some("queue-request".into()),
+            text: "one queued input".into(),
+            attachments: Vec::new(),
+            change: None,
+        });
+        let first = input.clone();
+        let pending = tokio::spawn(async move {
+            let result = supervisor.send(SendMode::Queue, first).await;
+            (supervisor, result)
+        });
+        timeout(Duration::from_secs(1), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        let (mut supervisor, failure) = timeout(Duration::from_secs(1), pending)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(failure, Err(HostError::Working)));
+        release.send(()).unwrap();
+        let receipt = timeout(Duration::from_secs(2), async {
+            loop {
+                match supervisor.send(SendMode::Queue, input.clone()).await {
+                    Err(HostError::Working) => tokio::time::sleep(Duration::from_millis(10)).await,
+                    result => break result.unwrap(),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let queue = supervisor.core(|core| core.chat_queue(&chat.id)).unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].id, receipt.id);
+    }
+
     async fn send_text(
         supervisor: &mut Supervisor,
         text: &str,
