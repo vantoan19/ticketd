@@ -15,6 +15,9 @@
 
 mod discovery;
 mod login;
+mod managed;
+#[cfg(test)]
+mod managed_tests;
 mod mapping;
 mod report;
 mod runtime;
@@ -41,13 +44,25 @@ use discovery::{LaunchEnvironment, Os};
 pub use login::CodexSignIn;
 use runtime::Options;
 
+pub use managed::{InstallError, InstallStage, ManagedCodex};
+
 const ARGUMENTS: &[&str] = &["app-server"];
 
 /// Hosts Chats on the Codex installation found in the launch environment, or on an
 /// executable the user selected.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct CodexAdapter {
     selected: Option<PathBuf>,
+    managed: Option<ManagedCodex>,
+}
+
+impl Default for CodexAdapter {
+    fn default() -> Self {
+        Self {
+            selected: None,
+            managed: ManagedCodex::local(),
+        }
+    }
 }
 
 impl CodexAdapter {
@@ -59,6 +74,7 @@ impl CodexAdapter {
     pub fn with_executable(executable: impl Into<PathBuf>) -> Self {
         Self {
             selected: Some(executable.into()),
+            managed: None,
         }
     }
 
@@ -68,7 +84,7 @@ impl CodexAdapter {
         cancel: tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> CodexSignIn {
-        let Some(executable) = self.executable() else {
+        let Some(executable) = self.executable().await else {
             return CodexSignIn::Unavailable;
         };
         let Ok(reported) = version_output(&executable, &[]).await else {
@@ -93,11 +109,25 @@ impl CodexAdapter {
         login::sign_in_over(io, Options::default(), cancel, open_browser).await
     }
 
-    fn executable(&self) -> Option<PathBuf> {
-        match &self.selected {
+    async fn executable(&self) -> Option<PathBuf> {
+        let system = match &self.selected {
             Some(selected) => selected.is_file().then(|| selected.clone()),
             None => find(),
+        };
+        let Some(managed) = self.managed.as_ref().and_then(ManagedCodex::active) else {
+            return system;
+        };
+        if let Some(path) = system
+            && version_output(&path, &[])
+                .await
+                .ok()
+                .as_deref()
+                .and_then(discovery::parse_version)
+                .is_some_and(|version| version >= MINIMUM_VERSION)
+        {
+            return Some(path);
         }
+        Some(managed)
     }
 }
 
@@ -255,7 +285,7 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     async fn inspect(&self) -> Inspection {
-        let Some(executable) = self.executable() else {
+        let Some(executable) = self.executable().await else {
             return Inspection::NotInstalled;
         };
         let reported = match version_output(&executable, &[]).await {
@@ -291,7 +321,7 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     async fn read_usage(&self) -> HarnessUsage {
-        let Some(executable) = self.executable() else {
+        let Some(executable) = self.executable().await else {
             return HarnessUsage::empty(UsageState::Unavailable);
         };
         // Readiness already checks the version. This probe discards stderr because
@@ -314,6 +344,7 @@ impl HarnessAdapter for CodexAdapter {
     async fn options(&self) -> Result<HarnessOptions, String> {
         let executable = self
             .executable()
+            .await
             .ok_or_else(|| "Codex was not found".to_owned())?;
         let io = spawn(
             &executable,
@@ -329,6 +360,7 @@ impl HarnessAdapter for CodexAdapter {
     async fn skills(&self, folder: &Path) -> Result<Vec<HarnessSkill>, String> {
         let executable = self
             .executable()
+            .await
             .ok_or_else(|| "Codex was not found".to_owned())?;
         let io = spawn(
             &executable,
@@ -342,7 +374,7 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
-        let executable = self.executable().ok_or_else(|| Problem {
+        let executable = self.executable().await.ok_or_else(|| Problem {
             kind: ProblemKind::NotInstalled,
             message: "Codex was not found. Install the Codex CLI (for example \
                       `npm install -g @openai/codex`), sign in with `codex login`, then \

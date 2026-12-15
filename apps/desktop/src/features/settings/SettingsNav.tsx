@@ -12,17 +12,19 @@ import {
 } from "@/components/ui/sheet";
 import { Tooltip } from "@/components/ui/tooltip";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
+import { HarnessMark } from "@/features/chats/HarnessMark";
+import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   SEARCH_INPUT_ID,
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
+  agentPageId,
   navSectionOf,
   resolveSettingsPage,
   type LegacySettingsPageId,
   type SettingsGroup,
   type SettingsPageId,
-  type SettingsSectionId,
 } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { SetupRing } from "@/features/setup/SetupRing";
@@ -30,10 +32,11 @@ import { useNeeds } from "@/features/settings/use-needs";
 import "@/features/settings/settings.css";
 
 interface NavItem {
-  id: SettingsSectionId;
+  id: SettingsPageId;
   label: string;
   group: SettingsGroup;
-  icon: LucideIcon;
+  icon?: LucideIcon;
+  harness?: { id: string; markId?: string };
 }
 
 interface NavIndicator {
@@ -48,11 +51,20 @@ interface NavIndicator {
  */
 function useSettingsNavItems() {
   const needs = useNeeds();
+  const harnesses = useHarnessCatalog();
   // Set up ticketd has a row of its own above the groups (see SettingsNav).
+  const agentPages: NavItem[] = harnesses.map((harness) => ({
+    id: agentPageId(harness.id),
+    label: harness.name,
+    group: "AI",
+    harness: { id: harness.id, markId: harness.mark_id },
+  }));
   const items: NavItem[] = SETTINGS_SECTIONS.filter(
     (section) => section.id !== "setup",
+  ).flatMap<NavItem>((section) =>
+    section.id === "agents" ? [section, ...agentPages] : [section],
   );
-  const indicator = (id: SettingsSectionId): NavIndicator | null => {
+  const indicator = (id: SettingsPageId): NavIndicator | null => {
     const need = needs.find((candidate) => candidate.page === id);
     if (!need) return null;
     return {
@@ -93,7 +105,9 @@ export function SettingsNav({
     setupRow,
   } = useSettingsState();
   const page = resolveSettingsPage(chosen);
-  const selected = navSectionOf(page);
+  const selected = items.some((item) => item.id === page)
+    ? page
+    : navSectionOf(page);
   // Clearing the field returns to the page the search came from.
   const cameFrom = useRef<SettingsPageId>("appearance");
   useEffect(() => {
@@ -200,7 +214,18 @@ export function SettingsNav({
                         onClick={() => open(item.id)}
                       >
                         {selected === item.id && <Glide id="settings-nav" />}
-                        <item.icon size={16} aria-hidden="true" />
+                        {item.harness ? (
+                          <HarnessMark
+                            harness={item.harness.id}
+                            markId={item.harness.markId}
+                            name={item.label}
+                            decorative
+                          />
+                        ) : (
+                          item.icon && (
+                            <item.icon size={16} aria-hidden="true" />
+                          )
+                        )}
                         <span className="settings-nav-label">{item.label}</span>
                         {dot && (
                           <Tooltip content={dot.label} side="right">
