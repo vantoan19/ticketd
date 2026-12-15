@@ -176,6 +176,91 @@ test("an attachment export failure pauses with its tab while another export fini
   );
 });
 
+test("sent HTML and text use passive previews once near the transcript viewport", async () => {
+  const near = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private reveal: IntersectionObserverCallback) {}
+      observe(element: Element) {
+        near.set(element, this.reveal);
+      }
+      disconnect() {}
+    },
+  );
+  const files = [
+    { id: "report", name: "Launch report.html", media_type: "text/html" },
+    { id: "notes", name: "Test notes.txt", media_type: "text/plain" },
+    { id: "archive", name: "Screens.zip", media_type: "application/zip" },
+  ];
+  try {
+    const client = await show([
+      {
+        chat: chatState({ id: "c1", title: "Launch results" }),
+        items: [
+          {
+            id: "u1",
+            at,
+            kind: "user",
+            text: "Files from the upload experiment",
+            delivery: "delivered",
+            attachments: files,
+          },
+        ],
+      },
+    ]);
+    const read = vi
+      .spyOn(client, "attachmentPreview")
+      .mockResolvedValueOnce({
+        kind: "html",
+        text: '<h1>Upload completion</h1><script>document.body.remove()</script><img src="https://example.test/report.png"><a href="https://example.test">Read more</a>',
+      })
+      .mockResolvedValueOnce({
+        kind: "text",
+        text: "Two groups tested the upload flow.",
+      });
+    const list = screen.getByRole("list", { name: "Sent attachments" });
+    const report = within(list).getByRole("button", {
+      name: "Launch report.html",
+      description: "HTML",
+    });
+    const notes = within(list).getByRole("button", {
+      name: "Test notes.txt",
+      description: "Text",
+    });
+    const fallback = within(list).getByRole("button", { name: "Screens.zip" });
+    expect(report.querySelector("iframe")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    act(() => {
+      for (const [element, reveal] of near)
+        if (list.contains(element))
+          reveal(
+            [{ isIntersecting: true }] as IntersectionObserverEntry[],
+            {} as IntersectionObserver,
+          );
+    });
+
+    expect(
+      await within(notes).findByText("Two groups tested the upload flow."),
+    ).toBeTruthy();
+    expect(read.mock.calls).toEqual([
+      ["c1", "report"],
+      ["c1", "notes"],
+    ]);
+    const still = report.querySelector("iframe");
+    expect(still?.getAttribute("sandbox")).toBe("");
+    expect(still?.getAttribute("srcdoc")).toContain("Upload completion");
+    expect(still?.getAttribute("srcdoc")).toContain("default-src 'none'");
+    expect(still?.getAttribute("srcdoc")).not.toMatch(/<script|href=/);
+    fireEvent.click(fallback);
+    expect(
+      await screen.findByRole("complementary", { name: "Artifact inspector" }),
+    ).toBeTruthy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 /** A turn still running, so its rows show unfolded. */
 const steps = (
   ...list: Extract<TranscriptItem, { kind: "steps" }>["steps"]

@@ -70,6 +70,12 @@
   object-position: top;
   pointer-events: none;
 }
+.file-card-excerpt {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: 8px 8px 28px;
+  white-space: pre-wrap;
+}
 /* A report's first screen: the sandboxed frame at 1280px wide, scaled to the
    mat-framed inner preview width and cropped from the top. */
 iframe.file-card-still {
