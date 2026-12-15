@@ -6,7 +6,7 @@ import { formatSize } from "./format-size";
 import { StatusDot } from "@/components/ui/status-dot";
 import { fileType, stateWord } from "./file-words";
 import { FileIcon } from "./AttachmentThumbnail";
-import { FileCard } from "./FileCard";
+import { FileCard, FileCardExcerpt, ReportCardStill } from "./FileCard";
 import { useMissing } from "./attachment-missing";
 import { useDriveType, type DriveType } from "./drive-type";
 import { useStill } from "./attachment-still";
@@ -72,6 +72,7 @@ export function AttachmentCard({
   meta,
   storage,
   storageKnown = true,
+  showTextExcerpt = false,
   onOpen,
   action,
   width,
@@ -89,6 +90,7 @@ export function AttachmentCard({
    * storage is not taken for a lost or undrawable one.
    */
   storageKnown?: boolean;
+  showTextExcerpt?: boolean;
   onOpen: MouseEventHandler<HTMLButtonElement>;
   action?: ReactNode;
   width?: number | undefined;
@@ -96,7 +98,11 @@ export function AttachmentCard({
   const [ref, near] = useNearViewport<HTMLDivElement>();
   const here =
     storageKnown && (storage === undefined || storage.state === "downloaded");
-  const still = useStill(file, near && here);
+  const still = useStill(
+    file,
+    near && here,
+    showTextExcerpt ? "all-with-text" : "all",
+  );
   const missing = useMissing(file, near && here);
   const drive = useDriveType(file, near);
   const [broken, setBroken] = useState<string | null>(null);
@@ -160,16 +166,9 @@ export function AttachmentCard({
             onError={() => setBroken(still.url)}
           />
         ) : still?.kind === "html" ? (
-          <iframe
-            className="file-card-still"
-            aria-hidden="true"
-            tabIndex={-1}
-            inert
-            // Static stills keep scripts and network off.
-            sandbox=""
-            referrerPolicy="no-referrer"
-            srcDoc={still.srcdoc}
-          />
+          <ReportCardStill srcdoc={still.srcdoc} />
+        ) : still?.kind === "text" ? (
+          <FileCardExcerpt text={still.text} />
         ) : undefined
       }
       onOpen={onOpen}
