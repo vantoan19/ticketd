@@ -15,7 +15,7 @@ import {
 } from "@/features/attachments/attachment-still";
 import type { Attachment } from "@/lib/api/attachments";
 import { chatImageSource, useChatClient, type ChatAttachment } from "./client";
-import type { ChatFileTarget, OpenChatFile } from "./chat-file-tabs";
+import type { OpenChatFile } from "./chat-file-tabs";
 import "./rich-blocks.css";
 
 function ChatWorkspaceImageCard({
