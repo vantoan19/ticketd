@@ -670,6 +670,15 @@ impl JournalWorkspace {
 impl Workspace {
     /// Records the batch, the Chat changes and the replay receipt in one transaction.
     pub fn apply_journaled_chat_batch(&mut self, entry: &JournaledChatBatch) -> Result<i64, Error> {
+        self.apply_journaled_chat_batch_with_replies(entry)
+            .map(|result| result.position)
+    }
+
+    /// Applies or replays the batch with its original settlement replies.
+    pub fn apply_journaled_chat_batch_with_replies(
+        &mut self,
+        entry: &JournaledChatBatch,
+    ) -> Result<observation_batch::AppliedChatObservations, Error> {
         if workspace_path(self)? != entry.workspace.path || !entry.workspace.still_at_path()? {
             return Err(journal_error(WORKSPACE_REPLACED));
         }
@@ -686,14 +695,14 @@ impl Workspace {
                     )
                     .optional()?;
                 if let Some(previous) = previous {
-                    return Ok(previous);
+                    return observation_batch::applied(connection, &entry.batch, previous);
                 }
                 let position = observation_batch::apply(connection, &entry.batch)?;
                 connection.execute(
                     "INSERT INTO chat_observation_receipts VALUES (?1, ?2)",
                     params![entry.id, position],
                 )?;
-                Ok(position)
+                observation_batch::applied(connection, &entry.batch, position)
             })
         })
     }
@@ -1084,6 +1093,90 @@ mod tests {
                 from_harness: true,
             }],
         )
+    }
+
+    #[test]
+    fn a_sub_agent_settlement_replays_its_own_reply_after_a_later_acceptance() {
+        use crate::{ChatItem, ChatSubAgentInputOutcome, ChatSubmissionIntent};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut workspace, chat) = workspace_with_chat(&dir.path().join("workspace.sqlite3"));
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::SubAgentStarted {
+                    native_id: "child".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: None,
+                    native_run_id: Some("run".into()),
+                    background: true,
+                    payload: "{}".into(),
+                }],
+            )
+            .unwrap();
+        workspace
+            .begin_chat_sub_agent_input(
+                &chat.id,
+                "child",
+                "attempt",
+                "Check the result",
+                ChatSubmissionIntent::Steer,
+            )
+            .unwrap();
+        let settlement = |outcome, reply_id| {
+            ChatObservationBatch::new(
+                chat.id.clone(),
+                vec![ChatObservation::SubAgentInputSettled {
+                    native_id: "child".into(),
+                    attempt_id: "attempt".into(),
+                    outcome,
+                    reply_id,
+                }],
+            )
+        };
+        let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+        let first = journal
+            .accept(settlement(
+                ChatSubAgentInputOutcome::Uncertain,
+                Some("first-reply".into()),
+            ))
+            .unwrap();
+        let entry = journal.first().unwrap().unwrap();
+        let result = workspace
+            .apply_journaled_chat_batch_with_replies(&entry)
+            .unwrap();
+        assert_eq!(result.sub_agent_replies, [("first-reply".into(), false)]);
+        journal.confirm(first).unwrap();
+
+        journal
+            .accept(settlement(
+                ChatSubAgentInputOutcome::Accepted {
+                    native_run_id: "run".into(),
+                },
+                None,
+            ))
+            .unwrap();
+        let later = journal.first().unwrap().unwrap();
+        let accepted = workspace
+            .apply_journaled_chat_batch_with_replies(&later)
+            .unwrap();
+        assert!(accepted.sub_agent_replies.is_empty());
+        assert!(
+            workspace
+                .chat_snapshot(&chat.id, 50)
+                .unwrap()
+                .items
+                .iter()
+                .any(|item| matches!(item, ChatItem::Message(message)
+                if message.native_sub_agent_run_id.as_deref() == Some("run")))
+        );
+
+        let replayed = workspace
+            .apply_journaled_chat_batch_with_replies(&entry)
+            .unwrap();
+        assert_eq!(replayed.sub_agent_replies, result.sub_agent_replies);
+        assert_eq!(replayed.position, result.position);
     }
 
     fn restore_development_schema(connection: &Connection) {

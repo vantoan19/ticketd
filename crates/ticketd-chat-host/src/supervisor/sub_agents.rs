@@ -336,12 +336,13 @@ impl Supervisor {
                 if launch_confirmed {
                     self.clear_sub_agent_start(&sub_agent, &submission);
                 }
-                let _ = self.settle_sub_agent_input(
+                let _ = self.stage_sub_agent_settlement(
                     &sub_agent,
                     &submission,
                     ChatSubAgentInputOutcome::Accepted {
                         native_run_id: run.0,
                     },
+                    None,
                 );
             }
             EventKind::SubAgentInputEnded {
@@ -353,7 +354,7 @@ impl Supervisor {
             } => {
                 self.clear_sub_agent_start(&sub_agent, &submission);
                 let (state, stopped_by) = sub_agent_ending(outcome);
-                let _ = self.settle_sub_agent_input(
+                let _ = self.stage_sub_agent_settlement(
                     &sub_agent,
                     &submission,
                     ChatSubAgentInputOutcome::AcceptedEnded {
@@ -362,6 +363,7 @@ impl Supervisor {
                         stopped_by,
                         detail,
                     },
+                    None,
                 );
             }
             EventKind::SubAgentInputRejected {
@@ -369,10 +371,11 @@ impl Supervisor {
                 submission,
             } => {
                 self.clear_sub_agent_start(&sub_agent, &submission);
-                let _ = self.settle_sub_agent_input(
+                let _ = self.stage_sub_agent_settlement(
                     &sub_agent,
                     &submission,
                     ChatSubAgentInputOutcome::NotSent,
+                    None,
                 );
             }
             EventKind::SubAgentDirectInputRefreshNeeded(sub_agent) => {
@@ -938,16 +941,20 @@ impl Supervisor {
         }
     }
 
-    pub(super) fn settle_sub_agent_input(
+    pub(super) fn stage_sub_agent_settlement(
         &mut self,
         sub_agent: &NativeSubAgentId,
         submission: &SubmissionId,
         outcome: ChatSubAgentInputOutcome,
-    ) -> Result<bool, HostError> {
-        let chat = self.chat_id.clone();
-        Ok(self.write(|core| {
-            core.settle_chat_sub_agent_input(&chat, &sub_agent.0, &submission.0, outcome)
-        })?)
+        reply_id: Option<String>,
+    ) -> Result<(), HostError> {
+        self.stage_observations(vec![ChatObservation::SubAgentInputSettled {
+            native_id: sub_agent.0.clone(),
+            attempt_id: submission.0.clone(),
+            outcome,
+            reply_id,
+        }])
+        .map_err(HostError::StorageFailed)
     }
 
     /// The person stops one sub-agent. Only a background one that runs now can be stopped

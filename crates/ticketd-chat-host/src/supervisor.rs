@@ -673,6 +673,7 @@ impl Supervisor {
     }
 
     async fn run(mut self) {
+        let _sub_agent_replies = self.persistence.sub_agent_reply_lifetime(self.number);
         loop {
             let timer = self.next_timer();
             tokio::select! {
@@ -739,6 +740,7 @@ impl Supervisor {
                             self.views.detach_all();
                         }
                         if keep_automation_recovery || keep_off_recovery {
+                            self.persistence.stop_sub_agent_replies(self.number);
                             self.queue_start = None;
                             let _ = reply.send(unconfirmed);
                             continue;
@@ -816,7 +818,12 @@ impl Supervisor {
     }
 
     async fn stop_if_storage_failed(&mut self) {
-        if self.journal.failure().is_some() && (self.runtime.is_some() || self.opening.is_some()) {
+        let Some(error) = self.journal.failure() else {
+            return;
+        };
+        self.persistence
+            .fail_unadmitted_sub_agent_replies(self.number, error);
+        if self.runtime.is_some() || self.opening.is_some() {
             // Publish the storage failure while the Harness is still being closed.
             self.publish();
             if let Some(reason) = self.stop_runtime(StopReason::StorageFailed).await {
@@ -3333,13 +3340,30 @@ impl Supervisor {
                         Some(HostError::SubAgentInputUnconfirmed),
                     ),
                 };
-                let result = self
-                    .settle_sub_agent_input(&sub_agent, &submission, evidence)
-                    .and_then(|accepted| match error {
-                        Some(error) if !accepted => Err(error),
-                        _ => Ok(()),
-                    });
-                let _ = reply.send(result);
+                let reply_id = Uuid::new_v4().to_string();
+                let committed = self
+                    .persistence
+                    .sub_agent_reply(self.number, reply_id.clone());
+                if let Err(error) = self.stage_sub_agent_settlement(
+                    &sub_agent,
+                    &submission,
+                    evidence,
+                    Some(reply_id.clone()),
+                ) {
+                    self.persistence.discard_sub_agent_reply(&reply_id);
+                    let _ = reply.send(Err(error));
+                    return;
+                }
+                tokio::spawn(async move {
+                    let result = committed
+                        .await
+                        .unwrap_or(Err(HostError::Quitting))
+                        .and_then(|accepted| match error {
+                            Some(error) if !accepted => Err(error),
+                            _ => Ok(()),
+                        });
+                    let _ = reply.send(result);
+                });
             }
             Done::Context {
                 generation,

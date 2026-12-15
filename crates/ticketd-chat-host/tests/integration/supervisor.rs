@@ -9590,6 +9590,92 @@ async fn replaying_a_saved_queue_edit_returns_its_receipt_during_storage_failure
     drop(sidecar_reader);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sub_agent_settlement_waits_for_storage_without_holding_frames_or_stop() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("Parent works").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    let child = ticketd_chat_host::NativeSubAgentId::new("child");
+    f.emit(EventKind::SubAgentStarted(
+        ticketd_chat_host::SubAgentStart {
+            sub_agent: child.clone(),
+            run: Some("child-run".into()),
+            parent: None,
+            tool: None,
+            started_by_person: false,
+            background: true,
+            native: serde_json::json!({"description": "Worker"}),
+        },
+    ))
+    .await;
+    eventually(|| {
+        f.core()
+            .chat_snapshot(&f.chat.id, 50)
+            .unwrap()
+            .sub_agents
+            .iter()
+            .any(|agent| agent.native_id == "child")
+    })
+    .await;
+    f.core()
+        .begin_chat_sub_agent_input(
+            &f.chat.id,
+            "child",
+            "child-input",
+            "Check the result",
+            ticketd_core::ChatSubmissionIntent::Steer,
+        )
+        .unwrap();
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.emit(EventKind::SubAgentInputAccepted {
+        sub_agent: child.clone(),
+        submission: ticketd_chat_host::SubmissionId::new("child-input"),
+        run: NativeTurnId::new("child-run"),
+        launch_confirmed: true,
+    })
+    .await;
+    f.emit(EventKind::SubAgentDirectInput {
+        sub_agent: child,
+        available: true,
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        eventually(|| {
+            f.host.live()[&f.chat.id]
+                .sub_agent_direct_input
+                .contains("child")
+        })
+        .await;
+        f.host.stop(&f.chat.id).await.unwrap();
+        eventually(|| {
+            f.fake
+                .written()
+                .iter()
+                .any(|written| matches!(written, Written::Interrupt(_)))
+        })
+        .await;
+    })
+    .await
+    .expect("the next frame and Stop should reach the live Harness before storage unblocks");
+
+    writer.execute_batch("COMMIT").unwrap();
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(item, ChatItem::Message(message)
+                if message.text == "Check the result"
+                    && message.native_sub_agent_run_id.as_deref() == Some("child-run"))
+        })
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn direct_sub_agent_input_is_blocked_after_another_chats_storage_failure() {
     let mut f = Fixture::new(FakeAdapter::claude());

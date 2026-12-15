@@ -36,6 +36,42 @@ impl ChatObservationBatch {
             runtime_loss: None,
         }
     }
+
+    pub fn sub_agent_reply_ids(&self) -> impl Iterator<Item = &str> {
+        self.observations
+            .iter()
+            .filter_map(|observation| match observation {
+                ChatObservation::SubAgentInputSettled { reply_id, .. } => reply_id.as_deref(),
+                _ => None,
+            })
+    }
+}
+
+/// The committed change position and original replies requested by this batch.
+pub struct AppliedChatObservations {
+    pub position: i64,
+    pub sub_agent_replies: Vec<(String, bool)>,
+}
+
+pub(super) fn applied(
+    connection: &Connection,
+    batch: &ChatObservationBatch,
+    position: i64,
+) -> Result<AppliedChatObservations, Error> {
+    let sub_agent_replies = batch
+        .sub_agent_reply_ids()
+        .map(|id| {
+            let accepted =
+                super::sub_agent_settlement_outcome(connection, id)?.ok_or_else(|| {
+                    Error::ChatJournal("The sub-agent input settlement result is missing.".into())
+                })?;
+            Ok((id.to_owned(), accepted))
+        })
+        .collect::<Result<_, Error>>()?;
+    Ok(AppliedChatObservations {
+        position,
+        sub_agent_replies,
+    })
 }
 
 impl Workspace {
@@ -45,10 +81,22 @@ impl Workspace {
         &mut self,
         batch: &ChatObservationBatch,
     ) -> Result<i64, Error> {
+        self.apply_chat_observation_batch_with_replies(batch)
+            .map(|result| result.position)
+    }
+
+    /// Applies a batch and returns any requested settlement replies with the commit.
+    pub fn apply_chat_observation_batch_with_replies(
+        &mut self,
+        batch: &ChatObservationBatch,
+    ) -> Result<AppliedChatObservations, Error> {
         // The background drain retries, so give other Workspace uses a chance
         // between attempts instead of incurring the ordinary 10-second busy wait.
         self.with_chat_busy_timeout(std::time::Duration::from_millis(100), |workspace| {
-            workspace.chat_write(|connection| apply(connection, batch))
+            workspace.chat_write(|connection| {
+                let position = apply(connection, batch)?;
+                applied(connection, batch, position)
+            })
         })
     }
 }
