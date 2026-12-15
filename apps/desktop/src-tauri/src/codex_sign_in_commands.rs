@@ -35,8 +35,12 @@ pub async fn codex_sign_in(
     bridge: State<'_, ChatBridge>,
     attempt: Uuid,
     name: Option<String>,
+    account_id: Option<Uuid>,
     progress: Channel<&'static str>,
 ) -> Result<CodexSignIn, String> {
+    if name.is_some() && account_id.is_some() {
+        return Err("Choose one Codex sign-in target.".to_owned());
+    }
     let (send, cancel) = oneshot::channel();
     {
         let mut active = state.active.lock().unwrap_or_else(PoisonError::into_inner);
@@ -63,7 +67,12 @@ pub async fn codex_sign_in(
         progress.send("browser_opened").is_ok()
     };
     let adapter = CodexAdapter::new();
-    if let Some(name) = name {
+    if let Some(id) = account_id {
+        let accounts = local_accounts()?;
+        Ok(accounts
+            .sign_in_again(adapter, id, cancel, open_browser)
+            .await)
+    } else if let Some(name) = name {
         let accounts =
             CodexAccounts::local().ok_or("Could not find the local Codex accounts folder.")?;
         accounts
@@ -85,10 +94,46 @@ pub async fn codex_sign_in(
 
 #[tauri::command]
 pub fn codex_accounts() -> Result<Vec<CodexAccount>, &'static str> {
-    CodexAccounts::local()
-        .ok_or("Could not find the local Codex accounts folder.")?
+    local_accounts()?
         .list()
         .map_err(|_| "Could not read the Codex accounts on this computer.")
+}
+
+fn local_accounts() -> Result<CodexAccounts, &'static str> {
+    CodexAccounts::local().ok_or("Could not find the local Codex accounts folder.")
+}
+
+#[tauri::command]
+pub fn codex_default_account() -> Result<Option<Uuid>, &'static str> {
+    local_accounts()?
+        .default_account()
+        .map_err(|_| "Could not read the default Codex account.")
+}
+
+#[tauri::command]
+pub fn codex_set_default_account(account_id: Option<Uuid>) -> Result<(), &'static str> {
+    local_accounts()?
+        .set_default(account_id)
+        .map_err(|_| "Could not set the default Codex account.")
+}
+
+#[tauri::command]
+pub fn codex_remove_account(
+    state: State<'_, CodexSignInState>,
+    account_id: Uuid,
+) -> Result<(), &'static str> {
+    let active = state.active.lock().unwrap_or_else(PoisonError::into_inner);
+    if active.is_some() {
+        return Err("Finish or cancel Codex sign-in before removing an account.");
+    }
+    local_accounts()?
+        .remove(account_id)
+        .map_err(|_| "Could not remove the Codex account.")
+}
+
+#[tauri::command]
+pub async fn codex_account_ready(account_id: Uuid) -> Option<bool> {
+    CodexAdapter::new().account_ready(account_id).await
 }
 
 #[tauri::command]

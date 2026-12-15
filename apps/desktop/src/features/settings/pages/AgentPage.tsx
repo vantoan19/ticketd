@@ -120,7 +120,10 @@ function CodexPage({
   checkAgain: () => void;
   usage: React.ReactNode;
 }) {
+  const [defaultName, setDefaultName] = useState<string | null>(null);
   const ready = Boolean(agent?.usable);
+  const canStart =
+    ready || Boolean(defaultName && agent?.status === "not_signed_in");
   const line = agent ? agentLine(agent) : null;
   const start = useNewChatStart(ready ? agent : undefined);
   return (
@@ -145,15 +148,21 @@ function CodexPage({
         )
       }
       lede={
-        ready
-          ? ["New Chats use System login", start].filter(Boolean).join(" · ")
+        canStart
+          ? [
+              `New Chats use ${defaultName ?? "System login"}`,
+              defaultName ? null : start,
+            ]
+              .filter(Boolean)
+              .join(" · ")
           : undefined
       }
-      headerAction={ready && <OpenNewChat harnessId="codex" />}
+      headerAction={canStart && <OpenNewChat harnessId="codex" />}
     >
       <CodexSystemLogin
         agent={agent?.path && isInstalled(agent) ? agent : undefined}
         checkAgain={checkAgain}
+        onDefaultChange={setDefaultName}
         usage={usage}
       />
       {agent ? (

@@ -60,6 +60,95 @@ impl CodexAccounts {
         }
     }
 
+    pub fn default_account(&self) -> io::Result<Option<Uuid>> {
+        match std::fs::read_to_string(self.root.join("default")) {
+            Ok(value) => match Uuid::parse_str(&value) {
+                Ok(id) => Ok(self.get(id)?.map(|account| account.id)),
+                Err(_) => Ok(None),
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn set_default(&self, id: Option<Uuid>) -> io::Result<()> {
+        if let Some(id) = id
+            && self.get(id)?.is_none()
+        {
+            return Err(io::Error::new(ErrorKind::NotFound, "Codex account removed"));
+        }
+        std::fs::create_dir_all(&self.root)?;
+        let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
+        if let Some(id) = id {
+            write!(file, "{id}")?;
+        }
+        file.persist(self.root.join("default"))?;
+        Ok(())
+    }
+
+    pub fn remove(&self, id: Uuid) -> io::Result<()> {
+        if self.get(id)?.is_none() {
+            return Ok(());
+        }
+        let dir = self.root.join(id.to_string());
+        // Unpublish the ID in one step, before attempting to clean up its home.
+        let removed = self.root.join(format!("removed-{id}"));
+        std::fs::rename(dir, &removed)?;
+        let _ = std::fs::remove_dir_all(removed);
+        Ok(())
+    }
+
+    pub(super) fn identity(&self, id: Uuid) -> io::Result<String> {
+        std::fs::read_to_string(self.root.join(id.to_string()).join("identity"))
+    }
+
+    pub(super) fn matches_identity(&self, id: Uuid, actual: &str) -> io::Result<bool> {
+        if self.get(id)?.is_none() {
+            return Ok(false);
+        }
+        match self.identity(id) {
+            Ok(expected) => Ok(expected == actual),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                // Seed a legacy binding only from its original, still signed-in home.
+                let dir = self.root.join(id.to_string());
+                let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+                file.write_all(actual.as_bytes())?;
+                match file.persist_noclobber(dir.join("identity")) {
+                    Ok(_) => Ok(true),
+                    Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
+                        Ok(self.identity(id)? == actual)
+                    }
+                    Err(error) => Err(error.error),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn sign_in_again(
+        &self,
+        adapter: CodexAdapter,
+        id: Uuid,
+        cancel: oneshot::Receiver<()>,
+        open_browser: impl FnOnce(&str) -> bool,
+    ) -> CodexSignIn {
+        if self.identity(id).is_err() {
+            adapter.clone().account_ready(id).await;
+        }
+        let Some(adapter) = adapter.for_account(id) else {
+            return CodexSignIn::Unavailable;
+        };
+        let Ok(expected) = self.identity(id) else {
+            // An unverified legacy profile must first establish its identity while signed in.
+            return CodexSignIn::VerificationFailed;
+        };
+        let (outcome, actual) = adapter.sign_in_with_identity(cancel, open_browser).await;
+        if outcome == CodexSignIn::SignedIn && actual.as_ref() != Some(&expected) {
+            return CodexSignIn::DifferentAccount;
+        }
+        outcome
+    }
+
     pub(super) fn home(&self, id: Uuid) -> io::Result<PathBuf> {
         let root = self.root.canonicalize()?;
         let expected = root.join(id.to_string()).join("home");
@@ -105,12 +194,13 @@ impl CodexAccounts {
         };
         let dir = &pending.dir;
         std::fs::create_dir(dir.join("home"))?;
-        let outcome = adapter
+        let (outcome, identity) = adapter
             .clone()
             .with_home(self.home(id)?)
-            .sign_in(cancel, open_browser)
+            .sign_in_with_identity(cancel, open_browser)
             .await;
-        if outcome == CodexSignIn::SignedIn {
+        if let Some(identity) = identity {
+            std::fs::write(dir.join("identity"), identity)?;
             // A reader sees either a complete name or the still-unpublished profile.
             let mut file = std::fs::File::create_new(dir.join("pending-name"))?;
             file.write_all(name.as_bytes())?;

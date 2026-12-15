@@ -426,36 +426,66 @@ export function NewChat({
     };
   }, [client, folder, initialFolder]);
   const found = harnesses ?? [];
+  const [accountCatalog, setAccountCatalog] = useState<{
+    accounts: CodexAccount[];
+    defaultAccount: string | null;
+  }>();
+  const accounts = accountCatalog?.accounts ?? [];
+  const defaultAccount = accountCatalog?.defaultAccount;
+  const hasCodex = found.some((item) => item.id === "codex");
   // An automatic probe keeps the pending request's harness until a choice is made.
   const selectedHarness = harnessId || pendingCreate?.request.harness_id;
   const remembered = rememberedHarness();
   const harness = selectedHarness
     ? found.find((item) => item.id === selectedHarness)
-    : (found.find((item) => item.id === remembered && item.usable) ??
+    : (found.find(
+        (item) =>
+          item.id === remembered &&
+          (item.usable ||
+            (item.id === "codex" &&
+              item.status === "not_signed_in" &&
+              defaultAccount)),
+      ) ??
       found.find((item) => item.usable) ??
       found[0]);
   const goToSettings = useContext(SettingsNavigation);
-  const [accounts, setAccounts] = useState<CodexAccount[]>([]);
   const [accountPick, setAccountPick] = useState<string | null>();
   const accountId =
     harness?.id === "codex"
       ? accountPick === undefined
-        ? pendingCreate?.request.codex_account_id
+        ? pendingCreate
+          ? pendingCreate.request.codex_account_id
+          : defaultAccount
         : accountPick
       : null;
   const selectedAccount = accounts.find((account) => account.id === accountId);
   const systemSignInNeeded = harness?.status === "not_signed_in";
-  const ready = accountId
-    ? Boolean(selectedAccount && (harness?.usable || systemSignInNeeded))
-    : (harness?.usable ?? false);
+  const ready =
+    (harness?.id !== "codex" ||
+      Boolean(accountCatalog) ||
+      accountPick === null) &&
+    (accountId
+      ? Boolean(selectedAccount && (harness?.usable || systemSignInNeeded))
+      : (harness?.usable ?? false));
   const harnessProblem =
     accountId && systemSignInNeeded ? null : harness?.problem;
   useEffect(() => {
-    if (harness?.id !== "codex") return;
+    if (!hasCodex) return;
     let current = true;
-    void client.codexAccounts().then(
-      (profiles) => {
-        if (current) setAccounts(profiles);
+    void Promise.all([
+      client.codexAccounts(),
+      client.codexDefaultAccount(),
+    ]).then(
+      ([profiles, defaultAccount]) => {
+        if (current)
+          setAccountCatalog({
+            accounts: profiles,
+            defaultAccount: profiles.some(
+              (profile) => profile.id === defaultAccount,
+            )
+              ? defaultAccount
+              : null,
+          });
       },
       (reason: unknown) => {
         if (current) setFailure(chatFailure(reason, "list Codex accounts"));
@@ -464,7 +494,7 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [client, harness?.id, seenFocus]);
+  }, [client, hasCodex, seenFocus]);
   // What each usable harness offers, asked once per harness version by the host.
   const [options, setOptions] = useState<Record<string, HarnessOptions>>({});
   const usableHarness = ready ? harness?.id : undefined;
@@ -1011,7 +1041,14 @@ export function NewChat({
                         aria-describedby={systemUsageId}
                       >
                         <div className="flex min-w-0 flex-col gap-1">
-                          System login
+                          <span className="flex flex-wrap items-center gap-2">
+                            System login
+                            {defaultAccount === null && (
+                              <span className="chat-fine" aria-hidden>
+                                Default
+                              </span>
+                            )}
+                          </span>
                           <span id={systemUsageId}>
                             {harness && (
                               <AgentUsageSummary
@@ -1032,6 +1069,11 @@ export function NewChat({
                           <span className="min-w-0 wrap-anywhere whitespace-normal">
                             {account.name}
                           </span>
+                          {defaultAccount === account.id && (
+                            <span className="chat-fine" aria-hidden>
+                              Default
+                            </span>
+                          )}
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>

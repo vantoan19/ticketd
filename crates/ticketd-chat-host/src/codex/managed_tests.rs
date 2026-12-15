@@ -76,12 +76,58 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
     let resume = || SessionStart::Resume(crate::NativeSessionId(native_id(work)));
     assert!(reopened.open(request(work, resume())).await.is_ok());
 
-    let missing = ticketd_core::CodexAccount {
-        id: uuid::Uuid::new_v4(),
-        name: work.name.clone(),
-    };
+    accounts.set_default(Some(profiles[0].id)).unwrap();
+    assert_eq!(accounts.default_account().unwrap(), Some(profiles[0].id));
+    assert!(reopened.open(request(work, resume())).await.is_ok());
+
+    let home = accounts.home(work.id).unwrap();
+    std::fs::remove_file(home.join("fixture-signed-in")).unwrap();
+    assert_eq!(reopened.clone().account_ready(work.id).await, Some(false));
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .sign_in_again(reopened.clone(), work.id, cancellation, |_| true)
+            .await,
+        CodexSignIn::SignedIn
+    );
+    assert!(reopened.open(request(work, resume())).await.is_ok());
+
+    std::fs::write(home.join("fixture-replacement"), []).unwrap();
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .sign_in_again(reopened.clone(), work.id, cancellation, |_| true)
+            .await,
+        CodexSignIn::DifferentAccount
+    );
     assert!(matches!(
-        reopened.open(request(&missing, resume())).await,
+        reopened.open(request(work, resume())).await,
+        Err(Problem {
+            kind: ProblemKind::LoginRequired,
+            ..
+        })
+    ));
+
+    accounts.set_default(Some(work.id)).unwrap();
+    accounts.remove(work.id).unwrap();
+    assert_eq!(accounts.default_account().unwrap(), None);
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .add(&reopened, &work.name, cancellation, |_| true)
+            .await
+            .unwrap(),
+        CodexSignIn::SignedIn
+    );
+    assert!(
+        accounts
+            .list()
+            .unwrap()
+            .iter()
+            .all(|profile| profile.id != work.id)
+    );
+    assert!(matches!(
+        reopened.open(request(work, resume())).await,
         Err(Problem {
             kind: ProblemKind::LoginRequired,
             ..
@@ -239,8 +285,10 @@ fn main() {
         } else if line.contains("account/read") {
             if profile.is_some() && !home.as_ref().unwrap().join("fixture-signed-in").is_file() {
                 r#"{"requiresOpenaiAuth":true}"#
+            } else if home.as_ref().is_some_and(|home| home.join("fixture-replacement").is_file()) {
+                r#"{"account":{"type":"chatgpt","email":"other@example.test"}}"#
             } else {
-                r#"{"account":{"type":"chatgpt"}}"#
+                r#"{"account":{"type":"chatgpt","email":"original@example.test"}}"#
             }
         } else if line.contains("model/list") {
             r#"{"data":[]}"#
@@ -305,8 +353,10 @@ while IFS= read -r line; do
     *account/read*)
       if [ -n "$profile" ] && [ ! -f "$CODEX_HOME/fixture-signed-in" ]; then
         result='{"requiresOpenaiAuth":true}'
+      elif [ -f "$CODEX_HOME/fixture-replacement" ]; then
+        result='{"account":{"type":"chatgpt","email":"other@example.test"}}'
       else
-        result='{"account":{"type":"chatgpt"}}'
+        result='{"account":{"type":"chatgpt","email":"original@example.test"}}'
       fi;;
     *initialize*) result='{"userAgent":"fixture"}';;
     *model/list*) result='{"data":[]}';;

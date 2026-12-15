@@ -147,3 +147,49 @@ it("publishes a named account after sign-in and returns focus when an addition i
     "Work",
   ]);
 });
+
+it("changes the default, retries the named sign-in, and returns focus after removing it", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  if (!codex) throw new Error("Expected a Codex fixture");
+  const work = { id: "617333f5-5f20-4e42-8cc3-075060ffeb96", name: "Work" };
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([work]);
+  const setDefault = vi.spyOn(client, "setCodexDefaultAccount");
+  const remove = vi.spyOn(client, "removeCodexAccount");
+  const signIn = vi
+    .spyOn(client, "signInToCodex")
+    .mockResolvedValueOnce("canceled")
+    .mockResolvedValueOnce("signed_in");
+  render(
+    <ChatClientContext.Provider value={client}>
+      <CodexSystemLogin agent={codex} checkAgain={vi.fn()} />
+    </ChatClientContext.Provider>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Make Work the default" }),
+  );
+  await screen.findByText("Work is the default for new Chats.");
+  expect(setDefault).toHaveBeenCalledWith(work.id);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Sign in again for Work" }),
+  );
+  await screen.findByText("Sign-in canceled.");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry sign-in for Work" }),
+  );
+  await screen.findByRole("button", { name: "Sign in again for Work" });
+  expect(signIn.mock.calls.map((call) => call[3])).toEqual([work.id, work.id]);
+  fireEvent.click(screen.getByRole("button", { name: "Remove Work" }));
+  expect(
+    await screen.findByRole("alertdialog", { name: "Remove Work?" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
+  await screen.findByText("Work removed.");
+  expect(remove).toHaveBeenCalledWith(work.id);
+  expect(screen.queryByText("Work")).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Add account" }),
+  );
+});
