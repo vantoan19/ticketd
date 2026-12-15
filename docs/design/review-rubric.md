@@ -26,7 +26,7 @@ Passing functional tests does not establish visual quality. Review complete work
 
 ## Density and hierarchy checks
 
-- Keep the `16px` root, `14/20` working panes and ticket list row titles (`26/34` for ticket detail titles, `28/36` for Document titles), `12/16` captions, `32px` sidebar items, `48px` pane headers, `36px` ledger rows (`56px` Detailed, `52px` navigator), and `36px` quiet status group headers.
+- Keep the `16px` root, `14/20` working panes and ticket list row titles (`25/32` for Ticket detail titles, `21/28` in panes up to 480px wide, `28/36` for Document titles), `12/16` captions, `32px` sidebar items, `48px` pane headers, `36px` ledger rows (`56px` Detailed, `52px` navigator), and `36px` quiet status group headers.
 - Keep navigation on `--background` and the view inside one elevated `--surface` content panel with one subtle split boundary — no nested cards around list/detail panes.
 - Keep `styles.css` as the sole token source and keep presentation changes out of domain/draft state.
 

@@ -11,6 +11,9 @@ it("keeps the chosen theme when leaving Overview for a story or guide", () => {
       document.baseURI,
     ).searchParams;
   expect(destination("Components").get("globals")).toBe("theme:light");
+  expect(destination("Foundations").get("path")).toBe(
+    "/story/foundations-token-reference--token-reference",
+  );
   expect(destination("Components").get("path")).toBe(
     "/docs/components-button--docs",
   );

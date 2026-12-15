@@ -41,12 +41,12 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.catalog svg {
+.catalog a > svg {
   width: 16px;
   height: 16px;
-  stroke-width: 1.5;
+  stroke-width: var(--icon-stroke);
 }
-.catalog svg:last-child {
+.catalog a > svg:last-child {
   margin-left: auto;
 }
 .catalog-grid {

@@ -4,7 +4,7 @@ import { CatalogTheme } from "./theme";
 import { Button } from "@/components/ui/button";
 import "./catalog.css";
 
-const repo = "https://github.com/vantoan19/ticketd/blob/main/";
+export const repo = "https://github.com/vantoan19/ticketd/blob/main/";
 
 export function PrimaryStoryLink() {
   const theme = useContext(CatalogTheme);
@@ -22,7 +22,9 @@ export function Overview() {
   const theme = useContext(CatalogTheme);
   const link = (path: string) => `./?path=/${path}&globals=theme:${theme}`;
   const button = link("story/components-button--primary");
-  const foundations = link("docs/foundations-color-and-type--docs");
+  const foundations = link(
+    "story/foundations-token-reference--token-reference",
+  );
   return (
     <main className="sb-unstyled catalog">
       <small>Overview</small>
@@ -95,7 +97,7 @@ export function Overview() {
         <a href={foundations} target="_parent">
           <PanelsTopLeft />
           <span>
-            Designers <small>Compare color and type across themes</small>
+            Designers <small>Inspect tokens and motion across themes</small>
           </span>
           <ArrowRight />
         </a>
