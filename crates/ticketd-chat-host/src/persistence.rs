@@ -952,7 +952,9 @@ mod tests {
     #[tokio::test]
     async fn pending_sub_agent_replies_end_on_admission_failure_retirement_or_apply_failure() {
         let dir = tempfile::tempdir().unwrap();
-        let session = WorkspaceSession::for_file(&dir.path().join("workspace.sqlite3")).unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path).unwrap());
+        let session = WorkspaceSession::for_file(&path).unwrap();
         let receipt_reader = session.workspace().unwrap().chat_receipt_reader();
         let persistence = Persistence::new(
             Arc::new(move || session.workspace()),
