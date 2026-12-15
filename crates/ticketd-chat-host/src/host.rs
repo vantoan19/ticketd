@@ -1000,9 +1000,10 @@ impl ChatHost {
         change: Option<ChatInputChange>,
     ) -> Result<ChatInputReceipt, HostError> {
         self.serving()?;
-        // A reply to a live Automation reserves its takeover before yielding
-        // unless this Workspace actually needs recovery.
-        if self.settings(chat_id).is_none() || self.journal_needs_rebind()? {
+        // Warm routes preserve mailbox and takeover admission order.
+        if (!self.has_live_route(chat_id) && self.settings(chat_id).is_none())
+            || self.journal_needs_rebind()?
+        {
             self.route_io(|host| host.refresh_journal_workspace())
                 .await?;
         }
@@ -1553,6 +1554,13 @@ impl ChatHost {
         generation: Option<u64>,
         takeover: bool,
     ) -> Result<CommandSender, HostError> {
+        let current = generation.unwrap_or_else(|| self.workspace_generation());
+        if self.has_live_route(chat_id)
+            && !self.journal_needs_rebind()?
+            && let Some(sender) = self.cached_sender_for(chat_id, current, takeover)?
+        {
+            return Ok(sender);
+        }
         let chat_id = chat_id.to_owned();
         self.route_io(move |host| host.sender_for(&chat_id, generation, takeover))
             .await
@@ -1646,6 +1654,29 @@ impl ChatHost {
         Ok(Some(sender.clone()))
     }
 
+    fn has_live_route(&self, chat_id: &str) -> bool {
+        self.chats()
+            .get(chat_id)
+            .is_some_and(|sender| !sender.is_closed())
+    }
+
+    fn cached_sender_for(
+        &self,
+        chat_id: &str,
+        generation: u64,
+        takeover: bool,
+    ) -> Result<Option<CommandSender>, HostError> {
+        let chats = self.chats();
+        self.check_route_workspace(generation)?;
+        if !takeover {
+            self.check_agent_cleanup(chat_id)?;
+        }
+        Ok(chats
+            .get(chat_id)
+            .filter(|sender| !sender.is_closed())
+            .cloned())
+    }
+
     fn sender_for(
         &self,
         chat_id: &str,
@@ -1655,15 +1686,8 @@ impl ChatHost {
         self.serving()?;
         self.refresh_journal_workspace()?;
         let workspace_generation = generation.unwrap_or_else(|| self.workspace_generation());
-        {
-            let chats = self.chats();
-            self.check_route_workspace(workspace_generation)?;
-            if !takeover {
-                self.check_agent_cleanup(chat_id)?;
-            }
-            if let Some(commands) = chats.get(chat_id).filter(|c| !c.is_closed()) {
-                return Ok(commands.clone());
-            }
+        if let Some(sender) = self.cached_sender_for(chat_id, workspace_generation, takeover)? {
+            return Ok(sender);
         }
         let open = self
             .inner
@@ -2673,10 +2697,14 @@ mod tests {
             settings,
             Duration::from_secs(600),
         ));
-        park_waiter(old.as_mut()).await;
-        timeout(Duration::from_secs(10), fake.wait_for_submissions(1))
-            .await
-            .unwrap();
+        timeout(Duration::from_secs(10), async {
+            tokio::select! {
+                () = fake.wait_for_submissions(1) => {}
+                ended = old.as_mut() => panic!("the original agent ended before submitting: {ended:?}"),
+            }
+        })
+        .await
+        .unwrap();
         assert!(
             fake.emit(EventKind::TurnStarted {
                 turn: NativeTurnId::new("old"),
