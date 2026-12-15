@@ -845,7 +845,9 @@ export function RightChatSidebar({
       )}
     </div>
   );
-  const reviewingFile = inspecting && selectedMode === "preview";
+  // Changes and Preview share mounted tabs, including unsaved line comments.
+  const reviewingFile =
+    inspecting && (selectedMode === "preview" || selectedMode === "changes");
   function closePanel() {
     // ChatsView restores ticket focus. File and task drawers return to their opener.
     closedFromInspecting.current =
@@ -895,27 +897,12 @@ export function RightChatSidebar({
       }}
     />
   );
-  if (open && reviewingFile) {
-    return (
-      <aside
-        id={id}
-        data-chat-sidebar={drawerHost ? "drawer" : "rail"}
-        data-mode="inspector"
-        data-file-preview-host=""
-        role={drawerHost ? "none" : undefined}
-        aria-label={drawerHost ? undefined : "Artifact inspector"}
-      >
-        {inspector}
-      </aside>
-    );
-  }
-
   const content = (
     <>
       {(!inspecting || openedFromDetails) && detailsContent}
       {inspecting && (
         <>
-          {drawerHost && (
+          {drawerHost && !reviewingFile && (
             <SheetTitle className="sr-only">Artifact inspector</SheetTitle>
           )}
           {inspector}
@@ -923,7 +910,7 @@ export function RightChatSidebar({
       )}
     </>
   );
-  return drawerHost ? (
+  return drawerHost && !reviewingFile ? (
     <Sheet
       open={open}
       onOpenChange={(next) => {
@@ -1023,9 +1010,17 @@ export function RightChatSidebar({
   ) : open ? (
     <aside
       id={id}
-      data-chat-sidebar="rail"
+      data-chat-sidebar={drawerHost ? "drawer" : "rail"}
+      data-file-preview-host={reviewingFile ? "" : undefined}
       data-mode={inspecting ? "inspector" : "details"}
-      aria-label={inspecting ? "Artifact inspector" : "Chat details"}
+      role={drawerHost ? "none" : undefined}
+      aria-label={
+        drawerHost
+          ? undefined
+          : inspecting
+            ? "Artifact inspector"
+            : "Chat details"
+      }
     >
       {content}
     </aside>

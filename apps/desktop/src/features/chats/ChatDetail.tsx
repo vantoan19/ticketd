@@ -1964,7 +1964,12 @@ export function ChatDetail({
     if (focusOpener()) return true;
     requestAnimationFrame(() => {
       // The Sheet can still hide the transcript during the closing commit.
-      if (fileOpener.current !== origin || focusOpener()) return;
+      if (
+        fileOpener.current !== origin ||
+        document.activeElement?.closest(".chat-pane form.chat-composer") ||
+        focusOpener()
+      )
+        return;
       layout.current
         ?.querySelector<HTMLElement>("#chat-heading")
         ?.focus({ preventScroll: true });
@@ -2042,6 +2047,7 @@ export function ChatDetail({
           active instanceof HTMLElement &&
           active !== document.body &&
           active !== sidebarToggle.current &&
+          !active.matches('[data-slot="resizable-handle"]') &&
           !active.closest(".chat-inspector")
         ) {
           return;

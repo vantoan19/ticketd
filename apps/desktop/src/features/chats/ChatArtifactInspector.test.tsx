@@ -1147,6 +1147,55 @@ test("chats.css enforces coarse-pointer 44px hit targets, flat L2+ padding, and 
   );
 });
 
+test("Back to Chat details restores focus to the file that opened Preview", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation");
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  const file = within(rail).getByRole("button", { name: /notes\.txt/i });
+  await user.click(file);
+  await user.click(
+    await screen.findByRole("button", { name: "Back to Chat details" }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(file));
+});
+
+test("switching to Preview in the drawer keeps an unsaved Changes comment", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  resize(workspace, 784);
+  if (layout) resize(layout, 736);
+  const drawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    await within(drawer).findByRole("button", {
+      name: "Add review comment on line 2",
+    }),
+  );
+  const name = "Review comment for line 2";
+  await user.type(
+    within(drawer).getByRole("textbox", { name }),
+    "Check this line",
+  );
+  await user.click(within(drawer).getByRole("tab", { name: "Preview" }));
+  await screen.findByRole("tab", { name: "Preview", selected: true });
+  await user.click(screen.getByRole("tab", { name: "Changes" }));
+  const input = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name,
+  });
+  expect(input.value).toBe("Check this line");
+});
+
 test("batched diff review comments persist across file/mode switches and Send review appends to main composer without auto-sending", async () => {
   const user = userEvent.setup();
   const { client } = setup(inspectorChat());
@@ -1660,10 +1709,10 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
   const drawer = await screen.findByRole("dialog", {
     name: "Artifact inspector",
   });
-  const drawerCommitToggle = await within(drawer).findByRole("button", {
+  // Resizing keeps the Changes reader and its open commit drawer mounted.
+  const drawerCommitToggle = within(drawer).getByRole("button", {
     name: "Commit…",
   });
-  await user.click(drawerCommitToggle);
   expect(
     within(drawer).getByLabelText<HTMLTextAreaElement>("Commit message").value,
   ).toBe("wip: preserve commit text");
