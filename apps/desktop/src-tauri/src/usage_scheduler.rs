@@ -136,9 +136,11 @@ where
                 if now >= startup_ready_at {
                     startup_done = true;
                 }
-                let ready = is_active()
-                    .then(|| chats.ready_usage_targets(&host))
-                    .unwrap_or_default();
+                let ready = if is_active() {
+                    chats.ready_usage_targets(&host)
+                } else {
+                    Vec::new()
+                };
                 if ready.is_empty() {
                     None
                 } else if !startup_done {

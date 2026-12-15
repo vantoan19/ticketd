@@ -51,7 +51,10 @@ import { contextLabel, folderLabel } from "@/features/chats/model";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useChatGitStatus } from "@/features/chats/chat-git";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import {
+  useAgentChecks,
+  useTrackedCodexAccounts,
+} from "@/features/settings/agent-checks";
 import "./chat-git.css";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 import {
@@ -140,9 +143,17 @@ export function FolderGroup({ chat }: { chat: ChatState }) {
 function HarnessGroup({ chat }: { chat: ChatState }) {
   const id = chat.harness.id;
   const { checks, checkAgain } = useAgentChecks();
-  const found = checks.harnesses.find((item) => item.id === id);
+  const accountId = id === "codex" ? chat.codex_account?.id : undefined;
+  const profiles = useTrackedCodexAccounts(accountId ? [accountId] : []);
+  const profile = accountId ? profiles.get(accountId) : undefined;
+  const found = accountId
+    ? profile?.status
+    : checks.harnesses.find((item) => item.id === id);
   const waiting =
-    !found && (checks.phase === "idle" || checks.phase === "loading");
+    !found &&
+    (accountId
+      ? !profile?.removed
+      : checks.phase === "idle" || checks.phase === "loading");
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
     if (!waiting) return;
@@ -150,7 +161,7 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
     return () => clearTimeout(timer);
   }, [waiting]);
   const status =
-    checks.phase === "failed"
+    !accountId && checks.phase === "failed"
       ? null
       : (found ?? (waiting && !timedOut ? undefined : null));
   const word = status?.word;
@@ -165,7 +176,9 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
           <span className="chat-pop-truncate">{chat.harness.name}</span>
         </span>
         <span className="chat-pop-status" role="status">
-          {status === undefined || checks.forcing ? (
+          {profile?.removed ? (
+            "Account removed"
+          ) : status === undefined || checks.forcing ? (
             "Checking…"
           ) : status ? (
             <>
@@ -194,7 +207,7 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
           <span className="chat-skeleton chat-pop-skeleton-line" aria-hidden />
         )
       )}
-      {!ready && status !== undefined && (
+      {!ready && !profile?.removed && status !== undefined && (
         <Button
           variant="ghost"
           size="xs"

@@ -268,7 +268,7 @@ impl UsageCache {
         let slots = self.slots();
         let mut earliest: Option<Instant> = None;
         for key in keys {
-            let due_at = match slots.get(&key) {
+            let due_at = match slots.get(key) {
                 None => Some(now),
                 Some(slot) => {
                     if slot.has_current_probe() {
