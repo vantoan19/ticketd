@@ -221,14 +221,12 @@ fn failed_undo_move_explains_how_to_restore_and_quarantine_before_purge() {
         .import_attachment_bytes("upload", "trace.txt", b"recover this move", |_, _| true)
         .unwrap();
     workspace.quarantine_attachment(&file.id).unwrap();
-    let ticket = workspace.create_ticket("Undo failure").unwrap();
-    let faults = rusqlite::Connection::open(&path).unwrap();
-    faults.execute_batch("CREATE TRIGGER fail_undo BEFORE INSERT ON ticket_attachments BEGIN SELECT RAISE(ABORT, 'injected reference failure'); END;").unwrap();
-    assert!(
-        workspace
-            .set_ticket_attachment(&ticket.reference, &file.id, true)
-            .is_err()
-    );
+    // Simulate a pre-existing incomplete quarantine state (quarantined=1 while bytes live in bytes/).
+    let root = dir.path().join("workspace.sqlite3.attachments");
+    let active = root.join(&file.locator);
+    let quarantined = root.join(file.locator.replacen("/bytes/", "/quarantine/", 1));
+    std::fs::create_dir_all(active.parent().unwrap()).unwrap();
+    std::fs::rename(&quarantined, &active).unwrap();
     assert!(workspace.attachment(&file.id).unwrap().quarantined);
     let error = workspace
         .purge_attachment(&file.id)

@@ -845,8 +845,7 @@ impl Workspace {
     ) -> Result<Plan, Error> {
         write_scope::run(&self.connection, |tx| {
             let attachment = crate::attachments::read_attachment(tx, attachment_id)?;
-            // Check the Plan first: a refused write must not move quarantined bytes,
-            // because the savepoint cannot roll back a filesystem move.
+            // Check the Plan first so missing targets fail before validating bytes.
             plans::get(tx, plan_id)?;
             if present {
                 crate::attachment_cleanup::restore_reference(tx, attachment_id)?;

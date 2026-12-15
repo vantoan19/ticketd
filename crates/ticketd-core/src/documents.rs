@@ -430,21 +430,21 @@ impl Workspace {
     ) -> Result<Document, Error> {
         let summary = summary.and_then(one_line_summary);
         let id = Uuid::new_v4().to_string();
-        self.connection.execute_batch("SAVEPOINT create_document")?;
-        let result = (|| {
-            self.connection.execute(
+        self.in_write_scope(|workspace| {
+            workspace.connection.execute(
                 "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
                 [&id],
             )?;
-            let created_at = self.connection.query_row(
+            let created_at = workspace.connection.query_row(
                 "INSERT INTO documents (id, title, body, summary)
                  VALUES (?1, ?2, ?3, ?4) RETURNING created_at",
                 params![id, title, body, summary],
                 |row| row.get(0),
             )?;
-            let origin = crate::RecordOrigin::capture(&self.connection, created_at, None, None)?;
+            let origin =
+                crate::RecordOrigin::capture(&workspace.connection, created_at, None, None)?;
             crate::provenance::save(
-                &self.connection,
+                &workspace.connection,
                 crate::provenance::Kind::Document,
                 &id,
                 None,
@@ -453,28 +453,16 @@ impl Workspace {
             )?;
             if let Some(role) = role {
                 crate::instructions::assign_document_role(
-                    &self.connection,
+                    &workspace.connection,
                     &id,
                     Some(role),
                     project_id,
                     instruction_mode,
                 )?;
             }
-            crate::document_links::index_body(&self.connection, &id, body)?;
-            self.open_document(&id)
-        })();
-        match result.and_then(|document| {
-            // Releasing the outermost savepoint can fail at commit, too.
-            self.connection.execute_batch("RELEASE create_document")?;
-            Ok(document)
-        }) {
-            Ok(document) => Ok(document),
-            Err(error) => {
-                self.connection
-                    .execute_batch("ROLLBACK TO create_document; RELEASE create_document")?;
-                Err(error)
-            }
-        }
+            crate::document_links::index_body(&workspace.connection, &id, body)?;
+            workspace.open_document(&id)
+        })
     }
 
     pub fn show_document(&self, id: &str) -> Result<Document, Error> {

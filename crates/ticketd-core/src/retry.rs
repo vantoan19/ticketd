@@ -628,6 +628,7 @@ impl Workspace {
         };
         let canonical = serde_json::to_string(&request)?;
         self.connection.execute_batch("BEGIN IMMEDIATE")?;
+        let tx_guard = crate::write_scope::begin_outer_transaction(&self.connection);
         let result = (|| {
             if let Some(id) = request_id {
                 let stored: Option<(String, String)> = self
@@ -645,6 +646,17 @@ impl Workspace {
                     let result = serde_json::from_str(&outcome)?;
                     return match result {
                         WriteResult::Attachment(file) => {
+                            if matches!(request, WriteRequest::RestoreAttachment { .. })
+                                && let Ok(current) =
+                                    crate::attachments::read_attachment(&self.connection, &file.id)
+                                && current.purge_state == crate::AttachmentPurgeState::Retained
+                                && !current.quarantined
+                            {
+                                crate::attachment_cleanup::restore_reference(
+                                    &self.connection,
+                                    &file.id,
+                                )?;
+                            }
                             crate::attachments::replay_attachment(&self.connection, file)
                                 .map(WriteResult::Attachment)
                         }
@@ -674,12 +686,15 @@ impl Workspace {
             Ok(outcome) => {
                 if let Err(error) = self.connection.execute_batch("COMMIT") {
                     let _ = self.connection.execute_batch("ROLLBACK");
+                    tx_guard.finish_rollback();
                     return Err(error.into());
                 }
+                tx_guard.finish_commit(&self.connection)?;
                 Ok(outcome)
             }
             Err(error) => {
                 let _ = self.connection.execute_batch("ROLLBACK");
+                tx_guard.finish_rollback();
                 Err(error)
             }
         }

@@ -587,8 +587,7 @@ impl Workspace {
         // Recover before the savepoint; the retryable write adapter recovers before BEGIN.
         crate::write_scope::run(&self.connection, |tx| {
             let attachment = read_attachment(tx, id)?;
-            // Check the ticket first: a refused write must not move quarantined bytes,
-            // because the savepoint cannot roll back a filesystem move.
+            // Check the ticket first so missing/trashed targets fail before validating bytes.
             let ticket_id = tx.editable(reference)?;
             if present {
                 crate::attachment_cleanup::restore_reference(tx, id)?;
@@ -620,7 +619,7 @@ impl Workspace {
         }
         crate::write_scope::run(&self.connection, |tx| {
             let replacement = read_attachment(tx, replacement_id)?;
-            // Refuse before restoring: the savepoint cannot roll back a filesystem move.
+            // Refuse missing or deselected records before validating replacement bytes.
             let ticket_id = tx.editable(reference)?;
             let selected: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM ticket_attachments WHERE ticket_id=?1 AND attachment_id=?2)", params![ticket_id, previous_id], |row| row.get(0))?;
             if !selected {
