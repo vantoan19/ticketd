@@ -22,6 +22,7 @@ const harnessUsage = z.object({
 
 const harnessUsageUpdate = z.object({
   harness_id: z.string().min(1),
+  generation: z.number().int().nonnegative().optional(),
   usage: harnessUsage,
 });
 
@@ -84,7 +85,12 @@ function idle(binding: string | null): UsageReading {
 
 function bindingOf(agent: HarnessStatus) {
   return agent.supports_usage && agent.status === "ready"
-    ? JSON.stringify([agent.id, agent.version, agent.path])
+    ? JSON.stringify([
+        agent.id,
+        agent.version,
+        agent.path,
+        agent.usage_generation,
+      ])
     : null;
 }
 
@@ -121,6 +127,7 @@ function complete(
 
 type Reader = {
   epoch: number;
+  generation: number;
   pending: { epoch: number; read: Promise<void> } | null;
   state: UsageReading;
 };
@@ -129,7 +136,7 @@ function usageStore() {
   let configured = false;
   let snapshot: ReadonlyMap<string, UsageReading> = new Map();
   const readers = new Map<string, Reader>();
-  const pendingCached = new Map<string, HarnessUsage>();
+  const pendingCached = new Map<string, HarnessUsageUpdate>();
   const pendingLive = new Set<string>();
   const listeners = new Set<() => void>();
 
@@ -171,15 +178,20 @@ function usageStore() {
     },
     configure(agents: readonly HarnessStatus[], shown: boolean) {
       if (agents.length > 0) configured = true;
-      const bindings = new Map(
-        agents.map((agent) => [agent.id, bindingOf(agent)]),
-      );
-      for (const id of bindings.keys()) {
+      const current = new Map(agents.map((agent) => [agent.id, agent]));
+      for (const id of current.keys()) {
         if (!readers.has(id))
-          readers.set(id, { epoch: 0, pending: null, state: idle(null) });
+          readers.set(id, {
+            epoch: 0,
+            generation: 0,
+            pending: null,
+            state: idle(null),
+          });
       }
       for (const [id, reader] of readers) {
-        const binding = bindings.get(id) ?? null;
+        const agent = current.get(id);
+        const binding = agent ? bindingOf(agent) : null;
+        reader.generation = agent?.usage_generation ?? 0;
         const changed = binding !== reader.state.binding;
         if (changed) {
           reader.epoch++;
@@ -191,7 +203,9 @@ function usageStore() {
           publish(
             id,
             reader,
-            stashed ? complete(idle(binding), stashed) : idle(binding),
+            stashed && (stashed.generation ?? 0) >= reader.generation
+              ? complete(idle(binding), stashed.usage)
+              : idle(binding),
           );
         }
         if (binding !== null && shown && reader.state.phase === "idle") {
@@ -204,29 +218,38 @@ function usageStore() {
       }
     },
     hydrate(updates: readonly HarnessUsageUpdate[]) {
-      for (const { harness_id: id, usage } of updates) {
+      for (const update of updates) {
+        const id = update.harness_id;
         const reader = readers.get(id);
         if (!reader) {
-          if (!configured && !pendingLive.has(id)) pendingCached.set(id, usage);
+          if (!configured && !pendingLive.has(id))
+            pendingCached.set(id, update);
           continue;
         }
-        if (!reader.state.binding || reader.state.phase !== "idle") continue;
-        publish(id, reader, complete(reader.state, usage));
+        if (
+          !reader.state.binding ||
+          reader.state.phase !== "idle" ||
+          (update.generation ?? 0) < reader.generation
+        )
+          continue;
+        publish(id, reader, complete(reader.state, update.usage));
       }
     },
-    receive({ harness_id: id, usage }: HarnessUsageUpdate) {
+    receive(update: HarnessUsageUpdate) {
+      const id = update.harness_id;
       const reader = readers.get(id);
       if (!reader) {
         if (!configured) {
           pendingLive.add(id);
-          pendingCached.set(id, usage);
+          pendingCached.set(id, update);
         }
         return;
       }
-      if (!reader.state.binding) return;
+      if (!reader.state.binding || (update.generation ?? 0) < reader.generation)
+        return;
       // Preserve the reading indicator until an explicit caller's force refresh settles.
       const phase = reader.pending?.epoch === reader.epoch ? "reading" : "done";
-      publish(id, reader, complete(reader.state, usage, phase));
+      publish(id, reader, complete(reader.state, update.usage, phase));
     },
     refresh(id: string) {
       request(id, true);

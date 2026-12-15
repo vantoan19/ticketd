@@ -26,6 +26,7 @@ const USAGE_EVENT_BUFFER: usize = 32;
 #[derive(Clone, serde::Serialize)]
 pub struct HarnessUsageUpdate {
     pub harness_id: &'static str,
+    pub generation: u64,
     pub usage: HarnessUsage,
 }
 
@@ -139,12 +140,17 @@ impl UsageCache {
             .map(|entry| entry.usage.clone())
     }
 
+    pub(crate) fn generation(&self, key: &str) -> u64 {
+        self.slots().get(key).map_or(0, |slot| slot.generation)
+    }
+
     pub(crate) fn cached_all(&self) -> Vec<HarnessUsageUpdate> {
         self.slots()
             .iter()
             .filter_map(|(&harness_id, slot)| {
                 slot.cached.as_ref().map(|entry| HarnessUsageUpdate {
                     harness_id,
+                    generation: slot.generation,
                     usage: entry.usage.clone(),
                 })
             })
@@ -365,14 +371,18 @@ impl UsageCache {
             let next = {
                 let mut slots = self.slots();
                 let slot = slots.entry(key).or_default();
-                if generation == slot.generation {
+                let result = if generation == slot.generation {
                     slot.record(usage.clone(), now);
                     let _ = self.updates.send(HarnessUsageUpdate {
                         harness_id: key,
+                        generation,
                         usage: usage.clone(),
                     });
-                }
-                let _ = result_tx.send(Some(usage));
+                    usage
+                } else {
+                    HarnessUsage::empty(UsageState::Unavailable)
+                };
+                let _ = result_tx.send(Some(result));
                 if let Some(queued) = slot.queued.take() {
                     slot.active = Some(ActiveProbe {
                         is_forced: queued.is_forced,

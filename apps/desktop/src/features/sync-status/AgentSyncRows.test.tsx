@@ -233,6 +233,44 @@ test("drops an in-flight reading when readiness changes on focus and checks the 
   expect(screen.queryByText("sam@example.com")).toBeNull();
 });
 
+test("rejects a queued usage update from the previous sign-in for the same executable", async () => {
+  const client = mockAgents();
+  let generation = 0;
+  const harnesses = client.harnesses;
+  client.harnesses = async () =>
+    (await harnesses()).map((agent) => ({
+      ...agent,
+      usage_generation: generation,
+    }));
+  read
+    .mockResolvedValueOnce(readUsage(79))
+    .mockReturnValue(new Promise(() => {}));
+  await openPopup("installed", client);
+  expect(await screen.findByText("79% used")).toBeTruthy();
+
+  generation = 1;
+  fireEvent.focus(window);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText("79% used")).toBeNull();
+
+  act(() =>
+    emitUsageUpdate?.({
+      harness_id: "codex",
+      generation: 0,
+      usage: readUsage(95),
+    }),
+  );
+  expect(screen.queryByText("95% used")).toBeNull();
+  act(() =>
+    emitUsageUpdate?.({
+      harness_id: "codex",
+      generation: 1,
+      usage: readUsage(23),
+    }),
+  );
+  expect(await screen.findByText("23% used")).toBeTruthy();
+});
+
 test("shows when exhausted Claude Code can resume Chats and omits a healthy skill", async () => {
   const now = Math.floor(Date.now() / 1000);
   let resolveUsage!: (usage: HarnessUsage) => void;

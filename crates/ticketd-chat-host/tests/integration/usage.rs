@@ -292,9 +292,11 @@ async fn invalidation_drops_cached_and_in_flight_readings() {
     let mut fresh = Box::pin(host.read_usage("codex"));
     assert_waiting(fresh.as_mut());
 
-    // The superseded probe completes without caching or broadcasting.
+    // An active request cannot receive the prior account's observation after invalidation.
     reply(stale_probe, reported(1));
-    let _ = stale.await.unwrap();
+    let superseded = stale.await.unwrap();
+    assert_eq!(superseded.state, UsageState::Unavailable);
+    assert_eq!(superseded.read_at, None);
     assert!(updates.try_recv().is_err());
     assert!(host.cached_usage("codex").is_none());
 
@@ -304,6 +306,8 @@ async fn invalidation_drops_cached_and_in_flight_readings() {
     let event = updates.recv().await.unwrap();
     assert_eq!(event.harness_id, "codex");
     assert_eq!(event.usage.read_at, Some(2));
+    assert_eq!(event.generation, 1);
+    assert_eq!(host.usage_generation("codex"), 1);
 
     // Explicit invalidation clears the cached reading immediately.
     host.invalidate_usage("codex");
