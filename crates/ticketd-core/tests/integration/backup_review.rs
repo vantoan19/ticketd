@@ -144,7 +144,8 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
         let fixture = Connection::open(&backup).unwrap();
         fixture
             .execute_batch(
-                "DROP VIEW active_attachment_merges;
+                "DROP TABLE workspace_migrations;
+                 DROP VIEW active_attachment_merges;
                  DROP TABLE attachment_merges;
                  DROP TABLE attachment_revisions;
                  ALTER TABLE evidence DROP COLUMN versions;
