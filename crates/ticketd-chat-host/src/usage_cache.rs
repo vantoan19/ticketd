@@ -24,10 +24,35 @@ const USAGE_EVENT_BUFFER: usize = 32;
 const USAGE_DISPLAY_TTL: Duration = Duration::from_secs(15 * 60);
 const USAGE_FAILURE_BACKOFF_INITIAL: Duration = Duration::from_secs(60);
 
+/// Identifies a device-local login without using its display name.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct UsageTarget {
+    pub harness_id: &'static str,
+    pub account_id: Option<uuid::Uuid>,
+}
+
+impl UsageTarget {
+    pub const fn system(harness_id: &'static str) -> Self {
+        Self {
+            harness_id,
+            account_id: None,
+        }
+    }
+
+    pub const fn codex(account_id: uuid::Uuid) -> Self {
+        Self {
+            harness_id: "codex",
+            account_id: Some(account_id),
+        }
+    }
+}
+
 /// A settled usage reading published by the host cache.
 #[derive(Clone, serde::Serialize)]
 pub struct HarnessUsageUpdate {
     pub harness_id: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<uuid::Uuid>,
     pub generation: u64,
     pub usage: HarnessUsage,
     /// Last successful reading if the latest failure confirmed the same identity.
@@ -44,14 +69,10 @@ struct CachedEntry {
 }
 
 impl CachedEntry {
-    fn update(
-        &self,
-        harness_id: &'static str,
-        generation: u64,
-        now: Instant,
-    ) -> HarnessUsageUpdate {
+    fn update(&self, target: UsageTarget, generation: u64, now: Instant) -> HarnessUsageUpdate {
         HarnessUsageUpdate {
-            harness_id,
+            harness_id: target.harness_id,
+            account_id: target.account_id,
             generation,
             usage: self.usage.clone(),
             previous: self
@@ -174,7 +195,7 @@ enum ReadPlan {
 }
 
 pub(crate) struct UsageCache {
-    slots: Mutex<HashMap<&'static str, UsageSlot>>,
+    slots: Mutex<HashMap<UsageTarget, UsageSlot>>,
     updates: broadcast::Sender<HarnessUsageUpdate>,
 }
 
@@ -189,7 +210,7 @@ impl Default for UsageCache {
 }
 
 impl UsageCache {
-    fn slots(&self) -> MutexGuard<'_, HashMap<&'static str, UsageSlot>> {
+    fn slots(&self) -> MutexGuard<'_, HashMap<UsageTarget, UsageSlot>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -197,15 +218,15 @@ impl UsageCache {
         self.updates.subscribe()
     }
 
-    pub(crate) fn cached(&self, key: &str) -> Option<HarnessUsage> {
+    pub(crate) fn cached(&self, key: UsageTarget) -> Option<HarnessUsage> {
         self.slots()
-            .get(key)
+            .get(&key)
             .and_then(|slot| slot.cached.as_ref())
             .map(|entry| entry.usage.clone())
     }
 
-    pub(crate) fn generation(&self, key: &str) -> u64 {
-        self.slots().get(key).map_or(0, |slot| slot.generation)
+    pub(crate) fn generation(&self, key: UsageTarget) -> u64 {
+        self.slots().get(&key).map_or(0, |slot| slot.generation)
     }
 
     pub(crate) fn cached_all(&self) -> Vec<HarnessUsageUpdate> {
@@ -222,7 +243,7 @@ impl UsageCache {
 
     /// Harnesses from `keys` that are missing or past their next automatic refresh time
     /// and do not already have a current-generation probe active or queued.
-    pub(crate) fn due_harnesses(&self, keys: &[&'static str], now: Instant) -> Vec<&'static str> {
+    pub(crate) fn due_harnesses(&self, keys: &[UsageTarget], now: Instant) -> Vec<UsageTarget> {
         let slots = self.slots();
         keys.iter()
             .copied()
@@ -243,11 +264,11 @@ impl UsageCache {
     /// The earliest instant at which any harness in `keys` will be due for an automatic
     /// refresh. Returns `Some(now)` when one is already due; `None` when `keys` is empty
     /// or every harness already has a current-generation probe active or queued.
-    pub(crate) fn next_refresh_at(&self, keys: &[&'static str], now: Instant) -> Option<Instant> {
+    pub(crate) fn next_refresh_at(&self, keys: &[UsageTarget], now: Instant) -> Option<Instant> {
         let slots = self.slots();
         let mut earliest: Option<Instant> = None;
         for key in keys {
-            let due_at = match slots.get(key) {
+            let due_at = match slots.get(&key) {
                 None => Some(now),
                 Some(slot) => {
                     if slot.has_current_probe() {
@@ -273,9 +294,9 @@ impl UsageCache {
 
     /// Drops the cached reading for `key` and prevents an earlier in-flight probe from
     /// repopulating it.
-    pub(crate) fn invalidate(&self, key: &str) {
+    pub(crate) fn invalidate(&self, key: UsageTarget) {
         let mut slots = self.slots();
-        if let Some(slot) = slots.get_mut(key) {
+        if let Some(slot) = slots.get_mut(&key) {
             slot.generation = slot.generation.wrapping_add(1);
             slot.cached = None;
             if let Some(queued) = slot.queued.as_mut() {
@@ -298,7 +319,7 @@ impl UsageCache {
 
     pub(crate) fn trigger_refresh(
         self: &Arc<Self>,
-        key: &'static str,
+        key: UsageTarget,
         adapter: Arc<dyn HarnessAdapter>,
     ) {
         if !adapter.harness().supports_usage {
@@ -319,7 +340,7 @@ impl UsageCache {
 
     pub(crate) async fn read(
         self: &Arc<Self>,
-        key: &'static str,
+        key: UsageTarget,
         adapter: Arc<dyn HarnessAdapter>,
         force: bool,
     ) -> HarnessUsage {
@@ -352,7 +373,7 @@ impl UsageCache {
             .unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable))
     }
 
-    fn plan_read(&self, key: &'static str, force: bool, now: Instant) -> ReadPlan {
+    fn plan_read(&self, key: UsageTarget, force: bool, now: Instant) -> ReadPlan {
         let mut slots = self.slots();
         let slot = slots.entry(key).or_default();
 
@@ -423,13 +444,16 @@ impl UsageCache {
 
     async fn run_worker(
         self: Arc<Self>,
-        key: &'static str,
+        key: UsageTarget,
         adapter: Arc<dyn HarnessAdapter>,
         mut generation: u64,
         mut result_tx: watch::Sender<Option<HarnessUsage>>,
     ) {
         loop {
-            let usage = adapter.read_usage().await;
+            let usage = match key.account_id {
+                Some(id) => adapter.read_profile_usage(id).await,
+                None => adapter.read_usage().await,
+            };
             let now = Instant::now();
             let next = {
                 let mut slots = self.slots();

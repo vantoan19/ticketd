@@ -59,4 +59,6 @@ pub use subscription::{
 pub use tool_steps::*;
 pub use turn_ending::{StopReason, TurnEnding};
 pub use unattended::TurnEnd;
-pub use usage_cache::{HarnessUsageUpdate, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX};
+pub use usage_cache::{
+    HarnessUsageUpdate, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageTarget,
+};

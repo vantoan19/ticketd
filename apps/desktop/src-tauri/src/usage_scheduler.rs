@@ -120,6 +120,8 @@ where
     };
 
     let mut updates = host.subscribe_usage();
+    let mut live = host.changed();
+    let mut running = host.running_chat_ids();
     let startup_ready_at = Instant::now() + USAGE_STARTUP_DEFER;
     let mut startup_done = false;
 
@@ -134,16 +136,18 @@ where
                 if now >= startup_ready_at {
                     startup_done = true;
                 }
-                let ready = chats.ready_usage_harnesses();
-                if !is_active() || ready.is_empty() {
+                let ready = is_active()
+                    .then(|| chats.ready_usage_targets(&host))
+                    .unwrap_or_default();
+                if ready.is_empty() {
                     None
                 } else if !startup_done {
                     Some(startup_ready_at)
                 } else {
-                    for id in host.usage_due_harnesses(&ready, now) {
-                        host.trigger_usage_refresh(id);
+                    for id in host.due_usage_targets(&ready, now) {
+                        host.trigger_target_usage(id);
                     }
-                    host.next_usage_refresh_at(&ready, now)
+                    host.next_target_usage_at(&ready, now)
                 }
             }
         };
@@ -155,11 +159,23 @@ where
                     return;
                 }
             }
+            changed = live.wait_for(|_| host.running_chat_ids() != running) => {
+                if changed.is_err() {
+                    return;
+                }
+                running = host.running_chat_ids();
+                chats.notify_usage_activity();
+            }
             event = updates.recv() => {
                 match event {
-                    Ok(update) => emit(update),
+                    Ok(update) => {
+                        chats.observe_named_usage(&host, &update);
+                        chats.notify_usage_activity();
+                        emit(update);
+                    }
                     Err(RecvError::Lagged(_)) => {
                         for update in host.cached_usages() {
+                            chats.observe_named_usage(&host, &update);
                             emit(update);
                         }
                     }

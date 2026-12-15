@@ -795,6 +795,17 @@ impl ChatHost {
         self.inner.board.snapshot()
     }
 
+    /// IDs whose harness process is still in use, without cloning live Chat state.
+    pub fn running_chat_ids(&self) -> std::collections::HashSet<String> {
+        self.inner
+            .board
+            .live()
+            .iter()
+            .filter(|(_, (_, live))| live.running)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Moves whenever any Chat's records or live state may have changed. It can move
     /// without a visible difference, so readers compare what they show.
     pub fn changed(&self) -> watch::Receiver<u64> {
@@ -819,15 +830,37 @@ impl ChatHost {
         Ok(adapter.inspect().await)
     }
 
-    /// Reads usage for `harness`, returning the in-memory cached reading while fresh
-    /// (and during failure backoff) or running/coalescing a probe when due.
+    pub fn usage_profiles(&self, harness: &str) -> (Vec<uuid::Uuid>, Option<uuid::Uuid>) {
+        self.inner
+            .adapters
+            .get(harness)
+            .map_or_else(Default::default, |adapter| adapter.usage_profiles())
+    }
+
+    /// Gives the desktop shared installation facts for account-specific checks.
+    pub async fn inspect_installation(&self, harness: &str) -> Option<Inspection> {
+        self.inner
+            .adapters
+            .get(harness)?
+            .inspect_installation()
+            .await
+    }
+
+    pub async fn inspect_login(
+        &self,
+        target: crate::UsageTarget,
+        path: &std::path::Path,
+    ) -> crate::LoginState {
+        match self.inner.adapters.get(target.harness_id) {
+            Some(adapter) => adapter.inspect_login(path, target.account_id).await,
+            None => crate::LoginState::Unknown,
+        }
+    }
+
     pub async fn read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
         self.read_usage_with(harness, false).await
     }
 
-    /// Forces a fresh usage probe for `harness`, bypassing the cache TTL and failure
-    /// backoff. When an automatic probe is already running, one immediate follow-up
-    /// probe is queued and awaited so callers observe state after their request.
     pub async fn force_read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
         self.read_usage_with(harness, true).await
     }
@@ -837,57 +870,115 @@ impl ChatHost {
         harness: &str,
         force: bool,
     ) -> Result<HarnessUsage, HostError> {
-        let (&key, adapter) = self
+        let (&key, _) = self
             .inner
             .adapters
             .get_key_value(harness)
             .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
+        self.read_target_usage(crate::UsageTarget::system(key), force)
+            .await
+    }
+
+    pub async fn read_target_usage(
+        &self,
+        target: crate::UsageTarget,
+        force: bool,
+    ) -> Result<HarnessUsage, HostError> {
+        let adapter = self
+            .inner
+            .adapters
+            .get(target.harness_id)
+            .ok_or_else(|| HostError::HarnessUnavailable(target.harness_id.to_owned()))?;
         Ok(self
             .inner
             .usage_cache
-            .read(key, adapter.clone(), force)
+            .read(target, adapter.clone(), force)
             .await)
     }
 
-    /// Starts a background automatic usage probe for `harness` if it is due and not
-    /// already active, marking it active synchronously before returning.
     pub fn trigger_usage_refresh(&self, harness: &str) {
-        if let Some((&key, adapter)) = self.inner.adapters.get_key_value(harness) {
-            self.inner.usage_cache.trigger_refresh(key, adapter.clone());
+        if let Some((&key, _)) = self.inner.adapters.get_key_value(harness) {
+            self.trigger_target_usage(crate::UsageTarget::system(key));
         }
     }
 
-    /// Returns the currently cached usage reading for `harness`, if any, without
-    /// starting a probe.
+    pub fn trigger_target_usage(&self, target: crate::UsageTarget) {
+        if let Some(adapter) = self.inner.adapters.get(target.harness_id) {
+            self.inner
+                .usage_cache
+                .trigger_refresh(target, adapter.clone());
+        }
+    }
+
     pub fn cached_usage(&self, harness: &str) -> Option<HarnessUsage> {
-        self.inner.usage_cache.cached(harness)
+        let (&key, _) = self.inner.adapters.get_key_value(harness)?;
+        self.inner
+            .usage_cache
+            .cached(crate::UsageTarget::system(key))
     }
 
-    /// Identifies which usage observations are still valid for this harness.
     pub fn usage_generation(&self, harness: &str) -> u64 {
-        self.inner.usage_cache.generation(harness)
+        self.inner
+            .adapters
+            .get_key_value(harness)
+            .map_or(0, |(&key, _)| {
+                self.target_usage_generation(crate::UsageTarget::system(key))
+            })
     }
 
-    /// Returns all currently cached harness usage readings without starting probes.
+    pub fn target_usage_generation(&self, target: crate::UsageTarget) -> u64 {
+        self.inner.usage_cache.generation(target)
+    }
+
     pub fn cached_usages(&self) -> Vec<HarnessUsageUpdate> {
         self.inner.usage_cache.cached_all()
     }
 
-    /// Returns harnesses from `keys` that are due for an automatic usage refresh at `now`.
     pub fn usage_due_harnesses(&self, keys: &[&'static str], now: Instant) -> Vec<&'static str> {
-        self.inner.usage_cache.due_harnesses(keys, now)
+        let targets: Vec<_> = keys
+            .iter()
+            .copied()
+            .map(crate::UsageTarget::system)
+            .collect();
+        self.due_usage_targets(&targets, now)
+            .into_iter()
+            .map(|target| target.harness_id)
+            .collect()
     }
 
-    /// Returns the earliest instant any harness in `keys` becomes due for an automatic
-    /// usage refresh, or `None` when `keys` is empty or all have active probes.
+    pub fn due_usage_targets(
+        &self,
+        targets: &[crate::UsageTarget],
+        now: Instant,
+    ) -> Vec<crate::UsageTarget> {
+        self.inner.usage_cache.due_harnesses(targets, now)
+    }
+
     pub fn next_usage_refresh_at(&self, keys: &[&'static str], now: Instant) -> Option<Instant> {
-        self.inner.usage_cache.next_refresh_at(keys, now)
+        let targets: Vec<_> = keys
+            .iter()
+            .copied()
+            .map(crate::UsageTarget::system)
+            .collect();
+        self.next_target_usage_at(&targets, now)
     }
 
-    /// Clears the cached usage reading for `harness` and prevents an earlier in-flight
-    /// probe from repopulating it.
+    pub fn next_target_usage_at(
+        &self,
+        targets: &[crate::UsageTarget],
+        now: Instant,
+    ) -> Option<Instant> {
+        self.inner.usage_cache.next_refresh_at(targets, now)
+    }
+
     pub fn invalidate_usage(&self, harness: &str) {
-        self.inner.usage_cache.invalidate(harness);
+        if let Some((&key, _)) = self.inner.adapters.get_key_value(harness) {
+            self.invalidate_target_usage(crate::UsageTarget::system(key));
+        }
+    }
+
+    pub fn invalidate_target_usage(&self, target: crate::UsageTarget) {
+        self.inner.usage_cache.invalidate(target);
     }
 
     /// Clears all cached usage readings.

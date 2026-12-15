@@ -3683,6 +3683,7 @@ pub fn run() -> Result<(), tauri::Error> {
             codex_sign_in_commands::codex_set_default_account,
             codex_sign_in_commands::codex_remove_account,
             codex_sign_in_commands::codex_account_ready,
+            codex_sign_in_commands::codex_track_accounts,
             codex_sign_in_commands::codex_sign_in,
             codex_sign_in_commands::codex_cancel_sign_in,
             codex_install_commands::codex_installation,

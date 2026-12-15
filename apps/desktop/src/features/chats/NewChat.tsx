@@ -3,8 +3,15 @@ import type { LinkRef } from "@/features/chats/client";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
-import { useAgentChecks } from "@/features/settings/agent-checks";
-import { AgentUsageSummary } from "@/features/sync-status/AgentUsageSummary";
+import {
+  useAgentChecks,
+  useTrackedCodexAccounts,
+} from "@/features/settings/agent-checks";
+import {
+  AgentUsageSummary,
+  CodexAccountUsage,
+  namedAccountAgent,
+} from "@/features/sync-status/AgentUsageSummary";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
@@ -156,6 +163,7 @@ export function NewChat({
 }) {
   const client = useChatClient();
   const systemUsageId = useId();
+  const [accountsOpen, setAccountsOpen] = useState(false);
   const beside = useContext(BesideTicket) !== null;
   const draft = draftOf(client, NEW_CHAT);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
@@ -459,16 +467,29 @@ export function NewChat({
         : accountPick
       : null;
   const selectedAccount = accounts.find((account) => account.id === accountId);
+  const profileReadiness = useTrackedCodexAccounts(
+    accountsOpen ? accounts.map(({ id }) => id) : accountId ? [accountId] : [],
+  );
+  const selectedAgent = accountId
+    ? namedAccountAgent(accountId, profileReadiness)
+    : undefined;
   const systemSignInNeeded = harness?.status === "not_signed_in";
   const ready =
     (harness?.id !== "codex" ||
       Boolean(accountCatalog) ||
       accountPick === null) &&
     (accountId
-      ? Boolean(selectedAccount && (harness?.usable || systemSignInNeeded))
+      ? Boolean(
+          selectedAccount &&
+          (selectedAgent?.usable ?? (harness?.usable || systemSignInNeeded)),
+        )
       : (harness?.usable ?? false));
-  const harnessProblem =
-    accountId && systemSignInNeeded ? null : harness?.problem;
+  const harnessProblem = accountId
+    ? selectedAgent?.status === "not_signed_in"
+      ? null
+      : (selectedAgent?.problem ??
+        (systemSignInNeeded ? null : harness?.problem))
+    : harness?.problem;
   useEffect(() => {
     if (!hasCodex) return;
     let current = true;
@@ -1006,7 +1027,10 @@ export function NewChat({
                   )}
               </div>
               {codex && (
-                <DropdownMenu>
+                <DropdownMenu
+                  open={accountsOpen}
+                  onOpenChange={setAccountsOpen}
+                >
                   <DropdownMenuTrigger asChild>
                     <Button
                       type="button"
@@ -1065,15 +1089,27 @@ export function NewChat({
                         <DropdownMenuRadioItem
                           key={account.id}
                           value={account.id}
+                          textValue={account.name}
+                          aria-label={account.name}
                         >
-                          <span className="min-w-0 wrap-anywhere whitespace-normal">
-                            {account.name}
-                          </span>
-                          {defaultAccount === account.id && (
-                            <span className="chat-fine" aria-hidden>
-                              Default
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <span className="flex flex-wrap items-center gap-2">
+                              {account.name}
+                              {defaultAccount === account.id && (
+                                <span className="chat-fine" aria-hidden>
+                                  Default
+                                </span>
+                              )}
                             </span>
-                          )}
+                            <CodexAccountUsage
+                              agent={namedAccountAgent(
+                                account.id,
+                                profileReadiness,
+                              )}
+                              usage={usage}
+                              model={pick.model ?? null}
+                            />
+                          </div>
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>
@@ -1151,6 +1187,25 @@ export function NewChat({
               actions come next in Tab order. */}
             {found.length > 0 && (
               <div className="chat-fine flex flex-wrap items-center gap-2">
+                {accountId && (
+                  <>
+                    <CodexAccountUsage
+                      agent={selectedAgent}
+                      usage={usage}
+                      model={pick.model ?? null}
+                    />
+                    {selectedAgent?.status === "not_signed_in" &&
+                      goToSettings && (
+                        <Button
+                          variant="ghost"
+                          size="compact"
+                          onClick={() => goToSettings(agentPageId("codex"))}
+                        >
+                          Open Accounts
+                        </Button>
+                      )}
+                  </>
+                )}
                 {harness && (!codex || !accountId) && (
                   <AgentUsageSummary
                     agent={harness}

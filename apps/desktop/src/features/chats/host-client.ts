@@ -25,6 +25,7 @@ import {
   harnessOptionsSchema,
   harnessSkillSchema,
   harnessStatusSchema,
+  harnessReadinessSchema,
   linkedRecordSchema,
   settingChangeSchema,
   openRequestSchema,
@@ -254,14 +255,11 @@ export function createHostChatClient(
         .array(harnessStatusSchema)
         .parse(await call("chat_harnesses", force ? { force } : undefined)),
     onHarnessReadiness: (listener) =>
-      subscribeTo(
-        "chat-harness-readiness",
-        z.object({
-          harness_id: z.string(),
-          status: harnessStatusSchema.nullable(),
-        }),
-        listener,
-      ),
+      subscribeTo("chat-harness-readiness", harnessReadinessSchema, listener),
+    trackCodexAccounts: async (accountIds) =>
+      z
+        .array(harnessReadinessSchema)
+        .parse(await call("codex_track_accounts", { accountIds })),
     codexAccounts: async () =>
       z.array(codexAccountSchema).parse(await call("codex_accounts")),
     codexDefaultAccount: async () =>

@@ -1229,15 +1229,15 @@ fn usage_report(event: &Value) -> HarnessUsage {
                         .filter(|reset| *reset <= 253402300799),
                     scope: if window["scope"] == "account" {
                         Some(crate::UsageScope::Account)
-                    } else if let Some(model) = window["scope"].get("model") {
-                        Some(crate::UsageScope::Model(
-                            model
-                                .as_str()
-                                .filter(|id| !id.is_empty())
-                                .map(str::to_owned),
-                        ))
                     } else {
-                        None
+                        window["scope"].get("model").map(|model| {
+                            crate::UsageScope::Model(
+                                model
+                                    .as_str()
+                                    .filter(|id| !id.is_empty())
+                                    .map(str::to_owned),
+                            )
+                        })
                     },
                 })
             })

@@ -56,9 +56,11 @@ export function SyncStatusProgress({
 export function SyncStatusUsageWindows({
   windows,
   now,
+  showRemaining = false,
 }: {
   windows: UsageWindow[];
   now: number;
+  showRemaining?: boolean;
 }) {
   return (
     <div className="sync-status-usage-windows">
@@ -88,6 +90,14 @@ export function SyncStatusUsageWindows({
                 {window.used_percent}%
               </span>
             </div>
+            {showRemaining && (
+              <span className="text-muted-foreground">
+                {new Intl.NumberFormat(undefined, {
+                  maximumFractionDigits: 2,
+                }).format(100 - window.used_percent)}
+                % remaining
+              </span>
+            )}
             <SyncStatusProgress
               label={window.label}
               percent={window.used_percent}

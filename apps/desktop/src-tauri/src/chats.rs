@@ -1200,7 +1200,7 @@ pub struct Chats {
     /// Usage-capable harnesses' last observed ready binding.
     /// `Some(Some(_))` means ready; `Some(None)` means checked and not ready.
     readiness: Readiness,
-    usage_bindings: Mutex<HashMap<&'static str, Option<UsageBinding>>>,
+    usage_bindings: Mutex<HashMap<ticketd_chat_host::UsageTarget, Option<UsageBinding>>>,
     /// Signals the desktop harness usage scheduler when focus, readiness, or host state moves.
     usage_wake: watch::Sender<u64>,
     built_rows: Mutex<BuiltRows>,
@@ -1952,18 +1952,6 @@ impl Chats {
 
     pub(crate) fn started_usage_host(&self) -> Option<ChatHost> {
         self.started_host()
-    }
-
-    pub(crate) fn ready_usage_harnesses(&self) -> Vec<&'static str> {
-        if self.force_refreshing() {
-            return Vec::new();
-        }
-        let mut ready: Vec<&'static str> = lock(&self.usage_bindings)
-            .iter()
-            .filter_map(|(&id, binding)| binding.as_ref().map(|_| id))
-            .collect();
-        ready.sort_unstable();
-        ready
     }
 
     pub(crate) fn is_focused(&self) -> bool {
@@ -3575,25 +3563,22 @@ impl Chats {
             .into_iter()
             .find(|descriptor| descriptor.key.as_str() == chat.harness)
             .ok_or_else(|| failed(format!("unknown harness '{}'", chat.harness)))?;
-        let sign_in_unknown = if let Some(account) = &chat.codex_account {
-            if ticketd_chat_host::CodexAdapter::new()
-                .account_ready(account.id)
-                .await
-                != Some(true)
-            {
-                return Err(failed(format!(
-                    "Sign in to {} to continue this Chat.",
-                    account.name
-                )));
-            }
-            false
-        } else {
-            let status = self.read_harness_readiness(descriptor, true).await?;
-            if !status.usable {
-                return Err(failed(status.message.unwrap_or_default()));
-            }
-            status.status == HarnessState::SignInUnknown
-        };
+        let target = chat.codex_account.as_ref().map_or_else(
+            || ticketd_chat_host::UsageTarget::system(descriptor.key.as_str()),
+            |account| ticketd_chat_host::UsageTarget::codex(account.id),
+        );
+        let status = self
+            .read_harness_readiness(descriptor, target, true)
+            .await?;
+        if !status.usable || (chat.codex_account.is_some() && status.status != HarnessState::Ready)
+        {
+            let message = chat.codex_account.as_ref().map_or_else(
+                || status.message.clone().unwrap_or_default(),
+                |account| format!("Sign in to {} to continue this Chat.", account.name),
+            );
+            return Err(failed(message));
+        }
+        let sign_in_unknown = status.status == HarnessState::SignInUnknown;
         if matches!(
             self.live(chat_id).problem,
             Some(ChatProblem::OpenFailed { .. })
@@ -3605,8 +3590,7 @@ impl Chats {
             tracker.note(&ChatItem::Turn(turn));
         }
         if let Some(turn) = tracker.failed_turn() {
-            if chat.codex_account.is_none()
-                && status.supports_usage
+            if status.supports_usage
                 && status.status == HarnessState::Ready
                 && matches!(
                     TurnEnding::of(turn),
@@ -3616,7 +3600,7 @@ impl Chats {
                     })
                 )
             {
-                let _ = host.force_read_usage(status.id).await;
+                let _ = host.read_target_usage(target, true).await;
             }
             // A sign-in the probe cannot see is not shown to be in order by it.
             let signed_out = matches!(

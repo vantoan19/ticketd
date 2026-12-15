@@ -1,7 +1,9 @@
-//! Readiness observations are device-local and bound to the current system login.
+//! Readiness observations are device-local and bound to a specific login.
 
 use std::sync::Weak;
+use ticketd_chat_host::UsageTarget;
 use tokio::sync::{OnceCell, broadcast};
+use uuid::Uuid;
 
 use super::*;
 
@@ -11,7 +13,21 @@ const RETRY_DELAY: Duration = Duration::from_secs(60);
 #[derive(Clone, Serialize)]
 pub(crate) struct HarnessReadiness {
     pub harness_id: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<Uuid>,
     pub status: Option<HarnessStatus>,
+    pub removed: bool,
+}
+
+impl HarnessReadiness {
+    fn observation(target: UsageTarget, status: Option<HarnessStatus>, removed: bool) -> Self {
+        Self {
+            harness_id: target.harness_id,
+            account_id: target.account_id,
+            status,
+            removed,
+        }
+    }
 }
 
 type Reply = watch::Sender<Option<HarnessStatus>>;
@@ -23,19 +39,79 @@ struct Entry {
     running: Option<Reply>,
     queued_force: Option<Reply>,
     force: Option<Weak<()>>,
+    paused: bool,
+    removed: bool,
 }
 
 pub(crate) struct Readiness {
-    entries: Mutex<HashMap<&'static str, Entry>>,
+    entries: Mutex<HashMap<UsageTarget, Entry>>,
+    viewed: Mutex<HashSet<Uuid>>,
+    live_profiles: Mutex<LiveProfiles>,
+    installation: Mutex<Option<InstallationCheck>>,
+    last_installation: Mutex<Option<InstallationIdentity>>,
     updates: broadcast::Sender<HarnessReadiness>,
     force: Mutex<Weak<()>>,
     force_refresh: Mutex<Weak<OnceCell<Vec<HarnessStatus>>>>,
+}
+
+#[derive(Default)]
+struct LiveProfiles {
+    chats: HashSet<String>,
+    profiles: HashSet<Uuid>,
+}
+
+struct InstallationCheck {
+    force: Option<Weak<()>>,
+    result: Arc<OnceCell<InstallationObservation>>,
+}
+
+struct InstallationObservation {
+    inspection: Option<Inspection>,
+    expires_at: Instant,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct InstallationIdentity {
+    path: PathBuf,
+    version: Option<String>,
+    file: Option<(u64, std::time::SystemTime)>,
+}
+
+impl InstallationIdentity {
+    fn observed(inspection: &Inspection) -> Option<Self> {
+        match inspection {
+            Inspection::Installed {
+                executable,
+                version,
+                ..
+            }
+            | Inspection::Incompatible {
+                executable,
+                version,
+                ..
+            } => Some(Self {
+                path: executable.clone(),
+                version: version.clone(),
+                file: Self::file(executable),
+            }),
+            Inspection::NotInstalled | Inspection::ProbeFailed { .. } => None,
+        }
+    }
+
+    fn file(path: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
+        let metadata = path.metadata().ok()?;
+        Some((metadata.len(), metadata.modified().ok()?))
+    }
 }
 
 impl Default for Readiness {
     fn default() -> Self {
         Self {
             entries: Mutex::default(),
+            viewed: Mutex::default(),
+            live_profiles: Mutex::default(),
+            installation: Mutex::default(),
+            last_installation: Mutex::default(),
             updates: broadcast::channel(32).0,
             force: Mutex::default(),
             force_refresh: Mutex::default(),
@@ -80,20 +156,38 @@ impl Chats {
         let force = force.then(|| self.readiness_force());
         let mut probes = tokio::task::JoinSet::new();
         for (index, descriptor) in self.catalog().into_iter().enumerate() {
-            let (chats, host, force) = (self.clone(), host.clone(), force.clone());
-            probes.spawn(async move {
-                let status = chats
-                    .wait_for_readiness(&host, descriptor, force.as_ref())
-                    .await;
-                if refresh_usage && status.supports_usage && status.status == HarnessState::Ready {
-                    let _ = host.force_read_usage(status.id).await;
-                }
-                (index, status)
-            });
+            let system = UsageTarget::system(descriptor.key.as_str());
+            let profiles = if refresh_usage && system.harness_id == "codex" {
+                host.usage_profiles("codex").0
+            } else {
+                Vec::new()
+            };
+            for account in std::iter::once(None).chain(profiles.into_iter().map(Some)) {
+                let (chats, host, force) = (self.clone(), host.clone(), force.clone());
+                let target = UsageTarget {
+                    account_id: account,
+                    ..system
+                };
+                probes.spawn(async move {
+                    let status = chats
+                        .wait_for_readiness(&host, descriptor, target, force.as_ref())
+                        .await;
+                    if refresh_usage
+                        && status.supports_usage
+                        && status.status == HarnessState::Ready
+                        && host.target_usage_generation(target) == status.usage_generation
+                    {
+                        let _ = host.read_target_usage(target, true).await;
+                    }
+                    account.is_none().then_some((index, status))
+                });
+            }
         }
         let mut statuses = Vec::new();
         while let Some(result) = probes.join_next().await {
-            statuses.push(result.map_err(|error| failed(error.to_string()))?);
+            if let Some(status) = result.map_err(|error| failed(error.to_string()))? {
+                statuses.push(status);
+            }
         }
         statuses.sort_unstable_by_key(|(index, _)| *index);
         Ok(statuses.into_iter().map(|(_, status)| status).collect())
@@ -119,12 +213,13 @@ impl Chats {
     pub(super) async fn read_harness_readiness(
         self: &Arc<Self>,
         descriptor: Harness,
+        target: UsageTarget,
         force: bool,
     ) -> Outcome<HarnessStatus> {
         let host = self.host()?;
         let force = force.then(|| self.readiness_force());
         Ok(self
-            .wait_for_readiness(&host, descriptor, force.as_ref())
+            .wait_for_readiness(&host, descriptor, target, force.as_ref())
             .await)
     }
 
@@ -132,12 +227,21 @@ impl Chats {
         self: &Arc<Self>,
         host: &ChatHost,
         descriptor: Harness,
+        target: UsageTarget,
         force: Option<&Arc<()>>,
     ) -> HarnessStatus {
         loop {
             let mut answer = {
                 let mut entries = lock(&self.readiness.entries);
-                let entry = entries.entry(descriptor.key.as_str()).or_default();
+                let entry = entries.entry(target).or_default();
+                if entry.paused || entry.removed {
+                    return harness_status(
+                        descriptor,
+                        Inspection::ProbeFailed {
+                            reason: "Account sign-in is in progress.".to_owned(),
+                        },
+                    );
+                }
                 let same_force = force.is_some_and(|force| {
                     entry
                         .force
@@ -161,7 +265,7 @@ impl Chats {
                     return status.clone();
                 } else {
                     entry.force = force.map(Arc::downgrade);
-                    self.start_readiness(host, descriptor, entry)
+                    self.start_readiness(host, descriptor, target, entry)
                 }
             };
             if let Ok(result) = answer.wait_for(Option::is_some).await
@@ -177,24 +281,25 @@ impl Chats {
         self: &Arc<Self>,
         host: &ChatHost,
         descriptor: Harness,
+        target: UsageTarget,
         entry: &mut Entry,
     ) -> watch::Receiver<Option<HarnessStatus>> {
         let (sender, receiver) = watch::channel(None);
         entry.running = Some(sender);
         let generation = entry.generation;
+        let mut force = entry.force.as_ref().and_then(Weak::upgrade);
         let (chats, host) = (self.clone(), host.clone());
         tokio::spawn(async move {
-            let id = descriptor.key.as_str();
             loop {
-                let inspected = host.inspect(id).await;
+                let inspected = chats.inspect_login(&host, target, force.as_ref()).await;
                 let mut entries = lock(&chats.readiness.entries);
                 let Some(entry) = entries
-                    .get_mut(id)
+                    .get_mut(&target)
                     .filter(|entry| entry.generation == generation)
                 else {
                     return;
                 };
-                let status = chats.record_readiness(&host, descriptor, inspected);
+                let status = chats.record_readiness(&host, descriptor, target, inspected);
                 let ttl = match status.status {
                     HarnessState::Unknown | HarnessState::SignInUnknown => RETRY_DELAY,
                     _ => READINESS_TTL,
@@ -203,11 +308,13 @@ impl Chats {
                 if let Some(running) = entry.running.take() {
                     running.send_replace(Some(status.clone()));
                 }
-                let _ = chats.readiness.updates.send(HarnessReadiness {
-                    harness_id: id,
-                    status: Some(status),
-                });
+                let _ = chats.readiness.updates.send(HarnessReadiness::observation(
+                    target,
+                    Some(status),
+                    false,
+                ));
                 entry.running = entry.queued_force.take();
+                force = entry.force.as_ref().and_then(Weak::upgrade);
                 chats.wake_usage();
                 if entry.running.is_none() {
                     return;
@@ -215,6 +322,93 @@ impl Chats {
             }
         });
         receiver
+    }
+
+    async fn inspect_login(
+        &self,
+        host: &ChatHost,
+        target: UsageTarget,
+        force: Option<&Arc<()>>,
+    ) -> Result<Inspection, HostError> {
+        if target.harness_id != "codex" {
+            return host.inspect(target.harness_id).await;
+        }
+        let probe = {
+            let mut cached = lock(&self.readiness.installation);
+            let existing = cached.as_ref().filter(|check| match force {
+                Some(force) => check
+                    .force
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .is_some_and(|current| Arc::ptr_eq(&current, force)),
+                None => check
+                    .result
+                    .get()
+                    .is_none_or(|observation| Instant::now() < observation.expires_at),
+            });
+            if let Some(existing) = existing {
+                existing.result.clone()
+            } else {
+                let result = Arc::new(OnceCell::new());
+                *cached = Some(InstallationCheck {
+                    result: result.clone(),
+                    force: force.map(Arc::downgrade),
+                });
+                result
+            }
+        };
+        let observation = probe
+            .get_or_init(|| async {
+                let inspection = host.inspect_installation("codex").await;
+                let ttl = if matches!(inspection, Some(Inspection::ProbeFailed { .. })) {
+                    RETRY_DELAY
+                } else {
+                    READINESS_TTL
+                };
+                if let Some(facts) = &inspection {
+                    self.observe_installation(&probe, facts);
+                }
+                InstallationObservation {
+                    inspection,
+                    expires_at: Instant::now() + ttl,
+                }
+            })
+            .await;
+        match observation.inspection.clone() {
+            Some(mut installed) => {
+                if let Inspection::Installed {
+                    executable, login, ..
+                } = &mut installed
+                {
+                    *login = host.inspect_login(target, executable).await;
+                }
+                Ok(installed)
+            }
+            None if target.account_id.is_none() => host.inspect("codex").await,
+            None => Err(HostError::HarnessUnavailable("codex".to_owned())),
+        }
+    }
+
+    fn observe_installation(
+        &self,
+        probe: &Arc<OnceCell<InstallationObservation>>,
+        facts: &Inspection,
+    ) {
+        let mut entries = lock(&self.readiness.entries);
+        let current = lock(&self.readiness.installation);
+        if !current
+            .as_ref()
+            .is_some_and(|check| Arc::ptr_eq(probe, &check.result))
+        {
+            return;
+        }
+        let mut previous = lock(&self.readiness.last_installation);
+        let observed = InstallationIdentity::observed(facts);
+        if previous.is_some() && *previous != observed {
+            // Old per-login observations cannot outlive shared installation facts.
+            self.reset_installation_entries("codex", &mut entries);
+        }
+        *previous = observed;
     }
 
     pub(crate) fn invalidate_harness_readiness(&self, id: &str) {
@@ -227,22 +421,98 @@ impl Chats {
             return;
         };
         let mut entries = lock(&self.readiness.entries);
-        let entry = entries.entry(id).or_default();
-        *entry = Entry {
-            generation: entry.generation.wrapping_add(1),
-            ..Entry::default()
-        };
+        if id == "codex" {
+            *lock(&self.readiness.installation) = None;
+            *lock(&self.readiness.last_installation) = None;
+        }
+        self.reset_installation_entries(id, &mut entries);
+    }
+
+    fn reset_installation_entries(
+        &self,
+        id: &'static str,
+        entries: &mut HashMap<UsageTarget, Entry>,
+    ) {
+        let system = UsageTarget::system(id);
+        entries.entry(system).or_default();
+        for (&target, entry) in entries
+            .iter_mut()
+            .filter(|(target, _)| target.harness_id == id)
+        {
+            let (paused, removed) = (entry.paused, entry.removed);
+            self.reset_readiness(target, entry, paused, removed);
+        }
         lock(&self.versions).remove(id);
         self.invalidate_options(id);
-        lock(&self.usage_bindings).remove(id);
-        if let Some(host) = self.started_host() {
-            host.invalidate_usage(id);
-        }
-        let _ = self.readiness.updates.send(HarnessReadiness {
-            harness_id: id,
-            status: None,
-        });
         self.wake_usage();
+    }
+
+    pub(crate) fn invalidate_codex_login(
+        &self,
+        account_id: Option<Uuid>,
+        paused: bool,
+        removed: bool,
+    ) {
+        let target = UsageTarget {
+            harness_id: "codex",
+            account_id,
+        };
+        self.reset_readiness(
+            target,
+            lock(&self.readiness.entries).entry(target).or_default(),
+            paused,
+            removed,
+        );
+        self.wake_usage();
+    }
+
+    pub(crate) fn observe_named_usage(
+        &self,
+        host: &ChatHost,
+        update: &ticketd_chat_host::HarnessUsageUpdate,
+    ) {
+        let Some(id) = update.account_id else {
+            return;
+        };
+        let target = UsageTarget::codex(id);
+        let mut entries = lock(&self.readiness.entries);
+        if update.usage.state == ticketd_chat_host::UsageState::SignedOut
+            && let Some(entry) = entries.get_mut(&target)
+            && let Some((previous, _)) = &entry.checked
+            && previous.status == HarnessState::Ready
+            && update.generation == host.target_usage_generation(target)
+        {
+            let mut status = previous.clone();
+            self.reset_readiness(target, entry, false, false);
+            status.status = HarnessState::NotSignedIn;
+            status.usable = false;
+            status.word = status.status.word();
+            status.usage_generation = host.target_usage_generation(target);
+            entry.checked = Some((status.clone(), Instant::now() + RETRY_DELAY));
+            let _ = self.readiness.updates.send(HarnessReadiness::observation(
+                target,
+                Some(status),
+                false,
+            ));
+            self.wake_usage();
+        }
+    }
+
+    fn reset_readiness(&self, target: UsageTarget, entry: &mut Entry, paused: bool, removed: bool) {
+        *entry = Entry {
+            generation: entry.generation.wrapping_add(1),
+            paused,
+            removed,
+            ..Entry::default()
+        };
+        lock(&self.usage_bindings).remove(&target);
+        if let Some(host) = self.started_host() {
+            host.invalidate_target_usage(target);
+        }
+        let _ = self
+            .readiness
+            .updates
+            .send(HarnessReadiness::observation(target, None, removed));
     }
 
     pub(crate) fn subscribe_readiness(&self) -> broadcast::Receiver<HarnessReadiness> {
@@ -252,9 +522,93 @@ impl Chats {
     pub(crate) fn readiness_snapshot(&self) -> Vec<HarnessReadiness> {
         lock(&self.readiness.entries)
             .iter()
-            .map(|(&harness_id, entry)| HarnessReadiness {
-                harness_id,
-                status: entry.checked.as_ref().map(|(status, _)| status.clone()),
+            .map(|(&target, entry)| {
+                HarnessReadiness::observation(
+                    target,
+                    entry.checked.as_ref().map(|(status, _)| status.clone()),
+                    entry.removed,
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn track_codex_accounts(
+        &self,
+        ids: HashSet<Uuid>,
+    ) -> Outcome<Vec<HarnessReadiness>> {
+        let host = self.host()?;
+        let (profiles, _) = host.usage_profiles("codex");
+        let entries = lock(&self.readiness.entries);
+        let observed = ids
+            .iter()
+            .map(|&id| {
+                let target = UsageTarget::codex(id);
+                let removed = !profiles.contains(&id);
+                let status = entries
+                    .get(&target)
+                    .and_then(|entry| entry.checked.as_ref())
+                    .filter(|_| !removed)
+                    .map(|(status, _)| status.clone());
+                HarnessReadiness::observation(target, status, removed)
+            })
+            .collect();
+        *lock(&self.readiness.viewed) = ids;
+        self.wake_usage();
+        Ok(observed)
+    }
+
+    fn eligible_profiles(&self, host: &ChatHost) -> HashSet<Uuid> {
+        let (profiles, default) = host.usage_profiles("codex");
+        let mut entries = lock(&self.readiness.entries);
+        for (&target, entry) in entries.iter_mut() {
+            if let Some(id) = target.account_id
+                && !entry.removed
+                && !entry.paused
+                && !profiles.contains(&id)
+            {
+                self.reset_readiness(target, entry, false, true);
+            }
+        }
+        drop(entries);
+        if profiles.is_empty() {
+            return HashSet::new();
+        }
+        let mut eligible = lock(&self.readiness.viewed).clone();
+        eligible.extend(default);
+        let running = host.running_chat_ids();
+        let mut live = lock(&self.readiness.live_profiles);
+        if running.is_empty() {
+            *live = LiveProfiles::default();
+        } else if live.chats != running
+            && let Ok(workspace) = self.workspace()
+        {
+            live.profiles = running
+                .iter()
+                .filter_map(|id| {
+                    workspace
+                        .chat(id)
+                        .ok()?
+                        .codex_account
+                        .map(|account| account.id)
+                })
+                .collect();
+            live.chats = running;
+        }
+        eligible.extend(&live.profiles);
+        eligible.retain(|id| profiles.contains(id));
+        eligible
+    }
+
+    pub(crate) fn ready_usage_targets(&self, host: &ChatHost) -> Vec<UsageTarget> {
+        if self.force_refreshing() {
+            return Vec::new();
+        }
+        let eligible = self.eligible_profiles(host);
+        lock(&self.usage_bindings)
+            .iter()
+            .filter_map(|(&target, binding)| {
+                (binding.is_some() && target.account_id.is_none_or(|id| eligible.contains(&id)))
+                    .then_some(target)
             })
             .collect()
     }
@@ -262,23 +616,42 @@ impl Chats {
     pub(crate) fn refresh_due_readiness(self: &Arc<Self>) -> Option<Instant> {
         let host = self.started_host()?;
         host.serving().ok()?;
+        let replaced = lock(&self.readiness.last_installation)
+            .as_ref()
+            .is_some_and(|identity| InstallationIdentity::file(&identity.path) != identity.file);
+        if replaced {
+            self.invalidate_harness_readiness("codex");
+        }
+        let eligible = self.eligible_profiles(&host);
         let mut entries = lock(&self.readiness.entries);
         let now = Instant::now();
         let mut next = None;
         for descriptor in self.catalog() {
-            let Some(entry) = entries.get_mut(descriptor.key.as_str()) else {
-                continue;
-            };
-            if entry.running.is_some() {
-                continue;
-            }
-            match entry.checked.as_ref().map(|(_, deadline)| *deadline) {
-                Some(deadline) if now < deadline => {
-                    next = Some(next.map_or(deadline, |current: Instant| current.min(deadline)));
+            let system = UsageTarget::system(descriptor.key.as_str());
+            let accounts = eligible
+                .iter()
+                .copied()
+                .filter(|_| system.harness_id == "codex");
+            for target in std::iter::once(system).chain(accounts.map(UsageTarget::codex)) {
+                let entry = if target.account_id.is_some() {
+                    entries.entry(target).or_default()
+                } else if let Some(entry) = entries.get_mut(&target) {
+                    entry
+                } else {
+                    continue;
+                };
+                if entry.running.is_some() || entry.paused || entry.removed {
+                    continue;
                 }
-                _ => {
-                    entry.force = None;
-                    self.start_readiness(&host, descriptor, entry);
+                match entry.checked.as_ref().map(|(_, deadline)| *deadline) {
+                    Some(deadline) if now < deadline => {
+                        next =
+                            Some(next.map_or(deadline, |current: Instant| current.min(deadline)));
+                    }
+                    _ => {
+                        entry.force = None;
+                        self.start_readiness(&host, descriptor, target, entry);
+                    }
                 }
             }
         }
@@ -289,6 +662,7 @@ impl Chats {
         &self,
         host: &ChatHost,
         descriptor: Harness,
+        target: UsageTarget,
         inspected: Result<Inspection, HostError>,
     ) -> HarnessStatus {
         let id = descriptor.key.as_str();
@@ -296,16 +670,20 @@ impl Chats {
         let mut status = match inspected {
             Ok(inspection) => {
                 let status = harness_status(descriptor, inspection);
-                let previous_version = lock(&self.versions)
-                    .insert(id, status.version.clone())
-                    .flatten();
-                if !status.usable || previous_version != status.version {
-                    self.invalidate_options(id);
+                if target.account_id.is_none() {
+                    let previous_version = lock(&self.versions)
+                        .insert(id, status.version.clone())
+                        .flatten();
+                    if !status.usable || previous_version != status.version {
+                        self.invalidate_options(id);
+                    }
                 }
                 status
             }
             Err(_) => {
-                self.invalidate_options(id);
+                if target.account_id.is_none() {
+                    self.invalidate_options(id);
+                }
                 let reason = self.unavailable(id);
                 HarnessStatus {
                     mark_id: descriptor.mark_id,
@@ -344,15 +722,15 @@ impl Chats {
             });
             let (invalidated, notify) = {
                 let mut bindings = lock(&self.usage_bindings);
-                match bindings.insert(id, binding.clone()) {
+                match bindings.insert(target, binding.clone()) {
                     None => (false, binding.is_some()),
                     Some(previous) => (previous != binding, previous != binding),
                 }
             };
             if invalidated || binding.is_none() {
-                host.invalidate_usage(id);
+                host.invalidate_target_usage(target);
             }
-            status.usage_generation = host.usage_generation(id);
+            status.usage_generation = host.target_usage_generation(target);
             if notify {
                 self.wake_usage();
             }

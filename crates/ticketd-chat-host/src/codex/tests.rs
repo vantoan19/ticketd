@@ -1595,6 +1595,27 @@ async fn a_usage_read_discards_windows_when_the_account_switches_or_signs_out() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn named_usage_drops_a_different_identity_without_reading_its_limits() {
+    let (mut peer, io) = pipes();
+    let script = fixture!("usage")
+        .lines()
+        .take(6)
+        .collect::<Vec<_>>()
+        .join("\n");
+    peer.load(&script);
+    let (usage, ()) = tokio::join!(
+        super::runtime::probe_profile_usage(io, options(), "different-profile-hash"),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(usage.state, crate::UsageState::SignedOut);
+    assert!(usage.account.is_none());
+    assert!(usage.windows.is_empty());
+}
+#[tokio::test(start_paused = true)]
 async fn the_usage_probe_closes_if_codex_never_answers() {
     let (mut peer, io) = pipes();
     peer.load(

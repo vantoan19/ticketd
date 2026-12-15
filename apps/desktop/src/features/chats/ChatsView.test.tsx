@@ -5492,6 +5492,47 @@ test("New Chat picks a named Codex account while System login is signed out", as
   expect(await screen.findByText("Account: Work")).toBeTruthy();
 });
 
+test("New Chat reports named account readiness independently of System login", async () => {
+  localStorage.clear();
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  const client = await open([], undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      codexAccounts: async () => [work, personal],
+      trackCodexAccounts: async (ids) =>
+        ids.map((id) => ({
+          account_id: id,
+          harness_id: "codex",
+          status: {
+            id: "codex",
+            name: "Codex",
+            supports_usage: true,
+            status: id === work.id ? "not_signed_in" : "ready",
+            usable: id !== work.id,
+          },
+        })),
+    }),
+  });
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Account: System login" }),
+    { key: "ArrowDown" },
+  );
+  const workRow = await screen.findByRole("menuitemradio", { name: "Work" });
+  const personalRow = await screen.findByRole("menuitemradio", {
+    name: "Personal",
+  });
+  expect(await within(workRow).findByText("Not signed in")).toBeTruthy();
+  expect(
+    await within(personalRow).findByText("No current usage reading"),
+  ).toBeTruthy();
+});
+
 test("New Chat offers the default account and leaves an existing Chat's account alone", async () => {
   localStorage.clear();
   const client = await open([]);
