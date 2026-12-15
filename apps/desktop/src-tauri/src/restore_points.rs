@@ -113,7 +113,7 @@ pub(crate) fn start(
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
                             tracing::warn!(
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 %error,
                                 "daily restore point could not be saved"
                             );

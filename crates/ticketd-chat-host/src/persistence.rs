@@ -432,7 +432,7 @@ impl Persistence {
     fn fail_admission(&self, batch: &ChatObservationBatch, error: &Error) -> String {
         tracing::error!(
             chat_id = %batch.chat_id,
-            error_kind = error.kind().code(),
+            error_kind = error.diagnostic_name(),
             "chat observation was not accepted"
         );
         let detail = error.to_string();
@@ -561,7 +561,7 @@ impl Persistence {
                 }
                 Ok(Err(error)) => {
                     tracing::error!(
-                        error_kind = error.kind().code(),
+                        error_kind = error.diagnostic_name(),
                         "chat backlog could not be read"
                     );
                     error.to_string()
@@ -685,7 +685,7 @@ impl Persistence {
                     span.in_scope(|| {
                         tracing::error!(
                             operation,
-                            error_kind = error.kind().code(),
+                            error_kind = error.diagnostic_name(),
                             "chat save failed"
                         );
                     });
@@ -752,7 +752,7 @@ impl Persistence {
                     Ok(Some(Err(error))) => {
                         span.in_scope(|| {
                             tracing::error!(
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 "chat journal could not confirm the saved batch"
                             )
                         });

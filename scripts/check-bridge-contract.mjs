@@ -106,10 +106,11 @@ function check(writeCommands) {
     [
       ...desktopCodes,
       ...functionCodes(`${core}/failure.rs`, "code"),
+      ...functionCodes(`${core}/failure.rs`, "bridge_code"),
       ...functionCodes(`${core}/source/contract.rs`, "as_str"),
       ...functionCodes(`${core}/source/publication.rs`, "code"),
       ...functionCodes(`${core}/source/extension/add.rs`, "code"),
-      ...functionCodes(`${desktopRust}/sync_commands.rs`, "sign_in_failure"),
+      ...functionCodes(`${core}/drive/mod.rs`, "sign_in_code"),
     ],
     declaredValues(bridge, "failureCodes"),
   );

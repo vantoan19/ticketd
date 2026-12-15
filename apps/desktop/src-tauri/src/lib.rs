@@ -146,9 +146,10 @@ impl From<ticketd_core::drive::DriveError> for BridgeFailure {
 
 impl From<ticketd_core::Error> for BridgeFailure {
     fn from(error: ticketd_core::Error) -> Self {
+        let code = error.bridge_code();
         match error {
             ticketd_core::Error::BatchOperation { index, source } => Self {
-                code: "batch_operation",
+                code,
                 index: Some(index),
                 cause: Some(source.kind().code()),
                 safety_backup: None,
@@ -156,40 +157,13 @@ impl From<ticketd_core::Error> for BridgeFailure {
             },
             ticketd_core::Error::InstalledWorkspaceUnavailable { ref safety, .. } => Self {
                 safety_backup: Some(safety.display().to_string()),
-                ..Self::coded(error.kind().code(), error.to_string())
+                ..Self::coded(code, error.to_string())
             },
-            ticketd_core::Error::DependencyReviewChanged
-            | ticketd_core::Error::SyncReviewChanged
-            | ticketd_core::Error::TicketTagMoveMembershipChanged
-            | ticketd_core::Error::TicketTagMoveReviewChanged => {
-                Self::coded("review_changed", error.to_string())
-            }
-            ticketd_core::Error::DependencyReviewMode(_) => {
-                Self::coded("review_mode", error.to_string())
-            }
             ticketd_core::Error::Source(ref source) => Self::coded(
-                source.code(),
+                code,
                 source.message_for(ticketd_core::source::Surface::Desktop),
             ),
-            ticketd_core::Error::Publication(ref publication) => {
-                Self::coded(publication.code(), error.to_string())
-            }
-            ticketd_core::Error::InvalidProjectRemote => {
-                Self::coded("invalid_project_remote", error.to_string())
-            }
-            ticketd_core::Error::ProjectRemoteTaken { .. } => {
-                Self::coded("project_remote_taken", error.to_string())
-            }
-            ticketd_core::Error::ProjectCheckoutRequired(_) => {
-                Self::coded("project_checkout_required", error.to_string())
-            }
-            ticketd_core::Error::SourceRepositoryNotListed(_) => {
-                Self::coded("source_repository_not_listed", error.to_string())
-            }
-            ticketd_core::Error::ProjectSourceHostMismatch { .. } => {
-                Self::coded("project_source_host_mismatch", error.to_string())
-            }
-            other => Self::coded(other.kind().code(), other.to_string()),
+            other => Self::coded(code, other.to_string()),
         }
     }
 }
@@ -2931,7 +2905,7 @@ fn start_periodic_refresh(
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
                             tracing::warn!(
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 "periodic source refresh could not run"
                             );
                             reported = Some(message);
@@ -2973,7 +2947,7 @@ fn start_reminder_timer(
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
                             tracing::warn!(
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 %error,
                                 "due reminders could not be delivered"
                             );

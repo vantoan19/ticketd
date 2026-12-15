@@ -320,7 +320,7 @@ impl RefreshCoordinator {
                 Ok(_) => sources = workspace.source_schedule()?,
                 Err(error) => {
                     tracing::debug!(
-                        error_kind = error.kind().code(),
+                        error_kind = error.diagnostic_name(),
                         "could not persist normalized source rate-limit hold; using in-memory cap"
                     );
                 }

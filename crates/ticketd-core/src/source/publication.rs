@@ -1819,7 +1819,7 @@ impl Workspace {
                         Err(error) => {
                             tracing::warn!(
                                 source_id = %started.source.saved.id,
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 "could not lock a publication before dispatch"
                             );
                             Err(SourceError::NotSent(
@@ -2129,7 +2129,7 @@ impl Workspace {
             Err(error) => {
                 tracing::warn!(
                     source_id = %started.source.saved.id,
-                    error_kind = error.kind().code(),
+                    error_kind = error.diagnostic_name(),
                     "could not claim a publication before dispatch"
                 );
                 Err(SourceError::NotSent(
