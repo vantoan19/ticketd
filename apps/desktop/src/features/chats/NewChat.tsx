@@ -494,9 +494,10 @@ export function NewChat({
     (accountId
       ? Boolean(
           selectedAccount &&
-          (profileReadiness.has(accountId)
-            ? selectedAgent?.usable
-            : harness?.usable || systemSignInNeeded),
+          (selectedAgent
+            ? selectedAgent.status === "ready" && selectedAgent.usable
+            : !client.trackCodexAccounts &&
+              (harness?.usable || systemSignInNeeded)),
         )
       : (harness?.usable ?? false));
   const harnessProblem = accountId

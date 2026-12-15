@@ -766,6 +766,9 @@ impl Chats {
                 }
             }
         };
+        if target.account_id.is_some() {
+            status.usable = status.status == HarnessState::Ready;
+        }
         if descriptor.supports_usage {
             let binding = (status.status == HarnessState::Ready).then(|| UsageBinding {
                 version: status.version.clone(),

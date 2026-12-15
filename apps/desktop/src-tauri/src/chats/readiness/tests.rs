@@ -599,8 +599,10 @@ async fn catalog_errors_and_installation_changes_never_publish_obsolete_readines
     chats.refresh_due_readiness();
     let (id, ready) = login_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
-    ready.send(SignedIn).unwrap();
-    assert!(updates.recv().await.unwrap().status.unwrap().usable);
+    ready.send(ticketd_chat_host::LoginState::Unknown).unwrap();
+    let unknown = updates.recv().await.unwrap().status.unwrap();
+    assert_eq!(unknown.status, HarnessState::SignInUnknown);
+    assert!(!unknown.usable);
     let tracked = HashSet::from([work]);
     *lock(&adapter.profiles) = None;
     let during_failure = chats.track_codex_accounts(tracked.clone()).unwrap();
@@ -611,12 +613,13 @@ async fn catalog_errors_and_installation_changes_never_publish_obsolete_readines
     let (id, ready) = login_rx.recv().await.unwrap();
     assert_eq!(id, Some(work));
     ready.send(SignedIn).unwrap();
-    while !chats
-        .ready_usage_targets(&host)
-        .contains(&UsageTarget::codex(work))
-    {
-        tokio::task::yield_now().await;
-    }
+    assert!(updates.recv().await.unwrap().status.is_none());
+    assert!(updates.recv().await.unwrap().status.unwrap().usable);
+    assert!(
+        chats
+            .ready_usage_targets(&host)
+            .contains(&UsageTarget::codex(work))
+    );
     let checking = tokio::spawn({
         let host = host.clone();
         async move {
