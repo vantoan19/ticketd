@@ -1022,28 +1022,28 @@ impl ChatHost {
                 return Ok(receipt);
             }
         }
+        let payload = ReplyPayload {
+            attachments,
+            change,
+        };
+        let (sender, payload) =
+            if let Some(sender) = self.cached_ordinary_sender(chat_id, generation)? {
+                (sender, payload)
+            } else {
+                let payload = match self
+                    .try_automation_reply(chat_id, command_id, text, mode, generation, payload)
+                    .await?
+                {
+                    ReplyRoute::Saved(receipt) => return Ok(*receipt),
+                    ReplyRoute::Ordinary(payload) => payload,
+                };
+                (self.sender_for(chat_id, Some(generation), false)?, payload)
+            };
         let ReplyPayload {
             attachments,
             change,
-        } = match self
-            .try_automation_reply(
-                chat_id,
-                command_id,
-                text,
-                mode,
-                generation,
-                ReplyPayload {
-                    attachments,
-                    change,
-                },
-            )
-            .await?
-        {
-            ReplyRoute::Saved(receipt) => return Ok(*receipt),
-            ReplyRoute::Ordinary(payload) => payload,
-        };
+        } = payload;
         let (command_id, text) = (command_id.map(str::to_owned), text.to_owned());
-        let sender = self.sender_for(chat_id, Some(generation), false)?;
         Self::ask_sender(sender, |reply| Command::Send {
             command_id,
             text,
@@ -1578,6 +1578,23 @@ impl ChatHost {
         Ok(())
     }
 
+    fn cached_ordinary_sender(
+        &self,
+        chat_id: &str,
+        generation: u64,
+    ) -> Result<Option<CommandSender>, HostError> {
+        let chats = self.chats();
+        self.check_route_workspace(generation)?;
+        let Some(sender) = chats
+            .get(chat_id)
+            .filter(|sender| sender.is_ordinary_at(generation) && !sender.is_closed())
+        else {
+            return Ok(None);
+        };
+        self.check_agent_cleanup(chat_id)?;
+        Ok(Some(sender.clone()))
+    }
+
     fn sender_for(
         &self,
         chat_id: &str,
@@ -1603,7 +1620,17 @@ impl ChatHost {
             .workspace_opener(workspace_generation);
         let opened = open();
         self.check_route_workspace(workspace_generation)?;
-        let chat = opened?.chat(chat_id)?;
+        let opened = opened?;
+        let (chat, ordinary_workspace) = opened.read(|workspace| {
+            // Automation ownership is set when its Chat is created and can only
+            // be cleared. A replacement Workspace invalidates this route.
+            let ordinary = workspace.automation_chat_run_id(chat_id)?.is_none();
+            Ok((
+                workspace.chat(chat_id)?,
+                ordinary.then_some(workspace_generation),
+            ))
+        })?;
+        drop(opened);
         let adapter = self.inner.adapters.get(chat.harness.as_str()).cloned();
         let mut chats = self.chats();
         // Checked again under the lock `stop_all` uses, so a request racing shutdown
@@ -1621,10 +1648,15 @@ impl ChatHost {
             .entry(chat_id.to_owned())
             .and_modify(|commands| {
                 if commands.is_closed() {
-                    *commands = self.spawn(&chat, adapter.clone(), unattended.clone());
+                    *commands = self
+                        .spawn(&chat, adapter.clone(), unattended.clone())
+                        .with_ordinary_workspace(ordinary_workspace);
                 }
             })
-            .or_insert_with(|| self.spawn(&chat, adapter, unattended));
+            .or_insert_with(|| {
+                self.spawn(&chat, adapter, unattended)
+                    .with_ordinary_workspace(ordinary_workspace)
+            });
         Ok(commands.clone())
     }
 
@@ -2007,6 +2039,15 @@ mod tests {
         timeout(Duration::from_secs(3), fake.wait_for_submissions(1))
             .await
             .unwrap();
+        let ownership_checks = host
+            .inner
+            .automation_control
+            .ownership_checks
+            .load(Ordering::Relaxed);
+        assert_eq!(
+            ownership_checks, 1,
+            "the first Send checks persisted ownership"
+        );
         let (entered, claimed) = oneshot::channel();
         let (release, stalled) = std::sync::mpsc::channel();
         let stalled = Mutex::new(stalled);
@@ -2041,6 +2082,14 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(
+            host.inner
+                .automation_control
+                .ownership_checks
+                .load(Ordering::Relaxed),
+            ownership_checks,
+            "a live route with verified ordinary ownership needs no second checkout"
+        );
         fake.script_interrupt(InterruptOutcome::Unconfirmed);
         let reason = "The old Harness did not confirm exit.";
         fake.set_close_outcome(CloseOutcome::Unconfirmed {

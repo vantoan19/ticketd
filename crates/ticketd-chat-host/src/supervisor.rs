@@ -456,6 +456,7 @@ pub(crate) struct CommandSender {
     ordinary: mpsc::Sender<RoutedCommand>,
     control: mpsc::UnboundedSender<RoutedCommand>,
     stop_epoch: Arc<AtomicU64>,
+    ordinary_workspace: Option<u64>,
 }
 
 pub(crate) struct CommandMailbox {
@@ -472,6 +473,7 @@ impl CommandSender {
                 ordinary,
                 control,
                 stop_epoch: Arc::new(AtomicU64::new(0)),
+                ordinary_workspace: None,
             },
             CommandMailbox {
                 ordinary: pending,
@@ -503,6 +505,15 @@ impl CommandSender {
                     .map_err(|_| ())
             }
         }
+    }
+
+    pub(crate) fn with_ordinary_workspace(mut self, generation: Option<u64>) -> Self {
+        self.ordinary_workspace = generation;
+        self
+    }
+
+    pub(crate) fn is_ordinary_at(&self, generation: u64) -> bool {
+        self.ordinary_workspace == Some(generation)
     }
 
     pub(crate) async fn closed(&self) {

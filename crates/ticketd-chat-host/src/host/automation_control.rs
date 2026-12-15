@@ -21,6 +21,8 @@ type TakeoverGates = HashMap<String, Vec<watch::Receiver<bool>>>;
 pub(super) struct Control {
     prompt_fences: Mutex<PromptFences>,
     taking_over: Mutex<TakeoverGates>,
+    #[cfg(test)]
+    pub(super) ownership_checks: AtomicU64,
 }
 
 impl Control {
@@ -296,6 +298,11 @@ impl ChatHost {
         chat_id: &str,
         generation: u64,
     ) -> Result<Option<String>, HostError> {
+        #[cfg(test)]
+        self.inner
+            .automation_control
+            .ownership_checks
+            .fetch_add(1, Ordering::Relaxed);
         let open = self.inner.persistence.workspace_opener(generation);
         let chat_id = chat_id.to_owned();
         let mut read =

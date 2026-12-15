@@ -481,10 +481,12 @@ impl Supervisor {
                     before_claimed_write();
                 }
                 Ok(match busy_timeout {
-                    Some(wait) => workspace.try_chat_write_within(
-                        wait.min(deadline.saturating_duration_since(Instant::now())),
-                        call,
-                    ),
+                    Some(wait) => {
+                        // A Chat write can retry BEGIN once after a 25 ms backoff.
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        let per_attempt = remaining.saturating_sub(Duration::from_millis(25)) / 2;
+                        workspace.try_chat_write_within(wait.min(per_attempt), call)
+                    }
                     None => call(&mut workspace),
                 })
             })();
