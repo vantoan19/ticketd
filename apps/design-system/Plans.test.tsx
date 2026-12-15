@@ -35,7 +35,7 @@ it("keeps Plan updates apart from member files and returns from a selected ticke
   ).toBeGreaterThan(0);
   expect(rail.queryByText("Release review scheduled.")).toBeNull();
   expect(
-    await rail.findByRole("button", { name: "Keyboard checklist" }),
+    await rail.findByRole("button", { name: "Keyboard checklist (TXT)" }),
   ).toBeTruthy();
   expect(record.queryByText("Keyboard checklist")).toBeNull();
   fireEvent.click(
