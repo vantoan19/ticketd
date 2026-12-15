@@ -1325,6 +1325,7 @@ function Conversation({
     linksToSend: LinkRef[],
     attachmentsToSend?: ChatAttachmentInput[],
   ) => {
+    if (recoverAccount) return "keep_draft" as const;
     if (!answering || !question || attachmentsToSend?.length)
       return submitMessage("send", text, linksToSend, attachmentsToSend);
     const response = { text };
@@ -1602,17 +1603,17 @@ function Conversation({
             // glides as one block when something arrives or leaves.
             <div className="chat-tray" ref={setTray}>
               <DockSlot className="chat-tray-top">
-                {accountNotice ||
-                  (problem && (
-                    <ProblemNotice
-                      flat
-                      problem={problem}
-                      harness={harness}
-                      onAction={onNotice}
-                      resumeButton={resumeButton}
-                      folderPicker={folderPicker}
-                    />
-                  ))}
+                {problem && !needsCodexSignIn && (
+                  <ProblemNotice
+                    flat
+                    problem={problem}
+                    harness={harness}
+                    onAction={onNotice}
+                    resumeButton={resumeButton}
+                    folderPicker={folderPicker}
+                  />
+                )}
+                {accountNotice}
                 <ActivityDock
                   chat={chat}
                   showQueue={false}
@@ -1772,7 +1773,7 @@ function Conversation({
                 onQueue={queueFromComposer}
                 onSteerHead={() => {
                   const head = steerableQueued(chat);
-                  if (head && turnRuns(chat))
+                  if (!recoverAccount && head && turnRuns(chat))
                     run(
                       client.sendQueuedNow(id, head.id),
                       "send the queued message",
