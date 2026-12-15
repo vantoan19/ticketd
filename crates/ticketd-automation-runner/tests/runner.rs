@@ -810,6 +810,80 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_takeover_reply_is_acknowledged_while_the_closed_agents_ending_waits_for_storage() {
+    let f = Fixture::new();
+    f.agent_working().await;
+    let chat = f.chat();
+    eventually_with(
+        || {
+            f.core()
+                .chat_latest_turn(&chat)
+                .unwrap()
+                .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        },
+        || "the Automation turn to be saved as Active".to_owned(),
+    )
+    .await;
+
+    let journal_writer =
+        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal_writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    tokio::time::advance(Duration::from_secs(6 * 60)).await;
+    eventually_with(|| interrupted(&f), || "the time-limit interrupt".to_owned()).await;
+    f.end_turn(TurnOutcome::Interrupted).await;
+    eventually_with(
+        || {
+            f.fake
+                .written()
+                .iter()
+                .any(|entry| matches!(entry, Written::Close(_)))
+        },
+        || "the Automation Harness close".to_owned(),
+    )
+    .await;
+
+    let saved = tokio::time::timeout(
+        ticketd_chat_host::CLOSE_TIMEOUT,
+        f.host.send(
+            &chat,
+            Some("takeover-while-saving"),
+            "My reply",
+            SendMode::Auto,
+        ),
+    )
+    .await
+    .expect("the saved reply is acknowledged before journal admission")
+    .unwrap();
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::TakenOver);
+    assert_eq!(
+        f.core().chat_queue(&chat).unwrap().as_slice(),
+        std::slice::from_ref(&saved)
+    );
+    assert_eq!(f.fake.opens().len(), 1);
+    assert!(f.first_turn_ending().is_none());
+
+    journal_writer.execute_batch("COMMIT").unwrap();
+    eventually_with(
+        || {
+            f.fake
+                .written()
+                .iter()
+                .filter(|entry| matches!(entry, Written::Submit(_)))
+                .count()
+                == 2
+        },
+        || "the ordinary Harness to receive the saved reply".to_owned(),
+    )
+    .await;
+    assert_eq!(
+        f.first_turn_ending(),
+        Some(TurnEnding::StoppedByTicketd(StopReason::TimeLimit))
+    );
+    assert_eq!(f.fake.opens().len(), 2);
+    assert!(f.fake.opens()[1].unattended.is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_harness_that_cannot_start_fails_the_step_with_its_reason() {
     let f = Fixture::new();
     f.fake.fail_next_open(Problem {

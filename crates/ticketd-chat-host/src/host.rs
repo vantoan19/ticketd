@@ -3,11 +3,11 @@
 
 mod automation_control;
 
-use automation_control::{Control, ReplyPayload, ReplyRoute, TakeOver};
+use automation_control::{Control, ReplyPayload, ReplyRoute, TakeoverStage};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, TryLockError};
 use std::time::Duration;
 
 use ticketd_core::{
@@ -342,6 +342,7 @@ pub struct UnconfirmedCleanup {
 pub(crate) struct Closed {
     /// Why its shutdown could not be confirmed, if it could not.
     unconfirmed: Option<String>,
+    settled: bool,
 }
 
 /// Outcome of calling [`ChatHost::end_owned_unattended`], preserving whether this
@@ -450,6 +451,7 @@ struct Inner {
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     usage_cache: Arc<UsageCache>,
     chats: Mutex<HashMap<String, CommandSender>>,
+    journal_rebind: RwLock<()>,
     /// The settings of each Chat that is running unattended, read when its
     /// supervisor starts.
     unattended: Mutex<HashMap<String, Arc<UnattendedChat>>>,
@@ -746,6 +748,7 @@ impl ChatHost {
                     .collect(),
                 usage_cache: Arc::new(UsageCache::default()),
                 chats: Mutex::new(HashMap::new()),
+                journal_rebind: RwLock::new(()),
                 unattended: Mutex::new(HashMap::new()),
                 automation_control: Control::default(),
                 closing_agents: Mutex::new(HashMap::new()),
@@ -997,7 +1000,8 @@ impl ChatHost {
         change: Option<ChatInputChange>,
     ) -> Result<ChatInputReceipt, HostError> {
         self.serving()?;
-        self.refresh_journal_workspace()?;
+        self.route_io(|host| host.refresh_journal_workspace())
+            .await?;
         let generation = self.workspace_generation();
         if self.check_agent_cleanup(chat_id).is_err()
             && let Some(command_id) = command_id
@@ -1037,7 +1041,10 @@ impl ChatHost {
                     ReplyRoute::Saved(receipt) => return Ok(*receipt),
                     ReplyRoute::Ordinary(payload) => payload,
                 };
-                (self.sender_for(chat_id, Some(generation), false)?, payload)
+                (
+                    self.routed_sender(chat_id, Some(generation), false).await?,
+                    payload,
+                )
             };
         let ReplyPayload {
             attachments,
@@ -1124,6 +1131,7 @@ impl ChatHost {
             if started
                 && let Some(Closed {
                     unconfirmed: Some(reason),
+                    ..
                 }) = closed
             {
                 unconfirmed.push(UnconfirmedCleanup {
@@ -1256,7 +1264,8 @@ impl ChatHost {
         chat_id: &str,
         settings: StartSettings,
     ) -> Result<(), HostError> {
-        self.sender(chat_id)?
+        self.routed_sender(chat_id, None, false)
+            .await?
             .send(Command::StartWith(settings))
             .await
             .map_err(|_| HostError::Quitting)
@@ -1331,7 +1340,8 @@ impl ChatHost {
     /// Publishes Chat changes written directly through the core (title, links, folder,
     /// archive, restore) to attached views.
     pub async fn notify_changed(&self, chat_id: &str) -> Result<(), HostError> {
-        self.sender(chat_id)?
+        self.routed_sender(chat_id, None, false)
+            .await?
             .send(Command::Changed)
             .await
             .map_err(|_| HostError::Quitting)
@@ -1341,7 +1351,8 @@ impl ChatHost {
     /// new context with its next new turn, and a resumed one when it differs from what it
     /// was given. Views are told as for `notify_changed`.
     pub async fn links_changed(&self, chat_id: &str) -> Result<(), HostError> {
-        self.sender(chat_id)?
+        self.routed_sender(chat_id, None, false)
+            .await?
             .send(Command::LinksChanged)
             .await
             .map_err(|_| HostError::Quitting)
@@ -1432,9 +1443,12 @@ impl ChatHost {
         }
         for (chat_id, takeovers) in taking_over {
             for mut done in takeovers {
-                if timeout_at(deadline, done.wait_for(|finished| *finished))
-                    .await
-                    .is_err()
+                if timeout_at(
+                    deadline,
+                    done.wait_for(|stage| *stage != TakeoverStage::Pending),
+                )
+                .await
+                .is_err()
                     && !unconfirmed.iter().any(|warning| warning.chat_id == chat_id)
                 {
                     unconfirmed.push(UnconfirmedCleanup {
@@ -1506,7 +1520,7 @@ impl ChatHost {
         chat_id: &str,
         command: impl FnOnce(Reply<T>) -> Command,
     ) -> Result<T, HostError> {
-        Self::ask_sender(self.sender(chat_id)?, command).await
+        Self::ask_sender(self.routed_sender(chat_id, None, false).await?, command).await
     }
 
     async fn ask_sender<T>(
@@ -1524,16 +1538,30 @@ impl ChatHost {
     /// The Chat's supervisor, started on first use.
     // ponytail: supervisors and idle runtimes live until quit or trash; add an idle
     // timeout when the number of open harness processes becomes a cost.
+    #[cfg(test)]
     fn sender(&self, chat_id: &str) -> Result<CommandSender, HostError> {
         self.sender_for(chat_id, None, false)
     }
 
-    fn sender_after_take_over(
+    async fn routed_sender(
         &self,
-        gate: &TakeOver,
-        generation: u64,
+        chat_id: &str,
+        generation: Option<u64>,
+        takeover: bool,
     ) -> Result<CommandSender, HostError> {
-        self.sender_for(&gate.chat_id, Some(generation), true)
+        let chat_id = chat_id.to_owned();
+        self.route_io(move |host| host.sender_for(&chat_id, generation, takeover))
+            .await
+    }
+
+    pub(crate) async fn route_io<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(Self) -> Result<T, HostError> + Send + 'static,
+    ) -> Result<T, HostError> {
+        let host = self.clone();
+        tokio::task::spawn_blocking(move || operation(host))
+            .await
+            .map_err(|error| HostError::StorageFailed(error.to_string()))?
     }
 
     /// Checked with the route lock, so a restore cannot finish before this route
@@ -1553,13 +1581,27 @@ impl ChatHost {
     /// External replacement can leave this host alive at the same path. Before routing
     /// to the replacement, detach supervisors and recover its own generation.
     pub(crate) fn refresh_journal_workspace(&self) -> Result<(), HostError> {
+        let checking = match self.inner.journal_rebind.try_read() {
+            Ok(checking) => checking,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(TryLockError::WouldBlock) => return Err(HostError::Restoring),
+        };
         if !self.inner.persistence.needs_rebind()? {
             return Ok(());
         }
-        let mut chats = self.chats();
-        self.serving()?;
-        if self.inner.persistence.needs_rebind()? {
-            let mut workspace = self.workspace()?;
+        drop(checking);
+        let _rebind = self
+            .inner
+            .journal_rebind
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !self.inner.persistence.needs_rebind()? {
+            return Ok(());
+        }
+        let mut workspace = self.workspace()?;
+        {
+            let mut chats = self.chats();
+            self.serving()?;
             self.inner
                 .lifecycle
                 .workspace_generation
@@ -1573,8 +1615,8 @@ impl ChatHost {
             }
             self.inner.automation_control.clear();
             self.closing_agents().clear();
-            self.inner.persistence.resume_on_workspace(&mut workspace)?;
         }
+        self.inner.persistence.resume_on_workspace(&mut workspace)?;
         Ok(())
     }
 
@@ -1751,17 +1793,14 @@ impl ChatHost {
         chat_id: &str,
         unattended: Arc<UnattendedChat>,
     ) -> Result<bool, HostError> {
-        // A cleanup beginning after this check sees the registration. A run
-        // already ended cannot register later and remove an ordinary supervisor.
-        let _chats = self.chats();
         let generation = unattended.workspace_generation;
+        let opened = self.inner.persistence.workspace_opener(generation)();
+        // Checkout can wait for storage. Registration and cleanup must still
+        // check their ownership against the same set of routes.
+        let _chats = self.chats();
         if self.inner.lifecycle.stopping_for_workspace() {
             self.serving()?;
         }
-        if self.workspace_generation() != generation {
-            return Err(HostError::Restoring);
-        }
-        let opened = self.inner.persistence.workspace_opener(generation)();
         if self.workspace_generation() != generation {
             return Err(HostError::Restoring);
         }
@@ -1810,98 +1849,119 @@ impl ChatHost {
         owner: Option<&Arc<UnattendedChat>>,
         generation: Option<u64>,
     ) -> (bool, Option<Closed>) {
-        let (started, mut done) = {
-            let mut chats = self.chats();
-            if generation.is_some_and(|generation| self.workspace_generation() != generation) {
-                return (false, None);
-            }
-            let mut closing = self.closing_agents();
-            if let Some(done) = closing.get(chat_id) {
-                (false, done.clone())
-            } else {
-                let unattended = {
-                    let mut registered = self.unattended();
-                    if let Some(owner) = owner
-                        && !registered
-                            .get(chat_id)
-                            .is_some_and(|current| Arc::ptr_eq(current, owner))
-                    {
-                        return (false, None);
-                    }
-                    let Some(unattended) = registered.remove(chat_id) else {
-                        return (false, None);
-                    };
-                    unattended
-                };
-                // Chat Off already shut down this run's supervisor. The entry now
-                // may hold a person-driven supervisor or pending storage recovery.
-                if *unattended.turned_off.borrow() || self.inner.lifecycle.stopping_for_workspace()
-                {
-                    return (true, Some(Closed { unconfirmed: None }));
-                }
-                let commands = chats.remove(chat_id);
-                // This live Stop's takeover transaction sets its first Prompt aside.
-                let prompt_settled_by_takeover = owner.is_some() && why == StopReason::TakenOver;
-                let (finished, done) = watch::channel(None);
-                closing.insert(chat_id.to_owned(), done.clone());
-                let host = self.clone();
-                let chat_id = chat_id.to_owned();
-                let generation = self.workspace_generation();
-                tokio::spawn(async move {
-                    let shutdown = match &commands {
-                        Some(commands) => Self::close_unattended(commands, why).await,
-                        None => None,
-                    };
-                    if !prompt_settled_by_takeover
-                        && let Some(message_id) = unattended.first_message.get()
-                    {
-                        let saved = match unattended.shutdown_position().await {
-                            Ok(Some(position)) => host
-                                .wait_for_unattended_save(position, generation)
-                                .await
-                                .is_ok(),
-                            Err(_) => false,
-                            Ok(None) => true,
-                        };
-                        if saved {
-                            host.set_aside_first_prompt(&chat_id, message_id, why, generation)
-                                .await;
-                        }
-                    }
-                    // A RunEnded supervisor leaves its receiver open only when
-                    // Retry storage still needs its observed ending.
-                    if why == StopReason::RunEnded
-                        && shutdown.is_some()
-                        && let Some(commands) = commands.filter(|commands| !commands.is_closed())
-                    {
-                        let mut chats = host.chats();
-                        if host.workspace_generation() == generation
-                            && !host.inner.lifecycle.stopping_for_workspace()
-                        {
-                            chats.entry(chat_id.clone()).or_insert(commands);
-                        }
-                    }
-                    host.inner.board.notify(&chat_id);
-                    let mut closing = host.closing_agents();
-                    let cleanup = shutdown.flatten();
-                    let confirmed = cleanup.is_none();
-                    finished.send_replace(Some(Closed {
-                        unconfirmed: cleanup,
-                    }));
-                    // A later takeover also has to see an unconfirmed close.
-                    if confirmed
-                        && closing
-                            .get(&chat_id)
-                            .is_some_and(|current| current.same_channel(&finished.subscribe()))
-                    {
-                        closing.remove(&chat_id);
-                    }
-                });
-                (true, done)
-            }
+        let (started, done) = self.start_agent_close(chat_id, why, owner, generation);
+        let Some(mut done) = done else {
+            return (started, None);
         };
-        let result = done.wait_for(Option::is_some).await;
+        let result = done
+            .wait_for(|closed| closed.as_ref().is_some_and(|closed| closed.settled))
+            .await;
         (started, result.ok().and_then(|closed| closed.clone()))
+    }
+
+    fn start_agent_close(
+        &self,
+        chat_id: &str,
+        why: StopReason,
+        owner: Option<&Arc<UnattendedChat>>,
+        generation: Option<u64>,
+    ) -> (bool, Option<watch::Receiver<Option<Closed>>>) {
+        let mut chats = self.chats();
+        if generation.is_some_and(|generation| self.workspace_generation() != generation) {
+            return (false, None);
+        }
+        let mut closing = self.closing_agents();
+        if let Some(done) = closing.get(chat_id) {
+            (false, Some(done.clone()))
+        } else {
+            let unattended = {
+                let mut registered = self.unattended();
+                if let Some(owner) = owner
+                    && !registered
+                        .get(chat_id)
+                        .is_some_and(|current| Arc::ptr_eq(current, owner))
+                {
+                    return (false, None);
+                }
+                let Some(unattended) = registered.remove(chat_id) else {
+                    return (false, None);
+                };
+                unattended
+            };
+            // Chat Off already shut down this run's supervisor. The entry now
+            // may hold a person-driven supervisor or pending storage recovery.
+            if *unattended.turned_off.borrow() || self.inner.lifecycle.stopping_for_workspace() {
+                let (_, done) = watch::channel(Some(Closed {
+                    unconfirmed: None,
+                    settled: true,
+                }));
+                return (true, Some(done));
+            }
+            let commands = chats.remove(chat_id);
+            // This live Stop's takeover transaction sets its first Prompt aside.
+            let prompt_settled_by_takeover = owner.is_some() && why == StopReason::TakenOver;
+            let (finished, done) = watch::channel(None);
+            closing.insert(chat_id.to_owned(), done.clone());
+            let host = self.clone();
+            let chat_id = chat_id.to_owned();
+            let generation = self.workspace_generation();
+            tokio::spawn(async move {
+                let shutdown = match &commands {
+                    Some(commands) => Self::close_unattended(commands, why).await,
+                    None => None,
+                };
+                let closed = Closed {
+                    unconfirmed: shutdown.clone().flatten(),
+                    settled: false,
+                };
+                finished.send_replace(Some(closed.clone()));
+                if !prompt_settled_by_takeover
+                    && let Some(message_id) = unattended.first_message.get()
+                {
+                    let saved = match unattended.shutdown_position().await {
+                        Ok(Some(position)) => host
+                            .wait_for_unattended_save(position, generation)
+                            .await
+                            .is_ok(),
+                        Err(_) => false,
+                        Ok(None) => true,
+                    };
+                    if saved {
+                        host.set_aside_first_prompt(&chat_id, message_id, why, generation)
+                            .await;
+                    }
+                }
+                // A RunEnded supervisor leaves its receiver open only when
+                // Retry storage still needs its observed ending.
+                if why == StopReason::RunEnded
+                    && shutdown.is_some()
+                    && let Some(commands) = commands.filter(|commands| !commands.is_closed())
+                {
+                    let mut chats = host.chats();
+                    if host.workspace_generation() == generation
+                        && !host.inner.lifecycle.stopping_for_workspace()
+                    {
+                        chats.entry(chat_id.clone()).or_insert(commands);
+                    }
+                }
+                host.inner.board.notify(&chat_id);
+                let mut closing = host.closing_agents();
+                let confirmed = closed.unconfirmed.is_none();
+                finished.send_replace(Some(Closed {
+                    settled: true,
+                    ..closed
+                }));
+                // A later takeover also has to see an unconfirmed close.
+                if confirmed
+                    && closing
+                        .get(&chat_id)
+                        .is_some_and(|current| current.same_channel(&finished.subscribe()))
+                {
+                    closing.remove(&chat_id);
+                }
+            });
+            (true, Some(done))
+        }
     }
 
     async fn set_aside_first_prompt(
@@ -1930,10 +1990,12 @@ impl ChatHost {
 
     fn check_agent_cleanup(&self, chat_id: &str) -> Result<(), HostError> {
         if self.inner.automation_control.pending(chat_id)
-            || self
-                .closing_agents()
-                .get(chat_id)
-                .is_some_and(|closed| closed.borrow().is_none())
+            || self.closing_agents().get(chat_id).is_some_and(|closed| {
+                closed
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|closed| !closed.settled)
+            })
         {
             return Err(HostError::Working);
         }
@@ -2535,6 +2597,43 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn quit_does_not_wait_for_a_replacement_workspaces_locked_writer() {
+        let (dir, host, _, _) = running_automation(1);
+        let path = dir.path().join("workspace.sqlite3");
+        let backup = dir.path().join("before.sqlite3");
+        host.workspace().unwrap().backup(&backup).unwrap();
+        WorkspaceSession::for_file(&path)
+            .unwrap()
+            .exclusive(|path| Workspace::restore(path, &backup))
+            .unwrap();
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let generation = host.workspace_generation();
+        let reopening = host.clone();
+        let recovery = tokio::task::spawn_blocking(move || reopening.refresh_journal_workspace());
+        timeout(CLOSE_TIMEOUT, async {
+            while host.workspace_generation() == generation {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("journal recovery started");
+        assert!(!recovery.is_finished());
+
+        let quitting = tokio::spawn(async move { host.quit().await });
+        let stopped = timeout(Duration::from_secs(1), quitting).await;
+        writer.execute_batch("COMMIT").unwrap();
+        assert!(
+            stopped
+                .expect("Quit did not wait for recovery")
+                .unwrap()
+                .is_empty()
+        );
+        recovery.await.unwrap().unwrap();
     }
 
     #[tokio::test]

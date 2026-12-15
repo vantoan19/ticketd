@@ -125,11 +125,17 @@ impl ChatHost {
         unattended: Unattended,
         time_limit: Duration,
     ) -> Result<TurnEnd, HostError> {
-        self.refresh_journal_workspace()?;
+        self.route_io(|host| host.refresh_journal_workspace())
+            .await?;
         let generation = self.workspace_generation();
         let prompt_fence = self.prompt_fence(&unattended.run_id, generation);
         let unattended = UnattendedChat::new(unattended, prompt_fence, generation);
-        if !self.register_unattended(chat_id, unattended.clone())? {
+        let registration = unattended.clone();
+        let registering = chat_id.to_owned();
+        if !self
+            .route_io(move |host| host.register_unattended(&registering, registration))
+            .await?
+        {
             return Ok(TurnEnd::TakenOver);
         }
         let ended = self
@@ -167,7 +173,12 @@ impl ChatHost {
         // Subscribed before the send, so no step of the turn is missed.
         let mut changed = self.listen(chat_id);
         let mut turned_off = unattended.turned_off.subscribe();
-        let Some(agent) = self.unattended_sender(chat_id, unattended)? else {
+        let routing = chat_id.to_owned();
+        let owner = unattended.clone();
+        let Some(agent) = self
+            .route_io(move |host| host.unattended_sender(&routing, &owner))
+            .await?
+        else {
             return Ok(TurnEnd::TakenOver);
         };
         let (reply, sent) = oneshot::channel();
