@@ -120,19 +120,20 @@ test("a wide pane keeps the same wrapping property bar", async () => {
   ).toBeNull();
 });
 
-test("below a 560px pane the menu carries Copy and the position, and navigation stays in the header", async () => {
+test("the compact pane keeps Copy, position, and navigation in the header", async () => {
   renderDetails();
   resizePane(560);
   const header = screen.getByRole("banner");
   expect(
     within(header).getByRole("button", { name: "Copy reference" }),
   ).toBeTruthy();
-  expect(within(header).getByText("2 of 11 in progress")).toBeTruthy();
-  resizePane(559);
+  expect(within(header).getByText("2 / 11")).toBeTruthy();
+  resizePane(480);
   expect(
-    within(header).queryByRole("button", { name: "Copy reference" }),
-  ).toBeNull();
-  expect(within(header).queryByText("2 of 11 in progress")).toBeNull();
+    within(header).getByRole("button", { name: "Copy reference" }),
+  ).toBeTruthy();
+  expect(within(header).getByText("2 / 11")).toBeTruthy();
+  expect(within(header).getByText("2 of 11 in progress")).toBeTruthy();
   for (const name of [
     "Back to All tickets",
     "Previous ticket",

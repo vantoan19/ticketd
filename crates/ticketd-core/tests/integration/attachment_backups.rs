@@ -253,7 +253,7 @@ fn backup_racing_uploads_restores_only_identities_with_complete_bytes() {
             }
         })
     };
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     barrier.wait();
     let backups: Vec<_> = (0..4)
         .map(|i| {

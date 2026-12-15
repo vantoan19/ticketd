@@ -385,7 +385,7 @@ impl ExtensionRegistry {
         let path = folder.join("extensions");
         let registry = Self::new(path);
         #[cfg(debug_assertions)]
-        if std::env::var_os("TICKETD_TEST_WORKSPACE").is_some() {
+        if crate::test_workspace_env().is_some() {
             registry.set_log_dir(&folder.join("logs"));
             return Ok(registry);
         }

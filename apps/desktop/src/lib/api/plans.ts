@@ -316,12 +316,16 @@ export const plansClient = {
       requestId: crypto.randomUUID(),
     });
   },
-  async addEvidence(planId: string, input: EvidenceInput): Promise<Evidence> {
+  async addEvidence(
+    planId: string,
+    input: EvidenceInput,
+    requestId: string,
+  ): Promise<Evidence> {
     return evidenceSchema.parse(
       await invoke("add_plan_evidence", {
         planId,
         input,
-        requestId: crypto.randomUUID(),
+        requestId,
       }),
     );
   },
@@ -329,21 +333,26 @@ export const plansClient = {
     planId: string,
     id: string,
     input: EvidenceInput,
+    requestId: string,
   ): Promise<Evidence> {
     return evidenceSchema.parse(
       await invoke("edit_plan_evidence", {
         planId,
         id,
         input,
-        requestId: crypto.randomUUID(),
+        requestId,
       }),
     );
   },
-  async deleteEvidence(planId: string, id: string): Promise<void> {
+  async deleteEvidence(
+    planId: string,
+    id: string,
+    requestId: string,
+  ): Promise<void> {
     await invoke("delete_plan_evidence", {
       planId,
       id,
-      requestId: crypto.randomUUID(),
+      requestId,
     });
   },
   async setFile(

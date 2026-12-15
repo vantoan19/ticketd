@@ -231,6 +231,9 @@ pub struct ChatLive {
     pub opening: Option<ticketd_core::ChatSessionOrigin>,
     /// What steering does when a send would steer; `None` means a send queues.
     pub steering: Option<SteeringBehavior>,
+    /// Whether steering the running turn interrupts its tools. Unlike `steering`, a held
+    /// permission change does not clear it: a steer already running keeps what it does.
+    pub steering_interrupts_tools: bool,
     /// Whether a known model restriction rules an image out of the running turn.
     pub steering_images_refused: bool,
     /// A new turn was handed to the harness and nothing confirmed it yet.
@@ -269,6 +272,7 @@ impl ChatLive {
             waking: false,
             opening: None,
             steering: None,
+            steering_interrupts_tools: false,
             steering_images_refused: false,
             delivery_unconfirmed: false,
             saving: false,

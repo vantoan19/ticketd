@@ -123,10 +123,25 @@ export const commandSchema = z.discriminatedUnion("cmd", [
       text: z.string(),
       attachments: z.array(attachment).optional(),
       allow_active_turn: z.boolean().optional(),
+      /**
+       * A mid-turn steer: sent at priority `now`, so Claude Code aborts the running
+       * tools and starts it. It must also say it may join the active turn.
+       */
+      steer: z.boolean().optional(),
+      /**
+       * Steers the host ended its turn without, because Claude Code neither started
+       * nor dropped them in time. The bridge stops counting them as the turn's inputs
+       * so this one can start. They are not cancelled and never sent again.
+       */
+      abandon_steers: z.array(id).optional(),
     })
     .refine(
       ({ text, attachments }) => text.length > 0 || !!attachments?.length,
       "a message needs text or an attachment",
+    )
+    .refine(
+      ({ steer, allow_active_turn }) => !steer || allow_active_turn === true,
+      "a steer joins the active turn, so it needs allow_active_turn",
     ),
   z.strictObject({
     id,
@@ -337,6 +352,17 @@ type EventBody =
     }
   | { event: "input_handed_to_sdk"; generation: number; submission_id: string }
   | { event: "input_processing"; generation: number; submission_ids: string[] }
+  /**
+   * Claude Code (or Stop) dropped inputs before starting them: they were never read by a
+   * turn and are no longer unresolved. A cancel of an input that already started is not
+   * reported here.
+   */
+  | {
+      event: "input_rejected";
+      generation: number;
+      submission_ids: string[];
+      reason: "cancelled" | "discarded" | "refused";
+    }
   | {
       event: "delta";
       generation: number;
@@ -433,6 +459,8 @@ type EventBody =
       generation: number;
       receipt: boolean;
       still_queued_submission_ids: string[];
+      /** Inputs the interrupt cancelled before they started (`input_rejected` names them too). */
+      cancelled_submission_ids: string[];
     }
   | {
       event: "turn_result";
@@ -441,6 +469,8 @@ type EventBody =
       submission_ids: string[];
       unmatched_uuids: string[];
       pending_submission_ids: string[];
+      /** The pending inputs that are steers: a turn that still has one is not over. */
+      pending_steer_submission_ids: string[];
       subtype: string | null;
       is_error: boolean;
       result_text: string | null;

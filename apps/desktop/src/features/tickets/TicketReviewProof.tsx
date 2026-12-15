@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Separator } from "@/components/ui/separator";
-import { StatusLabel } from "@/components/ui/status-label";
+import { StatusDot } from "@/components/ui/status-dot";
 import {
   Popover,
   PopoverContent,
@@ -12,15 +12,19 @@ import {
 import {
   CheckCheck,
   ChevronDown,
-  Files,
+  ChevronUp,
+  File,
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
   GitPullRequest,
 } from "lucide-react";
 import type { Evidence } from "@/lib/api/client";
+import { plural } from "@/lib/format";
 import { useOpenTicket } from "./open-ticket";
 import { SourceLink } from "./SourceLink";
+
+const openCheckLimit = 2;
 
 const evidenceIcons = {
   pull_request: GitPullRequest,
@@ -42,25 +46,57 @@ export function TicketReviewProof({
   openChecks: string[];
 }) {
   const { value } = useOpenTicket("evidence");
+  const [showAllChecks, setShowAllChecks] = useState(false);
+  const openCheckListId = useId();
   if (review) {
+    const uniqueOpenChecks = Array.from(new Set(openChecks));
+    const hiddenCheckCount = Math.max(
+      0,
+      uniqueOpenChecks.length - openCheckLimit,
+    );
+    const shownChecks = showAllChecks
+      ? uniqueOpenChecks
+      : uniqueOpenChecks.slice(0, openCheckLimit);
     const evidence = value?.total ? value : null;
-    if (!evidence && !openChecks.length) return null;
+    if (!evidence && !uniqueOpenChecks.length) return null;
     return (
-      <div className="ticket-decision-row ticket-report-proof">
-        {openChecks.length > 0 && (
-          <ul className="grid min-w-0 flex-1 gap-1" aria-label="Open checks">
-            {openChecks.map((check, index) => (
-              <li key={index}>
-                <StatusLabel
-                  tone="attention"
-                  size="caption"
-                  className="whitespace-normal wrap-anywhere"
+      <div className="ticket-decision-row ticket-report-proof" data-review="">
+        {uniqueOpenChecks.length > 0 && (
+          <div className="ticket-open-checks grid gap-1.5">
+            <ul
+              id={openCheckListId}
+              className="grid min-w-0 gap-1.5"
+              aria-label="Open checks"
+            >
+              {shownChecks.map((check) => (
+                <li key={check}>
+                  <StatusDot tone="attention" size={6} />
+                  <span>{check}</span>
+                </li>
+              ))}
+            </ul>
+            {hiddenCheckCount > 0 && (
+              <div className="ticket-open-checks-toggle">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="quiet-disclosure"
+                  aria-expanded={showAllChecks}
+                  aria-controls={openCheckListId}
+                  onClick={() => setShowAllChecks((was) => !was)}
                 >
-                  {check}
-                </StatusLabel>
-              </li>
-            ))}
-          </ul>
+                  {showAllChecks ? (
+                    <ChevronUp aria-hidden="true" />
+                  ) : (
+                    <ChevronDown aria-hidden="true" />
+                  )}
+                  {showAllChecks
+                    ? "Show fewer checks"
+                    : `+${plural(hiddenCheckCount, "more open check")}`}
+                </Button>
+              </div>
+            )}
+          </div>
         )}
         {evidence && (
           <ReviewEvidence evidence={evidence} onEvidence={onEvidence} />
@@ -150,7 +186,7 @@ function ReviewEvidence({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="compact" className="ms-auto">
-          <Files aria-hidden="true" data-icon="inline-start" />
+          <File aria-hidden="true" data-icon="inline-start" />
           Evidence {evidence.total}
           <ChevronDown aria-hidden="true" data-icon="inline-end" />
         </Button>

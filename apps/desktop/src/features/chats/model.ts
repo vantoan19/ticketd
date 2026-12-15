@@ -1349,17 +1349,21 @@ export function asStarting(
 }
 
 /**
- * The composer's send button. Its word is set by the turn, never by what is
- * typed or by a request: `send` with no turn running (or to answer an open
- * question from the message box), `steer` while a turn runs that the harness
- * can steer, `queue` while one runs that it cannot.
+ * New Chat uses `start`. In a conversation the turn determines the primary
+ * action: `send` when idle or answering a question, `queue` during a turn.
+ * Steering is an explicit action, available when `steers` is true.
  */
 export type ComposerControls = {
-  send: "send" | "steer" | "queue";
+  send: "start" | "send" | "queue";
   /** Enter, or a click, does what the word says. */
   enabled: boolean;
-  /** Cmd/Ctrl+Enter queues instead. Only while a turn runs. */
+  /** The message can queue. Only while a turn runs. */
   queues?: boolean;
+  /**
+   * The harness can steer what is typed: Cmd/Ctrl+Enter and the caret's Steer
+   * now reach the running turn. Absent when the turn cannot be steered.
+   */
+  steers?: boolean;
   /** What steering does, or why the message waits: the button's tooltip. */
   effect?: string;
 };
@@ -1367,6 +1371,25 @@ export type ComposerControls = {
 export function canSteer(chat: ChatState, hasImages = false) {
   return (
     chat.steering.available && !(hasImages && chat.steering.images_refused)
+  );
+}
+
+/**
+ * The first queued message that Steer can send into the running turn. A
+ * command starts a turn of its own and the host refuses to steer it, so it is
+ * passed over rather than chosen again on every press.
+ */
+export function steerableQueued(chat: ChatState) {
+  return chat.queue.find(
+    (queued) =>
+      !queued.editing &&
+      !queued.text.trimStart().startsWith("/") &&
+      canSteer(
+        chat,
+        queued.attachments?.some((file) =>
+          file.media_type.startsWith("image/"),
+        ),
+      ),
   );
 }
 
@@ -1401,9 +1424,10 @@ export function composerControls(
             : `${chat.harness.name} can't steer, so this waits for the turn to end.`,
     };
   return {
-    send: "steer",
-    enabled: typed && !blocked,
+    send: "queue",
+    enabled: typed,
     queues: typed,
+    steers: !blocked,
     ...(chat.steering.effect && { effect: chat.steering.effect }),
   };
 }
@@ -1447,12 +1471,22 @@ export function requestLabel(
   asker?: string,
 ) {
   if (request.request === "question") return request.subject || request.title;
-  const by = asker ? `${cutTitle(asker)} ` : "";
+  const heading = approvalTitleParts(request.title, asker)
+    .filter(Boolean)
+    .join(" ");
   if (request.ticketd?.length)
-    return `${by}${request.title} ${partsText(ticketdParts(request.ticketd, 2, name, true))}`;
-  return request.subject
-    ? `${by}${request.title} ${request.subject}`
-    : `${by}${request.title}`;
+    return `${heading} ${partsText(ticketdParts(request.ticketd, 2, name, true))}`;
+  return request.subject ? `${heading} ${request.subject}` : heading;
+}
+
+/** Keep the agent name and request separate so the name can remain a link. */
+export function approvalTitleParts(
+  title: string,
+  asker?: string,
+): [asker: string | undefined, title: string | undefined] {
+  if (!asker) return [undefined, title];
+  if (title.trim() === asker.trim()) return [title.trim(), undefined];
+  return [cutTitle(asker), title];
 }
 
 /** A sub-agent's title as a request names it: cut at about 40 characters. */
@@ -1492,8 +1526,9 @@ export function composerPlaceholder(
   const harness = chat.harness.name;
   if (!turnRuns(chat) || chat.stopping) return `Message ${harness}`;
   if (answering) return "Answer, or pick above";
-  if (!canSteer(chat, hasImages)) return `Queue for ${harness}`;
-  return afterDeny ? `Tell ${harness} what to do instead` : `Steer ${harness}`;
+  if (afterDeny && canSteer(chat, hasImages))
+    return `Tell ${harness} what to do instead`;
+  return `Queue for ${harness}`;
 }
 
 export type NoticeAction =
@@ -1937,4 +1972,16 @@ export function markerText(
     case "warning":
       return item.message ?? "";
   }
+}
+
+/** Shared stop/failure wording for StopMarker & Find in Chat across main and sub-agent views. */
+export function stopMarkerText(
+  item: ItemOf<"marker">,
+  harness: string,
+  detailShown: boolean,
+  inSubAgent = false,
+): string {
+  const words = markerText(item, harness, detailShown);
+  if (!inSubAgent || item.reason === "sub_agents_stopped") return words;
+  return words.replace("This turn failed.", "This sub-agent failed.");
 }

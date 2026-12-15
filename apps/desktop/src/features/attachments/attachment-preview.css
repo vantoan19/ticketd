@@ -74,6 +74,34 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.dialog-shell-form:has(.merge-attachment-dialog) > .dialog-shell-footer {
+  background: var(--muted);
+}
+
+.merge-attachment-dialog > [data-slot="search-input"] {
+  width: 100%;
+}
+
+.merge-attachment-dialog .file-thumb {
+  width: 32px;
+  height: 32px;
+}
+
+.merge-attachment-dialog [data-state="checked"] .merge-attachment-dialog-radio {
+  border-color: var(--ring);
+  background: var(--ring);
+}
+
+.attachment-preview:has(.view-bar-dock) > .ui-status-line-slot[data-inside] {
+  bottom: 64px;
+}
+
+.attachment-preview:not([data-overlay-details]):has(.attachment-preview-details)
+  > .ui-status-line-slot[data-inside] {
+  left: calc((100% - 280px) / 2);
+  max-width: min(480px, calc(100% - 296px));
+}
+
 .attachment-preview-actions {
   display: flex;
   flex: none;
@@ -97,30 +125,30 @@
   }
 }
 /* Keep the file name and home above the full toolbar on narrow previews. */
-.attachment-preview
+.attachment-preview:not([data-narrow-toolbar])
   > .ui-pane-header[data-collapsed]:has(.attachment-preview-actions) {
   flex-wrap: wrap;
   height: auto;
   padding-block: 8px;
 }
-.attachment-preview
+.attachment-preview:not([data-narrow-toolbar])
   > .ui-pane-header[data-collapsed]:has(.attachment-preview-actions)
   > .ui-pane-header-actions {
   flex-basis: 100%;
   min-width: 0;
   justify-content: flex-end;
 }
-.attachment-preview
+.attachment-preview:not([data-narrow-toolbar])
   > .ui-pane-header[data-collapsed]
   .attachment-preview-actions {
   flex-wrap: wrap;
   max-width: 100%;
   justify-content: flex-end;
 }
-/* The compact viewer needs a full title row before the pane itself collapses. */
+/* Keep the wider set of non-managed actions reachable at narrow widths. */
 @media (max-width: 520px) {
   [data-attachment-viewer]
-    .attachment-preview
+    .attachment-preview:not([data-narrow-toolbar])
     > .ui-pane-header:has(.attachment-preview-actions) {
     flex-wrap: wrap;
     align-content: center;
@@ -129,22 +157,28 @@
     padding-block: 8px;
   }
   [data-attachment-viewer]
-    .attachment-preview
+    .attachment-preview:not([data-narrow-toolbar])
     > .ui-pane-header
     > .ui-pane-header-actions {
     flex-basis: 100%;
     min-width: 0;
   }
-  [data-attachment-viewer] .attachment-preview-actions {
+  [data-attachment-viewer]
+    .attachment-preview:not([data-narrow-toolbar])
+    .attachment-preview-actions {
     flex: 1;
     flex-wrap: wrap;
     max-width: 100%;
     justify-content: flex-end;
   }
-  [data-attachment-viewer] .attachment-preview-browse {
+  [data-attachment-viewer]
+    .attachment-preview:not([data-narrow-toolbar])
+    .attachment-preview-browse {
     margin-inline-end: auto;
   }
-  [data-attachment-viewer] .attachment-preview-browse::after {
+  [data-attachment-viewer]
+    .attachment-preview:not([data-narrow-toolbar])
+    .attachment-preview-browse::after {
     display: none;
   }
 }
@@ -254,6 +288,221 @@
 }
 .attachment-preview-details > h3 {
   margin-block-end: 22px;
+}
+
+.attachment-preview-details.attachment-history {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.attachment-history-heading {
+  flex: none;
+  padding: 12px 16px 0;
+}
+
+.attachment-history-tabs {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+
+.attachment-preview-details > .attachment-history-tabs {
+  margin-block-end: 16px;
+}
+
+.attachment-history-tabs [data-slot="button"] {
+  height: 24px;
+  border-radius: var(--radius-segment);
+  color: var(--muted-foreground);
+}
+
+.attachment-history-tabs [aria-selected="true"] {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.attachment-history-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 8px 12px;
+}
+
+.attachment-history-entry [data-slot="button"][aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.attachment-history .attachment-history-day {
+  margin: 8px 8px 4px;
+}
+
+.attachment-history-entry [data-slot="button"] {
+  width: 100%;
+  height: auto;
+  min-height: 54px;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.attachment-history-entry + .attachment-history-entry {
+  margin-block-start: 2px;
+}
+
+.attachment-history-entry [aria-expanded="true"] > svg:last-child {
+  transform: rotate(90deg);
+}
+
+.attachment-history-folded {
+  margin-inline-start: 16px;
+}
+
+.attachment-history-entry [data-slot="button"] > span,
+.attachment-history-gap > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.attachment-history-gap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+}
+
+.attachment-history-empty {
+  margin: 12px 8px;
+}
+
+.attachment-history-loading {
+  padding-block-start: 28px;
+}
+
+.attachment-history-loading > div,
+.attachment-history-failure {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+}
+
+.attachment-history-loading span {
+  width: 96px;
+  height: 16px;
+  border-radius: var(--radius-segment);
+  background: var(--accent);
+}
+
+.attachment-history-loading span + span {
+  width: 160px;
+  height: 12px;
+}
+
+.attachment-history-failure > button {
+  justify-self: start;
+}
+
+.attachment-history-footer {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 12px 16px;
+  border-block-start: 1px solid var(--border);
+  background: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  text-wrap: pretty;
+}
+
+.attachment-history-footer > p {
+  margin: 0;
+}
+
+.attachment-history-footer > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.attachment-history-footer [data-slot="button"] {
+  height: 32px;
+  font-size: 14px;
+}
+
+.attachment-version-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px;
+  border-block-end: 1px solid var(--border);
+}
+
+.attachment-version-banner > span {
+  flex: 1;
+}
+
+.attachment-comparison {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.attachment-comparison-pair {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(12px, 2.4vw, 22px);
+  min-height: 0;
+  padding: 24px clamp(16px, 3.1vw, 44px) 62px;
+}
+
+.attachment-comparison figure {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+}
+
+.attachment-comparison figcaption {
+  flex: none;
+  width: min(100%, var(--comparison-image-width, 100%));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-comparison img {
+  display: block;
+  width: var(--comparison-image-width, 100%);
+  max-width: none;
+}
+
+.attachment-comparison-image {
+  width: min(100%, var(--comparison-image-width, 100%));
+  min-height: 0;
+  overflow: auto;
+}
+
+.attachment-preview[data-overlay-details]:has(.attachment-history)
+  .view-bar-dock {
+  visibility: hidden;
 }
 
 .attachment-preview-tags {

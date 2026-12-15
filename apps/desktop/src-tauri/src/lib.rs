@@ -9,6 +9,7 @@ mod background_task_output;
 mod chat_clipboard;
 mod chat_commands;
 mod chat_drop;
+mod chat_git;
 mod chat_reports;
 mod chat_ticketd;
 mod chat_view;
@@ -1448,7 +1449,11 @@ fn add_evidence(
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::AddEvidence { reference, input },
+                WriteRequest::AddEvidence {
+                    reference,
+                    input,
+                    force_new: false,
+                },
             )
         })
         .map_err(BridgeFailure::from)?
@@ -1487,7 +1492,27 @@ fn delete_evidence(reference: String, id: String, request_id: String) -> Result<
         .and_then(|mut w| {
             w.write(
                 Some(&request_id),
-                WriteRequest::DeleteEvidence { reference, id },
+                WriteRequest::DeleteEvidence {
+                    reference,
+                    id,
+                    retain_for_undo: true,
+                },
+            )
+        })
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn undo_evidence_removal(deletion_request_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            let request_id = format!("undo-evidence-{deletion_request_id}");
+            w.write(
+                Some(&request_id),
+                WriteRequest::UndoEvidenceRemoval {
+                    deletion_request_id,
+                },
             )
         })
         .map(|_| ())
@@ -2463,7 +2488,7 @@ async fn source_check_connection(
 ) -> Result<ticketd_core::source::ConnectionInfo, SourceFailure> {
     source_task(sources, move |registry| {
         let engine = registry.engine()?;
-        let workspace = open_workspace()?;
+        let mut workspace = open_workspace()?;
         Ok(
             workspace.check_source_connection(
                 &engine,
@@ -3402,6 +3427,16 @@ pub fn run() -> Result<(), tauri::Error> {
             attachment_commands::attachment_uri,
             attachment_commands::resolve_attachment_uri,
             attachment_commands::attachment_preview,
+            attachment_commands::attachment_history,
+            attachment_commands::merge_attachment,
+            attachment_commands::undo_attachment_merge,
+            attachment_commands::duplicate_attachment_groups,
+            attachment_commands::merge_duplicate_attachment_group,
+            attachment_commands::update_attachment_content,
+            attachment_commands::keep_attachment_version,
+            attachment_commands::restore_attachment_version,
+            attachment_commands::undo_attachment_content,
+            attachment_commands::attachment_version_uri,
             attachment_commands::attachment_html,
             html_preview::open_html_preview,
             html_preview::close_html_preview,
@@ -3583,6 +3618,7 @@ pub fn run() -> Result<(), tauri::Error> {
             plan_record_commands::mark_plan_updates_read,
             edit_evidence,
             delete_evidence,
+            undo_evidence_removal,
             ticket_backlinks,
             ticket_mention_passages,
             ticket_document_mentions,
@@ -3687,6 +3723,9 @@ pub fn run() -> Result<(), tauri::Error> {
             chat_commands::chat_read_local_image,
             chat_commands::chat_file_diff,
             chat_commands::chat_open_folder,
+            chat_commands::chat_git_status,
+            chat_commands::chat_git_commit,
+            chat_commands::chat_git_open_pr,
             worktree_storage_commands::worktree_storage_list,
             worktree_storage_commands::worktree_storage_measure,
             worktree_storage_commands::worktree_storage_open_folder,
@@ -3755,7 +3794,8 @@ pub fn run() -> Result<(), tauri::Error> {
             sync_commands::sync_devices,
             sync_commands::set_sync_settings,
             sync_commands::attachment_availability,
-            sync_commands::download_attachment
+            sync_commands::download_attachment,
+            sync_commands::download_attachment_revision
         ]))
         .build(context)?;
     // The log folder is named for the app's identifier, which only a built app knows. The

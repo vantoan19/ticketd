@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
+import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { spring } from "@/lib/motion-tokens";
 
@@ -104,6 +105,7 @@ function useResizing(expanded: boolean): boolean {
 }
 
 function DialogContent({
+  ref,
   className,
   children,
   showCloseButton = true,
@@ -143,7 +145,7 @@ function DialogContent({
 }) {
   const opener = React.useContext(DialogInvocation);
   const resizing = useResizing(expanded);
-  const focus = useFocusReturn(
+  const { focusOpener, ...focus } = useFocusReturn(
     returnFocus,
     {
       ...(onOpenAutoFocus && { onOpenAutoFocus }),
@@ -152,10 +154,12 @@ function DialogContent({
     opener,
     resolveReturnFocus,
   );
+  const contentRef = useClosingOverlayRef(ref, focusOpener);
   return (
     <DialogPortal data-slot="dialog-portal">
       {overlay && <DialogOverlay data-surface={surface} />}
       <DialogPrimitive.Content
+        ref={contentRef}
         data-slot="dialog-content"
         data-size={size ?? "default"}
         data-surface={surface}

@@ -4,7 +4,13 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 use rusqlite::{Connection, params};
 use uuid::Uuid;
 
-use crate::{Attachment, Error, Workspace};
+use crate::{Attachment, AttachmentRevision, Error, Workspace, attachment_revisions};
+
+pub(crate) fn attachment_reference(target: &str) -> (&str, Option<&str>) {
+    target
+        .split_once('~')
+        .map_or((target, None), |(id, version)| (id, Some(version)))
+}
 
 pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
     tx.execute_batch(
@@ -34,6 +40,10 @@ pub(crate) fn workspace_id(tx: &Connection) -> Result<String, Error> {
         [],
         |r| r.get(0),
     )?)
+}
+
+fn uri_prefix(tx: &Connection) -> Result<String, Error> {
+    Ok(format!("ticketd://attachment/{}/", workspace_id(tx)?))
 }
 
 /// Assigns a fresh Workspace attachment identifier when cloning an empty Workspace template.
@@ -89,7 +99,7 @@ fn index_content(
     if !crate::backup::table_exists(tx, "embedded_attachments")? {
         return Ok(());
     }
-    let prefix = format!("ticketd://attachment/{}/", workspace_id(tx)?);
+    let prefix = uri_prefix(tx)?;
     let mut previous = tx.prepare("SELECT uri FROM embedded_attachments WHERE source_id=?1")?;
     let previous = previous
         .query_map([source_id], |r| r.get::<_, String>(0))?
@@ -97,10 +107,17 @@ fn index_content(
     let next = destinations(markdown);
     for uri in &next {
         let id = uri.strip_prefix(&prefix);
-        if let Some(id) = id.filter(|_| validate_new && !previous.contains(uri)) {
+        if let Some(target) = id.filter(|_| validate_new && !previous.contains(uri)) {
+            let (id, version) = attachment_reference(target);
             let file = crate::attachments::read_attachment(tx, id)?;
-            crate::attachment_cleanup::restore_reference(tx, id)?;
+            let file = match version {
+                Some(version) => {
+                    attachment_revisions::kept_revision(tx, &file, version)?.snapshot(file)
+                }
+                None => file,
+            };
             crate::attachments::validate_attachment_reference(tx, &file)?;
+            crate::attachment_cleanup::restore_reference(tx, id)?;
         }
     }
     // Retain the order in which unchanged links were added. A removed link gets a
@@ -112,7 +129,9 @@ fn index_content(
         )?;
     }
     for uri in next {
-        let id = uri.strip_prefix(&prefix);
+        let id = uri
+            .strip_prefix(&prefix)
+            .map(|target| attachment_reference(target).0);
         tx.execute(
             "INSERT INTO embedded_attachments(source_id, uri, attachment_id)
              VALUES (?1, ?2, (SELECT id FROM attachments WHERE id=?3))
@@ -134,27 +153,45 @@ impl Workspace {
     pub fn attachment_uri(&self, id: &str) -> Result<String, Error> {
         let file = self.attachment(id)?;
         crate::attachments::validate_attachment_reference(&self.connection, &file)?;
-        Ok(format!(
-            "ticketd://attachment/{}/{id}",
-            workspace_id(&self.connection)?
-        ))
+        Ok(format!("{}{id}", uri_prefix(&self.connection)?))
+    }
+
+    /// The exact immutable payload of a kept version in this Workspace.
+    pub fn attachment_version_uri(&self, id: &str, version: &str) -> Result<String, Error> {
+        let file = self.attachment(id)?;
+        let kept = attachment_revisions::kept_revision(&self.connection, &file, version)?;
+        crate::attachments::validate_attachment_reference(&self.connection, &kept.snapshot(file))?;
+        Ok(format!("{}{id}~{version}", uri_prefix(&self.connection)?))
     }
 
     /// Foreign workspace URIs never resolve against this workspace's file IDs.
     pub fn resolve_attachment_uri(&self, uri: &str) -> Result<Attachment, Error> {
-        let prefix = format!("ticketd://attachment/{}/", workspace_id(&self.connection)?);
+        Ok(self.resolve_attachment_reference(uri)?.0)
+    }
+
+    pub fn resolve_attachment_reference(
+        &self,
+        uri: &str,
+    ) -> Result<(Attachment, Option<AttachmentRevision>), Error> {
+        let prefix = uri_prefix(&self.connection)?;
         let id = uri.strip_prefix(&prefix).ok_or_else(|| {
             Error::Attachment(
                 "this link belongs to another workspace; open it in its owning workspace".into(),
             )
         })?;
-        self.attachment(id)
+        let (id, version) = attachment_reference(id);
+        let file = self.attachment(id)?;
+        if let Some(version) = version {
+            let kept = attachment_revisions::kept_revision(&self.connection, &file, version)?;
+            return Ok((kept.snapshot(file), Some(kept.entry)));
+        }
+        Ok((file, None))
     }
 
     /// Derived inline uses only; excludes direct associations and linked Documents.
     pub fn embedded_attachments(&self, source_id: &str) -> Result<Vec<Attachment>, Error> {
         self.read(|_| {
-        let mut statement = self.connection.prepare("SELECT attachment_id FROM embedded_attachments WHERE source_id=?1 AND attachment_id IS NOT NULL ORDER BY attachment_id")?;
+            let mut statement = self.connection.prepare("SELECT DISTINCT attachment_id FROM embedded_attachments WHERE source_id=?1 AND attachment_id IS NOT NULL ORDER BY attachment_id")?;
         let ids = statement
             .query_map([source_id], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;

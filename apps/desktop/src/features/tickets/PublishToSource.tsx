@@ -122,9 +122,13 @@ export function LocalPublication({
 export function PublicationNotice({
   ticket,
   refresh,
+  primary = true,
+  hidden = false,
 }: {
   ticket: Ticket;
   refresh: () => Promise<void>;
+  primary?: boolean;
+  hidden?: boolean;
 }) {
   const { entries } = useSources();
   const [publishing, setPublishing] = useState<PublicationRetryTarget | null>(
@@ -143,7 +147,7 @@ export function PublicationNotice({
         refresh={refresh}
       />
     );
-  if (!attempt || attempt.state !== "unresolved") return null;
+  if (!attempt || attempt.state !== "unresolved" || hidden) return null;
   return (
     <Alert
       tone="attention"
@@ -164,6 +168,7 @@ export function PublicationNotice({
       </AlertDescription>
       <ReviewBody
         inline
+        primary={primary}
         attempt={attempt}
         close={(retry) => {
           if (retry) setPublishing(retry);

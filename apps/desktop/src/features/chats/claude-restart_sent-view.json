@@ -28,7 +28,8 @@
     "steering": {
       "available": true,
       "images_refused": false,
-      "effect": "Joins after the current tool finishes"
+      "effect": "Joins after the current tool finishes",
+      "interrupts_tools": false
     },
     "stopping": false,
     "links": [],

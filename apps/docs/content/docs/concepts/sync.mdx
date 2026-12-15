@@ -19,6 +19,8 @@ A Workspace connects to one storage backend at a time: **Google Drive** or **S3*
 
 Workspace sync is separate from attaching an external Google Drive reference to a ticket or Document. A Drive file reference points to the live remote file under the opening user's permissions.
 
+Files uploaded to Google Drive have read-only content in ticketd. Open those files in Drive to edit them. Workspace-stored files support in-place replacement and history when their Workspace syncs through Google Drive.
+
 ## Sync with S3
 
 Workspace sync can use an S3 bucket you own through your existing AWS CLI profile. ticketd never stores AWS secrets.

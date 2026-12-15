@@ -125,7 +125,7 @@ test("Recent puts same-day files from one home in a stack under local day headin
 
 async function filesMenu() {
   const trigger = await screen.findByRole("button", {
-    name: "Display",
+    name: "More library actions",
   });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
   return screen.findByRole("menu");
@@ -815,7 +815,13 @@ test("renaming the open file updates the name its place keeps for Settings' way 
   render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   fireEvent.click(await screen.findByRole("button", { name: "Old name.pdf" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Rename…" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "More actions" }),
+    {
+      key: "ArrowDown",
+    },
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   fireEvent.change(
     await screen.findByRole("textbox", { name: "Display name" }),
     { target: { value: "New name.pdf" } },
@@ -1120,10 +1126,13 @@ test("Files restores focus to the tag group occurrence that opened the file afte
   });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "dual-tag.pdf" });
-  fireEvent.pointerDown(screen.getByRole("button", { name: "Display" }), {
-    button: 0,
-    ctrlKey: false,
-  });
+  fireEvent.pointerDown(
+    screen.getByRole("button", { name: "More library actions" }),
+    {
+      button: 0,
+      ctrlKey: false,
+    },
+  );
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Group by tag" }),
   );

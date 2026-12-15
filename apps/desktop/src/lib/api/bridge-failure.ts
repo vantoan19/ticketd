@@ -51,6 +51,7 @@ export const failureCodes = [
   "rate_limited",
   "unavailable",
   "extension_crash_limit",
+  "extension_timeout_limit",
   "refresh_canceled",
   "protocol",
   "unsupported",

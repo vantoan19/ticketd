@@ -4,21 +4,26 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { LatestUpdate } from "@/lib/api/progress";
 import type { Ticket } from "@/lib/api/client";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { InboxTriageCard } from "./InboxTriageCard";
 import {
   InboxTriageContext,
   type TriageSelection,
 } from "./inbox-triage-context";
+import { TicketNavigation } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import type { Entry } from "./inboxModel";
 import { onTicketUpdate } from "./activity-composer-request";
 import { ariaKeyShortcuts } from "@/lib/shortcuts";
+import type { StatusLine } from "@/components/ui/use-status-line";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 const opener = vi.hoisted(() => ({
@@ -63,7 +68,12 @@ const entry = (over: Partial<Entry>): Entry => ({
   ...over,
 });
 
-function card(selected: Entry, record: Ticket): ReactNode {
+function card(
+  selected: Entry,
+  record: Ticket,
+  update: LatestUpdate | null = null,
+  show: StatusLine["show"] = () => {},
+): ReactNode {
   const selection: TriageSelection = { kind: "entry", entry: selected };
   return (
     <TestReads primed={{ ticket: record }}>
@@ -74,13 +84,13 @@ function card(selected: Entry, record: Ticket): ReactNode {
           ready: true,
           state: null,
           reportUnknownAnswer: () => {},
-          update: null,
+          update,
         }}
       >
         <InboxTriageContext
           value={{
             selection,
-            line: { show: () => {}, dismiss: () => {} },
+            line: { show, dismiss: () => {} },
             chatId: null,
             position: null,
             setPosition: () => {},
@@ -147,17 +157,20 @@ test("the triage card reads an Activity's Markdown brief as plain text", async (
 });
 
 test("an In review triage card uses Quiet Footer Flow with Mark read leading, Remind/Reply/Move to Done trailing, evidence links, and shortcuts", async () => {
-  const reviewTicket = ticket(false, { status: "In review" });
+  const reviewTicket = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "list_evidence")
       return [
         {
-          id: "ev-1",
-          kind: "pull_request",
-          name: "PR #42",
-          value: "https://github.com/acme/repo/pull/42",
-          created_at: "2026-12-01T10:00:00Z",
-          updated_at: "2026-12-01T10:00:00Z",
+          id: "ev-3",
+          kind: "verification",
+          name: "Lint",
+          value: "Clean",
+          created_at: "2026-12-01T10:10:00Z",
+          updated_at: "2026-12-01T10:10:00Z",
           editing_agent: "claude-code",
         },
         {
@@ -169,7 +182,18 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
           updated_at: "2026-12-01T10:05:00Z",
           editing_agent: "claude-code",
         },
+        {
+          id: "ev-1",
+          kind: "pull_request",
+          name: "Restore ownership checks on workflow updates",
+          value: "https://github.com/acme/repo/pull/42",
+          created_at: "2026-12-01T10:00:00Z",
+          updated_at: "2026-12-01T10:00:00Z",
+          editing_agent: "claude-code",
+        },
       ];
+    if (command === "classify_github_pull_request")
+      return { repository: "acme/repo", number: 42 };
     if (command === "show_ticket") return reviewTicket;
     if (command === "change_ticket") return { ...reviewTicket, status: "Done" };
     return undefined;
@@ -192,9 +216,23 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
 
     const region = screen.getByRole("region", { name: "Inbox triage" });
     const prButton = await within(region).findByRole("button", {
-      name: "PR #42",
+      name: "#42 · Restore ownership checks on workflow updates",
     });
-    expect(within(region).getByText("Vitest: 42 passed")).toBeTruthy();
+    expect(prButton.textContent).toBe("#42");
+    const proof = within(region).getByRole("group", {
+      name: "Review evidence",
+    });
+    expect(proof.contains(prButton)).toBe(true);
+    const verificationTrigger = within(proof).getByRole("group", {
+      name: "2 verification records",
+    });
+    expect(within(verificationTrigger).getByText("2")).toBeTruthy();
+    expect(verificationTrigger.tabIndex).toBe(0);
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    verificationTrigger.focus();
+    const verificationDetails = within(await screen.findByRole("tooltip"));
+    expect(verificationDetails.getByText("Vitest: 42 passed")).toBeTruthy();
+    expect(verificationDetails.getByText("Lint: Clean")).toBeTruthy();
     fireEvent.click(prButton);
     await vi.waitFor(() =>
       expect(opener.openUrl).toHaveBeenCalledWith(
@@ -242,7 +280,11 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
         "change_ticket",
         expect.objectContaining({
           reference: "T-KQ1",
-          patch: { status: "Done" },
+          patch: {
+            status: "Done",
+            expected_status: "In review",
+            expected_status_history_number: 42,
+          },
         }),
       ),
     );
@@ -284,4 +326,187 @@ test("an already-resolved review disables Move to Done while keeping Reply and M
     (screen.getByRole("button", { name: "Mark read" }) as HTMLButtonElement)
       .disabled,
   ).toBe(false);
+});
+
+test("Undo of Inbox completion is guarded by the returned completion revision", async () => {
+  const review = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
+  const done = { ...review, status: "Done", status_history_number: 50 };
+  const show = vi.fn<StatusLine["show"]>();
+  bridge.invoke.mockImplementation(
+    async (command: string, input?: { patch?: { status: string } }) => {
+      if (command === "show_ticket") return done;
+      if (command === "change_ticket") {
+        return input?.patch?.status === "Done" ? done : review;
+      }
+      return [];
+    },
+  );
+  render(
+    card(entry({ kind: "status", to_value: "In review" }), review, null, show),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Move to Done" }));
+  await vi.waitFor(() => expect(show).toHaveBeenCalled());
+  const undo = show.mock.lastCall?.[0].undo;
+  expect(undo).toBeTypeOf("function");
+  await act(async () => undo?.());
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "change_ticket",
+    expect.objectContaining({
+      reference: "T-KQ1",
+      patch: {
+        status: "In review",
+        expected_status: "Done",
+        expected_status_history_number: 50,
+      },
+    }),
+  );
+});
+
+test("T-UB731: In review entry uses paper for Move to Done while blockers remain and promotes once resolved", async () => {
+  const signal = fakeChangeSignal();
+  const openTicket = vi.fn();
+  const blockedTicket = ticket(false, {
+    status: "In review",
+    prerequisites: [
+      {
+        reference: "T-KQ2",
+        title: "Fix blocker first",
+        status: "Todo",
+        trashed: false,
+        unresolved: true,
+      },
+      {
+        reference: "T-KQ3",
+        title: "Already merged",
+        status: "Done",
+        trashed: false,
+        unresolved: false,
+      },
+    ],
+  });
+  let currentTicket: Ticket = blockedTicket;
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "show_ticket" ? currentTicket : [],
+  );
+  const reviewEntry = entry({
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+  });
+
+  render(
+    <TestReads primed={{ ticket: blockedTicket }} signal={signal}>
+      <TicketNavigation value={openTicket}>
+        <AgentContext
+          value={{
+            reference: blockedTicket.reference,
+            openedWithCard: false,
+            ready: true,
+            state: null,
+            reportUnknownAnswer: () => {},
+            update: null,
+          }}
+        >
+          <InboxTriageContext
+            value={{
+              selection: { kind: "entry", entry: reviewEntry },
+              line: { show: () => {}, dismiss: () => {} },
+              chatId: null,
+              position: null,
+              setPosition: () => {},
+              adjacent: () => {},
+              registerWalk: () => {},
+              choose: () => {},
+            }}
+          >
+            <InboxTriageCard />
+          </InboxTriageContext>
+        </AgentContext>
+      </TicketNavigation>
+    </TestReads>,
+  );
+
+  const done = await screen.findByRole("button", { name: "Move to Done" });
+  expect(done.getAttribute("data-variant")).toBe("paper");
+  expect((done as HTMLButtonElement).disabled).toBe(false);
+
+  const blockerBtn = screen.getByRole("button", {
+    name: "1 blocker still open",
+  });
+  expect(blockerBtn.getAttribute("data-variant")).toBe("attention");
+  fireEvent.click(blockerBtn);
+
+  const blockersDialog = within(
+    await screen.findByRole("dialog", { name: "Blockers" }),
+  );
+  expect(blockersDialog.getByText("1 of 2 still open")).toBeTruthy();
+  fireEvent.click(
+    blockersDialog.getByRole("button", { name: /Fix blocker first/ }),
+  );
+  expect(openTicket).toHaveBeenCalledWith("T-KQ2");
+
+  // Resolving all prerequisites live-promotes Move to Done to primary ink and removes the warning trigger.
+  currentTicket = {
+    ...blockedTicket,
+    prerequisites: blockedTicket.prerequisites.map((blocker) => ({
+      ...blocker,
+      status: "Done",
+      unresolved: false,
+    })),
+  };
+  await act(async () => {
+    signal.change();
+  });
+
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("button", { name: "Move to Done" })
+        .getAttribute("data-variant"),
+    ).toBe("default"),
+  );
+  expect(
+    screen.queryByRole("button", { name: "1 blocker still open" }),
+  ).toBeNull();
+});
+
+test("6D slim review triage strips Open checks prose from the preview summary", async () => {
+  bridge.invoke.mockResolvedValue([]);
+
+  render(
+    card(
+      entry({
+        kind: "status",
+        from_value: "In progress",
+        to_value: "In review",
+      }),
+      ticket(false, { status: "In review" }),
+      {
+        activity_id: "upd-open-checks",
+        brief: {
+          text: [
+            "Implemented the tray framing and focus ring.",
+            "",
+            "## Open checks",
+            "",
+            "- [ ] Verify macOS build",
+          ].join("\n"),
+          truncated: false,
+        },
+        reported_at: "2026-11-28T03:00:00Z",
+        updated_at: "2026-11-28T03:00:00Z",
+        editing_agent: "codex",
+        supporting_document_id: null,
+      },
+    ),
+  );
+
+  expect(
+    await screen.findByText(/Implemented the tray framing and focus ring\./),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Verify macOS build/)).toBeNull();
 });

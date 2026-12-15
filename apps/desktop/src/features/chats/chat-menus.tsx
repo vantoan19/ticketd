@@ -107,21 +107,30 @@ export function FileTabRows({
 export function SubAgentRows({
   running,
   needsApproval,
+  linkedTickets,
   finalResponse,
   actions,
   onShow,
+  onOpenTicket,
   onApproval,
 }: {
   running: boolean;
   /** It is waiting on an approval itself. */
   needsApproval: boolean;
+  /** Tickets linked to this sub-agent when available. */
+  linkedTickets?:
+    readonly { reference: string; trashed?: boolean }[] | undefined;
   /** Its last complete response, when it has one. */
   finalResponse: string | undefined;
   actions: ChatMenuActions;
   onShow: () => void;
+  onOpenTicket?: ((reference: string) => void) | undefined;
   onApproval: () => void;
 }) {
   const { Item, Separator, Shortcut } = useMenuParts();
+  const visibleTickets = (linkedTickets ?? []).filter(
+    (ticket) => !ticket.trashed,
+  );
   return (
     <>
       <Item onSelect={onShow}>
@@ -129,6 +138,16 @@ export function SubAgentRows({
         Show transcript
         <Shortcut>↵</Shortcut>
       </Item>
+      {onOpenTicket &&
+        visibleTickets.map((ticket) => (
+          <Item
+            key={ticket.reference}
+            onSelect={() => onOpenTicket(ticket.reference)}
+          >
+            <Columns2 aria-hidden />
+            Open {ticket.reference} beside Chat
+          </Item>
+        ))}
       {needsApproval && (
         <Item onSelect={onApproval}>
           <ShieldCheck aria-hidden />
@@ -303,6 +322,7 @@ export function LinkChipRows({
 /** A message waiting in the composer's queue. */
 export function QueuedRows({
   canSendNow,
+  sendLabel = "Send now",
   canEdit,
   canRemove,
   move,
@@ -311,6 +331,7 @@ export function QueuedRows({
   onRemove,
 }: {
   canSendNow: boolean;
+  sendLabel?: string | undefined;
   canEdit: boolean;
   canRemove: boolean;
   move: { up: boolean; down: boolean; run: (by: -1 | 1) => void } | undefined;
@@ -324,7 +345,7 @@ export function QueuedRows({
       {canSendNow && (
         <Item onSelect={onSendNow}>
           <CornerUpRight aria-hidden />
-          Send now
+          {sendLabel}
         </Item>
       )}
       {canEdit && (

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
@@ -39,6 +40,11 @@ const schema = {
 if (process.argv[2] === "future-field") {
   schema.fields[0].type = "future_field";
 }
+const hangHelloFlag = process.argv[2] === "hang-hello" ? process.argv[3] : null;
+const hangHelloMode = () =>
+  hangHelloFlag && existsSync(hangHelloFlag)
+    ? readFileSync(hangHelloFlag, "utf8").trim()
+    : null;
 const description = {
   provider,
   name: "Scripted source",
@@ -88,6 +94,15 @@ const published = [];
 
 async function dispatch({ id, method, params }, signal) {
   if (method === "describe") {
+    const helloMode = hangHelloMode();
+    if (helloMode) {
+      await pause(
+        30_000,
+        undefined,
+        helloMode === "cooperative" ? { signal } : {},
+      );
+      return null;
+    }
     const accepts = params.contract_versions.includes(2);
     return {
       result: {
@@ -379,12 +394,13 @@ for await (const line of lines) {
     continue;
   }
   const mode = request.params.config?.mode;
-  if (
-    request.method === "discover" &&
-    ["cooperative", "ignore_cancel"].includes(mode)
-  ) {
+  const cooperative =
+    (request.method === "describe" && hangHelloMode() === "cooperative") ||
+    (request.method === "discover" && mode === "cooperative");
+  const unacked = request.method === "discover" && mode === "ignore_cancel";
+  if (cooperative || unacked) {
     const controller = new AbortController();
-    if (mode === "cooperative") pending.set(request.id, controller);
+    if (cooperative) pending.set(request.id, controller);
     void handle(request, controller.signal).finally(() =>
       pending.delete(request.id),
     );

@@ -22,6 +22,11 @@
   font-weight: 400;
   white-space: nowrap;
 }
+.attachment-preview-version-title {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 400;
+}
 .attachment-preview-text {
   white-space: pre-wrap;
 }
@@ -205,4 +210,21 @@
   padding-inline: 8px;
   min-width: 7ch;
   white-space: nowrap;
+}
+
+.attachment-comparison {
+  background: var(--muted);
+}
+.attachment-comparison:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.attachment-comparison figcaption {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.attachment-comparison img {
+  outline: 1px solid var(--group-hairline);
+  outline-offset: -1px;
 }

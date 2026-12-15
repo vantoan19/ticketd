@@ -34,7 +34,7 @@ use crate::stdio::{Serving, spawn, spawn_configured};
 use crate::{
     Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, HarnessUsage, Inspection,
     LoginState, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting,
-    Unattended, UsageState,
+    SteeringBehavior, Unattended, UsageState,
 };
 
 use runtime::Options;
@@ -393,7 +393,7 @@ fn verdict(executable: &Path, inspection: &Value) -> Inspection {
                 executable: executable.to_owned(),
                 version: version.map(str::to_owned),
                 login: LoginState::Unknown,
-                capabilities: capabilities(),
+                capabilities: unverified_capabilities(),
             },
         };
     };
@@ -414,12 +414,29 @@ fn verdict(executable: &Path, inspection: &Value) -> Inspection {
     }
 }
 
-/// What a session supports.
-fn capabilities() -> Capabilities {
+/// What a session supports when no version could be read to check it against the one the
+/// bridge was built for: nothing shows that steering works, so it stays Queue-only.
+fn unverified_capabilities() -> Capabilities {
     Capabilities {
         steering: Capability::Unknown {
-            reason: "The bridge can add input to a running turn, but this has not been \
-                     validated against a live Claude Code; follow-ups stay queued"
+            reason: "Claude Code's version could not be read".to_owned(),
+        },
+    }
+}
+
+/// What a session supports once the installed version passed the check against the one
+/// the bridge's Agent SDK was built for (which has the steering input).
+fn capabilities() -> Capabilities {
+    Capabilities {
+        steering: Capability::Supported {
+            // A steer is sent at priority `now`: Claude Code aborts the tools that are
+            // running and starts it in the same session.
+            behavior: SteeringBehavior {
+                interrupts_tools: true,
+            },
+            evidence: "Claude Code's `priority: 'now'` input, confirmed against a live \
+                       Claude Code 2.1.337: a running tool is aborted and the steer \
+                       starts as the next input"
                 .to_owned(),
         },
     }

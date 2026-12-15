@@ -1,16 +1,28 @@
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import type { ItemOf, LinkedRecord, SubAgent, TranscriptItem } from "./client";
+import type {
+  ItemOf,
+  LinkedRecord,
+  RecordChange,
+  SubAgent,
+  TranscriptItem,
+} from "./client";
 import { splitStepPath } from "./files";
 import {
+  failureMarkerMatches,
+  goneWords,
   markerText,
   partsText,
+  receiptLine,
   recordNamer,
   stepWords,
+  stopMarkerText,
   type TranscriptPart,
   type TurnRow,
 } from "./model";
+import { isContextInjectionStep } from "./stretch";
+import type { TranscriptDetail } from "./transcript-detail";
 
 export type ChatSearchMatch = {
   anchor: string;
@@ -56,14 +68,44 @@ function searchPattern(query: string) {
   );
 }
 
+export { isContextInjectionStep } from "./stretch";
+
+/** Count visible tool steps in a turn while excluding internal context-injection rows. */
+export function visibleStepCount(rows: readonly TurnRow[]): number {
+  return rows.filter(
+    (row) => row.kind === "step" && !isContextInjectionStep(row.step),
+  ).length;
+}
+
+function recordText(change: RecordChange, includeArticle = true) {
+  switch (change.kind) {
+    case "status":
+      return `Moved ${change.reference}${goneWords(change.gone)} to ${change.to}`;
+    case "update":
+      return `Posted an update on ${change.reference}${goneWords(change.gone)}`;
+    case "document":
+      return `Created ${includeArticle ? "the Document " : ""}${change.title}${goneWords(change.gone)}`;
+  }
+}
+
+export type FindChatMatchesOptions = {
+  density?: TranscriptDetail | undefined;
+  inSubAgent?: boolean | undefined;
+};
+
+const SHOWN_RECEIPT_CHANGES = 2;
+
 /** Loaded transcript order, including Steps and progress currently behind folds. */
 export function findChatMatches(
   parts: readonly TranscriptPart[],
   query: string,
   links: LinkedRecord[],
   harness: string,
+  options?: FindChatMatchesOptions,
 ): ChatSearchMatch[] {
   if (!query.trim()) return [];
+  const density = options?.density ?? "standard";
+  const inSubAgent = options?.inSubAgent ?? false;
   const pattern = searchPattern(query);
   const matches: ChatSearchMatch[] = [];
   const name = recordNamer(links);
@@ -72,9 +114,37 @@ export function findChatMatches(
       matches.push({ ...target, occurrence }),
     );
   };
-  const rowMatches = (row: TurnRow, turn: string, stretch?: string) => {
+  const addWarnings = (
+    items: readonly ItemOf<"marker">[],
+    anchorKey: string,
+    turn?: string,
+    stretch?: string,
+  ) => {
+    if (!items.length) return;
+    const context = {
+      ...(turn !== undefined && { turn }),
+      ...(stretch !== undefined && { stretch }),
+    };
+    const count = items.length;
+    add(`${count} ${harness} ${count === 1 ? "warning" : "warnings"}`, {
+      anchor: `warnings:${items[0]?.id ?? anchorKey}`,
+      ...context,
+    });
+    for (const warning of items) {
+      if (warning.message) {
+        add(warning.message, { anchor: warning.id, ...context });
+      }
+    }
+  };
+  const rowMatches = (
+    row: TurnRow,
+    turn: string,
+    stretch?: string,
+    shownReceiptCounts?: Map<string, number>,
+  ) => {
     const target = { anchor: row.key, turn, ...(stretch && { stretch }) };
     if (row.kind === "step") {
+      if (density !== "verbose" && isContextInjectionStep(row.step)) return;
       const words = stepWords(row.step, name);
       const label = partsText(
         words.parts.map((part) => {
@@ -87,22 +157,77 @@ export function findChatMatches(
     }
     if (row.kind === "progress") add(replyText(row.item), target);
     if (row.kind === "note") add(markerText(row.item, harness, false), target);
+    if (row.kind === "receipt") {
+      add(receiptLine(row.item), {
+        anchor: `receipt:${row.item.id}`,
+        turn,
+        ...(stretch && { stretch }),
+      });
+    }
+    if (row.kind === "record") {
+      const text = recordText(row.change, true);
+      const remaining = shownReceiptCounts?.get(text) ?? 0;
+      if (remaining > 0) {
+        shownReceiptCounts?.set(text, remaining - 1);
+        return;
+      }
+      add(text, {
+        anchor: `record:${row.key}`,
+        turn,
+        ...(stretch && { stretch }),
+      });
+    }
+    if (row.kind === "warnings") {
+      addWarnings(row.items, row.key, turn, stretch);
+    }
   };
   for (const part of parts) {
     if (part.kind === "item") {
       const { item } = part;
       if (item.kind === "user") add(item.text, { anchor: item.id });
       if (item.kind === "response") add(replyText(item), { anchor: item.id });
-      if (item.kind === "marker" && item.reason === "note")
-        add(markerText(item, harness, false), { anchor: item.id });
+      if (item.kind === "marker") {
+        if (item.reason === "warning") addWarnings([item], item.id);
+        else {
+          add(stopMarkerText(item, harness, false, inSubAgent), {
+            anchor: item.id,
+          });
+        }
+      }
     } else if (part.kind === "turn") {
       const { turn } = part;
+      const shownChanges =
+        !turn.live && turn.changes.length > 0
+          ? turn.changes.slice(0, SHOWN_RECEIPT_CHANGES)
+          : [];
+      const shownReceiptCounts = new Map<string, number>();
+      for (const change of shownChanges) {
+        const key = recordText(change, true);
+        shownReceiptCounts.set(key, (shownReceiptCounts.get(key) ?? 0) + 1);
+      }
       for (const block of turn.blocks) {
         if (block.kind === "stretch") {
-          for (const row of block.rows) rowMatches(row, turn.key, block.key);
-        } else rowMatches(block, turn.key);
+          for (const row of block.rows)
+            rowMatches(row, turn.key, block.key, shownReceiptCounts);
+        } else rowMatches(block, turn.key, undefined, shownReceiptCounts);
       }
       if (turn.final) add(replyText(turn.final), { anchor: turn.final.id });
+      if (turn.marker) {
+        add(
+          stopMarkerText(
+            turn.marker,
+            harness,
+            failureMarkerMatches(turn.marker, turn.final?.text),
+            inSubAgent,
+          ),
+          { anchor: turn.marker.id },
+        );
+      }
+      shownChanges.forEach((change, index) => {
+        add(recordText(change, false), {
+          anchor: `receipt-change:${turn.key}:${index}`,
+        });
+      });
     }
   }
   return matches;

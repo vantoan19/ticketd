@@ -639,7 +639,7 @@ export function SubAgentView({
           <ReadingContext value={reading}>
             <div
               ref={root}
-              className="chat-scroll"
+              className="chat-scroll q-scroll"
               tabIndex={0}
               aria-label="Conversation"
               onScroll={(event) => {

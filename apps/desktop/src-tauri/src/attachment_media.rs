@@ -33,6 +33,25 @@ pub(crate) fn denied(status: StatusCode) -> Response<Vec<u8>> {
     response(status, "text/plain", 0, None, Vec::new())
 }
 
+fn valid_cache_query(query: &str) -> bool {
+    let mut has_payload = false;
+    let mut has_retry = false;
+    // A replacement changes the payload URL, and a failed load may retry that same URL.
+    query
+        .split('&')
+        .all(|parameter| match parameter.split_once('=') {
+            Some(("payload", value)) if !has_payload => {
+                has_payload = true;
+                uuid::Uuid::parse_str(value).is_ok()
+            }
+            Some(("thumbnail_retry", value)) if !has_retry => {
+                has_retry = true;
+                value.parse::<u64>().is_ok()
+            }
+            _ => false,
+        })
+}
+
 /// Protocol translation only. Workspace owns identity, byte authorization and media policy.
 fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     if request
@@ -55,12 +74,8 @@ fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8
         (uri.scheme_str(), uri.host()),
         (Some("attachment-media"), Some("localhost"))
             | (Some("http" | "https"), Some("attachment-media.localhost"))
-    ) || !uri.query().is_none_or(|query| {
-        // A new URL lets a passive thumbnail retry after the WebView cached a failed load.
-        query
-            .strip_prefix("thumbnail_retry=")
-            .is_some_and(|attempt| attempt.parse::<u64>().is_ok())
-    }) {
+    ) || !uri.query().is_none_or(valid_cache_query)
+    {
         return denied(StatusCode::NOT_FOUND);
     }
     let path: Vec<_> = uri
@@ -223,7 +238,19 @@ mod tests {
         };
         assert_eq!(with_query("thumbnail_retry=1").body(), &bytes);
         assert_eq!(
+            with_query("payload=87c28922-2fc8-4c0f-b079-63668e6ea2f0").body(),
+            &bytes
+        );
+        assert_eq!(
+            with_query("payload=87c28922-2fc8-4c0f-b079-63668e6ea2f0&thumbnail_retry=1").body(),
+            &bytes
+        );
+        assert_eq!(
             with_query("thumbnail_retry=1&extra=value").status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            with_query("thumbnail_retry=1&thumbnail_retry=2").status(),
             StatusCode::NOT_FOUND
         );
         for (id, content) in [

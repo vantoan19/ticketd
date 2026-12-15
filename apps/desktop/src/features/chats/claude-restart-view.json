@@ -32,7 +32,8 @@
     "steering": {
       "available": false,
       "images_refused": false,
-      "effect": null
+      "effect": null,
+      "interrupts_tools": false
     },
     "stopping": false,
     "links": [],

@@ -79,3 +79,29 @@ fn reads_combine_in_one_read_scope() {
         .unwrap();
     assert_eq!((listed, counted, graphed), (1, 1, 1));
 }
+
+#[test]
+fn workspace_remains_writable_after_read_scope_succeeds_or_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Before read").unwrap();
+
+    let count = workspace.read(|w| Ok(w.list_tickets()?.len())).unwrap();
+    assert_eq!(count, 1);
+    workspace.create_ticket("After ok read").unwrap();
+
+    let err = workspace
+        .read(|w| w.show_ticket("T-DOES-NOT-EXIST"))
+        .unwrap_err();
+    assert!(matches!(err, ticketd_core::Error::NotFound(_)));
+    let after_err = workspace.create_ticket("After failed read").unwrap();
+
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().title,
+        "Before read"
+    );
+    assert_eq!(
+        workspace.show_ticket(&after_err.reference).unwrap().title,
+        "After failed read"
+    );
+}

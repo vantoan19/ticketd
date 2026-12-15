@@ -1,4 +1,3 @@
-import { RecordOriginLine } from "./RecordOriginLine";
 import type { ReactElement } from "react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
@@ -28,25 +27,24 @@ export function useAttachmentItems(
       .map((file) => file.id),
   );
   return files.map((file) => {
+    const originMeta = [
+      file.kind === "external_reference"
+        ? file.origin?.source_label
+        : (file.origin?.device_label ??
+          (file.added_at ? `Added ${relativeDateTime(file.added_at)}` : null)),
+      actorAction("Attached", file.link_origin),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     const card = (
       <li key={file.id} className="file-card-item">
         <AttachmentCard
           file={file}
+          meta={originMeta || undefined}
           storage={availability.of(file.id)}
           storageKnown={availability.known}
           onOpen={() => onOpen(file)}
           width={cardWidth}
-        />
-        <RecordOriginLine
-          parts={[
-            file.kind === "external_reference"
-              ? file.origin?.source_label
-              : (file.origin?.device_label ??
-                (file.added_at
-                  ? `Added ${relativeDateTime(file.added_at)}`
-                  : null)),
-            actorAction("Attached", file.link_origin),
-          ]}
         />
       </li>
     );

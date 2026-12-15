@@ -19,7 +19,7 @@ const FIXTURE_CREDENTIAL: &str = "pr-context-fixture";
 
 fn add_pull_request(workspace: &mut Workspace, reference: &str, url: &str) {
     workspace
-        .add_evidence(
+        .record_evidence(
             reference,
             EvidenceInput {
                 kind: EvidenceKind::PullRequest,
@@ -27,6 +27,7 @@ fn add_pull_request(workspace: &mut Workspace, reference: &str, url: &str) {
                 value: url.into(),
                 editing_agent: None,
             },
+            true,
         )
         .unwrap();
 }

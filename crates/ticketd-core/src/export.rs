@@ -21,6 +21,14 @@ const EXPORTED: &[(&str, &str)] = &[
         "attachments",
         "id, display_name, original_filename, size_bytes, kind, locator, quarantined, added_at, purge_state",
     ),
+    (
+        "attachment_revisions",
+        "attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, author, label, replaced_at, expired_at",
+    ),
+    (
+        "attachment_merges",
+        "source_id, target_id, revision_id, previous_revision, frozen_revision, uploaded_at, tags, created_at, undone_at",
+    ),
     ("ticket_attachments", "ticket_id, attachment_id"),
     ("attachment_tags", "attachment_id, tag_name"),
     (
@@ -58,7 +66,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "plan_evidence",
-        "number, id, plan_id, kind, name, value, created_at, updated_at, editing_agent",
+        "number, id, plan_id, kind, name, value, created_at, updated_at, editing_agent, versions",
     ),
     (
         "plan_events",
@@ -81,7 +89,7 @@ const EXPORTED: &[(&str, &str)] = &[
     ),
     (
         "evidence",
-        "number, id, ticket_id, kind, name, value, created_at, updated_at, editing_agent",
+        "number, id, ticket_id, kind, name, value, created_at, updated_at, editing_agent, versions",
     ),
     (
         "record_origins",
@@ -438,6 +446,11 @@ const OMITTED_TABLES: &[(&str, &str)] = &[
 // Read by the test that keeps the export closed, and by people reviewing the format.
 #[cfg_attr(not(test), allow(dead_code))]
 const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
+    (
+        "attachment_merges",
+        "request_id",
+        "an operation receipt used to make merge retries idempotent",
+    ),
     (
         "projects",
         "archive_change",

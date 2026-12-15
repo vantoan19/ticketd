@@ -251,6 +251,11 @@ const chats: MockChat[] = [
       harness: claude,
       activity: "working",
       doing: { label: "Running npm test", since: minutesAgo(2) },
+      steering: {
+        available: true,
+        effect: "May interrupt tools Claude is running",
+        interrupts_tools: true,
+      },
       folder: {
         shared_with: [
           {

@@ -1,0 +1,725 @@
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import {
+  ArrowLeft,
+  FileDiff,
+  Image,
+  Maximize2,
+  Minimize2,
+  Terminal,
+  Ticket,
+  X,
+} from "lucide-react";
+import { Tabs } from "radix-ui";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { OverlayBoundary } from "@/components/ui/overlay-boundary";
+import { StatusDot } from "@/components/ui/status-dot";
+import { Tooltip } from "@/components/ui/tooltip";
+import { isPersistent } from "@/features/chats/background-task-words";
+import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
+import { ChatFileStage } from "@/features/chats/ChatFileStage";
+import { ChatGitInspectorBar } from "@/features/chats/ChatGitInspectorBar";
+import {
+  FloatingComposerPill,
+  type InspectorComposerBridgeStore,
+} from "@/features/chats/ChatFloatingComposer";
+import {
+  clearReviewComments,
+  formatDiffReviewMessage,
+  useDiffReviewComments,
+} from "@/features/chats/diff-review-drafts";
+import { draftOf } from "@/features/chats/drafts";
+import { conversationFiles, filterLinkedFiles } from "@/features/chats/files";
+import {
+  focusChatFilePreview,
+  modeOfTab,
+  type ChatFileTabStore,
+  type ChatFileTarget,
+  type InspectMode,
+} from "@/features/chats/chat-file-tabs";
+import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
+import { InspectingChatId } from "@/features/tickets/navigation";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
+import type { Project } from "@/lib/api/client";
+import type { Plan } from "@/lib/api/plans";
+import "./diff-review.css";
+
+export type BesideTicketProps = {
+  reference: string;
+  projects: readonly Project[];
+  plans: Plan[];
+  onSelect: (reference: string) => void;
+  onExpand: () => void;
+  onClose: (reason?: "back" | "dismiss") => void;
+};
+
+const inspectorModeIcons = {
+  changes: FileDiff,
+  preview: Image,
+  ticket: Ticket,
+  tasklog: Terminal,
+} satisfies Record<InspectMode, typeof FileDiff>;
+
+function basename(path: string) {
+  return path.split(/[/\\]/).at(-1) || path;
+}
+
+type SwitcherEntry = {
+  key: string;
+  label: string;
+  full?: string;
+  target: ChatFileTarget;
+};
+
+function InspectorSwitcher({
+  label,
+  entries,
+  minItems,
+  showTooltips,
+  isSelected,
+  onSelect,
+}: {
+  label: string;
+  entries: readonly SwitcherEntry[];
+  minItems: number;
+  showTooltips: boolean;
+  isSelected: (target: ChatFileTarget) => boolean;
+  onSelect: (target: ChatFileTarget) => void;
+}) {
+  if (entries.length < minItems) return null;
+  return (
+    <div className="diff-file-switcher" role="group" aria-label={label}>
+      {entries.map((entry) => {
+        const button = (
+          <button
+            key={entry.key}
+            type="button"
+            className="inspect-file-pill"
+            aria-current={isSelected(entry.target) ? "true" : undefined}
+            onClick={() => onSelect(entry.target)}
+          >
+            <span className="truncate">{entry.label}</span>
+          </button>
+        );
+        return showTooltips && entry.full ? (
+          <Tooltip key={entry.key} content={entry.full}>
+            {button}
+          </Tooltip>
+        ) : (
+          button
+        );
+      })}
+    </div>
+  );
+}
+
+function ReviewBatchBar({
+  count,
+  onClear,
+  onSend,
+}: {
+  count: number;
+  onClear: () => void;
+  onSend: () => void;
+}) {
+  return (
+    <div
+      className="review-batch-bar"
+      role="region"
+      aria-label="Pending review comments"
+    >
+      <span className="review-batch-count">
+        <span className="review-batch-count-full">
+          {count} review {count === 1 ? "comment" : "comments"}
+        </span>
+        <span className="review-batch-count-compact">
+          {count} {count === 1 ? "comment" : "comments"}
+        </span>
+      </span>
+      <div className="review-batch-actions">
+        <Button type="button" variant="ghost" size="sm" onClick={onClear}>
+          Clear
+        </Button>
+        <Button type="button" variant="default" size="sm" onClick={onSend}>
+          Send review
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function ChatArtifactInspector({
+  snapshot,
+  store,
+  workspace,
+  besideTicket,
+  compact,
+  maximized,
+  allowFloatingComposer,
+  canReview: canReviewProp,
+  composerBridge,
+  selectedMode: controlledMode,
+  onSelectMode,
+  scrollPositionsRef,
+  footer,
+  onBackToDetails,
+  onToggleMaximize,
+  onClose,
+  onSendReviewClose,
+}: {
+  snapshot: ChatSnapshot;
+  store: ChatFileTabStore;
+  workspace?: string | undefined;
+  besideTicket?: BesideTicketProps | undefined;
+  compact: boolean;
+  maximized: boolean;
+  allowFloatingComposer?: boolean | undefined;
+  canReview?: boolean | undefined;
+  composerBridge?: InspectorComposerBridgeStore | undefined;
+  selectedMode?: InspectMode | null | undefined;
+  onSelectMode?: ((mode: InspectMode | null) => void) | undefined;
+  scrollPositionsRef?: RefObject<Map<string, number>> | undefined;
+  footer?: ReactNode | undefined;
+  onBackToDetails: () => void;
+  onToggleMaximize: () => void;
+  onClose: () => void;
+  onSendReviewClose?: (() => void) | undefined;
+}) {
+  const client = useChatClient();
+  const { chat, items } = snapshot;
+  const canReview =
+    canReviewProp ?? (chat.has_composer && chat.retention !== "trashed");
+  const reviewComments = useDiffReviewComments(canReview ? chat.id : undefined);
+  const {
+    open: openTabs,
+    active,
+    selectionVersion,
+  } = useSyncExternalStore(store.subscribe, store.snapshot);
+  const activeTab = useMemo(
+    () =>
+      active ? (openTabs.find((tab) => tab.key === active) ?? null) : null,
+    [active, openTabs],
+  );
+  const { files, attachments, images, links } = useMemo(
+    () => conversationFiles(items),
+    [items],
+  );
+  const gitRefreshToken = useMemo(
+    () =>
+      [
+        items.length,
+        chat.activity,
+        ...files.map(
+          ({ reportId, file }) =>
+            `${reportId}:${file.open_path}:${file.added_lines ?? ""}:${file.removed_lines ?? ""}`,
+        ),
+      ].join("|"),
+    [chat.activity, files, items.length],
+  );
+  const linkedFiles = useMemo(
+    () => filterLinkedFiles(links, images, workspace),
+    [images, links, workspace],
+  );
+  const changeCandidates = useMemo(() => {
+    const entries: {
+      key: string;
+      label: string;
+      full: string;
+      target: ChatFileTarget;
+    }[] = files.map(({ file, reportId }) => ({
+      key: file.open_path,
+      label: basename(file.path),
+      full: file.path,
+      target: {
+        kind: "diff",
+        path: file.open_path,
+        title: file.path,
+        toolId: reportId,
+      },
+    }));
+    if (
+      activeTab?.kind === "diff" &&
+      !entries.some((entry) => entry.key === activeTab.path)
+    ) {
+      entries.push({
+        key: activeTab.path,
+        label: basename(activeTab.title),
+        full: activeTab.title,
+        target: activeTab,
+      });
+    }
+    return entries;
+  }, [activeTab, files]);
+  const previewCandidates = useMemo(() => {
+    const entries: {
+      key: string;
+      label: string;
+      full: string;
+      target: ChatFileTarget;
+    }[] = [
+      ...attachments.map((file) => ({
+        key: `sent:${file.id}`,
+        label: file.name,
+        full: file.name,
+        target: { kind: "sent" as const, title: file.name, file },
+      })),
+      ...images.map((file) => ({
+        key: `att:${file.id}`,
+        label: file.display_name,
+        full: file.display_name,
+        target: {
+          kind: "attachment" as const,
+          title: file.display_name,
+          target: { id: file.id, initial: file },
+        },
+      })),
+      ...linkedFiles.map(([url, target]) => ({
+        key: `link:${url}`,
+        label: target.title,
+        full: target.title,
+        target,
+      })),
+    ];
+    if (
+      activeTab &&
+      modeOfTab(activeTab) === "preview" &&
+      !entries.some(
+        (entry) =>
+          (entry.target.kind === activeTab.kind &&
+            entry.label === activeTab.title) ||
+          (activeTab.kind === "sent" &&
+            entry.key === `sent:${activeTab.file.id}`),
+      )
+    ) {
+      entries.push({
+        key: activeTab.key,
+        label: activeTab.title,
+        full: activeTab.title,
+        target: activeTab,
+      });
+    }
+    return entries;
+  }, [activeTab, attachments, images, linkedFiles]);
+  const taskCandidates = useMemo(() => {
+    const entries: { key: string; label: string; target: ChatFileTarget }[] =
+      chat.background_tasks.map((task) => ({
+        key: task.id,
+        label: task.title,
+        target: {
+          kind: "background-task",
+          taskId: task.id,
+          title: task.title,
+        },
+      }));
+    if (
+      activeTab &&
+      modeOfTab(activeTab) === "tasklog" &&
+      activeTab.kind === "output"
+    ) {
+      entries.push({
+        key: activeTab.key,
+        label: activeTab.title,
+        target: activeTab,
+      });
+    }
+    return entries;
+  }, [activeTab, chat.background_tasks]);
+
+  const tabMode = modeOfTab(activeTab);
+  const ticketRef = besideTicket?.reference ?? null;
+  const linkedTicket = chat.links.find(
+    (link) => link.kind === "ticket" && link.reference === ticketRef,
+  );
+  const [trackedTabKey, setTrackedTabKey] = useState<string | null>(
+    activeTab?.key ?? null,
+  );
+  const [trackedSelectionVersion, setTrackedSelectionVersion] =
+    useState<number>(selectionVersion);
+  const [trackedTicketRef, setTrackedTicketRef] = useState<string | null>(
+    ticketRef,
+  );
+  const [uncontrolledMode, setUncontrolledMode] = useState<InspectMode | null>(
+    () => (ticketRef && !tabMode ? "ticket" : tabMode),
+  );
+  const isControlled =
+    controlledMode !== undefined && onSelectMode !== undefined;
+  const selectedMode = isControlled ? controlledMode : uncontrolledMode;
+  if (
+    !isControlled &&
+    (trackedTabKey !== (activeTab?.key ?? null) ||
+      trackedSelectionVersion !== selectionVersion)
+  ) {
+    setTrackedTabKey(activeTab?.key ?? null);
+    setTrackedSelectionVersion(selectionVersion);
+    if (tabMode) setUncontrolledMode(tabMode);
+    else if (ticketRef) setUncontrolledMode("ticket");
+  }
+  if (!isControlled && trackedTicketRef !== ticketRef) {
+    setTrackedTicketRef(ticketRef);
+    if (ticketRef) setUncontrolledMode("ticket");
+    else if (tabMode) setUncontrolledMode(tabMode);
+  }
+  const updateSelectedMode = (next: InspectMode | null) => {
+    if (onSelectMode) onSelectMode(next);
+    else setUncontrolledMode(next);
+  };
+
+  const availableModes = useMemo(() => {
+    const modes: { id: InspectMode; label: string }[] = [];
+    if (changeCandidates.length > 0 || tabMode === "changes") {
+      modes.push({ id: "changes", label: "Changes" });
+    }
+    if (previewCandidates.length > 0 || tabMode === "preview") {
+      modes.push({ id: "preview", label: "Preview" });
+    }
+    if (besideTicket) {
+      modes.push({ id: "ticket", label: besideTicket.reference });
+    }
+    if (taskCandidates.length > 0 || tabMode === "tasklog") {
+      modes.push({ id: "tasklog", label: "Task log" });
+    }
+    return modes;
+  }, [
+    besideTicket,
+    changeCandidates.length,
+    previewCandidates.length,
+    tabMode,
+    taskCandidates.length,
+  ]);
+
+  const activeMode: InspectMode =
+    selectedMode && availableModes.some((mode) => mode.id === selectedMode)
+      ? selectedMode
+      : (availableModes[0]?.id ?? "preview");
+
+  function switchMode(next: InspectMode) {
+    updateSelectedMode(next);
+    if (next === "ticket") return;
+    if (next === "changes" && modeOfTab(activeTab) !== "changes") {
+      const target =
+        openTabs.find((tab) => tab.kind === "diff") ??
+        changeCandidates[0]?.target;
+      if (target) store.open(target);
+    } else if (next === "preview" && modeOfTab(activeTab) !== "preview") {
+      const target =
+        openTabs.find((tab) => modeOfTab(tab) === "preview") ??
+        previewCandidates[0]?.target;
+      if (target) store.open(target);
+    } else if (next === "tasklog" && modeOfTab(activeTab) !== "tasklog") {
+      const target =
+        openTabs.find((tab) => modeOfTab(tab) === "tasklog") ??
+        taskCandidates[0]?.target;
+      if (target) store.open(target);
+    }
+  }
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const lastFocusedTab = useRef<string | null>(null);
+  const [inspectorRoot, setInspectorRoot] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const showFloatingComposer =
+    (allowFloatingComposer ??
+      (chat.has_composer && chat.retention !== "trashed")) &&
+    maximized &&
+    !compact;
+
+  const stageTab =
+    activeTab && modeOfTab(activeTab) === activeMode
+      ? activeTab
+      : activeMode === "changes"
+        ? (openTabs.find((tab) => tab.kind === "diff") ?? null)
+        : activeMode === "preview"
+          ? (openTabs.find((tab) => modeOfTab(tab) === "preview") ?? null)
+          : activeMode === "tasklog"
+            ? (openTabs.find((tab) => modeOfTab(tab) === "tasklog") ?? null)
+            : null;
+
+  const attachStage = useCallback(
+    (element: HTMLDivElement | null) => {
+      stageRef.current = element;
+      if (!element || !stageTab) return;
+      const saved = scrollPositionsRef?.current.get(stageTab.key);
+      if (saved !== undefined) element.scrollTop = saved;
+    },
+    [scrollPositionsRef, stageTab],
+  );
+  useLayoutEffect(() => {
+    if (activeMode === "ticket" || !stageTab) return;
+    const saved = scrollPositionsRef?.current.get(stageTab.key);
+    if (stageRef.current && saved !== undefined) {
+      stageRef.current.scrollTop = saved;
+    }
+  }, [activeMode, scrollPositionsRef, stageTab]);
+
+  useLayoutEffect(() => {
+    if (activeMode === "ticket" || !activeTab) {
+      lastFocusedTab.current = null;
+      return;
+    }
+    if (lastFocusedTab.current === activeTab.key) return;
+    lastFocusedTab.current = activeTab.key;
+    const focused = document.activeElement;
+    if (
+      focused?.closest(".inspect-tabs") ||
+      focused?.closest(".diff-file-switcher") ||
+      focused?.closest(".floating-composer-pill")
+    ) {
+      return;
+    }
+    focusChatFilePreview(stageRef.current);
+  }, [activeMode, activeTab]);
+
+  const isTargetSelected = (target: ChatFileTarget) => {
+    if (!stageTab || target.kind !== stageTab.kind) return false;
+    switch (target.kind) {
+      case "diff":
+        return stageTab.kind === "diff" && target.path === stageTab.path;
+      case "sent":
+        return stageTab.kind === "sent" && target.file.id === stageTab.file.id;
+      case "image":
+        return stageTab.kind === "image" && target.path === stageTab.path;
+      case "background-task":
+        return (
+          stageTab.kind === "background-task" &&
+          target.taskId === stageTab.taskId
+        );
+      case "output":
+        return stageTab.kind === "output" && target.id === stageTab.id;
+      case "attachment":
+        return (
+          stageTab.kind === "attachment" &&
+          ("uri" in target.target && "uri" in stageTab.target
+            ? target.target.uri === stageTab.target.uri
+            : "id" in target.target &&
+              "id" in stageTab.target &&
+              target.target.id === stageTab.target.id)
+        );
+    }
+  };
+
+  const handleSendReview = () => {
+    const formatted = formatDiffReviewMessage(reviewComments);
+    if (!formatted) return;
+    const draft = draftOf(client, chat.id);
+    const current = draft.snapshot();
+    const trimmedBefore = current.text.trimEnd();
+    const nextText = trimmedBefore
+      ? `${trimmedBefore}\n\n${formatted}`
+      : formatted;
+    const nextTokens = trimmedBefore ? current.tokens : [];
+    if (!draft.setText(nextText, nextTokens)) return;
+    clearReviewComments(chat.id);
+    if (compact && !showFloatingComposer && onSendReviewClose) {
+      onSendReviewClose();
+      return;
+    }
+    const target = showFloatingComposer
+      ? inspectorRoot?.querySelector<HTMLTextAreaElement>(
+          ".floating-composer-pill textarea",
+        )
+      : inspectorRoot
+          ?.closest(".chat-layout")
+          ?.querySelector<HTMLTextAreaElement>(
+            ".chat-pane form.chat-composer textarea",
+          );
+    if (target && !target.closest("[inert], [hidden]")) {
+      target.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (document.activeElement === target) {
+          target.setSelectionRange(target.value.length, target.value.length);
+        }
+      });
+    }
+  };
+  const hasReviewBar = canReview && reviewComments.length > 0;
+
+  return (
+    <div className="chat-inspector" ref={setInspectorRoot}>
+      <div className="detail-header inspect-header">
+        <button
+          type="button"
+          className="inspect-back-crumb"
+          aria-label="Back to Chat details"
+          onClick={onBackToDetails}
+        >
+          <ArrowLeft size={14} aria-hidden />
+          <span>Chat details</span>
+        </button>
+        <div className="detail-actions">
+          {!compact && (
+            <IconButton
+              label={maximized ? "Restore inspector" : "Maximize inspector"}
+              aria-pressed={maximized}
+              onClick={onToggleMaximize}
+            >
+              {maximized ? (
+                <Minimize2 aria-hidden />
+              ) : (
+                <Maximize2 aria-hidden />
+              )}
+            </IconButton>
+          )}
+          <IconButton label="Close Artifact inspector" onClick={onClose}>
+            <X aria-hidden />
+          </IconButton>
+        </div>
+      </div>
+      <Tabs.Root
+        className="inspect-tabs-root"
+        activationMode="manual"
+        value={activeMode}
+        onValueChange={(next) => switchMode(next as InspectMode)}
+      >
+        <Tabs.List aria-label="Artifact inspector" className="inspect-tabs">
+          {availableModes.map((mode) => {
+            const Icon = inspectorModeIcons[mode.id];
+            const monitoring =
+              mode.id === "tasklog" &&
+              chat.background_tasks.some(
+                (task) => task.state === "running" && isPersistent(task),
+              );
+            return (
+              <Tabs.Trigger
+                key={mode.id}
+                value={mode.id}
+                className="inspect-tab"
+              >
+                {monitoring ? (
+                  <StatusDot tone="monitoring" size={6} />
+                ) : mode.id === "ticket" && linkedTicket?.kind === "ticket" ? (
+                  <StatusIcon
+                    status={linkedTicket.status}
+                    size={14}
+                    decorative
+                  />
+                ) : (
+                  <Icon aria-hidden />
+                )}
+                {mode.label}
+              </Tabs.Trigger>
+            );
+          })}
+        </Tabs.List>
+        {activeMode === "changes" && (
+          <ChatGitInspectorBar
+            chat={chat}
+            refreshToken={gitRefreshToken}
+            fileSwitcher={
+              <InspectorSwitcher
+                label="Changed files"
+                entries={changeCandidates}
+                minItems={1}
+                showTooltips
+                isSelected={isTargetSelected}
+                onSelect={(target) => store.open(target)}
+              />
+            }
+          />
+        )}
+        {activeMode === "preview" && (
+          <InspectorSwitcher
+            label="Preview files"
+            entries={previewCandidates}
+            minItems={2}
+            showTooltips
+            isSelected={isTargetSelected}
+            onSelect={(target) => store.open(target)}
+          />
+        )}
+        {activeMode === "tasklog" && (
+          <InspectorSwitcher
+            label="Background tasks"
+            entries={taskCandidates}
+            minItems={2}
+            showTooltips={false}
+            isSelected={isTargetSelected}
+            onSelect={(target) => store.open(target)}
+          />
+        )}
+        <Tabs.Content value={activeMode} className="inspect-stage">
+          {activeMode === "ticket" && besideTicket ? (
+            <InspectingChatId.Provider value={chat.id}>
+              <ChatTicketPane
+                reference={besideTicket.reference}
+                chatTitle={chat.title}
+                projects={besideTicket.projects}
+                plans={besideTicket.plans}
+                embedded
+                onSelect={besideTicket.onSelect}
+                onExpand={besideTicket.onExpand}
+                onClose={besideTicket.onClose}
+              />
+            </InspectingChatId.Provider>
+          ) : (
+            openTabs.map((tab) => {
+              const isStageActive = stageTab?.key === tab.key;
+              return (
+                <div
+                  key={tab.key}
+                  ref={isStageActive ? attachStage : undefined}
+                  className="inspect-stage-scroll"
+                  data-chat-file-preview={isStageActive ? "" : undefined}
+                  hidden={!isStageActive}
+                  aria-hidden={!isStageActive || undefined}
+                  inert={!isStageActive}
+                  tabIndex={-1}
+                  onScroll={(event) => {
+                    scrollPositionsRef?.current.set(
+                      tab.key,
+                      event.currentTarget.scrollTop,
+                    );
+                  }}
+                  {...(tab.kind !== "sent" &&
+                    tab.kind !== "image" && {
+                      role: "region",
+                      "aria-label": tab.title,
+                    })}
+                >
+                  <ChatFileStage
+                    chatId={chat.id}
+                    tab={tab}
+                    active={isStageActive}
+                    canReview={canReview}
+                  />
+                </div>
+              );
+            })
+          )}
+        </Tabs.Content>
+      </Tabs.Root>
+      {showFloatingComposer && (
+        <div className="inspect-floating-dock">
+          <OverlayBoundary element={inspectorRoot}>
+            <FloatingComposerPill
+              key={chat.id}
+              snapshot={snapshot}
+              bridgeStore={composerBridge}
+            />
+          </OverlayBoundary>
+        </div>
+      )}
+      {(hasReviewBar || footer) && (
+        <div className="inspect-footer">
+          {hasReviewBar && (
+            <ReviewBatchBar
+              count={reviewComments.length}
+              onClear={() => clearReviewComments(chat.id)}
+              onSend={handleSendReview}
+            />
+          )}
+          {footer}
+        </div>
+      )}
+    </div>
+  );
+}

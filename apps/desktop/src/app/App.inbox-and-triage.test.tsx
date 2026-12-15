@@ -48,6 +48,9 @@ import { applyTokens } from "@/test/motion-tokens";
 import {
   bridge,
   bulkTicket,
+  findChatContextTrigger,
+  openChatContext,
+  openLinkedTicketFromHeader,
   renderBulk,
   setupAppTestLifecycle,
   viewportState,
@@ -376,7 +379,7 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
   expect(
     await within(pane).findByRole("button", { name: /Known Chat,/ }),
   ).toBeTruthy();
-  expect(within(pane).getByText("1")).toBeTruthy();
+  expect(within(within(pane).getByRole("banner")).getByText("1")).toBeTruthy();
   list.mockRejectedValueOnce(new Error("Synthetic read failure"));
   await act(async () => client.patch("known", { title: "Known Chat" }));
   expect(
@@ -385,7 +388,7 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
   expect(
     within(pane).getByRole("button", { name: /Known Chat,/ }),
   ).toBeTruthy();
-  expect(within(pane).getByText("1")).toBeTruthy();
+  expect(within(within(pane).getByRole("banner")).getByText("1")).toBeTruthy();
   fireEvent.click(within(pane).getByRole("button", { name: "Retry" }));
   await vi.waitFor(() =>
     expect(within(pane).queryByRole("button", { name: "Retry" })).toBeNull(),
@@ -395,7 +398,7 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
 test.each([
   { action: "Retry", edited: false },
   { action: "Retry", edited: true },
-  { action: "Send", edited: true },
+  { action: "Start Chat", edited: true },
 ])(
   "New Chat $action uses the intended creation request (edited: $edited)",
   async ({ action, edited }) => {
@@ -432,7 +435,7 @@ test.each([
     }
     fireEvent.click(screen.getByRole("button", { name: action }));
     await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
-    if (action === "Send") {
+    if (action === "Start Chat") {
       expect(create.mock.calls[1]?.[0].command_id).not.toBe(
         create.mock.calls[0]?.[0].command_id,
       );
@@ -474,6 +477,7 @@ test("New Chat exposes its complete current pick before the first message", asyn
 });
 
 test("Files folds search in its header and shares the Documents navigator keys and return focus", async () => {
+  const user = userEvent.setup();
   const files = ["icon.png", "notes.txt"].map((name, index) => ({
     id: `library-${index}`,
     display_name: name,
@@ -569,13 +573,16 @@ test("Files folds search in its header and shares the Documents navigator keys a
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(
     within(reopened)
-      .getByRole("button", { name: "Rename…" })
+      .getByRole("button", { name: "More actions" })
       .getAttribute("aria-keyshortcuts"),
   ).toBe(".");
   fireEvent.keyDown(
     within(reopened).getByRole("heading", { name: "notes.txt" }),
     { key: "." },
   );
+  const rename = await screen.findByRole("menuitem", { name: "Rename…" });
+  rename.focus();
+  await user.keyboard("{Enter}");
   const name = await within(reopened).findByRole("textbox", {
     name: "Display name",
   });
@@ -583,9 +590,9 @@ test("Files folds search in its header and shares the Documents navigator keys a
   fireEvent.keyDown(name, { key: "Escape" });
   expect(within(reopened).queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("region", { name: "notes.txt" })).toBe(reopened);
-  const rename = within(reopened).getByRole("button", { name: "Rename…" });
-  expect(document.activeElement).toBe(rename);
-  fireEvent.keyDown(rename, { key: "Escape" });
+  const more = within(reopened).getByRole("button", { name: "More actions" });
+  expect(document.activeElement).toBe(more);
+  fireEvent.keyDown(more, { key: "Escape" });
   expect(document.activeElement).toBe(second);
   expect(
     screen.queryByText(/Drop files anywhere on a ticket or Document/),
@@ -663,7 +670,7 @@ test.each(["missing", "quarantined", "unavailable"])(
     fireEvent.click(await screen.findByRole("button", { name: "Files" }));
     if (state === "quarantined") {
       fireEvent.pointerDown(
-        await screen.findByRole("button", { name: "Display" }),
+        await screen.findByRole("button", { name: "More library actions" }),
         { button: 0, ctrlKey: false },
       );
       fireEvent.click(
@@ -802,6 +809,7 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
   const current = bulkTicket(1, { title: "Evidence outcome" });
   let items: import("@/lib/api/client").Evidence[] = [];
   const writes = new Map<string, import("@/lib/api/client").Evidence>();
+  const deletions = new Map<string, import("@/lib/api/client").Evidence>();
   let replyLost = false;
   let deleteFailed = false;
   bridge.invoke.mockImplementation(
@@ -810,6 +818,8 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
       args?: {
         input?: import("@/lib/api/client").EvidenceInput;
         requestId?: string;
+        id?: string;
+        deletionRequestId?: string;
       },
     ) => {
       if (command === "find_tickets") return [current];
@@ -832,13 +842,6 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
         };
         writes.set(key, item);
         items = [...items, item];
-        if (writes.size === 2 && !replyLost) {
-          replyLost = true;
-          throw {
-            code: "failed",
-            message: "The restoration reply was lost. Try again.",
-          };
-        }
         return item;
       }
       if (command === "delete_evidence") {
@@ -846,7 +849,25 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
           deleteFailed = true;
           throw new Error("SYNTHETIC_DELETE_FAILURE");
         }
-        items = [];
+        if (!args?.requestId) throw new Error("Missing deletion request ID");
+        if (deletions.has(args.requestId)) return;
+        const item = items.find(({ id }) => id === args?.id);
+        if (!item) throw new Error("Missing evidence to delete");
+        deletions.set(args.requestId, item);
+        items = items.filter(({ id }) => id !== item.id);
+        return;
+      }
+      if (command === "undo_evidence_removal") {
+        const item = deletions.get(args?.deletionRequestId ?? "");
+        if (!item) throw new Error("Unknown deletion request");
+        if (!items.some(({ id }) => id === item.id)) items = [...items, item];
+        if (!replyLost) {
+          replyLost = true;
+          throw {
+            code: "failed",
+            message: "The restoration reply was lost. Try again.",
+          };
+        }
         return;
       }
       return bridgeDefault(command);
@@ -877,6 +898,8 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
   );
   await vi.waitFor(() => expect(actions.hasAttribute("disabled")).toBe(false));
   expect(actions.isConnected).toBe(true);
+  const addedId = items[0]?.id;
+  expect(addedId).toBeTruthy();
   screen.getByRole("button", { name: "Actions for Review" }).focus();
   await user.keyboard("{Enter}");
   await user.click(
@@ -888,20 +911,37 @@ test("empty Ticket evidence adds, removes, and restores through Undo", async () 
     screen.getByRole("button", { name: "Actions for Review" }),
   ).toBeTruthy();
   await user.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Actions for Review" }),
+    ).toBeNull(),
+  );
   await user.click(await screen.findByRole("button", { name: "Undo" }));
   await user.click(await screen.findByRole("button", { name: "Retry" }));
   await screen.findByRole("button", { name: "Actions for Review" });
   expect(
     screen.getAllByRole("button", { name: "Actions for Review" }),
   ).toHaveLength(1);
+  expect(items.map(({ id }) => id)).toEqual([addedId]);
+  const undoRequests = bridge.invoke.mock.calls.filter(
+    ([command]) => command === "undo_evidence_removal",
+  );
+  expect(undoRequests).toHaveLength(2);
+  expect(undoRequests[0]).toEqual(undoRequests[1]);
   // A keyboard selection reaches the same immediate removal and Undo.
   screen.getByRole("button", { name: "Actions for Review" }).focus();
   await user.keyboard("{Enter}");
   await user.keyboard("{End}{Enter}");
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Actions for Review" }),
+    ).toBeNull(),
+  );
   await user.click(await screen.findByRole("button", { name: "Undo" }));
   expect(
     await screen.findByRole("button", { name: "Actions for Review" }),
   ).toBeTruthy();
+  expect(items.map(({ id }) => id)).toEqual([addedId]);
 });
 
 test("empty Ticket Files adds an existing file and detaches with Undo", async () => {
@@ -1048,7 +1088,7 @@ test("Linked shows a blocking subticket once and the scrolled title reuses its h
   fireEvent.scroll(scroller, { target: { scrollTop: 300 } });
   expect(
     within(header).getByText(/A long outcome to keep in view/).textContent,
-  ).toBe(`· ${current.title}`);
+  ).toBe(current.title);
   expect(reference.closest("header")).toBe(header);
   fireEvent.scroll(scroller, { target: { scrollTop: 0 } });
   expect(
@@ -1350,6 +1390,22 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await flush();
   expect(entries[0]?.read).toBe(true);
+  const reminder = screen.getByRole("button", {
+    name: /T-KQ2.*Second.*Unread.*Your reminder is due/,
+  });
+  reminder.focus();
+  expect(document.activeElement).toBe(reminder);
+  fireEvent.keyDown(reminder, { key: "e" });
+  await flush();
+  expect(entries.map((entry) => entry.read)).toEqual([true, true]);
+  const cardRead = within(card).getByRole("button", { name: "Mark unread" });
+  cardRead.focus();
+  fireEvent.keyDown(cardRead, { key: "e" });
+  await flush();
+  expect(entries.map((entry) => entry.read)).toEqual([false, true]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await flush();
+  expect(entries.map((entry) => entry.read)).toEqual([true, true]);
   fireEvent.keyDown(review, { key: "r" });
   await flush();
   const update = screen.getByRole("textbox", { name: "New update rich text" });
@@ -2253,9 +2309,7 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
   fireEvent.click(
     await screen.findByRole("button", { name: /^Approve the first ticket/ }),
   );
-  const chip = await screen.findByRole("button", { name: "Open T-KQ1 First" });
-  chip.focus();
-  fireEvent.click(chip);
+  const trigger = await openLinkedTicketFromHeader("T-KQ1", "First");
 
   const heading = await screen.findByRole("heading", { name: "T-KQ1" });
   expect(document.activeElement).toBe(heading);
@@ -2268,10 +2322,19 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
       ?.hasAttribute("data-chat-beside"),
   ).toBe(true);
   // The Chat never moves, so its transcript scroll, sub-agent views and
-  // pending state stay: the very same chip element is still mounted.
-  const sameChip = screen.getByRole("button", { name: "Open T-KQ1 First" });
-  expect(sameChip).toBe(chip);
-  expect(sameChip.getAttribute("aria-current")).toBe("true");
+  // pending state stay: the header context trigger stays mounted and its
+  // linked chip marks T-KQ1 as current.
+  expect(await findChatContextTrigger()).toBe(trigger);
+  const contextDialog = await openChatContext();
+  expect(
+    within(contextDialog)
+      .getByRole("button", { name: "Open T-KQ1 First" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  fireEvent.keyDown(contextDialog, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
+  );
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
   expect(

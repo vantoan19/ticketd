@@ -61,7 +61,7 @@ export function ConflictReview({
 }: {
   conflict: ConflictSummary;
   onClose: () => void;
-  onResolved?: () => void;
+  onResolved?: () => void | Promise<void>;
 }) {
   const ids = useId();
   const { kind, id } = summary;
@@ -123,7 +123,7 @@ export function ConflictReview({
         resolutions,
         requestId(resolutions),
       );
-      onResolved?.();
+      await onResolved?.();
       onClose();
     } catch (reason) {
       const failure = toFailure(reason);
@@ -151,7 +151,7 @@ export function ConflictReview({
       setError(
         "Nothing is left to review here: the values were settled meanwhile.",
       );
-      onResolved?.();
+      await onResolved?.();
     }
   }
   const now = new Date();

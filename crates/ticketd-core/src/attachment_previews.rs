@@ -62,6 +62,8 @@ pub enum PreviewStatus {
 pub struct AttachmentPreview {
     pub attachment: Attachment,
     pub uploaded_copy: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merged_into: Option<String>,
     pub status: PreviewStatus,
     pub media_type: Option<String>,
     pub message: Option<String>,
@@ -195,12 +197,14 @@ impl AttachmentMedia {
 
 impl Workspace {
     fn preview_attachment(&self, workspace: &str, id: &str) -> Result<Attachment, Error> {
-        if workspace != self.attachment_workspace_id()? || Uuid::parse_str(id).is_err() {
+        if workspace != self.attachment_workspace_id()?
+            || !id.split('~').all(|part| Uuid::parse_str(part).is_ok())
+        {
             return Err(Error::Attachment(
                 "this attachment identity does not belong to this workspace".into(),
             ));
         }
-        crate::attachments::read_attachment(&self.connection, id)
+        self.attachment_content(id)
     }
 
     pub fn attachment_preview(
@@ -237,6 +241,7 @@ impl Workspace {
             Err(error) => (error.status, None, Some(error.message)),
         };
         let can_open = self.attachment_open_target(id).is_ok();
+        let id = attachment.id.clone();
         let is_pdf = status == PreviewStatus::Unsupported
             && attachment.kind == AttachmentKind::LocalSnapshot
             && self.is_pdf(&attachment);
@@ -322,14 +327,19 @@ impl Workspace {
         let text = (status == PreviewStatus::Unsupported && !html && text_excerpt.is_some())
             .then(|| TextScope::of(attachment.size_bytes.unwrap_or(0)));
         Ok(AttachmentPreview {
-            uploaded_copy: self.drive_uploaded_copy(id)?.is_some(),
+            merged_into: crate::attachment_revisions::merge::active(
+                &self.connection,
+                &attachment.id,
+            )?
+            .map(|merge| merge.target_id),
+            uploaded_copy: self.drive_uploaded_copy(&id)?.is_some(),
             attachment,
             status,
             media_type,
             message,
             can_open,
-            usage: self.preview_usage(id)?,
-            home: self.attachment_home(id)?,
+            usage: self.preview_usage(&id)?,
+            home: self.attachment_home(&id)?,
             text_excerpt,
             html,
             html_bundle,
@@ -1071,21 +1081,14 @@ fn retained_snapshot<T>(
             "Invalid managed snapshot locator or filesystem link; preserve the file and repair its metadata.",
         )
     };
-    if Uuid::parse_str(&attachment.id).is_err()
-        || attachment
-            .original_filename
-            .contains(['/', '\\', ':', '\0'])
-        || matches!(attachment.original_filename.as_str(), "" | "." | "..")
-        || attachment.locator != format!("{}/bytes/{}", attachment.id, attachment.original_filename)
-    {
-        return Err(invalid());
-    }
+    let directory =
+        crate::attachment_revisions::managed_directory(attachment).ok_or_else(invalid)?;
     let root = crate::attachments::attachment_directory(connection)
         .map_err(|error| SnapshotFailure::new(PreviewStatus::Unavailable, error.to_string()))?;
     // Reject links/reparse points in every managed component, including the root.
     let mut path = root.clone();
     reject_link(&path)?;
-    path.push(&attachment.id);
+    path.push(directory);
     reject_link(&path)?;
     let canonical_root = fs::canonicalize(&root).map_err(snapshot_io)?;
     let open_at = |directory: &str| {

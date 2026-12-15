@@ -110,7 +110,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Linked pull request**: A hosted PR attached as a ticket's Implementation evidence (watched on-device); a PR recorded on a Plan is a static row and is not watched.
 
-**Attachment**: A workspace-scoped file identity (display name, original filename, metadata, locator) distinct from Documents and evidence. Local Attachments are immutable snapshots; revisions create new identities. Direct attachments belong to one ticket or Plan under Zero mixing.
+**Attachment**: A workspace-scoped file identity (display name, original filename, metadata, locator) distinct from Documents and evidence. Replacing a Workspace-stored Attachment records a new immutable payload under the same Attachment identity. Direct attachments belong to one ticket or Plan under Zero mixing.
 
 **Files**: Desktop view listing a Workspace's Attachments.
 
@@ -168,7 +168,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Turn / Step / Monitoring**: One harness run until completion/failure/stop (`Turn`, never opened/closed by sub-agents); one normalized action (`Step`); calm post-Turn state while finite background tasks finish (`Monitoring`, never blocks sending).
 
-**Steer / Queue**: Sending a message into a running Turn where supported (`Steer`) vs. ticketd's ordered pending turns (`Queue`, pauseable and send-now capable).
+**Steer / Queue**: ticketd's ordered pending turns (`Queue`, pauseable), which is where a message sent during a running Turn goes by default, vs. an explicit choice to send it into the running Turn instead where the harness supports it (`Steer`).
 
 **Progress note / Stretch / Turn report**: Mid-turn harness text before more work (`Progress note`), collapsed Steps between notes (`Stretch`), and optional harness-supplied reasoning/plan/changed-files summary (`Turn report`).
 

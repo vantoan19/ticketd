@@ -668,6 +668,31 @@ export const chatFileDiffSchema = z.object({
 });
 export type ChatFileDiff = z.infer<typeof chatFileDiffSchema>;
 
+export const chatGitStatusSchema = z.object({
+  is_git_repo: z.boolean(),
+  branch: z.string().nullable(),
+  detached: z.boolean(),
+  ahead: z.number().int().nonnegative(),
+  behind: z.number().int().nonnegative(),
+  dirty_count: z.number().int().nonnegative(),
+  staged_count: z.number().int().nonnegative(),
+  dirty_added: z.number().int().nonnegative().default(0),
+  dirty_removed: z.number().int().nonnegative().default(0),
+  pr_url: z.string().nullable(),
+});
+export type ChatGitStatus = z.infer<typeof chatGitStatusSchema>;
+
+export const chatGitCommitResultSchema = z.object({
+  sha: z.string(),
+  short_sha: z.string(),
+  summary: z.string(),
+  files_changed: z.number().int().nonnegative(),
+  added: z.number().int().nonnegative(),
+  removed: z.number().int().nonnegative(),
+  status: chatGitStatusSchema,
+});
+export type ChatGitCommitResult = z.infer<typeof chatGitCommitResultSchema>;
+
 export const chatAttachmentPreviewSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("image"), src: chatImageSource }),
   z.object({ kind: z.literal("pdf") }),
@@ -1036,6 +1061,8 @@ export const chatStateSchema = z.object({
     images_refused: z.boolean().optional(),
     /** What steering does to running work, as the harness defines it. */
     effect: z.string().nullish(),
+    /** A steer aborts the tool the agent is running (Claude), not just joins after it. */
+    interrupts_tools: z.boolean().optional(),
   }),
   /** Stop was asked for and the turn has not ended; Stop waits. Not set once unconfirmed. */
   stopping: z.boolean().default(false),
@@ -1079,8 +1106,10 @@ export const chatStateSchema = z.object({
   unseen: z.boolean(),
   muted: z.boolean(),
   pinned: z.boolean().optional(),
-  /** There is something to type into: not in trash, and the folder and session are there. */
+  /** Whether this Chat offers a composer under its current capabilities. */
   has_composer: z.boolean(),
+  /** An ended Automation step with no agent work to take over. */
+  automation_ended_without_work: z.boolean().optional(),
   /** Linked records now in the trash: a mention of one reads "(in Trash)". */
   trashed_links: z.array(z.string()).default([]),
   /** The slash commands the live session's harness lists; `/` opens only with some. */
@@ -1436,6 +1465,12 @@ export interface ChatClient {
   ): Promise<SettingChange>;
   /** Opens the Chat's folder itself in the file manager. */
   openFolder(id: string): Promise<void>;
+  /** Reads live Git branch, ahead/behind, dirty/staged counts, and safe HTTPS PR URL. */
+  gitStatus(id: string): Promise<ChatGitStatus>;
+  /** Stages and commits working tree changes without pushing. */
+  gitCommit(id: string, message: string): Promise<ChatGitCommitResult>;
+  /** Opens a hosted HTTPS compare/PR link in the default browser and returns the URL. */
+  gitOpenPr(id: string, branch?: string): Promise<string>;
   /**
    * Opens a file in the Chat's folder in the system's default app: one a step
    * named (relative to the folder) or one a turn changed (absolute). Fails with

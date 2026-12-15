@@ -1966,13 +1966,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::conformance::{NewTurn, Provider, SubAgentApprovals, SubAgentFrames};
+use crate::conformance::{NewTurn, Provider, Steering, SubAgentApprovals, SubAgentFrames};
 use crate::{EventStream, HarnessRuntime, NativeRequestId, NativeTurnId, RuntimeGeneration};
 
 struct AcpProvider {
     peer: Peer,
     opened: OpenedRuntime,
     prompt: Option<Value>,
+    steer: Option<Value>,
 }
 
 pub(crate) async fn provider() -> Box<dyn Provider> {
@@ -1983,6 +1984,7 @@ pub(crate) async fn provider() -> Box<dyn Provider> {
         peer,
         opened,
         prompt: None,
+        steer: None,
     })
 }
 
@@ -1990,6 +1992,66 @@ pub(crate) async fn provider() -> Box<dyn Provider> {
 impl Provider for AcpProvider {
     fn new_turn(&self) -> NewTurn {
         NewTurn::WrittenThenProcessing
+    }
+
+    fn steering(&self) -> Steering {
+        Steering::Supported
+    }
+
+    fn accepted_steer(&self, _: &NativeTurnId) -> DispatchOutcome {
+        // A concurrent Prompt has no reply until it settles: the write is all there is.
+        DispatchOutcome::Written
+    }
+
+    async fn submit_steer(&mut self, id: &str, turn: &NativeTurnId) -> DispatchOutcome {
+        let outcome = self.submit_steer_unanswered(id, turn).await;
+        // agy answers the Prompt the steer overtook, and goes on with the steer.
+        let earlier = self.prompt.take().expect("the first prompt")["id"].clone();
+        send(&mut self.peer, &end_turn_reply(&earlier)).await;
+        outcome
+    }
+
+    async fn submit_steer_unanswered(&mut self, id: &str, turn: &NativeTurnId) -> DispatchOutcome {
+        let outcome = self
+            .opened
+            .runtime
+            .submit(crate::conformance::steer(id, turn))
+            .await;
+        let written = self.peer.written().await;
+        assert_eq!(written["method"], "session/prompt");
+        self.steer = Some(written);
+        // The steer closes what was open before it; that is the dispatch's own evidence.
+        let flushed = drain(&mut self.opened.events).await;
+        assert!(
+            flushed.iter().all(|kind| matches!(
+                kind,
+                EventKind::MessageCompleted { .. } | EventKind::ReasoningUpdated { .. }
+            )),
+            "{flushed:?}"
+        );
+        outcome
+    }
+
+    async fn refuse_steer_late(&mut self, _id: &str) {
+        let id = self.steer.take().expect("a steer in flight")["id"].clone();
+        send(
+            &mut self.peer,
+            &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Invalid params"}}),
+        )
+        .await;
+    }
+
+    async fn interrupt_turn(&mut self, turn: &NativeTurnId) -> crate::InterruptOutcome {
+        let outcome = self
+            .opened
+            .runtime
+            .interrupt(crate::InterruptRequest {
+                generation: GENERATION,
+                expected_turn: turn.clone(),
+            })
+            .await;
+        assert_eq!(self.peer.written().await["method"], "session/cancel");
+        outcome
     }
 
     fn loss(&self) -> (Option<i32>, &'static str) {
@@ -2059,13 +2121,7 @@ impl Provider for AcpProvider {
 
     async fn end_parent_turn(&mut self, _id: &str) {
         let id = self.prompt.take().expect("a prompt in flight")["id"].clone();
-        send(
-            &mut self.peer,
-            &json!({"jsonrpc":"2.0","id":id,"result":{"stopReason":"end_turn","usage":{
-                "inputTokens":1,"outputTokens":1,"cachedReadTokens":0,"cachedWriteTokens":0,
-                "thoughtTokens":0,"totalTokens":2}}}),
-        )
-        .await;
+        send(&mut self.peer, &end_turn_reply(&id)).await;
     }
 
     async fn play_sub_agent_at_rest(&mut self) {
@@ -6151,5 +6207,429 @@ async fn stopping_one_task_is_refused_and_sends_nothing() {
         "a stop request reached agy"
     );
     assert!(!ticketd_core::harnesses::ANTIGRAVITY.background_tasks.stop);
+    opened.runtime.close().await;
+}
+
+fn end_turn_reply(id: &Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"result":{"stopReason":"end_turn","usage":{
+        "inputTokens":1,"outputTokens":1,"cachedReadTokens":0,"cachedWriteTokens":0,
+        "thoughtTokens":0,"totalTokens":2}}})
+}
+
+fn usage_update() -> Value {
+    json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{
+        "sessionUpdate":"usage_update","used":10,"size":1000}}})
+}
+
+/// A started turn with the first Prompt's wire frame, after `before` text chunks.
+async fn running(chunks: &[(&str, &str)]) -> (Peer, OpenedRuntime, Value, NativeTurnId) {
+    let (mut peer, mut opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
+    assert_eq!(
+        opened.runtime.submit(start_turn("first")).await,
+        DispatchOutcome::Written
+    );
+    let first = peer.written().await;
+    for (kind, text) in chunks {
+        send(&mut peer, &text_update(kind, text)).await;
+    }
+    let turn = drain(&mut opened.events)
+        .await
+        .into_iter()
+        .find_map(|kind| match kind {
+            EventKind::TextDelta { turn, .. } | EventKind::ReasoningUpdated { turn, .. } => {
+                Some(turn)
+            }
+            _ => None,
+        })
+        .expect("the turn is shown");
+    (peer, opened, first, turn)
+}
+
+async fn steer_now(
+    opened: &OpenedRuntime,
+    peer: &mut Peer,
+    id: &str,
+    turn: &NativeTurnId,
+) -> Value {
+    assert_eq!(
+        opened
+            .runtime
+            .submit(crate::conformance::steer(id, turn))
+            .await,
+        DispatchOutcome::Written
+    );
+    let frame = peer.written().await;
+    assert_eq!(frame["method"], "session/prompt");
+    frame
+}
+
+#[test]
+fn antigravity_advertises_steering_that_does_not_interrupt_tools() {
+    assert_eq!(
+        super::capabilities().steering.behavior().copied(),
+        Some(crate::SteeringBehavior {
+            interrupts_tools: false
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_steer_runs_beside_the_prompt_it_overtook_and_the_turn_ends_once() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    assert_ne!(steer["id"], first["id"]);
+    assert_eq!(steer["params"]["prompt"][0]["text"], "hello");
+    peer.assert_nothing_written().await;
+
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    let shown = drain(&mut opened.events).await;
+    assert!(
+        !shown
+            .iter()
+            .any(|k| matches!(k, EventKind::TurnEnded { .. })),
+        "{shown:?}"
+    );
+    // An earlier Prompt answering proves nothing about the steer written after it.
+    assert!(
+        !shown
+            .iter()
+            .any(|k| matches!(k, EventKind::SubmissionEvidence { submission, .. } if submission.0 == "steer")),
+        "{shown:?}"
+    );
+
+    send(&mut peer, &end_turn_reply(&steer["id"])).await;
+    let shown = drain(&mut opened.events).await;
+    assert!(
+        shown
+            .iter()
+            .any(|k| matches!(k, EventKind::SubmissionEvidence {
+        submission, evidence: DeliveryEvidence::Processing { .. }
+    } if submission.0 == "steer")),
+        "{shown:?}"
+    );
+    let ends: Vec<_> = shown
+        .iter()
+        .filter_map(|k| match k {
+            EventKind::TurnEnded {
+                turn: ended,
+                outcome,
+                submissions,
+            } => Some((ended.clone(), outcome.clone(), submissions.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends.len(), 1, "{shown:?}");
+    assert_eq!(ends[0].0, turn);
+    assert_eq!(ends[0].1, TurnOutcome::Completed);
+    assert!(
+        ends[0].2.iter().any(|id| id.0 == "first") && ends[0].2.iter().any(|id| id.0 == "steer")
+    );
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_steer_never_cancels_and_a_stopped_turn_refuses_one() {
+    let (mut peer, opened, _first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    steer_now(&opened, &mut peer, "steer", &turn).await;
+    peer.assert_nothing_written().await; // no session/cancel
+
+    opened
+        .runtime
+        .interrupt(crate::InterruptRequest {
+            generation: GENERATION,
+            expected_turn: turn.clone(),
+        })
+        .await;
+    assert_eq!(peer.written().await["method"], "session/cancel");
+    assert_eq!(
+        opened
+            .runtime
+            .submit(crate::conformance::steer("late", &turn))
+            .await,
+        DispatchOutcome::NotSent(Refusal::TurnMismatch { active: Some(turn) })
+    );
+    peer.assert_nothing_written().await;
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_steer_closes_the_open_message_and_thought_and_opens_a_segment_of_its_own() {
+    let (mut peer, mut opened, first, turn) = running(&[
+        ("agent_thought_chunk", "Thinking before"),
+        ("agent_message_chunk", "Before"),
+    ])
+    .await;
+    steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(&mut peer, &text_update("agent_message_chunk", "After")).await;
+    send(
+        &mut peer,
+        &text_update("agent_thought_chunk", "Thinking after"),
+    )
+    .await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    let shown = drain(&mut opened.events).await;
+    let items = |pick: fn(&EventKind) -> Option<(String, String, bool)>| {
+        shown.iter().filter_map(pick).collect::<Vec<_>>()
+    };
+    let completed = items(|k| match k {
+        EventKind::MessageCompleted { item, text, .. } => {
+            Some((item.0.clone(), text.clone(), true))
+        }
+        _ => None,
+    });
+    assert_eq!(
+        completed,
+        vec![(format!("{}:message:0", turn.0), "Before".to_owned(), true)]
+    );
+    let deltas = items(|k| match k {
+        EventKind::TextDelta { item, text, .. } => Some((item.0.clone(), text.clone(), true)),
+        _ => None,
+    });
+    assert_eq!(
+        deltas,
+        vec![(
+            format!("{}:seg1:message:0", turn.0),
+            "After".to_owned(),
+            true
+        )]
+    );
+    let closed = items(|k| match k {
+        EventKind::ReasoningUpdated {
+            item,
+            running: false,
+            text,
+            ..
+        } => Some((item.0.clone(), text.clone().unwrap_or_default(), false)),
+        _ => None,
+    });
+    assert_eq!(
+        closed,
+        vec![(
+            format!("{}:thought", turn.0),
+            "Thinking before".to_owned(),
+            false
+        )]
+    );
+    let running_new = items(|k| match k {
+        EventKind::ReasoningUpdated {
+            item,
+            running: true,
+            text,
+            ..
+        } if item.0.contains("seg1") => {
+            Some((item.0.clone(), text.clone().unwrap_or_default(), true))
+        }
+        _ => None,
+    });
+    assert_eq!(
+        running_new,
+        vec![(
+            format!("{}:seg1:thought", turn.0),
+            "Thinking after".to_owned(),
+            true
+        )]
+    );
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_usage_update_closes_pre_steer_text_that_arrived_after_the_steer() {
+    let (mut peer, mut opened, _first, turn) = running(&[("agent_message_chunk", "Done")]).await;
+    steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(&mut peer, &text_update("agent_message_chunk", " trailing")).await;
+    send(&mut peer, &usage_update()).await;
+    let shown = drain(&mut opened.events).await;
+    let usage = shown
+        .iter()
+        .position(|k| matches!(k, EventKind::ContextUsage(_)))
+        .expect("usage");
+    let closed = shown
+        .iter()
+        .position(|k| {
+            matches!(k,
+        EventKind::MessageCompleted { item, text, .. }
+            if item.0 == format!("{}:seg1:message:0", turn.0) && text == " trailing")
+        })
+        .expect("closed");
+    assert!(closed < usage, "{shown:?}");
+    // Without a steer outstanding a usage update closes nothing.
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_steer_refused_before_processing_is_rejected_and_the_turn_runs_on() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32602,"message":"No"}}),
+    )
+    .await;
+    let shown = drain(&mut opened.events).await;
+    assert!(
+        shown
+            .iter()
+            .any(|k| matches!(k, EventKind::SubmissionEvidence {
+        submission, evidence: DeliveryEvidence::Rejected { .. } } if submission.0 == "steer")),
+        "{shown:?}"
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|k| matches!(k, EventKind::TurnEnded { .. })),
+        "{shown:?}"
+    );
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    let (outcome, _) = prompt_end(&mut opened.events, "first").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_steer_the_harness_rejects_as_an_invalid_request_is_rejected() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32600,"message":"No"}}),
+    )
+    .await;
+    let shown = drain(&mut opened.events).await;
+    assert!(
+        shown
+            .iter()
+            .any(|k| matches!(k, EventKind::SubmissionEvidence {
+        submission, evidence: DeliveryEvidence::Rejected { .. } } if submission.0 == "steer")),
+        "{shown:?}"
+    );
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    prompt_end(&mut opened.events, "first").await;
+    opened.runtime.close().await;
+}
+
+/// An internal error can come after the harness started the steer, so it is neither
+/// rejected (the queue would send it again) nor shown as processing.
+#[tokio::test]
+async fn a_steer_that_fails_with_an_internal_error_is_left_unconfirmed() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32603,"message":"boom"}}),
+    )
+    .await;
+    let mut shown = drain(&mut opened.events).await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    shown.extend(drain(&mut opened.events).await);
+    assert!(
+        !shown.iter().any(|k| matches!(
+            k,
+            EventKind::SubmissionEvidence { submission, .. } if submission.0 == "steer"
+        )),
+        "{shown:?}"
+    );
+    opened.runtime.close().await;
+}
+
+/// The Turn's list of submissions is what the supervisor settles as delivered: a steer
+/// that failed with an error that proves nothing must not be in it.
+#[tokio::test]
+async fn a_steer_left_unconfirmed_is_not_listed_as_processed_when_the_turn_ends() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32603,"message":"boom"}}),
+    )
+    .await;
+    drain(&mut opened.events).await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    let ended = turn_ended_submissions(&mut opened.events).await;
+    assert_eq!(ended, ["first"]);
+    opened.runtime.close().await;
+}
+
+#[tokio::test]
+async fn a_refused_steer_is_not_listed_as_processed_when_the_turn_ends() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32602,"message":"No"}}),
+    )
+    .await;
+    drain(&mut opened.events).await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    let ended = turn_ended_submissions(&mut opened.events).await;
+    assert_eq!(ended, ["first"]);
+    opened.runtime.close().await;
+}
+
+/// The Prompt answered first and the last steer is refused afterwards: the Turn ends
+/// with the Prompt's own outcome, and what the Prompt had streamed is closed.
+#[tokio::test]
+async fn a_refused_last_steer_ends_the_turn_with_the_prompts_outcome() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let steer = steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(&mut peer, &text_update("agent_message_chunk", " more")).await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    let shown = drain(&mut opened.events).await;
+    assert!(
+        !shown
+            .iter()
+            .any(|k| matches!(k, EventKind::TurnEnded { .. })),
+        "the steer is still in flight: {shown:?}"
+    );
+    send(
+        &mut peer,
+        &json!({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-32602,"message":"No"}}),
+    )
+    .await;
+    let (outcome, preceding) = prompt_end(&mut opened.events, "first").await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+    let rejected = preceding.iter().position(|k| {
+        matches!(k, EventKind::SubmissionEvidence {
+            submission, evidence: DeliveryEvidence::Rejected { .. } } if submission.0 == "steer")
+    });
+    assert!(rejected.is_some(), "{preceding:?}");
+    assert!(
+        preceding
+            .iter()
+            .any(|k| matches!(k, EventKind::MessageCompleted { text, .. } if text == " more")),
+        "the Prompt's streamed message is closed: {preceding:?}"
+    );
+    opened.runtime.close().await;
+}
+
+async fn turn_ended_submissions(events: &mut EventStream) -> Vec<String> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let event = events.recv().await.expect("event stream closed");
+            if let EventKind::TurnEnded { submissions, .. } = event.kind {
+                return submissions.into_iter().map(|id| id.0.to_string()).collect();
+            }
+        }
+    })
+    .await
+    .expect("the turn did not end within five seconds")
+}
+
+#[tokio::test]
+async fn a_wire_id_reused_by_a_steer_segment_still_asks_for_approval() {
+    let (mut peer, mut opened, first, turn) = running(&[("agent_message_chunk", "Working")]).await;
+    let mut permission = recorded_permission();
+    permission["id"] = json!("same");
+    send(&mut peer, &permission).await;
+    next_approval(&mut opened.events).await;
+    steer_now(&opened, &mut peer, "steer", &turn).await;
+    send(&mut peer, &end_turn_reply(&first["id"])).await;
+    send(&mut peer, &permission).await;
+    let shown = drain(&mut opened.events).await;
+    assert!(
+        shown
+            .iter()
+            .any(|k| matches!(k, EventKind::InteractionRequested(_))),
+        "{shown:?}"
+    );
     opened.runtime.close().await;
 }

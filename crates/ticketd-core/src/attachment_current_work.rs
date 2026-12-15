@@ -108,7 +108,7 @@ pub(crate) fn migrate_attachment_pdf_pages(tx: &Transaction<'_>) -> Result<(), E
 impl Workspace {
     /// Record a file shown on this computer and return the time of this visit.
     /// Stills and reads ahead use the preview reads without calling this method.
-    pub fn record_attachment_open(&self, workspace: &str, id: &str) -> Result<String, Error> {
+    pub fn record_attachment_open(&mut self, workspace: &str, id: &str) -> Result<String, Error> {
         self.connection
             .query_row(
                 "INSERT INTO attachment_opens (attachment_id, last_opened_at)
@@ -129,7 +129,7 @@ impl Workspace {
     /// Remember a count from a successful local PDF preview. Snapshot identifiers
     /// are immutable, so subsequent previews need not write the measurement again.
     pub fn record_attachment_pdf_pages(
-        &self,
+        &mut self,
         workspace: &str,
         id: &str,
         pages: u32,
@@ -279,6 +279,7 @@ impl Workspace {
                    OR (quarantined = 0 AND purge_state = 'retained' AND
                        (?2 = 'all' OR (?2 = 'in_use' AND id IN used) OR
                         (?2 = 'unused' AND id NOT IN used))))
+                   AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                    AND (?4 = 'all' OR attachment_browse_type(original_filename) = ?4){tags}
              ), {homes}, matches AS (
                 SELECT f.id AS attachment_id, a.added_at, a.rowid AS added_order,
@@ -592,6 +593,7 @@ pub(crate) fn classified(tags: &str) -> String {
     format!(
         "attachment_ids AS (
              SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
+              AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
          ), {homes}, open_ticket_documents AS (
              SELECT DISTINCT m.target_id

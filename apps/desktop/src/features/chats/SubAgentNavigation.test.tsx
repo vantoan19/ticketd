@@ -315,7 +315,7 @@ test("the window's Back leaves a sub-agent's view to the ticket beside its Chat"
   act(() => void expect(closeBackLayer()).toBe(true));
 });
 
-test("a deep approval remains visible when its completed ancestor is collapsed", async () => {
+test("a deep approval remains visible in the L2 thread guide and marks collapsed Chat details", async () => {
   const chat = deepApprovalChat();
   show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
   await ask(chat.chat.title);
@@ -323,21 +323,17 @@ test("a deep approval remains visible when its completed ancestor is collapsed",
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
+  expect(
+    sidebar.queryByRole("button", {
+      name: "Collapse Review request scheduling",
+    }),
+  ).toBeNull();
   const leaf = sidebar.getByRole("button", {
     name: /Check edge-case clock skew.*approval needed/i,
   });
-  expect(within(leaf).getByText("L5")).toBeTruthy();
-  fireEvent.click(
-    sidebar.getByRole("button", { name: "Collapse Review request scheduling" }),
-  );
-
-  expect(
-    sidebar.queryByRole("button", { name: /Check edge-case clock skew/ }),
-  ).toBeNull();
-  const hiddenApproval = sidebar.getByRole("button", {
-    name: /Review request scheduling.*approval needed in this branch/i,
-  });
-  expect(hiddenApproval.querySelector('[data-tone="attention"]')).toBeTruthy();
+  expect(leaf.closest(".rail-sublist")).toBeTruthy();
+  expect(leaf.querySelector('[data-tone="attention"]')).toBeTruthy();
+  expect(within(leaf).getByText("Review")).toBeTruthy();
 
   fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
   const toggle = screen.getByRole("button", {
@@ -380,18 +376,17 @@ test("Agents filters keep deep parents and the finished cap applies only to comp
     sidebar.getAllByRole("button", { name: /^Finished review/ }),
   ).toHaveLength(7);
 
-  for (const filter of [/^Live/, /^1\s*, needs you/]) {
-    fireEvent.click(sidebar.getByRole("radio", { name: filter }));
-    expect(
-      sidebar.queryByRole("button", { name: /^Finished review/ }),
-    ).toBeNull();
-    expect(
-      sidebar.getByRole("button", { name: /^Review request scheduling/ }),
-    ).toBeTruthy();
-    expect(
-      sidebar.getByRole("button", { name: /^Check edge-case clock skew/ }),
-    ).toBeTruthy();
-  }
+  expect(sidebar.queryByRole("radio", { name: /needs you/i })).toBeNull();
+  fireEvent.click(sidebar.getByRole("radio", { name: "Live" }));
+  expect(
+    sidebar.queryByRole("button", { name: /^Finished review/ }),
+  ).toBeNull();
+  expect(
+    sidebar.getByRole("button", { name: /^Review request scheduling/ }),
+  ).toBeTruthy();
+  expect(
+    sidebar.getByRole("button", { name: /^Check edge-case clock skew/ }),
+  ).toBeTruthy();
 });
 
 test("ChatBreadcrumbs reserves space for a leading Ticket crumb when checking ancestor overflow", async () => {
@@ -489,7 +484,16 @@ test("Tree Switch offers the whole path at L5, keeps hidden ancestors reachable 
   expect(screen.queryByRole("menu")).toBeNull();
   expect(heading.isConnected).toBe(true);
 
-  fireEvent.keyDown(overflow, { key: "Enter" });
+  resize(breadcrumbs, 112);
+  expect(crumbs.getAllByRole("button")).toHaveLength(1);
+  fireEvent.keyDown(crumbs.getByRole("button", { name: "Show 4 ancestors" }), {
+    key: "Enter",
+  });
+  expect(
+    within(await screen.findByRole("menu")).getByRole("menuitem", {
+      name: "Main Chat",
+    }),
+  ).toBeTruthy();
   fireEvent.click(
     await within(await screen.findByRole("menu")).findByRole("menuitem", {
       name: "Verify Retry-After headers",
@@ -544,6 +548,36 @@ test("Chat details opens as a drawer at 460 px, and Escape closes it before leav
   ).toBeTruthy();
 });
 
+test("can close the Chat from a compact sub-agent's details", async () => {
+  const user = userEvent.setup();
+  const chat = deepApprovalChat();
+  show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+    subAgent: "review-5",
+  });
+  resize(document.querySelector(".plan-workspace")!, 240);
+  await ask(chat.chat.title);
+  const heading = await screen.findByRole("heading", {
+    name: "Check edge-case clock skew",
+  });
+  resize(heading.closest(".chat-layout")!, 240);
+  expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: /^Sub-agent details/ }));
+  const details = await screen.findByRole("dialog", {
+    name: "Sub-agent details",
+  });
+  await user.click(within(details).getByRole("button", { name: "Close Chat" }));
+
+  await waitFor(() => expect(heading.isConnected).toBe(false));
+  const row = screen.getByRole("button", {
+    name: new RegExp(`^${chat.chat.title}`),
+  });
+  expect(document.activeElement).toBe(row);
+});
+
 test("opening a text preview from the Chat details drawer puts keyboard focus in the preview", async () => {
   const user = userEvent.setup();
   const chat = chatState({ id: "release", title: "Release notes" });
@@ -574,7 +608,10 @@ test("opening a text preview from the Chat details drawer puts keyboard focus in
 
   const sentFile = await screen.findByRole("button", { name: "notes.txt" });
   await user.click(sentFile);
-  await screen.findByText("Notes from the team");
+  const firstDrawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  await within(firstDrawer).findByText("Notes from the team");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(sentFile));
 
@@ -582,18 +619,32 @@ test("opening a text preview from the Chat details drawer puts keyboard focus in
   await user.click(toggle);
   const drawer = await screen.findByRole("dialog", { name: "Chat details" });
   await user.click(within(drawer).getByRole("button", { name: "notes.txt" }));
-  await waitFor(() => expect(drawer.isConnected).toBe(false));
+  const inspectorDrawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  expect(inspectorDrawer.isConnected).toBe(true);
   expect(document.activeElement).toBe(
-    screen.getByRole("region", { name: "notes.txt" }),
+    within(inspectorDrawer).getByRole("region", { name: "notes.txt" }),
   );
   await user.keyboard("/");
   expect(
-    screen.getByRole("textbox", { name: "Find in the text" }),
+    within(inspectorDrawer).getByRole("textbox", { name: "Find in the text" }),
   ).toBeTruthy();
-  await user.keyboard("{Escape}{Escape}");
+  await user.keyboard("{Escape}");
   expect(
-    screen.getByRole("tab", { name: "Main Chat", selected: true }),
+    within(inspectorDrawer).queryByRole("textbox", {
+      name: "Find in the text",
+    }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("dialog", { name: "Artifact inspector" }),
   ).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(
+    await screen.findByRole("dialog", { name: "Chat details" }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Chat details" })).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(toggle));
 });
 
@@ -620,9 +671,7 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
   );
   expect(sidebar.queryByRole("region", { name: "Activity" })).toBeNull();
   expect(sidebar.getByRole("button", { name: "Context" })).toBeTruthy();
-  expect(
-    sidebar.queryByRole("button", { name: /Files & attachments|Plan/ }),
-  ).toBeNull();
+  expect(sidebar.queryByRole("button", { name: /Files|Plan/ })).toBeNull();
 
   const at = new Date().toISOString();
   act(() =>
@@ -642,16 +691,20 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
       ],
     }),
   );
-  fireEvent.click(
-    await sidebar.findByRole("button", { name: /^Files & attachments/i }),
-  );
+  expect(await sidebar.findByRole("button", { name: "Files" })).toBeTruthy();
   fireEvent.click(sidebar.getByRole("button", { name: /^Open limiter.ts/i }));
+  const inspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  );
   expect(
-    screen.getByRole("tab", { name: "limiter.ts", selected: true }),
+    inspector.getByRole("tab", { name: "Changes", selected: true }),
   ).toBeTruthy();
+  expect(inspector.getByRole("region", { name: "limiter.ts" })).toBeTruthy();
   expect(client.openedFiles).toEqual([]);
 
-  fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
+  fireEvent.click(
+    inspector.getByRole("button", { name: "Close Artifact inspector" }),
+  );
   act(() => client.patch(chat.chat.id, { sub_agents: base.chat.sub_agents }));
   expect(
     await screen.findByRole("button", { name: "Show Chat details" }),
@@ -710,9 +763,10 @@ test("Files & Attachments includes the distinct Workspace files linked in transc
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
-  expect(
-    sidebar.getByRole("button", { name: /^Files & Attachments/ }),
-  ).toHaveProperty("ariaExpanded", "true");
+  expect(sidebar.getByRole("button", { name: "Files" })).toHaveProperty(
+    "ariaExpanded",
+    "true",
+  );
   expect(
     sidebar.getAllByRole("listitem").map((row) => row.textContent?.trim()),
   ).toEqual([
@@ -724,13 +778,24 @@ test("Files & Attachments includes the distinct Workspace files linked in transc
   ]);
   expect(readImage).not.toHaveBeenCalled();
   fireEvent.click(sidebar.getByRole("button", { name: "Proposal.html" }));
+  const inspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  );
   expect(
-    screen.getByRole("tab", { name: "Proposal.html", selected: true }),
+    inspector.getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
-  fireEvent.click(sidebar.getByRole("button", { name: "Sketch" }));
-  expect(
-    screen.getByRole("tab", { name: "Sketch", selected: true }),
-  ).toBeTruthy();
+  expect(inspector.getByRole("region", { name: "Proposal.html" })).toBeTruthy();
+  fireEvent.click(
+    inspector.getByRole("button", { name: "Back to Chat details" }),
+  );
+  const restoredSidebar = within(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  );
+  fireEvent.click(restoredSidebar.getByRole("button", { name: "Sketch" }));
+  const sketchInspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  );
+  expect(sketchInspector.getByRole("region", { name: "Sketch" })).toBeTruthy();
   await waitFor(() =>
     expect(readImage).toHaveBeenCalledExactlyOnceWith(
       chat.chat.id,
@@ -809,14 +874,16 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
   });
   const pane = within(heading.closest("section")!);
   expect(
-    pane.queryByRole("tablist", { name: "Chat file previews" }),
+    pane.queryByRole("complementary", { name: "Artifact inspector" }),
   ).toBeNull();
   const source = pane.getByRole("button", { name: "Child notes.txt" });
   await user.click(source);
-  const preview = await pane.findByRole("tab", {
-    name: "Child notes.txt",
-    selected: true,
-  });
+  const inspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  );
+  expect(
+    inspector.getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
   expect(client.attachmentPreview).toHaveBeenCalledWith(
     chat.chat.id,
     "child-file",
@@ -824,49 +891,359 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
   await screen.findByText("Previewed child notes");
   await waitFor(() =>
     expect(document.activeElement).toBe(
-      pane.getByRole("region", { name: "Child notes.txt" }),
+      inspector.getByRole("region", { name: "Child notes.txt" }),
     ),
   );
   await user.keyboard("/");
-  expect(pane.getByRole("textbox", { name: "Find in the text" })).toBeTruthy();
-  await user.keyboard("{Escape}");
-  expect(pane.queryByRole("textbox", { name: "Find in the text" })).toBeNull();
   expect(
-    pane.getByRole("tab", { name: "Child notes.txt", selected: true }),
+    inspector.getByRole("textbox", { name: "Find in the text" }),
   ).toBeTruthy();
   await user.keyboard("{Escape}");
   expect(
-    pane.getByRole("tab", {
-      name: "Check limiter test coverage",
-      selected: true,
-    }),
+    inspector.queryByRole("textbox", { name: "Find in the text" }),
+  ).toBeNull();
+  expect(
+    inspector.getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(
+    screen.queryByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeNull();
   expect(document.activeElement).toBe(source);
   await user.keyboard("{Escape}");
   expect(
-    pane.getByRole("tab", { name: "Main Chat", selected: true }),
+    await screen.findByRole("heading", { name: chat.chat.title }),
   ).toBeTruthy();
-  await user.click(pane.getByRole("tab", { name: "Child notes.txt" }));
+  // Re-open child and its attachment, then switch Chats to verify per-Chat inspector tabs persist.
+  await user.click(
+    within(
+      screen.getByRole("complementary", { name: "Chat details" }),
+    ).getByRole("button", { name: /^Check limiter test coverage/ }),
+  );
+  await screen.findByRole("heading", { name: "Check limiter test coverage" });
+  const childPane = screen.getByRole("region", {
+    name: "Check limiter test coverage",
+  });
+  await user.click(
+    within(childPane).getByRole("button", { name: "Child notes.txt" }),
+  );
   expect(
-    pane.getByRole("tab", { name: "Child notes.txt", selected: true }),
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
   ).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /^Other conversation/ }));
   await screen.findByRole("heading", { name: "Other conversation" });
   expect(
-    screen.queryByRole("tablist", { name: "Chat file previews" }),
+    screen.queryByRole("complementary", { name: "Artifact inspector" }),
   ).toBeNull();
   await user.click(
     screen.getByRole("button", { name: new RegExp(`^${chat.chat.title}`) }),
   );
-  await screen.findByRole("heading", { name: chat.chat.title });
-  expect(
-    screen.getByRole("tab", { name: "Child notes.txt", selected: true }),
-  ).toBeTruthy();
-  expect(preview.textContent).toContain("Child notes.txt");
-  await user.click(
-    screen.getByRole("button", { name: "Close Child notes.txt" }),
+  const restoredInspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
   );
   expect(
-    screen.queryByRole("tablist", { name: "Chat file previews" }),
+    restoredInspector.getByRole("region", { name: "Child notes.txt" }),
+  ).toBeTruthy();
+  await user.click(
+    restoredInspector.getByRole("button", { name: "Close Artifact inspector" }),
+  );
+  expect(
+    screen.queryByRole("complementary", { name: "Artifact inspector" }),
   ).toBeNull();
+});
+
+test("Sub-agent header shows breadcrumb path, [L2] .header-context-ghost trigger, and Sub-agent details popover", async () => {
+  const chat = subAgentFixtures().running;
+  const l1 = chat.chat.sub_agents.find((agent) => agent.id === "sa-tests")!;
+  const l2 = {
+    ...l1,
+    id: "sa-l2",
+    parent: l1.id,
+    title: "Inspect lock contention",
+    type: "Reviewer",
+    model: "Claude Sonnet 4.5",
+    status: "running" as const,
+    ended_at: null,
+    capabilities: { ...l1.capabilities, model: true, stop: true },
+  };
+  chat.chat.sub_agents = [...chat.chat.sub_agents, l2];
+  chat.chat.folder = {
+    ...chat.chat.folder,
+    path: "/work/ticketd",
+    name: "ticketd",
+    missing: false,
+  };
+
+  const client = show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+    subAgent: l2.id,
+  });
+  const stop = vi.spyOn(client, "stopSubAgent").mockResolvedValue();
+  await ask(chat.chat.title);
+
+  const heading = await screen.findByRole("heading", {
+    name: "Inspect lock contention",
+  });
+  const pane = heading.closest("section") as HTMLElement;
+  const header = pane.querySelector(".detail-header") as HTMLElement;
+  expect(header).not.toBeNull();
+
+  const nav = within(header).getByRole("navigation", {
+    name: "Conversation path",
+  });
+  expect(nav.className).toContain("chat-crumb-path");
+  expect(nav.querySelectorAll('[data-slot="return-crumb"]')).toHaveLength(2);
+  expect(heading.className).toContain("chat-head-title");
+
+  const trigger = within(header).getByRole("button", {
+    name: /Sub-agent details.*L2/,
+  });
+  expect(trigger.hasAttribute("data-header-context")).toBe(true);
+  expect(trigger.textContent).toContain("L2");
+
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", {
+    name: "Sub-agent details",
+  });
+  expect(dialog.textContent).toContain("Reviewer");
+  expect(dialog.textContent).toContain("Claude Sonnet 4.5");
+  expect(dialog.textContent).toContain("Depth L2");
+  expect(dialog.textContent).toContain("ticketd");
+
+  expect(dialog.className).not.toContain("w-76");
+  expect(dialog.className).toContain("w-72");
+
+  const spawnedBy = within(dialog).getByRole("group", { name: "Spawned by" });
+  expect(
+    within(spawnedBy).getByRole("button", { name: l1.title }),
+  ).toBeTruthy();
+
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Stop sub-agent" }),
+  );
+  expect(stop).toHaveBeenCalledWith(chat.chat.id, l2.id);
+
+  fireEvent.click(
+    within(header).getByRole("button", { name: /Sub-agent details.*L2/ }),
+  );
+  const reopened = await screen.findByRole("dialog", {
+    name: "Sub-agent details",
+  });
+  fireEvent.click(
+    within(
+      within(reopened).getByRole("group", { name: "Spawned by" }),
+    ).getByRole("button", { name: l1.title }),
+  );
+  expect(await screen.findByRole("heading", { name: l1.title })).toBeTruthy();
+});
+
+test("Sub-agent details Linked records chips navigate cleanly and close the popover without stealing focus", async () => {
+  const user = userEvent.setup();
+  const chat = subAgentFixtures().running;
+  const l1 = chat.chat.sub_agents.find((agent) => agent.id === "sa-tests")!;
+  const destination = document.createElement("h2");
+  destination.tabIndex = -1;
+  document.body.appendChild(destination);
+  const onBeside = vi.fn(() => {
+    destination.focus();
+  });
+  chat.chat.sub_agents = chat.chat.sub_agents.map((agent) =>
+    agent.id === l1.id
+      ? {
+          ...agent,
+          linked_tickets: [
+            {
+              id: "t-kq29",
+              reference: "T-KQ29",
+              title: "Rate limit the public API",
+              status: "In progress",
+              trashed: false,
+            },
+          ],
+        }
+      : agent,
+  );
+  const client = createMockChatClient({ chats: [chat] });
+  try {
+    render(
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <Asker
+            request={{
+              kind: "open",
+              chatId: chat.chat.id,
+              retention: "active",
+              subAgent: l1.id,
+            }}
+          />
+          <TestReads>
+            <ChatsView beside={null} onBeside={onBeside} />
+          </TestReads>
+        </ChatProvider>
+      </ChatClientContext>,
+    );
+    await ask(chat.chat.title);
+    await screen.findByRole("heading", { name: l1.title });
+
+    const trigger = screen.getByRole("button", {
+      name: /Sub-agent details.*L1/,
+    });
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Sub-agent details",
+    });
+    const linked = within(dialog).getByRole("group", {
+      name: "Linked records",
+    });
+    await user.click(
+      within(linked).getByRole("button", {
+        name: "Open T-KQ29 Rate limit the public API",
+      }),
+    );
+
+    expect(onBeside).toHaveBeenCalledWith("T-KQ29", "open", chat.chat.id);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Sub-agent details" }),
+      ).toBeNull(),
+    );
+    expect(document.activeElement).not.toBe(trigger);
+    expect(document.activeElement).toBe(destination);
+  } finally {
+    destination.remove();
+  }
+});
+
+test("Chat details v19 rail renders quiet 500 header, Files with typographic minus, always-visible PlanSplitBar, and Environment-style Context", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  const base = deepApprovalChat();
+  const at = "2026-12-08T12:00:00Z";
+  const chat: MockChat = {
+    chat: {
+      ...base.chat,
+      activity: "idle",
+      sub_agents: [],
+      folder: {
+        path: "/work/ticketd-wt",
+        name: "ticketd-wt",
+        managed: false,
+        missing: false,
+        shared_with: [],
+        branch: { kind: "detached", name: "chat-7277" },
+        project: null,
+      },
+      context: {
+        used: 69_000,
+        window: 1_000_000,
+        categories: [{ name: "Messages", tokens: 69_000 }],
+        at: Date.now(),
+      },
+      links: [
+        {
+          kind: "ticket",
+          id: "t-ub692",
+          reference: "T-UB692",
+          title: "Stop dev build from rebuilding",
+          status: "In progress",
+        },
+      ],
+      workflow_guide: {
+        document_id: "doc-agents",
+        title: "AGENTS.md",
+        changed: false,
+        available: true,
+      },
+    },
+    items: [
+      {
+        id: "files-1",
+        kind: "files",
+        turn_id: "t1",
+        state: "ended",
+        at,
+        files: [
+          {
+            path: "src/storage.rs",
+            open_path: "src/storage.rs",
+            kind: "modified",
+            confirmed: true,
+            added_lines: 42,
+            removed_lines: 8,
+          },
+        ],
+      },
+      {
+        id: "plan-1",
+        kind: "plan",
+        turn_id: "t1",
+        state: "running",
+        at,
+        steps: [
+          { text: "Audit rail", status: "completed" },
+          { text: "Wire inspector", status: "in_progress" },
+          { text: "Run tests", status: "pending" },
+        ],
+      },
+    ],
+  };
+
+  show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
+  await ask(chat.chat.title);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show Chat details" }),
+  );
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  const heading = within(rail).getByRole("heading", { name: "Chat details" });
+  expect(heading.className).toContain("font-medium");
+  expect(heading.className).not.toContain("font-semibold");
+  expect(rail.querySelector(".rail-scroll")).toBeTruthy();
+
+  const filesSection = within(rail).getByRole("region", { name: "Files" });
+  const filesToggle = within(filesSection).getByRole("button", {
+    name: "Files",
+  });
+  expect(filesToggle.getAttribute("aria-expanded")).toBe("true");
+  expect(within(filesSection).getByText("1")).toBeTruthy();
+  expect(within(filesSection).getByText("+42 \u22128")).toBeTruthy();
+
+  const planSection = within(rail).getByRole("region", { name: "Plan" });
+  const planToggle = within(planSection).getByRole("button", { name: "Plan" });
+  expect(planToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(within(planSection).getByText("1/3")).toBeTruthy();
+  expect(planSection.querySelector(".plan-split-bar")).toBeTruthy();
+  expect(within(planSection).queryByText("Audit rail")).toBeNull();
+  fireEvent.click(planToggle);
+  expect(within(planSection).getByText("Audit rail")).toBeTruthy();
+
+  const contextSection = within(rail).getByRole("region", { name: "Context" });
+  const contextToggle = within(contextSection).getByRole("button", {
+    name: "Context",
+  });
+  expect(contextToggle.getAttribute("aria-expanded")).toBe("true");
+  expect(within(contextSection).getByText("69k / 1M")).toBeTruthy();
+  const folderRow = within(contextSection).getByRole("button", {
+    name: /ticketd-wt.*Local/,
+  });
+  fireEvent.click(folderRow);
+  expect(writeText).toHaveBeenCalledWith("/work/ticketd-wt");
+  expect(
+    within(contextSection).getByText("chat-7277").closest("[data-static]")
+      ?.textContent,
+  ).toContain("Detached");
+  expect(
+    within(contextSection).getByRole("button", { name: /Open T-UB692/ }),
+  ).toBeTruthy();
+  expect(
+    within(contextSection).getByRole("button", {
+      name: /Instructions.*AGENTS\.md/,
+    }),
+  ).toBeTruthy();
 });

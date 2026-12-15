@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
@@ -172,6 +174,15 @@ const conversation = () =>
   within(document.querySelector<HTMLElement>(".chat-scroll")!);
 /** The working line's words. */
 const working = () => document.querySelector(".chat-working")?.textContent;
+/** Cmd+Enter in the message box: steer the running turn. */
+const steerNow = () =>
+  fireEvent.keyDown(
+    document.querySelector("textarea.chat-input, .chat-composer textarea")!,
+    {
+      key: "Enter",
+      metaKey: true,
+    },
+  );
 const openMenu = (name: string) =>
   fireEvent.keyDown(button(name), { key: "Enter" });
 
@@ -408,15 +419,15 @@ test("an idle Chat sends what was typed and shows the turn as working, not done"
     "Working",
   );
   await waitFor(() =>
-    expect(composer("Steer Codex")).toHaveProperty("value", ""),
+    expect(composer("Queue for Codex")).toHaveProperty("value", ""),
   );
   // A turn runs: Stop sits beside the button, which now reads Steer.
   expect(button("Stop").getAttribute("aria-keyshortcuts")).toBe("Escape");
-  expect(button("Steer")).toHaveProperty("disabled", true);
+  expect(button("Queue")).toHaveProperty("disabled", true);
   noButton("Send");
 });
 
-test("while a turn runs, Enter steers, Cmd+Enter queues, and the caret holds both", async () => {
+test("while a turn runs, Enter queues, Cmd+Enter steers, and the caret holds both", async () => {
   await open(
     one({
       id: "c1",
@@ -428,20 +439,23 @@ test("while a turn runs, Enter steers, Cmd+Enter queues, and the caret holds bot
       },
     }),
   );
-  type("also cover the admin login", "Steer Codex");
-  fireEvent.keyDown(composer("Steer Codex"), { key: "Enter", metaKey: true });
+  type("also cover the admin login", "Queue for Codex");
+  fireEvent.keyDown(composer("Queue for Codex"), { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("also cover the admin login")).toBeTruthy();
-  expect(queueHead("Queued 1 · After this turn")).toBeTruthy();
+  expect(queueHead("Queued")).toBeTruthy();
 
-  type("use Redis", "Steer Codex");
-  fireEvent.keyDown(composer("Steer Codex"), { key: "Enter" });
+  type("use Redis", "Queue for Codex");
+  fireEvent.keyDown(composer("Queue for Codex"), {
+    key: "Enter",
+    metaKey: true,
+  });
   expect(await screen.findByText("use Redis")).toBeTruthy();
   expect(within(queue).queryByText("use Redis")).toBeNull();
 
   // With nothing typed there is nothing to send another way.
   expect(button("More ways to send")).toHaveProperty("disabled", true);
-  type("and the reset link", "Steer Codex");
+  type("and the reset link", "Queue for Codex");
   openMenu("More ways to send");
   const menu = await screen.findByRole("menu");
   expect(within(menu).getByText("Steer now")).toBeTruthy();
@@ -458,6 +472,34 @@ test("while a turn runs, Enter steers, Cmd+Enter queues, and the caret holds bot
   await waitFor(() =>
     expect(screen.queryByRole("list", { name: "Queued messages" })).toBeNull(),
   );
+});
+
+test("Cmd+Enter in an empty box steers the top queued message", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      activity: "working",
+      queue: [
+        { id: "q1", text: "first queued", editing: false },
+        { id: "q2", text: "second queued", editing: false },
+      ],
+      steering: {
+        available: true,
+        effect: "Joins after the current tool finishes",
+      },
+    }),
+  );
+  const queue = await screen.findByRole("list", { name: "Queued messages" });
+  expect(within(queue).getByText("first queued")).toBeTruthy();
+  fireEvent.keyDown(composer("Queue for Codex"), {
+    key: "Enter",
+    metaKey: true,
+  });
+  await waitFor(() =>
+    expect(within(queue).queryByText("first queued")).toBeNull(),
+  );
+  expect(within(queue).getByText("second queued")).toBeTruthy();
 });
 
 test("a harness that cannot be steered reads Queue, with no caret", async () => {
@@ -480,8 +522,14 @@ test("a harness that cannot be steered reads Queue, with no caret", async () => 
   fireEvent.click(button("Queue"));
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("then update the docs")).toBeTruthy();
-  // Send now cannot reach a turn that cannot be steered.
+  // Steering cannot reach a turn that cannot be steered, by button or chord.
   noButton("Send now");
+  noButton("Steer");
+  fireEvent.keyDown(composer("Queue for Codex"), {
+    key: "Enter",
+    metaKey: true,
+  });
+  expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
 });
 
 test("a queue failure leaves the pending Chat history status visible", async () => {
@@ -508,7 +556,9 @@ test("a queue failure leaves the pending Chat history status visible", async () 
   fireEvent.click(button("Queue"));
 
   expect(await screen.findByText("Couldn't queue the message.")).toBeTruthy();
-  expect(screen.getByText("Waiting to save Chat history…")).toBeTruthy();
+  expect(
+    await screen.findByText("Saving history", {}, { timeout: 3_000 }),
+  ).toBeTruthy();
 });
 
 test("a storage failure and the uncertain delivery decision are both visible", async () => {
@@ -561,11 +611,11 @@ test("Esc stops the turn from an empty box and pauses the queue, which waits for
     }),
   );
   // With a draft in the box, Esc is not a stop.
-  type("a draft", "Steer Codex");
-  fireEvent.keyDown(composer("Steer Codex"), { key: "Escape" });
+  type("a draft", "Queue for Codex");
+  fireEvent.keyDown(composer("Queue for Codex"), { key: "Escape" });
   expect((await client.openChat("c1")).chat.activity).toBe("working");
-  type("", "Steer Codex");
-  fireEvent.keyDown(composer("Steer Codex"), { key: "Escape" });
+  type("", "Queue for Codex");
+  fireEvent.keyDown(composer("Queue for Codex"), { key: "Escape" });
   expect(
     await screen.findByText(
       "You stopped this turn. Edits already made are kept.",
@@ -697,19 +747,19 @@ test("editing a queued message appends its text and saved files to the current d
     dataUrl: "data:text/plain;base64,c2F2ZWQ=",
   };
   const draft = new File(["draft"], "draft.txt", { type: "text/plain" });
-  const box = () => composer("Steer Codex");
+  const box = () => composer("Queue for Codex");
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
     target: { files: [file] },
   });
-  type("Queued text", "Steer Codex");
+  type("Queued text", "Queue for Codex");
   await waitFor(() =>
-    expect(button("Steer")).toHaveProperty("disabled", false),
+    expect(button("Queue")).toHaveProperty("disabled", false),
   );
-  fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
+  fireEvent.keyDown(box(), { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("Queued text · notes.txt")).toBeTruthy();
   const queuedId = (await client.openChat("c1")).chat.queue[0]?.id;
-  type("Existing draft", "Steer Codex");
+  type("Existing draft", "Queue for Codex");
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
     target: { files: [draft] },
   });
@@ -720,7 +770,7 @@ test("editing a queued message appends its text and saved files to the current d
   expect(box()).toHaveProperty("value", "Existing draft\n\nQueued text");
   const send = vi.spyOn(client, "send");
   await waitFor(() =>
-    expect(button("Steer")).toHaveProperty("disabled", false),
+    expect(button("Queue")).toHaveProperty("disabled", false),
   );
   const edited = box();
   expect(document.activeElement).toBe(edited);
@@ -732,7 +782,7 @@ test("editing a queued message appends its text and saved files to the current d
     "selectionEnd",
     "Existing draft\n\nQueued text".length,
   );
-  fireEvent.click(button("Steer"));
+  steerNow();
   expect(send).toHaveBeenCalledWith(
     "c1",
     "Existing draft\n\nQueued text",
@@ -869,7 +919,7 @@ test("a queued edit is recovered after navigation and a lost acknowledgement", a
   const check = vi.spyOn(client, "checkQueueEdits");
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await waitFor(() =>
-    expect(composer("Steer Codex")).toHaveProperty("value", ""),
+    expect(composer("Queue for Codex")).toHaveProperty("value", ""),
   );
   expect(check).toHaveBeenCalledWith(
     "c1",
@@ -911,18 +961,18 @@ test.each([false, true])(
     fireEvent.click(button(/^Limiter/));
     await screen.findByRole("heading", { name: "Limiter" });
 
-    type("New wording", "Steer Codex");
+    type("New wording", "Queue for Codex");
     if (lateReceipt) {
       vi.spyOn(client, "checkQueueEdits").mockResolvedValueOnce({
         saved: [],
         removed: [],
       });
-      fireEvent.click(button("Steer"));
+      steerNow();
       const retry = await screen.findByRole("button", { name: "Retry" });
       expect(send).toHaveBeenCalledTimes(2);
       fireEvent.click(retry);
     } else {
-      fireEvent.click(button("Steer"));
+      steerNow();
     }
     expect(
       await screen.findByText(
@@ -931,12 +981,12 @@ test.each([false, true])(
     ).toBeTruthy();
     const sentAttempts = lateReceipt ? 2 : 1;
     expect(send).toHaveBeenCalledTimes(sentAttempts);
-    const box = composer("Steer Codex");
+    const box = composer("Queue for Codex");
     expect(box).toHaveProperty("value", "New wording");
     await waitFor(() =>
-      expect(button("Steer")).toHaveProperty("disabled", false),
+      expect(button("Queue")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Steer"));
+    steerNow();
     expect(send.mock.calls[sentAttempts]).toEqual(["c1", "New wording", []]);
   },
 );
@@ -976,7 +1026,7 @@ test.each([false, true])(
       });
     fireEvent.click(button("Send"));
     await screen.findByRole("button", { name: "Retry" });
-    if (edited) type("Revised caption", "Steer Codex");
+    if (edited) type("Revised caption", "Queue for Codex");
 
     const check = client.checkQueueEdits;
     const checkReceipts = vi.spyOn(client, "checkQueueEdits");
@@ -988,7 +1038,10 @@ test.each([false, true])(
           "Send the previous edit before editing another queued message.",
         ),
       ).toBeTruthy();
-      expect(composer("Steer Codex")).toHaveProperty("value", "First caption");
+      expect(composer("Queue for Codex")).toHaveProperty(
+        "value",
+        "First caption",
+      );
     }
     let finish!: () => void;
     const checking = new Promise<void>((resolve) => {
@@ -1012,7 +1065,7 @@ test.each([false, true])(
           "The earlier message was already saved. Your edited draft is ready to send.",
         ),
       ).toBeTruthy();
-      expect(composer("Steer Codex")).toHaveProperty(
+      expect(composer("Queue for Codex")).toHaveProperty(
         "value",
         "Revised caption",
       );
@@ -1025,13 +1078,13 @@ test.each([false, true])(
       ? "Revised caption\n\nNext caption"
       : "Next caption";
     await waitFor(() =>
-      expect(composer("Steer Codex")).toHaveProperty("value", nextText),
+      expect(composer("Queue for Codex")).toHaveProperty("value", nextText),
     );
     await waitFor(() =>
-      expect(button("Steer")).toHaveProperty("disabled", false),
+      expect(button("Queue")).toHaveProperty("disabled", false),
     );
     expect(button("Remove from queue")).toHaveProperty("disabled", false);
-    fireEvent.click(button("Steer"));
+    steerNow();
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1]?.[1]).toBe(nextText);
     expect(send.mock.calls[1]?.[3]).toEqual([nextFile]);
@@ -1108,7 +1161,7 @@ test("a pending queue edit does not duplicate a queued message sent before confi
   fireEvent.click(button("Send now"));
   await screen.findByText("Queued caption", { selector: ".chat-you *" });
   await act(async () => finishConfirming());
-  expect(composer("Steer Codex")).toHaveProperty("value", "Draft caption");
+  expect(composer("Queue for Codex")).toHaveProperty("value", "Draft caption");
   noButton("Remove notes.txt");
   expect(
     (await client.openChat("c1")).items.filter((item) => item.kind === "user"),
@@ -1127,17 +1180,17 @@ test.each(["send", "queue"] as const)(
       finishSaving = resolve;
     });
     const save = vi.spyOn(client, submit).mockReturnValue(saving);
-    const box = () => composer("Steer Codex");
-    type("Original caption", "Steer Codex");
+    const box = () => composer("Queue for Codex");
+    type("Original caption", "Queue for Codex");
     fireEvent.change(screen.getByLabelText("Choose files to attach"), {
       target: {
         files: [new File(["one"], "original.txt", { type: "text/plain" })],
       },
     });
     await waitFor(() =>
-      expect(button("Steer")).toHaveProperty("disabled", false),
+      expect(button("Queue")).toHaveProperty("disabled", false),
     );
-    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: submit === "queue" });
+    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: submit === "send" });
     expect(save).toHaveBeenCalledTimes(1);
 
     fireEvent.click(button(/^Other/));
@@ -1146,13 +1199,13 @@ test.each(["send", "queue"] as const)(
     await screen.findByRole("heading", { name: "Limiter" });
     expect(box()).toHaveProperty("readOnly", true);
     expect(box()).toHaveProperty("value", "Original caption");
-    type("Late edit", "Steer Codex");
+    type("Late edit", "Queue for Codex");
     fireEvent.paste(box(), {
       clipboardData: {
         files: [new File(["two"], "late.txt", { type: "text/plain" })],
       },
     });
-    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: submit === "queue" });
+    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: submit === "send" });
     expect(save).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("late.txt")).toBeNull();
     expect(box()).toHaveProperty("value", "Original caption");
@@ -1179,7 +1232,7 @@ test("the first Chat message asks the system for notifications once, and not whe
     fireEvent.click(button("New Chat"));
     type(text, description);
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
     fireEvent.keyDown(composer(description), { key: "Enter" });
   };
@@ -1221,7 +1274,9 @@ test("New Chat keeps a pending first message and its retry identity across navig
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
     target: { files: [new File(["one"], "first.txt", { type: "text/plain" })] },
   });
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
   fireEvent.keyDown(box(), { key: "Enter" });
   expect(create).toHaveBeenCalledTimes(1);
   expect(create.mock.calls[0]?.[0].folder).toBe("/work/storefront");
@@ -1238,7 +1293,9 @@ test("New Chat keeps a pending first message and its retry identity across navig
   expect(create).toHaveBeenCalledTimes(1);
   await act(async () => rejectCreate(new Error("The first reply was lost")));
 
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
   fireEvent.keyDown(box(), { key: "Enter" });
   expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
   await screen.findByRole("heading", { name: "First caption" });
@@ -1311,9 +1368,9 @@ test.each([
     const description = "Describe a task or ask a question";
     type("First prompt stays", description);
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(
       screen.getByText(
@@ -1346,7 +1403,7 @@ test.each([
     if (action === "send an edit") type("An edited prompt", description);
     const exactRetry =
       action === "retry" || action === "retry after a lost reply";
-    fireEvent.click(exactRetry ? retry : button("Send"));
+    fireEvent.click(exactRetry ? retry : button("Start Chat"));
     if (action !== "choose another folder") {
       expect(screen.getByText("Starting the Chat…")).toBeTruthy();
     }
@@ -1410,7 +1467,7 @@ test("New Chat can disable worktree creation after branch refresh fails", async 
   });
   fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
   type("Review the checkout", "Describe a task or ask a question");
-  expect(button("Send")).toHaveProperty("disabled", true);
+  expect(button("Start Chat")).toHaveProperty("disabled", true);
 
   choices.mockRejectedValue(new Error("Could not read local refs"));
   await act(async () => signal.change());
@@ -1420,7 +1477,7 @@ test("New Chat can disable worktree creation after branch refresh fails", async 
   expect(screen.getByLabelText("Branch name")).toHaveProperty("value", "");
   fireEvent.keyDown(screen.getByLabelText("Branch name"), { key: "Escape" });
   fireEvent.click(checkbox);
-  expect(button("Send")).toHaveProperty("disabled", false);
+  expect(button("Start Chat")).toHaveProperty("disabled", false);
 });
 
 test("an edited New Chat uses current harness picks after reopening the draft", async () => {
@@ -1451,7 +1508,7 @@ test("an edited New Chat uses current harness picks after reopening the draft", 
     name: new RegExp(harness.name + ", model"),
   });
   type("First attempt", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
   await screen.findByRole("button", { name: "Retry" });
   expect(create.mock.calls[0]?.[0].model).toBe(firstModel.id);
 
@@ -1462,7 +1519,7 @@ test("an edited New Chat uses current harness picks after reopening the draft", 
   await waitFor(() => expect(freshOptionsRead).toBe(true));
   await act(async () => {});
   type("Edited attempt", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
   expect(create.mock.calls[1]?.[0].model).toBe("updated");
   expect(create.mock.calls[1]?.[0].command_id).not.toBe(
     create.mock.calls[0]?.[0].command_id,
@@ -1500,9 +1557,9 @@ test.each(["unchanged", "model changed", "harness changed"])(
       },
     });
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     await screen.findByRole("button", { name: "Retry" });
     const first = create.mock.calls[0]?.[0];
     expect(first?.model).toBeUndefined();
@@ -1530,7 +1587,7 @@ test.each(["unchanged", "model changed", "harness changed"])(
       fireEvent.click(modelPicker);
       fireEvent.click(await screen.findByRole("tab", { name: "Claude Code" }));
     }
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
 
     await screen.findByRole("heading", { name: "first.txt" });
     const second = create.mock.calls[1]?.[0];
@@ -1571,9 +1628,9 @@ test.each(["another Chat", "narrow list"])(
     fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
     type("Create later", "Describe a task or ask a question");
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     if (target === "narrow list") fireEvent.click(button("Back to Chats"));
     else {
       fireEvent.click(button(/^Limiter/));
@@ -1621,9 +1678,9 @@ test.each([false, true])(
       },
     });
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     await screen.findByRole("button", { name: "Retry" });
     expect(create.mock.calls[0]?.[0].folder).toBe("/work/storefront");
     const nextCaption = revisedCaption ? "New work after the failed reply" : "";
@@ -1634,7 +1691,7 @@ test.each([false, true])(
       },
     });
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
 
     fireEvent.click(button(/^Limiter/));
@@ -1655,9 +1712,9 @@ test.each([false, true])(
     expect(button("Remove next.txt")).toBeTruthy();
     noButton("Remove first.txt");
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     expect(create.mock.calls[2]?.[0].message).toBe(nextCaption);
     expect(create.mock.calls[2]?.[0].attachments).toEqual([
       { name: "next.txt", dataUrl: "data:text/plain;base64,dHdv" },
@@ -1684,7 +1741,7 @@ test("post-Deny guidance gives way to Queue for an image that cannot steer", asy
   const guidance = "Tell Codex what to do instead";
   const box = await screen.findByLabelText(guidance);
   fireEvent.change(box, { target: { value: "Use what you have" } });
-  expect(button("Steer")).toHaveProperty("disabled", false);
+  expect(button("Queue")).toHaveProperty("disabled", false);
 
   const file = new File([screenshotBytes], "Screen.png", { type: "image/png" });
   fireEvent.paste(box, { clipboardData: { files: [file] } });
@@ -1694,7 +1751,7 @@ test("post-Deny guidance gives way to Queue for an image that cannot steer", asy
 
   fireEvent.click(button("Remove Screen.png"));
   expect(await screen.findByLabelText(guidance)).toBe(box);
-  expect(button("Steer")).toHaveProperty("disabled", false);
+  expect(button("Queue")).toHaveProperty("disabled", false);
 });
 
 test("an image that the running turn cannot take can be queued for the next turn", async () => {
@@ -1707,7 +1764,7 @@ test("an image that the running turn cannot take can be queued for the next turn
     }),
   );
   const file = new File([screenshotBytes], "Screen.png", { type: "image/png" });
-  fireEvent.paste(composer("Steer Codex"), {
+  fireEvent.paste(composer("Queue for Codex"), {
     clipboardData: { files: [file] },
   });
   await waitFor(() =>
@@ -1765,8 +1822,8 @@ test("a pending approval shows its command below the reason in the dock", async 
   const conversation = document.querySelector(".chat-scroll");
   expect(conversation?.textContent).not.toContain("npm install");
   // Typed text never answers an approval: the button keeps the turn's word.
-  type("and pin the version", "Steer Codex");
-  expect(button("Steer")).toBeTruthy();
+  type("and pin the version", "Queue for Codex");
+  expect(button("Queue")).toBeTruthy();
 });
 
 test("an approval is answered from the dock and leaves no receipt row of its own", async () => {
@@ -1780,7 +1837,7 @@ test("an approval is answered from the dock and leaves no receipt row of its own
   );
   expect(screen.queryByText(/Allowed ·/)).toBeNull();
   // Answering returns focus to the message box.
-  expect(document.activeElement).toBe(composer("Steer Codex"));
+  expect(document.activeElement).toBe(composer("Queue for Codex"));
 });
 
 test("an approval names an unsaved sub-agent without linking to its missing view", async () => {
@@ -1916,7 +1973,7 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
 
   // ArrowUp from an empty composer lands on the safe default (Allow once), never Deny,
   // and ArrowDown steps through 1 -> 2 -> 3 -> composer.
-  const box = composer("Steer Codex");
+  const box = composer("Queue for Codex");
   box.focus();
   fireEvent.keyDown(box, { key: "ArrowUp" });
   expect(document.activeElement).toBe(once);
@@ -2120,9 +2177,9 @@ test.each([false, true])(
     await screen.findByRole("heading", { name: "Limiter" });
 
     if (beforeQuestion) {
-      expect(composer("Steer Codex")).toHaveProperty("value", text);
+      expect(composer("Queue for Codex")).toHaveProperty("value", text);
       expect(screen.getByRole("textbox", { name: "Answer" })).toBeTruthy();
-      fireEvent.click(button("Steer"));
+      steerNow();
       expect(send).toHaveBeenCalledWith("c1", text, []);
       expect(answer).not.toHaveBeenCalled();
     } else {
@@ -2216,7 +2273,7 @@ test.each(["before", "after"])(
       target: { files: [file] },
     });
     if (when === "before") ask();
-    type("Keep this caption", "Steer Codex");
+    type("Keep this caption", "Queue for Codex");
     const request = await screen.findByRole("group", {
       name: /Redis is unreachable/,
     });
@@ -2229,7 +2286,7 @@ test.each(["before", "after"])(
     expect(
       await screen.findByText("Answered · Fail open for five minutes"),
     ).toBeTruthy();
-    expect(composer("Steer Codex")).toHaveProperty(
+    expect(composer("Queue for Codex")).toHaveProperty(
       "value",
       "Keep this caption",
     );
@@ -2259,13 +2316,16 @@ test("a quote stays on the message route while the dock holds the unsent answer"
         record,
       }),
     );
-    expect(composer("Steer Codex")).toHaveProperty("value", "");
+    expect(composer("Queue for Codex")).toHaveProperty("value", "");
     expect(screen.getByRole("textbox", { name: "Answer" })).toHaveProperty(
       "value",
       "Use the fallback",
     );
-    type("Send this context", "Steer Codex");
-    fireEvent.keyDown(composer("Steer Codex"), { key: "Enter" });
+    type("Send this context", "Queue for Codex");
+    fireEvent.keyDown(composer("Queue for Codex"), {
+      key: "Enter",
+      metaKey: true,
+    });
     expect(send).toHaveBeenCalledWith(
       id,
       "> From T-14 · Description:\n> Record both outcomes.\n\nSend this context",
@@ -2319,12 +2379,12 @@ test("adding a file moves an unsent answer to its question and sends only the fi
     "value",
     "Ask the operator",
   );
-  const message = composer("Steer Codex");
+  const message = composer("Queue for Codex");
   expect(message).toHaveProperty("value", "");
   await waitFor(() =>
-    expect(button("Steer")).toHaveProperty("disabled", false),
+    expect(button("Queue")).toHaveProperty("disabled", false),
   );
-  fireEvent.keyDown(message, { key: "Enter" });
+  fireEvent.keyDown(message, { key: "Enter", metaKey: true });
   expect(send).toHaveBeenCalledWith(
     "c1",
     "",
@@ -2357,14 +2417,14 @@ test("an ended question does not turn its unsent answer into a message", async (
     client.push("c1", { ...question, state: "expired" });
     client.patch("c1", { activity: "working" });
   });
-  const message = composer("Steer Codex");
+  const message = composer("Queue for Codex");
   expect(message).toHaveProperty("value", "");
   expect(document.activeElement).toBe(message);
   fireEvent.keyDown(message, { key: "Enter" });
   expect(send).not.toHaveBeenCalled();
   expect(reply).not.toHaveBeenCalled();
-  type("A separate message", "Steer Codex");
-  fireEvent.keyDown(message, { key: "Enter" });
+  type("A separate message", "Queue for Codex");
+  fireEvent.keyDown(message, { key: "Enter", metaKey: true });
   expect(send).toHaveBeenCalledWith("c1", "A separate message", []);
 });
 
@@ -2386,16 +2446,16 @@ test("queue Edit keeps an unsent answer separate from the adopted message", asyn
   type("Earlier answer", "Answer, or pick above");
   fireEvent.click(button("Edit in the message box"));
   await waitFor(() =>
-    expect(button("Steer")).toHaveProperty("disabled", false),
+    expect(button("Queue")).toHaveProperty("disabled", false),
   );
-  const message = composer("Steer Codex");
+  const message = composer("Queue for Codex");
   expect(message).toHaveProperty("value", "Queued wording");
   expect(screen.getByRole("textbox", { name: "Answer" })).toHaveProperty(
     "value",
     "Earlier answer",
   );
   expect(document.activeElement).toBe(message);
-  fireEvent.keyDown(message, { key: "Enter" });
+  fireEvent.keyDown(message, { key: "Enter", metaKey: true });
   expect(send).toHaveBeenCalledWith("c1", "Queued wording", [], undefined, {
     messageIds: ["q1"],
     commandId: expect.any(String),
@@ -2426,9 +2486,9 @@ test("an independent answer survives removing the last file and navigating durin
     target: { value: "Fail open for five minutes" },
   });
   fireEvent.click(button("Remove notes.txt"));
-  expect(composer("Steer Codex")).toHaveProperty("value", "");
+  expect(composer("Queue for Codex")).toHaveProperty("value", "");
   expect(answer()).toHaveProperty("value", "Fail open for five minutes");
-  type("Independent message", "Steer Codex");
+  type("Independent message", "Queue for Codex");
   await navigateAwayAndBack();
   expect(answer()).toHaveProperty("value", "Fail open for five minutes");
 
@@ -2458,7 +2518,7 @@ test("an independent answer survives removing the last file and navigating durin
   await waitFor(() =>
     expect(screen.queryByRole("textbox", { name: "Answer" })).toBeNull(),
   );
-  expect(composer("Steer Codex")).toHaveProperty(
+  expect(composer("Queue for Codex")).toHaveProperty(
     "value",
     "Independent message",
   );
@@ -2477,7 +2537,7 @@ test("an expired independent question keeps the message draft and forgets the ol
     },
   });
   fireEvent.change(answer(), { target: { value: "Old answer" } });
-  type("Keep this message", "Steer Codex");
+  type("Keep this message", "Queue for Codex");
   fireEvent.click(button("Remove notes.txt"));
   let fail!: (reason: Error) => void;
   vi.spyOn(client, "answer").mockReturnValueOnce(
@@ -2496,26 +2556,29 @@ test("an expired independent question keeps the message draft and forgets the ol
     "value",
     "",
   );
-  expect(composer("Steer Codex")).toHaveProperty("value", "Keep this message");
+  expect(composer("Queue for Codex")).toHaveProperty(
+    "value",
+    "Keep this message",
+  );
 });
 
 test("a request arriving mid-draft takes no focus, and the draft keeps its meaning", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "working" }),
   );
-  composer("Steer Codex").focus();
-  type("use Redis", "Steer Codex");
+  composer("Queue for Codex").focus();
+  type("use Redis", "Queue for Codex");
   act(() => {
     client.push("c1", question);
     client.patch("c1", { activity: "waiting" });
   });
   await screen.findByRole("group", { name: /Redis is unreachable/ });
-  expect(composer("Steer Codex")).toHaveProperty("value", "use Redis");
+  expect(composer("Queue for Codex")).toHaveProperty("value", "use Redis");
   // A request never takes focus from the message box.
-  expect(document.activeElement).toBe(composer("Steer Codex"));
-  expect(button("Steer")).toBeTruthy();
+  expect(document.activeElement).toBe(composer("Queue for Codex"));
+  expect(button("Queue")).toBeTruthy();
   // Emptied, the box answers the question.
-  type("", "Steer Codex");
+  type("", "Queue for Codex");
   expect(composer("Answer, or pick above")).toBeTruthy();
 });
 
@@ -2536,16 +2599,16 @@ test.each(["before", "after"])(
       target: { files: [file] },
     });
     if (when === "before") ask();
-    expect(composer("Steer Codex")).toHaveProperty("value", "");
+    expect(composer("Queue for Codex")).toHaveProperty("value", "");
     expect(
       screen.getByRole("group", { name: /Redis is unreachable/ }),
     ).toBeTruthy();
     await waitFor(() =>
-      expect(button("Steer")).toHaveProperty("disabled", false),
+      expect(button("Queue")).toHaveProperty("disabled", false),
     );
     const send = vi.spyOn(client, "send");
     const answer = vi.spyOn(client, "answer");
-    fireEvent.click(button("Steer"));
+    steerNow();
     expect(send).toHaveBeenCalledWith(
       "c1",
       "",
@@ -2946,6 +3009,121 @@ test("picking messages turns the transcript into the history picker", async () =
   ).toBeTruthy();
 });
 
+test("Escape cancels picking messages and returns focus to recovery", async () => {
+  const user = userEvent.setup();
+  const client = await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      reply("r1", "Added the limiter."),
+    ]),
+  );
+  const resume = vi.spyOn(client, "resume");
+  type("Keep this draft");
+  act(() =>
+    client.patch("c1", {
+      activity: "failed",
+      problem: { kind: "history_lost", history_recovery: "select_history" },
+    }),
+  );
+  const recovery = await screen.findByRole("button", {
+    name: "Resume in a fresh session…",
+  });
+  await user.click(recovery);
+  const dialog = await screen.findByRole("dialog");
+  await user.click(
+    within(dialog).getByRole("radio", { name: "Let me pick messages…" }),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Resume" }));
+  const messages = await screen.findAllByRole("checkbox", {
+    name: /^Include /,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
+  await user.click(messages[0]!);
+  await user.click(messages[1]!);
+  expect(screen.getByText(/Pick the messages.*2 of 2/)).toBeTruthy();
+  act(() => messages[1]!.focus());
+  await user.keyboard("{Escape}");
+
+  expect(screen.queryAllByRole("checkbox", { name: /^Include / })).toHaveLength(
+    0,
+  );
+  expect(document.activeElement).toBe(button("Resume in a fresh session…"));
+  expect(resume).not.toHaveBeenCalled();
+  act(() => client.patch("c1", { activity: "idle", problem: null }));
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+});
+
+test("a pending picked-history resume keeps the selection until the host replies", async () => {
+  const user = userEvent.setup();
+  const client = await open(
+    one(
+      {
+        id: "c1",
+        title: "Limiter",
+        activity: "failed",
+        problem: { kind: "history_lost", history_recovery: "select_history" },
+      },
+      [youSaid, reply("r1", "Added the limiter.")],
+    ),
+  );
+  const pending = deferred<void>();
+  const resume = vi
+    .spyOn(client, "resume")
+    .mockReturnValueOnce(pending.promise);
+  await user.click(button("Resume in a fresh session…"));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(
+    dialog.getByRole("radio", { name: "Let me pick messages…" }),
+  );
+  await user.click(dialog.getByRole("button", { name: "Resume" }));
+  const included = await screen.findByRole("checkbox", {
+    name: /Include the reply/,
+  });
+  const other = screen.getByRole("checkbox", { name: /Include your message/ });
+  await user.click(included);
+  const submit = button("Resume");
+  act(() => submit.focus());
+  await user.keyboard("{Enter}{Escape}");
+
+  expect(included.isConnected).toBe(true);
+  expect(document.activeElement).toBe(submit);
+  expect(submit).toBe(button("Resuming…"));
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  expect(button("Cancel")).toHaveProperty("disabled", true);
+  expect(other).toHaveProperty("disabled", true);
+  await user.keyboard("{Enter}");
+  fireEvent.click(submit);
+  await user.click(button("Cancel"));
+  await user.click(other);
+  expect(resume).toHaveBeenCalledExactlyOnceWith("c1", {
+    kind: "picked",
+    ids: ["r1"],
+  });
+  expect(other).toHaveProperty("checked", false);
+  expect(included).toHaveProperty("checked", true);
+
+  await act(async () =>
+    pending.reject(new ChatError("failed", "Session refused")),
+  );
+  expect(
+    screen.getByText("Couldn't resume the Chat.").closest('[role="alert"]'),
+  ).toBeTruthy();
+  expect(included).toHaveProperty("checked", true);
+  expect(other).toHaveProperty("disabled", false);
+  expect(button("Cancel")).toHaveProperty("disabled", false);
+  await user.click(other);
+  act(() => button("Resume").focus());
+  await user.keyboard("{Enter}");
+  expect(resume).toHaveBeenNthCalledWith(2, "c1", {
+    kind: "picked",
+    ids: expect.arrayContaining(["r1", "u1"]),
+  });
+  expect(
+    await screen.findByText("Fresh session · started with 2 picked messages"),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(composer());
+});
+
 test.each(["Chat actions", "Actions for Limiter"])(
   "renames the open Chat from %s while the agent works",
   async (opener) => {
@@ -3104,15 +3282,21 @@ test("a linked ticket whose title is the Chat's title shows its reference alone"
       links: [demoTicket],
     }),
   );
-  const linked = within(screen.getByRole("group", { name: "Linked records" }));
+  fireEvent.click(button(/^T-12/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  const linked = within(
+    within(popover).getByRole("group", { name: "Linked records" }),
+  );
   const chip = linked.getByRole("button", { name: /^Open T-12/ });
   expect(chip.textContent).toBe("T-12");
 });
 
 test("a linked ticket with another title keeps its title on the chip", async () => {
   await open(one({ id: "c1", title: "Limiter", links: [demoTicket] }));
+  fireEvent.click(button(/^T-12/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const chip = within(
-    screen.getByRole("group", { name: "Linked records" }),
+    within(popover).getByRole("group", { name: "Linked records" }),
   ).getByRole("button", { name: /^Open T-12/ });
   expect(chip.textContent).toBe("T-12Design the attachment review");
 });
@@ -3685,8 +3869,10 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(count()).toEqual([1, 1]);
   // The actions sit at the end of the turn, below everything it shows.
-  const unit = button("Copy response").closest(".chat-turn-unit")!;
-  expect(unit.lastElementChild?.contains(button("Copy response"))).toBe(true);
+  const copy = button("Copy response");
+  expect(copy.textContent?.trim()).toBe("Copy");
+  const unit = copy.closest(".chat-turn-unit")!;
+  expect(unit.lastElementChild?.contains(copy)).toBe(true);
 });
 
 test("right-clicking a response offers Copy response, Save as Document and Add to chat; Add to chat has no key without a selection", async () => {
@@ -3778,10 +3964,6 @@ test("a turn still running offers no reply actions", async () => {
   noButton("Save as Document");
 });
 
-/** Opens the turn's one stretch row, which a turn with no progress notes still has. */
-const openStretch = () =>
-  fireEvent.click(document.querySelector<HTMLElement>(".chat-stretch-row")!);
-
 test("a finished turn folds under one row, its final response outside, and opens to each step's output", async () => {
   await open(
     one({ id: "finished-fold", title: "Limiter" }, [
@@ -3814,7 +3996,7 @@ test("a finished turn folds under one row, its final response outside, and opens
     name: "Worked for 2m 13s · 1 failed",
   });
   expect(row.getAttribute("aria-controls")).toBe(body.id);
-  openStretch();
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   // A row with nothing to open is not a control; its file name is.
   expect(
     within(body)
@@ -3856,7 +4038,7 @@ test("a stopped turn folds too, with its stop marker below the response", async 
     "Migrate",
   );
   fireEvent.click(button("Stopped after 40s · 1 not finished"));
-  openStretch();
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(button("Run npm run test:all, Not finished")).toBeTruthy();
   expect(
     screen.getByText("You stopped this turn. Edits already made are kept."),
@@ -4033,7 +4215,7 @@ test("what the agent changed in ticketd is a step row, verb first", async () => 
     ]),
   );
   fireEvent.click(button("Worked for 30s"));
-  openStretch();
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const body = screen.getByRole("group", { name: "Worked for 30s" });
   expect(body.textContent).toContain("Moved T-12 to In review");
   expect(body.textContent).toContain("Posted an update on T-12");
@@ -4149,21 +4331,14 @@ test("a finished turn's record changes are one receipt row under it, whose more 
     "Moved T-12 to In review · Posted an update on T-12",
   );
   fireEvent.click(button("1 more"));
-  // The turn's fold and the stretch holding the change both open: no second click.
+  // The turn's fold opens directly at one level: no nested stretch row.
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
     screen.getByRole("group", { name: "Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
-  expect(
-    document.querySelector(".chat-stretch-row")?.getAttribute("aria-expanded"),
-  ).toBe("true");
-  // A reader who then closes the stretch is not overruled.
-  openStretch();
-  expect(
-    document.querySelector(".chat-stretch-row")?.getAttribute("aria-expanded"),
-  ).toBe("false");
 });
 
-test("more opens the stretch even when the turn's fold is already open", async () => {
+test("more keeps the turn's fold open with all record changes revealed when already open", async () => {
   await open(
     one({ id: "receipt-open", title: "Limiter" }, [
       youSaid,
@@ -4181,13 +4356,11 @@ test("more opens the stretch even when the turn's fold is already open", async (
     ]),
   );
   fireEvent.click(button("Worked for 30s"));
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    document.querySelector(".chat-stretch-row")?.getAttribute("aria-expanded"),
-  ).toBe("false");
+    screen.getByRole("group", { name: "Worked for 30s" }).textContent,
+  ).toContain("Created the Document Reset email copy");
   fireEvent.click(button("1 more"));
-  expect(
-    document.querySelector(".chat-stretch-row")?.getAttribute("aria-expanded"),
-  ).toBe("true");
   expect(
     screen.getByRole("group", { name: "Worked for 30s" }).textContent,
   ).toContain("Created the Document Reset email copy");
@@ -4234,7 +4407,7 @@ test("a ticket moved twice in a turn reads as the host's net move in the receipt
   expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
   // The fold still lists each change as its own step row.
   fireEvent.click(button(/^Worked for 30s/));
-  openStretch();
+  expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const fold = screen.getByRole("group", { name: "Worked for 30s" });
   expect(fold.textContent).toContain("Moved T-12 to In progress");
   expect(fold.textContent).toContain("Moved T-12 to In review");
@@ -4447,8 +4620,12 @@ test("the link picker can attach a Plan to an existing Chat and open it", async 
     { target: { value: "release check" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: "Release check" }));
+  fireEvent.click(button(/^Release check/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   fireEvent.click(
-    await screen.findByRole("button", { name: "Open the Plan Release check" }),
+    await within(popover).findByRole("button", {
+      name: "Open the Plan Release check",
+    }),
   );
   expect(openPlan).toHaveBeenCalledWith("plan1");
 });
@@ -4464,8 +4641,10 @@ test("records are linked by title and unlinked from their chip", async () => {
     { target: { value: "wait" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: /T-14/ }));
+  fireEvent.click(button(/^T-14/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const links = within(
-    await screen.findByRole("group", { name: "Linked records" }),
+    await within(popover).findByRole("group", { name: "Linked records" }),
   );
   expect(
     await links.findByRole("button", {
@@ -4478,7 +4657,11 @@ test("records are linked by title and unlinked from their chip", async () => {
     }),
   );
   await waitFor(() =>
-    expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull(),
+    expect(
+      within(popover).queryByRole("button", {
+        name: "Remove the link to T-14 Show the remaining wait time",
+      }),
+    ).toBeNull(),
   );
 });
 
@@ -4820,6 +5003,10 @@ test("the context popover holds the harness, folder, branch and the other Chats 
   );
   await user.tab();
   expect(document.activeElement).toBe(
+    within(popover).getByRole("button", { name: "Link a record" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
     within(popover).getByRole("button", { name: "Open in Finder" }),
   );
   await user.keyboard("{Enter}");
@@ -4888,14 +5075,14 @@ test.each([
     );
     expect(button("Install guide")).toBeTruthy();
     expect(button("Copy command")).toBeTruthy();
-    expect(button("Send")).toHaveProperty("disabled", true);
+    expect(button("Start Chat")).toHaveProperty("disabled", true);
     const create = vi.spyOn(client, "createChat");
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     expect(create).not.toHaveBeenCalled();
 
     fireEvent.click(button("Check again"));
     expect(await screen.findByText(`${name} isn't installed`)).toBeTruthy();
-    expect(button("Send")).toHaveProperty("disabled", true);
+    expect(button("Start Chat")).toHaveProperty("disabled", true);
     expect(composer("Describe a task or ask a question")).toHaveProperty(
       "value",
       "Draft the reset email",
@@ -4904,13 +5091,13 @@ test.each([
     client.setHarnesses([{ id, name, status: "ready" }]);
     fireEvent.click(button("Check again"));
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
     expect(composer("Describe a task or ask a question")).toHaveProperty(
       "value",
       "Draft the reset email",
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     expect(
       await screen.findByRole("heading", { name: "Draft the reset email" }),
     ).toBeTruthy();
@@ -4952,15 +5139,15 @@ test("a first message that was not sent opens the Chat with the text, and New Ch
   );
   const newChat = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
-    await waitFor(() => expect(button("Send")).toBeTruthy());
+    await waitFor(() => expect(button("Start Chat")).toBeTruthy());
   };
   const describe = "Describe a task or ask a question";
   const send = async (text: string) => {
     type(text, describe);
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
   };
 
   await newChat();
@@ -4978,7 +5165,7 @@ test("a first message that was not sent opens the Chat with the text, and New Ch
   expect(asked[1]?.command_id).not.toBe(asked[0]?.command_id);
   // Sending the very same request again repeats its id, so it finds what it made.
   expect(composer(describe)).toHaveProperty("value", "something else");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
   await waitFor(() => expect(asked).toHaveLength(3));
   expect(asked[2]?.command_id).toBe(asked[1]?.command_id);
   // Changing what is asked for makes it a new request.
@@ -5030,9 +5217,9 @@ test.each([false, true])(
     );
     fireEvent.click(button("Remove wrong.png"));
     await waitFor(() =>
-      expect(button("Send")).toHaveProperty("disabled", false),
+      expect(button("Start Chat")).toHaveProperty("disabled", false),
     );
-    fireEvent.click(button("Send"));
+    fireEvent.click(button("Start Chat"));
     const captured = [
       { name: "details.txt", dataUrl: "data:text/plain;base64,b2xkIGJ5dGVz" },
       { name: "Screen.png", dataUrl: `data:image/png;base64,${png}` },
@@ -5049,7 +5236,7 @@ test.each([false, true])(
         },
       });
       await waitFor(() =>
-        expect(button("Send")).toHaveProperty("disabled", false),
+        expect(button("Start Chat")).toHaveProperty("disabled", false),
       );
       fireEvent.click(button("Retry"));
       expect(createChat.mock.calls[1]).toEqual(createChat.mock.calls[0]);
@@ -5105,7 +5292,7 @@ test("New Chat says how the harness is signed in before the first message is sen
   ).toBeTruthy();
   expect(screen.getByText(/Codex bills usage there\./)).toBeTruthy();
   // It is told, not blocked.
-  expect(button("Send")).toHaveProperty("disabled", false);
+  expect(button("Start Chat")).toHaveProperty("disabled", false);
 
   client.setHarnesses([
     { id: "codex", name: "Codex", status: "sign_in_unknown" },
@@ -5169,21 +5356,32 @@ test("a linked Project opens its ticket scope and can still be unlinked", async 
     { target: { value: "store" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
+  fireEvent.click(button(/^Storefront/));
+  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const links = within(
-    await screen.findByRole("group", { name: "Linked records" }),
+    await within(popover).findByRole("group", { name: "Linked records" }),
   );
   expect(await links.findByText("Storefront")).toBeTruthy();
   fireEvent.click(
     links.getByRole("button", { name: "Open the Project Storefront" }),
   );
   expect(openProject).toHaveBeenCalledWith("p1");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
+  );
+  fireEvent.click(button(/^Storefront/));
+  const reopened = await screen.findByRole("dialog", { name: "Chat context" });
   fireEvent.click(
-    links.getByRole("button", {
+    within(reopened).getByRole("button", {
       name: "Remove the link to the Project Storefront",
     }),
   );
   await waitFor(() =>
-    expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull(),
+    expect(
+      within(reopened).queryByRole("button", {
+        name: "Remove the link to the Project Storefront",
+      }),
+    ).toBeNull(),
   );
 });
 
@@ -5328,7 +5526,7 @@ test("New Chat picks harness, model and effort in one composer picker and starts
   // Permissions names the mode it starts in.
   expect(button("Permissions: Ask before edits")).toBeTruthy();
   type("Add a limiter", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   await waitFor(() =>
     expect(client.created.at(-1)).toMatchObject({
@@ -5380,7 +5578,7 @@ test("New Chat starts with the model and effort its picker shows, even when they
   fireEvent.click(await screen.findByRole("radio", { name: /^GPT-5.5 Codex/ }));
   fireEvent.click(await screen.findByRole("radio", { name: "Medium" }));
   type("Add a limiter", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   await waitFor(() =>
     expect(client.created.at(-1)).toMatchObject({
@@ -5406,7 +5604,7 @@ test("a sent message starts its turn at once: one Starting line, and the compose
   // Before the host reports the turn, the view already shows it starting.
   expect(working()).toBe("Starting Codex…");
   expect(screen.queryByText("Sending…")).toBeNull();
-  expect(button("Steer")).toBeTruthy();
+  expect(button("Queue")).toBeTruthy();
   // Stop waits until the host knows of the turn.
   expect(button("Stop")).toHaveProperty("disabled", true);
 });
@@ -5426,7 +5624,7 @@ test("a Chat started in New Chat keeps its picks on the triggers until the sessi
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
   fireEvent.click(await screen.findByRole("radio", { name: "High" }));
   type("Add a limiter", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   // The mock's Chat has no session settings yet: the triggers show the start.
   await screen.findByRole("heading", { name: "Add a limiter" });
@@ -5542,8 +5740,10 @@ test("New Chat starts in the Project checkout chosen from the folder menu", asyn
   expect(button(String.raw`Folder: C:\Worktrees\storefront`)).toBeTruthy();
 
   type("Review the checkout", "Describe a task or ask a question");
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
-  fireEvent.click(button("Send"));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
+  fireEvent.click(button("Start Chat"));
   await screen.findByRole("heading", { name: "Review the checkout" });
   const { chat } = await client.openChat("chat-1");
   expect(chat.folder.path).toBe(checkout);
@@ -5631,8 +5831,10 @@ test("New Chat drops a picked worktree when the remembered folder check fails", 
   fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
   await screen.findByRole("button", { name: "Folder: /work/storefront" });
   type("Review Storefront", "Describe a task or ask a question");
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
-  fireEvent.click(button("Send"));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
+  fireEvent.click(button("Start Chat"));
   expect(create.mock.calls[0]?.[0].folder).toBe("/work/storefront");
   expect(create.mock.calls[0]?.[0].worktree_id).toBeUndefined();
   await screen.findByRole("heading", { name: "Review Storefront" });
@@ -5666,8 +5868,10 @@ test("New Chat keeps the displayed folder when a picker refresh reports a differ
   expect(button("Folder: /work/checkout")).toBeTruthy();
 
   type("Review my checkout", "Describe a task or ask a question");
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
-  fireEvent.click(button("Send"));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
+  fireEvent.click(button("Start Chat"));
   expect(create.mock.calls[0]?.[0]).toMatchObject({
     folder: worktree.path,
     worktree_id: worktree.id,
@@ -5707,8 +5911,10 @@ test("New Chat keeps the prompt until a browsed checkout is selected from Worktr
   );
   await screen.findByRole("button", { name: `Folder: ${worktree.path}` });
   type(prompt, description);
-  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
-  fireEvent.click(button("Send"));
+  await waitFor(() =>
+    expect(button("Start Chat")).toHaveProperty("disabled", false),
+  );
+  fireEvent.click(button("Start Chat"));
 
   const alert = await screen.findByRole("alert");
   expect(within(alert).getByText(instruction)).toBeTruthy();
@@ -5727,7 +5933,7 @@ test("New Chat keeps the prompt until a browsed checkout is selected from Worktr
   );
   expect(screen.queryByRole("alert")).toBeNull();
   expect(composer(description)).toHaveProperty("value", prompt);
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   await screen.findByRole("heading", { name: prompt });
   expect(create.mock.calls[1]?.[0]).toMatchObject({
@@ -5809,7 +6015,7 @@ test("New Chat on Claude Code sends the shown default model and permission mode,
   // The permission trigger names the mode, not "Default".
   expect(button("Permissions: Ask before edits")).toBeTruthy();
   type("Add a limiter", "Describe a task or ask a question");
-  fireEvent.click(button("Send"));
+  fireEvent.click(button("Start Chat"));
 
   await waitFor(() =>
     expect(client.created.at(-1)).toMatchObject({
@@ -6029,7 +6235,7 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
       },
     }),
   );
-  expect(button("Steer")).toHaveProperty("disabled", true);
+  expect(button("Queue")).toHaveProperty("disabled", true);
   openMenu("Permissions: Codex settings");
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Full access" }),
@@ -6055,7 +6261,7 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
   expect(
     await screen.findByRole("button", { name: "Permissions: Full access" }),
   ).toBeTruthy();
-  expect(button("Steer")).toBeTruthy();
+  expect(button("Queue")).toBeTruthy();
 });
 
 test("a refused change names its choice after the options go, and Stop clears it (#387 M16)", async () => {
@@ -6176,7 +6382,17 @@ test("LIVE-4: a ticketd approval says what it does, names the Project, and shows
   });
   expect(request.textContent).not.toContain("/Users/me");
   fireEvent.click(within(request).getByRole("button", { name: "Command" }));
-  expect(within(request).getByText(exact)).toBeTruthy();
+  const command = within(request).getByRole("region", { name: "Command text" });
+  expect(command.textContent).toBe(exact);
+  expect(command.tabIndex).toBe(0);
+  expect(
+    command.parentElement?.classList.contains("chat-approval-command"),
+  ).toBe(true);
+  expect(
+    within(command.parentElement!).getByRole("button", {
+      name: "Copy command",
+    }),
+  ).toBeTruthy();
 });
 
 test("MOTION-14: the list is one Tab stop; arrows move between rows and to a row's actions", async () => {
@@ -6650,7 +6866,7 @@ test("a stretch that finishes out of view folds at once", async () => {
   }
 });
 
-test("a finished turn opens to its notes and stretch rows, and a stretch opens to its steps", async () => {
+test("a finished turn opens directly to its notes and steps at one level", async () => {
   await open(
     one({ id: "stretch-finished", title: "Limiter" }, [
       youSaid,
@@ -6667,22 +6883,19 @@ test("a finished turn opens to its notes and stretch rows, and a stretch opens t
   fireEvent.click(button("Worked for 2m 13s · 1 failed"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(conversation().getByText("Checking the tests.")).toBeTruthy();
-  // Not every step: one row for each stretch, the failure on the row that holds it.
-  expect(stretchRows()).toEqual([
-    "Read 1 file and ran 1 command",
-    "Ran 1 command · 1 failed",
-  ]);
-  expect(screen.queryByText("src/auth/limiter.ts")).toBeNull();
-  fireEvent.click(button("Read 1 file and ran 1 command"));
+  // Flat 1-level disclosure: no nested stretch rows inside Worked for ...
+  expect(stretchRows()).toEqual([]);
+  const body = screen.getByRole("group", {
+    name: "Worked for 2m 13s · 1 failed",
+  });
   expect(button("Ran npm test")).toBeTruthy();
+  expect(button("Run npm run lint, Failed")).toBeTruthy();
   expect(
-    within(
-      screen.getByRole("group", { name: "Read 1 file and ran 1 command" }),
-    ).getByRole("button", { name: "Open src/auth/limiter.ts" }),
+    within(body).getByRole("button", { name: "Open src/auth/limiter.ts" }),
   ).toBeTruthy();
 });
 
-test("a turn with no progress notes shows its one stretch as a row when opened", async () => {
+test("a finished turn with no progress notes opens directly to its steps on one click", async () => {
   await open(
     one({ id: "stretch-single", title: "Limiter" }, [
       youSaid,
@@ -6693,13 +6906,14 @@ test("a turn with no progress notes shows its one stretch as a row when opened",
     ]),
   );
   fireEvent.click(button("Worked for 30s"));
-  expect(stretchRows()).toEqual(["Read 1 file and ran 1 command"]);
-  expect(screen.queryByRole("button", { name: "Ran npm test" })).toBeNull();
-  fireEvent.click(button("Read 1 file and ran 1 command"));
+  expect(stretchRows()).toEqual([]);
   expect(button("Ran npm test")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Open src/auth/limiter.ts" }),
+  ).toBeTruthy();
 });
 
-test("a stretch of one Explored row opens straight to its files, with no row repeating its words", async () => {
+test("a finished turn with an Explored row reveals it on one click and expands its files inline", async () => {
   await open(
     one({ id: "stretch-explored", title: "Limiter" }, [
       youSaid,
@@ -6723,6 +6937,7 @@ test("a stretch of one Explored row opens straight to its files, with no row rep
     ]),
   );
   fireEvent.click(button("Worked for 30s"));
+  expect(stretchRows()).toEqual([]);
   fireEvent.click(button("Explored 1 file · 1 search"));
   // The files are right there; the same words are not said a second time.
   expect(button("Open src/auth/limiter.ts")).toBeTruthy();
@@ -6731,15 +6946,14 @@ test("a stretch of one Explored row opens straight to its files, with no row rep
 
 test("the stretches you open stay as you left them for the session", async () => {
   await open(
-    one({ id: "stretch-toggled", title: "Limiter" }, [
+    one({ id: "stretch-toggled", title: "Limiter", activity: "working" }, [
       youSaid,
-      turnTiming("completed", "2026-11-10T10:02:13Z"),
-      inTurn(reply("n1", "Reading the limiter first.")),
+      turnTiming("active"),
       stepItem("s1", readLimiter),
-      inTurn(reply("r1", "The limiter is in.")),
+      inTurn(reply("n1", "Reading the limiter first.")),
+      stepItem("s2", npmTest, "running"),
     ]),
   );
-  fireEvent.click(button("Worked for 2m 13s"));
   fireEvent.click(button("Read 1 file"));
   expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("true");
   // Away and back: the Chat's rows are drawn again, the toggles are kept.
@@ -6879,7 +7093,7 @@ test("searches linked ticket references and projects and filters visible Chats",
     list.getByRole("button", { name: /^Storefront backlog/ }),
   ).toBeTruthy();
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: /^Working/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Active/ }));
   expect(
     list.queryByRole("button", { name: /^Storefront backlog/ }),
   ).toBeNull();
@@ -6909,7 +7123,7 @@ test("pins a Chat above working Chats and removes the pin from its row menu", as
   openMenu("Actions for Release notes");
   await user.click(screen.getByRole("menuitem", { name: "Pin Chat" }));
   await waitFor(() => {
-    expect(list.getByText("Pinned Chats")).toBeTruthy();
+    expect(list.getByText("Pinned")).toBeTruthy();
     expect(
       list.getAllByRole("button").find((row) => row.dataset.chatId)?.dataset
         .chatId,
@@ -6918,7 +7132,7 @@ test("pins a Chat above working Chats and removes the pin from its row menu", as
   expect((await client.openChat("main")).chat).toMatchObject({ pinned: true });
   openMenu("Actions for Release notes");
   await user.click(screen.getByRole("menuitem", { name: "Unpin Chat" }));
-  await waitFor(() => expect(list.queryByText("Pinned Chats")).toBeNull());
+  await waitFor(() => expect(list.queryByText("Pinned")).toBeNull());
 });
 
 test("reorders queued messages from their rows without sending them", async () => {
@@ -6956,6 +7170,64 @@ test("reorders queued messages from their rows without sending them", async () =
   expect(document.activeElement).toBe(
     queue.getByRole("group", { name: "Second queued" }),
   );
+});
+
+test("keeps Find and linked records keyboard accessible in the compact header", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 560px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  await open(
+    one(
+      {
+        id: "c1",
+        title: "Searchable Chat",
+        links: [
+          {
+            kind: "ticket",
+            id: "t14",
+            reference: "T-14",
+            title: "Show the remaining wait time",
+            status: "Todo",
+          },
+          { kind: "document", id: "d1", title: "Login hardening spec" },
+        ],
+      },
+      [reply("reply", "Search for this")],
+    ),
+  );
+
+  const user = userEvent.setup();
+  const actions = button("Chat actions");
+  actions.focus();
+  await user.keyboard("{Enter}");
+  const findAction = await screen.findByRole("menuitem", {
+    name: /Find in Chat/,
+  });
+  findAction.focus();
+  await user.keyboard("{Enter}");
+  const find = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  await waitFor(() => expect(document.activeElement).toBe(find));
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(actions);
+
+  const strip = screen.getByRole("group", { name: "Linked records" });
+  expect(within(strip).getByRole("button", { name: /Open T-14/ })).toBeTruthy();
+  const more = within(strip).getByRole("button", {
+    name: "1 more linked record",
+  });
+  more.focus();
+  await user.keyboard("{Enter}");
+  const records = await screen.findByRole("dialog", { name: "Chat context" });
+  expect(within(records).getByRole("region", { name: "Folder" })).toBeTruthy();
+  expect(
+    within(records).getByRole("button", {
+      name: /Open the Document Login hardening spec/,
+    }),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(more);
 });
 
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {
@@ -7049,7 +7321,7 @@ test("finds and marks visible Step wording instead of tooltip-only path segments
   ).toBeTruthy();
 });
 
-test("preserves the conversation search below the file tabs when a preview takes focus", async () => {
+test("preserves the conversation search side-by-side when a preview opens in the Artifact inspector", async () => {
   await open(
     one({ id: "c1", title: "Searchable Chat" }, [
       {
@@ -7086,29 +7358,32 @@ test("preserves the conversation search below the file tabs when a preview takes
   expect(screen.getByText("1 of 1")).toBeTruthy();
 
   fireEvent.click(button("notes.txt"));
-  const preview = await screen.findByRole("region", { name: "notes.txt" });
-  expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
-  expect(button("Find in Chat")).toHaveProperty("disabled", true);
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  const preview = await within(inspector).findByRole("region", {
+    name: "notes.txt",
+  });
+  expect(screen.getByRole("searchbox", { name: "Find in Chat" })).toBeTruthy();
   await screen.findByText("The file's own contents");
   preview.focus();
   const user = userEvent.setup();
   await user.keyboard("{Control>}f{/Control}");
-  const fileSearch = await screen.findByRole("textbox", {
+  const fileSearch = await within(inspector).findByRole("textbox", {
     name: "Find in the text",
   });
   fireEvent.keyDown(fileSearch, { key: "Escape" });
   expect(
-    screen.getByRole("tab", { name: "notes.txt", selected: true }),
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
   fireEvent.keyDown(preview, { key: "Escape" });
 
-  const tabs = screen.getByRole("tablist", { name: "Chat file previews" });
+  expect(
+    screen.queryByRole("complementary", { name: "Artifact inspector" }),
+  ).toBeNull();
   const search = screen.getByRole("searchbox", { name: "Find in Chat" });
   expect(search).toHaveProperty("value", "release");
   expect(screen.getByText("1 of 1")).toBeTruthy();
-  expect(
-    tabs.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
 });
 
 test("drops a screenshot from the transcript into the current draft", async () => {
@@ -7189,4 +7464,500 @@ test("opening a Chat shows its known title and a quiet centered spinner until it
     expect(conversation().getByText("Checklist ready.")).toBeTruthy(),
   );
   expect(screen.queryByRole("status", { name: "Opening the Chat" })).toBeNull();
+});
+
+test("filters Chats by All, Needs you, Active, and Unread via segmented control", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-approval",
+          title: "Approval Chat",
+          activity: "waiting",
+        }),
+        items: [approval],
+        created_at: "2026-11-10T10:07:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-question",
+          title: "Question Chat",
+          activity: "waiting",
+        }),
+        items: [
+          {
+            id: "q-1",
+            at,
+            kind: "request",
+            request: "question",
+            title: "Choose option",
+            subject: "Which strategy?",
+            options: [{ id: "a", label: "Option A" }],
+            free_text: false,
+            state: "pending",
+          },
+        ],
+        created_at: "2026-11-10T10:06:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-failed",
+          title: "Failed Chat",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T10:05:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-working",
+          title: "Working Chat",
+          activity: "working",
+        }),
+        created_at: "2026-11-10T10:04:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-monitoring",
+          title: "Monitoring Chat",
+          activity: "idle",
+          background_tasks: [
+            {
+              id: "bg-1",
+              native_id: "native-bg-1",
+              kind: "command",
+              title: "cargo test --workspace",
+              state: "running",
+              started_at: at,
+              stoppable: true,
+              output_available: true,
+              output_source: "rpc",
+            },
+          ],
+        }),
+        created_at: "2026-11-10T10:03:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-unread",
+          title: "Unread Done Chat",
+          activity: "idle",
+          unseen: true,
+        }),
+        items: [reply("r-unread", "Completed refactor.")],
+        created_at: "2026-11-10T10:02:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-idle",
+          title: "Settled Idle Chat",
+          activity: "idle",
+        }),
+        items: [reply("r-idle", "All set.")],
+        created_at: "2026-11-10T10:01:00Z",
+      },
+    ],
+  });
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  const filters = within(
+    screen.getByRole("radiogroup", { name: "Filter Chats" }),
+  );
+  expect(
+    filters.getAllByRole("radio").map((radio) => radio.textContent?.trim()),
+  ).toEqual(["All", "Needs you", "Active", "Unread"]);
+  expect(filters.queryByRole("radio", { name: /^Working/ })).toBeNull();
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  await list.findByRole("button", { name: /^Approval Chat/ });
+
+  const visibleTitles = () =>
+    list
+      .getAllByRole("button")
+      .filter((btn) => btn.dataset.chatId)
+      .map(
+        (btn) => btn.querySelector(".chat-row-title")?.firstChild?.textContent,
+      );
+
+  expect(visibleTitles()).toHaveLength(7);
+
+  fireEvent.click(filters.getByRole("radio", { name: "Needs you" }));
+  expect(visibleTitles()).toEqual([
+    "Approval Chat",
+    "Question Chat",
+    "Failed Chat",
+  ]);
+
+  fireEvent.click(filters.getByRole("radio", { name: "Active" }));
+  expect(visibleTitles()).toEqual([
+    "Approval Chat",
+    "Question Chat",
+    "Working Chat",
+    "Monitoring Chat",
+  ]);
+
+  fireEvent.click(filters.getByRole("radio", { name: "Unread" }));
+  expect(visibleTitles()).toEqual(["Failed Chat", "Unread Done Chat"]);
+
+  fireEvent.click(filters.getByRole("radio", { name: "All" }));
+  expect(visibleTitles()).toHaveLength(7);
+});
+
+test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Settled while excluding child sub-agents", async () => {
+  const baseClient = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-pinned",
+          title: "Pinned Chat",
+          pinned: true,
+          activity: "working",
+        }),
+        created_at: "2026-11-10T10:06:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-approval",
+          title: "Approval Chat",
+          activity: "waiting",
+        }),
+        items: [approval],
+        created_at: "2026-11-10T10:05:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-failed",
+          title: "Failed Chat",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T10:04:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-working",
+          title: "Working Chat",
+          activity: "working",
+        }),
+        created_at: "2026-11-10T10:03:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-monitoring",
+          title: "Monitoring Chat",
+          activity: "idle",
+          background_tasks: [
+            {
+              id: "bg-mon",
+              native_id: "native-bg-mon",
+              kind: "command",
+              title: "cargo test --workspace",
+              state: "running",
+              started_at: at,
+              stoppable: true,
+              output_available: true,
+              output_source: "rpc",
+            },
+          ],
+        }),
+        created_at: "2026-11-10T10:02:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-settled",
+          title: "Settled Chat",
+          activity: "idle",
+        }),
+        items: [reply("r-1", "Done.")],
+        created_at: "2026-11-10T10:01:00Z",
+      },
+    ],
+  });
+  const leakedChild = {
+    ...(await baseClient.listChats("active"))[0]!,
+    id: "c-subagent-leak",
+    title: "Leaked sub-agent",
+    sub_agent: {
+      id: "sa-1",
+      title: "Worker sub-agent",
+      status: "running" as const,
+    },
+  };
+  const client: ChatClient = {
+    ...baseClient,
+    listChats: async (scope) => {
+      const rows = await baseClient.listChats(scope);
+      return scope === "active" ? [...rows, leakedChild] : rows;
+    },
+  };
+
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  await list.findByRole("button", { name: /^Monitoring Chat/ });
+
+  const entries = () =>
+    [...screen.getByRole("list", { name: "Chats" }).children].map((item) => {
+      const groupLabel = item.querySelector(
+        ".chat-list-group-label",
+      )?.textContent;
+      if (groupLabel) {
+        const count = item.querySelector('[data-slot="count"]')?.textContent;
+        return `${groupLabel} (${count})`;
+      }
+      return (
+        item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+        item.textContent
+      );
+    });
+
+  expect(entries()).toEqual([
+    "Pinned (1)",
+    "Pinned Chat",
+    "Needs you & Active (4)",
+    "Approval Chat",
+    "Failed Chat",
+    "Working Chat",
+    "Monitoring Chat",
+    "Settled (1)",
+    "Settled Chat",
+  ]);
+  expect(list.queryByText("Leaked sub-agent")).toBeNull();
+  expect(list.queryByText("Not working")).toBeNull();
+  expect(list.queryByText("Pinned Chats")).toBeNull();
+
+  // T-UB709: Active filter keeps Monitoring under "Needs you & Active", never "Not working" or "Settled".
+  fireEvent.click(screen.getByRole("radio", { name: "Active" }));
+  expect(entries()).toEqual([
+    "Pinned (1)",
+    "Pinned Chat",
+    "Needs you & Active (3)",
+    "Approval Chat",
+    "Working Chat",
+    "Monitoring Chat",
+  ]);
+  expect(list.queryByText("Not working")).toBeNull();
+  expect(list.queryByText("Settled")).toBeNull();
+
+  // Needs you filter shows only attention-needed rows (approval/question/failed) under Needs you & Active.
+  fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
+  expect(entries()).toEqual([
+    "Needs you & Active (2)",
+    "Approval Chat",
+    "Failed Chat",
+  ]);
+});
+
+test("calm row weight discipline: selected, attention, and unread rows carry 500 weight while calm Working, Monitoring, and Settled stay 400", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-approval",
+          title: "Approval Chat",
+          activity: "waiting",
+        }),
+        items: [approval],
+      },
+      {
+        chat: chatState({
+          id: "c-unread",
+          title: "Unread Chat",
+          activity: "idle",
+          unseen: true,
+        }),
+        items: [reply("r-1", "Done.")],
+      },
+      {
+        chat: chatState({
+          id: "c-working",
+          title: "Working Chat",
+          activity: "working",
+        }),
+      },
+      {
+        chat: chatState({
+          id: "c-monitoring",
+          title: "Monitoring Chat",
+          activity: "idle",
+          background_tasks: [
+            {
+              id: "bg-w",
+              native_id: "native-bg-w",
+              kind: "command",
+              title: "npm run dev",
+              state: "running",
+              started_at: at,
+              stoppable: true,
+              output_available: true,
+              output_source: "rpc",
+            },
+          ],
+        }),
+      },
+      {
+        chat: chatState({
+          id: "c-settled",
+          title: "Settled Chat",
+          activity: "idle",
+        }),
+        items: [reply("r-2", "Complete.")],
+      },
+    ],
+  });
+
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  const row = (name: string) =>
+    list.getByRole("button", { name: new RegExp(`^${name}`) });
+
+  await list.findByRole("button", { name: /^Approval Chat/ });
+
+  expect(row("Approval Chat").hasAttribute("data-attention")).toBe(true);
+  expect(row("Unread Chat").hasAttribute("data-attention")).toBe(true);
+  expect(row("Working Chat").hasAttribute("data-attention")).toBe(false);
+  expect(row("Monitoring Chat").hasAttribute("data-attention")).toBe(false);
+  expect(row("Settled Chat").hasAttribute("data-attention")).toBe(false);
+
+  // Selecting a calm Working row marks it active (aria-current="true") without flagging data-attention.
+  fireEvent.click(row("Working Chat"));
+  await screen.findByRole("heading", { name: "Working Chat" });
+  expect(row("Working Chat").getAttribute("aria-current")).toBe("true");
+  expect(row("Working Chat").hasAttribute("data-attention")).toBe(false);
+  expect(row("Monitoring Chat").getAttribute("aria-current")).toBeNull();
+  expect(row("Settled Chat").getAttribute("aria-current")).toBeNull();
+
+  const chatsRolesCss = readFileSync(
+    join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(chatsRolesCss).toMatch(
+    /\.chat-row-title\s*\{[^}]*font-weight:\s*400;/,
+  );
+  expect(chatsRolesCss).toMatch(
+    /\.chat-row\[data-attention\]\s+\.chat-row-title,\s*\.chat-row\[aria-current="true"\]\s+\.chat-row-title\s*\{[^}]*font-weight:\s*500;/,
+  );
+});
+
+test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairlines, and < 780px single-pane stack with ReturnCrumb", async () => {
+  const chatsViewSource = readFileSync(
+    join(__dirname, "ChatsView.tsx"),
+    "utf8",
+  );
+  expect(chatsViewSource).toMatch(/const STACK_MIN_WIDTH = 780;/);
+  expect(chatsViewSource).toMatch(
+    /<ResizablePanel\s+id="chat-list"\s+minSize=\{248\}\s+defaultSize=\{248\}/,
+  );
+
+  const chatsRolesCss = readFileSync(
+    join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const chatsLayoutCss = readFileSync(
+    join(__dirname, "chats.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+
+  expect(chatsRolesCss).toMatch(
+    /\.chat-pane,\s*\.chats-rail\s*\{[^}]*background:\s*var\(--surface\);/,
+  );
+  expect(chatsRolesCss).not.toMatch(/\.chat-list-filters\s*\{[^}]*box-shadow:/);
+  expect(chatsRolesCss).not.toMatch(/\.chat-list-group\s*\{[^}]*box-shadow:/);
+  expect(chatsRolesCss).toMatch(
+    /\.chat-list-group:not\(:first-child\)::before\s*\{[^}]*background:\s*var\(--group-hairline\);/,
+  );
+  expect(chatsLayoutCss).toMatch(
+    /\.chat-list-group\s*\{[^}]*margin:\s*0 8px 0 16px;/,
+  );
+
+  // Narrow (< 780px) stacks to single pane with ReturnCrumb.
+  const narrowWidth = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(779);
+  const client = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Narrow Chat" }) }],
+  });
+  const { unmount } = render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  expect(
+    document.querySelector(".chats-workspace")?.getAttribute("data-single"),
+  ).toBe("list");
+  const narrowRow = await screen.findByRole("button", { name: /^Narrow Chat/ });
+  fireEvent.click(narrowRow);
+  await screen.findByRole("heading", { name: "Narrow Chat" });
+  expect(
+    document.querySelector(".chats-workspace")?.getAttribute("data-single"),
+  ).toBe("detail");
+  const returnCrumb = screen.getByRole("button", { name: "Back to Chats" });
+  expect(returnCrumb.closest('[data-slot="return-crumb"]')).toBeTruthy();
+  fireEvent.click(returnCrumb);
+  expect(
+    document.querySelector(".chats-workspace")?.getAttribute("data-single"),
+  ).toBe("list");
+  expect(document.activeElement).toBe(narrowRow);
+  unmount();
+  narrowWidth.mockRestore();
+
+  // Desktop (>= 780px) collapses to 48px rail (w-12) with 1px right seam (border-r).
+  const wideWidth = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(1200);
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Collapse Chat list" }),
+  );
+  const railEl = document.querySelector<HTMLElement>(".chats-rail");
+  expect(railEl).toBeTruthy();
+  expect(railEl?.className).toContain("w-12");
+  expect(railEl?.className).toContain("border-r");
+  wideWidth.mockRestore();
 });

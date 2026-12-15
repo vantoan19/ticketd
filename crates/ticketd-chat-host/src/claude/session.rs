@@ -65,6 +65,19 @@ pub(super) struct Session {
     /// Output can come before the harness says it is processing them, and a turn they
     /// start is not one the harness started by itself.
     pending_inputs: HashSet<String>,
+    /// Steers Claude Code has not started, named by the result that last left them. The
+    /// aborted tool's input ends with a result of its own before the steer that aborted it
+    /// starts, and that result is not the end of the turn.
+    unstarted_steers: HashSet<String>,
+    /// That result, kept until the steers either start (the turn goes on and their result
+    /// ends it) or are dropped (it ends the turn then).
+    result_awaiting_steers: Option<Value>,
+    /// When `result_awaiting_steers` was kept: a steer Claude Code neither starts nor drops must not
+    /// keep the turn open for good.
+    result_held_since: Option<Instant>,
+    /// Steers a turn ended without, still held by the bridge as unresolved. The next
+    /// submission names them so the bridge lets go of them; they are never sent again.
+    released_steers: Vec<String>,
 }
 
 /// How many frames of a sub-agent that has not been announced yet are held for it, and
@@ -250,6 +263,10 @@ impl Session {
     pub fn clear_live(&mut self) {
         self.runtime.disconnected();
         self.pending_inputs.clear();
+        self.unstarted_steers.clear();
+        self.released_steers.clear();
+        self.result_awaiting_steers = None;
+        self.result_held_since = None;
         self.turn_error = None;
         self.tools.clear();
         self.declined.clear();
@@ -314,6 +331,11 @@ impl Session {
             "input_processing" => {
                 for submission in strings(event, "submission_ids") {
                     self.pending_inputs.remove(&submission);
+                    self.unstarted_steers.remove(&submission);
+                }
+                if self.unstarted_steers.is_empty() {
+                    // The steer is the turn's input now; its own result ends the turn.
+                    self.result_awaiting_steers = None;
                 }
                 let turn = self.turn_for_input(&mut events);
                 for submission in strings(event, "submission_ids") {
@@ -367,6 +389,7 @@ impl Session {
             "request_cancelled" => {
                 self.request_gone(event, InteractionResolution::Withdrawn, &mut events);
             }
+            "input_rejected" => self.input_rejected(event, &mut events),
             "turn_result" => self.turn_result(event, &mut events),
             // The bridge passes rate-limit changes through as they are. They are kept
             // for the failure they explain and are not shown as unknown traffic.
@@ -1361,7 +1384,83 @@ impl Session {
         Ok(decision)
     }
 
+    /// Inputs Claude Code dropped before starting them: the harness refused them, and a turn
+    /// that was only waiting for a dropped steer ends now.
+    fn input_rejected(&mut self, event: &Value, events: &mut Vec<EventKind>) {
+        let reason = text(event, "reason").unwrap_or("dropped");
+        for submission in strings(event, "submission_ids") {
+            self.pending_inputs.remove(&submission);
+            self.unstarted_steers.remove(&submission);
+            events.push(EventKind::SubmissionEvidence {
+                submission: SubmissionId(submission),
+                evidence: DeliveryEvidence::Rejected {
+                    reason: format!("Claude Code {reason} the input before it started"),
+                },
+            });
+        }
+        if self.unstarted_steers.is_empty()
+            && let Some(mut held) = self.result_awaiting_steers.take()
+        {
+            self.result_held_since = None;
+            // Its inputs were acknowledged when it arrived.
+            held["submission_ids"] = json!([]);
+            self.finish_turn(&held, events);
+        }
+    }
+
+    /// Ends the turn a held result was waiting on once the steers it waited for have
+    /// neither started nor been dropped for `bound`: Claude Code would otherwise leave
+    /// the turn open for good. Those steers stay unconfirmed, as after any turn's end.
+    pub(super) fn release_stale_result(&mut self, now: Instant, bound: Duration) -> Vec<EventKind> {
+        let mut events = Vec::new();
+        if self
+            .result_held_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= bound)
+            && let Some(mut held) = self.result_awaiting_steers.take()
+        {
+            self.result_held_since = None;
+            self.released_steers.extend(self.unstarted_steers.drain());
+            held["submission_ids"] = json!([]);
+            self.finish_turn(&held, &mut events);
+        }
+        events
+    }
+
+    /// The steers the bridge still holds for a turn that ended without them, handed over
+    /// once: the next submission tells the bridge to let go of them.
+    pub(super) fn take_released_steers(&mut self) -> Vec<String> {
+        let released = std::mem::take(&mut self.released_steers);
+        for submission in &released {
+            self.pending_inputs.remove(submission);
+        }
+        released
+    }
+
     fn turn_result(&mut self, event: &Value, events: &mut Vec<EventKind>) {
+        self.result_awaiting_steers = None;
+        self.result_held_since = None;
+        self.unstarted_steers = strings(event, "pending_steer_submission_ids")
+            .into_iter()
+            .collect();
+        if self.unstarted_steers.is_empty() {
+            return self.finish_turn(event, events);
+        }
+        // A steer that aborted a tool starts after the result of the input it aborted: this
+        // is not the turn's end. The inputs it did take are acknowledged now.
+        self.identify(text(event, "session_id"), events);
+        let id = self.turn(events);
+        for submission in strings(event, "submission_ids") {
+            self.runtime
+                .acknowledged(&SubmissionId(submission), &id, false);
+        }
+        self.pending_inputs = strings(event, "pending_submission_ids")
+            .into_iter()
+            .collect();
+        self.result_awaiting_steers = Some(event.clone());
+        self.result_held_since = Some(Instant::now());
+    }
+
+    fn finish_turn(&mut self, event: &Value, events: &mut Vec<EventKind>) {
         self.identify(text(event, "session_id"), events);
         let id = self.turn(events);
         let last_error = self.turn_error.take();

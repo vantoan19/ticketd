@@ -26,4 +26,5 @@ test("long command output can wrap inline and open the same retained output in a
     { command: "npm run build", text: output, wrap: true },
     expect.any(HTMLElement),
   );
+  expect(document.querySelector(".chat-output")).not.toBeNull();
 });

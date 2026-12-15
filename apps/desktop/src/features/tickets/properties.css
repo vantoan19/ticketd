@@ -63,8 +63,24 @@
 .rail-row svg,
 .rail-status [data-slot="select-trigger"] svg {
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
+}
+.ticket-properties .ticket-tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  width: calc(100% + 24px);
+  margin-inline: -12px;
+}
+.ticket-properties .ticket-tags-row > .ticket-command-anchor {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ticket-properties .ticket-tags-row .rail-row {
+  width: 100%;
+  margin-inline: 0;
 }
 .rail-row-value {
   flex: 1 1 auto;
@@ -267,6 +283,15 @@
   display: grid;
   gap: 48px;
   margin-top: 48px;
+}
+/* Hover rows can extend into the reading gutter up to its scrollbar edge. */
+.detail-connected .reference-row[data-density="list"] {
+  --relationship-row-gutter: min(8px, var(--ticket-document-padding, 8px));
+  margin-inline: calc(-1 * var(--relationship-row-gutter));
+  padding-inline-start: var(--relationship-row-gutter);
+}
+.detail-connected .reference-row[data-density="list"]:not([data-action]) {
+  padding-inline-end: var(--relationship-row-gutter);
 }
 .rail-section-column {
   gap: 8px;

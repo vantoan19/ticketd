@@ -426,7 +426,7 @@ const activityFeedSchema = lazySchema(() =>
     }),
   ]),
 );
-export const evidenceSchema = lazySchema(() =>
+const evidenceVersionSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     kind: z.enum([
@@ -438,10 +438,15 @@ export const evidenceSchema = lazySchema(() =>
     ]),
     name: z.string(),
     value: z.string(),
-    created_at: z.string(),
     updated_at: z.string(),
     editing_agent: z.string().nullable(),
+  }),
+);
+export const evidenceSchema = lazySchema(() =>
+  evidenceVersionSchema.extend({
+    created_at: z.string(),
     origin: recordOriginSchema.nullish(),
+    versions: z.array(evidenceVersionSchema).optional(),
   }),
 );
 export const linkedPullRequestSchema = lazySchema(() =>
@@ -957,6 +962,9 @@ export const client = {
   },
   async deleteEvidence(reference: string, id: string, requestId: string) {
     await invoke("delete_evidence", { reference, id, requestId });
+  },
+  async undoEvidenceRemoval(deletionRequestId: string) {
+    await invoke("undo_evidence_removal", { deletionRequestId });
   },
   async backlinks(reference: string, offset: number) {
     return z

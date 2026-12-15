@@ -406,6 +406,10 @@ test("an open card peeks over the board, which keeps its width, and the list spl
   expect(
     document.querySelector(".ticket-workspace")?.hasAttribute("data-peek"),
   ).toBe(true);
+  expect(screen.getByRole("button", { name: "Back to Board" })).toBeTruthy();
+  expect(
+    screen.queryByRole("group", { name: "Position in the list" }),
+  ).toBeNull();
   // Escape closes the peek (a first one may close an open tooltip).
   for (let press = 0; press < 2; press++)
     fireEvent.keyDown(document.getElementById("detail-heading")!, {
@@ -476,6 +480,81 @@ test("the board peek shows the review card and folds the description before open
   ).toBeTruthy();
 });
 
+test("a Document in the Board Peek opens the update that mentions it", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
+  const activity = {
+    id: "update-1",
+    ticket_id: "1",
+    brief: "The update that mentions the rollout notes.",
+    reported_at: "2026-11-25T10:00:00Z",
+    updated_at: "2026-11-25T10:00:00Z",
+    editing_agent: null,
+  };
+  const documentLink = {
+    source_id: "1",
+    source_kind: "ticket",
+    target_kind: "document",
+    passage: "",
+    source_label: "T-KQ1",
+    source_trashed: false,
+    target_trashed: false,
+    explicit: false,
+  };
+  const invoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "document_context_links") {
+      return [
+        [
+          {
+            ...documentLink,
+            target_id: "d-update",
+            target_label: "Rollout notes",
+            activity_id: activity.id,
+          },
+          {
+            ...documentLink,
+            target_id: "d-body",
+            target_label: "Setup guide",
+          },
+        ],
+        [],
+      ];
+    }
+    if (command === "activity_feed") return [{ type: "authored", activity }];
+    if (command === "get_activity") return activity;
+    if (command === "show_document") {
+      return {
+        id: args?.id,
+        title: null,
+        body: "Preview text",
+        created_at: activity.reported_at,
+        updated_at: activity.updated_at,
+        trashed: false,
+      };
+    }
+    return invoke(command, args);
+  });
+  render(<App />);
+  await settle();
+  await showBoard();
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1 Todo.*Ticket 1/ }));
+  await settle();
+
+  expect(screen.getByRole("button", { name: "Open ticket" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Setup guide" })).toBeTruthy();
+  expect(
+    screen.queryByRole("button", {
+      name: "Edit description to remove Setup guide",
+    }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Go to the update" }));
+  await settle(50);
+
+  const selected = screen.getByRole("listitem", { name: "Selected update" });
+  expect(within(selected).getByText(activity.brief)).toBeTruthy();
+  expect(document.activeElement).toBe(selected);
+});
+
 test("R opens the full ticket's update composer when the board peek has no Reply", async () => {
   await import("@/features/markdown/MarkdownEditor");
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
@@ -501,10 +580,26 @@ test("R opens the full ticket's update composer when the board peek has no Reply
 
 test("R recovers a card reply after the ticket leaves and returns to In progress", async () => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
-  const active = ticket(2, "In progress");
+  const active: Ticket = {
+    ...ticket(2, "In progress"),
+    progress_summary: {
+      activity_id: "active-work-2",
+      brief: { text: "Implementing board reply retention", truncated: false },
+      reported_at: "2026-11-16T00:00:00Z",
+      updated_at: "2026-11-16T00:00:00Z",
+      editing_agent: "claude",
+      supporting_document_id: null,
+    },
+  };
   saved = [active];
   const fallback = bridge.invoke.getMockImplementation()!;
   bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "latest_update") {
+      const ref = (args as { reference?: string } | undefined)?.reference;
+      return (
+        saved.find((item) => item.reference === ref)?.progress_summary ?? null
+      );
+    }
     if (command === "draft_retentions") return [];
     if (command === "draft_cutover_pending") return false;
     if (command === "retain_draft") {
@@ -915,7 +1010,7 @@ test("pointer dragging into an empty column saves through the card status action
   await settle(20);
   expect(bridge.invoke).toHaveBeenCalledWith("change_ticket", {
     reference: "T-KQ1",
-    patch: { status: "In progress" },
+    patch: { status: "In progress", expected_status: "Todo" },
     requestId: expect.any(String),
   });
   expect(
@@ -1279,6 +1374,57 @@ test("a lost response reconciles applied state and a historical replay never rep
     ([command]) => command === "change_ticket",
   );
   expect(writes[1]?.[1]).toEqual(writes[0]?.[1]);
+});
+
+test("retrying an uncommitted Board move preserves a newer saved status", async () => {
+  const fallback = bridge.invoke.getMockImplementation()!;
+  let first = true;
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "change_ticket" && args?.reference === "T-KQ1") {
+      if (first) {
+        first = false;
+        throw new Error("Database busy");
+      }
+      const expected = args.patch?.expected_status;
+      if (expected !== undefined && expected !== saved[0]?.status)
+        throw { code: "conflict", message: "T-KQ1 changed" };
+    }
+    return fallback(command, args);
+  });
+  render(<App />);
+  await settle();
+  await showBoard();
+  await chooseStatus("T-KQ1", "In progress");
+  expect(saved[0]?.status).toBe("Todo");
+
+  saved[0] = ticket(1, "In review");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry status change for T-KQ1" }),
+  );
+  await settle();
+
+  expect(saved[0]?.status).toBe("In review");
+  expect(
+    within(screen.getByRole("region", { name: "In review column" })).getByRole(
+      "button",
+      { name: /T-KQ1.*Ticket 1/ },
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain(
+    "It is now In review.",
+  );
+
+  await chooseStatus("T-KQ1", "In progress");
+
+  expect(saved[0]?.status).toBe("In progress");
+  const writes = bridge.invoke.mock.calls
+    .filter(([command]) => command === "change_ticket")
+    .map(([, args]) => args);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[2]).toMatchObject({
+    patch: { status: "In progress", expected_status: "In review" },
+  });
+  expect(writes[2]?.requestId).not.toEqual(writes[0]?.requestId);
 });
 
 test("a successful status save refreshes sidebar counts immediately", async () => {
@@ -1683,7 +1829,7 @@ test("a card status action changes only that ticket and leaves the selected deta
   );
   expect(bridge.invoke).toHaveBeenCalledWith("change_ticket", {
     reference: "T-KQ1",
-    patch: { status: "In progress" },
+    patch: { status: "In progress", expected_status: "Todo" },
     requestId: expect.any(String),
   });
 });

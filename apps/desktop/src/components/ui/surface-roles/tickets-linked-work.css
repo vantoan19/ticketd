@@ -38,8 +38,27 @@
   line-height: var(--text-caption-line);
   white-space: nowrap;
 }
-.reference-row[data-density="list"] .reference-row-title {
+.reference-row[data-density="list"] .reference-row-title,
+.reference-row[data-density="rail"] .reference-row-title {
   white-space: nowrap;
+}
+.reference-row[data-density="rail"] .reference-row-title {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.linked-work-subtickets-progress [data-slot="progress"] {
+  background: var(--chip-well);
+}
+.linked-work-subtickets-progress [data-slot="progress-indicator"] {
+  background: var(--icon-positive);
+}
+.subtickets .ui-section-header [data-slot="progress"] {
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+}
+.subtickets .ui-section-header [data-slot="progress-indicator"] {
+  background: var(--foreground);
+  opacity: 0.72;
 }
 .linked-work-group {
   color: var(--muted-foreground);

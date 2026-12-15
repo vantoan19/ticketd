@@ -529,7 +529,7 @@ export function PlanActivity({
         actions={
           <SegmentedControl
             aria-label="Show activity"
-            compact
+            variant="section"
             value={view}
             onValueChange={setView}
             options={[

@@ -657,6 +657,7 @@ test.each(["Ticket", "Document", "New ticket", "Capture"])(
 );
 
 test("description editing keeps its state row and floats controls outside the prose", async () => {
+  const user = userEvent.setup();
   bridge.invoke.mockImplementation((command: string) => {
     if (command === "find_tickets")
       return [bulkTicket(1, { id: "description-only", body: "A description" })];
@@ -681,7 +682,8 @@ test("description editing keeps its state row and floats controls outside the pr
     bar.contains(screen.getByRole("button", { name: "Done editing" })),
   ).toBe(true);
   expect(bar.closest(".editor-body")).toBeNull();
-  fireEvent.keyDown(editor, { key: "Escape" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor));
+  await user.keyboard("{Escape}");
   expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull();
   expect(
     within(screen.getByRole("group", { name: "Read description" })).getByText(
@@ -1418,7 +1420,12 @@ test("Flow loads members beyond the first page before deriving blocking depth", 
   expect(within(flow).getByText("Waits on T-KQ52")).toBeTruthy();
 });
 
-test("Workspace graph bounds many Plan reads and exposes omitted islands for explicit expansion", async () => {
+test("Workspace graph bounds many Plan reads and exposes omitted islands for explicit expansion", async ({
+  onTestFinished,
+}) => {
+  // The read budget is for opening and expanding the graph on an unchanged Workspace.
+  const workspaceToken = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => workspaceToken.mockRestore());
   graphAvailability.workspaceGraphEnabled = true;
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `budget-plan-${index}`,

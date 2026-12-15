@@ -47,7 +47,13 @@ class FakeQuery {
   readonly options: Options;
   closed = false;
   interrupts = 0;
-  interruptReply: { still_queued: string[] } | undefined | Error = undefined;
+  interruptReply:
+    { still_queued: string[]; cancelled?: string[] } | undefined | Error =
+    undefined;
+  interruptOptions: Array<{ cancelQueued?: boolean } | undefined> = [];
+  /** Uuids `cancelAsyncMessage` was asked to drop, and the ones it reports dropped. */
+  asyncCancels: string[] = [];
+  cancellable = new Set<string>();
   private readonly input: AsyncIterator<SDKUserMessage>;
   private readonly output: Array<IteratorResult<unknown> | Error> = [];
   private wake: (() => void) | undefined;
@@ -93,7 +99,13 @@ class FakeQuery {
     return { abort, result, settled: () => settled };
   }
 
-  async interrupt() {
+  async cancelAsyncMessage(uuid: string) {
+    this.asyncCancels.push(uuid);
+    return this.cancellable.has(uuid);
+  }
+
+  async interrupt(options?: { cancelQueued?: boolean }) {
+    this.interruptOptions.push(options);
     this.interrupts += 1;
     if (this.interruptReply instanceof Error) throw this.interruptReply;
     return this.interruptReply;
@@ -2788,6 +2800,286 @@ describe("background tasks", () => {
         message: "no such task",
       },
       { id: "o2", outcome: "refused" },
+    ]);
+  });
+});
+
+describe("steering a running turn", () => {
+  const lifecycle = (uuid: string, state: string) => ({
+    type: "command_lifecycle",
+    command_uuid: uuid,
+    state,
+    session_id: "native-session",
+  });
+  const init = (capabilities: string[]) => ({
+    type: "system",
+    subtype: "init",
+    session_id: "native-session",
+    claude_code_version: "2.1.337",
+    cwd: CWD,
+    model: "claude-test",
+    permissionMode: "default",
+    capabilities,
+  });
+
+  it("sends a steer at priority now and an ordinary input without one", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    expect(h.named("command_rejected")).toHaveLength(0);
+    expect(await fake.readInput()).not.toHaveProperty("priority");
+    expect(await fake.readInput()).toMatchObject({ priority: "now" });
+  });
+
+  it("refuses a steer that does not also say it may join the active turn", async () => {
+    const h = harness();
+    await h.open();
+    await h.send(submit("s1", { steer: true }));
+    expect(h.named("command_rejected")).toMatchObject([
+      { code: "invalid_command" },
+    ]);
+  });
+
+  it("proves delivery only by a started lifecycle frame or an echoed uuid, never by completed", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    await h.send(submit("s3", { steer: true, allow_active_turn: true }));
+    const [, steer, echoed] = [
+      await fake.readInput(),
+      await fake.readInput(),
+      await fake.readInput(),
+    ];
+    fake.push(lifecycle(steer.uuid as string, "queued"));
+    fake.push(lifecycle(steer.uuid as string, "completed"));
+    await settle();
+    expect(h.named("input_processing")).toHaveLength(0);
+    expect(h.named("input_rejected")).toHaveLength(0);
+
+    fake.push(lifecycle(steer.uuid as string, "started"));
+    fake.push({
+      type: "system",
+      subtype: "status",
+      status: "requesting",
+      user_message_uuids: [echoed.uuid],
+    });
+    await settle();
+    expect(h.named("input_processing")).toMatchObject([
+      { submission_ids: ["s2"] },
+      { submission_ids: ["s3"] },
+    ]);
+  });
+
+  it.each(["cancelled", "discarded", "refused"])(
+    "rejects an unstarted steer the harness %s and keeps the turn's other inputs",
+    async (state) => {
+      const h = harness();
+      const fake = await h.open();
+      await h.send(submit("s1"));
+      await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+      await fake.readInput();
+      const steer = await fake.readInput();
+      fake.push(lifecycle(steer.uuid as string, state));
+      await settle();
+      expect(h.named("input_rejected")).toMatchObject([
+        { submission_ids: ["s2"], reason: state },
+      ]);
+      // Gone from the unresolved set: only s1 is left.
+      await h.send(submit("s3"));
+      expect(h.named("command_rejected")).toMatchObject([
+        { code: "turn_active" },
+      ]);
+      fake.push(result(["unknown"]));
+      await settle();
+      expect(h.named("turn_result")[0]).toMatchObject({
+        pending_submission_ids: ["s1"],
+      });
+    },
+  );
+
+  it("does not take a cancel after the input started for a rejection", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    const first = await fake.readInput();
+    fake.push(lifecycle(first.uuid as string, "started"));
+    fake.push(lifecycle(first.uuid as string, "cancelled"));
+    await settle();
+    expect(h.named("input_processing")).toMatchObject([
+      { submission_ids: ["s1"] },
+    ]);
+    expect(h.named("input_rejected")).toHaveLength(0);
+  });
+
+  it("lets a new turn start once the host gave up on a steer that never started, without sending it again", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    const first = await fake.readInput();
+    await fake.readInput();
+    fake.push(
+      result([first.uuid as string], { terminal_reason: "aborted_tools" }),
+    );
+    await settle();
+
+    // The host ended the turn after waiting for s2 and says it let go of it.
+    await h.send(submit("s3", { abandon_steers: ["s2"] }));
+    expect(h.named("command_rejected")).toHaveLength(0);
+    const next = await fake.readInput();
+    expect(next).toMatchObject({ message: { content: "text of s3" } });
+  });
+
+  it("does not let go of a steer that started, or of an input that is not a steer", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    await fake.readInput();
+    const steer = await fake.readInput();
+    fake.push(lifecycle(steer.uuid as string, "started"));
+    await settle();
+    await h.send(submit("s3", { abandon_steers: ["s1", "s2"] }));
+    expect(h.named("command_rejected")).toMatchObject([
+      { code: "turn_active" },
+    ]);
+  });
+
+  it("names the steers a turn result leaves unconsumed", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    const first = await fake.readInput();
+    await fake.readInput();
+    // The aborted tool ends the first input's result before the steer starts.
+    fake.push(
+      result([first.uuid as string], { terminal_reason: "aborted_tools" }),
+    );
+    await settle();
+    expect(h.named("turn_result")).toMatchObject([
+      {
+        submission_ids: ["s1"],
+        pending_submission_ids: ["s2"],
+        pending_steer_submission_ids: ["s2"],
+      },
+    ]);
+  });
+
+  it("stops with cancel_queued when Claude Code advertises it, and rejects what it cancelled", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(init(["interrupt_receipt_v1", "interrupt_cancel_queued_v1"]));
+    await settle();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    await fake.readInput();
+    const steer = await fake.readInput();
+    fake.push(lifecycle(steer.uuid as string, "queued"));
+    await settle();
+    fake.interruptReply = {
+      still_queued: [],
+      cancelled: [steer.uuid as string],
+    };
+    await h.send({ cmd: "interrupt", generation: 1 });
+    expect(fake.interruptOptions).toEqual([{ cancelQueued: true }]);
+    expect(h.named("input_rejected")).toMatchObject([
+      { submission_ids: ["s2"], reason: "cancelled" },
+    ]);
+    expect(h.named("interrupt_result")).toMatchObject([
+      { receipt: true, cancelled_submission_ids: ["s2"] },
+    ]);
+    // The lifecycle frame that follows does not reject it a second time.
+    fake.push(lifecycle(steer.uuid as string, "cancelled"));
+    await settle();
+    expect(h.named("input_rejected")).toHaveLength(1);
+  });
+
+  it("cancels the queued steers one by one when Claude Code cannot cancel on interrupt", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(init(["interrupt_receipt_v1"]));
+    await settle();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    await fake.readInput();
+    const steer = await fake.readInput();
+    fake.push(lifecycle(steer.uuid as string, "queued"));
+    await settle();
+    fake.interruptReply = { still_queued: [steer.uuid as string, "cron-uuid"] };
+    fake.cancellable.add(steer.uuid as string);
+    await h.send({ cmd: "interrupt", generation: 1 });
+    expect(fake.interruptOptions).toEqual([undefined]);
+    // Every queued UUID is tried, not only the steers.
+    expect(fake.asyncCancels).toEqual([steer.uuid, "cron-uuid"]);
+    expect(h.named("input_rejected")).toMatchObject([
+      { submission_ids: ["s2"], reason: "cancelled" },
+    ]);
+  });
+
+  it("still reports an outcome when the session ends while Stop waits for a steer", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(init(["interrupt_receipt_v1", "interrupt_cancel_queued_v1"]));
+    await settle();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    await fake.readInput();
+    await fake.readInput();
+
+    const stopping = h.send({ id: "stop", cmd: "interrupt", generation: 1 });
+    await settle();
+    await h.send({ cmd: "close", generation: 1 });
+    await stopping;
+    await settle();
+
+    expect(fake.interrupts).toBe(0);
+    expect(h.named("interrupt_result")).toMatchObject([
+      { id: "stop", receipt: false },
+    ]);
+  });
+
+  it("drops a steer the SDK has not read yet when Stop arrives", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    await fake.readInput();
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    await h.send({ cmd: "interrupt", generation: 1 });
+    expect(h.named("input_rejected")).toMatchObject([
+      { submission_ids: ["s2"], reason: "cancelled" },
+    ]);
+    // Closing the session shows nothing is left to be read.
+    await h.send({ cmd: "close", generation: 1 });
+    expect(h.named("session_ended")).toMatchObject([
+      { unresolved_inputs: [{ submission_id: "s1" }] },
+    ]);
+  });
+
+  it("lets a steer in flight reach Claude Code's queue before Stop interrupts", async () => {
+    const h = harness();
+    const fake = await h.open();
+    fake.push(init(["interrupt_receipt_v1", "interrupt_cancel_queued_v1"]));
+    await settle();
+    await h.send(submit("s1"));
+    await h.send(submit("s2", { steer: true, allow_active_turn: true }));
+    await fake.readInput();
+    const steer = await fake.readInput();
+    fake.interruptReply = {
+      still_queued: [],
+      cancelled: [steer.uuid as string],
+    };
+
+    await h.send({ cmd: "interrupt", generation: 1 });
+    // Handed to the SDK but not queued yet: the interrupt would miss it.
+    expect(fake.interrupts).toBe(0);
+    fake.push(lifecycle(steer.uuid as string, "queued"));
+    await settle();
+    expect(fake.interrupts).toBe(1);
+    expect(h.named("input_rejected")).toMatchObject([
+      { submission_ids: ["s2"] },
     ]);
   });
 });

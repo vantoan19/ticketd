@@ -19,8 +19,9 @@ import {
   TICKET_DESCRIPTION_REVEAL,
   type TicketDescriptionReveal,
 } from "./description-navigation";
-import { revealInDetail } from "./detail-scroll";
+import { revealInDetail, scrollDetailToElement } from "./detail-scroll";
 import "./description.css";
+import "./ticket-description.css";
 
 type MarkdownProps = ComponentProps<typeof MarkdownDocument>;
 type Props = Pick<
@@ -29,6 +30,7 @@ type Props = Pick<
 > & {
   ticketId: string;
   peek?: boolean;
+  editAction?: ReactNode;
   mention?:
     (NonNullable<MarkdownProps["mention"]> & { key: number }) | undefined;
 };
@@ -128,7 +130,12 @@ function descriptionSearch(
   };
 }
 
-function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
+function TicketDescriptionReading({
+  ticketId,
+  peek,
+  editAction,
+  ...markdown
+}: Props) {
   const { source, mention } = markdown;
   const { acceptance, folds } = useMemo(
     () => describeTicketMarkdown(source, peek),
@@ -143,6 +150,25 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
   );
   const [openedForJump, setOpenedForJump] = useState<string>();
   const [collapsedMentionKey, setCollapsedMentionKey] = useState<number>();
+  const [showCompletedCriteria, setShowCompletedCriteria] = useState(false);
+  const [foldableCriteriaCount, setFoldableCriteriaCount] = useState(0);
+  const foldCompletedAcceptance =
+    acceptance !== null && acceptance.total > 6 && acceptance.done > 0;
+  const acceptanceRange = useMemo(
+    () =>
+      foldCompletedAcceptance &&
+      acceptance &&
+      !folds.some(
+        (fold) => fold.start <= acceptance.start && acceptance.start < fold.end,
+      )
+        ? { start: acceptance.start, end: acceptance.end }
+        : null,
+    [acceptance, foldCompletedAcceptance, folds],
+  );
+  const ranges = useMemo(
+    () => (acceptanceRange ? [...folds, acceptanceRange] : folds),
+    [folds, acceptanceRange],
+  );
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const priorFocus = useRef<HTMLElement | null>(null);
@@ -215,7 +241,12 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
     if (heading) {
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
-      revealInDetail(heading, undefined, jump.atTop ? 24 : undefined);
+      const scroller = heading.closest<HTMLElement>(".detail-scroll");
+      if (jump.atTop && scroller) {
+        scrollDetailToElement(scroller, heading, 24);
+      } else {
+        revealInDetail(heading, undefined, jump.atTop ? 24 : undefined);
+      }
     }
   }, [jump]);
 
@@ -251,6 +282,49 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
       if (highlight.size === 0) highlights.delete(name);
     };
   }, [currentMatch]);
+
+  useLayoutEffect(() => {
+    const node = root.current;
+    if (!node) return;
+    for (const wrap of node.querySelectorAll<HTMLElement>(
+      ".markdown-table-scroll",
+    )) {
+      wrap.classList.add("doc-table-wrap", "q-scroll");
+    }
+    for (const pre of node.querySelectorAll<HTMLElement>(
+      ".markdown-code-block pre",
+    )) {
+      pre.classList.add("doc-code-pre", "q-scroll");
+    }
+    const section = node.querySelector<HTMLElement>(
+      ".ticket-acceptance-section",
+    );
+    if (!section) return;
+    const hideCompleted =
+      foldCompletedAcceptance && !showCompletedCriteria && search === null;
+    const items = Array.from(section.querySelectorAll<HTMLElement>("li"));
+    const requiredParents = new Set<Element>();
+    let foldable = 0;
+    // Decide from the leaves up so an unfinished item keeps its ancestors.
+    for (const item of items.reverse()) {
+      const checked = item.querySelector(
+        ":scope > .markdown-check[data-checked], :scope > p > .markdown-check[data-checked]",
+      );
+      const canFold =
+        checked !== null &&
+        !requiredParents.has(item) &&
+        !item.matches("[data-mention-target]") &&
+        !item.querySelector("[data-mention-target]");
+      if (canFold) {
+        foldable += 1;
+      } else {
+        const parent = item.parentElement?.closest("li");
+        if (parent) requiredParents.add(parent);
+      }
+      item.hidden = hideCompleted && canFold;
+    }
+    setFoldableCriteriaCount(foldable);
+  }, [source, mention, foldCompletedAcceptance, showCompletedCriteria, search]);
 
   function find(query: string, direction = 0) {
     if (!root.current) return;
@@ -363,10 +437,42 @@ function TicketDescriptionReading({ ticketId, peek, ...markdown }: Props) {
           </Button>
         </div>
       )}
+      {editAction && (
+        <div className="ticket-description-edit">{editAction}</div>
+      )}
       <MarkdownDocument
         {...markdown}
-        ranges={folds}
+        ranges={ranges}
         renderRange={(start, children) => {
+          if (acceptanceRange && start === acceptanceRange.start) {
+            return (
+              <div className="ticket-acceptance-section">
+                {children}
+                {foldableCriteriaCount > 0 && (
+                  <div className="ticket-acceptance-toggle">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="quiet-disclosure"
+                      aria-expanded={showCompletedCriteria}
+                      onClick={() => setShowCompletedCriteria((open) => !open)}
+                    >
+                      {showCompletedCriteria ? (
+                        <ChevronUp aria-hidden="true" />
+                      ) : (
+                        <ChevronDown aria-hidden="true" />
+                      )}
+                      <span>
+                        {showCompletedCriteria ? "Hide" : "Show"}{" "}
+                        {foldableCriteriaCount} completed{" "}
+                        {foldableCriteriaCount === 1 ? "criterion" : "criteria"}
+                      </span>
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          }
           const fold = folds.find((fold) => fold.start === start);
           if (!fold) return children;
           const mentionKey =

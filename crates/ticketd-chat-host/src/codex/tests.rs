@@ -14,7 +14,7 @@ use tokio::time::{sleep, timeout};
 use super::CodexAdapter;
 use super::mapping::Session;
 use super::runtime::{Options, login_state, open_over, probe_login, probe_options, probe_skills};
-use crate::conformance::{NewTurn, Provider, SubAgentApprovals, SubAgentFrames};
+use crate::conformance::{NewTurn, Provider, Steering, SubAgentApprovals, SubAgentFrames};
 use crate::outcome::read_end;
 use crate::scripted::{Peer, brief, pipes};
 use crate::{
@@ -974,6 +974,7 @@ async fn assert_burst_completes(delta_count: usize) {
         runtime,
         events,
         next_request: 3,
+        steer_request: 0,
     };
     assert!(matches!(
         server.start_turn("sub-1").await,
@@ -3192,6 +3193,8 @@ pub(crate) struct AppServer {
     events: EventStream,
     /// The id of the next request the adapter writes.
     next_request: u32,
+    /// The id of the `turn/steer` request the adapter last wrote.
+    steer_request: u32,
 }
 
 pub(crate) async fn provider() -> Box<dyn Provider> {
@@ -3201,6 +3204,7 @@ pub(crate) async fn provider() -> Box<dyn Provider> {
         runtime,
         events,
         next_request: 3,
+        steer_request: 0,
     })
 }
 
@@ -3217,6 +3221,15 @@ impl AppServer {
             r#"{{"client":{{"id":{request},"method":"turn/start","params":{{"threadId":"thr_1","clientUserMessageId":"{id}","input":[{{"type":"text","text":"hello","text_elements":[]}}]}}}}}}"#
         );
         (request, line)
+    }
+
+    /// The `turn/steer` request the adapter writes for `id`, as a transcript line.
+    fn steered(&mut self, id: &str, turn: &NativeTurnId) -> String {
+        self.steer_request = self.request();
+        let (request, turn) = (self.steer_request, &turn.0);
+        format!(
+            r#"{{"client":{{"id":{request},"method":"turn/steer","params":{{"threadId":"thr_1","expectedTurnId":"{turn}","clientUserMessageId":"{id}","input":[{{"type":"text","text":"hello","text_elements":[]}}]}}}}}}"#
+        )
     }
 }
 
@@ -3236,6 +3249,47 @@ impl Provider for AppServer {
 
     fn events(&mut self) -> &mut EventStream {
         &mut self.events
+    }
+
+    fn steering(&self) -> Steering {
+        Steering::Supported
+    }
+
+    async fn submit_steer(&mut self, id: &str, turn: &NativeTurnId) -> DispatchOutcome {
+        let client = self.steered(id, turn);
+        let request = self.steer_request;
+        self.peer.load(&format!(
+            r#"{client}
+{{"server":{{"id":{request},"result":{{"turnId":"{}"}}}}}}"#,
+            turn.0
+        ));
+        submit(&mut self.peer, &self.runtime, steer(id, &turn.0, "hello")).await
+    }
+
+    async fn submit_steer_unanswered(&mut self, id: &str, turn: &NativeTurnId) -> DispatchOutcome {
+        let client = self.steered(id, turn);
+        self.peer.load(&client);
+        submit(&mut self.peer, &self.runtime, steer(id, &turn.0, "hello")).await
+    }
+
+    async fn refuse_steer_late(&mut self, _id: &str) {
+        let request = self.steer_request;
+        self.peer.load(&format!(
+            r#"{{"server":{{"id":{request},"error":{{"code":-32600,"message":"no active turn to steer"}}}}}}"#
+        ));
+        self.peer.play().await;
+    }
+
+    async fn interrupt_turn(&mut self, turn: &NativeTurnId) -> InterruptOutcome {
+        let request = self.request();
+        self.peer.load(&format!(
+            r#"{{"client":{{"id":{request},"method":"turn/interrupt","params":{{"threadId":"thr_1","turnId":"{0}"}}}}}}
+{{"server":{{"id":{request},"result":{{}}}}}}"#,
+            turn.0
+        ));
+        let (outcome, ()) =
+            tokio::join!(self.runtime.interrupt(interrupt(&turn.0)), self.peer.play());
+        outcome
     }
 
     fn sub_agent_frames(&self) -> SubAgentFrames {

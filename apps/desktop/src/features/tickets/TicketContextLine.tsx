@@ -1,4 +1,6 @@
 import {
+  useLayoutEffect,
+  useRef,
   useState,
   type ComponentProps,
   type KeyboardEvent,
@@ -8,17 +10,20 @@ import {
 import {
   Ban,
   Bell,
+  Check,
   CornerDownRight,
   CornerUpLeft,
   Folder,
   Layers,
   Link2,
+  MessageSquare,
   Plus,
   Tag,
   X,
 } from "lucide-react";
-import { TicketTagPill } from "./TicketTagPill";
+import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
+import { useNarrowPane } from "./useNarrowPane";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -241,6 +246,15 @@ export function TicketContextLine({
 }) {
   const { record: ticket, changed } = useOpenTicket();
   const reminder = useOpenTicket("reminder");
+  const rootRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    paneRef.current =
+      rootRef.current?.closest<HTMLElement>(".ticket-detail") ??
+      rootRef.current;
+  }, []);
+  const compactStrip = useNarrowPane(paneRef, 481, false);
+  const visibleTagLimit = rail ? 4 : compactStrip ? 2 : 3;
   const [addProperty, setAddProperty] = useState<TicketCommandScope | null>(
     null,
   );
@@ -266,10 +280,10 @@ export function TicketContextLine({
   const firstBlocker = unresolved[0] ?? (rail ? blockers[0] : undefined);
   const progress = work.current?.links?.children_progress;
   const chips: ReactElement[] = [];
-  const addRow = (label: string, control: ReactElement) => {
+  const addRow = (label: string, control: ReactElement, tone?: "muted") => {
     chips.push(
       rail ? (
-        <div key={label} className="ticket-rail-property">
+        <div key={label} className="ticket-rail-property" data-tone={tone}>
           <span className="ticket-rail-label" aria-hidden="true">
             {label}
           </span>
@@ -325,12 +339,15 @@ export function TicketContextLine({
             </RailRow>
           }
         />,
+        scope === "Plan" ? "muted" : undefined,
       );
     }
   } else if (assignmentName) {
     const scope = projectName ? "Project" : "Plan";
     const trigger = (
       <RailRow
+        className="ticket-context-assignment"
+        muted
         icon={
           projectName ? (
             <Folder aria-hidden="true" />
@@ -348,6 +365,7 @@ export function TicketContextLine({
         }
         disabled={readOnly}
         readOnly={readOnly}
+        title={assignmentName}
       >
         <CrossfadeText>{assignmentName}</CrossfadeText>
       </RailRow>
@@ -379,9 +397,9 @@ export function TicketContextLine({
       ),
     );
   }
-  if ((linkedChats.list?.chats.length ?? 0) > 0 || linkedChats.list?.error) {
-    addRow(
-      "Chats",
+  const chatCountValue = linkedChats.list?.chats.length ?? 0;
+  const chatsNode =
+    chatCountValue > 0 || linkedChats.list?.error ? (
       <LinkedChats
         ticket={{
           id: ticket.id,
@@ -394,11 +412,30 @@ export function TicketContextLine({
         chip
         hideEmpty
         linked={linkedChats}
-      />,
+      />
+    ) : null;
+  const chatsRow =
+    chatCountValue > 0 ? (
+      <span className="ticket-rail-chat-row">
+        <MessageSquare aria-hidden="true" className="ticket-rail-chat-icon" />
+        {chatsNode}
+      </span>
+    ) : (
+      chatsNode
     );
-  }
+  if (rail && chatsRow) addRow("Chats", chatsRow, "muted");
   if (firstBlocker) {
     const more = (rail ? blockers.length : unresolved.length) - 1;
+    const blockerIcon =
+      unresolved.length > 0 ? (
+        <span className="ticket-rail-icon-slot" aria-hidden="true">
+          <StatusDot tone="blocked" />
+        </span>
+      ) : rail ? (
+        <span className="ticket-rail-icon-slot" aria-hidden="true">
+          <Check aria-hidden="true" />
+        </span>
+      ) : undefined;
     addRow(
       "Blocked by",
       <TicketBlockersPopover
@@ -408,9 +445,8 @@ export function TicketContextLine({
         trigger={
           <RailRow
             data-linked-work-blockers=""
-            icon={
-              unresolved.length > 0 ? <StatusDot tone="blocked" /> : undefined
-            }
+            data-unresolved={unresolved.length > 0 ? "" : undefined}
+            icon={blockerIcon}
             aria-label={
               rail
                 ? `Blocked by ${firstBlocker.reference}${more > 0 ? ` +${more}` : ""}`
@@ -426,11 +462,13 @@ export function TicketContextLine({
     );
   }
   if (rail && subtickets) {
-    addRow("Subtickets", <>{subtickets}</>);
+    addRow("Subtickets", <>{subtickets}</>, "muted");
   } else if (!rail && progress?.total) {
     addRow(
       "Subtickets",
       <RailRow
+        muted
+        aria-label={`${ofTotal(progress.done, progress.total)} subtickets`}
         onClick={onOpenSubtickets}
         icon={
           <svg
@@ -457,35 +495,40 @@ export function TicketContextLine({
           </svg>
         }
       >
-        {ofTotal(progress.done, progress.total)} subtickets
+        {progress.done}/{progress.total}
       </RailRow>,
     );
   }
+  if (!rail && chatsRow) addRow("Chats", chatsRow);
   if (ticket.tags.length > 0) {
+    const hiddenCount = Math.max(0, ticket.tags.length - visibleTagLimit);
     addRow(
       "Tags",
-      <TicketCommandPicker
-        {...picker}
-        scope="Tags"
-        trigger={
-          <RailRow
-            aria-label={`Tags: ${ticket.tags.join(", ")}`}
-            aria-keyshortcuts={ariaKeyShortcuts("ticket-tags")}
-            disabled={readOnly}
-            readOnly={readOnly}
-            title={`Edit tags (${shortcutLabel("ticket-tags")})`}
-          >
-            <span className="ticket-context-tags">
-              <ContextTagPills tags={ticket.tags} />
-              {ticket.tags.length > 2 && (
-                <span className="text-muted-foreground">
-                  +{ticket.tags.length - 2}
-                </span>
-              )}
-            </span>
-          </RailRow>
-        }
-      />,
+      <div className="ticket-tags-row">
+        <TicketCommandPicker
+          {...picker}
+          scope="Tags"
+          trigger={
+            <RailRow
+              aria-label={`Tags: ${ticket.tags.join(", ")}`}
+              aria-keyshortcuts={ariaKeyShortcuts("ticket-tags")}
+              disabled={readOnly}
+              readOnly={readOnly}
+              title={`Edit tags (${shortcutLabel("ticket-tags")})`}
+            >
+              <span className="ticket-context-tags">
+                <ContextTagPills tags={ticket.tags} limit={visibleTagLimit} />
+              </span>
+            </RailRow>
+          }
+        />
+        {hiddenCount > 0 && (
+          <TicketTagsOverflowPopover
+            tags={ticket.tags}
+            hiddenCount={hiddenCount}
+          />
+        )}
+      </div>,
     );
   }
   if (reminder.value && !readOnly) {
@@ -510,6 +553,7 @@ export function TicketContextLine({
           </RailRow>
         }
       />,
+      "muted",
     );
   }
   const missing: TicketCommandScope[] = [];
@@ -612,6 +656,7 @@ export function TicketContextLine({
   );
   return (
     <div
+      ref={rootRef}
       className={rail ? "ticket-rail-properties" : "ticket-context-line"}
       role="group"
       aria-label="Ticket properties"
@@ -626,9 +671,15 @@ export function TicketContextLine({
   );
 }
 
-function ContextTagPills({ tags }: { tags: readonly string[] }) {
+function ContextTagPills({
+  tags,
+  limit,
+}: {
+  tags: readonly string[];
+  limit: number;
+}) {
   const { tagsFor: display } = useTicketTagDisplay(true);
   return display(tags)
-    .slice(0, 2)
+    .slice(0, limit)
     .map((tag) => <TicketTagPill key={tag.name} tag={tag} size="property" />);
 }

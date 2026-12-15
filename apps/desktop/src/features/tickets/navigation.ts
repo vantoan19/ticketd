@@ -26,3 +26,9 @@ export const AllTicketsNavigation = createContext<
 export const OpenTicketBeside = createContext<
   ((reference: string) => void) | null
 >(null);
+
+/**
+ * The Chat currently inspecting a ticket inside its inline Artifact Inspector,
+ * so the ticket detail suppresses redundant self-Chat "Open Chat" actions.
+ */
+export const InspectingChatId = createContext<string | null>(null);

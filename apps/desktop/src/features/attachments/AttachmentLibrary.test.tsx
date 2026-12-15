@@ -34,6 +34,43 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+test("opens duplicate review from the library actions without merging on Cancel", async () => {
+  const row = attachmentBrowseFixture(
+    {
+      id: "home",
+      display_name: "Retry banner",
+      original_filename: "banner.png",
+      size_bytes: 22,
+      kind: "local_snapshot",
+      locator: "home/bytes/banner.png",
+    },
+    "image",
+  );
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "browse_attachments") return [row];
+    if (command === "duplicate_attachment_groups") return [];
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: "Retry banner" });
+  await openMenu("More library actions");
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Find duplicate files…" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Possible duplicates",
+  });
+  await within(dialog).findByText("No possible duplicates.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "Retry banner" })).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "merge_duplicate_attachment_group",
+    expect.anything(),
+  );
+});
+
 test("discovery identifies uploaded copies without opening each preview", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "browse_attachments")
@@ -137,7 +174,7 @@ test("explicit local cleanup reviews protections and restores quarantine", async
   render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Unused trace" });
-  await openMenu("Display");
+  await openMenu("More library actions");
   fireEvent.click(
     screen.getByRole("menuitem", { name: "Clean up unused files…" }),
   );
@@ -167,7 +204,7 @@ test("explicit local cleanup reviews protections and restores quarantine", async
   // The status line says what moved and offers Undo.
   await screen.findByText("Moved Unused trace to quarantine");
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
-  await openMenu("Display");
+  await openMenu("More library actions");
   fireEvent.click(screen.getByRole("menuitem", { name: /^Quarantine\s*1$/ }));
   await screen.findByText("Quarantined");
   await openMenu("More actions for Unused trace");
@@ -227,7 +264,7 @@ test("searching from Quarantine keeps its scope and recovery actions", async () 
   });
 
   render(<AttachmentLibrary />, { wrapper: TestReads });
-  await openMenu("Display");
+  await openMenu("More library actions");
   fireEvent.click(screen.getByRole("menuitem", { name: /^Quarantine/ }));
   fireEvent.click(screen.getByRole("button", { name: "Search files" }));
   const search = screen.getByRole("searchbox", { name: "Search files" });
@@ -432,7 +469,7 @@ test("library searches core metadata and Type and opens the chosen stable file",
   fireEvent.click(await screen.findByRole("button", { name: "Trace" }));
   // The file opens in the detail pane beside the list.
   expect(await screen.findByRole("region", { name: "Trace" })).toBeTruthy();
-  await openMenu("Display");
+  await openMenu("More library actions");
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: /^Text and logs/ }),
   );
@@ -532,7 +569,7 @@ test("the library opens Storage settings from the header menu", async () => {
     { wrapper: TestReads },
   );
   await screen.findByText("No files yet");
-  await openMenu("Display");
+  await openMenu("More library actions");
   fireEvent.click(screen.getByRole("menuitem", { name: "Storage settings" }));
   expect(settings).toHaveBeenCalledWith("files");
 });
@@ -594,7 +631,9 @@ test("an empty library says so, with no table, paging or Clean up over nothing",
   expect(screen.queryByRole("button", { name: /Show \d+ more/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Search files" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Filters" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "More library actions" }),
+  ).toBeNull();
   expect(screen.getByRole("button", { name: "Add files" })).toBeTruthy();
 });
 

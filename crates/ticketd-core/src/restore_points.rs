@@ -208,7 +208,12 @@ impl Workspace {
         open: impl FnOnce() -> Result<WorkspaceGuard, Error>,
         waiting: impl FnOnce(),
     ) -> Result<RestorePoint, Error> {
-        complete_snapshot(path, waiting, |_| open(), Self::save_manual_restore_point)
+        complete_snapshot(
+            path,
+            waiting,
+            |_| open(),
+            |workspace| workspace.save_manual_restore_point(),
+        )
     }
 
     /// Saves today's restore point unless one was already saved today: the first call on each

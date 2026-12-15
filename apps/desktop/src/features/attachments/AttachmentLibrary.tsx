@@ -78,6 +78,7 @@ import {
   type FilesPlace,
 } from "./files-place";
 import { AttachmentCleanup } from "./AttachmentCleanup";
+import { DuplicateAttachmentDialog } from "./DuplicateAttachmentDialog";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { AttachmentLibraryMenu } from "./AttachmentLibraryMenu";
@@ -187,6 +188,7 @@ function Library({
   const [picker, setPicker] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [cleanup, setCleanup] = useState(false);
+  const [duplicates, setDuplicates] = useState(false);
   const [purging, setPurging] = useState<Attachment | null>(null);
   const [removing, setRemoving] = useState<Attachment | null>(null);
   const [selection, setSelection] = useState<Selection | null>(
@@ -276,6 +278,7 @@ function Library({
     !openedContactSet && !groupedByTag ? (chosenFile?.anchor ?? null) : null,
   );
   const addTrigger = useRef<HTMLButtonElement>(null);
+  const libraryActions = useRef<HTMLButtonElement>(null);
   const listPane = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const searchTrigger = useRef<HTMLButtonElement>(null);
@@ -897,18 +900,6 @@ function Library({
               }}
             />
           )}
-          {!searching && (
-            <IconButton
-              size="icon-compact"
-              label="Add files"
-              shortcut={shortcutLabel("attachments-add")}
-              ref={addTrigger}
-              aria-keyshortcuts={ariaKeyShortcuts("attachments-add")}
-              onClick={() => setPicker(true)}
-            >
-              <Plus aria-hidden="true" />
-            </IconButton>
-          )}
           {(!libraryEmpty ||
             searching ||
             openSettings ||
@@ -937,11 +928,29 @@ function Library({
               }}
               onType={chooseType}
               onCleanup={libraryEmpty ? undefined : () => setCleanup(true)}
+              onFindDuplicates={
+                libraryEmpty || searching || quarantined
+                  ? undefined
+                  : () => setDuplicates(true)
+              }
+              triggerRef={libraryActions}
               onQuarantine={() => setQuarantined(true)}
               onSettings={
                 openSettings ? () => openSettings("files") : undefined
               }
             />
+          )}
+          {!searching && (
+            <IconButton
+              size="icon-compact"
+              label="Add files"
+              shortcut={shortcutLabel("attachments-add")}
+              ref={addTrigger}
+              aria-keyshortcuts={ariaKeyShortcuts("attachments-add")}
+              onClick={() => setPicker(true)}
+            >
+              <Plus aria-hidden="true" />
+            </IconButton>
           )}
         </>
       }
@@ -1601,6 +1610,13 @@ function Library({
           changed();
         }}
       />
+      {duplicates && (
+        <DuplicateAttachmentDialog
+          onClose={() => setDuplicates(false)}
+          returnFocus={libraryActions}
+          onMerged={changed}
+        />
+      )}
       {cleanup && (
         <AttachmentCleanup
           onClose={() => setCleanup(false)}

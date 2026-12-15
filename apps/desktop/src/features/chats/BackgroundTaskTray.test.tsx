@@ -114,8 +114,14 @@ test("one running task is a pill that names itself and opens its log tab", async
   expect(pill.className).toContain("chat-plan-pill");
   expect(pill.textContent).toMatch(/^Run the API tests·2m \d+s$/);
   fireEvent.click(pill);
+  const inspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  );
   expect(
-    await screen.findByRole("tab", { name: /Run the API tests/ }),
+    inspector.getByRole("tab", { name: "Task log", selected: true }),
+  ).toBeTruthy();
+  expect(
+    inspector.getByRole("heading", { name: "Run the API tests" }),
   ).toBeTruthy();
 });
 
@@ -155,8 +161,14 @@ test("several tasks count by kind and list per row with Open and Stop", async ()
   await user.click(
     screen.getByRole("button", { name: /^Open Shell Run the API tests/ }),
   );
+  const inspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  );
   expect(
-    await screen.findByRole("tab", { name: /Run the API tests/ }),
+    inspector.getByRole("tab", { name: "Task log", selected: true }),
+  ).toBeTruthy();
+  expect(
+    inspector.getByRole("heading", { name: "Run the API tests" }),
   ).toBeTruthy();
 });
 
@@ -204,7 +216,7 @@ test("Monitoring never blocks the composer", async () => {
   expect(stop).toHaveBeenCalledWith("bg");
 });
 
-test("the Chats row reads Monitoring with a teal dot and a short detail, under Working too", async () => {
+test("the Chats row reads Monitoring with a teal dot and a short detail, under Active too", async () => {
   const user = userEvent.setup();
   await open(chatOf([shell, second]));
   const row = screen.getByRole("button", { name: /^Run the checks/ });
@@ -213,7 +225,7 @@ test("the Chats row reads Monitoring with a teal dot and a short detail, under W
   expect(
     status.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
   ).toBe("monitoring");
-  await user.click(screen.getByRole("radio", { name: /^Working/ }));
+  await user.click(screen.getByRole("radio", { name: /^Active/ }));
   expect(screen.getByRole("button", { name: /^Run the checks/ })).toBeTruthy();
 });
 
@@ -344,4 +356,16 @@ test("the sent message carries a caption that opens to the exact note", async ()
   expect(caption.getAttribute("aria-expanded")).toBe("false");
   await user.click(caption);
   expect(screen.getByText(text)).toBeTruthy();
+});
+
+test("a quiet monitoring task renders a calm monitoring StatusDot in .chat-tray-whisper", async () => {
+  await open(chatOf([monitor]));
+  const whisper = tray().querySelector<HTMLElement>(".chat-tray-whisper");
+  expect(whisper).toBeTruthy();
+  const pill = within(whisper!).getByRole("button", {
+    name: /Watch the deploy log/,
+  });
+  expect(
+    pill.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
+  ).toBe("monitoring");
 });

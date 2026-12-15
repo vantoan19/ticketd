@@ -195,7 +195,29 @@ fn get_update(conn: &Connection, plan_id: &str, id: &str) -> Result<PlanUpdate, 
     }
 }
 
-const EVIDENCE_COLUMNS: &str = "id, kind, name, value, created_at, updated_at, editing_agent, NULL";
+pub(crate) const EVIDENCE_COLUMNS: &str =
+    "id, kind, name, value, created_at, updated_at, editing_agent, NULL, versions";
+
+fn edit_evidence(
+    conn: &Connection,
+    plan_id: &str,
+    old: Evidence,
+    input: &EvidenceInput,
+) -> Result<Evidence, Error> {
+    let id = old.id.clone();
+    if evidence::Owner::Plan(plan_id).update(conn, old, input)? {
+        record_write(
+            conn,
+            ChatLinkKind::Plan,
+            plan_id,
+            None,
+            AutoWriteOp::Evidence,
+            false,
+            None,
+        )?;
+    }
+    get_evidence(conn, plan_id, &id)
+}
 
 fn get_evidence(conn: &Connection, plan_id: &str, id: &str) -> Result<Evidence, Error> {
     conn.query_row(
@@ -400,7 +422,9 @@ fn files(conn: &Connection, plan_id: &str) -> Result<Vec<Attachment>, Error> {
     let mut statement = conn.prepare(&format!(
         "SELECT {ATTACHMENT_COLUMNS} FROM attachments a
          JOIN plan_attachments p ON p.attachment_id = a.id
-         WHERE p.plan_id = ?1 ORDER BY a.rowid"
+         WHERE p.plan_id = ?1 AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m
+           JOIN plan_attachments other ON other.attachment_id=m.target_id AND other.plan_id=p.plan_id
+           WHERE m.source_id=a.id) ORDER BY a.rowid"
     ))?;
     Ok(statement
         .query_map([plan_id], attachment_row)?
@@ -688,9 +712,21 @@ impl Workspace {
         plan_id: &str,
         input: EvidenceInput,
     ) -> Result<Evidence, Error> {
+        self.record_plan_evidence(plan_id, input, false)
+    }
+
+    pub fn record_plan_evidence(
+        &mut self,
+        plan_id: &str,
+        input: EvidenceInput,
+        force_new: bool,
+    ) -> Result<Evidence, Error> {
         evidence::validate(&input)?;
         write_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
+            if !force_new && let Some(old) = evidence::Owner::Plan(plan_id).oldest(tx, &input)? {
+                return edit_evidence(tx, plan_id, old, &input);
+            }
             let id = Uuid::new_v4().to_string();
             tx.execute(
                 "INSERT INTO plan_evidence (id, plan_id, kind, name, value, editing_agent)
@@ -736,38 +772,19 @@ impl Workspace {
         evidence::validate(&input)?;
         write_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
-            let old = get_evidence(tx, plan_id, id)?;
-            let content_changed =
-                old.kind != input.kind || old.name != input.name || old.value != input.value;
-            tx.execute(
-                "UPDATE plan_evidence SET kind = ?1, name = ?2, value = ?3, editing_agent = ?4,
-                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                 WHERE plan_id = ?5 AND id = ?6",
-                params![
-                    evidence::kind_string(input.kind),
-                    input.name,
-                    input.value,
-                    crate::history::clean_agent(input.editing_agent.as_deref()),
-                    plan_id,
-                    id
-                ],
-            )?;
-            if content_changed {
-                record_write(
-                    tx,
-                    ChatLinkKind::Plan,
-                    plan_id,
-                    None,
-                    AutoWriteOp::Evidence,
-                    false,
-                    None,
-                )?;
-            }
-            get_evidence(tx, plan_id, id)
+            edit_evidence(tx, plan_id, get_evidence(tx, plan_id, id)?, &input)
         })
     }
 
     pub fn delete_plan_evidence(&mut self, plan_id: &str, id: &str) -> Result<(), Error> {
+        self.remove_plan_evidence(plan_id, id).map(|_| ())
+    }
+
+    pub(crate) fn remove_plan_evidence(
+        &mut self,
+        plan_id: &str,
+        id: &str,
+    ) -> Result<Evidence, Error> {
         write_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
             let old = get_evidence(tx, plan_id, id)?;
@@ -780,11 +797,12 @@ impl Workspace {
                 plan_id,
                 PlanEventChange::PlanEvidenceChanged {
                     evidence_kind: old.kind,
-                    name: old.name,
+                    name: old.name.clone(),
                     added: false,
                 },
                 None,
-            )
+            )?;
+            Ok(old)
         })
     }
 

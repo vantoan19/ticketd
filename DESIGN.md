@@ -12,7 +12,7 @@ The interface is composed, legible, and predictable — built from a neutral lig
 2. **Context** (status, Project, Plan, relationships, evidence) stays readable and close to the work without boxing every section into a card.
 3. **Operations** (follow, reminders, filters, editing controls, admin actions) use compact triggers and reveal forms on demand.
 
-Group with alignment and spacing first; use shadow boundaries only where navigation, scrolling panes, or floating overlays meet. Give each action surface one primary action, and keep color to small status dots, WCAG-safe semantic icons, and tag markers — never pastel button walls or colored status panels.
+Group with alignment and spacing first; use shadow boundaries only where navigation, scrolling panes, or floating overlays meet. Give each action surface one primary action, and keep color to small status dots, WCAG-safe semantic icons, and tag markers — never pastel button walls or colored status panels. Concentric surface framing (`--radius-tray` 14px → 4px bezel → `--radius-sheet` 10px → 4px mat → `--radius` 6px), the Dark Mode lighter-on-elevation ladder (`#151515` → `#1a1a1a` → `#1c1c1c` → `#252525` → `#2f2f2f` with WCAG-safe inks), and `.q-scroll` quiet overlay scrollbars are defined in [`docs/design/foundations.md`](docs/design/foundations.md).
 
 ## Design-system levels
 
@@ -37,7 +37,7 @@ Build bottom-up: a piece may use lower levels, never higher ones. Interactive co
 
 ## Quick invariants
 
-- **Tokens only:** Never add raw hex colors, literal radii, arbitrary spacing/type classes, or native DOM `title` attributes (`./scripts/check` enforces `@shadcn/lint`, `design-tokens.test.ts`, and `type-scale.test.ts`).
+- **Tokens only:** Never add raw hex colors, literal radii, arbitrary spacing/type classes, or native DOM `title` attributes (`./scripts/check` enforces `@shadcn/lint`, `design-tokens.test.ts`, and `type-scale.test.ts`). Opt scrolling panes into `.q-scroll` rather than setting `scrollbar-width` or `scrollbar-color`.
 - **One error language:** Surface failures through `describeFailure(error, action)` in plain language with raw diagnostics behind `Details`; never show raw `String(reason)` text.
 - **Refined motion:** No-bounce springs, subtle blur fades, and instant resolution under reduced motion, key repeat, rapid clicks, and panel resize.
 - **State preservation:** Layout switches, pane resizes, and background refreshes never destroy drafts, selection, focus, or scroll position.

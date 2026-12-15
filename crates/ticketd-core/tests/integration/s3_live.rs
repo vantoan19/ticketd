@@ -9,11 +9,90 @@
 use std::io::Cursor;
 use std::sync::Mutex;
 
-use ticketd_core::s3::*;
 use ticketd_core::sync::remote::*;
+use ticketd_core::{Workspace, s3::*, sync::S3Binding};
 
 use crate::support::s3_live;
 use crate::support::s3_live::live;
+
+#[test]
+fn live_s3_delivers_current_and_historical_bytes_to_a_second_workspace() {
+    let Some(live) = live() else { return };
+    let remote = live.remote();
+    let target = live.target();
+    let binding = S3Binding {
+        bucket: target.bucket().into(),
+        prefix: live.prefix.clone(),
+        profile: "test".into(),
+        aws_cli_path: None,
+        endpoint: target.endpoint().map(str::to_owned),
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let mut first = Workspace::open(directory.path().join("first.sqlite3")).unwrap();
+    first.sync_connect_s3(&binding, "First desktop").unwrap();
+    let file = first
+        .import_attachment_bytes("initial", "notes.txt", b"original", |_, _| true)
+        .unwrap();
+    let reference = first.create_ticket("File history").unwrap().reference;
+    first
+        .set_ticket_attachment(&reference, &file.id, true)
+        .unwrap();
+    let uri = first.attachment_uri(&file.id).unwrap();
+    let replacement = directory.path().join("next.txt");
+    std::fs::write(&replacement, b"replacement").unwrap();
+    first
+        .update_attachment_content(&file.id, &replacement, Some("codex"))
+        .unwrap();
+    let duplicate = first
+        .import_attachment_bytes("older", "notes (v2).txt", b"older linked bytes", |_, _| {
+            true
+        })
+        .unwrap();
+    first
+        .set_ticket_attachment(&reference, &duplicate.id, true)
+        .unwrap();
+    let old_uri = first.attachment_uri(&duplicate.id).unwrap();
+    let merged = first
+        .merge_attachment(&duplicate.id, &file.id, Some("codex"))
+        .unwrap();
+    let kept_uri = first
+        .attachment_version_uri(&file.id, &merged.revision_id)
+        .unwrap();
+    let uploaded = first.sync_upload_workspace(&remote, "History").unwrap();
+    let folder = uploaded.folder.unwrap().id;
+    first.sync_now(&remote).unwrap();
+
+    let mut second = Workspace::open(directory.path().join("second.sqlite3")).unwrap();
+    second.sync_connect_s3(&binding, "Second desktop").unwrap();
+    let mut second = second.sync_download_workspace(&remote, &folder).unwrap().0;
+    second.sync_now(&remote).unwrap();
+    assert_eq!(second.resolve_attachment_uri(&uri).unwrap().id, file.id);
+    assert_eq!(
+        second.resolve_attachment_uri(&old_uri).unwrap().id,
+        duplicate.id
+    );
+    let history = second.attachment_history(&file.id).unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(
+        history
+            .iter()
+            .any(|revision| revision.id == merged.revision_id)
+    );
+    assert_eq!(
+        std::fs::read(second.attachment_open_path(&file.id).unwrap()).unwrap(),
+        b"replacement",
+    );
+    assert_eq!(
+        std::fs::read(second.attachment_revision_path(&file.id, &file.id).unwrap()).unwrap(),
+        b"original",
+    );
+    for link in [&old_uri, &kept_uri] {
+        assert_eq!(
+            std::fs::read(second.attachment_open_path(link).unwrap()).unwrap(),
+            b"older linked bytes",
+        );
+    }
+}
 
 fn ticket() -> RemoteKey {
     RemoteKey::new(RemoteKind::Ticket, uuid::Uuid::new_v4().to_string())

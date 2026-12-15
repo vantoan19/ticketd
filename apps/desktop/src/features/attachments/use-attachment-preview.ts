@@ -10,6 +10,7 @@ import { useSyncStatus } from "@/features/sync/sync-status";
 import {
   attachments,
   type Attachment,
+  type AttachmentRevision,
   type DriveCopyInspection,
   type PreviewInfo,
 } from "@/lib/api/attachments";
@@ -43,6 +44,7 @@ export function usePreview(
   const prefetched = id ? (warm?.get(id) ?? null) : null;
   const initialFile = initial ?? prefetched?.attachment ?? null;
   const [file, setFile] = useState<Attachment | null>(initialFile);
+  const [pinned, setPinned] = useState<AttachmentRevision>();
   const [info, setInfo] = useState<PreviewInfo | null>(prefetched);
   const [pictureSize, setPictureSize] = useState<Size | null>(null);
   const [copy, setCopy] = useState<DriveCopyInspection | null>(null);
@@ -62,6 +64,7 @@ export function usePreview(
   // Counts the viewer's visits: stepping away and back to a file is a new visit, so an
   // action started on the first cannot settle the second's state.
   const [visit, setVisit] = useState(0);
+  const [currentVisit, setCurrentVisit] = useState<number>();
   // What the viewer shows now, for work that finishes later: it must not touch
   // the state of a file that was stepped to in the meantime.
   const latest = useRef({
@@ -72,6 +75,7 @@ export function usePreview(
     setShown(identity);
     setVisit((value) => value + 1);
     setFile(initialFile);
+    setPinned(undefined);
     setInfo(prefetched);
     setPictureSize(null);
     setCopy(null);
@@ -89,7 +93,10 @@ export function usePreview(
   // The bytes are still in the sync storage, or on their way: there is nothing to preview
   // yet. Once they arrive the preview is read again.
   const awaited = stored !== undefined && stored.state !== "downloaded";
-  const absent = stored?.state === "not_downloaded" ? stored.id : "";
+  const absent =
+    (!pinned || currentVisit === visit) && stored?.state === "not_downloaded"
+      ? stored.id
+      : "";
   const sync = useSyncStatus();
   // The storage wants the person back before it hands the file over.
   const signedOut =
@@ -133,7 +140,11 @@ export function usePreview(
     void (async () => {
       const owningWorkspace = await attachments.workspaceId();
       const resolvedFile = id ? null : await attachments.resolve(uri ?? "");
-      if (resolvedFile && generation.current === current) setFile(resolvedFile);
+      if (generation.current === current) {
+        setWorkspace(owningWorkspace);
+        setPinned(resolvedFile?.kept_version);
+        if (resolvedFile) setFile(resolvedFile);
+      }
       const resolved = id ?? resolvedFile?.id ?? "";
       const preview = await attachments.preview(owningWorkspace, resolved);
       if (generation.current !== current) return;
@@ -225,6 +236,7 @@ export function usePreview(
     copy !== null;
   return {
     file,
+    pinned,
     info,
     pictureSize,
     setPictureSize,
@@ -241,6 +253,7 @@ export function usePreview(
     busy,
     action,
     downloadManually,
+    viewCurrent: () => setCurrentVisit(visit),
     availability,
     stored,
     awaited,

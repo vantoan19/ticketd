@@ -88,6 +88,7 @@ import { Reference } from "@/components/ui/reference";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { ConflictReview } from "@/features/sync-review/ConflictReview";
 import {
+  fromConflict,
   useSyncEntries,
   type SyncEntry,
 } from "@/features/sync-review/inbox-entries";
@@ -154,12 +155,12 @@ function SnoozeButton({
       shortcut={shortcutLabel("inbox-remind")}
     >
       <Button
-        variant="outline"
+        variant="ghost"
         size="compact"
         aria-keyshortcuts={ariaKeyShortcuts("inbox-remind")}
         {...props}
       >
-        <Clock className="text-icon-caution" aria-hidden="true" />
+        <Clock aria-hidden="true" />
         {label}
         <ButtonKeyHint>{shortcutLabel("inbox-remind")}</ButtonKeyHint>
       </Button>
@@ -714,6 +715,26 @@ function InboxContent({
       read ? "mark updates as read" : "mark as unread",
     );
   }
+  async function refreshReviewedConflict({ kind, id }: ConflictSummary) {
+    try {
+      const remaining = (await syncReview.conflicts()).find(
+        (conflict) => conflict.kind === kind && conflict.id === id,
+      );
+      const current = remaining ? fromConflict(remaining) : null;
+      setHeldSync(
+        (held) =>
+          held?.flatMap((entry) => {
+            if (entry.conflict?.kind !== kind || entry.conflict.id !== id) {
+              return [entry];
+            }
+            return current ? [{ ...current, timestamp: entry.timestamp }] : [];
+          }) ?? null,
+      );
+    } catch {
+      // A failed refresh cannot confirm that the held row is resolved.
+    }
+    sync.reload();
+  }
   const syncShown = heldSync ?? sync.entries;
   const unreadShown = entries.filter(
     (e) =>
@@ -1247,7 +1268,7 @@ function InboxContent({
           <ConflictReview
             conflict={reviewing}
             onClose={() => setReviewing(null)}
-            onResolved={sync.reload}
+            onResolved={() => refreshReviewedConflict(reviewing)}
           />
         )}
       </div>

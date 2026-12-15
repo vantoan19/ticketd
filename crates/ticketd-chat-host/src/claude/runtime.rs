@@ -85,6 +85,8 @@ enum Kind {
     Plain,
     Open,
     Submit(SubmissionId),
+    /// A steer: settled by the input starting, not by the SDK taking it.
+    Steer(SubmissionId),
     Respond(NativeRequestId),
     Interrupt,
     /// `stop_task`: one task asked to stop.
@@ -93,6 +95,16 @@ enum Kind {
     TaskOutput(String, u64),
     /// The change asked for: once applied, it is what the session runs with.
     Setting(SettingKey, String),
+}
+
+impl Kind {
+    /// The input this command carries, whether it starts a turn or steers one.
+    fn submission(&self) -> Option<&SubmissionId> {
+        match self {
+            Self::Submit(id) | Self::Steer(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// How the bridge settled a command. A dropped sender means the runtime was lost.
@@ -140,8 +152,7 @@ impl State {
                 let taken =
                     |id: &SubmissionId| taken.into_iter().flatten().any(|taken| *taken == id.0);
                 self.commands.retain(|_, command| {
-                    command.waiter.is_some()
-                        || !matches!(&command.kind, Kind::Submit(id) if taken(id))
+                    command.waiter.is_some() || !command.kind.submission().is_some_and(taken)
                 });
             }
             _ => {}
@@ -223,10 +234,11 @@ impl Connection {
                 .spawn_drain(stderr, &ticketd_core::harnesses::CLAUDE_CODE);
         }
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
-        tokio::spawn(Arc::clone(&connection).read(io.stdout, sender));
+        tokio::spawn(Arc::clone(&connection).read(io.stdout, sender.clone()));
         tokio::spawn(poll_output(
             Arc::downgrade(&connection),
             connection.options.output_poll,
+            sender,
         ));
         (connection, events)
     }
@@ -331,8 +343,8 @@ impl Connection {
             Err(_) => {
                 let mut state = self.state();
                 match state.commands.get_mut(&id) {
-                    // A late refusal of a submission is still evidence about it.
-                    Some(command) if matches!(command.kind, Kind::Submit(_)) => {
+                    // A late refusal of a submission or a steer is still evidence about it.
+                    Some(command) if matches!(command.kind, Kind::Submit(_) | Kind::Steer(_)) => {
                         command.waiter = None;
                     }
                     Some(_) => {
@@ -718,9 +730,19 @@ impl Connection {
                     }]);
                 }
             }
+            "input_rejected" => return events(input_rejected(&mut state, &event)),
             "command_rejected" => return events(rejected(&mut state, id, &event)),
             "session_ended" => return self.session_ended(&mut state, &event),
             name => {
+                if name == "input_processing" {
+                    // Claude Code started a steer: that settles the call that sent it.
+                    for taken in event["submission_ids"].as_array().into_iter().flatten() {
+                        state.settle(
+                            |_, kind| matches!(kind, Kind::Steer(id) if taken == &id.0),
+                            Reply::Event(event.clone()),
+                        );
+                    }
+                }
                 state.forget_settled(name, &event);
                 return match state.session.event(name, &event) {
                     Some((events, decline)) => Applied {
@@ -752,7 +774,7 @@ impl Connection {
                 Kind::Open => Reply::Event(event.clone()),
                 // Input the SDK never took was not delivered. Anything further
                 // along is unknown: the waiter observes a dropped sender.
-                Kind::Submit(submission) => {
+                Kind::Submit(submission) | Kind::Steer(submission) => {
                     let held = unresolved.into_iter().flatten().any(|input| {
                         input["submission_id"] == submission.0 && input["evidence"] == "none"
                     });
@@ -797,12 +819,17 @@ impl Connection {
 /// Asks the bridge for the output of each running background task, every `every`, for as
 /// long as the session lives. The answers are mapped on the protocol reader, in order with
 /// the task's other frames. A session with no task to ask about writes nothing.
-async fn poll_output(connection: Weak<Connection>, every: Duration) {
+async fn poll_output(
+    connection: Weak<Connection>,
+    every: Duration,
+    events: mpsc::Sender<RuntimeEvent>,
+) {
     loop {
         sleep(every).await;
         let Some(connection) = connection.upgrade() else {
             return;
         };
+        let released;
         let tasks = {
             let mut state = connection.state();
             if state.closed || state.lost {
@@ -817,8 +844,14 @@ async fn poll_output(connection: Weak<Connection>, every: Duration) {
                 !matches!(&command.kind, Kind::TaskOutput(task, epoch)
                     if polls.expired.iter().any(|(t, e)| t == task && e == epoch))
             });
+            released = state
+                .session
+                .release_stale_result(Instant::now(), connection.options.reply_timeout);
             polls.asked
         };
+        for kind in released {
+            let _ = events.send(connection.event(kind)).await;
+        }
         let generation = connection.generation.0;
         for (task, epoch) in tasks {
             let asked = task.clone();
@@ -844,6 +877,37 @@ async fn poll_output(connection: Weak<Connection>, every: Duration) {
 fn reason(message: &Value) -> String {
     let message = message.as_str().unwrap_or("no reason given");
     message.chars().take(MAX_REASON_CHARS).collect()
+}
+
+/// `input_rejected`: Claude Code (or Stop) dropped inputs before starting them. A call still
+/// waiting for one gets the refusal as its answer; otherwise it is reported as evidence.
+fn input_rejected(state: &mut State, event: &Value) -> Vec<EventKind> {
+    let mut answered = Vec::new();
+    for rejected in event["submission_ids"].as_array().into_iter().flatten() {
+        let wanted = |_: &str, kind: &Kind| kind.submission().is_some_and(|id| rejected == &id.0);
+        let message = format!(
+            "Claude Code {} the input before it started",
+            event["reason"].as_str().unwrap_or("dropped")
+        );
+        if state.settle(wanted, Reply::Rejected(message)) {
+            answered.push(rejected.as_str().unwrap_or_default().to_owned());
+        }
+    }
+    // Commands nobody waits for are over too: the input can no longer be refused again.
+    state.commands.retain(|_, command| {
+        !matches!(&command.kind, Kind::Submit(id) | Kind::Steer(id)
+            if event["submission_ids"].as_array().into_iter().flatten().any(|r| r == &id.0))
+    });
+    let mut events = state
+        .session
+        .event("input_rejected", event)
+        .map(|(events, _)| events)
+        .unwrap_or_default();
+    events.retain(|kind| {
+        !matches!(kind, EventKind::SubmissionEvidence { submission, .. }
+            if answered.contains(&submission.0))
+    });
+    events
 }
 
 /// `command_rejected`: the command had no effect.
@@ -875,7 +939,7 @@ fn rejected(state: &mut State, id: &str, event: &Value) -> Vec<EventKind> {
             None if gone => Vec::new(),
             None => unexpected(),
         },
-        Kind::Submit(submission) => {
+        Kind::Submit(submission) | Kind::Steer(submission) => {
             // Unless the bridge still holds an earlier input of that ID, it holds nothing.
             if code != "duplicate_submission" {
                 state.session.input_refused(&submission.0);
@@ -1262,11 +1326,6 @@ impl HarnessRuntime for ClaudeRuntime {
         if let Some(refusal) = self.stale(submission.generation) {
             return DispatchOutcome::NotSent(refusal);
         }
-        // The bridge can add input to a running turn, but that path has never run
-        // against a live Claude Code, so it is not offered.
-        if matches!(submission.kind, SubmissionKind::Steer { .. }) {
-            return DispatchOutcome::NotSent(Refusal::Unsupported);
-        }
         if let Some(refusal) = attachment_refusal(&submission.attachments) {
             return DispatchOutcome::NotSent(refusal);
         }
@@ -1285,14 +1344,24 @@ impl HarnessRuntime for ClaudeRuntime {
             prepared
         };
         let generation = self.connection.generation.0;
+        let steered_turn = match &submission.kind {
+            SubmissionKind::Steer { expected_turn } => Some(expected_turn.clone()),
+            SubmissionKind::StartTurn => None,
+        };
         let outcome = self
             .connection
             .call_with_admission(
                 |session| {
-                    if let Some(active) = session.active_turn() {
-                        return Err(Refusal::TurnMismatch {
-                            active: Some(active.clone()),
-                        });
+                    // A steer joins the turn it names; anything else needs no turn.
+                    match (&submission.kind, session.active_turn()) {
+                        (SubmissionKind::StartTurn, None) => {}
+                        (SubmissionKind::Steer { expected_turn }, Some(active))
+                            if active == expected_turn => {}
+                        (SubmissionKind::StartTurn | SubmissionKind::Steer { .. }, active) => {
+                            return Err(Refusal::TurnMismatch {
+                                active: active.cloned(),
+                            });
+                        }
                     }
                     session.input_written(&submission.submission.0);
                     let mut command = json!({
@@ -1304,7 +1373,18 @@ impl HarnessRuntime for ClaudeRuntime {
                     if !attachments.is_empty() {
                         command["attachments"] = Value::Array(attachments);
                     }
-                    Ok((command, Kind::Submit(submission.submission)))
+                    let released = session.take_released_steers();
+                    if !released.is_empty() {
+                        command["abandon_steers"] = json!(released);
+                    }
+                    let kind = if steered_turn.is_some() {
+                        command["steer"] = json!(true);
+                        command["allow_active_turn"] = json!(true);
+                        Kind::Steer(submission.submission)
+                    } else {
+                        Kind::Submit(submission.submission)
+                    };
+                    Ok((command, kind))
                 },
                 admission,
                 files,
@@ -1312,6 +1392,11 @@ impl HarnessRuntime for ClaudeRuntime {
             .await;
         match outcome {
             CallOutcome::Refused(refusal) => DispatchOutcome::NotSent(refusal),
+            // A steer settles when Claude Code started it: that is the acknowledgment.
+            CallOutcome::Event(_) if steered_turn.is_some() => steered_turn
+                .map_or(DispatchOutcome::Written, |turn| {
+                    DispatchOutcome::Acknowledged { turn }
+                }),
             // The SDK took the input, or nothing was heard in time. Neither is an
             // acknowledgment; processing and the result arrive as events.
             CallOutcome::Event(_) | CallOutcome::TimedOut => DispatchOutcome::Written,
@@ -1561,5 +1646,44 @@ mod tests {
 
             assert!(connection.state().commands.is_empty());
         }
+    }
+
+    /// A steer whose reply timed out may still be refused: the refusal returns it to the
+    /// queue instead of leaving it uncertain.
+    #[tokio::test(start_paused = true)]
+    async fn a_steer_refused_after_its_reply_timed_out_is_rejected() {
+        let (_peer, io) = pipes();
+        let (connection, _events) = Connection::start(io, RuntimeGeneration(7), Options::default());
+        let submission = SubmissionId::new("steer");
+        let outcome = connection
+            .call(|_| {
+                Ok((
+                    json!({"cmd": "submit", "submission_id": submission.0}),
+                    Kind::Steer(submission.clone()),
+                ))
+            })
+            .await;
+        assert!(matches!(outcome, CallOutcome::TimedOut));
+
+        let applied = connection.apply(Line::Complete(
+            json!({
+                "v": PROTOCOL, "event": "command_rejected", "generation": 7, "id": "c1",
+                "code": "turn_active", "message": "no",
+            })
+            .to_string()
+            .into_bytes(),
+        ));
+
+        assert!(
+            matches!(
+                applied.events.as_slice(),
+                [EventKind::SubmissionEvidence {
+                    evidence: DeliveryEvidence::Rejected { .. },
+                    ..
+                }]
+            ),
+            "{:?}",
+            applied.events
+        );
     }
 }

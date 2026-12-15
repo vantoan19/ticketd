@@ -60,3 +60,64 @@ test("omits Done editing when onDone is absent and renders custom actions at the
   ).toBeNull();
   expect(within(bar).getByRole("button", { name: "Post" })).toBeTruthy();
 });
+
+test("T-UB727: active={false} hides the bar and feedback, and active={true} restores it", () => {
+  const { rerender } = render(
+    <div className="ticket-detail">
+      <FloatingEditBar
+        active={false}
+        status={<span role="status">Saved</span>}
+        controlsRef={() => {}}
+        feedback={<div role="alert">Save failed</div>}
+        onDone={vi.fn()}
+      />
+    </div>,
+  );
+
+  expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  rerender(
+    <div className="ticket-detail">
+      <FloatingEditBar
+        active
+        status={<span role="status">Saved</span>}
+        controlsRef={() => {}}
+        feedback={<div role="alert">Save failed</div>}
+        onDone={vi.fn()}
+      />
+    </div>,
+  );
+
+  expect(screen.getByRole("group", { name: "Edit controls" })).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe("Save failed");
+});
+
+test("T-UB727: hides automatically when an ancestor inside .ticket-detail becomes hidden and restores when shown", async () => {
+  const { container } = render(
+    <div className="ticket-detail">
+      <div className="detail-content" hidden>
+        <FloatingEditBar
+          status={<span role="status">Saved</span>}
+          controlsRef={() => {}}
+          feedback={<div role="alert">Save failed</div>}
+          onDone={vi.fn()}
+        />
+      </div>
+    </div>,
+  );
+
+  expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  const page = container.querySelector(".detail-content") as HTMLElement;
+  page.hidden = false;
+  await vi.waitFor(() =>
+    expect(screen.getByRole("group", { name: "Edit controls" })).toBeTruthy(),
+  );
+
+  page.hidden = true;
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull(),
+  );
+});

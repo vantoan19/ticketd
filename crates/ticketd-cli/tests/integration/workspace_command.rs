@@ -798,7 +798,7 @@ fn backup_with_unsettled_chat_history_and_no_owner_reports_how_to_retry() {
     let path = dir.path().join("workspace.sqlite3");
     let previous = dir.path().join("previous.sqlite3");
     let destination = dir.path().join("new.sqlite3");
-    let (workspace, chat) = workspace_with_chat(dir.path());
+    let (mut workspace, chat) = workspace_with_chat(dir.path());
     workspace.backup(&previous).unwrap();
     let last_backup = workspace.last_backup().unwrap();
     let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
@@ -1106,4 +1106,108 @@ fn opening_a_backup_container_as_the_workspace_names_where_to_restore_it() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("restore-workspace"), "{error}");
     assert!(error.contains("Settings › Backups & export"), "{error}");
+}
+
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn debug_cli_refuses_to_migrate_default_workspace_without_explicit_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let probe = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .args(["workspace"])
+        .env("HOME", dir.path())
+        .env("XDG_DATA_HOME", dir.path())
+        .env_remove("TICKETD_TEST_WORKSPACE")
+        .env_remove("TICKETD_ALLOW_DEV_MIGRATION")
+        .output()
+        .unwrap();
+    assert!(
+        probe.status.success(),
+        "{}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+    let probed: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let default_path = std::path::PathBuf::from(probed["path"].as_str().unwrap());
+    let default_dir = default_path.parent().unwrap();
+    std::fs::create_dir_all(default_dir).unwrap();
+
+    let older = FORMAT_VERSION - 1;
+    ticketd_core::create_workspace_at_format_version(&default_path, older).unwrap();
+    let bytes_before = std::fs::read(&default_path).unwrap();
+
+    let blocked_cases: [(&str, Option<&std::ffi::OsStr>); 3] = [
+        ("unset TICKETD_TEST_WORKSPACE", None),
+        (
+            "blank TICKETD_TEST_WORKSPACE",
+            Some(std::ffi::OsStr::new("   ")),
+        ),
+        (
+            "TICKETD_TEST_WORKSPACE pointing to default workspace",
+            Some(default_path.as_os_str()),
+        ),
+    ];
+
+    for (label, override_value) in blocked_cases {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .args(["list"])
+            .env("HOME", dir.path())
+            .env("XDG_DATA_HOME", dir.path())
+            .env_remove("TICKETD_ALLOW_DEV_MIGRATION");
+        match override_value {
+            Some(value) => {
+                command.env("TICKETD_TEST_WORKSPACE", value);
+            }
+            None => {
+                command.env_remove("TICKETD_TEST_WORKSPACE");
+            }
+        }
+        let output = command.output().unwrap();
+        assert!(!output.status.success(), "{label} should have failed");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("TICKETD_TEST_WORKSPACE"), "{label}: {error}");
+        assert!(
+            error.contains("TICKETD_ALLOW_DEV_MIGRATION=1"),
+            "{label}: {error}"
+        );
+        assert_eq!(
+            std::fs::read(&default_path).unwrap(),
+            bytes_before,
+            "{label} must not modify the default workspace"
+        );
+        let has_backup = std::fs::read_dir(default_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains("pre-migration")
+            });
+        assert!(!has_backup, "{label} must not write a pre-migration backup");
+    }
+
+    let opted_in = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .args(["list"])
+        .env("HOME", dir.path())
+        .env("XDG_DATA_HOME", dir.path())
+        .env_remove("TICKETD_TEST_WORKSPACE")
+        .env("TICKETD_ALLOW_DEV_MIGRATION", "1")
+        .output()
+        .unwrap();
+    assert!(
+        opted_in.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opted_in.stderr)
+    );
+    let after = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .args(["workspace"])
+        .env("HOME", dir.path())
+        .env("XDG_DATA_HOME", dir.path())
+        .env_remove("TICKETD_TEST_WORKSPACE")
+        .env_remove("TICKETD_ALLOW_DEV_MIGRATION")
+        .output()
+        .unwrap();
+    assert!(after.status.success());
+    let status: serde_json::Value = serde_json::from_slice(&after.stdout).unwrap();
+    assert_eq!(status["format_version"], FORMAT_VERSION);
 }

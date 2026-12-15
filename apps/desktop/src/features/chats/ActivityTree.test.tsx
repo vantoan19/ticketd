@@ -49,7 +49,6 @@ function Tree({
   const [state, setState] = useState<AgentTreeState>({
     filter: "all",
     showEarlier: false,
-    expanded: new Map(),
     earlierTasks: new Set(),
   });
   return (
@@ -88,9 +87,22 @@ function show(
 const filter = (name: string) => screen.getByRole("radio", { name });
 const leaf = (name: RegExp) => screen.getByRole("button", { name });
 
-test("the section counts sub-agents and tasks and lists a task's kind, state and clock", () => {
+test("the section header is quiet without count pills, uses borderless radio links, and lists tasks on the rail axis", () => {
   const { region } = show(claudeTasks());
-  expect(region.getByText("Activity").textContent).toContain("11");
+  expect(region.getByText("Activity").textContent).toBe("Activity");
+  const radios = region.getByRole("radiogroup", { name: "Filter activity" });
+  expect(
+    within(radios)
+      .getAllByRole("radio")
+      .map((radio) => radio.textContent?.trim()),
+  ).toEqual(["All", "Live", "Tasks"]);
+  expect(radios.className).toContain("rail-tabs-quiet");
+  expect(leaf(/^Shell Run the API tests, running, 2m/).className).toContain(
+    "rail-row",
+  );
+  expect(
+    leaf(/^Shell Run the API tests, running, 2m/).closest("ul"),
+  ).toBeTruthy();
   expect(leaf(/^Shell Run the API tests, running, 2m/)).toBeTruthy();
   expect(leaf(/^Monitor Watch the deploy log, monitoring$/)).toBeTruthy();
   expect(
@@ -282,4 +294,87 @@ test("arrow keys move between rows, task leaves included", () => {
   fireEvent.keyDown(rows[0]!, { key: "ArrowDown" });
   expect(document.activeElement).toBe(rows[1]);
   expect(rows[1]!.getAttribute("data-chat-tree-select")).toBe("task");
+});
+
+test("waiting sub-agents render StatusDot attention and quiet Review ink using sub-agent terminology", () => {
+  const base = claudeTasks();
+  const waitingItem = {
+    id: "req-wait",
+    kind: "request" as const,
+    request: "approval" as const,
+    turn_id: "t1",
+    owner: base.chat.chat.sub_agents[0]!.id,
+    title: "Needs approval",
+    options: [{ id: "allow", label: "Allow" }],
+    free_text: false,
+    state: "pending" as const,
+    at: new Date().toISOString(),
+  };
+  const fixture: TaskFixture = {
+    ...base,
+    chat: {
+      ...base.chat,
+      items: [...(base.chat.items ?? []), waitingItem],
+    },
+  };
+  show(fixture);
+  const waitingRow = leaf(/Check limiter test coverage.*approval needed/i);
+  expect(waitingRow.querySelector('[data-tone="attention"]')).toBeTruthy();
+  expect(within(waitingRow).getByText("Review")).toBeTruthy();
+  expect(
+    screen.getByRole("region", { name: "Activity" }).textContent,
+  ).not.toMatch(/\bworker\b/i);
+});
+
+test("flattens nested branch lists from depth 2 onward and marks Tasks owner rows static", async () => {
+  const user = userEvent.setup();
+  const base = claudeTasks();
+  const template = base.chat.chat.sub_agents[0]!;
+  const nested = [
+    { ...template, id: "l1", title: "Root investigator", parent: null },
+    { ...template, id: "l2", title: "Child investigator", parent: "l1" },
+    { ...template, id: "l3", title: "Grandchild investigator", parent: "l2" },
+  ];
+  const nestedChat = {
+    ...base.chat.chat,
+    sub_agents: nested,
+  };
+  const openFile = vi.fn<OpenChatFile>();
+  function NestedTree() {
+    const [state, setState] = useState<AgentTreeState>({
+      filter: "all",
+      showEarlier: false,
+      earlierTasks: new Set(),
+    });
+    return (
+      <SubAgentTree
+        chat={nestedChat}
+        branches={agentBranches(nestedChat.sub_agents, []).branches}
+        selected={null}
+        select={() => {}}
+        openFile={openFile}
+        state={state}
+        setState={setState}
+      />
+    );
+  }
+  render(
+    <ChatClientContext value={createMockChatClient({ chats: [base.chat] })}>
+      <NestedTree />
+    </ChatClientContext>,
+  );
+
+  const l1List = leaf(/^Root investigator/)
+    .closest("li")
+    ?.querySelector("ul");
+  const l2List = leaf(/^Child investigator/)
+    .closest("li")
+    ?.querySelector("ul");
+  expect(l1List?.hasAttribute("data-flat")).toBe(false);
+  expect(l2List?.hasAttribute("data-flat")).toBe(true);
+
+  await user.click(filter("Tasks"));
+  const activity = within(screen.getByRole("region", { name: "Activity" }));
+  const ownerRow = activity.getByText("Main Chat").closest("[data-static]");
+  expect(ownerRow).toBeTruthy();
 });

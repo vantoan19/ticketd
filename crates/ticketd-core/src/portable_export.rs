@@ -244,9 +244,17 @@ impl Workspace {
             } else {
                 uri.clone()
             };
-            if let Some(id) = normalized.strip_prefix(&prefix) {
+            if let Some(target) = normalized.strip_prefix(&prefix) {
+                let (id, version) = crate::embedded_attachments::attachment_reference(target);
                 entry.attachment_id = Some(id.into());
-                match attachments::read_attachment(&tx, id) {
+                let file = attachments::read_attachment(&tx, id).and_then(|file| match version {
+                    Some(version) => {
+                        crate::attachment_revisions::kept_revision(&tx, &file, version)
+                            .map(|kept| kept.snapshot(file))
+                    }
+                    None => Ok(file),
+                });
+                match file {
                     Ok(file) => {
                         entry.kind = Some(match file.kind {
                             AttachmentKind::LocalSnapshot => ExportAttachmentKind::LocalSnapshot,
@@ -256,7 +264,7 @@ impl Workspace {
                         });
                         entry.display_name = file.display_name.clone();
                         entry.original_filename = Some(file.original_filename.clone());
-                        if let Some(previous) = copied.get(id) {
+                        if let Some(previous) = copied.get(target) {
                             entry.kind.clone_from(&previous.kind);
                             entry.tags.clone_from(&previous.tags);
                             entry.path.clone_from(&previous.path);
@@ -264,14 +272,20 @@ impl Workspace {
                             entry.omission.clone_from(&previous.omission);
                         } else {
                             entry.tags = scoped_tags::assigned_tags(&tx, TagCollection::Files, id)?;
-                            self.copy_export_attachment(&file, stage.path(), &mut entry)?;
+                            let export_id = version.map(|revision| format!("kept-{id}-{revision}"));
+                            self.copy_export_attachment(
+                                &file,
+                                export_id.as_deref().unwrap_or(id),
+                                stage.path(),
+                                &mut entry,
+                            )?;
                             if entry.kind == Some(ExportAttachmentKind::UploadedCopy)
                                 && let Some(operation) = self.drive_uploaded_copy(id)?
                             {
                                 remote
                                     .insert(id.to_owned(), (operation, self.drive_reference(id)?));
                             }
-                            copied.insert(id.into(), entry.clone());
+                            copied.insert(target.into(), entry.clone());
                         }
                     }
                     Err(Error::Attachment(message)) => entry.omission = Some(message),
@@ -306,7 +320,13 @@ impl Workspace {
             }
         }
         for entry in &mut entries {
-            if let Some(previous) = entry.attachment_id.as_ref().and_then(|id| copied.get(id)) {
+            if entry.attachment_id.is_some()
+                && let Some(previous) = entry
+                    .uri
+                    .rsplit('/')
+                    .next()
+                    .and_then(|target| copied.get(target))
+            {
                 entry.path.clone_from(&previous.path);
                 entry.omission.clone_from(&previous.omission);
                 entry.copy_status = previous.copy_status;
@@ -379,6 +399,7 @@ impl Workspace {
     fn copy_export_attachment(
         &self,
         file: &Attachment,
+        export_id: &str,
         folder: &Path,
         entry: &mut ExportAttachment,
     ) -> Result<(), Error> {
@@ -411,9 +432,9 @@ impl Workspace {
                     };
                 // Identity-prefixed ASCII names are collision safe on case-insensitive
                 // filesystems, and cannot introduce paths, reserved names or Markdown syntax.
-                let relative = export_filename(&file.id, &file.original_filename);
+                let relative = export_filename(export_id, &file.original_filename);
                 let output = folder.join(&relative);
-                let mut destination = fs::File::create(&output)?;
+                let mut destination = fs::File::create_new(&output)?;
                 let count = std::io::copy(&mut input, &mut destination)?;
                 if Some(count) != file.size_bytes {
                     drop(destination);

@@ -279,11 +279,9 @@ test("an answered question's receipt rises into the transcript", async () => {
 test("queued messages open and close their own space; the queue leaves with its last card", async () => {
   await open({ id: "c1", title: "Limiter", activity: "working" }, []);
   expect(screen.queryByRole("list", { name: "Queued messages" })).toBeNull();
-  const box = screen.getByLabelText(
-    /Steer Codex|Message Codex|Queue for Codex/,
-  );
+  const box = screen.getByLabelText(/Queue for Codex|Message Codex/);
   fireEvent.change(box, { target: { value: "then the docs" } });
-  fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+  fireEvent.keyDown(box, { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(queue.querySelector('[data-slot="appear"]')).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Remove from queue" }));
@@ -326,12 +324,10 @@ test("a removed queue card fades out, out of reach, as its space closes; the car
       [],
       MotionProvider,
     );
-    const box = screen.getByLabelText(
-      /Steer Codex|Message Codex|Queue for Codex/,
-    );
+    const box = screen.getByLabelText(/Queue for Codex|Message Codex/);
     for (const text of ["first thing", "second thing"]) {
       fireEvent.change(box, { target: { value: text } });
-      fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(box, { key: "Enter" });
       await screen.findByText(text);
     }
     const cards = () => [

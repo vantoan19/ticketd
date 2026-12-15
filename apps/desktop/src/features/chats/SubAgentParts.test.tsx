@@ -236,6 +236,33 @@ test("an approval from a sub-agent names it, and the name opens its view", async
   ).toBeTruthy();
 });
 
+test("a sub-agent approval title matching its name is shown once and remains a link", async () => {
+  const approval = fixtures().approval;
+  await open({
+    ...approval,
+    items: (approval.items ?? []).map((item) =>
+      item.kind === "request"
+        ? { ...item, title: "Check limiter test coverage" }
+        : item,
+    ),
+  });
+  const card = await screen.findByRole("group", {
+    name: "Check limiter test coverage npm test -- rate-limit",
+  });
+  expect(within(card).getByRole("heading").textContent).toBe(
+    "Check limiter test coverage",
+  );
+  fireEvent.click(
+    within(card).getByRole("button", { name: "Check limiter test coverage" }),
+  );
+  expect(
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Check limiter test coverage",
+    }),
+  ).toBeTruthy();
+});
+
 test("an owned approval uses the status row and keeps the harness's command and choices", async () => {
   const approval = fixtures().approval;
   const client = await open({

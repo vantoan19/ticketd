@@ -54,7 +54,7 @@ fn a_file_from_before_open_history_starts_unread_and_can_be_opened() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
     let id = old_workspace::workspace_with_attachment(&path, 105, "existing.txt", b"contents");
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     let device = workspace.attachment_workspace_id().unwrap();
     let row = &workspace.unused_attachments_page(1, 0).unwrap()[0];
     assert_eq!(row.attachment.id, id);

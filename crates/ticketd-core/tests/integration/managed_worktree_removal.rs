@@ -94,7 +94,7 @@ fn removal_keeps_the_branch_and_retires_the_checkout_from_storage() {
         git(&source, &["rev-parse", "refs/heads/ticketd/cleanup"]),
         commit
     );
-    let reopened = Workspace::open(temp.path().join("removal.sqlite3")).unwrap();
+    let mut reopened = Workspace::open(temp.path().join("removal.sqlite3")).unwrap();
     assert!(reopened.managed_worktrees().unwrap().is_empty());
     assert_eq!(
         reopened
@@ -314,7 +314,7 @@ fn portable_export_hides_a_nested_worktree_alias_and_preserves_an_ordinary_folde
 #[test]
 fn removal_recovers_after_git_succeeds_before_the_receipt_is_saved() {
     let temp = TempDir::new().unwrap();
-    let (workspace, source, checkout) = removal_fixture(&temp);
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
     let database = temp.path().join("removal.sqlite3");
     let other = rusqlite::Connection::open(&database).unwrap();
     other
@@ -345,7 +345,7 @@ fn removal_recovers_after_git_succeeds_before_the_receipt_is_saved() {
     other
         .execute_batch("DROP TRIGGER refuse_removal_receipt")
         .unwrap();
-    let workspace = Workspace::open(database).unwrap();
+    let mut workspace = Workspace::open(database).unwrap();
 
     // The same path can be repopulated before ticketd restarts. Neither
     // inventory nor replay may treat that folder as the one Git removed.
@@ -435,9 +435,9 @@ fn removal_blocks_hidden_tracked_edits_even_if_git_status_looks_clean() {
 #[test]
 fn removal_rechecks_ignored_paths_branch_and_worktree_use() {
     let temp = TempDir::new().unwrap();
-    let (workspace, source, checkout) = removal_fixture(&temp);
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
     let original_commit = git(&checkout.path, &["rev-parse", "HEAD"]);
-    let review = || {
+    let review = |workspace: &Workspace| {
         workspace
             .preview_managed_worktree_removal(checkout.id)
             .unwrap()
@@ -445,7 +445,7 @@ fn removal_rechecks_ignored_paths_branch_and_worktree_use() {
     let name = if cfg!(windows) { ".env" } else { ".env\nlocal" };
     std::fs::write(source.join(".git/info/exclude"), ".env*\ndist/\n").unwrap();
     std::fs::write(checkout.path.join(name), "private").unwrap();
-    let preview = review();
+    let preview = review(&workspace);
     let display = if cfg!(windows) {
         ".env"
     } else {
@@ -464,7 +464,10 @@ fn removal_rechecks_ignored_paths_branch_and_worktree_use() {
         .acquire_managed_worktree_use(&checkout.path)
         .unwrap()
         .unwrap();
-    assert_eq!(review().blocker, Some(WorktreeRemovalBlocker::ActiveUse));
+    assert_eq!(
+        review(&workspace).blocker,
+        Some(WorktreeRemovalBlocker::ActiveUse)
+    );
     assert_eq!(
         workspace
             .remove_managed_worktree(checkout.id, &first, true)
@@ -475,16 +478,16 @@ fn removal_rechecks_ignored_paths_branch_and_worktree_use() {
 
     std::fs::create_dir(checkout.path.join("dist")).unwrap();
     std::fs::write(checkout.path.join("dist/bundle"), "first output").unwrap();
-    assert_eq!(review().ignored_paths, [display, "dist/"]);
+    assert_eq!(review(&workspace).ignored_paths, [display, "dist/"]);
     assert_eq!(
         workspace
             .remove_managed_worktree(checkout.id, &first, true)
             .unwrap(),
         WorktreeRemovalOutcome::ReviewAgain
     );
-    let second = review().review.unwrap();
+    let second = review(&workspace).review.unwrap();
     std::fs::write(checkout.path.join("dist/new-bundle"), "another file").unwrap();
-    assert_eq!(review().ignored_paths, [display, "dist/"]);
+    assert_eq!(review(&workspace).ignored_paths, [display, "dist/"]);
     assert_eq!(
         workspace
             .remove_managed_worktree(checkout.id, &second, true)
@@ -492,7 +495,7 @@ fn removal_rechecks_ignored_paths_branch_and_worktree_use() {
         WorktreeRemovalOutcome::ReviewAgain
     );
 
-    let third = review().review.unwrap();
+    let third = review(&workspace).review.unwrap();
     git(
         &checkout.path,
         &[
@@ -507,14 +510,17 @@ fn removal_rechecks_ignored_paths_branch_and_worktree_use() {
             "ahead of main",
         ],
     );
-    assert_ne!(review().commit.as_deref(), Some(original_commit.as_str()));
+    assert_ne!(
+        review(&workspace).commit.as_deref(),
+        Some(original_commit.as_str())
+    );
     assert_eq!(
         workspace
             .remove_managed_worktree(checkout.id, &third, true)
             .unwrap(),
         WorktreeRemovalOutcome::ReviewAgain
     );
-    let fourth = review().review.unwrap();
+    let fourth = review(&workspace).review.unwrap();
     git(&checkout.path, &["switch", "-c", "other-keep"]);
     assert_eq!(
         workspace
@@ -523,7 +529,7 @@ fn removal_rechecks_ignored_paths_branch_and_worktree_use() {
         WorktreeRemovalOutcome::ReviewAgain
     );
 
-    let preview = review();
+    let preview = review(&workspace);
     assert_eq!(preview.branch.as_deref(), Some("other-keep"));
     let last = preview.review.unwrap();
     assert_eq!(
@@ -545,7 +551,7 @@ fn removal_rechecks_ignored_paths_branch_and_worktree_use() {
 fn removal_requires_review_when_ignored_bytes_change_at_the_same_size_and_edit_time() {
     use std::fs::{self, FileTimes};
     let temp = TempDir::new().unwrap();
-    let (workspace, source, checkout) = removal_fixture(&temp);
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
     fs::write(source.join(".git/info/exclude"), "dist/\n").unwrap();
     fs::create_dir(checkout.path.join("dist")).unwrap();
     let file = checkout.path.join("dist/output");
@@ -577,15 +583,18 @@ fn removal_requires_review_when_ignored_bytes_change_at_the_same_size_and_edit_t
 #[test]
 fn removal_explains_local_changes_operations_and_lost_identity() {
     let temp = TempDir::new().unwrap();
-    let (workspace, source, checkout) = removal_fixture(&temp);
-    let review = || {
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
+    let review = |workspace: &Workspace| {
         workspace
             .preview_managed_worktree_removal(checkout.id)
             .unwrap()
     };
-    let first = review().review.unwrap();
+    let first = review(&workspace).review.unwrap();
     std::fs::write(checkout.path.join("untracked.txt"), "keep").unwrap();
-    assert_eq!(review().blocker, Some(WorktreeRemovalBlocker::LocalChanges));
+    assert_eq!(
+        review(&workspace).blocker,
+        Some(WorktreeRemovalBlocker::LocalChanges)
+    );
     assert_eq!(
         workspace
             .remove_managed_worktree(checkout.id, &first, false)
@@ -593,10 +602,16 @@ fn removal_explains_local_changes_operations_and_lost_identity() {
         WorktreeRemovalOutcome::ReviewAgain
     );
     git(&checkout.path, &["add", "untracked.txt"]);
-    assert_eq!(review().blocker, Some(WorktreeRemovalBlocker::LocalChanges));
+    assert_eq!(
+        review(&workspace).blocker,
+        Some(WorktreeRemovalBlocker::LocalChanges)
+    );
     git(&checkout.path, &["reset", "--hard", "HEAD"]);
     std::fs::write(checkout.path.join("tracked.txt"), "unstaged").unwrap();
-    assert_eq!(review().blocker, Some(WorktreeRemovalBlocker::LocalChanges));
+    assert_eq!(
+        review(&workspace).blocker,
+        Some(WorktreeRemovalBlocker::LocalChanges)
+    );
     git(&checkout.path, &["reset", "--hard", "HEAD"]);
 
     let path = checkout.path.to_str().unwrap().trim_start_matches(r"\\?\");
@@ -604,7 +619,10 @@ fn removal_explains_local_changes_operations_and_lost_identity() {
         &source,
         &["worktree", "lock", "--reason", "fixture lock", path],
     );
-    assert_eq!(review().blocker, Some(WorktreeRemovalBlocker::GitLocked));
+    assert_eq!(
+        review(&workspace).blocker,
+        Some(WorktreeRemovalBlocker::GitLocked)
+    );
     git(&source, &["worktree", "unlock", path]);
     let merge_head = git(
         &checkout.path,
@@ -616,17 +634,26 @@ fn removal_explains_local_changes_operations_and_lost_identity() {
         ],
     );
     std::fs::write(&merge_head, git(&checkout.path, &["rev-parse", "HEAD"])).unwrap();
-    assert_eq!(review().blocker, Some(WorktreeRemovalBlocker::GitOperation));
+    assert_eq!(
+        review(&workspace).blocker,
+        Some(WorktreeRemovalBlocker::GitOperation)
+    );
     std::fs::remove_file(merge_head).unwrap();
     git(&checkout.path, &["switch", "--detach"]);
-    assert_eq!(review().blocker, Some(WorktreeRemovalBlocker::DetachedHead));
+    assert_eq!(
+        review(&workspace).blocker,
+        Some(WorktreeRemovalBlocker::DetachedHead)
+    );
     git(&checkout.path, &["switch", "ticketd/cleanup"]);
 
     let moved = temp.path().join("saved");
     std::fs::rename(&checkout.path, &moved).unwrap();
     std::fs::create_dir(&checkout.path).unwrap();
     std::fs::copy(moved.join(".git"), checkout.path.join(".git")).unwrap();
-    assert_eq!(review().blocker, Some(WorktreeRemovalBlocker::Unverified));
+    assert_eq!(
+        review(&workspace).blocker,
+        Some(WorktreeRemovalBlocker::Unverified)
+    );
     assert_eq!(
         workspace
             .remove_managed_worktree(checkout.id, &first, false)
@@ -651,7 +678,7 @@ fn inventory_reloads_a_pending_checkout_that_another_process_finished() {
     if let Some(root) = env::var_os(FIXTURE_ROOT) {
         let root = Path::new(&root);
         let temp = TempDir::new_in(root).unwrap();
-        let (workspace, source, first) = removal_fixture(&temp);
+        let (mut workspace, source, first) = removal_fixture(&temp);
         let hooks = source.join(".git/hooks");
         let hook = hooks.join("post-checkout");
         fs::create_dir_all(&hooks).unwrap();
@@ -732,7 +759,7 @@ fn partial_git_removal_keeps_its_receipt_until_the_remaining_folder_is_moved() {
         return;
     }
     let temp = TempDir::new().unwrap();
-    let (workspace, source, checkout) = removal_fixture(&temp);
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
     let admin = git(&checkout.path, &["rev-parse", "--git-dir"]);
     fs::write(source.join(".git/info/exclude"), "dist/\n").unwrap();
     let leftover = checkout.path.join("dist");
@@ -762,7 +789,7 @@ fn partial_git_removal_keeps_its_receipt_until_the_remaining_folder_is_moved() {
     );
     drop(workspace);
 
-    let workspace = Workspace::open(temp.path().join("removal.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(temp.path().join("removal.sqlite3")).unwrap();
     let preview = workspace
         .preview_managed_worktree_removal(checkout.id)
         .unwrap();
@@ -813,14 +840,14 @@ fn removal_reports_git_refusal_and_can_retry_after_a_fresh_review() {
     const FIXTURE_ROOT: &str = "TICKETD_TEST_WORKTREE_REMOVAL_RACE";
     if let Some(root) = env::var_os(FIXTURE_ROOT) {
         let temp = TempDir::new_in(root).unwrap();
-        let (workspace, source, checkout) = removal_fixture(&temp);
+        let (mut workspace, source, checkout) = removal_fixture(&temp);
         git(&source, &["config", "status.showUntrackedFiles", "no"]);
-        let preview = || {
+        let preview = |workspace: &Workspace| {
             workspace
                 .preview_managed_worktree_removal(checkout.id)
                 .unwrap()
         };
-        let first = preview().review.unwrap();
+        let first = preview(&workspace).review.unwrap();
         let result = workspace
             .remove_managed_worktree(checkout.id, &first, false)
             .unwrap();
@@ -828,14 +855,14 @@ fn removal_reports_git_refusal_and_can_retry_after_a_fresh_review() {
             matches!(result, WorktreeRemovalOutcome::GitRefused { details } if !details.is_empty())
         );
         assert_eq!(
-            preview().blocker,
+            preview(&workspace).blocker,
             Some(WorktreeRemovalBlocker::LocalChanges)
         );
         assert_eq!(workspace.managed_worktrees().unwrap().len(), 1);
         let arriving_file = checkout.path.join("arrived-during-removal");
         assert!(arriving_file.is_file());
         fs::remove_file(arriving_file).unwrap();
-        let next = preview().review.unwrap();
+        let next = preview(&workspace).review.unwrap();
         assert!(matches!(
             workspace
                 .remove_managed_worktree(checkout.id, &next, false)
@@ -879,7 +906,7 @@ fn removal_requires_review_when_the_attached_branch_changes_during_checks() {
     if let Some(root) = env::var_os(FIXTURE_ROOT) {
         let root = Path::new(&root);
         let temp = TempDir::new_in(root).unwrap();
-        let (workspace, source, checkout) = removal_fixture(&temp);
+        let (mut workspace, source, checkout) = removal_fixture(&temp);
         git(&source, &["branch", "replacement", "ticketd/cleanup"]);
         let preview = workspace
             .preview_managed_worktree_removal(checkout.id)
@@ -945,7 +972,7 @@ fn removal_requires_review_for_ignored_data_that_arrives_during_git_checks() {
     if let Some(root) = env::var_os(FIXTURE_ROOT) {
         let root = Path::new(&root);
         let temp = TempDir::new_in(root).unwrap();
-        let (workspace, source, checkout) = removal_fixture(&temp);
+        let (mut workspace, source, checkout) = removal_fixture(&temp);
         fs::write(source.join(".git/info/exclude"), "dist/\n").unwrap();
         fs::create_dir(checkout.path.join("dist")).unwrap();
         fs::write(checkout.path.join("dist/first"), "reviewed").unwrap();
@@ -1031,7 +1058,7 @@ fn removal_does_not_follow_an_ignored_symbolic_link() {
     use std::os::unix::fs::symlink;
 
     let temp = TempDir::new().unwrap();
-    let (workspace, source, checkout) = removal_fixture(&temp);
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
     let external = temp.path().join("external");
     std::fs::create_dir(&external).unwrap();
     std::fs::write(external.join("keep.txt"), "outside this checkout").unwrap();

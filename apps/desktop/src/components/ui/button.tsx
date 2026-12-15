@@ -11,6 +11,7 @@ const buttonVariants = cva(
         default: "ui-button-primary",
         destructive: "ui-button-destructive",
         outline: "ui-button-outline",
+        paper: "ui-button-paper",
         property: "ui-button-property",
         secondary: "ui-button-secondary",
         ghost: "ui-button-ghost",
@@ -26,6 +27,9 @@ const buttonVariants = cva(
         compact: "h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
         "compact-caption":
           "ui-button-compact-caption h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
+        quiet: "ui-button-quiet px-2 [&_svg]:size-3.5",
+        "quiet-disclosure":
+          "ui-button-quiet-disclosure h-auto max-w-full whitespace-normal wrap-anywhere px-1.5 py-0.5 text-start [&_svg]:size-3",
         "compact-wrap":
           "h-auto min-h-7 max-w-full gap-1.5 px-2.5 py-1 whitespace-normal wrap-anywhere text-start [&_svg]:size-3.5",
         "compact-responsive":
@@ -36,6 +40,7 @@ const buttonVariants = cva(
         "icon-xs": "size-8",
         "icon-card": "size-6 [&_svg]:size-3.5",
         "icon-compact": "size-7",
+        "icon-quiet": "ui-button-icon-quiet [&_svg]:size-3.5",
         card: "h-auto p-0",
         "popover-row": "ui-button-popover-row",
         "icon-sm": "size-8",

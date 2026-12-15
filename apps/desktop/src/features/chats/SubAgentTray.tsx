@@ -38,8 +38,6 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 
-const none = () => {};
-
 const OUTCOME = {
   running: "Working",
   completed: "Completed",
@@ -237,6 +235,22 @@ export function SubAgentTray({
       <FailureAlert size="compact" failure={sendError} />
     </div>
   );
+  const statusFoot = !approval && (
+    <div className="chat-subagent-foot">
+      <span className="chat-subagent-foot-words">
+        <Icon
+          size={12}
+          className={running && !question ? "chat-spin shrink-0" : "shrink-0"}
+          aria-hidden
+        />
+        <span className="font-medium text-foreground" aria-hidden>
+          {status}
+        </span>
+        {detail && <span className="text-muted-foreground">{detail}</span>}
+      </span>
+      {actions}
+    </div>
+  );
   return (
     <div className="chat-tray">
       <span
@@ -247,11 +261,51 @@ export function SubAgentTray({
       >
         {status}
       </span>
+      <DockSlot className="chat-tray-top">
+        <ActivityDock
+          chat={chat}
+          showQueue={false}
+          dockRef={dock}
+          requests={own}
+          focusTarget={target ?? null}
+          asker={{ agents: chat.sub_agents }}
+          answerDrafts={answerDrafts}
+          questionDrafts={drafts}
+          approvalHeading={{ label: "Needs approval", actions }}
+          lead={
+            other && (
+              <section className="chat-needs-elsewhere">
+                <StatusDot tone="attention" size={6} />
+                <span>
+                  <strong>{who}</strong> needs you
+                </span>
+                <span className="chat-spacer" />
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  data-sub-agent="needs-you"
+                  onClick={() =>
+                    onReview(
+                      askerOf(other, chat.sub_agents)?.id ?? null,
+                      other.id,
+                    )
+                  }
+                >
+                  Review
+                </Button>
+              </section>
+            )
+          }
+          onAnswer={(requestId, answer) =>
+            client.answer(chat.id, requestId, answer)
+          }
+          onLeave={leaveRequest}
+        />
+      </DockSlot>
       {directInput && (
         <form
           id={formId}
           className="chat-composer"
-          data-bare=""
           onSubmit={(event) => {
             event.preventDefault();
             submit();
@@ -291,74 +345,10 @@ export function SubAgentTray({
               }
             }}
           />
+          {statusFoot}
         </form>
       )}
-      <DockSlot className="chat-tray-top">
-        <ActivityDock
-          chat={chat}
-          dockRef={dock}
-          requests={own}
-          focusRequest={
-            target?.id === own[0]?.id ? (target?.n ?? false) : false
-          }
-          asker={{ agents: chat.sub_agents }}
-          answerDraft={own[0] && answerDrafts.get(own[0].id)}
-          questionDrafts={drafts}
-          approvalHeading={{ label: "Needs approval", actions }}
-          lead={
-            other && (
-              <section className="chat-needs-elsewhere">
-                <StatusDot tone="attention" size={6} />
-                <span>
-                  <strong>{who}</strong> needs you
-                </span>
-                <span className="chat-spacer" />
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  data-sub-agent="needs-you"
-                  onClick={() =>
-                    onReview(
-                      askerOf(other, chat.sub_agents)?.id ?? null,
-                      other.id,
-                    )
-                  }
-                >
-                  Review
-                </Button>
-              </section>
-            )
-          }
-          onAnswer={(requestId, answer) =>
-            client.answer(chat.id, requestId, answer)
-          }
-          onLeave={leaveRequest}
-          onSendNow={async () => {}}
-          queueEdits={[]}
-          draftLocked={false}
-          onEdit={none}
-          onRemove={none}
-          onResume={none}
-        />
-      </DockSlot>
-      {!approval && (
-        <div className="chat-subagent-foot">
-          <span className="chat-subagent-foot-words">
-            <Icon
-              size={12}
-              className={
-                running && !question ? "chat-spin shrink-0" : "shrink-0"
-              }
-              aria-hidden
-            />
-            <span className="font-medium text-foreground" aria-hidden>
-              {status}
-            </span>
-            {detail && <span className="text-muted-foreground">{detail}</span>}
-          </span>
-          {actions}
-        </div>
-      )}
+      {!directInput && statusFoot}
       {!directInput && refusal}
       {stopError && (
         <div className="chat-subagent-error">

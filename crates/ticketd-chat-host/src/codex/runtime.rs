@@ -359,7 +359,8 @@ impl AppServer {
 
 fn resume_problem(error: &RpcError) -> Problem {
     // ponytail: recognized by wording because the protocol documents no error code
-    // for a missing thread; confirm against a live app-server in #263's live checks.
+    // for a missing thread. On codex-cli 0.172.0, `thread/resume` of an unknown id fails
+    // with -32600 "no rollout found for thread id ...", which the wording below matches.
     let message = error.message.to_lowercase();
     let missing = ["not found", "no rollout", "does not exist", "no such"]
         .iter()

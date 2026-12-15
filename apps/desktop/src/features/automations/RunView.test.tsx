@@ -196,7 +196,14 @@ const chat = createMockChatClient({
       ],
     },
     // The Chat of a step whose agent never started: nothing was said in it.
-    { chat: chatState({ id: "chat-never", title: "Verify T-ZB7" }) },
+    {
+      chat: chatState({
+        id: "chat-never",
+        title: "Verify T-ZB7",
+        has_composer: false,
+        automation_ended_without_work: true,
+      }),
+    },
   ],
 });
 const page = (version: number) => (
@@ -378,7 +385,7 @@ test("a run in progress follows the Workspace as it goes, and Stop ends it needi
   expect(invoke).toHaveBeenCalledWith("automation_run_stop", { id: "run-1" });
 });
 
-test("a running Automation shows that its Chat history is waiting to save", async () => {
+test("a running Automation says its Chat history is saving only once the save is slow", async () => {
   runs = [
     run({
       status: "running",
@@ -387,7 +394,15 @@ test("a running Automation shows that its Chat history is waiting to save", asyn
     }),
   ];
   await openRun();
-  expect(screen.getByRole("status").textContent).toBe("Saving Chat history");
+  // A save that settles quickly is never said.
+  expect(screen.getByRole("status").textContent).toBe("Running");
+  await waitFor(
+    () =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "Saving Chat history",
+      ),
+    { timeout: 3_000 },
+  );
   expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
 
   runs = [run({ status: "running", steps: [reached("verify", "running")] })];
@@ -442,7 +457,13 @@ test("run reads pause while minimized and catch up once when shown", async () =>
   view.rerender(page(1));
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
   expect(reads()).toBe(before);
-  expect(screen.getByRole("status").textContent).toBe("Saving Chat history");
+  await waitFor(
+    () =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "Saving Chat history",
+      ),
+    { timeout: 3_000 },
+  );
 
   runs = [run({ steps: [reached("verify", "running")] })];
   visibility.mockReturnValue("visible");
@@ -450,7 +471,10 @@ test("run reads pause while minimized and catch up once when shown", async () =>
     async () => void document.dispatchEvent(new Event("visibilitychange")),
   );
   expect(reads()).toBe(before + 1);
-  expect(screen.getByRole("status").textContent).toBe("Running");
+  await waitFor(
+    () => expect(screen.getByRole("status").textContent).toBe("Running"),
+    { timeout: 2_000 },
+  );
 
   await act(async () => vi.advanceTimersByTimeAsync(1_000));
   expect(reads()).toBe(before + 2);
@@ -577,6 +601,64 @@ test("the Chat of a step whose agent never started says it is empty instead of i
     await screen.findByText("The agent never started, so this Chat is empty."),
   ).toBeTruthy();
   expect(screen.queryByText(TAKE_OVER)).toBeNull();
+});
+
+test("an undelivered automation prompt and a local note never offer takeover", async () => {
+  runs = [
+    run({
+      status: "needs_attention",
+      needs_you: true,
+      ended_at: new Date().toISOString(),
+      steps: [
+        {
+          ...reached("verify", "failed", "The harness could not start."),
+          chat_id: "chat-never",
+        },
+      ],
+    }),
+  ];
+  const openChat = chat.openChat.bind(chat);
+  vi.spyOn(chat, "openChat").mockImplementation(async (...args) => {
+    const opened = await openChat(...args);
+    return {
+      ...opened,
+      chat: {
+        ...opened.chat,
+        has_composer: false,
+        automation_ended_without_work: true,
+      },
+      earlier: true,
+      items: [
+        {
+          id: "saved-prompt",
+          at: new Date().toISOString(),
+          kind: "user",
+          text: "Unattended verification instructions",
+          delivery: "set_aside",
+          turn_id: null,
+        },
+        {
+          id: "local-note",
+          at: new Date().toISOString(),
+          kind: "marker",
+          reason: "note",
+          message: "Stopped when its run step ended.",
+          turn_id: null,
+        },
+      ],
+    };
+  });
+  await openRun();
+  fireEvent.click(screen.getByRole("button", { name: "Open Chat" }));
+
+  expect(
+    await screen.findByText(
+      "The agent never started, so there is no agent work to take over.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(TAKE_OVER)).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText("Unattended verification instructions")).toBeTruthy();
 });
 
 test("a run's Chat that is still being read shows its title and says it is opening", async () => {

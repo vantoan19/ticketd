@@ -22,8 +22,8 @@ use ticketd_chat_host::{
     INTERRUPT_TIMEOUT, InteractionAnswer, InteractionKind, InteractionRequest,
     InteractionResolution, InterruptOutcome, NativeItemId, NativeRequestId, NativeSessionId,
     NativeTurnId, NoticeKind, Problem, ProblemKind, ProviderDetail, Question, QuestionAnswer,
-    ResumeMode, SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, StopReason, StopState,
-    Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
+    ResumeMode, SUBSCRIBER_BACKLOG_BYTES, SendMode, SessionStart, SteeringBehavior, StopReason,
+    StopState, Submission, SubmissionId, SubmissionKind, Subscription, TEXT_CHECKPOINT_INTERVAL,
     TEXT_UPDATE_INTERVAL, ToolStatus, TurnEnd, TurnEnding, TurnOutcome, Unattended,
     UnconfirmedCleanup, WorkspaceOpener, problem_kind,
 };
@@ -867,32 +867,48 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
 
 #[tokio::test]
 async fn opening_a_workspace_from_before_the_journal_preserves_its_chat_and_queued_files() {
-    let f = Fixture::new(FakeAdapter::codex());
-    let file = saved_file();
-    let input = f
-        .core()
-        .save_chat_input_with_attachments(None, &f.chat.id, "Existing queued input", &[file])
-        .unwrap();
-    let snapshot = f.core().chat_snapshot(&f.chat.id, 100).unwrap();
-    // The two Chat journal tables are the only additions in format 127. This
-    // leaves the prior format's database with its ordinary saved Chat records.
-    let old = rusqlite::Connection::open(&f.path).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 126).unwrap();
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute(
+        "INSERT INTO chats (id, harness, execution_folder)
+         VALUES ('legacy-chat', 'codex', ?1)",
+        [directory.path().to_string_lossy().as_ref()],
+    )
+    .unwrap();
     old.execute_batch(
-        "DROP TABLE chat_observation_receipts;
-         DROP TABLE chat_workspace_generation;
-         PRAGMA user_version = 126;",
+        "INSERT INTO chat_messages (id, chat_id, position, role, text, complete)
+         VALUES ('legacy-input', 'legacy-chat', 1, 'user', 'Existing queued input', 1);
+         INSERT INTO chat_attachments (id, message_id, position, name, media_type, bytes)
+         VALUES ('legacy-file', 'legacy-input', 0, 'saved.txt', 'text/plain', X'736e617073686f74');",
     )
     .unwrap();
     drop(old);
 
-    let host = start_durable_host(&f.path, &f.storage_up, &f.fake);
-    let (reopened, _) = host.attach(&f.chat.id).await.unwrap();
-    assert_eq!(reopened.snapshot.items, snapshot.items);
-    assert_eq!(f.queued(), ["Existing queued input"]);
-    let restored = f.message(&input.id);
-    assert_eq!(restored.attachments, input.attachments);
-    assert_eq!(restored.attachments[0].name, "saved.txt");
-    assert!(f.fake.written().is_empty());
+    let fake = FakeAdapter::codex();
+    let storage_up = Arc::new(AtomicBool::new(true));
+    let host = start_durable_host(&path, &storage_up, &fake);
+    let (reopened, _) = host.attach("legacy-chat").await.unwrap();
+    let workspace = WorkspaceSession::for_file(&path)
+        .unwrap()
+        .workspace()
+        .unwrap();
+    let queued = workspace.chat_queue("legacy-chat").unwrap();
+    assert_eq!(queued.len(), 1);
+    let input = &queued[0];
+    assert_eq!(input.id, "legacy-input");
+    assert_eq!(input.text, "Existing queued input");
+    assert_eq!(input.attachments[0].id, "legacy-file");
+    assert_eq!(input.attachments[0].name, "saved.txt");
+    assert_eq!(reopened.snapshot.items, [ChatItem::Message(input.clone())]);
+    assert!(
+        workspace
+            .chat_message_attachment_contents("legacy-chat", "legacy-input")
+            .unwrap()
+            == [saved_file()]
+    );
+    assert!(fake.written().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1051,7 +1067,15 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     )
     .unwrap();
 
+    let startup_settled = || {
+        ChatJournalCutoff::capture(&f.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+    };
     f.send("first Chat").await;
+    // The second Send should start before the deliberate sidecar lock, once the
+    // first Chat's startup writes have settled.
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && startup_settled())
+        .await;
     f.host
         .send(&second.id, None, "second Chat", SendMode::Auto)
         .await
@@ -1059,8 +1083,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     eventually(|| {
         f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
             && f.core().chat(&second.id).unwrap().active_turn.is_some()
-            && ChatJournalCutoff::capture(&f.path)
-                .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+            && startup_settled()
     })
     .await;
     let (_, mut view) = f.host.attach(&second.id).await.unwrap();
@@ -1894,6 +1917,299 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
     f.host.resume_queue(&f.chat.id).await.unwrap();
     settle().await;
     assert_eq!(f.submits()[1].text, "later");
+}
+
+/// A leading `/command` starts a turn of its own: sending it during a turn queues it.
+#[tokio::test(start_paused = true)]
+async fn a_slash_command_sent_during_a_turn_waits_in_the_queue_for_a_new_turn() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+
+    f.send("  /compact").await;
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing steered the turn");
+    assert_eq!(f.queued(), ["  /compact"]);
+    assert!(notices(&f).is_empty(), "queueing is not a refusal");
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "  /compact");
+}
+
+/// A command sent while the first submission still awaits its acknowledgment is queued
+/// for the pump; once the turn starts it must not go out as a steer.
+#[tokio::test(start_paused = true)]
+async fn a_slash_command_sent_before_the_turn_started_is_not_steered_into_it() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let first = f.fake.hold_next_submit();
+    f.send("first").await;
+    f.send("/compact").await;
+
+    first.send(SubmitReply::Acknowledge).unwrap();
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing steered the turn");
+    assert_eq!(f.queued(), ["/compact"]);
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "/compact");
+}
+
+#[tokio::test(start_paused = true)]
+async fn steering_a_slash_command_is_refused_with_a_note_and_it_stays_queued() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.queue("later").await;
+    let command = f.send_file("/compact", SendMode::Queue).await;
+
+    f.host
+        .send_queued_now(&f.chat.id, &command.id)
+        .await
+        .unwrap();
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
+    assert_eq!(f.queued(), ["later", "/compact"]);
+    assert!(f.message(&command.id).attempts.is_empty());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].starts_with("refused_steer:"), "{shown:?}");
+    assert!(shown[0].contains("/compact"), "{shown:?}");
+
+    // The person's "send now" is kept: it starts the next turn, alone.
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "/compact");
+    assert_eq!(f.queued(), ["later"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_introducing_a_new_link_refuses_to_steer_and_stays_queued() {
+    let f = fixture_with_link_context(FakeAdapter::codex(), || Ok(()));
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    let link = ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: f.core().create_ticket("Brand new").unwrap().id,
+    };
+    let linked = f
+        .host
+        .send_linking(
+            &f.chat.id,
+            "Read this",
+            SendMode::Queue,
+            Vec::new(),
+            vec![link],
+        )
+        .await
+        .unwrap();
+
+    f.host
+        .send_queued_now(&f.chat.id, &linked.id)
+        .await
+        .unwrap();
+    settle().await;
+
+    assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
+    assert_eq!(f.queued(), ["Read this"]);
+    assert!(f.message(&linked.id).attempts.is_empty());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].starts_with("refused_steer:"), "{shown:?}");
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(submits[1].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[1].text, "linked records: 1\n\nRead this");
+}
+
+/// The harness refuses a steer after it was written: whatever the refusal says, the
+/// input is back in the queue and runs as the next turn.
+#[tokio::test(start_paused = true)]
+async fn a_steer_the_harness_refuses_late_returns_to_the_queue_for_the_next_turn() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let steer = f.send("also this").await;
+    settle().await;
+    assert_eq!(
+        f.message(&steer.id).attempts[0].delivery,
+        ChatDelivery::Possible
+    );
+
+    f.emit(EventKind::SubmissionEvidence {
+        submission: SubmissionId::new(f.message(&steer.id).attempts[0].id.clone()),
+        evidence: DeliveryEvidence::Rejected {
+            reason: "no active turn".to_owned(),
+        },
+    })
+    .await;
+    settle().await;
+    assert_eq!(
+        f.message(&steer.id).attempts[0].delivery,
+        ChatDelivery::Rejected
+    );
+    assert_eq!(f.submits().len(), 2, "not written again during the turn");
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let submits = f.wait_for_submissions(3).await;
+    assert_eq!(submits[2].kind, SubmissionKind::StartTurn);
+    assert_eq!(submits[2].text, "also this");
+    assert_eq!(f.live().await.problem, None);
+}
+
+/// Stop while a steer's delivery is unknown: the turn ends, the steer is not resent by
+/// the queue, and the person is told it may or may not have reached the harness.
+#[tokio::test(start_paused = true)]
+async fn stop_with_an_unconfirmed_steer_tells_the_person_and_never_resends_it() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    assert_eq!(f.submits().len(), 2, "the steer was not sent again");
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    assert!(f.queued().is_empty(), "{:?}", f.queued());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].contains("also this") && shown[0].contains("may not have reached"),
+        "{shown:?}"
+    );
+}
+
+/// A turn that ends with a steer unconfirmed settles it then, as uncertain and never
+/// resent. A later Stop is about the turn it stops, not about this steer.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_ends_with_an_unconfirmed_steer_settles_it_and_a_later_stop_does_not_ask_again()
+{
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    settle().await;
+
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    assert!(f.queued().is_empty(), "{:?}", f.queued());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].contains("also this") && shown[0].contains("the turn ended"),
+        "{shown:?}"
+    );
+
+    f.send("next").await;
+    f.wait_for_submissions(3).await;
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Interrupted,
+    ))
+    .await;
+    settle().await;
+    assert_eq!(notices(&f).len(), 1, "{:?}", notices(&f));
+    assert_eq!(f.submits().len(), 3, "the steer was not sent again");
+}
+
+/// The write outcome of a steer can come after the turn it joined has ended.
+#[tokio::test(start_paused = true)]
+async fn a_steers_write_outcome_after_its_turn_ended_settles_it_as_uncertain() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let reply = f.fake.hold_next_submit();
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    settle().await;
+    reply.send(SubmitReply::Timeout).unwrap();
+    settle().await;
+
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(!f.queued().contains(&"also this".to_owned()));
+}
+
+/// The turn can end before the steer's write outcome is handled. The steer is still
+/// unconfirmed: it gets the notice, and the late outcome must not bring it back.
+#[tokio::test(start_paused = true)]
+async fn stop_before_a_steers_write_outcome_still_tells_the_person_and_never_resends_it() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let reply = f.fake.hold_next_submit();
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    settle().await;
+    reply.send(SubmitReply::Timeout).unwrap();
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    assert_eq!(f.submits().len(), 2, "the steer was not sent again");
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    assert!(f.queued().is_empty(), "{:?}", f.queued());
+    let shown = notices(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].contains("also this") && shown[0].contains("may not have reached"),
+        "{shown:?}"
+    );
+}
+
+/// Losing the runtime with a steer unconfirmed tells the person too, and the steer is
+/// not queued again.
+#[tokio::test(start_paused = true)]
+async fn losing_the_runtime_with_an_unconfirmed_steer_tells_the_person() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let _reply = f.fake.hold_next_submit();
+    let steer = f.send("also this").await;
+    settle().await;
+
+    f.fake.lose_process().await;
+    settle().await;
+
+    assert_eq!(
+        f.message(&steer.id).attempts.last().unwrap().delivery,
+        ChatDelivery::Uncertain
+    );
+    let shown = notices(&f);
+    assert!(
+        shown.iter().any(|text| text.contains("also this")
+            && text.contains("may not have reached")
+            && text.contains("contact with the harness was lost")),
+        "{shown:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -6321,6 +6637,34 @@ fn setting_changes(f: &Fixture) -> Vec<SettingChange> {
         .collect()
 }
 
+/// A held permission change makes steering unavailable, but a steer already running
+/// keeps what it does, so the Transcript still says it switches tools.
+#[tokio::test(start_paused = true)]
+async fn a_held_permission_change_keeps_what_a_running_steer_does() {
+    let f = Fixture::new(FakeAdapter::new(
+        &ticketd_core::harnesses::CODEX,
+        Capabilities {
+            steering: Capability::Supported {
+                behavior: SteeringBehavior {
+                    interrupts_tools: true,
+                },
+                evidence: "fake".to_owned(),
+            },
+        },
+    ));
+    f.send("Start under the current permissions").await;
+    assert!(f.live().await.steering_interrupts_tools);
+    f.emit(EventKind::SettingsState(settings("ask"))).await;
+    f.host
+        .change_setting(&f.chat.id, SettingKey::Permission, "full")
+        .await
+        .unwrap();
+
+    let live = f.live().await;
+    assert_eq!(live.steering, None);
+    assert!(live.steering_interrupts_tools);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_message_sent_after_picking_full_access_starts_a_new_turn_with_it() {
     let f = Fixture::new(FakeAdapter::codex());
@@ -8024,6 +8368,91 @@ async fn turning_chat_off_and_on_keeps_waiting_for_the_previous_permission_runti
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_chat_resumes_its_native_session_in_the_replacement_folder() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let original = f._dir.path().join("original");
+    let replacement = f._dir.path().join("replacement");
+    std::fs::create_dir(&original).unwrap();
+    std::fs::create_dir(&replacement).unwrap();
+    f.core()
+        .set_chat_execution_folder(&f.chat.id, original.to_str().unwrap(), false)
+        .unwrap();
+
+    f.send("first input").await;
+    let first = f.wait_for_submissions(1).await.remove(0);
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("native-1"),
+    })
+    .await;
+    f.emit(EventKind::SettingsState(settings("ask"))).await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    let picks = [(SettingKey::Model, "gpt-b"), (SettingKey::Effort, "high")];
+    for (setting, value) in picks {
+        f.host
+            .change_setting(&f.chat.id, setting, value)
+            .await
+            .unwrap();
+    }
+    eventually(|| {
+        f.host.live()[&f.chat.id]
+            .settings
+            .as_ref()
+            .is_some_and(|settings| {
+                picks.iter().all(|&(key, value)| {
+                    settings
+                        .reported
+                        .get(key)
+                        .and_then(|setting| setting.current.as_deref())
+                        == Some(value)
+                })
+            })
+    })
+    .await;
+    f.core().set_chat_queue_paused(&f.chat.id, true).unwrap();
+    f.queue("keep held").await;
+    std::fs::remove_dir(&original).unwrap();
+    f.core()
+        .set_chat_execution_folder(&f.chat.id, replacement.to_str().unwrap(), false)
+        .unwrap();
+    f.host.notify_changed(&f.chat.id).await.unwrap();
+
+    f.send("after recovery").await;
+    let submits = f.wait_for_submissions(2).await;
+    let opens = f.fake.opens();
+    assert_eq!(
+        opens.len(),
+        2,
+        "the old directory's runtime must be replaced"
+    );
+    assert_eq!(
+        opens[1].working_directory.canonicalize().unwrap(),
+        replacement.canonicalize().unwrap()
+    );
+    assert_eq!(
+        opens[1].session,
+        SessionStart::Resume(NativeSessionId::new("native-1"))
+    );
+    assert_eq!(
+        (
+            opens[1].settings.model.as_deref(),
+            opens[1].settings.effort.as_deref()
+        ),
+        (Some("gpt-b"), Some("high"))
+    );
+    assert_eq!(submits[1].generation, opens[1].generation);
+    assert_ne!(submits[1].generation, first.generation);
+    assert_eq!(
+        submits
+            .iter()
+            .map(|input| input.text.as_str())
+            .collect::<Vec<_>>(),
+        ["first input", "after recovery"]
+    );
+    assert_eq!(f.queued(), ["keep held"]);
+    assert_eq!(f.first_ending(), Some(TurnEnding::Completed));
+}
+
+#[tokio::test(start_paused = true)]
 async fn native_only_recovery_opens_an_empty_session_when_native_history_is_missing() {
     let f = Fixture::new(FakeAdapter::new(
         &ticketd_core::harnesses::ANTIGRAVITY,
@@ -8774,6 +9203,7 @@ async fn agent_cli_unlink_then_stop_and_human_relink_reinjects_on_native_resume(
     })
     .await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    f.wait_for_context_record().await;
 
     // 2. Agent unlinks T-1 via CLI without notify_changed, then the Chat stops.
     {
@@ -9190,6 +9620,63 @@ mod background {
         assert!(f.queued().is_empty());
         // A turn is working again: Working outranks Monitoring.
         assert_eq!(status(&f).await.rank, Rank::Working);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn changing_the_folder_leaves_background_work_running_until_queued_input_dispatches() {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("start background work").await;
+        f.emit(EventKind::SubAgentStarted(
+            ticketd_chat_host::SubAgentStart {
+                sub_agent: NativeSubAgentId::new("child"),
+                run: None,
+                parent: None,
+                tool: None,
+                started_by_person: false,
+                background: true,
+                native: serde_json::json!({"description": "Slow check"}),
+            },
+        ))
+        .await;
+        f.emit(EventKind::BackgroundTaskStarted(start(
+            "sh",
+            BackgroundTaskKind::Command,
+            Some("child"),
+        )))
+        .await;
+        f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        assert_eq!(f.first_ending(), Some(TurnEnding::Completed));
+        let before = f.live().await;
+        assert_eq!((before.sub_agents, before.background_tasks), (1, 1));
+
+        let replacement = f._dir.path().join("replacement");
+        std::fs::create_dir(&replacement).unwrap();
+        f.core()
+            .set_chat_execution_folder(&f.chat.id, replacement.to_str().unwrap(), false)
+            .unwrap();
+        f.host.notify_changed(&f.chat.id).await.unwrap();
+        settle().await;
+
+        let after = f.live().await;
+        assert_eq!((after.sub_agents, after.background_tasks), (1, 1));
+        assert!(stops(&f).is_empty());
+        assert!(!closed(&f));
+
+        let closing = f.fake.hold_next_close();
+        f.queue("use the recovered folder").await;
+        assert_eq!(stops(&f), ["sh"]);
+        assert!(closed(&f));
+        assert_eq!(f.fake.opens().len(), 1);
+
+        closing.send(()).unwrap();
+        let submissions = f.wait_for_submissions(2).await;
+        let opens = f.fake.opens();
+        assert_eq!(opens.len(), 2);
+        assert_eq!(
+            opens[1].working_directory.canonicalize().unwrap(),
+            replacement.canonicalize().unwrap()
+        );
+        assert_eq!(submissions[1].generation, opens[1].generation);
     }
 
     #[tokio::test(start_paused = true)]

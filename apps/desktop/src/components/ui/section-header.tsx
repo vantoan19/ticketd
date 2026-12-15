@@ -18,6 +18,7 @@ export function SectionHeader({
   children,
   actions,
   caption,
+  variant,
   bar = false,
   focusTarget = false,
   headingRef,
@@ -31,6 +32,8 @@ export function SectionHeader({
   actions?: ReactNode;
   /** A muted note on its own line under the row, at every width. */
   caption?: ReactNode;
+  /** A reading-column heading with close count spacing and quiet actions. */
+  variant?: "compact" | undefined;
   /** A fixed 44px band that opens a panel, with a hairline under it. */
   bar?: boolean;
   /** The heading takes focus when the control that held it goes away (a step's heading). */
@@ -43,6 +46,7 @@ export function SectionHeader({
   return (
     <div
       data-slot="section-header"
+      data-variant={variant}
       data-bar={bar ? "" : undefined}
       className={cn("ui-section-header", className)}
     >

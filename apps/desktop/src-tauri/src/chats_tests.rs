@@ -2981,7 +2981,9 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
 
 #[tokio::test]
 async fn failed_restore_leaves_a_pending_turn_ending_to_the_original_journal() {
-    use ticketd_core::{ChatItem, ChatJournalCutoff, WorkspaceSession};
+    use ticketd_core::{
+        ChatItem, ChatJournalCutoff, ChatObservation, ChatObservationBatch, WorkspaceSession,
+    };
 
     let f = Fixture::new().await;
     let path = f.dir.path().join("workspace.sqlite3");
@@ -3007,13 +3009,13 @@ async fn failed_restore_leaves_a_pending_turn_ending_to_the_original_journal() {
         ..f
     };
     let id = f.chat().await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !f
-            .core()
-            .chat_latest_turn(&id)
-            .unwrap()
-            .is_some_and(|turn| turn.state == ChatTurnState::Active)
-        {
+    let active_turn = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(turn) = f.core().chat_latest_turn(&id).unwrap()
+                && turn.state == ChatTurnState::Active
+            {
+                break turn;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -3022,6 +3024,12 @@ async fn failed_restore_leaves_a_pending_turn_ending_to_the_original_journal() {
     let backup = f.dir.path().join("valid.ticketd-backup");
     f.core().backup(&backup).unwrap();
     let before = ChatJournalCutoff::capture(&path).unwrap().accepted();
+    let sidecar = rusqlite::Connection::open_with_flags(
+        f.dir.path().join("workspace.sqlite3.chat-journal.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let completed = TurnEnding::Completed.key();
 
     f.storage_locked.store(true, Ordering::SeqCst);
     f.emit(EventKind::MessageCompleted {
@@ -3036,20 +3044,39 @@ async fn failed_restore_leaves_a_pending_turn_ending_to_the_original_journal() {
         submissions: Vec::new(),
     })
     .await;
-    let host = f.chats.automation_host().unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !host
-            .live()
-            .get(&id)
-            .is_some_and(|live| live.activity == Activity::Idle && live.saving)
-        {
+    // Idle and Saving can describe the preceding message while the ending is still
+    // deferred. Inspect the accepted journal batch before taking the restore cutoff.
+    let ending_position = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let accepted = {
+                let mut pending = sidecar
+                    .prepare("SELECT position, payload FROM chat_pending_observations WHERE position > ?1")
+                    .unwrap();
+                let mut batches = pending
+                    .query_map([before], |row| {
+                        Ok((row.get::<_, u64>(0)?, row.get::<_, Vec<u8>>(1)?))
+                    })
+                    .unwrap();
+                batches.find_map(|row| {
+                    let (position, payload) = row.unwrap();
+                    let batch: ChatObservationBatch = serde_json::from_slice(&payload).unwrap();
+                    (batch.chat_id == id && batch.observations.iter().any(|observation| {
+                        matches!(observation, ChatObservation::TurnEnded { turn_id, state: ChatTurnState::Completed, ending, .. }
+                            if turn_id == &active_turn.id && ending.as_deref() == Some(completed.as_str()))
+                    })).then_some(position)
+                })
+            };
+            if let Some(position) = accepted {
+                break position;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .unwrap();
+    .expect("the completed Turn was admitted to the original journal");
+    drop(sidecar);
     let cutoff = ChatJournalCutoff::capture(&path).unwrap();
-    assert!(cutoff.accepted() > before);
+    assert!(cutoff.accepted() >= ending_position);
     assert!(!cutoff.settled().unwrap());
 
     let failed = f
@@ -3079,7 +3106,7 @@ async fn failed_restore_leaves_a_pending_turn_ending_to_the_original_journal() {
         .unwrap();
     let stored = f.core().chat_snapshot(&id, 50).unwrap();
     assert!(stored.items.iter().any(|item| matches!(item,
-        ChatItem::Turn(turn) if turn.ending.as_deref() == Some(TurnEnding::Completed.key().as_str())
+        ChatItem::Turn(turn) if turn.id == active_turn.id && turn.ending.as_deref() == Some(completed.as_str())
     )));
     assert!(stored.items.iter().any(|item| matches!(item,
         ChatItem::Message(message) if message.text == "This belongs to the original Workspace."
@@ -5129,7 +5156,7 @@ async fn a_failed_restore_reopens_the_original_chat_and_marks_its_outcome_seen()
     .await;
     f.wait_for_turn(&id, ChatTurnState::Completed).await;
 
-    let core = f.core();
+    let mut core = f.core();
     let backup = f.dir.path().join("valid.ticketd-backup");
     assert!(core.backup(&backup).unwrap());
     let writer = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();

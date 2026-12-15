@@ -101,7 +101,8 @@ function SheetContent({
           className,
         )}
         {...props}
-        {...focus}
+        onOpenAutoFocus={focus.onOpenAutoFocus}
+        onCloseAutoFocus={focus.onCloseAutoFocus}
       >
         {children}
         {showCloseButton && (

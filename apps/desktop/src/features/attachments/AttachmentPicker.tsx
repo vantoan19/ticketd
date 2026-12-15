@@ -74,12 +74,15 @@ function isCanceled(row: UploadAttempt) {
 export function AttachmentPicker({
   open,
   onOpenChange,
+  onExitComplete,
+  resolveReturnFocus,
   onPick,
   capture,
   ticketReference = null,
   purpose = "insert",
   single = false,
   replacing,
+  preventDismiss = false,
 }: {
   open: boolean;
   ticketReference?: string | null | undefined;
@@ -87,6 +90,8 @@ export function AttachmentPicker({
   /** The name of the file a replacement swaps out: titles "Replace notes.txt". */
   replacing?: string | undefined;
   onOpenChange: (open: boolean) => void;
+  onExitComplete?: () => void;
+  resolveReturnFocus?: () => HTMLElement | null;
   /** In store mode, reports a completed upload even after the picker closes. */
   onPick: (
     file: Attachment,
@@ -95,6 +100,7 @@ export function AttachmentPicker({
   ) => Promise<void>;
   capture?: { sources: CaptureSource[] } | undefined;
   single?: boolean;
+  preventDismiss?: boolean;
 }) {
   const store = purpose === "store";
   const [tab, setTab] = useState<"upload" | "existing" | "drive">("upload");
@@ -317,16 +323,16 @@ export function AttachmentPicker({
           }
         }
         update();
+        if (single && next.state === "inserted") break;
       }
     } finally {
       running.current = false;
       setBusy(false);
-      if (
-        attempts.current.length &&
-        attempts.current.every((row) => row.state === "inserted") &&
-        insertion.current === currentInsertion
-      )
-        changeOpen(false);
+      const complete = single
+        ? attempts.current.some((row) => row.state === "inserted")
+        : attempts.current.length > 0 &&
+          attempts.current.every((row) => row.state === "inserted");
+      if (complete && insertion.current === currentInsertion) changeOpen(false);
     }
   }
   async function enqueue(sources: CaptureSource[]) {
@@ -497,12 +503,13 @@ export function AttachmentPicker({
     void run();
   }
   /** Settings, from inside the dialog: close it first, then open the page. */
-  const openSettings = openSettingsPage
-    ? (page: "files") => () => {
-        changeOpen(false);
-        openSettingsPage(page);
-      }
-    : undefined;
+  const openSettings =
+    openSettingsPage && !preventDismiss
+      ? (page: "files") => () => {
+          changeOpen(false);
+          openSettingsPage(page);
+        }
+      : undefined;
   async function insertExisting() {
     if (single && existing.length !== 1) {
       setError(
@@ -679,6 +686,9 @@ export function AttachmentPicker({
     <DialogShell
       open={open}
       onOpenChange={changeOpen}
+      preventDismiss={preventDismiss}
+      {...(onExitComplete && { onExitComplete })}
+      {...(resolveReturnFocus && { resolveReturnFocus })}
       title={title}
       {...(description && { description })}
       primaryLabel={footer.primaryLabel}

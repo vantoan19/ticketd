@@ -1,5 +1,5 @@
 use std::{
-    borrow::Borrow,
+    borrow::BorrowMut,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
     time::Duration,
@@ -156,16 +156,16 @@ fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error
 }
 
 /// Open the Workspace for a snapshot only after the accepted Chat prefix settles.
-pub(crate) fn complete_snapshot<W: Borrow<Workspace>, T>(
+pub(crate) fn complete_snapshot<W: BorrowMut<Workspace>, T>(
     path: &Path,
     waiting: impl FnOnce(),
     open: impl FnOnce(&mut SettledChatJournalCutoff) -> Result<W, Error>,
-    snapshot: impl FnOnce(&Workspace) -> Result<T, Error>,
+    snapshot: impl FnOnce(&mut Workspace) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let mut cutoff = ChatJournalCutoff::capture(path)?.wait_for_settlement(waiting)?;
-    let workspace = open(&mut cutoff)?;
+    let mut workspace = open(&mut cutoff)?;
     cutoff.verify_workspace(workspace.borrow())?;
-    snapshot(workspace.borrow())
+    snapshot(workspace.borrow_mut())
 }
 
 fn open_backup_source(
@@ -197,7 +197,7 @@ impl Workspace {
     /// Use [backup_file](Self::backup_file) to include the accepted Chat journal prefix.
     /// Returns whether the backup was also recorded as the last backup; the
     /// backup itself is saved either way.
-    pub fn backup(&self, path: impl AsRef<Path>) -> Result<bool, Error> {
+    pub fn backup(&mut self, path: impl AsRef<Path>) -> Result<bool, Error> {
         let _uploads = self.attachment_backup_lock()?;
         let path = path.as_ref();
         save_snapshot(&self.connection, &self.attachment_directory()?, path, true)?;

@@ -707,7 +707,7 @@ impl Workspace {
 
     /// Check the saved account and record a credential rejection as source health.
     pub fn test_source_connection(
-        &self,
+        &mut self,
         engine: &Engine,
         id: &str,
     ) -> Result<ConnectionInfo, Error> {
@@ -720,7 +720,7 @@ impl Workspace {
     /// connection also checks its account binding and records auth failures.
     /// Omit the connection ID to check a new connection.
     pub fn check_source_connection(
-        &self,
+        &mut self,
         engine: &Engine,
         provider: &str,
         connection: Option<&str>,
@@ -750,7 +750,7 @@ impl Workspace {
     }
 
     fn test_saved_source(
-        &self,
+        &mut self,
         engine: &Engine,
         saved: &ConfiguredSource,
     ) -> Result<ConnectionInfo, Error> {

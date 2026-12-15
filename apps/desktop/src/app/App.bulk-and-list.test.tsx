@@ -648,12 +648,12 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
     },
   );
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+    expect(screen.getByRole("button", { name: "Start Chat" })).toHaveProperty(
       "disabled",
       false,
     ),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start Chat" }));
   expect(create).toHaveBeenCalledTimes(1);
 
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -1844,7 +1844,7 @@ test("the ticket detail bounds one document scroller and keeps properties in the
   const panel =
     container.querySelector<HTMLElement>(".ticket-detail")!.parentElement!;
   // The panel clips; if it scrolled, its child would have no bounded height.
-  expect(panel.style.overflow).toBe("hidden");
+  expect(panel.style.overflow).toBe("clip");
   expect(panel.style.display).toBe("flex");
   const detail = panel.querySelector<HTMLElement>(".ticket-detail")!;
   const bounded = detail.querySelectorAll(".detail-scroll");

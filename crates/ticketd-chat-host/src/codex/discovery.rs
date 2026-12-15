@@ -190,8 +190,8 @@ pub(super) fn capabilities(version: Option<&str>) -> Capabilities {
             Some(found) if found >= MINIMUM_VERSION => Capability::Supported {
                 behavior,
                 evidence: format!(
-                    "`{method}` is in the app-server protocol of Codex {}; not yet \
-                     confirmed against a live session",
+                    "`{method}` is in the app-server protocol of Codex {}; a live Codex \
+                     0.172.0 accepted a steer into the running turn",
                     version.unwrap_or_default()
                 ),
             },
@@ -204,7 +204,12 @@ pub(super) fn capabilities(version: Option<&str>) -> Capabilities {
         }
     }
     Capabilities {
-        // The documentation describes steering as appending input to the active turn.
+        // Confirmed on codex-cli 0.172.0: `turn/steer` with the active `expectedTurnId`
+        // replies `{turnId}` (the same turn), and the text arrives as a `userMessage` item
+        // of that turn; a wrong id fails with -32600 "expected active turn id ... but
+        // found ...". Steering a running tool, image input and permission boundaries are
+        // not confirmed; `interrupts_tools: false` is the documented behaviour of
+        // appending input.
         steering: gate(
             version,
             SteeringBehavior {

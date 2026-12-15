@@ -11,6 +11,8 @@ import {
   chatAttachmentPreviewSchema,
   chatChangeSchema,
   chatFileDiffSchema,
+  chatGitCommitResultSchema,
+  chatGitStatusSchema,
   chatImageSource,
   chatSnapshotSchema,
   chatSummarySchema,
@@ -553,6 +555,19 @@ export function createHostChatClient(
         .nullable()
         .parse(await call("chat_step_output", { chatId: id, toolId })),
     openFolder: (id) => run("chat_open_folder", { chatId: id }),
+    gitStatus: async (id) =>
+      chatGitStatusSchema.parse(await call("chat_git_status", { chatId: id })),
+    gitCommit: async (id, message) =>
+      chatGitCommitResultSchema.parse(
+        await call("chat_git_commit", { chatId: id, message }),
+      ),
+    gitOpenPr: async (id, branch) =>
+      z.string().parse(
+        await call("chat_git_open_pr", {
+          chatId: id,
+          ...(branch !== undefined && { branch }),
+        }),
+      ),
     saveAsDocument: async (id, itemId, title, selection) =>
       z.string().parse(
         await call("chat_save_as_document", {

@@ -48,7 +48,7 @@ export function ChatStatus({
       data-signal={signal ? "" : undefined}
       data-arrived={arrived ? "" : undefined}
     >
-      {dot && <StatusDot key={dot} tone={dot} />}
+      {dot && <StatusDot key={dot} tone={dot} size={6} />}
       {spinner && working && (
         <LoaderCircle size={12} className="chat-spin" aria-hidden="true" />
       )}

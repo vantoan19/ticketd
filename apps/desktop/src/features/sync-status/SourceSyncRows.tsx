@@ -4,6 +4,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { repositoryName } from "@/features/settings/sources/github-repositories";
 import {
+  isExtensionLatched,
   SIGNED_OUT,
   githubSourceRow,
 } from "@/features/settings/sources/source-rows";
@@ -108,7 +109,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     const refresh = () =>
       void activity.connectionRefreshes?.start(
         id,
-        error?.code === "extension_crash_limit",
+        isExtensionLatched(error?.code),
       );
     const state = unavailable
       ? "Unavailable"

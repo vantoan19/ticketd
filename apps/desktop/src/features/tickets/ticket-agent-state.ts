@@ -74,7 +74,7 @@ export function openAgentChat(
   };
 }
 
-function chatTarget(state: TicketAgentState): ChatTarget | undefined {
+export function chatTarget(state: TicketAgentState): ChatTarget | undefined {
   if (state.kind === "request") return state.target;
   if (state.kind === "interrupted") {
     const first = state.agents[0];
@@ -86,6 +86,40 @@ function chatTarget(state: TicketAgentState): ChatTarget | undefined {
   }
   const chat = state.chat;
   return chat && { chatId: chat.id, retention: chat.retention };
+}
+
+/** True only when every agent/Chat represented by `state` belongs to `chatId`. */
+export function isSolelyInspectingChat(
+  state: TicketAgentState,
+  chatId: string | null,
+): boolean {
+  if (!chatId) return false;
+  switch (state.kind) {
+    case "request":
+      return (
+        state.target.chatId === chatId &&
+        (!state.agent || state.agent.chat_id === chatId) &&
+        (!state.chat || state.chat.id === chatId)
+      );
+    case "stopped":
+    case "silent":
+      return state.chat.id === chatId;
+    case "interrupted":
+      return (
+        state.agents.length > 0 &&
+        state.agents.every((agent) => agent.chat_id === chatId)
+      );
+    case "working": {
+      const allAgents = [...state.agents, ...(state.interrupted ?? [])];
+      if (allAgents.length > 0) {
+        return (
+          allAgents.every((agent) => agent.chat_id === chatId) &&
+          (!state.chat || state.chat.id === chatId)
+        );
+      }
+      return state.chat?.id === chatId;
+    }
+  }
 }
 
 /** O is scoped to the open Ticket, including its compact header. */

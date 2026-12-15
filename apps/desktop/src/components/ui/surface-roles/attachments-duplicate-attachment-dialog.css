@@ -1,0 +1,44 @@
+.dialog-shell-body:has(.duplicate-attachment-layout),
+.duplicate-attachment-candidates {
+  border-block-start: 1px solid var(--group-hairline);
+}
+
+.dialog-shell-form:has(.duplicate-attachment-status) > .dialog-shell-footer {
+  background: var(--muted);
+}
+
+.duplicate-attachment-radio {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--muted-foreground);
+}
+
+.duplicate-attachment-option[data-state="checked"] .duplicate-attachment-radio {
+  box-shadow: inset 0 0 0 5px var(--ring);
+}
+
+.duplicate-attachment-layout button:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (min-width: 640px) {
+  .duplicate-attachment-candidates {
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--group-hairline);
+  }
+}
+
+@media (forced-colors: active) {
+  /* Forced colors remove box shadows; the border widths distinguish selection. */
+  .duplicate-attachment-radio {
+    border: 1px solid ButtonText;
+  }
+
+  .duplicate-attachment-option[data-state="checked"]
+    .duplicate-attachment-radio {
+    border-width: 5px;
+  }
+
+  .duplicate-attachment-option:disabled .duplicate-attachment-radio {
+    border-color: GrayText;
+  }
+}

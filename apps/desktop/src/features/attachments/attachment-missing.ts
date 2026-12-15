@@ -12,24 +12,34 @@ import { cardWorkspace, readCardPreview } from "./card-preview";
 export function useMissing(file: Attachment, wanted: boolean): boolean {
   const asks =
     file.kind === "local_snapshot" && !file.quarantined && !purged(file);
-  const [found, setFound] = useState<{ id: string; missing: boolean } | null>(
-    null,
-  );
+  const { id, locator } = file;
+  const [found, setFound] = useState<{
+    id: string;
+    locator: string;
+    missing: boolean;
+  } | null>(null);
   useEffect(() => {
     if (!wanted || !asks) return;
     let current = true;
     void (async () => {
       const workspace = await cardWorkspace();
-      const info = await readCardPreview(workspace, file.id);
+      const info = await readCardPreview(workspace, id, locator);
       if (current)
         setFound({
-          id: file.id,
+          id,
+          locator,
           missing: info.status === "missing" || info.status === "incomplete",
         });
     })().catch(() => {});
     return () => {
       current = false;
     };
-  }, [wanted, asks, file.id]);
-  return wanted && asks && found?.id === file.id && found.missing;
+  }, [wanted, asks, id, locator]);
+  return (
+    wanted &&
+    asks &&
+    found?.id === id &&
+    found.locator === locator &&
+    found.missing
+  );
 }

@@ -10,14 +10,10 @@
 .chat-report-row > svg {
   flex: none;
 }
-/* The chevron shows on hover, focus or while open. */
-.chat-report-row .chat-chevron,
+/* The plan control swaps its leading icon for the disclosure chevron. */
 .chat-plan-pill .chat-chevron {
   visibility: hidden;
 }
-.chat-report-row:hover .chat-chevron,
-.chat-report-row:focus-visible .chat-chevron,
-.chat-report-row[aria-expanded="true"] .chat-chevron,
 .chat-plan-pill:hover .chat-chevron,
 .chat-plan-pill:focus-visible .chat-chevron,
 .chat-plan-pill[aria-expanded="true"] .chat-chevron {

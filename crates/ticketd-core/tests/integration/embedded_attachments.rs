@@ -349,7 +349,7 @@ fn broken_existing_links_remain_editable_but_new_links_require_completed_bytes()
 #[test]
 fn restore_review_requires_the_workspace_identity_and_reference_index() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     for object in [
         "attachment_workspace",
         "embedded_attachments",

@@ -617,7 +617,8 @@ fn desktop_picker_uses_pkce_validated_callback_and_reuses_only_the_same_account_
         select_native(&DifferentAccount).connection_id
     );
     let dir = tempfile::tempdir().unwrap();
-    let workspace = ticketd_core::Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace =
+        ticketd_core::Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let backup = dir.path().join("backup.sqlite3");
     workspace.backup(&backup).unwrap();
     let exported = workspace.export().unwrap().to_string();

@@ -102,6 +102,8 @@ test("compact and sm buttons size icons to 14px while default and icon-only butt
     "compact-caption",
     "compact-wrap",
     "compact-responsive",
+    "quiet",
+    "icon-quiet",
     "sm",
   ] as const) {
     rerender(

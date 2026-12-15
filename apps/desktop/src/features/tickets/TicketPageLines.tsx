@@ -7,6 +7,7 @@ import {
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useCopyText } from "@/components/ui/use-copy-text";
 import { RecordLink } from "@/components/ui/record-link";
+import { Reference } from "@/components/ui/reference";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { Ticket } from "@/lib/api/client";
 import { historyClient } from "@/lib/api/history";
@@ -68,8 +69,9 @@ export function TicketParentLine({
           aria-label={`${parent.reference} ${parent.title}${parent.trashed ? ", in Trash" : ""}`}
           onClick={() => select(parent.reference)}
         >
-          <span aria-hidden="true">↰ </span>
-          {parent.reference} {parent.title}
+          <span aria-hidden="true">↰</span>
+          <Reference>{parent.reference}</Reference>
+          <span data-slot="record-title">{parent.title}</span>
         </RecordLink>
       </ContextMenuTarget>
     </div>

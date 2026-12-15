@@ -45,7 +45,10 @@ import {
   type Draft,
 } from "@/features/settings/sources/config-values";
 import { SourceRepositoryRoutes } from "@/features/settings/sources/SourceRepositoryRoutes";
-import { SIGNED_OUT } from "@/features/settings/sources/source-rows";
+import {
+  isExtensionLatched,
+  SIGNED_OUT,
+} from "@/features/settings/sources/source-rows";
 import { SourcePreview } from "@/features/settings/sources/SourcePreview";
 import { useNow } from "@/lib/use-now";
 import { formatDateTime } from "@/lib/format";
@@ -260,7 +263,6 @@ export function SourceCard({
     verifiedCredential &&
     (schedule.healthReadFailure ?? 0) >= verifiedCredential.read;
   const lastRefreshed = health?.last_refreshed_at;
-  const retry = health?.error?.code === "extension_crash_limit";
   const syncing =
     health === undefined ||
     health.health === "synced" ||
@@ -457,6 +459,7 @@ export function SourceCard({
   const outcome = connectionId
     ? refreshes.outcomes.get(connectionId)
     : undefined;
+  const retry = isExtensionLatched(outcome?.error?.code ?? health?.error?.code);
   const progress =
     runningSync === undefined ? activeSync?.progress : runningSync;
   const progressLabel = progress

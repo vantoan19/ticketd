@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { LatestUpdate } from "./LatestUpdate";
+import { Timeline } from "@/components/ui/timeline";
+import { LatestUpdate, LatestUpdateSpineNode } from "./LatestUpdate";
 import { OpenTicketFor } from "./open-ticket/parts/activity-testing";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -67,4 +68,32 @@ test("a hidden page reads nothing until it is shown", async () => {
   );
   await screen.findByText("No update reported");
   expect(bridge.invoke).toHaveBeenCalledTimes(1);
+});
+
+test("LatestUpdateSpineNode renders on the 1px spine and jumps back up when clicked", () => {
+  const onJump = vi.fn();
+  render(
+    <Timeline variant="spine" aria-label="Activity timeline">
+      <LatestUpdateSpineNode
+        update={{
+          activity_id: "u-1",
+          brief: { text: "Verified failover", truncated: false },
+          reported_at: "2026-12-08T09:00:00Z",
+          updated_at: "2026-12-08T09:00:00Z",
+          editing_agent: "Claude Code",
+          supporting_document_id: null,
+        }}
+        author="Claude Code"
+        onJump={onJump}
+      />
+    </Timeline>,
+  );
+
+  const button = screen.getByRole("button", {
+    name: /Latest update from Claude Code · shown above/,
+  });
+  expect(button.closest('[data-slot="spine-row"]')).not.toBeNull();
+  expect(button.closest('[data-update-id="u-1"]')).not.toBeNull();
+  fireEvent.click(button);
+  expect(onJump).toHaveBeenCalledTimes(1);
 });

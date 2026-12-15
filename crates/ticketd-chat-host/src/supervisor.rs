@@ -241,6 +241,7 @@ struct FinishedOpen {
 
 struct Runtime {
     generation: RuntimeGeneration,
+    execution_folder: String,
     worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
     /// Unique per process, so record IDs derived from native IDs never collide with
     /// those of an earlier runtime or an earlier run of ticketd.
@@ -283,6 +284,7 @@ enum QueueStart {
 
 struct Opening {
     generation: RuntimeGeneration,
+    execution_folder: String,
     worktree_use: Option<ticketd_core::ManagedWorktreeUse>,
     origin: ChatSessionOrigin,
     native_session: Option<NativeSessionId>,
@@ -350,6 +352,29 @@ enum DirectSend {
 struct PendingInput {
     id: String,
     requires_link_context: bool,
+    /// A command starts a turn of its own, so it is never steered into the one running.
+    slash_command: bool,
+}
+
+/// A steer the harness has not confirmed: the words it carried and the turn it joined.
+/// An answer, a turn's list of submissions or a refusal settles it, and so does the end
+/// of that turn: only the turn it joined can say what became of it.
+struct SteerInFlight {
+    text: String,
+    turn: NativeTurnId,
+    /// The write went through and nothing has answered it.
+    written: bool,
+}
+
+/// The start of the person's words, short enough to quote in a notice.
+fn notice_excerpt(text: &str) -> String {
+    text.trim().chars().take(60).collect()
+}
+
+/// Whether the person's words are a harness command (`/compact`), which starts a turn of
+/// its own and is never steered into the one running.
+fn is_slash_command(text: &str) -> bool {
+    text.trim_start().starts_with('/')
 }
 
 enum DispatchProgress {
@@ -502,6 +527,8 @@ pub(crate) struct Supervisor {
     dispatching: Option<Dispatch>,
     /// A new turn that was written with no acknowledgment or turn seen yet.
     unconfirmed_start: Option<String>,
+    /// Steers handed to the adapter and not settled yet, by attempt.
+    steers: HashMap<String, SteerInFlight>,
     /// What the adapter reported about how the turn it names is ending, until its
     /// `TurnEnded` arrives.
     turn_evidence: Option<(NativeTurnId, TurnEvidence)>,
@@ -723,6 +750,7 @@ impl Supervisor {
             opening: None,
             dispatching: None,
             unconfirmed_start: None,
+            steers: HashMap::new(),
             turn_evidence: None,
             unconfirmed_deadline: None,
             active: None,
@@ -891,7 +919,7 @@ impl Supervisor {
             if !self.saving() {
                 self.send_held_settings();
             }
-            self.pump();
+            self.pump().await;
             // Dispatch preparation can fail without sending anything that would wake us.
             self.stop_if_storage_failed().await;
             self.publish();
@@ -2079,7 +2107,9 @@ impl Supervisor {
         if mode == SendMode::Auto
             && let Some(message) = &receipt.message
         {
-            self.schedule_saved(message, self.active.is_none() || can_steer);
+            // A command starts a turn of its own: during a turn it waits in the queue.
+            let steers = can_steer && !is_slash_command(&message.text);
+            self.schedule_saved(message, self.active.is_none() || steers);
         }
         Ok(receipt)
     }
@@ -2096,6 +2126,7 @@ impl Supervisor {
         PendingInput {
             id: message.id.clone(),
             requires_link_context: message.requires_link_context && self.context.is_some(),
+            slash_command: is_slash_command(&message.text),
         }
     }
 
@@ -2104,7 +2135,9 @@ impl Supervisor {
     }
 
     fn waits_for_new_turn(&self, input: &PendingInput, intent: DirectSend) -> bool {
-        intent == DirectSend::AfterTurn || (input.requires_link_context && self.context_pending())
+        intent == DirectSend::AfterTurn
+            || (intent == DirectSend::Auto && input.slash_command)
+            || (input.requires_link_context && self.context_pending())
     }
 
     fn context_pending(&self) -> bool {
@@ -2370,6 +2403,37 @@ impl Supervisor {
                 .any(|file| file.media_type.starts_with("image/"))
         {
             return Err(Refusal::ImageInputUnsupported.attachment_error().into());
+        }
+        if self.active.is_some() {
+            let reason = if is_slash_command(&queued.text) {
+                Some("a command starts a turn of its own")
+            } else if queued.requires_link_context
+                && self.context.is_some()
+                && self.context_pending()
+            {
+                Some("it links records the agent has not been given yet")
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                // Nothing is written mid-turn. The input stays on its queue card, and the
+                // person's "send now" is kept for the next turn, which it starts alone.
+                let words = notice_excerpt(&queued.text);
+                self.notice(format!(
+                    "refused_steer: \"{words}\" was not sent into the running turn because \
+                     {reason}. It stays queued and goes as a new turn after this one."
+                ));
+                let input = self.pending_input(&queued);
+                match self
+                    .direct
+                    .iter_mut()
+                    .find(|(pending, _)| pending.id == message_id)
+                {
+                    Some((_, intent)) => *intent = DirectSend::AfterTurn,
+                    None => self.direct.push_back((input, DirectSend::AfterTurn)),
+                }
+                return Ok(());
+            }
         }
         self.confirm_permission_restart_cleanup().await?;
         self.prepared_queue_edits.remove(&message_id);
@@ -3074,6 +3138,8 @@ impl Supervisor {
         self.resend = Some(PendingInput {
             id: message_id,
             requires_link_context,
+            // A resend goes alone, as a new turn.
+            slash_command: false,
         });
         if requires_link_context && !self.context_pending() {
             self.refresh_context(ContextRefreshScope::LinkedInput);
@@ -3304,20 +3370,28 @@ impl Supervisor {
         })
     }
 
+    fn preserve_model_and_effort_for_reopen(&mut self) {
+        let Some(settings) = self
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.settings.as_ref())
+        else {
+            return;
+        };
+        self.start_settings.model = settings
+            .model
+            .as_ref()
+            .and_then(|model| model.current.clone());
+        self.start_settings.effort = settings
+            .effort
+            .as_ref()
+            .and_then(|effort| effort.current.clone());
+    }
+
     async fn reopen_for_permission(&mut self, value: String) {
+        // The replacement opens with the last confirmed settings and any later picks.
+        self.preserve_model_and_effort_for_reopen();
         if let Some(runtime) = &self.runtime {
-            // Resuming restores native history. The replacement must open with the
-            // settings the harness last confirmed, overlaid with any later picks.
-            if let Some(settings) = &runtime.settings {
-                self.start_settings.model = settings
-                    .model
-                    .as_ref()
-                    .and_then(|model| model.current.clone());
-                self.start_settings.effort = settings
-                    .effort
-                    .as_ref()
-                    .and_then(|effort| effort.current.clone());
-            }
             let mut model_changed = false;
             let mut effort_picked = false;
             for change in &runtime.setting_changes {
@@ -3576,6 +3650,7 @@ impl Supervisor {
         );
         self.opening = Some(Opening {
             generation,
+            execution_folder: chat.execution_folder.clone(),
             worktree_use,
             origin,
             native_session,
@@ -3607,6 +3682,14 @@ impl Supervisor {
     /// Stops the owned runtime with bounded cleanup and records that contact ended.
     /// Returns why cleanup could not be confirmed, if it could not.
     async fn stop_runtime(&mut self, why: StopReason) -> Option<String> {
+        self.stop_runtime_inner(why, false).await
+    }
+
+    async fn stop_runtime_inner(
+        &mut self,
+        why: StopReason,
+        retain_on_unconfirmed: bool,
+    ) -> Option<String> {
         if self.lifecycle.has_retired_permission_runtime(&self.chat_id) {
             return self
                 .lifecycle
@@ -3617,7 +3700,7 @@ impl Supervisor {
         // meanwhile is recorded as ticketd's stop and not as the person's.
         let before = self.shut_down_for.replace(why);
         self.closing = true;
-        let unconfirmed = self.close_runtime(why).await;
+        let unconfirmed = self.close_runtime(why, retain_on_unconfirmed).await;
         self.closing = false;
         if !self.shutting_down {
             self.shut_down_for = before;
@@ -3638,7 +3721,11 @@ impl Supervisor {
         self.lifecycle.serving()
     }
 
-    async fn close_runtime(&mut self, why: StopReason) -> Option<String> {
+    async fn close_runtime(
+        &mut self,
+        why: StopReason,
+        retain_on_unconfirmed: bool,
+    ) -> Option<String> {
         self.record(Vec::new());
         let deadline = Instant::now() + CLOSE_TIMEOUT;
         while self.opening.is_some() {
@@ -3762,7 +3849,8 @@ impl Supervisor {
         }
         self.runtime_gone(ending, false);
         if let Some(reason) = &unconfirmed {
-            let retired = permission_restart
+            let retired = retain_on_unconfirmed
+                || permission_restart
                 || self.stopping_for_person.is_some()
                 || self.unattended.is_some()
                 || worktree_use.is_some();
@@ -3829,6 +3917,7 @@ impl Supervisor {
             });
         let _ = self.settle_runtime_loss();
         self.unconfirmed_start = None;
+        self.settle_unconfirmed_steers("contact with the harness was lost", None);
         self.turn_evidence = None;
         self.unconfirmed_deadline = None;
         self.refreshing = None;
@@ -3928,7 +4017,7 @@ impl Supervisor {
     /// Dispatches the next input when nothing else is in flight. Input the person just
     /// sent goes first; queued input follows only while a runtime is live and the queue
     /// is not paused, so viewing or restoring a Chat never starts work.
-    fn pump(&mut self) {
+    async fn pump(&mut self) {
         self.wake_polled = Instant::now();
         if let Some(ContextRefresh::RetryAt { armed, .. }) = &mut self.refreshing {
             *armed = false;
@@ -4013,6 +4102,14 @@ impl Supervisor {
             self.direct.clear();
             self.prepared_queue_edits.clear();
             self.resend = None;
+            return;
+        }
+        let folder_changed = self
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.execution_folder != chat.execution_folder);
+        if folder_changed && !idle {
+            // An accepted Turn keeps its directory. Input waits for the replacement.
             return;
         }
         if !idle && self.steering().is_none() {
@@ -4151,6 +4248,22 @@ impl Supervisor {
             }
             if self.refreshing.is_some() && input.requires_link_context {
                 self.arm_context_retry();
+                return;
+            }
+            if folder_changed {
+                // Closing also ends background work. Wait until an eligible input
+                // needs the recovered folder, then close before resuming there.
+                self.preserve_model_and_effort_for_reopen();
+                let direct = std::mem::take(&mut self.direct);
+                let resend = self.resend.take();
+                let saved_reply = self.saved_reply.take();
+                self.stop_runtime_inner(StopReason::ExplicitResume, true)
+                    .await;
+                self.direct = direct;
+                self.resend = resend;
+                self.saved_reply = saved_reply;
+                self.queue_start.get_or_insert(QueueStart::Person);
+                self.queue_read_retry_at = Some(Instant::now());
                 return;
             }
             let direct = if resend.is_some() {
@@ -4385,6 +4498,16 @@ impl Supervisor {
                 link_context,
                 workflow_guide_title: guide_title,
             });
+        }
+        if let (false, Some(active)) = (starts_turn, &self.active) {
+            self.steers.insert(
+                attempt.clone(),
+                SteerInFlight {
+                    text: message.text.clone(),
+                    turn: active.native.clone(),
+                    written: false,
+                },
+            );
         }
         self.dispatching = Some(Dispatch {
             attempt,
@@ -4744,6 +4867,7 @@ impl Supervisor {
                     };
                 self.runtime = Some(Runtime {
                     generation,
+                    execution_folder: opening.execution_folder,
                     worktree_use: opening.worktree_use,
                     run: Uuid::new_v4().to_string(),
                     handle: opened.runtime,
@@ -4901,6 +5025,10 @@ impl Supervisor {
             self.on_wake_dispatched(attempt_id, current, outcome);
             return;
         }
+        // Only a written steer with no answer stays open; every other outcome settles it.
+        if !(current && matches!(outcome, DispatchOutcome::Written)) {
+            self.steers.remove(&attempt_id);
+        }
         match outcome {
             DispatchOutcome::NotSent(refusal) => {
                 let detail = refusal.reason().to_owned();
@@ -4931,6 +5059,19 @@ impl Supervisor {
                 self.not_accepted(dispatch, current, reason);
             }
             DispatchOutcome::Written => {
+                if current && !dispatch.starts_turn {
+                    // The turn the steer joined can have ended before this was handled.
+                    let ended = self.steers.get(&attempt_id).is_some_and(|steer| {
+                        self.active
+                            .as_ref()
+                            .is_none_or(|active| active.native != steer.turn)
+                    });
+                    if ended {
+                        self.settle_unconfirmed_steers("the turn ended", Some(&attempt_id));
+                    } else if let Some(steer) = self.steers.get_mut(&attempt_id) {
+                        steer.written = true;
+                    }
+                }
                 if current && dispatch.starts_turn && self.active.is_none() {
                     self.unconfirmed_start = Some(attempt_id);
                     self.unconfirmed_deadline =
@@ -4990,6 +5131,51 @@ impl Supervisor {
             if current {
                 self.pause(ChatProblem::DispatchRefused { detail });
             }
+        }
+    }
+
+    /// A turn ended, or contact was lost, while steers sent into it had no answer. The
+    /// harness may or may not have taken them, so they are recorded as uncertain, never
+    /// sent again by ticketd, and the person is told which ones to decide about.
+    ///
+    /// `only` limits this to one steer. A stop settles the steers of the turn it stopped,
+    /// written or not, since it can come before a write's outcome. A turn that ended on
+    /// its own settles the written ones; the rest settle when their write outcome shows
+    /// the turn was over. A steer belongs to the turn it joined, never to a later stop.
+    fn settle_unconfirmed_steers(&mut self, cause: &str, only: Option<&str>) {
+        self.settle_steers(cause, |attempt_id, _| {
+            only.is_none_or(|only| only == attempt_id)
+        });
+    }
+
+    fn settle_turn_steers(&mut self, cause: &str, turn: &NativeTurnId, written_only: bool) {
+        self.settle_steers(cause, |_, steer| {
+            steer.turn == *turn && (steer.written || !written_only)
+        });
+    }
+
+    fn settle_steers(&mut self, cause: &str, settles: impl Fn(&str, &SteerInFlight) -> bool) {
+        let mut open: Vec<String> = self
+            .steers
+            .iter()
+            .filter(|(attempt_id, steer)| settles(attempt_id, steer))
+            .map(|(attempt_id, _)| attempt_id.clone())
+            .collect();
+        open.sort();
+        for attempt_id in open {
+            let Some(steer) = self.steers.remove(&attempt_id) else {
+                continue;
+            };
+            let detail = format!("{cause} before the harness confirmed this steer");
+            self.record(vec![ChatObservation::SubmissionUncertain {
+                attempt_id,
+                detail: Some(detail),
+            }]);
+            let words = notice_excerpt(&steer.text);
+            self.notice(format!(
+                "The steer \"{words}\" may not have reached the harness when {cause}. It was \
+                 not sent again; send it again if you still want it."
+            ));
         }
     }
 
@@ -5161,6 +5347,7 @@ impl Supervisor {
                 evidence,
             } => {
                 let attempt_id = submission.0;
+                self.steers.remove(&attempt_id);
                 let unconfirmed = self.unconfirmed_start.as_ref() == Some(&attempt_id);
                 if unconfirmed {
                     self.unconfirmed_start = None;
@@ -5611,6 +5798,7 @@ impl Supervisor {
                 let receipt =
                     is_active.then(|| self.persistence.receipt_reader.capture(turn_id.clone()));
                 for submission in submissions {
+                    self.steers.remove(&submission.0);
                     if self.unconfirmed_start.as_ref() == Some(&submission.0) {
                         self.unconfirmed_start = None;
                     }
@@ -5676,6 +5864,11 @@ impl Supervisor {
                 self.text.retain(|buffer| buffer.turn_id != turn_id);
                 self.interactions
                     .retain(|_, live| live.turn_id.as_ref() != Some(&turn_id));
+                if stopped {
+                    self.settle_turn_steers("the turn was stopped", &turn, false);
+                } else {
+                    self.settle_turn_steers("the turn ended", &turn, true);
+                }
                 if is_active {
                     // A sub-agent in the foreground ended with its turn. When the person
                     // stopped the turn, every sub-agent still running was stopped with it.
@@ -6182,6 +6375,14 @@ impl Supervisor {
                 _ => None,
             },
             steering: self.active.as_ref().and_then(|_| self.steering()),
+            steering_interrupts_tools: self.active.is_some()
+                && self.runtime.as_ref().is_some_and(|runtime| {
+                    runtime
+                        .capabilities
+                        .steering
+                        .behavior()
+                        .is_some_and(|steering| steering.interrupts_tools)
+                }),
             steering_images_refused: self.active.is_some() && self.images_refused(true),
             delivery_unconfirmed: self.unconfirmed_start.is_some(),
             saving: self.saving(),
@@ -6733,7 +6934,7 @@ mod tests {
             Err(Error::NoDataDirectory)
         });
         supervisor.unpublished = true;
-        supervisor.pump();
+        supervisor.pump().await;
         let (late, _) = supervisor.attach(None, false).unwrap();
         let start = late.snapshot.items.first().unwrap().position();
         let (resynced, _) = supervisor.attach(Some(start), false).unwrap();
@@ -7184,7 +7385,7 @@ mod tests {
             request: Uuid::new_v4(),
             context: Ok(Some("old links".to_owned())),
         });
-        supervisor.pump();
+        supervisor.pump().await;
         assert!(supervisor.dispatching.is_none());
         assert_eq!(supervisor.refreshing, reading);
 
@@ -7193,7 +7394,7 @@ mod tests {
             request: latest,
             context: Ok(Some("new links".to_owned())),
         });
-        supervisor.pump();
+        supervisor.pump().await;
         assert_eq!(
             supervisor.pending_link_context().map(Arc::as_ref),
             Some("new links")
@@ -7414,7 +7615,7 @@ mod tests {
         supervisor
             .send(None, "reply", SendMode::Auto, &[], None)
             .unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         supervisor.dispatching.as_mut().unwrap().early_rejection =
             Some("harness rejected the request".to_owned());
         let latest = Uuid::new_v4();
@@ -7434,7 +7635,7 @@ mod tests {
 
         supervisor.wait_for_save().await.unwrap();
         supervisor.resume_queue().await.unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         assert_eq!(
             supervisor.pending_link_context().map(Arc::as_ref),
             Some("new links")
@@ -7474,7 +7675,7 @@ mod tests {
         assert_eq!(
             timeout(
                 CLOSE_TIMEOUT,
-                supervisor.close_runtime(StopReason::TurnedOff)
+                supervisor.close_runtime(StopReason::TurnedOff, false)
             )
             .await
             .unwrap(),
@@ -7518,7 +7719,7 @@ mod tests {
         tokio::time::advance(WAKE_SETTLE).await;
         supervisor.on_timer();
         supervisor.wait_for_save().await.unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -7584,7 +7785,7 @@ mod tests {
         let input = supervisor
             .send(None, "first", SendMode::Auto, &[], None)
             .unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         let first_attempt = supervisor.dispatching.as_ref().unwrap().attempt.clone();
 
         for _ in 0..MAX_PENDING_CONTEXTS {
@@ -7593,7 +7794,7 @@ mod tests {
             supervisor.on_timer();
             supervisor.wait_for_save().await.unwrap();
             supervisor.request_resend(input.id.clone()).await.unwrap();
-            supervisor.pump();
+            supervisor.pump().await;
             assert!(supervisor.dispatching.is_some());
         }
         assert_eq!(supervisor.pending_contexts.len(), MAX_PENDING_CONTEXTS);
@@ -7613,7 +7814,7 @@ mod tests {
         supervisor
             .send(None, "second", SendMode::Auto, &[], None)
             .unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         let first_turn = NativeTurnId::new("first");
         supervisor.on_event(Some(RuntimeEvent {
             generation,
@@ -7683,7 +7884,7 @@ mod tests {
             let original = supervisor
                 .send(None, "first", SendMode::Auto, &[], None)
                 .unwrap();
-            supervisor.pump();
+            supervisor.pump().await;
             let first_attempt = supervisor.dispatching.as_ref().unwrap().attempt.clone();
             supervisor.on_dispatched(DispatchOutcome::Written);
             tokio::time::advance(DELIVERY_CONFIRMATION_TIMEOUT).await;
@@ -7695,7 +7896,7 @@ mod tests {
             supervisor
                 .send(None, "second", SendMode::Auto, &[], None)
                 .unwrap();
-            supervisor.pump();
+            supervisor.pump().await;
             let later_attempt = supervisor.dispatching.as_ref().unwrap().attempt.clone();
             let first = NativeTurnId::new("first");
             let later = NativeTurnId::new("second");
@@ -7810,12 +8011,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, _chat) = supervisor(dir.path().join("workspace.sqlite3"));
         supervisor.wake_after = Some(Instant::now() + WAKE_SETTLE);
-        supervisor.pump();
+        supervisor.pump().await;
         // The deadline passes between the pump's look and the next wait.
         tokio::time::advance(WAKE_SETTLE).await;
         assert_eq!(supervisor.next_timer(), supervisor.wake_after);
         // Once looked at again and still blocked, it does not keep waking the loop.
-        supervisor.pump();
+        supervisor.pump().await;
         assert_ne!(supervisor.next_timer(), supervisor.wake_after);
     }
 
@@ -8450,7 +8651,7 @@ mod tests {
         assert!(!live.waking);
 
         supervisor.resume_queue().await.unwrap();
-        supervisor.pump();
+        supervisor.pump().await;
         assert!(supervisor.dispatching.is_some());
         assert_eq!(supervisor.live().activity, Activity::Working);
     }
@@ -8602,7 +8803,7 @@ mod tests {
         })
         .await;
 
-        let unconfirmed = supervisor.close_runtime(StopReason::TurnedOff).await;
+        let unconfirmed = supervisor.close_runtime(StopReason::TurnedOff, false).await;
         supervisor.wait_for_save().await.unwrap();
 
         // The retained handle was closed, found not to have exited, and nothing claims

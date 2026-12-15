@@ -31,6 +31,7 @@ export function useLinkedWork() {
   const { record: ticket, changed } = useOpenTicket();
   const read = useOpenTicket("linkedWork");
   const [linking, setLinking] = useState<AddableKind | null>(null);
+  const linkOpener = useRef<HTMLButtonElement | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState<FailureDescription | null>(null);
@@ -155,7 +156,11 @@ export function useLinkedWork() {
     retry,
     changed,
     linking,
-    openLink: (kind: AddableKind = "related") => setLinking(kind),
+    linkOpener,
+    openLink: (kind: AddableKind = "related", opener?: HTMLButtonElement) => {
+      linkOpener.current = opener ?? null;
+      setLinking(kind);
+    },
     closeLink: () => setLinking(null),
     reviewing,
     setReviewing,

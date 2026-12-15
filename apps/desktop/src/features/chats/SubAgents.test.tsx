@@ -724,11 +724,13 @@ test("Main Chat linked chips render Plans and Tickets uniformly without auto bad
   };
   const client = await open(chat);
   const removeSpy = vi.spyOn(client, "removeLink");
-  const group = screen
-    .getAllByRole("group", { name: "Linked records" })
-    .find((element) => element.closest(".chat-linked"));
-  expect(group).toBeTruthy();
-  if (!group) throw new Error("expected header Linked records group");
+  fireEvent.click(screen.getByRole("button", { name: /^Autonomous linking/ }));
+  const contextDialog = await screen.findByRole("dialog", {
+    name: "Chat context",
+  });
+  const group = within(contextDialog).getByRole("group", {
+    name: "Linked records",
+  });
   const planChip = within(group).getByRole("button", {
     name: "Open the Plan Autonomous linking",
   });

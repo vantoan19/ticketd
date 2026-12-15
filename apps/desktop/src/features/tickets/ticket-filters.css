@@ -24,6 +24,9 @@
   flex: 0 1 auto;
   min-width: 0;
 }
+.filter-chips[data-measuring] > [data-filter-chip] {
+  flex-shrink: 0;
+}
 .filter-chips-tail {
   display: flex;
   flex: none;

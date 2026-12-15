@@ -2,9 +2,9 @@
 //! shared manifest describes them, so a device can list an Attachment it has
 //! not downloaded and check the bytes when it does.
 //!
-//! A managed Attachment is an immutable snapshot, so its bytes are written
-//! once. Only its display name can change afterwards. Attachments that
-//! reference a file elsewhere are not synced.
+//! Managed Attachments sync their original bytes and immutable revision
+//! payloads, while their shared identity and display name may outlive any
+//! one revision. Attachments that reference a file elsewhere are not synced.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,13 +18,21 @@ use super::{
     engine::{notify, touch},
     remote::{RemoteError, RemoteKey, RemoteKind, RemoteStorage, digest},
 };
-use crate::{Error, Workspace, attachments};
+use crate::attachment_revisions::merge;
+use crate::{Attachment, AttachmentPurgeState, Error, Workspace, attachments, write_scope};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(super) mod manifest_pages;
+mod revisions;
+
 /// The id of the manifest file, beside the device registry.
 pub(super) const MANIFEST: &str = "attachments";
+pub(super) const HISTORY_FORMAT: u64 = 2;
+pub(super) const RETENTION_FORMAT: u64 = 3;
+pub(super) const MERGE_FORMAT: u64 = 4;
+const MANIFEST_FORMAT: u64 = manifest_pages::FORMAT;
 /// How many received bytes pass between two saved progress values. Small, so
 /// that a slow transfer still shows as moving to whoever waits for it.
 // ponytail: progress moves as the storage hands bytes over (Drive: 256 KiB
@@ -62,6 +70,10 @@ struct Entry {
 struct Manifest {
     #[serde(default)]
     attachments: BTreeMap<String, Entry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    histories: BTreeMap<String, revisions::ManifestHistory>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    merges: BTreeMap<String, serde_json::Value>,
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
 }
@@ -107,30 +119,80 @@ fn usable(id: &str, entry: &Entry) -> bool {
         && i64::try_from(entry.size).is_ok()
 }
 
-/// Managed Attachments held here that the storage does not hold yet.
-/// One whose bytes could not be read here is reported by a
-/// notice instead, and is listed only for `retrying`.
-fn awaiting_upload(connection: &Connection, retrying: bool) -> Result<Vec<SyncItem>, Error> {
-    let mut statement = connection.prepare(
-        "SELECT id, display_name, size_bytes FROM attachments WHERE kind = 'local_snapshot' AND quarantined = 0 AND purge_state = 'retained'
-         AND id NOT IN (SELECT id FROM sync_attachments WHERE NOT (?1 AND failed IS ?2 AND version IS NULL)) ORDER BY rowid",
-    )?;
+fn merge_key(merge: &merge::Merge) -> String {
+    format!("{}:{}", merge.target_id, merge.revision_id)
+}
+
+fn readable_merge(manifest: &Manifest, value: &serde_json::Value) -> Option<merge::Merge> {
+    let merge: merge::Merge = serde_json::from_value(value.clone()).ok()?;
+    if !merge.valid() {
+        return None;
+    }
+    let has_kept = |file: &str, version: &str| {
+        manifest
+            .histories
+            .get(file)
+            .and_then(revisions::ManifestHistory::readable)
+            .is_some_and(|history| history.has_kept_payload(version))
+    };
+    (has_kept(&merge.source.id, &merge.frozen_revision)
+        && has_kept(&merge.target_id, &merge.revision_id))
+    .then_some(merge)
+}
+
+fn attachment_exists(connection: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1 AND kind='local_snapshot')",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Legacy transfer writes only original locators. Status also lists new files
+/// awaiting publication through history, unless the cached manifest holds them.
+fn awaiting_upload(
+    connection: &Connection,
+    legacy_transfer: bool,
+) -> Result<Vec<Attachment>, Error> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT {} FROM attachments a WHERE a.kind = 'local_snapshot' AND a.quarantined = 0 AND a.purge_state = 'retained'
+         AND (a.locator = a.id || '/bytes/' || a.original_filename OR (NOT ?1 AND NOT EXISTS (
+            SELECT 1 FROM sync_files f WHERE f.kind = 'devices' AND f.id = ?3
+              AND (json_type(f.content, '$.attachments.\"' || a.id || '\"') IS NOT NULL
+                   OR json_type(f.content, '$.histories.\"' || a.id || '\"') IS NOT NULL)
+         )))
+         AND a.id NOT IN (SELECT id FROM sync_attachments WHERE NOT (?1 AND failed IS ?2 AND version IS NULL)) ORDER BY a.rowid",
+        attachments::ATTACHMENT_COLUMNS,
+    ))?;
     Ok(statement
-        .query_map(params![retrying, UNREADABLE_HERE], |row| {
-            Ok(SyncItem {
-                kind: RecordKind::Attachment,
-                id: row.get(0)?,
-                title: row.get(1)?,
-                reference: None,
-                size_bytes: row.get(2)?,
-            })
-        })?
+        .query_map(
+            params![legacy_transfer, UNREADABLE_HERE, MANIFEST],
+            attachments::attachment_row,
+        )?
         .collect::<Result<_, _>>()?)
 }
 
 /// What the status lists as Attachments still to upload.
 pub(super) fn pending_uploads(connection: &Connection) -> Result<Vec<SyncItem>, Error> {
-    awaiting_upload(connection, false)
+    Ok(awaiting_upload(connection, false)?
+        .into_iter()
+        .map(|attachment| SyncItem {
+            kind: RecordKind::Attachment,
+            id: attachment.id,
+            title: attachment.display_name,
+            reference: None,
+            size_bytes: attachment.size_bytes,
+        })
+        .collect())
+}
+
+fn mark_upload_unreadable(connection: &Connection, id: &str) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO sync_attachments (id, sha256, state, failed) VALUES (?1, '', 'downloaded', ?2)
+         ON CONFLICT(id) DO NOTHING",
+        params![id, UNREADABLE_HERE],
+    )?;
+    Ok(())
 }
 
 /// What is downloading now, plus everything not downloaded when downloads are automatic.
@@ -151,6 +213,27 @@ pub(super) fn downloads(
     )?)
 }
 
+struct DownloadReceipt<'a> {
+    id: &'a str,
+    locator: &'a str,
+    sha256: &'a str,
+    version: &'a str,
+}
+
+impl DownloadReceipt<'_> {
+    fn matches(&self, connection: &Connection, state: &str) -> Result<bool, Error> {
+        Ok(connection.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM sync_attachments s JOIN attachments a ON a.id = s.id
+                WHERE s.id = ?1 AND a.locator = ?2 AND s.sha256 = ?3 AND s.version = ?4
+                    AND s.state = ?5 AND a.purge_state = 'retained'
+            )",
+            params![self.id, self.locator, self.sha256, self.version, state],
+            |row| row.get(0),
+        )?)
+    }
+}
+
 /// Writes received bytes to the staged file, hashing them and saving how far
 /// the download is so another connection can show it.
 struct Receiving<'a> {
@@ -159,7 +242,7 @@ struct Receiving<'a> {
     received: u64,
     saved: u64,
     connection: &'a Connection,
-    id: &'a str,
+    receipt: &'a DownloadReceipt<'a>,
     /// Why a write failed here. The storage reports any failed write of its
     /// output as a failure of its own, so this is how a fault of this device
     /// (a full disk) is told from one of the storage.
@@ -187,8 +270,17 @@ impl Receiving<'_> {
             self.saved = self.received;
             self.connection
                 .execute(
-                    "UPDATE sync_attachments SET progress = ?2 WHERE id = ?1",
-                    params![self.id, self.received],
+                    "UPDATE sync_attachments SET progress = ?5
+                     WHERE id = ?1 AND sha256 = ?3 AND version = ?4 AND state = 'downloading'
+                        AND EXISTS(SELECT 1 FROM attachments WHERE id = ?1 AND locator = ?2
+                            AND purge_state = 'retained')",
+                    params![
+                        self.receipt.id,
+                        self.receipt.locator,
+                        self.receipt.sha256,
+                        self.receipt.version,
+                        self.received,
+                    ],
                 )
                 .map_err(std::io::Error::other)?;
         }
@@ -234,9 +326,15 @@ impl Workspace {
             renamed.extend(name.map(|name| ((*id).to_owned(), name)));
         }
 
+        let histories = self.upload_attachment_histories(remote, folder, manifest)?;
+        let local_merges = merge::all(&self.connection)?
+            .into_iter()
+            .map(|merge| Ok((merge_key(&merge), serde_json::to_value(&merge)?)))
+            .collect::<Result<Vec<_>, Error>>()?;
         let mut uploaded = BTreeSet::new();
-        for SyncItem { id, .. } in awaiting_upload(&self.connection, true)? {
-            let attachment = attachments::read_attachment(&self.connection, &id)?;
+        for attachment in awaiting_upload(&self.connection, true)? {
+            // Keep the selected original locator even if Replace moves the current row.
+            let id = &attachment.id;
             let readable = attachments::validate_attachment_bytes(&self.connection, &attachment)
                 .and_then(|path| Ok(File::open(path)?))
                 .and_then(|mut file| {
@@ -250,10 +348,7 @@ impl Workspace {
                 // reported once and tried again by each run, without holding
                 // up the rest or counting as an upload that is on its way.
                 Err(error) => {
-                    self.connection.execute(
-                        "INSERT INTO sync_attachments (id, sha256, state, failed) VALUES (?1, '', 'downloaded', ?2) ON CONFLICT(id) DO NOTHING",
-                        params![id, UNREADABLE_HERE],
-                    )?;
+                    mark_upload_unreadable(&self.connection, id)?;
                     notify(
                         &self.connection,
                         &format!("attachment-here:{id}"),
@@ -281,12 +376,13 @@ impl Workspace {
                 params![id, sha256, stored.version],
             )?;
             touch(&self.connection)?;
-            uploaded.insert(id);
+            uploaded.insert(attachment.id);
         }
 
         let mut statement = self.connection.prepare(
             "SELECT a.id, a.display_name, a.original_filename, a.size_bytes, s.sha256, s.version, a.added_at FROM attachments a JOIN sync_attachments s ON s.id = a.id
-             WHERE s.state = 'downloaded' AND s.version IS NOT NULL AND a.size_bytes IS NOT NULL",
+             WHERE s.state = 'downloaded' AND s.version IS NOT NULL AND a.size_bytes IS NOT NULL
+                AND a.locator = a.id || '/bytes/' || a.original_filename",
         )?;
         let held: Vec<(String, Entry)> = statement
             .query_map([], |row| {
@@ -312,6 +408,15 @@ impl Workspace {
             manifest,
             &mut |manifest: &mut Manifest| {
                 let mut written = false;
+                for (id, history) in &histories {
+                    if let Some(entry) = history.index_entry(id)
+                        && !manifest.attachments.contains_key(id)
+                    {
+                        manifest.attachments.insert(id.clone(), entry.clone());
+                        written = true;
+                    }
+                    written |= history.publish(id, manifest);
+                }
                 for (id, entry) in &held {
                     match manifest.attachments.get_mut(id) {
                         None => {
@@ -327,6 +432,21 @@ impl Workspace {
                                 written = true;
                             }
                         }
+                    }
+                }
+                for (key, value) in &local_merges {
+                    let Some(merge) = readable_merge(manifest, value) else {
+                        continue;
+                    };
+                    let existing = manifest.merges.get(key);
+                    if existing.is_none()
+                        || (merge.undone_at.is_some()
+                            && existing
+                                .and_then(|value| readable_merge(manifest, value))
+                                .is_some_and(|earlier| earlier.undone_at.is_none()))
+                    {
+                        manifest.merges.insert(key.clone(), value.clone());
+                        written = true;
                     }
                 }
                 // A rename is published whether or not the bytes are here.
@@ -355,6 +475,7 @@ impl Workspace {
                         |row| row.get(0),
                     )
                     .optional()?;
+                let history = manifest.histories.get(id).and_then(revisions::ManifestHistory::readable);
                 match local {
                     None => {
                         connection.execute(
@@ -380,11 +501,45 @@ impl Workspace {
                                 params![id, entry.name],
                             )?;
                         }
-                        connection.execute(
-                            "UPDATE sync_attachments SET version = ?2, sha256 = ?3, attempts = 0 WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
-                            params![id, entry.version, entry.sha256],
-                        )?;
+                        if history.is_none() {
+                            connection.execute(
+                                "UPDATE sync_attachments SET version = ?2, sha256 = ?3, state = 'not_downloaded',
+                                    progress = 0, attempts = 0, failed = NULL
+                                 WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
+                                params![id, entry.version, entry.sha256],
+                            )?;
+                        }
                     }
+                }
+            }
+            let mut changed = BTreeSet::new();
+            let mut undone = Vec::new();
+            for merge in manifest.merges.values().filter_map(|value| readable_merge(&manifest, value)) {
+                if !attachment_exists(connection, &merge.source.id)? || !attachment_exists(connection, &merge.target_id)? {
+                    continue;
+                }
+                if merge.store(connection)? {
+                    changed.insert(merge.source.id.clone());
+                    if merge.undone_at.is_some() {
+                        undone.push(merge);
+                    }
+                }
+            }
+            for source in changed {
+                if merge::active(connection, &source)?.is_some() {
+                    merge::clear_tags(connection, &source)?;
+                } else if let Some(last) = undone.iter()
+                    .filter(|merge| merge.source.id == source)
+                    .max_by_key(|merge| (&merge.created_at, &merge.revision_id))
+                {
+                    merge::restore_tags(connection, last)?;
+                }
+            }
+            for (id, history) in &manifest.histories {
+                if manifest.attachments.get(id).is_some_and(|entry| usable(id, entry))
+                    && let Some(history) = history.readable()
+                {
+                    history.apply(connection, id)?;
                 }
             }
             Ok(())
@@ -438,6 +593,7 @@ impl Workspace {
                 Err(error) => return Err(error),
             }
         }
+        self.download_attachment_histories(remote, folder)?;
         failed.map_or(Ok(()), Err)
     }
 
@@ -572,96 +728,110 @@ impl Workspace {
         id: &str,
         wait: bool,
     ) -> Result<(), Error> {
-        let attachment = attachments::read_attachment(&self.connection, id)?;
-        let fetched = self.fetch_bytes(remote, folder, id, &attachment, wait);
-        if let Err(error @ Error::Directory(_)) = &fetched {
-            notify(
-                &self.connection,
-                &format!("attachment-save:{id}"),
-                &SyncNoticeKind::UnreadableFile {
-                    path: format!("attachments/{}", attachment.original_filename),
-                    reason: error.to_string(),
-                },
-            )?;
-        }
-        fetched
-    }
-
-    fn fetch_bytes(
-        &mut self,
-        remote: &dyn RemoteStorage,
-        folder: &str,
-        id: &str,
-        attachment: &attachments::Attachment,
-        wait: bool,
-    ) -> Result<(), Error> {
-        let filename = attachment.original_filename.as_str();
-        let size = attachment.size_bytes.unwrap_or_default();
-        let set = |state: &str| -> Result<(), Error> {
-            self.connection.execute(
-                "UPDATE sync_attachments SET state = ?2, progress = 0 WHERE id = ?1",
-                [id, state],
-            )?;
-            touch(&self.connection)
-        };
-        let root = self.attachment_directory()?;
-        fs::create_dir_all(&root)?;
-        let target = root.join(id);
-        let existing = target.join("bytes").join(filename);
-        let (sha256, version) = loop {
-            type Row = (String, Option<String>, String);
-            let row: Option<Row> = self
-                .connection
-                .query_row(
-                    "SELECT sha256, version, state FROM sync_attachments WHERE id = ?1",
-                    [id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
-            let Some((sha256, version, state)) = row else {
-                return Ok(());
-            };
-            if state == "downloaded" {
-                return Ok(());
-            }
-            if state == "downloading" {
-                if !wait {
-                    return Ok(());
-                }
-                self.await_download(id, &attachment.display_name)?;
+        loop {
+            let attachment = attachments::read_attachment(&self.connection, id)?;
+            let fetched = self.fetch_bytes(remote, folder, &attachment, wait);
+            if matches!(fetched, Ok(false)) && wait {
                 continue;
             }
-            let version = version.ok_or(RemoteError::NotFound)?;
-            if existing.is_file() {
-                // Left by a download that finished just before the app stopped.
-                if digest(&mut File::open(&existing)?)? == (sha256, size) {
-                    return set("downloaded");
-                }
-                let reason = format!(
-                    "'{}' has other content on this device than was uploaded; its files were left as they are",
-                    attachment.display_name
-                );
+            if let Err(error @ Error::Directory(_)) = &fetched {
                 notify(
                     &self.connection,
                     &format!("attachment-save:{id}"),
                     &SyncNoticeKind::UnreadableFile {
-                        path: format!("attachments/{filename}"),
-                        reason: reason.clone(),
+                        path: format!("attachments/{}", attachment.original_filename),
+                        reason: error.to_string(),
                     },
                 )?;
-                return Err(Error::Attachment(reason));
             }
-            // Only one connection gets the row from `not_downloaded`.
-            let claimed = self.connection.execute(
-                "UPDATE sync_attachments SET state = 'downloading', progress = 0 WHERE id = ?1 AND state = 'not_downloaded'",
+            return fetched.map(|_| ());
+        }
+    }
+
+    // A superseded download returns false so an explicit open can fetch the new current bytes.
+    fn fetch_bytes(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        attachment: &attachments::Attachment,
+        wait: bool,
+    ) -> Result<bool, Error> {
+        if attachment.purge_state != AttachmentPurgeState::Retained {
+            return Err(Error::Attachment(
+                crate::attachment_cleanup::purge_unavailable(attachment),
+            ));
+        }
+        let id = attachment.id.as_str();
+        let filename = attachment.original_filename.as_str();
+        let size = attachment.size_bytes.unwrap_or_default();
+
+        type Row = (String, String, Option<String>, String);
+        let row: Option<Row> = self
+            .connection
+            .query_row(
+                "SELECT a.locator, s.sha256, s.version, s.state FROM sync_attachments s
+                 JOIN attachments a ON a.id = s.id WHERE s.id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        let Some((locator, sha256, version, state)) = row else {
+            return Ok(true);
+        };
+        if locator != attachment.locator {
+            return Ok(false);
+        }
+        if state == "downloaded" {
+            return Ok(true);
+        }
+        if state == "downloading" {
+            if wait {
+                self.await_download(id, &attachment.display_name)?;
+            }
+            return Ok(!wait);
+        }
+        let version = version.ok_or(RemoteError::NotFound)?;
+        let receipt = DownloadReceipt {
+            id,
+            locator: &locator,
+            sha256: &sha256,
+            version: &version,
+        };
+        let root = self.attachment_directory()?;
+        fs::create_dir_all(&root)?;
+        let directory = crate::attachment_revisions::managed_directory(attachment)
+            .ok_or_else(|| Error::Attachment("Invalid managed snapshot locator.".into()))?;
+        let target = root.join(directory);
+        let payload_id = directory
+            .strip_prefix(&format!("revision-{id}-"))
+            .unwrap_or(id);
+        let existing = target.join("bytes").join(filename);
+        let claimed = write_scope::run(&self.connection, |connection| {
+            if !receipt.matches(connection, "not_downloaded")? {
+                return Ok(false);
+            }
+            connection.execute(
+                "UPDATE sync_attachments SET state = 'downloading', progress = 0 WHERE id = ?1",
                 [id],
             )?;
-            if claimed == 1 {
-                touch(&self.connection)?;
-                break (sha256, version);
-            }
-        };
+            touch(connection)?;
+            Ok(true)
+        })?;
+        if !claimed {
+            return Ok(false);
+        }
+
         let received = (|| -> Result<bool, Error> {
+            if existing.is_file() {
+                // Left by a download that finished just before the app stopped.
+                if digest(&mut File::open(&existing)?)? == (sha256.clone(), size) {
+                    return Ok(true);
+                }
+                return Err(Error::Attachment(format!(
+                    "'{}' has other content on this device than was uploaded; its files were left as they are",
+                    attachment.display_name
+                )));
+            }
             // The prefix that backups and upload recovery already skip.
             let staged = tempfile::Builder::new()
                 .prefix(".upload-")
@@ -673,10 +843,10 @@ impl Workspace {
                 received: 0,
                 saved: 0,
                 connection: &self.connection,
-                id,
+                receipt: &receipt,
                 fault: None,
             };
-            let key = RemoteKey::new(RemoteKind::Attachment, id);
+            let key = RemoteKey::new(RemoteKind::Attachment, payload_id);
             if let Err(error) = remote.download(folder, &key, &version, &mut output) {
                 return Err(match output.fault.take() {
                     Some(fault) => Error::Directory(fault),
@@ -703,6 +873,9 @@ impl Workspace {
                 return Ok(false);
             }
             let _uploads = attachments::lock_uploads(&root)?;
+            if !receipt.matches(&self.connection, "downloading")? {
+                return Ok(false);
+            }
             if let Err(error) = fs::rename(staged.path(), &target) {
                 // Something is there already. If it is these very bytes, they are here.
                 let same = existing.is_file()
@@ -714,89 +887,113 @@ impl Workspace {
             attachments::sync_directory(&root)?;
             Ok(true)
         })();
-        match received {
-            Ok(true) => {
-                self.connection.execute(
-                    "UPDATE sync_attachments SET attempts = 0, failed = NULL WHERE id = ?1",
-                    [id],
-                )?;
-                // What was told about this Attachment's download is no longer true.
-                self.connection.execute(
+        let finished = write_scope::run(&self.connection, |connection| {
+            // Manifest sync may advance the current payload while the network call is open.
+            // Obsolete work must leave the replacement's progress, notices and retry state alone.
+            if !receipt.matches(connection, "downloading")? {
+                return Ok(None);
+            }
+            let state = if matches!(received, Ok(true)) {
+                "downloaded"
+            } else {
+                "not_downloaded"
+            };
+            connection.execute(
+                "UPDATE sync_attachments SET state = ?2, progress = 0 WHERE id = ?1",
+                [id, state],
+            )?;
+            touch(connection)?;
+            let outcome = match received {
+                Ok(true) => {
+                    connection.execute(
+                        "UPDATE sync_attachments SET attempts = 0, failed = NULL WHERE id = ?1",
+                        [id],
+                    )?;
+                    // What was told about this Attachment's download is no longer true.
+                    connection.execute(
                     "DELETE FROM sync_notices WHERE cause = 'attachment-save:' || ?1 OR cause LIKE 'attachment:' || ?1 || ':%' OR cause LIKE 'attachment-fetch:' || ?1 || ':%'",
                     [id],
                 )?;
-                set("downloaded")
-            }
-            Ok(false) => {
-                self.connection.execute(
-                    "UPDATE sync_attachments SET failed = ?2 WHERE id = ?1",
-                    [id, version.as_str()],
-                )?;
-                set("not_downloaded")?;
-                let reason = "the downloaded bytes are not the ones that were uploaded";
-                notify(
-                    &self.connection,
-                    &format!("attachment:{id}:{version}"),
-                    &SyncNoticeKind::UnreadableFile {
-                        path: format!("attachments/{filename}"),
-                        reason: reason.into(),
-                    },
-                )?;
-                Err(Error::Attachment(format!(
-                    "'{}' could not be downloaded: {reason}",
-                    attachment.display_name
-                )))
-            }
-            // A failure of the storage for this one file. It may pass, so the
-            // first few fail the run, which tries again and leaves nothing to
-            // read once it worked. One that keeps coming back is this file's
-            // trouble: it is told once and left to an explicit download, so
-            // that it does not fail every run from then on.
-            Err(Error::Remote(RemoteError::Other(reason))) => {
-                set("not_downloaded")?;
-                let attempts: u32 = self.connection.query_row(
+                    Ok(())
+                }
+                Ok(false) => {
+                    connection.execute(
+                        "UPDATE sync_attachments SET failed = ?2 WHERE id = ?1",
+                        [id, version.as_str()],
+                    )?;
+                    let reason = "the downloaded bytes are not the ones that were uploaded";
+                    notify(
+                        connection,
+                        &format!("attachment:{id}:{version}"),
+                        &SyncNoticeKind::UnreadableFile {
+                            path: format!("attachments/{filename}"),
+                            reason: reason.into(),
+                        },
+                    )?;
+                    Err(Error::Attachment(format!(
+                        "'{}' could not be downloaded: {reason}",
+                        attachment.display_name
+                    )))
+                }
+                // A failure of the storage for this one file. It may pass, so the
+                // first few fail the run, which tries again and leaves nothing to
+                // read once it worked. One that keeps coming back is this file's
+                // trouble: it is told once and left to an explicit download, so
+                // that it does not fail every run from then on.
+                Err(Error::Remote(RemoteError::Other(reason))) => {
+                    let attempts: u32 = connection.query_row(
                     "UPDATE sync_attachments SET attempts = attempts + 1 WHERE id = ?1 RETURNING attempts",
                     [id],
                     |row| row.get(0),
                 )?;
-                let message = format!(
-                    "'{}' could not be downloaded: {reason}",
-                    attachment.display_name
-                );
-                if attempts < DOWNLOAD_ATTEMPTS {
-                    return Err(RemoteError::Other(message).into());
+                    let message = format!(
+                        "'{}' could not be downloaded: {reason}",
+                        attachment.display_name
+                    );
+                    if attempts < DOWNLOAD_ATTEMPTS {
+                        return Ok(Some(Err(RemoteError::Other(message).into())));
+                    }
+                    connection.execute(
+                        "UPDATE sync_attachments SET failed = ?2 WHERE id = ?1",
+                        [id, version.as_str()],
+                    )?;
+                    notify(
+                        connection,
+                        &format!("attachment-fetch:{id}:{version}"),
+                        &SyncNoticeKind::UnreadableFile {
+                            path: format!("attachments/{filename}"),
+                            reason,
+                        },
+                    )?;
+                    Err(Error::Attachment(message))
                 }
-                self.connection.execute(
-                    "UPDATE sync_attachments SET failed = ?2 WHERE id = ?1",
-                    [id, version.as_str()],
-                )?;
-                notify(
-                    &self.connection,
-                    &format!("attachment-fetch:{id}:{version}"),
-                    &SyncNoticeKind::UnreadableFile {
-                        path: format!("attachments/{filename}"),
-                        reason,
-                    },
-                )?;
-                Err(Error::Attachment(message))
-            }
-            // A fault of this device after bytes arrived (a full disk, something
-            // in the way). The caller tells the person; after a few runs it is
-            // left to an explicit download like a failing storage, so the same
-            // bytes are not fetched again by every run.
-            Err(error @ Error::Directory(_)) => {
-                set("not_downloaded")?;
-                self.connection.execute(
+                // A fault of this device after bytes arrived (a full disk, something
+                // in the way). The caller tells the person; after a few runs it is
+                // left to an explicit download like a failing storage, so the same
+                // bytes are not fetched again by every run.
+                Err(error @ Error::Directory(_)) => {
+                    connection.execute(
                     "UPDATE sync_attachments SET attempts = attempts + 1, failed = CASE WHEN attempts + 1 >= ?3 THEN ?2 ELSE failed END WHERE id = ?1",
                     params![id, version, DOWNLOAD_ATTEMPTS],
                 )?;
-                Err(error)
-            }
-            Err(error) => {
-                set("not_downloaded")?;
-                Err(error)
-            }
-        }
+                    Err(error)
+                }
+                Err(error @ Error::Attachment(_)) => {
+                    notify(
+                        connection,
+                        &format!("attachment-save:{id}"),
+                        &SyncNoticeKind::UnreadableFile {
+                            path: format!("attachments/{filename}"),
+                            reason: error.to_string(),
+                        },
+                    )?;
+                    Err(error)
+                }
+                Err(error) => Err(error),
+            };
+            Ok(Some(outcome))
+        })?;
+        finished.transpose().map(|finished| finished.is_some())
     }
 }
 
@@ -805,6 +1002,40 @@ mod tests {
     #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
     use super::*;
+
+    #[test]
+    fn initial_upload_keeps_the_original_snapshot_if_the_file_is_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.sqlite3");
+        let mut syncing = Workspace::open(&path).unwrap();
+        let original = syncing
+            .import_attachment_bytes("request-1", "notes.txt", b"original", |_, _| true)
+            .unwrap();
+        let selected = awaiting_upload(&syncing.connection, true).unwrap();
+        let mut editor = Workspace::open(&path).unwrap();
+        let replacement = directory.path().join("updated.txt");
+        fs::write(&replacement, b"updated").unwrap();
+        editor
+            .update_attachment_content(&original.id, &replacement, Some("editor"))
+            .unwrap();
+
+        assert!(
+            awaiting_upload(&syncing.connection, true)
+                .unwrap()
+                .is_empty()
+        );
+        let [selected] = selected.as_slice() else {
+            panic!("one original snapshot should await upload");
+        };
+        assert_eq!(selected.id, original.id);
+        let original_path =
+            attachments::validate_attachment_bytes(&syncing.connection, selected).unwrap();
+        assert_eq!(fs::read(original_path).unwrap(), b"original");
+        assert_eq!(
+            fs::read(syncing.attachment_open_path(&original.id).unwrap()).unwrap(),
+            b"updated",
+        );
+    }
 
     #[test]
     fn a_write_that_fails_on_this_device_is_kept_apart_from_a_failure_of_the_storage() {
@@ -819,7 +1050,12 @@ mod tests {
             received: 0,
             saved: 0,
             connection: &connection,
-            id: "attachment",
+            receipt: &DownloadReceipt {
+                id: "attachment",
+                locator: "attachment/bytes/file",
+                sha256: "sha256",
+                version: "version",
+            },
             fault: None,
         };
 

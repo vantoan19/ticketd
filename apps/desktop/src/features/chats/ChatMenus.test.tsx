@@ -16,11 +16,12 @@ import {
   AllTicketsNavigation,
   TicketNavigation,
 } from "@/features/tickets/navigation";
-import { ActivityDock } from "./ActivityDock";
+import { ChatQueueSection } from "./ActivityDock";
 import { FolderGroup } from "./ChatContext";
 import { ChatFileTabs } from "./ChatFileTabs";
 import { createChatFileTabs } from "./chat-file-tabs";
 import { RecordChip } from "./LinkPicker";
+import { RightChatSidebar } from "./RightChatSidebar";
 import { SubAgentTree, type AgentTreeState } from "./SubAgentTree";
 import { FileRow } from "./TurnReports";
 import {
@@ -179,9 +180,6 @@ function agentsFixture() {
   const state: AgentTreeState = {
     filter: "all",
     showEarlier: true,
-    expanded: new Map(
-      chat.sub_agents.map((agent) => [agent.id, true] as const),
-    ),
     earlierTasks: new Set(),
   };
   render(
@@ -238,6 +236,72 @@ test("a running sub-agent that waits offers Go to approval and cannot copy yet",
   ).toBe("true");
   fireEvent.click(screen.getByRole("menuitem", { name: "Go to approval" }));
   expect(select).toHaveBeenCalledWith("review-5");
+});
+
+test("a sub-agent with linked tickets offers Open beside Chat and skips trashed ones", () => {
+  const openTicket = vi.fn();
+  const base = deepApprovalChat().chat;
+  const targetAgent = base.sub_agents[0];
+  if (!targetAgent) throw new Error("expected a fixture sub-agent");
+  const chat: ChatState = {
+    ...base,
+    sub_agents: [
+      {
+        ...targetAgent,
+        linked_tickets: [
+          {
+            id: "t1",
+            reference: "T-UB622",
+            title: "Chat menus",
+            status: "todo",
+            trashed: false,
+          },
+          {
+            id: "t2",
+            reference: "T-OLD",
+            title: "Trashed ticket",
+            status: "todo",
+            trashed: true,
+          },
+        ],
+      },
+    ],
+  };
+  const state: AgentTreeState = {
+    filter: "all",
+    showEarlier: true,
+    earlierTasks: new Set(),
+  };
+  render(
+    withStatus(
+      <TicketNavigation value={openTicket}>
+        <SubAgentTree
+          chat={chat}
+          items={[]}
+          branches={agentBranches(chat.sub_agents, []).branches}
+          selected={null}
+          select={() => {}}
+          openFile={() => {}}
+          state={state}
+          setState={() => {}}
+        />
+      </TicketNavigation>,
+    ),
+  );
+  fireEvent.contextMenu(
+    screen.getByRole("button", {
+      name: new RegExp(`^${targetAgent.title},`),
+    }),
+  );
+  expect(rows(`${targetAgent.title} actions`)).toEqual([
+    "Show transcript↵",
+    "Open T-UB622 beside Chat",
+    "Copy final responseIt gave none.",
+  ]);
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Open T-UB622 beside Chat" }),
+  );
+  expect(openTicket).toHaveBeenCalledWith("T-UB622");
 });
 
 test("a changed file offers a Chat tab, its relative path and Finder", async () => {
@@ -367,16 +431,21 @@ test("a linked ticket chip opens beside the Chat, copies and removes", async () 
   expect(remove).toHaveBeenCalledOnce();
 });
 
-function dock(overrides: Partial<ChatState["queue"][number]>[], handlers = {}) {
+function queueSection(
+  overrides: Partial<ChatState["queue"][number]>[],
+  chatOverrides: Omit<Parameters<typeof chatState>[0], "id" | "title"> = {},
+  handlers = {},
+) {
   const chat = chatState({
     id: "c1",
     title: "Chat",
-    activity: "working",
+    activity: "idle",
     queue: overrides.map((each, index) => ({
       id: `q${index + 1}`,
       text: `message ${index + 1}`,
       ...each,
     })),
+    ...chatOverrides,
   });
   const props = {
     onSendNow: vi.fn(async () => {}),
@@ -388,12 +457,8 @@ function dock(overrides: Partial<ChatState["queue"][number]>[], handlers = {}) {
   };
   render(
     withStatus(
-      <ActivityDock
+      <ChatQueueSection
         chat={chat}
-        requests={[]}
-        questionDrafts={{} as never}
-        onAnswer={async () => {}}
-        onLeave={() => {}}
         queueEdits={[]}
         draftLocked={false}
         {...props}
@@ -404,7 +469,7 @@ function dock(overrides: Partial<ChatState["queue"][number]>[], handlers = {}) {
 }
 
 test("a queued message offers Send now, Edit, Move and Remove", () => {
-  const props = dock([{}, {}]);
+  const props = queueSection([{}, {}]);
   const first = screen.getByRole("group", { name: "message 1" });
   fireEvent.contextMenu(first);
   expect(rows("Queued message actions")).toEqual([
@@ -431,4 +496,127 @@ test("a queued message offers Send now, Edit, Move and Remove", () => {
   expect(remove.getAttribute("data-variant")).toBe("destructive");
   fireEvent.click(remove);
   expect(props.onRemove).toHaveBeenCalledWith("q1");
+});
+
+test("a steerable queued message offers Steer during a live turn", () => {
+  const props = queueSection([{}], {
+    activity: "working",
+    steering: {
+      available: true,
+      images_refused: false,
+      effect: "steers the current turn",
+    },
+  });
+  const first = screen.getByRole("group", { name: "message 1" });
+  fireEvent.contextMenu(first);
+  expect(rows("Queued message actions")).toEqual([
+    "Steer",
+    "Edit in the message box",
+    "Remove from queue",
+  ]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Steer" }));
+  expect(props.onSendNow).toHaveBeenCalledWith("q1");
+});
+
+test("RightChatSidebar offers right-click menus on changed files, folder and linked records", async () => {
+  const onPreview = vi.fn();
+  const beside = vi.fn();
+  const all = vi.fn();
+  const navigate = vi.fn();
+  const chat = chatState({
+    id: "c1",
+    title: "Chat",
+    folder: {
+      path: "/wt/feat",
+      name: "feat",
+      branch: { kind: "branch", name: "feat/menus" },
+    },
+    links: [ticket],
+  });
+  const filesItem: TranscriptItem = {
+    id: "f1",
+    turn_id: "turn-1",
+    state: "ended",
+    at: "2026-01-01T00:00:00Z",
+    kind: "files",
+    files: [
+      {
+        path: "src/app.ts",
+        open_path: "/wt/feat/src/app.ts",
+        kind: "modified",
+        confirmed: true,
+      },
+    ],
+  };
+  render(
+    withStatus(
+      <SettingsNavigation value={navigate}>
+        <TicketNavigation value={beside}>
+          <AllTicketsNavigation value={all}>
+            <RightChatSidebar
+              id="rail"
+              snapshot={{ chat, items: [filesItem], cursor: 0 }}
+              branches={[]}
+              selected={null}
+              select={() => {}}
+              close={() => {}}
+              open
+              beside={false}
+              inspecting={false}
+              openedFromDetails={false}
+              compact={false}
+              maximized={false}
+              drawerHost={null}
+              returnFocus={{ current: null }}
+              tabStore={createChatFileTabs().forChat("c1")}
+              onPreview={onPreview}
+              onBackToDetails={() => {}}
+              onToggleMaximize={() => {}}
+              onCloseInspector={() => {}}
+              onReturnFileFocus={() => false}
+            />
+          </AllTicketsNavigation>
+        </TicketNavigation>
+      </SettingsNavigation>,
+    ),
+  );
+  fireEvent.contextMenu(screen.getByRole("button", { name: /src\/app\.ts/ }));
+  expect(rows("src/app.ts actions")).toEqual([
+    "Open in Chat tab",
+    "Copy relative path",
+    `Show in ${fileManagerName()}`,
+  ]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open in Chat tab" }));
+  expect(onPreview).toHaveBeenCalledWith(
+    {
+      kind: "diff",
+      path: "/wt/feat/src/app.ts",
+      title: "src/app.ts",
+      toolId: "f1",
+    },
+    undefined,
+  );
+
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^feat, Local/ }));
+  const folderMenu = screen.getByRole("menu").getAttribute("aria-label") ?? "";
+  expect(rows(folderMenu)).toEqual([
+    `Show in ${fileManagerName()}`,
+    "Copy path",
+    "Copy branch name",
+    "Manage worktrees…",
+  ]);
+  fireEvent.click(screen.getByRole("menuitem", { name: /Manage worktrees/ }));
+  expect(navigate).toHaveBeenCalledWith("files");
+
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^Open T-UB622/ }));
+  expect(rows("T-UB622 actions")).toEqual([
+    "Open beside Chat↵",
+    "Open in All tickets",
+    "Copy reference",
+    "Copy Markdown link",
+  ]);
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Open in All tickets" }),
+  );
+  expect(all).toHaveBeenCalledWith("T-UB622");
 });

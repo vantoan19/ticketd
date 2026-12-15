@@ -1,7 +1,31 @@
+@import "../../components/ui/surface-roles/tickets-ticket-files.css";
+
 .ticket-files {
   display: grid;
   min-width: 0;
-  gap: 8px;
+  gap: 12px;
+}
+
+:where(.ticket-detail)
+  .detail-document
+  > :is(
+    .subtickets,
+    .evidence-section,
+    .detail-connected:has(> :is(.subtickets, .ticket-files)),
+    .activity
+  ) {
+  margin-block-start: 38px;
+}
+:where(.plan-record-column)
+  :is(.evidence-section, .ticket-files, .activity)
+  > [data-slot="section-header"] {
+  min-height: 26px;
+}
+:where(.plan-record-column)
+  :is(.evidence-section, .ticket-files, .activity)
+  > [data-slot="section-header"]
+  > [data-slot="section-header-actions"] {
+  gap: 5px;
 }
 .ticket-files-grid.file-grid {
   grid-template-columns: repeat(auto-fill, var(--ticket-file-width));
@@ -10,16 +34,151 @@
   flex-direction: column;
   width: var(--ticket-file-width);
 }
-.ticket-files-grid:not([data-show-all]) {
+.ticket-files-grid:not([data-ticket-files], [data-show-all]) {
   /* WebKit can subtract the horizontal scrollbar from a grid's only row.
      A flex row sizes to its cards before allocating the scrollbar. */
   display: flex;
-  margin: -2px;
-  padding: 2px;
-  scroll-padding-inline: 2px;
+  margin: -3px;
+  padding: 3px;
+  scroll-padding-inline: 3px;
   overflow-x: auto;
   overflow-y: hidden;
 }
-.ticket-files-grid:not([data-show-all]) > li {
+.ticket-files-grid:not([data-ticket-files], [data-show-all]) > li {
   flex: none;
+}
+
+/* Ticket 3B fluid grid: 3 columns wide, 2 columns narrow/split/chat, with 3px
+   unclipped focus/hover margin. */
+.ticket-files-grid[data-ticket-files] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: -3px;
+  padding: 3px;
+}
+.ticket-files-grid[data-ticket-files] > .file-card-item {
+  width: auto;
+  min-width: 0;
+  gap: 4px;
+}
+.ticket-files-grid[data-ticket-files] > .file-card-item > .file-card {
+  width: 100%;
+}
+.ticket-files-grid[data-ticket-files][data-wide] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* Compact List view for high-volume file lists. */
+.ticket-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: -3px;
+  padding: 3px;
+}
+.ticket-files-list-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ticket-files-list-row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 8px;
+}
+.ticket-files-list-badge {
+  flex: none;
+  min-width: 48px;
+  padding: 1px 6px;
+}
+.ticket-files-list-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticket-files-list-meta {
+  flex: 0 1 auto;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticket-files-list-action {
+  flex: none;
+  margin-inline-end: 4px;
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.ticket-files-list-item:hover .ticket-files-list-action,
+.ticket-files-list-item:focus-within .ticket-files-list-action {
+  opacity: 1;
+}
+@media (hover: none) {
+  .ticket-files-list-action {
+    opacity: 1;
+  }
+}
+:where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
+  .ticket-files-list-meta {
+  max-width: 110px;
+}
+
+/* Concentric Document Lightbox preview modal (14px tray -> 4px bezel -> 10px sheet). */
+.ticket-file-lightbox-tray {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 80dvh;
+  padding: 4px;
+}
+.ticket-file-lightbox-sheet {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.ticket-file-lightbox-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+}
+.ticket-file-lightbox-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ticket-file-lightbox-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticket-file-lightbox-title > [data-slot="dialog-title"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticket-file-lightbox-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 18px;
+  overflow-y: auto;
+}
+.ticket-file-lightbox-meta {
+  margin-bottom: 10px;
+}
+.ticket-file-lightbox-content {
+  min-width: 0;
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { acceptanceSection } from "./acceptance-section";
+import { acceptanceSection, reviewCheckSummary } from "./acceptance-section";
 
 test("counts the Acceptance criteria checklist up to the next peer heading", () => {
   const acceptance =
@@ -88,4 +88,39 @@ test("returns no section when only examples contain an acceptance heading", () =
   ].join("\n");
 
   expect(acceptanceSection(markdown)).toBeNull();
+});
+
+test("reviewCheckSummary extracts Open checks with inline formatting and strips them from summary", () => {
+  const markdown = [
+    "Implemented the retry loop.",
+    "",
+    "## Open checks",
+    "",
+    "- [ ] Run `npm test` on **macOS**",
+    "- [ ] Verify *focus* recovery",
+  ].join("\n");
+
+  expect(reviewCheckSummary(markdown)).toEqual({
+    checks: ["Run npm test on macOS", "Verify focus recovery"],
+    summary: "Implemented the retry loop.\n\n",
+  });
+});
+
+test("reviewCheckSummary deduplicates checks and strips strip-safe unchecked items while keeping checked and linked items", () => {
+  const markdown = [
+    "Ready for review.",
+    "",
+    "## Open checks",
+    "",
+    "- [x] Chromium smoke check",
+    "- [ ] Run `cargo test` on Linux",
+    "- [ ] Run `cargo test` on Linux",
+    "- [ ] Inspect [trace](https://example.com/trace)",
+  ].join("\n");
+
+  const result = reviewCheckSummary(markdown);
+  expect(result.checks).toEqual(["Run cargo test on Linux", "Inspect trace"]);
+  expect(result.summary).toContain("Chromium smoke check");
+  expect(result.summary).toContain("[trace](https://example.com/trace)");
+  expect(result.summary).not.toContain("Run `cargo test` on Linux");
 });

@@ -458,7 +458,7 @@ fn backup_racing_quarantine_and_undo_restores_exact_retained_bytes() {
     let backup = dir.path().join("raced.sqlite3");
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let backup_workspace = Workspace::open(&path).unwrap();
+            let mut backup_workspace = Workspace::open(&path).unwrap();
             start.wait();
             backup_workspace.backup(&backup).unwrap();
         });
@@ -582,7 +582,7 @@ fn deferred_commit_failure_after_quarantine_rolls_back_metadata_without_losing_b
 fn restore_refuses_schema53_backups_missing_retained_state_or_registration_columns() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     let backup = dir.path().join("malformed.sqlite3");
     workspace.backup(&backup).unwrap();
     let faults = rusqlite::Connection::open(&backup).unwrap();

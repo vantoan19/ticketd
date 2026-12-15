@@ -79,10 +79,12 @@ export function ReviewBody({
   close,
   refresh,
   inline = false,
+  primary = true,
   onBusyChange,
   onResolutionFailure,
 }: {
   inline?: boolean;
+  primary?: boolean;
   attempt: PublicationAttempt;
   close: (retry?: PublicationRetryTarget) => void;
   refresh: () => Promise<void>;
@@ -243,7 +245,7 @@ export function ReviewBody({
                 <div className="publication-inline-actions">
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="paper"
                     disabled={busy || !attach?.available}
                     onClick={() =>
                       void resolve({ kind: "attach", issue: candidate.locator })
@@ -277,7 +279,8 @@ export function ReviewBody({
               </SourceLink>{" "}
               was created for this attempt.{" "}
               <Button
-                size="sm"
+                size="compact"
+                variant={primary ? "default" : "paper"}
                 disabled={busy || !attach?.available}
                 onClick={() => void resolve({ kind: "attach", issue: null })}
               >
@@ -304,7 +307,7 @@ export function ReviewBody({
             Link a different issue…
           </Button>
           <Button
-            variant="outline"
+            variant="paper"
             size="sm"
             disabled={busy || !notCreated?.available}
             title={notCreated?.detail}
@@ -335,7 +338,12 @@ export function ReviewBody({
               value={issue}
               onChange={(event) => setIssue(event.target.value)}
             />
-            <Button type="submit" size="sm" disabled={busy || !issue.trim()}>
+            <Button
+              type="submit"
+              size="compact"
+              variant={primary ? "default" : "paper"}
+              disabled={busy || !issue.trim()}
+            >
               Link issue
             </Button>
           </form>
@@ -350,7 +358,8 @@ export function ReviewBody({
               />
             </p>
             <Button
-              size="sm"
+              size="compact"
+              variant={primary ? "default" : "paper"}
               disabled={busy}
               onClick={() => void resolve(different.resolution, true)}
             >

@@ -23,7 +23,7 @@ export function TakeOwnership({
 }: {
   ticket: Ticket;
   refresh: () => Promise<void>;
-  variant?: "outline" | "ghost";
+  variant?: "paper" | "ghost";
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);

@@ -74,7 +74,7 @@ fn a_first_send_creates_the_chosen_ref_once_and_ownership_survives_reopening() {
     );
     drop(workspace);
 
-    let workspace = Workspace::open(&db).unwrap();
+    let mut workspace = Workspace::open(&db).unwrap();
     let retried = workspace
         .create_managed_worktree(id, &source, None, &options)
         .unwrap();
@@ -201,7 +201,7 @@ fn a_worktree_retry_uses_the_requested_ticket_after_it_moves_or_is_trashed() {
         .set_trashed(&ticket.reference, true, None)
         .unwrap();
     drop(workspace);
-    let workspace = Workspace::open(&db).unwrap();
+    let mut workspace = Workspace::open(&db).unwrap();
     assert_eq!(
         workspace
             .create_managed_worktree(id, &source, Some(&ticket.id), &options)
@@ -520,7 +520,7 @@ fn a_moved_or_replaced_worktree_cannot_be_reused_by_a_first_send_retry() {
     let created = workspace
         .create_managed_worktree(id, &source, None, &options)
         .unwrap();
-    let status = || {
+    let status = |workspace: &Workspace| {
         workspace
             .managed_worktree(id)
             .unwrap()
@@ -530,14 +530,14 @@ fn a_moved_or_replaced_worktree_cannot_be_reused_by_a_first_send_retry() {
 
     let moved = temp.path().join("moved");
     std::fs::rename(&created.path, &moved).unwrap();
-    assert_eq!(status(), Missing);
+    assert_eq!(status(&workspace), Missing);
     std::fs::create_dir(&created.path).unwrap();
     std::fs::copy(moved.join(".git"), created.path.join(".git")).unwrap();
     assert_eq!(
         git(&created.path, &["branch", "--show-current"]),
         "ticketd/moving"
     );
-    assert_eq!(status(), Unverified);
+    assert_eq!(status(&workspace), Unverified);
     assert!(
         workspace
             .create_managed_worktree(id, &source, None, &options)
@@ -546,7 +546,7 @@ fn a_moved_or_replaced_worktree_cannot_be_reused_by_a_first_send_retry() {
     std::fs::remove_dir_all(&created.path).unwrap();
 
     git(&source, &["worktree", "repair", moved.to_str().unwrap()]);
-    assert_eq!(status(), Moved);
+    assert_eq!(status(&workspace), Moved);
 }
 
 #[cfg(unix)]
@@ -674,7 +674,7 @@ fn interruption_after_git_registered_the_checkout_reconciles_on_retry() {
     drop(workspace);
 
     std::fs::remove_file(failing_hook).unwrap();
-    let workspace = Workspace::open(&db).unwrap();
+    let mut workspace = Workspace::open(&db).unwrap();
     let inventory = workspace.managed_worktrees().unwrap();
     assert_eq!(
         inventory.len(),
@@ -759,7 +759,7 @@ fn retry_populates_only_missing_files_in_a_registered_pending_checkout() {
     assert!(!missing.exists());
     assert!(!Path::new(&git(checkout, &["rev-parse", "--git-path", "index"])).exists());
 
-    let workspace = Workspace::open(&db).unwrap();
+    let mut workspace = Workspace::open(&db).unwrap();
     assert!(workspace.managed_worktrees().unwrap().is_empty());
 
     for (reason, expected) in [
@@ -999,7 +999,7 @@ fn storage_counts_ignored_output_without_treating_it_as_a_file_edit() {
     let project = workspace
         .create_project("Example", source.to_str().unwrap())
         .unwrap();
-    let checkout = |branch: &str| {
+    let mut checkout = |branch: &str| {
         workspace
             .create_managed_worktree(
                 Uuid::new_v4(),

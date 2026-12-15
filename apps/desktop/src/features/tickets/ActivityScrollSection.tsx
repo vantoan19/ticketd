@@ -20,7 +20,7 @@ type Snapshot = {
 };
 
 const landmarkSelector =
-  '[data-slot="section-header"], .activity-composer, [data-update-id], .activity-earlier, [data-slot="event-group"]';
+  '[data-slot="section-header"], .activity-composer, [data-update-id], [data-earlier], .activity-earlier, [data-slot="event-group"]';
 
 const topOf = (element: HTMLElement) => element.getBoundingClientRect().top;
 

@@ -14,7 +14,13 @@ const fileTags = read({
 });
 
 /** The file's assignments stay readable when the preview bytes are unavailable. */
-export function PreviewTags({ id }: { id: string }) {
+export function PreviewTags({
+  id,
+  readOnly = false,
+}: {
+  id: string;
+  readOnly?: boolean;
+}) {
   const tags = useRead(fileTags, id);
   const wrote = useWrote();
   const display = useLibraryTagDisplay("files", !!tags.value?.length);
@@ -31,7 +37,7 @@ export function PreviewTags({ id }: { id: string }) {
     >
       <div className="attachment-preview-tags-heading">
         <h3>Tags</h3>
-        {names !== undefined && (
+        {!readOnly && names !== undefined && (
           <SavedItemTagPicker
             collection="files"
             names={names}

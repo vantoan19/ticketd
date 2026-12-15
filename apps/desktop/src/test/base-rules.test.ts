@@ -358,3 +358,36 @@ it("CommandPalette uses a transparent F2 hairline footer and mono shortcuts, and
     /\.attachment-preview-browse::after\s*\{[^}]*background:\s*var\(--group-hairline\)/,
   );
 });
+
+it("quiet overlay scrollbars (.q-scroll) hide the thumb at rest without disabling WebKit rules via scrollbar-width", () => {
+  const thumbRest = rules.find((rule) =>
+    rule.selectors.includes(".q-scroll::-webkit-scrollbar-thumb"),
+  );
+  expect(thumbRest?.body).toContain("var(--scrollbar-thumb-idle)");
+
+  const thumbReveal = rules.find(
+    (rule) =>
+      rule.selectors.includes(".q-scroll:hover::-webkit-scrollbar-thumb") &&
+      rule.selectors.includes(
+        ".q-scroll.is-scrolling::-webkit-scrollbar-thumb",
+      ),
+  );
+  expect(thumbReveal?.body).toContain("var(--scrollbar-thumb-hover)");
+
+  const thumbHover = rules.find((rule) =>
+    rule.selectors.includes(".q-scroll::-webkit-scrollbar-thumb:hover"),
+  );
+  expect(thumbHover?.body).toContain("var(--scrollbar-thumb-active)");
+
+  const scrollbarRules = rules.filter((rule) =>
+    rule.selectors.some(
+      (selector) =>
+        selector.includes(".q-scroll") ||
+        selector.includes("-webkit-scrollbar"),
+    ),
+  );
+  expect(scrollbarRules.length).toBeGreaterThan(0);
+  for (const rule of scrollbarRules) {
+    expect(rule.body).not.toMatch(/\bscrollbar-(?:width|color)\s*:/);
+  }
+});

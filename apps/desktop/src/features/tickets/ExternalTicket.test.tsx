@@ -502,9 +502,13 @@ test.each([3, 4])(
     const conversation = within(
       await screen.findByRole("region", { name: "Conversation on GitHub" }),
     );
-    await conversation.findByRole("heading", {
-      name: `GitHub conversation ${count}`,
+    const toggle = await conversation.findByRole("button", {
+      name: new RegExp(`GitHub conversation.*${count} comments`, "i"),
+      expanded: false,
     });
+    expect(conversation.queryByText("Comment 1 body")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(conversation.getByText("Comment 1 body")).toBeTruthy();
     expect(conversation.getByText(`Comment ${count} body`)).toBeTruthy();
     expect(conversation.getByText(/assigned carol on GitHub/)).toBeTruthy();
@@ -896,4 +900,19 @@ test("a long source description opens its named fold without making the field ed
     expect.anything(),
   );
   fireEvent.click(fold);
+});
+
+test("quiet Read-only on GitHub bar surfaces local notes guidance and Edit on GitHub action", () => {
+  bridge.invoke.mockResolvedValue([]);
+  render(<DetailsFixture value={ticket()} />);
+  const card = screen.getByRole("region", {
+    name: "Description from GitHub, read-only",
+  });
+  const bar = card.querySelector(".source-readonly-bar") as HTMLElement;
+  expect(bar).toBeTruthy();
+  expect(bar.textContent).toContain("Read-only on GitHub");
+  expect(bar.textContent).toContain("local notes stay editable");
+  expect(
+    within(bar).getByRole("link", { name: "Edit on GitHub" }),
+  ).toBeTruthy();
 });

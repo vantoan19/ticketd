@@ -1,0 +1,77 @@
+/* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
+
+.ticket-files-list {
+  list-style: none;
+}
+
+.ticket-files-list-item {
+  border-radius: var(--radius);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.ticket-files-list-item:hover {
+  background: var(--hover);
+}
+
+.ticket-files-list-row {
+  border-radius: var(--radius);
+  color: var(--foreground);
+  text-align: start;
+}
+.ticket-files-list-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.ticket-files-list-badge {
+  border-radius: var(--radius);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+  text-align: center;
+}
+
+.ticket-files-list-name {
+  color: var(--foreground);
+  font-size: var(--text-preview);
+  font-weight: 500;
+  line-height: var(--text-preview-line);
+}
+
+.ticket-files-list-meta {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.ticket-file-lightbox-tray {
+  border-radius: var(--radius-tray);
+  background: var(--well-tray);
+}
+
+.ticket-file-lightbox-sheet {
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+
+.ticket-file-lightbox-header {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.ticket-file-lightbox-title {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 600;
+  line-height: var(--text-ui-line);
+}
+
+.ticket-file-lightbox-meta,
+.ticket-file-lightbox-empty {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}

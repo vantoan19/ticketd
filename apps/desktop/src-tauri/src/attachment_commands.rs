@@ -1,7 +1,107 @@
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
-use ticketd_core::{Attachment, Ticket, WriteRequest, WriteResult};
+use ticketd_core::{
+    Attachment, AttachmentContentUndo, AttachmentContentUpdate, AttachmentRevision, Ticket,
+    WriteRequest, WriteResult,
+};
 
 use super::{BridgeFailure, open_workspace};
+
+#[derive(serde::Serialize)]
+pub struct ContentChange {
+    #[serde(flatten)]
+    update: AttachmentContentUpdate,
+    undo_token: Option<String>,
+}
+
+static CONTENT_UNDO: std::sync::Mutex<Option<(String, AttachmentContentUndo)>> =
+    std::sync::Mutex::new(None);
+
+/// Release the Undo receipt's open payload before the Workspace directory moves.
+/// Attachment changes also take this lock before opening the Workspace session.
+pub(crate) fn without_content_undo<T>(replace_workspace: impl FnOnce() -> T) -> T {
+    let mut slot = CONTENT_UNDO.lock().unwrap_or_else(|lock| lock.into_inner());
+    *slot = None;
+    replace_workspace()
+}
+
+fn content_change(
+    update: AttachmentContentUpdate,
+    undo: Option<AttachmentContentUndo>,
+    slot: &mut Option<(String, AttachmentContentUndo)>,
+) -> ContentChange {
+    let undo_token = undo.map(|undo| {
+        let token = uuid::Uuid::new_v4().to_string();
+        *slot = Some((token.clone(), undo));
+        token
+    });
+    ContentChange { update, undo_token }
+}
+
+#[tauri::command(async)]
+pub fn attachment_history(
+    id: String,
+) -> Result<Vec<ticketd_core::AttachmentRevision>, BridgeFailure> {
+    Ok(open_workspace()?.attachment_history(&id)?)
+}
+
+#[tauri::command(async)]
+pub fn update_attachment_content(
+    id: String,
+    path: std::path::PathBuf,
+) -> Result<ContentChange, BridgeFailure> {
+    let mut slot = CONTENT_UNDO.lock().unwrap_or_else(|lock| lock.into_inner());
+    let previous = slot.as_ref().map(|(_, undo)| undo);
+    let (updated, undo) =
+        open_workspace()?.update_attachment_content_with_undo(&id, &path, None, previous)?;
+    Ok(content_change(updated, undo, &mut slot))
+}
+
+#[tauri::command(async)]
+pub fn keep_attachment_version(
+    id: String,
+    revision: Option<String>,
+    label: String,
+    expected_locator: String,
+) -> Result<AttachmentRevision, BridgeFailure> {
+    Ok(open_workspace()?.keep_attachment_version(
+        &id,
+        revision.as_deref(),
+        &label,
+        Some(&expected_locator),
+        None,
+    )?)
+}
+
+#[tauri::command(async)]
+pub fn restore_attachment_version(
+    id: String,
+    revision: String,
+    expected_locator: String,
+) -> Result<ContentChange, BridgeFailure> {
+    let mut slot = CONTENT_UNDO.lock().unwrap_or_else(|lock| lock.into_inner());
+    let (updated, undo) = open_workspace()?.restore_attachment_version(
+        &id,
+        &revision,
+        Some(&expected_locator),
+        None,
+    )?;
+    Ok(content_change(updated, Some(undo), &mut slot))
+}
+
+#[tauri::command(async)]
+pub fn undo_attachment_content(token: String) -> Result<Attachment, BridgeFailure> {
+    let mut slot = CONTENT_UNDO.lock().unwrap_or_else(|lock| lock.into_inner());
+    let Some((_, undo)) = slot.as_ref().filter(|(saved, _)| saved == &token) else {
+        return Err(
+            ticketd_core::Error::Attachment("This change can no longer be undone.".into()).into(),
+        );
+    };
+    let restored = open_workspace()?.undo_attachment_content(undo)?;
+    *slot = None;
+    Ok(restored)
+}
+
 #[tauri::command(async)]
 pub fn remove_remote_attachment(
     id: String,
@@ -19,6 +119,35 @@ pub fn remove_remote_attachment(
         WriteResult::RemoteAttachmentRemoved(result) => Ok(result),
         _ => Err("Unexpected remote removal result".into()),
     }
+}
+
+#[tauri::command(async)]
+pub fn merge_attachment(
+    source: String,
+    target: String,
+    request_id: String,
+) -> Result<ticketd_core::AttachmentMerge, BridgeFailure> {
+    Ok(open_workspace()?.merge_attachment_with_request(&source, &target, &request_id, None)?)
+}
+
+#[tauri::command(async)]
+pub fn duplicate_attachment_groups()
+-> Result<Vec<ticketd_core::DuplicateAttachmentGroup>, BridgeFailure> {
+    Ok(open_workspace()?.duplicate_attachment_groups()?)
+}
+
+#[tauri::command(async)]
+pub fn merge_duplicate_attachment_group(
+    snapshot: String,
+    target: String,
+    request_id: String,
+) -> Result<Vec<ticketd_core::AttachmentMerge>, BridgeFailure> {
+    Ok(open_workspace()?.merge_duplicate_attachment_group(&snapshot, &target, &request_id)?)
+}
+
+#[tauri::command(async)]
+pub fn undo_attachment_merge(merge: ticketd_core::AttachmentMerge) -> Result<(), BridgeFailure> {
+    Ok(open_workspace()?.undo_attachment_merge(&merge)?)
 }
 
 #[tauri::command]
@@ -292,7 +421,7 @@ pub fn attachment_workspace_id() -> Result<String, BridgeFailure> {
 #[tauri::command(async)]
 pub fn set_attachment_upload_limit(bytes: u64) -> Result<(), BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.set_attachment_upload_limit(bytes))
+        .and_then(|mut w| w.set_attachment_upload_limit(bytes))
         .map_err(BridgeFailure::from)
 }
 
@@ -427,7 +556,7 @@ pub fn list_attachments(limit: u32, offset: u32) -> Result<Vec<Attachment>, Brid
 #[tauri::command(async)]
 pub fn record_attachment_open(workspace: String, id: String) -> Result<String, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.record_attachment_open(&workspace, &id))
+        .and_then(|mut w| w.record_attachment_open(&workspace, &id))
         .map_err(BridgeFailure::from)
 }
 
@@ -438,7 +567,7 @@ pub fn record_attachment_pdf_pages(
     pages: u32,
 ) -> Result<(), BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.record_attachment_pdf_pages(&workspace, &id, pages))
+        .and_then(|mut w| w.record_attachment_pdf_pages(&workspace, &id, pages))
         .map_err(BridgeFailure::from)
 }
 
@@ -594,20 +723,42 @@ pub fn unused_attachments(
         .map_err(BridgeFailure::from)
 }
 
+#[derive(serde::Serialize)]
+pub struct AttachmentSearchRow {
+    #[serde(flatten)]
+    result: ticketd_core::AttachmentSearchResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner_label: Option<String>,
+}
+
 #[tauri::command]
 pub async fn search_attachments(
     query: ticketd_core::AttachmentQuery,
     file_type: Option<ticketd_core::AttachmentBrowseType>,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
-) -> Result<Vec<ticketd_core::AttachmentSearchResult>, BridgeFailure> {
+    include_owner: Option<bool>,
+) -> Result<Vec<AttachmentSearchRow>, BridgeFailure> {
     tauri::async_runtime::spawn_blocking(move || {
         open_workspace()
             .and_then(|w| {
-                w.search_attachments_filtered(
+                let rows = w.search_attachments_filtered(
                     &query,
                     file_type.unwrap_or_default(),
                     &tag_filter.unwrap_or_default(),
-                )
+                )?;
+                let mut labels = if include_owner == Some(true) {
+                    let ids: Vec<_> = rows.iter().map(|row| row.attachment.id.as_str()).collect();
+                    w.attachment_owner_labels(&ids)?
+                } else {
+                    Default::default()
+                };
+                Ok(rows
+                    .into_iter()
+                    .map(|result| AttachmentSearchRow {
+                        owner_label: labels.remove(&result.attachment.id),
+                        result,
+                    })
+                    .collect())
             })
             .map_err(BridgeFailure::from)
     })
@@ -715,8 +866,13 @@ pub async fn export_attachment(id: String, destination: String) -> Result<(), Br
 
 #[tauri::command(async)]
 pub fn open_attachment(app: tauri::AppHandle, id: String) -> Result<(), BridgeFailure> {
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(BridgeFailure::from)?
+        .join("opened-files");
     let target = open_workspace()
-        .and_then(|workspace| workspace.attachment_open_target(&id))
+        .and_then(|workspace| workspace.prepare_attachment_open(&id, &cache))
         .map_err(BridgeFailure::from)?;
     match target {
         ticketd_core::AttachmentOpenTarget::LocalPath(path) => app
@@ -738,8 +894,23 @@ pub fn attachment_uri(id: String) -> Result<String, BridgeFailure> {
 }
 
 #[tauri::command(async)]
-pub fn resolve_attachment_uri(uri: String) -> Result<Attachment, BridgeFailure> {
-    open_workspace()
-        .and_then(|w| w.resolve_attachment_uri(&uri))
-        .map_err(BridgeFailure::from)
+pub fn attachment_version_uri(id: String, revision: String) -> Result<String, BridgeFailure> {
+    Ok(open_workspace()?.attachment_version_uri(&id, &revision)?)
+}
+
+#[derive(serde::Serialize)]
+pub struct ResolvedAttachment {
+    #[serde(flatten)]
+    attachment: Attachment,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kept_version: Option<AttachmentRevision>,
+}
+
+#[tauri::command(async)]
+pub fn resolve_attachment_uri(uri: String) -> Result<ResolvedAttachment, BridgeFailure> {
+    let (attachment, kept_version) = open_workspace()?.resolve_attachment_reference(&uri)?;
+    Ok(ResolvedAttachment {
+        attachment,
+        kept_version,
+    })
 }

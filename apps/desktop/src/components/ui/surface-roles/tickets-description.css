@@ -19,9 +19,9 @@
 :is(.editor-body, .ticket-description)
   :is(.markdown-document, .rich-document)
   :is(h1, h2) {
-  font-size: var(--text-reading-subsection);
-  line-height: var(--text-reading-subsection-line);
-  letter-spacing: var(--text-reading-subsection-tracking);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  letter-spacing: -0.015em;
   font-weight: 600;
 }
 /* The rich editor wraps each text leaf. A fully bold paragraph has no
@@ -32,8 +32,8 @@
 .editor-body
   .rich-document
   > p:has(strong):not(:has([data-slate-string]:not(strong *))) {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   letter-spacing: normal;
   font-weight: 600;
 }
@@ -70,8 +70,83 @@
   font-weight: 500;
   line-height: 16px;
 }
+.conflict-dock {
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--shadow-sheet);
+}
+.conflict-saved {
+  background: var(--well-tray);
+  border-bottom: 1px solid var(--hairline);
+}
+.editor-body[data-conflict] .markdown-editor[data-chrome="floating"] {
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-tray);
+}
 .conflict-draft {
   border-left: 2px solid var(--border);
+}
+.source-description > .ui-card-header.source-readonly-bar {
+  border-radius: var(--radius-sheet);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.source-description .source-readonly-bar .source-card-summary {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.source-description .source-readonly-bar .source-card-actions .ui-button {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.source-readonly-note {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.source-conversation-card {
+  border-radius: var(--radius-sheet);
+  background: var(--well-tray);
+  box-shadow: var(--shadow-tray);
+}
+.source-conversation-toggle {
+  border: 0;
+  border-radius: var(--radius-sheet);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+.source-conversation-toggle:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.source-conversation-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.source-conversation-toggle strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.source-conversation-freshness {
+  color: var(--disabled-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.source-conversation-body {
+  border-top: 1px solid var(--hairline);
+  background: var(--sheet);
 }
 .description-add {
   border: 0;

@@ -141,18 +141,39 @@ test("an attachment export failure pauses with its tab while another export fini
     );
   const list = within(screen.getByRole("list", { name: "Sent attachments" }));
   fireEvent.click(list.getByRole("button", { name: "notes.txt" }));
-  const save = () => screen.getByRole("button", { name: "Export…" });
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
+  const save = () => within(inspector).getByRole("button", { name: "Export…" });
   fireEvent.click(save());
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Main Chat" }));
   fireEvent.click(list.getByRole("button", { name: "summary.txt" }));
   fireEvent.click(save());
   await act(async () => failNotes(new Error("Writing failed")));
   expect(save()).toHaveProperty("disabled", true);
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(within(inspector).queryByRole("alert")).toBeNull();
   await act(async () => finishSummary());
   expect(save()).toHaveProperty("disabled", false);
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "notes.txt" }));
-  expect(screen.getByRole("alert").textContent).toContain("export “notes.txt”");
+  fireEvent.click(within(inspector).getByRole("button", { name: "notes.txt" }));
+  expect(within(inspector).getByRole("alert").textContent).toContain(
+    "export “notes.txt”",
+  );
+  // Close to Chat details via Back crumb / Close and re-open preserves the failure state.
+  fireEvent.click(
+    within(inspector).getByRole("button", { name: "Back to Chat details" }),
+  );
+  expect(
+    await screen.findByRole("complementary", { name: "Chat details" }),
+  ).toBeTruthy();
+  fireEvent.click(list.getByRole("button", { name: "notes.txt" }));
+  const reopened = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(within(reopened).getByRole("alert").textContent).toContain(
+    "export “notes.txt”",
+  );
 });
 
 /** A turn still running, so its rows show unfolded. */
@@ -472,7 +493,9 @@ test("reads and searches in a row are one 'Explored' row that opens to what they
       ),
     },
   ]);
-  const row = button("Explored 3 files · 1 search");
+  const row = await screen.findByRole("button", {
+    name: "Explored 3 files · 1 search",
+  });
   expect(row.textContent).toBe("Explored 3 files · 1 search");
   fireEvent.click(row);
   expect(button("Open src/a.ts")).toBeTruthy();
@@ -553,9 +576,18 @@ test("a bounded patch shows omitted paths and qualifies its line counts", async 
   expect(screen.getByText("+3")).toBeTruthy();
   const diff = vi.spyOn(client, "fileDiff");
   fireEvent.click(button("Open src/a.ts"));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
   expect(
-    screen.getByRole("tab", { name: "a.ts", selected: true }),
+    within(inspector).getByRole("tab", { name: "Changes", selected: true }),
   ).toBeTruthy();
+  expect(
+    within(inspector)
+      .getByRole("button", { name: "a.ts" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  expect(within(inspector).getByRole("region", { name: "a.ts" })).toBeTruthy();
   expect(diff).toHaveBeenCalledWith("c1", "src/a.ts", "s1");
   expect(client.openedFiles).toEqual([]);
 });
@@ -667,9 +699,13 @@ test("your message offers Copy and opens each of its images in a file tab", asyn
   for (const image of ["a", "b", "c", "d", "e"])
     expect(button(`Open image ${image}.png`)).toBeTruthy();
   fireEvent.click(button("Open image e.png"));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
   expect(
-    screen.getByRole("tab", { name: "e.png", selected: true }),
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
+  expect(within(inspector).getByRole("region", { name: "e.png" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -808,6 +844,48 @@ test("suggestions that fail to load say so and try again", async () => {
   expect(await screen.findByRole("region", { name: "Suggested" })).toBeTruthy();
 });
 
+test("New Chat Suggested rows omit relative timestamps and git folders show compact worktree-chip", async () => {
+  const client = await show(
+    [{ chat: chatState({ id: "c1", title: "Limiter" }), items: [] }],
+    { suggestions },
+  );
+  client.projectCheckouts = [
+    { project: { id: "p1", title: "Storefront" }, path: "/work/storefront" },
+  ];
+  vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
+    default_ref: "refs/heads/main",
+    local_branches: ["main", "release"],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  const suggested = await screen.findByRole("region", { name: "Suggested" });
+  expect(suggested.querySelector(".chat-suggestion .chat-fine")).toBeNull();
+  const rows = within(suggested).getAllByRole("button");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]?.textContent).not.toContain("Nov");
+
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: /^(Scratch folder|Folder: )/ }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", {
+      name: "Storefront /work/storefront",
+    }),
+  );
+  const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", {
+    name: "New worktree",
+  });
+  const chip = checkbox.closest(".worktree-chip");
+  expect(chip).not.toBeNull();
+  expect(chip?.textContent).toBe("Worktree · Off");
+
+  fireEvent.click(checkbox);
+  expect(checkbox.checked).toBe(true);
+  expect(chip?.textContent).toMatch(/^Worktree · .+/);
+  expect(chip?.textContent).not.toBe("Worktree · Off");
+  expect(button("Worktree options: From main")).toBeTruthy();
+});
+
 test("a message that the pane later narrows to more than four lines offers Show more", async () => {
   await show([
     {
@@ -859,4 +937,46 @@ test("a one-line message whose mention pokes past its line offers no Show more",
   });
   act(() => watching.get(box)?.([], {} as unknown as ResizeObserver));
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+});
+
+test("groups 2+ image and PDF sent attachments into .rich-media-grid and opens Preview tab", async () => {
+  await show([
+    {
+      chat: chatState({ id: "c1", title: "Sent Media" }),
+      items: [
+        {
+          id: "u1",
+          at,
+          kind: "user",
+          text: "Proof files attached.",
+          delivery: "delivered",
+          attachments: [
+            {
+              id: "s1",
+              name: "before.png",
+              media_type: "image/png",
+            },
+            {
+              id: "s2",
+              name: "audit.pdf",
+              media_type: "application/pdf",
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+
+  const list = screen.getByRole("list", { name: "Sent attachments" });
+  expect(list.className).toContain("rich-media-grid");
+  expect(within(list).getByText("PNG")).toBeTruthy();
+  expect(within(list).getByText("PDF")).toBeTruthy();
+
+  fireEvent.click(button("Open audit.pdf"));
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  expect(
+    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+  ).toBeTruthy();
 });

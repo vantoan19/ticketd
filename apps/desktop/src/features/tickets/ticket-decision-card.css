@@ -2,9 +2,41 @@
 
 .ticket-decision-card {
   display: grid;
+  gap: 0;
+  margin-top: 20px;
+  padding: 4px;
+}
+
+.ticket-decision-sheet {
+  --ticket-sheet-top: 15px;
+  --ticket-sheet-inline: 17px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 8px;
-  margin-top: 24px;
-  padding: 16px 20px;
+  padding: var(--ticket-sheet-top) var(--ticket-sheet-inline) 14px;
+}
+:where(.ticket-detail[data-width~="max-480"]) .ticket-decision-sheet {
+  --ticket-sheet-top: 13px;
+  --ticket-sheet-inline: 14px;
+  padding-bottom: 12px;
+}
+
+.ticket-decision-lip {
+  padding: 8px 8px 4px 12px;
+}
+
+.ticket-decision-lip[data-form] {
+  padding: 10px 8px 6px;
+}
+
+.ticket-decision-lip:has(> .ui-card-footer) {
+  padding: 0;
+}
+
+.ticket-decision-lip > .ui-card-footer[data-size="wide"] {
+  padding: 6px 8px 2px 10px;
+  gap: 4px 8px;
 }
 
 .ticket-decision-byline,
@@ -17,8 +49,9 @@
 
 .ticket-report-byline {
   min-height: 24px;
-  gap: 4px;
+  gap: 6px;
 }
+
 .ticket-report-review-heading {
   display: inline-flex;
   align-items: center;
@@ -27,32 +60,100 @@
 }
 
 .ticket-report-meta {
-  margin-inline-start: auto;
   gap: 2px;
 }
 
 .ticket-report-meta .ui-button {
-  padding-inline: 8px;
+  padding-inline: 4px;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.ticket-decision-lip .ui-footer-trailing {
+  gap: 4px;
+}
+
+.ticket-decision-lip .ui-footer-trailing [data-slot="button"] {
+  padding-inline: 7px;
+}
+
+.ticket-acceptance-short {
+  display: none;
+}
+
+:where(
+    .ticket-detail[data-width~="max-999"],
+    .ticket-detail[data-width~="max-600"],
+    .ticket-detail[data-width~="max-480"],
+    .ticket-workspace[data-peek],
+    .chat-beside-ticket,
+    .inbox-detail[data-beside]
+  )
+  .ticket-acceptance-long,
+.ticket-review-form .ticket-acceptance-long {
+  display: none;
+}
+
+:where(
+    .ticket-detail[data-width~="max-999"],
+    .ticket-detail[data-width~="max-600"],
+    .ticket-detail[data-width~="max-480"],
+    .ticket-workspace[data-peek],
+    .chat-beside-ticket,
+    .inbox-detail[data-beside]
+  )
+  .ticket-acceptance-short,
+.ticket-review-form .ticket-acceptance-short {
+  display: inline;
+}
+
+:where(.ticket-detail[data-width~="max-600"])
+  .ticket-decision-lip
+  .ui-button-key-hint {
+  display: none;
 }
 
 .ticket-report-proof {
   margin-top: 4px;
   gap: 6px;
 }
-
-.ticket-report-actions {
-  margin-top: 8px;
+.ticket-report-proof[data-review] {
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 10px;
+}
+.ticket-report-proof[data-review] > .ui-button {
+  height: 26px;
+  gap: 5px;
+  padding-inline: 8px;
+  margin-inline-end: -8px;
+}
+.ticket-open-checks {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding-top: 2px;
+}
+.ticket-open-checks li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.ticket-open-checks li > [data-slot="status-dot"] {
+  margin-top: 6px;
+}
+.ticket-meta-sep {
+  width: 1px;
+  height: 12px;
+  flex: none;
+  margin-inline: 3px;
 }
 
-.ticket-decision-layer > [data-slot="card-footer"] {
-  /* Let the footer hairline reach the card edges across the panel padding. */
-  margin: 8px -20px -16px;
-}
-
-.ticket-decision-layer > .ticket-review-ribbon {
-  /* Let the live ribbon reach the card edges across the panel padding. */
-  margin: -16px -20px 8px;
-  padding: 8px 20px;
+.ticket-decision-sheet > .ticket-review-ribbon {
+  /* Let the live ribbon reach the sheet edges across the top inset. */
+  margin-block: calc(-1 * var(--ticket-sheet-top)) 4px;
+  margin-inline: calc(-1 * var(--ticket-sheet-inline));
+  padding: 8px var(--ticket-sheet-inline);
   min-height: 40px;
   display: grid;
   align-items: center;
@@ -124,21 +225,53 @@
 }
 
 .ticket-decision-report .markdown-document > * + * {
-  margin-top: 8px;
+  margin-top: 6px;
+}
+.ticket-report-byline + .ticket-decision-report {
+  margin-top: 2px;
 }
 
-.ticket-decision-report .ui-clamp-body[data-overflows] {
-  mask-image: none;
+.ticket-report-clamp {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
 }
 
-.ticket-decision-report .ui-clamp-toggle button {
-  min-height: 28px;
+.ticket-decision-prose[data-clamped] {
+  overflow: hidden;
+}
+
+.ticket-report-toggle,
+.ticket-open-checks-toggle {
+  justify-self: start;
+  margin-inline-start: -6px;
 }
 
 .ticket-reply,
 .ticket-review-form {
   display: grid;
   gap: 8px;
+}
+
+.ticket-review-form-actions {
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ticket-review-form-leading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.ticket-review-form-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
 }
 
 .ticket-decision-content {
@@ -172,6 +305,10 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
+  gap: 2px;
+}
+
+.ticket-agent-content {
   gap: 8px;
 }
 

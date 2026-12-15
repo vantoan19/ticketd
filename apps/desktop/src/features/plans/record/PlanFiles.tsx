@@ -176,7 +176,7 @@ export function PlanFiles({
                 {hasMore && (
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="quiet"
                     aria-expanded={showAll}
                     aria-controls={gridId}
                     onClick={() => setAll(!showAll)}
@@ -187,7 +187,7 @@ export function PlanFiles({
                 {files.length > 0 && (
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="quiet"
                     onClick={() => {
                       setError(null);
                       setSelected(files[0] ?? null);
@@ -199,7 +199,7 @@ export function PlanFiles({
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button ref={anchor} variant="ghost" size="sm">
+                    <Button ref={anchor} variant="ghost" size="quiet">
                       <Plus data-icon="inline-start" aria-hidden="true" />
                       Add
                     </Button>

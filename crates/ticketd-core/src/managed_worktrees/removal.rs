@@ -116,7 +116,7 @@ impl Workspace {
     /// A reviewed checkout may be removed only while startup and other removal
     /// attempts are excluded. The claim remains held until Git and the receipt agree.
     pub fn remove_managed_worktree(
-        &self,
+        &mut self,
         id: Uuid,
         review: &str,
         acknowledge_ignored: bool,

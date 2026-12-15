@@ -811,14 +811,14 @@ it("restores focus next to the activated occurrence of a grouped Trash row", asy
   );
   act(() => restoreButton.focus());
   fireEvent.click(restoreButton);
-  await waitFor(() =>
+  await waitFor(() => {
     expect(
       screen.queryAllByRole("button", { name: "Restore Both tags" }),
-    ).toHaveLength(0),
-  );
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Restore Red neighbor" }),
-  );
+    ).toHaveLength(0);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Restore Red neighbor" }),
+    );
+  });
 });
 
 it("unpins an open Document even when its navigator filter excludes it", async () => {

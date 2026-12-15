@@ -8,9 +8,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
@@ -54,12 +55,408 @@ const preview = (status: string, extra: object = {}) => ({
   ...extra,
 });
 
+test("a viewer replaces the stable file and shows the previous image in History", async () => {
+  const image = { ...notes, original_filename: "preview.png" };
+  const payload = "87c28922-2fc8-4c0f-b079-63668e6ea2f0";
+  const current = {
+    ...image,
+    locator: `revision-notes-${payload}/bytes/preview.png`,
+  };
+  const item = {
+    id: "original",
+    filename: "preview.png",
+    size_bytes: 17,
+    first_saved_at: "2026-01-01T01:00:00Z",
+    saved_at: "2026-01-01T01:00:00Z",
+    author: "Person",
+    label: "v1",
+    current: true,
+  };
+  let updated = false;
+  let updateAttempts = 0;
+  vi.mocked(open).mockResolvedValue("replacement.png");
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_history")
+      return updated
+        ? [
+            { ...item, id: "new", label: null },
+            { ...item, current: false },
+          ]
+        : [item];
+    if (command === "update_attachment_content") {
+      if (++updateAttempts === 1) throw new Error("The disk is busy");
+      updated = true;
+      return { attachment: current, changed: true };
+    }
+    if (command === "attachment_preview")
+      return preview("available", {
+        attachment:
+          (args as { id: string }).id.includes("~") || !updated
+            ? image
+            : current,
+        media_type: "image/png",
+      });
+    return null;
+  });
+  render(<AttachmentPreview target={{ id: image.id }} onClose={() => {}} />);
+  const compare = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Compare",
+  });
+  expect(compare.disabled).toBe(true);
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "More actions" }),
+    {
+      key: "ArrowDown",
+    },
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Replace…" }));
+  await screen.findByText("Couldn’t replace notes.txt");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Replaced notes.txt");
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith("update_attachment_content", {
+    id: image.id,
+    path: "replacement.png",
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByRole("img", { name: image.display_name }).getAttribute("src"),
+    ).toContain(`payload=${payload}`),
+  );
+  if (!screen.queryByRole("button", { name: /v1/ }))
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+  fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("img", { name: image.display_name }).getAttribute("src"),
+    ).toContain("notes~original"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+  const comparison = await screen.findByRole("group", {
+    name: "Image comparison",
+  });
+  expect(
+    within(comparison)
+      .getAllByRole("img")
+      .map((img) => img.getAttribute("src")),
+  ).toEqual([
+    expect.stringContaining("notes~original"),
+    expect.stringContaining("payload=" + payload),
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(screen.getByText("110%")).toBeTruthy();
+});
+
+test.each(["available", "unsupported"])(
+  "the viewer keeps before copying and offers Undo after restoring %s bytes",
+  async (status) => {
+    const image =
+      status === "available"
+        ? { ...notes, original_filename: "preview.png" }
+        : notes;
+    const kept = {
+      id: "kept",
+      filename: image.original_filename,
+      size_bytes: image.size_bytes,
+      first_saved_at: null,
+      saved_at: null,
+      author: null,
+      label: "Before countdown",
+      current: false,
+    };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "attachment_workspace_id") return "workspace";
+      if (command === "attachment_availability") return [];
+      if (command === "attachment_history") return [kept];
+      if (command === "attachment_preview")
+        return preview(status, {
+          attachment: image,
+          media_type: status === "available" ? "image/png" : null,
+        });
+      if (command === "keep_attachment_version") return kept;
+      if (command === "attachment_version_uri")
+        return "ticketd://attachment/workspace/notes~kept";
+      if (command === "restore_attachment_version")
+        return { attachment: image, changed: true, undo_token: "undo-restore" };
+      if (command === "undo_attachment_content") return image;
+      return null;
+    });
+    try {
+      render(
+        <AttachmentPreview target={{ id: image.id }} onClose={() => {}} />,
+      );
+      fireEvent.keyDown(
+        await screen.findByRole("button", { name: "More actions" }),
+        {
+          key: "ArrowDown",
+        },
+      );
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "Keep this version…" }),
+      );
+      fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), {
+        target: { value: kept.label },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+      const saved = await screen.findByText("Kept “Before countdown”");
+      expect(writeText).not.toHaveBeenCalled();
+      fireEvent.click(
+        within(saved.closest("[role=status]") as HTMLElement).getByRole(
+          "button",
+          { name: "Copy link" },
+        ),
+      );
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith(
+          "<ticketd://attachment/workspace/notes~kept>",
+        ),
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "History" }));
+      const history = screen.getByRole("complementary", {
+        name: "File history",
+      });
+      fireEvent.click(
+        await within(history).findByRole("button", { name: "Restore" }),
+      );
+      const restored = await screen.findByText("Restored “Before countdown”");
+      const statusLine = within(
+        restored.closest("[role=status]") as HTMLElement,
+      );
+      const more = screen.getByRole("button", { name: "More actions" });
+      await userEvent.click(more);
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Copy link" }),
+      );
+      await screen.findByText("Copied link");
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(
+        true,
+      );
+      expect(writeText).toHaveBeenLastCalledWith(
+        "<ticketd://attachment/workspace/notes>",
+      );
+      expect(screen.getByText("Restored “Before countdown”")).toBe(restored);
+      fireEvent.click(statusLine.getByRole("button", { name: "Undo" }));
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith("undo_attachment_content", {
+          token: "undo-restore",
+        }),
+      );
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  },
+);
+
+test("history groups adjacent expired revisions without offering their bytes", async () => {
+  const revision = {
+    filename: "notes.txt",
+    size_bytes: 17,
+    first_saved_at: "2026-11-27T13:00:00Z",
+    saved_at: "2026-11-27T13:00:00Z",
+    author: "Person",
+    label: null,
+    current: false,
+  };
+  const expired = (id: string, day: string) => ({
+    ...revision,
+    id,
+    saved_at: `2026-11-${day}T13:00:00Z`,
+    expired_at: "2026-12-10T13:00:00Z",
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview") return preview("unsupported");
+    if (command === "attachment_history")
+      return [
+        { ...revision, id: "current", current: true },
+        expired("r2", "07"),
+        expired("r1", "20"),
+        { ...revision, id: "kept", label: "v1" },
+        { ...expired("r3", "02"), saved_at: "unavailable" },
+      ];
+    return null;
+  });
+  render(<AttachmentPreview target={{ id: notes.id }} onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
+  const history = screen.getByRole("complementary", { name: "File history" });
+  const gap = await within(history).findByText("2 revisions expired");
+  expect(gap.closest("button")).toBeNull();
+  expect(
+    within(history).getByText("1 revision expired").closest("button"),
+  ).toBeNull();
+  expect(within(history).getByRole("button", { name: /v1/ })).toBeTruthy();
+  expect(within(history).getByRole("tab", { name: "History" })).toBeTruthy();
+  expect(within(history).getByRole("tab", { name: "Details" })).toBeTruthy();
+  const list = within(history).getByRole("navigation", { name: "Versions" });
+  expect(within(list).getAllByRole("button")).toHaveLength(2);
+});
+
+test("an available pinned version stays restorable while History cannot load", async () => {
+  const kept = {
+    id: "kept",
+    filename: notes.original_filename,
+    size_bytes: notes.size_bytes,
+    first_saved_at: null,
+    saved_at: null,
+    author: null,
+    label: "Reviewed",
+    current: false,
+  };
+  const uri = "ticketd://attachment/workspace/notes~kept";
+  const snapshot = { ...notes, locator: "revision-notes-kept/bytes/notes.txt" };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "resolve_attachment_uri")
+      return { ...notes, kept_version: kept };
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_history")
+      throw new Error("History read failed");
+    if (command === "attachment_preview")
+      return preview("unsupported", {
+        attachment:
+          (args as { id: string }).id === "notes~kept" ? snapshot : notes,
+      });
+    if (command === "restore_attachment_version")
+      return { attachment: notes, changed: true, undo_token: "undo-restore" };
+    return null;
+  });
+
+  render(<AttachmentPreview target={{ uri }} onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
+  const history = screen.getByRole("complementary", { name: "File history" });
+  await within(history).findByText(/Couldn’t load versions/);
+  expect(within(history).getByRole("button", { name: "Retry" })).toBeTruthy();
+
+  fireEvent.click(
+    await within(history).findByRole("button", { name: "Restore" }),
+  );
+  await screen.findByText("Restored “Reviewed”");
+  expect(invoke).toHaveBeenCalledWith("restore_attachment_version", {
+    id: notes.id,
+    revision: kept.id,
+    expectedLocator: snapshot.locator,
+  });
+});
+
 test("sizes read as people say them, without MiB or a trailing .0", () => {
   expect(formatSize(590)).toBe("590 B");
   expect(formatSize(2150)).toBe("2.1 KB");
   expect(formatSize(104857600)).toBe("100 MB");
   expect(formatSize(105906176)).toBe("101 MB");
 });
+
+test.each(["Restore", "Back to current"])(
+  "pinned links fetch exact bytes on open and fetch current bytes only after %s",
+  async (currentAction) => {
+    const uri = "ticketd://attachment/workspace/notes~kept";
+    const kept = {
+      id: "kept",
+      filename: "preview.png",
+      size_bytes: 17,
+      first_saved_at: null,
+      saved_at: null,
+      author: null,
+      label: "Reviewed",
+      current: false,
+    };
+    let downloads = 0;
+    let currentDownloaded = false;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "attachment_workspace_id") return "workspace";
+      if (command === "resolve_attachment_uri")
+        return { ...notes, kept_version: kept };
+      if (command === "attachment_availability")
+        return [
+          {
+            id: notes.id,
+            state: currentDownloaded ? "downloaded" : "not_downloaded",
+            progress: null,
+          },
+        ];
+      if (command === "attachment_history") return [kept];
+      if (command === "sync_settings")
+        return {
+          attachment_download: "on_open",
+          desktop_name: "Laptop",
+          device_code: "LT",
+          poll_interval_secs: 120,
+        };
+      if (command === "download_attachment_revision") {
+        expect(args).toEqual({ id: "notes", revision: "kept" });
+        if (++downloads === 1) throw new Error("Connection interrupted");
+        return null;
+      }
+      if (command === "download_attachment") {
+        expect(args).toEqual({ id: notes.id });
+        currentDownloaded = true;
+        return null;
+      }
+      if (command === "restore_attachment_version") {
+        expect(currentDownloaded).toBe(true);
+        return { attachment: notes, changed: true, undo_token: "undo-restore" };
+      }
+      if (command === "attachment_preview")
+        return (args as { id: string }).id === "notes~kept" && downloads > 1
+          ? preview("available", { media_type: "image/png" })
+          : preview("missing");
+      return null;
+    });
+    render(<AttachmentPreview target={{ uri }} onClose={() => {}} />);
+    await waitFor(() => expect(downloads).toBe(1));
+    const download = await screen.findByRole("button", {
+      name: "Download version",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const history = screen.getByRole("complementary", { name: "File history" });
+    await within(history).findByRole("button", { name: /Reviewed/ });
+    expect(
+      within(history).queryByRole("button", { name: "Restore" }),
+    ).toBeNull();
+    expect(
+      within(history).queryByRole("button", { name: "Keep this version…" }),
+    ).toBeNull();
+    fireEvent.click(download);
+    await screen.findByRole("img", { name: notes.display_name });
+    expect(downloads).toBe(2);
+    expect(
+      vi.mocked(invoke).mock.calls.map(([command]) => command),
+    ).not.toContain("download_attachment");
+    if (currentAction === "Restore") {
+      fireEvent.click(
+        await within(history).findByRole("button", { name: "Restore" }),
+      );
+    } else {
+      await userEvent.click(
+        screen.getByRole("button", { name: "More actions" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Back to current" }),
+      );
+    }
+    await waitFor(() => expect(currentDownloaded).toBe(true));
+    if (currentAction === "Restore") {
+      await screen.findByText("Restored “Reviewed”");
+      expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    } else {
+      expect(invoke).not.toHaveBeenCalledWith(
+        "restore_attachment_version",
+        expect.anything(),
+      );
+    }
+  },
+);
 
 test("a missing file is flagged in the library and its preview offers a real way back", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {

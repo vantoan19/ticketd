@@ -3,10 +3,892 @@ use crate::support::old_workspace;
 use ticketd_core::Workspace;
 
 #[test]
+fn merging_keeps_old_links_and_undo_allows_a_new_merge_without_retargeting_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let old = workspace
+        .import_attachment_bytes("old", "banner (v2).txt", b"old pinned", |_, _| true)
+        .unwrap();
+    let new = workspace
+        .import_attachment_bytes("new", "banner.txt", b"target current", |_, _| true)
+        .unwrap();
+    workspace
+        .set_attachment_tag(&old.id, "source", true)
+        .unwrap();
+    workspace
+        .set_attachment_tag(&new.id, "target", true)
+        .unwrap();
+    let old_pin = workspace
+        .keep_attachment_version(&old.id, None, "Review round 1", None, None)
+        .unwrap();
+    let old_pin = workspace
+        .attachment_version_uri(&old.id, &old_pin.id)
+        .unwrap();
+    let old_uri = workspace.attachment_uri(&old.id).unwrap();
+    let new_uri = workspace.attachment_uri(&new.id).unwrap();
+    let replacement = dir.path().join("changed.txt");
+    std::fs::write(&replacement, b"old current at merge").unwrap();
+    workspace
+        .update_attachment_content(&old.id, &replacement, Some("codex"))
+        .unwrap();
+    let old_only = workspace.create_ticket("Only earlier file").unwrap();
+    let both = workspace.create_ticket("Both files").unwrap();
+    let plan = workspace.create_plan("Review").unwrap();
+    workspace
+        .set_ticket_attachment(&old_only.reference, &old.id, true)
+        .unwrap();
+    workspace
+        .set_ticket_attachment(&both.reference, &old.id, true)
+        .unwrap();
+    workspace
+        .set_ticket_attachment(&both.reference, &new.id, true)
+        .unwrap();
+    workspace
+        .set_plan_attachment(&plan.id, &old.id, true)
+        .unwrap();
+
+    let activity = workspace
+        .add_activity(
+            &old_only.reference,
+            &format!("[Earlier file]({old_uri}) · [Review]({old_pin})"),
+            None,
+        )
+        .unwrap();
+    let request = uuid::Uuid::new_v4().to_string();
+    let merged = workspace
+        .merge_attachment_with_request(&old.id, &new.id, &request, Some("codex"))
+        .unwrap();
+    assert_eq!(
+        workspace
+            .merge_attachment_with_request(&old.id, &new.id, &request, None)
+            .unwrap(),
+        merged
+    );
+    let another_request = uuid::Uuid::new_v4().to_string();
+    assert!(
+        workspace
+            .merge_attachment_with_request(&old.id, &new.id, &another_request, None)
+            .is_err()
+    );
+    let version = workspace
+        .attachment_history(&new.id)
+        .unwrap()
+        .into_iter()
+        .find(|version| version.id == merged.revision_id)
+        .unwrap();
+    assert_eq!(version.merged_source.as_ref().unwrap().id, old.id);
+    assert_eq!(version.saved_at, old.added_at);
+    assert_eq!(version.merged_source.as_ref().unwrap().tags, ["source"]);
+    assert!(workspace.attachment_tags(&old.id).unwrap().is_empty());
+    assert_eq!(workspace.attachment_tags(&new.id).unwrap(), ["target"]);
+    assert_eq!(
+        workspace.ticket_attachments(&old_only.reference).unwrap()[0].id,
+        old.id
+    );
+    let both = workspace.ticket_attachments(&both.reference).unwrap();
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].id, new.id);
+    assert_eq!(workspace.plan_attachments(&plan.id).unwrap()[0].id, old.id);
+    let merged_pin = workspace
+        .attachment_version_uri(&new.id, &merged.revision_id)
+        .unwrap();
+    let bytes = |workspace: &Workspace, reference: &str| {
+        std::fs::read(workspace.attachment_open_path(reference).unwrap()).unwrap()
+    };
+    assert_eq!(bytes(&workspace, &old_uri), b"old current at merge");
+    assert_eq!(bytes(&workspace, &old_pin), b"old pinned");
+    assert_eq!(bytes(&workspace, &new_uri), b"target current");
+    assert_eq!(bytes(&workspace, &merged_pin), b"old current at merge");
+    assert!(
+        workspace
+            .update_attachment_content(&old.id, &replacement, None)
+            .is_err()
+    );
+
+    workspace.undo_attachment_merge(&merged).unwrap();
+    assert_eq!(
+        workspace
+            .merge_attachment_with_request(&old.id, &new.id, &request, None)
+            .unwrap(),
+        merged
+    );
+    assert!(
+        workspace
+            .attachment_history(&new.id)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.id != merged.revision_id)
+    );
+    assert_eq!(workspace.attachment_tags(&old.id).unwrap(), ["source"]);
+    assert_eq!(bytes(&workspace, &merged_pin), b"old current at merge");
+    std::fs::write(&replacement, b"next merge").unwrap();
+    workspace
+        .update_attachment_content(&old.id, &replacement, None)
+        .unwrap();
+    let next = workspace
+        .merge_attachment(&old.id, &new.id, Some("codex"))
+        .unwrap();
+    assert_ne!(next.revision_id, merged.revision_id);
+    assert_eq!(bytes(&workspace, &merged_pin), b"old current at merge");
+
+    let archive = dir.path().join("portable.sqlite3");
+    workspace.backup(&archive).unwrap();
+    let restored = dir.path().join("restored.sqlite3");
+    Workspace::restore(&restored, &archive).unwrap();
+    let restored = Workspace::open(&restored).unwrap();
+    assert_eq!(bytes(&restored, &old_uri), b"next merge");
+    assert_eq!(bytes(&restored, &old_pin), b"old pinned");
+    assert_eq!(bytes(&restored, &merged_pin), b"old current at merge");
+    assert_eq!(bytes(&restored, &new_uri), b"target current");
+    let links = restored.embedded_attachment_uris(&activity.id).unwrap();
+    assert!(links.contains(&old_pin));
+    assert!(links.contains(&old_uri));
+}
+
+#[test]
+fn kept_attachment_links_pin_exact_bytes_including_after_backup_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes("initial", "proof.txt", b"original", |_, _| true)
+        .unwrap();
+    let current_link = workspace.attachment_uri(&file.id).unwrap();
+    let source = dir.path().join("edit.txt");
+    std::fs::write(&source, b"review this").unwrap();
+    workspace
+        .update_attachment_content(&file.id, &source, Some("codex"))
+        .unwrap();
+    let automatic = workspace.attachment_history(&file.id).unwrap()[0].clone();
+    assert!(
+        workspace
+            .attachment_version_uri(&file.id, &automatic.id)
+            .is_err()
+    );
+    let kept = workspace
+        .keep_attachment_version(&file.id, None, "For review", None, Some("codex"))
+        .unwrap();
+    let pin = workspace
+        .attachment_version_uri(&file.id, &kept.id)
+        .unwrap();
+    assert_ne!(automatic.id, kept.id);
+    assert_eq!(
+        workspace
+            .attachment_history(&file.id)
+            .unwrap()
+            .iter()
+            .filter(|version| version.current)
+            .count(),
+        1
+    );
+    std::fs::write(&source, b"edit again").unwrap();
+    workspace
+        .update_attachment_content(&file.id, &source, Some("codex"))
+        .unwrap();
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&current_link).unwrap()).unwrap(),
+        b"edit again"
+    );
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&pin).unwrap()).unwrap(),
+        b"review this"
+    );
+    let portable = dir.path().join("portable.sqlite3");
+    workspace.backup(&portable).unwrap();
+    let restored = dir.path().join("restored.sqlite3");
+    Workspace::restore(&restored, &portable).unwrap();
+    let restored = Workspace::open(restored).unwrap();
+    assert_eq!(
+        std::fs::read(restored.attachment_open_path(&pin).unwrap()).unwrap(),
+        b"review this"
+    );
+}
+
+#[test]
+fn undo_reinstates_the_start_of_quick_saves_without_overwriting_later_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes("initial", "proof.txt", b"original", |_, _| true)
+        .unwrap();
+    let path = dir.path().join("edit.txt");
+    std::fs::write(&path, b"first").unwrap();
+    let (_, first_undo) = workspace
+        .update_attachment_content_with_undo(&file.id, &path, Some("codex"), None)
+        .unwrap();
+    let first = workspace.attachment_history(&file.id).unwrap()[0]
+        .id
+        .clone();
+    std::fs::write(&path, b"quick save").unwrap();
+    let (_, undo) = workspace
+        .update_attachment_content_with_undo(&file.id, &path, Some("codex"), first_undo.as_ref())
+        .unwrap();
+    assert_eq!(workspace.attachment_history(&file.id).unwrap()[0].id, first);
+    workspace.undo_attachment_content(&undo.unwrap()).unwrap();
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&file.id).unwrap()).unwrap(),
+        b"original"
+    );
+
+    let (_, undo) = workspace
+        .update_attachment_content_with_undo(&file.id, &path, Some("codex"), None)
+        .unwrap();
+    std::fs::write(&path, b"later edit").unwrap();
+    workspace
+        .update_attachment_content(&file.id, &path, Some("codex"))
+        .unwrap();
+    assert!(workspace.undo_attachment_content(&undo.unwrap()).is_err());
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&file.id).unwrap()).unwrap(),
+        b"later edit"
+    );
+}
+
+#[test]
+fn expired_bytes_cannot_be_kept_or_restored_before_physical_reclaim() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&live).unwrap();
+    let file = workspace
+        .import_attachment_bytes("original", "original.txt", b"first", |_, _| true)
+        .unwrap();
+    let edit = dir.path().join("edit.txt");
+    std::fs::write(&edit, b"automatic").unwrap();
+    workspace
+        .update_attachment_content(&file.id, &edit, Some("one"))
+        .unwrap();
+    let automatic = workspace.attachment_history(&file.id).unwrap()[0].clone();
+    let kept = workspace
+        .keep_attachment_version(&file.id, Some(&automatic.id), "Reviewed", None, None)
+        .unwrap();
+    std::fs::write(&edit, b"current").unwrap();
+    workspace
+        .update_attachment_content(&file.id, &edit, Some("two"))
+        .unwrap();
+    let old_bytes = workspace
+        .attachment_revision_path(&file.id, &automatic.id)
+        .unwrap();
+    let database = rusqlite::Connection::open(&live).unwrap();
+    database
+        .execute(
+            "UPDATE attachment_revisions SET expired_at = '2026-12-10T00:00:00Z' WHERE id = ?1",
+            [&automatic.id],
+        )
+        .unwrap();
+    assert!(old_bytes.exists());
+    let keep =
+        workspace.keep_attachment_version(&file.id, Some(&automatic.id), "Expired", None, None);
+    assert!(keep.unwrap_err().to_string().contains("expired"));
+    let restore = workspace.restore_attachment_version(&file.id, &automatic.id, None, None);
+    assert!(matches!(restore, Err(error) if error.to_string().contains("expired")));
+    let pin = workspace
+        .attachment_version_uri(&file.id, &kept.id)
+        .unwrap();
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&pin).unwrap()).unwrap(),
+        b"automatic"
+    );
+}
+
+#[test]
+fn native_open_uses_disposable_named_copies_of_current_and_pinned_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes("original", "original.txt", b"first", |_, _| true)
+        .unwrap();
+    let kept = workspace
+        .keep_attachment_version(&file.id, None, "Reviewed", None, None)
+        .unwrap();
+    let pin = workspace
+        .attachment_version_uri(&file.id, &kept.id)
+        .unwrap();
+    let later = dir.path().join("later.txt");
+    std::fs::write(&later, b"later").unwrap();
+    workspace
+        .update_attachment_content(&file.id, &later, None)
+        .unwrap();
+
+    let cache = dir.path().join("cache");
+    for (target, name, expected) in [
+        (file.id.as_str(), "later.txt", b"later"),
+        (pin.as_str(), "original.txt", b"first"),
+    ] {
+        let ticketd_core::AttachmentOpenTarget::LocalPath(opened) =
+            workspace.prepare_attachment_open(target, &cache).unwrap()
+        else {
+            panic!("expected a local copy");
+        };
+        assert!(opened.starts_with(&cache));
+        assert_eq!(opened.file_name().unwrap(), name);
+        let managed = workspace.attachment_open_path(target).unwrap();
+        assert_ne!(opened, managed);
+        assert_eq!(std::fs::read(&opened).unwrap(), expected);
+        std::fs::write(opened, b"saved").unwrap();
+        assert_eq!(std::fs::read(managed).unwrap(), expected);
+    }
+}
+
+#[test]
+fn a_restored_workspace_rejects_undo_even_when_the_file_generation_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&live).unwrap();
+    let file = workspace
+        .import_attachment_bytes("initial", "proof.txt", b"original", |_, _| true)
+        .unwrap();
+    let path = dir.path().join("edit.txt");
+    std::fs::write(&path, b"saved in backup").unwrap();
+    let (replace, undo) = workspace
+        .update_attachment_content_with_undo(&file.id, &path, None, None)
+        .unwrap();
+    let backup = dir.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    drop(workspace);
+    let restored_path = dir.path().join("restored.sqlite3");
+    Workspace::restore(&restored_path, &backup).unwrap();
+
+    let mut restored = Workspace::open(&restored_path).unwrap();
+    assert_eq!(
+        restored.attachment(&file.id).unwrap().locator,
+        replace.attachment.locator
+    );
+    let error = restored
+        .undo_attachment_content(&undo.unwrap())
+        .unwrap_err();
+    assert!(error.to_string().contains("workspace has been replaced"));
+    assert_eq!(
+        std::fs::read(restored.attachment_open_path(&file.id).unwrap()).unwrap(),
+        b"saved in backup"
+    );
+}
+
+#[test]
+fn replacement_uses_the_first_save_for_a_same_author_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes("initial", "proof.txt", b"original", |_, _| true)
+        .unwrap();
+    let path = dir.path().join("proof.txt");
+    let first = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    let mut save = |minutes, bytes: &[u8], author| {
+        std::fs::write(&path, bytes).unwrap();
+        workspace
+            .update_attachment_content_at(
+                &file.id,
+                &path,
+                Some(author),
+                first + chrono::Duration::minutes(minutes),
+            )
+            .unwrap()
+            .changed
+    };
+    assert!(save(0, b"first", "codex"));
+    assert!(save(9, b"second", "codex"));
+    assert!(!save(10, b"second", "codex"));
+    assert!(save(10, b"third", "codex"));
+    assert!(save(11, b"fourth", "claude-code"));
+
+    let history = workspace.attachment_history(&file.id).unwrap();
+    assert_eq!(history.len(), 4);
+    assert_eq!(history[0].author.as_deref(), Some("claude-code"));
+    assert_eq!(
+        history[2].first_saved_at.as_deref(),
+        Some("2099-01-01T00:00:00.000Z")
+    );
+    assert_eq!(
+        history[2].saved_at.as_deref(),
+        Some("2099-01-01T00:09:00.000Z")
+    );
+    assert_eq!(
+        std::fs::read(
+            workspace
+                .attachment_revision_path(&file.id, &history[2].id)
+                .unwrap()
+        )
+        .unwrap(),
+        b"second"
+    );
+}
+
+#[test]
+fn a_restore_after_a_future_head_uses_the_local_coalescing_and_retention_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes("first", "proof.txt", b"original", |_, _| true)
+        .unwrap();
+    let path = dir.path().join("proof.txt");
+    std::fs::write(&path, b"future head").unwrap();
+    workspace
+        .update_attachment_content_at(
+            &file.id,
+            &path,
+            Some("codex"),
+            chrono::Utc::now() + chrono::Duration::days(45),
+        )
+        .unwrap();
+    let head = workspace.attachment_history(&file.id).unwrap()[0].clone();
+    let head_path = workspace
+        .attachment_revision_path(&file.id, &head.id)
+        .unwrap();
+
+    let before = chrono::Utc::now().timestamp_millis();
+    workspace
+        .restore_attachment_version(&file.id, &file.id, None, Some("codex"))
+        .unwrap();
+    let after = chrono::Utc::now().timestamp_millis();
+    let history = workspace.attachment_history(&file.id).unwrap();
+    let restored = &history[0];
+    let first_saved_at =
+        chrono::DateTime::parse_from_rfc3339(restored.first_saved_at.as_deref().unwrap())
+            .unwrap()
+            .to_utc();
+    assert!((before..=after).contains(&first_saved_at.timestamp_millis()));
+    assert!(restored.saved_at > head.saved_at);
+    assert_eq!(history[1].replaced_at, restored.first_saved_at);
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&file.id).unwrap()).unwrap(),
+        b"original"
+    );
+
+    std::fs::write(&path, b"first adjustment after restore").unwrap();
+    workspace
+        .update_attachment_content_at(
+            &file.id,
+            &path,
+            Some("codex"),
+            first_saved_at + chrono::Duration::minutes(9),
+        )
+        .unwrap();
+    let current = &workspace.attachment_history(&file.id).unwrap()[0];
+    assert_eq!(current.id, restored.id);
+    assert_eq!(current.first_saved_at, restored.first_saved_at);
+
+    let expiry = first_saved_at + chrono::Duration::days(30);
+    workspace
+        .upkeep(Some(&(expiry - chrono::Duration::seconds(1)).to_rfc3339()))
+        .unwrap();
+    assert_eq!(std::fs::read(&head_path).unwrap(), b"future head");
+    workspace.upkeep(Some(&expiry.to_rfc3339())).unwrap();
+    assert!(!head_path.exists());
+}
+
+#[test]
+fn history_expires_at_thirty_days_after_replacement_and_keeps_its_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let id = old_workspace::workspace_with_attachment(&path, 131, "proof.txt", b"original");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let source = dir.path().join("proof.txt");
+    let saved_at = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    let replacement = saved_at + chrono::Duration::days(8);
+    for (at, bytes) in [
+        (saved_at, b"first".as_slice()),
+        (replacement, b"second".as_slice()),
+        (
+            replacement + chrono::Duration::minutes(9),
+            b"coalesced".as_slice(),
+        ),
+    ] {
+        std::fs::write(&source, bytes).unwrap();
+        workspace
+            .update_attachment_content_at(&id, &source, Some("codex"), at)
+            .unwrap();
+    }
+    let history = workspace.attachment_history(&id).unwrap();
+    let earlier = history[1].clone();
+    let stored = workspace
+        .attachment_revision_path(&id, &earlier.id)
+        .unwrap();
+    assert_eq!(
+        workspace
+            .attachment_usage(&id)
+            .unwrap()
+            .retained_revision_bytes,
+        13
+    );
+    let boundary = replacement + chrono::Duration::days(30);
+    workspace
+        .upkeep(Some(
+            &(boundary - chrono::Duration::seconds(1)).to_rfc3339(),
+        ))
+        .unwrap();
+    assert_eq!(std::fs::read(&stored).unwrap(), b"first");
+
+    workspace.upkeep(Some(&boundary.to_rfc3339())).unwrap();
+    assert!(!stored.exists());
+    assert!(
+        workspace
+            .attachment_revision_path(&id, &earlier.id)
+            .is_err()
+    );
+    let history = workspace.attachment_history(&id).unwrap();
+    assert_eq!(history[1].id, earlier.id);
+    assert!(history[1].expired_at.is_some());
+    assert_eq!(history[1].saved_at, earlier.saved_at);
+    assert_eq!(history[1].author, earlier.author);
+    assert_eq!(history[2].label.as_deref(), Some("v1"));
+    assert!(history[2].expired_at.is_none());
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&id).unwrap()).unwrap(),
+        b"coalesced"
+    );
+    assert_eq!(
+        workspace
+            .attachment_cleanup_review(&id)
+            .unwrap()
+            .usage
+            .retained_revision_bytes,
+        8
+    );
+    let backup = dir.path().join("portable.sqlite3");
+    workspace.backup(&backup).unwrap();
+    let restored = dir.path().join("restored.sqlite3");
+    Workspace::restore(&restored, &backup).unwrap();
+    let restored = Workspace::open(&restored).unwrap();
+    assert_eq!(restored.attachment_history(&id).unwrap(), history);
+    assert!(
+        restored
+            .export_attachment(
+                &format!("{id}~{}", earlier.id),
+                dir.path().join("expired.txt")
+            )
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(
+            restored
+                .attachment_revision_path(&id, &history[2].id)
+                .unwrap()
+        )
+        .unwrap(),
+        b"original"
+    );
+}
+
+#[test]
+fn overdue_revisions_are_unavailable_before_housekeeping_reclaims_the_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes("initial", "proof.txt", b"original", |_, _| true)
+        .unwrap();
+    let original_path = workspace.attachment_open_path(&file.id).unwrap();
+    let kept = workspace
+        .keep_attachment_version(&file.id, None, "Review", None, None)
+        .unwrap();
+    let source = dir.path().join("proof.txt");
+    std::fs::write(&source, b"replacement").unwrap();
+    let replacement = chrono::Utc::now() - chrono::Duration::days(31);
+    workspace
+        .update_attachment_content_at(&file.id, &source, Some("codex"), replacement)
+        .unwrap();
+
+    let history = workspace.attachment_history(&file.id).unwrap();
+    let original = history.iter().find(|row| row.id == file.id).unwrap();
+    assert!(original.expired_at.is_some());
+    assert!(history[0].current);
+    assert!(history[0].expired_at.is_none());
+    assert!(
+        history
+            .iter()
+            .find(|row| row.id == kept.id)
+            .unwrap()
+            .expired_at
+            .is_none()
+    );
+    for error in [
+        workspace
+            .attachment_revision_path(&file.id, &file.id)
+            .unwrap_err(),
+        workspace
+            .keep_attachment_version(&file.id, Some(&file.id), "Late", None, None)
+            .unwrap_err(),
+        workspace
+            .restore_attachment_version(&file.id, &file.id, None, None)
+            .unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("This file revision has expired"));
+    }
+    assert_eq!(
+        workspace
+            .attachment_usage(&file.id)
+            .unwrap()
+            .retained_revision_bytes,
+        16
+    );
+    assert_eq!(std::fs::read(&original_path).unwrap(), b"original");
+
+    workspace.upkeep(None).unwrap();
+    assert!(!original_path.exists());
+    assert_eq!(
+        workspace
+            .attachment_usage(&file.id)
+            .unwrap()
+            .retained_revision_bytes,
+        8
+    );
+    assert_eq!(
+        std::fs::read(
+            workspace
+                .attachment_revision_path(&file.id, &kept.id)
+                .unwrap()
+        )
+        .unwrap(),
+        b"original"
+    );
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&file.id).unwrap()).unwrap(),
+        b"replacement"
+    );
+}
+
+#[test]
+fn the_cap_exempts_current_and_kept_files_and_preserves_expired_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let id = old_workspace::workspace_with_attachment(&path, 131, "proof.txt", b"original");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let source = dir.path().join("proof.txt");
+    let first = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    for revision in 0_u8..102 {
+        std::fs::write(&source, [revision]).unwrap();
+        workspace
+            .update_attachment_content_at(
+                &id,
+                &source,
+                Some("codex"),
+                first + chrono::Duration::minutes(i64::from(revision) * 11),
+            )
+            .unwrap();
+    }
+    let rows = workspace.attachment_history(&id).unwrap();
+    assert_eq!(rows.len(), 103);
+    assert!(rows[0].current);
+    assert_eq!(
+        rows.iter().filter(|row| row.expired_at.is_some()).count(),
+        1
+    );
+    assert!(rows[101].expired_at.is_some());
+    assert_eq!(rows[102].label.as_deref(), Some("v1"));
+    assert_eq!(
+        workspace
+            .attachment_usage(&id)
+            .unwrap()
+            .retained_revision_bytes,
+        108
+    );
+}
+
+#[test]
+fn expiry_leaves_the_bytes_when_a_kept_version_references_the_same_payload() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let original = workspace
+        .import_attachment_bytes("initial", "proof.txt", b"original", |_, _| true)
+        .unwrap();
+    let source = dir.path().join("proof.txt");
+    std::fs::write(&source, b"replacement").unwrap();
+    let replacement = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    workspace
+        .update_attachment_content_at(&original.id, &source, Some("codex"), replacement)
+        .unwrap();
+    let kept = uuid::Uuid::new_v4().to_string();
+    // The public update workflow assigns independent payloads. This fixture models
+    // a kept reference sharing the automatic revision's physical bytes.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO attachment_revisions
+                (attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, label, replaced_at)
+             SELECT attachment_id, ?2, payload_id, filename, size_bytes, first_saved_at, saved_at, 'Review', replaced_at
+             FROM attachment_revisions WHERE attachment_id = ?1 AND id = ?1",
+            rusqlite::params![original.id, kept],
+        )
+        .unwrap();
+    workspace
+        .upkeep(Some(
+            &(replacement + chrono::Duration::days(30)).to_rfc3339(),
+        ))
+        .unwrap();
+
+    assert!(
+        workspace
+            .attachment_revision_path(&original.id, &original.id)
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(
+            workspace
+                .attachment_revision_path(&original.id, &kept)
+                .unwrap()
+        )
+        .unwrap(),
+        b"original"
+    );
+    assert_eq!(
+        workspace
+            .attachment_usage(&original.id)
+            .unwrap()
+            .retained_revision_bytes,
+        8
+    );
+}
+
+#[test]
+fn backfill_ignores_a_kept_copy_when_identifying_the_replacement_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let id = old_workspace::workspace_with_attachment(&path, 132, "proof.txt", b"original");
+    let start = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    let earlier = uuid::Uuid::new_v4().to_string();
+    let copied = uuid::Uuid::new_v4().to_string();
+    let current = uuid::Uuid::new_v4().to_string();
+    let attachment_dir = path.with_extension("sqlite3.attachments");
+    let fixture = rusqlite::Connection::open(&path).unwrap();
+    fixture
+        .execute(
+            "INSERT INTO attachment_revisions
+                (attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, label)
+             SELECT id, id, id, original_filename, size_bytes, added_at, added_at, 'v1'
+             FROM attachments WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+    for (revision, days, bytes, label) in [
+        (&earlier, 0, b"revision".as_slice(), None),
+        (&copied, 5, b"original".as_slice(), Some("Independent copy")),
+        (&current, 10, b"current".as_slice(), None),
+    ] {
+        let payload = attachment_dir.join(format!("revision-{id}-{revision}/bytes"));
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::write(payload.join("proof.txt"), bytes).unwrap();
+        fixture
+            .execute(
+                "INSERT INTO attachment_revisions
+                    (attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, label)
+                 VALUES (?1, ?2, ?2, 'proof.txt', ?3, ?4, ?4, ?5)",
+                rusqlite::params![
+                    id,
+                    revision,
+                    bytes.len(),
+                    (start + chrono::Duration::days(days)).to_rfc3339(),
+                    label,
+                ],
+            )
+            .unwrap();
+    }
+    fixture
+        .execute(
+            "UPDATE attachments SET locator = ?2, size_bytes = 7 WHERE id = ?1",
+            [&id, &format!("revision-{id}-{current}/bytes/proof.txt")],
+        )
+        .unwrap();
+    drop(fixture);
+    let mut workspace = Workspace::open(&path).unwrap();
+    workspace
+        .upkeep(Some(&(start + chrono::Duration::days(35)).to_rfc3339()))
+        .unwrap();
+    assert_eq!(
+        std::fs::read(workspace.attachment_revision_path(&id, &earlier).unwrap()).unwrap(),
+        b"revision"
+    );
+    workspace
+        .upkeep(Some(&(start + chrono::Duration::days(40)).to_rfc3339()))
+        .unwrap();
+    assert!(workspace.attachment_revision_path(&id, &earlier).is_err());
+}
+
+#[test]
+fn replacing_a_legacy_snapshot_preserves_its_identity_and_hardlinked_bytes() {
+    for format in [130, 131] {
+        verify_legacy_snapshot_replacement(format);
+    }
+}
+
+#[allow(clippy::unwrap_used)] // Setup or assertion failures fail the calling test.
+fn verify_legacy_snapshot_replacement(format: i64) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let id = old_workspace::workspace_with_attachment(&path, format, "existing.txt", b"original");
+    let original = path
+        .with_extension("sqlite3.attachments")
+        .join(&id)
+        .join("bytes")
+        .join("existing.txt");
+    let backup = dir.path().join("hardlinked-backup.txt");
+    std::fs::hard_link(original, &backup).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
+    let uri = workspace.attachment_uri(&id).unwrap();
+    let plan = workspace.create_plan("Review").unwrap();
+    workspace.set_plan_attachment(&plan.id, &id, true).unwrap();
+    let source = dir.path().join("updated.txt");
+    std::fs::write(&source, b"replacement bytes").unwrap();
+
+    let saved = workspace
+        .update_attachment_content(&id, &source, Some("codex"))
+        .unwrap();
+
+    assert!(saved.changed);
+    assert_eq!(workspace.resolve_attachment_uri(&uri).unwrap().id, id);
+    assert_eq!(workspace.attachments(20, 0).unwrap().len(), 1);
+    assert_eq!(
+        workspace.plan_attachments(&plan.id).unwrap(),
+        [saved.attachment]
+    );
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&id).unwrap()).unwrap(),
+        b"replacement bytes"
+    );
+    assert_eq!(std::fs::read(backup).unwrap(), b"original");
+    let history = workspace.attachment_history(&id).unwrap();
+    assert_eq!(history.len(), 2);
+    assert!(history[0].current);
+    assert_eq!(history[0].author.as_deref(), Some("codex"));
+    assert_eq!(history[1].label.as_deref(), Some("v1"));
+    assert_eq!(
+        std::fs::read(
+            workspace
+                .attachment_revision_path(&id, &history[1].id)
+                .unwrap()
+        )
+        .unwrap(),
+        b"original"
+    );
+    let portable = dir.path().join("portable.sqlite3");
+    workspace.backup(&portable).unwrap();
+    let restored = dir.path().join("restored.sqlite3");
+    Workspace::restore(&restored, &portable).unwrap();
+    let restored = Workspace::open(&restored).unwrap();
+    assert_eq!(restored.resolve_attachment_uri(&uri).unwrap().id, id);
+    assert_eq!(
+        std::fs::read(
+            restored
+                .attachment_revision_path(&id, &history[1].id)
+                .unwrap()
+        )
+        .unwrap(),
+        b"original"
+    );
+}
+
+#[test]
 fn upload_limit_is_workspace_configuration_and_applies_to_actual_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     assert_eq!(workspace.attachment_upload_limit().unwrap(), 104_857_600);
     assert!(workspace.set_attachment_upload_limit(0).is_err());
     workspace.set_attachment_upload_limit(8).unwrap();
@@ -97,7 +979,7 @@ fn upload_configuration_upgrade_and_backup_preserve_existing_snapshots_and_ident
     let path = dir.path().join("workspace.sqlite3");
     // Format 48 had local snapshots but no upload configuration.
     let id = old_workspace::workspace_with_attachment(&path, 48, "existing.txt", b"preserve");
-    let workspace = Workspace::open(&path).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
     assert_eq!(workspace.attachment_upload_limit().unwrap(), 104857600);
     let uri = workspace.attachment_uri(&id).unwrap();
     let file = workspace.resolve_attachment_uri(&uri).unwrap();

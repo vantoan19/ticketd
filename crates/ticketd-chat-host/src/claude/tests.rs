@@ -14,7 +14,7 @@ use tokio::time::{sleep, timeout};
 
 use super::runtime::{Options, open_over, probe, probe_options, probe_usage};
 use super::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, candidates, locate, verdict};
-use crate::conformance::{NewTurn, Provider, SubAgentApprovals, SubAgentFrames};
+use crate::conformance::{NewTurn, Provider, Steering, SubAgentApprovals, SubAgentFrames, steer};
 use crate::install::{LaunchEnvironment, Os};
 use crate::outcome::read_end;
 use crate::scripted::{Peer, brief, pipes};
@@ -295,12 +295,12 @@ async fn handing_input_to_the_sdk_is_a_write_and_later_evidence_arrives_as_event
         ]
     );
 
-    // One turn at a time, and steering is not offered: neither writes anything.
+    // One turn at a time, and a steer must name the active turn: neither writes anything.
     let second = runtime.submit(start_turn("sub-2", "And then?")).await;
     let steered = runtime
         .submit(Submission {
             kind: SubmissionKind::Steer {
-                expected_turn: turn("local-turn-1"),
+                expected_turn: turn("an-older-turn"),
             },
             ..start_turn("sub-3", "Also this")
         })
@@ -311,7 +311,12 @@ async fn handing_input_to_the_sdk_is_a_write_and_later_evidence_arrives_as_event
             active: Some(turn("local-turn-1"))
         })
     );
-    assert_eq!(steered, DispatchOutcome::NotSent(Refusal::Unsupported));
+    assert_eq!(
+        steered,
+        DispatchOutcome::NotSent(Refusal::TurnMismatch {
+            active: Some(turn("local-turn-1"))
+        })
+    );
     peer.assert_nothing_written().await;
 
     peer.play().await;
@@ -1232,13 +1237,21 @@ async fn inspection_judges_the_pairing_without_opening_a_session() {
     };
     assert_eq!(executable, PathBuf::from(CLAUDE));
     assert_eq!(version.as_deref(), Some("2.1.322"));
-    // Sign-in is what Claude Code says of its account; steering is unvalidated.
+    // Sign-in is what Claude Code says of its account; steering interrupts the running tools.
     assert_eq!(login, LoginState::SignedIn);
     assert!(
         offered.is_some_and(|listed| listed.is_ok()),
         "the check lists its options too"
     );
-    assert!(matches!(capabilities.steering, Capability::Unknown { .. }));
+    assert!(matches!(
+        capabilities.steering,
+        Capability::Supported {
+            behavior: crate::SteeringBehavior {
+                interrupts_tools: true
+            },
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -1324,6 +1337,32 @@ fn a_failed_probe_is_not_a_verdict_and_an_older_version_is() {
             reason: "spawn ENOENT".to_owned()
         }
     );
+}
+
+/// An installation passes the version check only at or above the Claude Code the bridge's
+/// SDK was built for, which has the steering input. When no version could be read, nothing
+/// shows steering works, so it is not claimed.
+#[test]
+fn steering_is_claimed_only_for_an_installation_whose_version_was_checked() {
+    let judge = |version: Value| {
+        verdict(
+            Path::new(CLAUDE),
+            &json!({"claude_version": version, "sdk_version": "0.3.322",
+                "sdk_claude_code_version": "2.1.322", "error": null}),
+        )
+    };
+    let steering = |inspection| match inspection {
+        Inspection::Installed { capabilities, .. } => capabilities.steering,
+        other => panic!("installed, got {other:?}"),
+    };
+    assert!(matches!(
+        steering(judge(json!("2.1.322"))),
+        Capability::Supported { .. }
+    ));
+    assert!(matches!(
+        steering(judge(Value::Null)),
+        Capability::Unknown { .. }
+    ));
 }
 
 #[test]
@@ -2856,6 +2895,208 @@ fn a_question_names_the_tool_use_it_was_asked_from() {
     assert_eq!(item, Some(Some(crate::NativeItemId::new("toolu_ask"))));
 }
 
+/// The turn Claude Code reports over once the aborted tool's input is done, while the
+/// steer that aborted it has not started: one `result` per input, so this one is not the
+/// turn's end.
+fn result_leaving_steer(id: &str, steer: &str) -> String {
+    format!(
+        r#"{{"server":{{"v":1,"event":"turn_result","generation":7,"correlation":"uuid","submission_ids":["{id}"],"unmatched_uuids":[],"pending_submission_ids":["{steer}"],"pending_steer_submission_ids":["{steer}"],"subtype":"success","is_error":false,"result_text":"","errors":[],"stop_reason":"tool_use","terminal_reason":"aborted_tools","denials":[],"queued_turn_count":0,"num_turns":1,"duration_ms":1,"session_id":"sess-1"}}}}"#
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_result_before_the_steer_that_aborted_it_started_does_not_end_the_turn() {
+    let (peer, runtime, events) = open().await;
+    let mut p = Bridge {
+        peer,
+        runtime,
+        events,
+        next_command: 4,
+    };
+    p.start_turn("s1").await;
+    let active = p.show_processing("s1").await;
+    assert_eq!(
+        p.submit_steer_unanswered("s2", &active).await,
+        DispatchOutcome::Written
+    );
+    drain(&mut p.events).await;
+
+    p.peer.load(&result_leaving_steer("s1", "s2"));
+    p.peer.play().await;
+    let shown = drain(&mut p.events).await;
+    assert!(
+        !shown
+            .iter()
+            .any(|event| matches!(event, EventKind::TurnEnded { .. })),
+        "the steer is still to come: {shown:?}"
+    );
+
+    // The steer starts in the same turn, and its own result ends it.
+    p.peer.load(
+        r#"{"server":{"v":1,"event":"input_processing","generation":7,"submission_ids":["s2"]}}"#,
+    );
+    p.peer.play().await;
+    let shown = drain(&mut p.events).await;
+    assert!(
+        matches!(
+            shown.as_slice(),
+            [EventKind::SubmissionEvidence {
+                evidence: DeliveryEvidence::Processing { turn },
+                ..
+            }] if *turn == active
+        ),
+        "{shown:?}"
+    );
+    p.end_parent_turn("s2").await;
+    let shown = drain(&mut p.events).await;
+    assert!(
+        shown.iter().any(|event| matches!(
+            event,
+            EventKind::TurnEnded { turn, .. } if *turn == active
+        )),
+        "{shown:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_that_neither_starts_nor_is_dropped_does_not_hold_the_turn_open_for_good() {
+    let (peer, runtime, events) = open().await;
+    let mut p = Bridge {
+        peer,
+        runtime,
+        events,
+        next_command: 4,
+    };
+    p.start_turn("s1").await;
+    let active = p.show_processing("s1").await;
+    p.submit_steer_unanswered("s2", &active).await;
+    p.peer.load(&result_leaving_steer("s1", "s2"));
+    p.peer.play().await;
+    drain(&mut p.events).await;
+
+    // Within the bound the turn still waits for the steer.
+    sleep(Duration::from_secs(10)).await;
+    let shown = drain(&mut p.events).await;
+    assert!(
+        !shown
+            .iter()
+            .any(|event| matches!(event, EventKind::TurnEnded { .. })),
+        "{shown:?}"
+    );
+
+    sleep(Duration::from_secs(60)).await;
+    let shown = drain(&mut p.events).await;
+    assert!(
+        shown.iter().any(|event| matches!(
+            event,
+            EventKind::TurnEnded { turn, .. } if *turn == active
+        )),
+        "{shown:?}"
+    );
+}
+
+/// The bridge still holds the steer the turn gave up on. The next turn names it, so the
+/// bridge lets go of it and does not refuse the turn as one in progress.
+#[tokio::test(start_paused = true)]
+async fn a_new_turn_after_a_released_steer_tells_the_bridge_to_let_it_go() {
+    let (peer, runtime, events) = open().await;
+    let mut p = Bridge {
+        peer,
+        runtime,
+        events,
+        next_command: 4,
+    };
+    p.start_turn("s1").await;
+    let active = p.show_processing("s1").await;
+    p.submit_steer_unanswered("s2", &active).await;
+    p.peer.load(&result_leaving_steer("s1", "s2"));
+    p.peer.play().await;
+    drain(&mut p.events).await;
+    sleep(Duration::from_secs(70)).await;
+    let shown = drain(&mut p.events).await;
+    assert!(
+        shown
+            .iter()
+            .any(|event| matches!(event, EventKind::TurnEnded { .. })),
+        "{shown:?}"
+    );
+
+    let command = p.command();
+    let handed =
+        r#"{"server":{"v":1,"event":"input_handed_to_sdk","generation":7,"submission_id":"s3"}}"#;
+    p.peer.load(&format!(
+        r#"{{"client":{{"id":"c{command}","cmd":"submit","generation":7,"submission_id":"s3","text":"hello","abandon_steers":["s2"]}}}}
+{handed}
+"#
+    ));
+    assert_eq!(
+        submit(&mut p.peer, &p.runtime, start_turn("s3", "hello")).await,
+        DispatchOutcome::Written
+    );
+    // Told once: the next turn has nothing more to let go of.
+    p.show_processing("s3").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_dropped_while_its_turn_waited_for_it_lets_the_turn_end() {
+    let (peer, runtime, events) = open().await;
+    let mut p = Bridge {
+        peer,
+        runtime,
+        events,
+        next_command: 4,
+    };
+    p.start_turn("s1").await;
+    let active = p.show_processing("s1").await;
+    p.submit_steer_unanswered("s2", &active).await;
+    p.peer.load(&result_leaving_steer("s1", "s2"));
+    p.peer.play().await;
+    drain(&mut p.events).await;
+
+    // Stop cancelled the steer: nothing is left to wait for.
+    p.refuse_steer_late("s2").await;
+
+    let shown = drain(&mut p.events).await;
+    assert!(
+        matches!(
+            shown.as_slice(),
+            [
+                EventKind::SubmissionEvidence {
+                    evidence: DeliveryEvidence::Rejected { .. },
+                    ..
+                },
+                EventKind::TurnEnded { turn, .. },
+            ] if *turn == active
+        ),
+        "{shown:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_rejected_before_its_reply_is_refused_not_written() {
+    let (peer, runtime, events) = open().await;
+    let mut p = Bridge {
+        peer,
+        runtime,
+        events,
+        next_command: 4,
+    };
+    p.start_turn("s1").await;
+    let active = p.show_processing("s1").await;
+    let client = p.steered("s2");
+    p.peer.load(&format!(
+        "{client}\n{}",
+        r#"{"server":{"v":1,"event":"input_rejected","generation":7,"submission_ids":["s2"],"reason":"refused"}}"#
+    ));
+    let outcome = submit(&mut p.peer, &p.runtime, steer("s2", &active)).await;
+    assert!(
+        matches!(outcome, DispatchOutcome::Rejected { .. }),
+        "{outcome:?}"
+    );
+    // The answer was the outcome: no second report of it as evidence.
+    assert!(drain(&mut p.events).await.is_empty());
+}
+
 /// The Claude bridge as the conformance suite's provider: it plays the bridge's side
 /// of each scenario.
 pub(crate) struct Bridge {
@@ -2880,6 +3121,14 @@ impl Bridge {
     fn command(&mut self) -> u32 {
         self.next_command += 1;
         self.next_command - 1
+    }
+
+    /// The `submit` command the adapter writes for the steer `id`.
+    fn steered(&mut self, id: &str) -> String {
+        let command = self.command();
+        format!(
+            r#"{{"client":{{"id":"c{command}","cmd":"submit","generation":7,"submission_id":"{id}","text":"hello","steer":true,"allow_active_turn":true}}}}"#
+        )
     }
 
     /// The `submit` command the adapter writes for `id`.
@@ -3055,6 +3304,50 @@ impl Provider for Bridge {
 
     async fn assert_nothing_else_written(&mut self) {
         self.peer.assert_nothing_written().await;
+    }
+
+    fn steering(&self) -> Steering {
+        Steering::Supported
+    }
+
+    async fn submit_steer(&mut self, id: &str, turn: &NativeTurnId) -> DispatchOutcome {
+        let client = self.steered(id);
+        let handed = format!(
+            r#"{{"server":{{"v":1,"event":"input_handed_to_sdk","generation":7,"submission_id":"{id}"}}}}"#
+        );
+        let started = format!(
+            r#"{{"server":{{"v":1,"event":"input_processing","generation":7,"submission_ids":["{id}"]}}}}"#
+        );
+        self.peer.load(&format!("{client}\n{handed}\n{started}\n"));
+        submit(&mut self.peer, &self.runtime, steer(id, turn)).await
+    }
+
+    async fn submit_steer_unanswered(&mut self, id: &str, turn: &NativeTurnId) -> DispatchOutcome {
+        let client = self.steered(id);
+        self.peer.load(&client);
+        submit(&mut self.peer, &self.runtime, steer(id, turn)).await
+    }
+
+    async fn refuse_steer_late(&mut self, id: &str) {
+        // Names the input, not the command: an interrupt may have been written since.
+        self.peer.load(&format!(
+            r#"{{"server":{{"v":1,"event":"input_rejected","generation":7,"submission_ids":["{id}"],"reason":"cancelled"}}}}"#
+        ));
+        self.peer.play().await;
+    }
+
+    async fn interrupt_turn(&mut self, turn: &NativeTurnId) -> InterruptOutcome {
+        let command = self.command();
+        self.peer.load(&format!(
+            r#"{{"client":{{"id":"c{command}","cmd":"interrupt","generation":7}}}}
+{{"server":{{"v":1,"event":"interrupt_result","id":"c{command}","generation":7,"receipt":true,"still_queued_submission_ids":[],"cancelled_submission_ids":[]}}}}"#
+        ));
+        let request = InterruptRequest {
+            generation: GENERATION,
+            expected_turn: turn.clone(),
+        };
+        let (outcome, ()) = tokio::join!(self.runtime.interrupt(request), self.peer.play());
+        outcome
     }
 }
 

@@ -13,12 +13,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import { ChatClientContext } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { isMacPlatform } from "@/lib/platform";
 import type { Evidence, Ticket } from "@/lib/api/client";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TicketPage } from "./TicketPage";
+import { InspectingChatId } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import type { TicketAgentState } from "./ticket-agent-state";
 import { applyTokens, instantTokens, rootTokens } from "@/test/motion-tokens";
@@ -556,37 +558,173 @@ A paragraph without a checklist.`,
   expect(card.getByRole("button", { name: "Move to Done" })).toBeTruthy();
 });
 
-test("Show more expands a long report where the reviewer is reading", async () => {
-  latest = update(`First line.
+test("Show full report expands a 120px clamped multi-paragraph report", async () => {
+  latest = update(`First paragraph.
 
-Second line.
+Second paragraph.
 
-Third line.
+Third paragraph.
 
-Fourth line.
+Fourth paragraph.
 
-Fifth line.`);
-  // JSDOM does no layout. Supply a rendered height equivalent to five lines.
+Fifth paragraph.`);
+  // JSDOM does no layout. Supply a rendered height past the 120px clamp.
   const height = vi
     .spyOn(HTMLElement.prototype, "scrollHeight", "get")
-    .mockReturnValue(100);
+    .mockReturnValue(180);
   try {
     open();
     const card = within(
       await screen.findByRole("region", { name: "Ready for review" }),
     );
-    const more = await card.findByRole("button", { name: "Show more" });
+    const more = await card.findByRole("button", { name: "Show full report" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
+    const prose = document.querySelector(".ticket-decision-prose");
+    expect(prose?.hasAttribute("data-clamped")).toBe(true);
+    expect(prose?.hasAttribute("data-overflows")).toBe(true);
     fireEvent.click(more);
     expect(
       card
         .getByRole("button", { name: "Show less" })
         .getAttribute("aria-expanded"),
     ).toBe("true");
-    expect(card.getByText("Fifth line.")).toBeTruthy();
+    expect(prose?.hasAttribute("data-clamped")).toBe(false);
+    expect(card.getByText("Fifth paragraph.")).toBeTruthy();
   } finally {
     height.mockRestore();
   }
+});
+
+test("tabbing to a clipped report link expands the report and reveals the focused link", async () => {
+  latest = update(
+    "[First link](https://example.test/first)\n\nAdditional report text.\n\n[Deep link](https://example.test/deep)",
+  );
+  const height = vi
+    .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+    .mockReturnValue(240);
+  try {
+    const user = userEvent.setup();
+    const { container } = render(
+      <div className="detail-scroll">{ticketView(vi.fn(), [ticket])}</div>,
+    );
+    const card = within(
+      await screen.findByRole("region", { name: "Ready for review" }),
+    );
+    const toggle = await card.findByRole("button", {
+      name: "Show full report",
+    });
+    const prose = document.getElementById(
+      toggle.getAttribute("aria-controls")!,
+    )!;
+    const scroller = container.querySelector<HTMLElement>(".detail-scroll")!;
+    const first = within(prose).getByRole("link", { name: "First link" });
+    const deep = within(prose).getByRole("link", { name: "Deep link" });
+    vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(160);
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 50, 320, 160),
+    );
+    vi.spyOn(prose, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 80, 320, 120),
+    );
+    vi.spyOn(first, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 80, 80, 20),
+    );
+    vi.spyOn(deep, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(
+          0,
+          250 - (prose.hasAttribute("data-clamped") ? prose.scrollTop : 0),
+          80,
+          20,
+        ),
+    );
+
+    act(() => first.focus());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(scroller.scrollTop).toBe(0);
+
+    // Chromium can scroll overflow:hidden before the focus event reaches React.
+    prose.scrollTop = 100;
+    await user.tab();
+    expect(document.activeElement).toBe(deep);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(scroller.scrollTop).toBe(130);
+
+    await user.tab();
+    expect(document.activeElement).toBe(toggle);
+    await user.keyboard("{Enter}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(prose.scrollTop).toBe(0);
+  } finally {
+    height.mockRestore();
+  }
+});
+
+test("empty In progress tickets suppress the decision card when zero updates and no live agent or error exist", async () => {
+  latest = null;
+  ticket = { ...review, status: "In progress" };
+  open();
+  await screen.findByRole("heading", { name: review.title, level: 1 });
+  await waitFor(() =>
+    expect(
+      bridge.invoke.mock.calls.some(([command]) => command === "latest_update"),
+    ).toBe(true),
+  );
+  expect(
+    screen.queryByRole("region", {
+      name: /Ready for review|Latest update|Done|Working|Agents on this ticket/,
+    }),
+  ).toBeNull();
+  expect(screen.queryByText("No update yet")).toBeNull();
+});
+
+test("In progress ticket still renders the decision card when loading the update fails", async () => {
+  latest = null;
+  reportFailure = "failed";
+  ticket = { ...review, status: "In progress" };
+  open();
+  const card = within(
+    await screen.findByRole("region", { name: "Latest update" }),
+  );
+  expect(await card.findByText("Couldn't load the latest update")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+test("Open checks are deduplicated from report prose, capped at 2 inline, and expand on disclosure", async () => {
+  latest = update(`Implemented the capture guard.
+
+## Open checks
+
+- [ ] Rotate \`EU-West\` signing secret
+- [ ] Backfill \`settlement_locks\` index
+- [ ] Rotate \`EU-West\` signing secret
+- [ ] Verify canary latency in eu-west-1
+- [ ] Confirm alert threshold with SRE`);
+  open();
+
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  const list = within(await card.findByRole("list", { name: "Open checks" }));
+  expect(list.getAllByRole("listitem")).toHaveLength(2);
+  expect(list.getByText("Rotate EU-West signing secret")).toBeTruthy();
+  expect(list.getByText("Backfill settlement_locks index")).toBeTruthy();
+  expect(card.queryByText("Verify canary latency in eu-west-1")).toBeNull();
+  // Deduplicated: not repeated inside the report prose.
+  expect(card.queryByRole("heading", { name: "Open checks" })).toBeNull();
+  expect(card.getAllByText("Rotate EU-West signing secret")).toHaveLength(1);
+
+  const toggle = card.getByRole("button", { name: "+2 more open checks" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(toggle);
+  expect(list.getAllByRole("listitem")).toHaveLength(4);
+  expect(list.getByText("Verify canary latency in eu-west-1")).toBeTruthy();
+  expect(list.getByText("Confirm alert threshold with SRE")).toBeTruthy();
+  expect(
+    card
+      .getByRole("button", { name: "Show fewer checks" })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
 });
 
 test("a reviewer can inspect the linked artifact, exact revision and reported checks", async () => {
@@ -831,11 +969,11 @@ test("update proof leads with the pull request, then verification, then more evi
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "Evidence 4" }),
   );
-  expect(
-    screen
-      .getByRole("button", { name: /1 more/ })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
+  const evidenceSection = within(
+    screen.getByRole("region", { name: "Evidence" }),
+  );
+  expect(evidenceSection.getByText("Implementation branch")).toBeTruthy();
+  expect(evidenceSection.getByText("Merge commit")).toBeTruthy();
 });
 
 test("a successful decision suggests the next In review ticket, wrapping at the end", async () => {
@@ -1244,6 +1382,60 @@ test("the review names open blockers and opens the same list as the context line
     blockers.getByRole("button", { name: /Waiting for artwork/ }),
   );
   expect(select).toHaveBeenCalledWith("T-KQ2");
+});
+
+test("Move to Done promotes from paper to solid primary once all prerequisite blockers are resolved", async () => {
+  const signal = fakeChangeSignal();
+  ticket = {
+    ...review,
+    prerequisites: [
+      {
+        reference: "T-KQ2",
+        title: "Waiting for artwork",
+        status: "Todo",
+        trashed: false,
+        unresolved: true,
+      },
+    ],
+  };
+  render(ticketView(vi.fn(), [ticket], async () => [ticket], null, signal));
+
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  expect(
+    card
+      .getByRole("button", { name: "Move to Done" })
+      .getAttribute("data-variant"),
+  ).toBe("paper");
+  expect(
+    card.getByRole("button", { name: "1 blocker still open" }),
+  ).toBeTruthy();
+
+  ticket = {
+    ...ticket,
+    prerequisites: [
+      {
+        ...ticket.prerequisites[0]!,
+        status: "Done",
+        unresolved: false,
+      },
+    ],
+  };
+  act(() => {
+    signal.change();
+  });
+
+  await waitFor(() =>
+    expect(
+      card
+        .getByRole("button", { name: "Move to Done" })
+        .getAttribute("data-variant"),
+    ).toBe("default"),
+  );
+  expect(
+    card.queryByRole("button", { name: "1 blocker still open" }),
+  ).toBeNull();
 });
 
 test("Send back keeps its draft after Escape and reopening, then sends and offers Undo", async () => {
@@ -1719,4 +1911,144 @@ test("Undo restores the review when Chat delivery cannot be confirmed", async ()
       "Restored T-KQ1 to In review. Chat delivery could not be confirmed.",
     ),
   ).toBeTruthy();
+});
+
+test("InspectingChatId suppresses redundant self-Chat Open Chat card while preserving other Chats", async () => {
+  const selfAgent = ticketAgentFixtures().one[0]!;
+  const sameChatAgent: TicketAgentState = {
+    kind: "working",
+    agents: [
+      {
+        ...selfAgent,
+        chat_id: "chat-self",
+        chat_title: "Working on T-KQ1",
+        retention: "active",
+        work: {
+          id: "w1",
+          task: "Editing tests",
+          state: "working",
+          unidentified_sub_agent: false,
+        },
+      },
+    ],
+  };
+
+  const view = render(
+    <InspectingChatId.Provider value="chat-self">
+      {ticketView(vi.fn(), [ticket], async () => [ticket], sameChatAgent)}
+    </InspectingChatId.Provider>,
+  );
+  await screen.findByRole("region", { name: "Ready for review" });
+  expect(screen.queryByRole("button", { name: "Open Chat" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Working" })).toBeNull();
+
+  view.rerender(
+    <InspectingChatId.Provider value="different-chat">
+      {ticketView(vi.fn(), [ticket], async () => [ticket], sameChatAgent)}
+    </InspectingChatId.Provider>,
+  );
+  expect(await screen.findByRole("button", { name: "Open Chat" })).toBeTruthy();
+
+  // Mixed-chat state preserves another Chat's work and hides self-Chat rows/Open Chat.
+  const mixedChatAgent: TicketAgentState = {
+    kind: "working",
+    agents: [
+      ...sameChatAgent.agents,
+      {
+        ...selfAgent,
+        id: "chat-other",
+        chat_id: "chat-other",
+        chat_title: "Other Chat",
+        model: null,
+        harness_name: "Parallel investigator",
+        retention: "active",
+        work: {
+          id: "w2",
+          task: "Auditing auth tokens",
+          state: "working",
+          unidentified_sub_agent: false,
+        },
+      },
+    ],
+  };
+  view.rerender(
+    <InspectingChatId.Provider value="chat-self">
+      {ticketView(vi.fn(), [ticket], async () => [ticket], mixedChatAgent)}
+    </InspectingChatId.Provider>,
+  );
+  const workingCard = await screen.findByRole("region", { name: "Working" });
+  expect(
+    within(workingCard).queryByRole("button", { name: "Open Chat" }),
+  ).toBeNull();
+  expect(
+    within(workingCard).getByRole("button", { name: "Parallel investigator" }),
+  ).toBeTruthy();
+  expect(within(workingCard).getByText("Auditing auth tokens")).toBeTruthy();
+});
+
+test("InspectingChatId suppresses TicketAgentHeader cue only when state belongs solely to inspectingChatId", async () => {
+  const { TicketAgentHeader } = await import("./TicketAgent");
+  const selfAgent = ticketAgentFixtures().one[0]!;
+  const requestSelf: TicketAgentState = {
+    kind: "request",
+    request: "approval",
+    target: { chatId: "chat-self", retention: "active" },
+    agent: { ...selfAgent, id: "chat-self", chat_id: "chat-self" },
+  };
+  const requestOther: TicketAgentState = {
+    kind: "request",
+    request: "approval",
+    target: { chatId: "chat-other", retention: "active" },
+    agent: { ...selfAgent, id: "chat-other", chat_id: "chat-other" },
+  };
+  const providerValue = (state: TicketAgentState) => ({
+    reference: ticket.reference,
+    ready: true,
+    openedWithCard: false,
+    state,
+    reportUnknownAnswer: vi.fn(),
+    update: null,
+  });
+
+  const view = render(
+    <InspectingChatId.Provider value="chat-self">
+      <AgentContext.Provider value={providerValue(requestSelf)}>
+        <TicketAgentHeader reference={ticket.reference} />
+      </AgentContext.Provider>
+    </InspectingChatId.Provider>,
+  );
+  expect(screen.queryByRole("button", { name: "Review request" })).toBeNull();
+
+  view.rerender(
+    <InspectingChatId.Provider value="chat-self">
+      <AgentContext.Provider value={providerValue(requestOther)}>
+        <TicketAgentHeader reference={ticket.reference} />
+      </AgentContext.Provider>
+    </InspectingChatId.Provider>,
+  );
+  expect(
+    await screen.findByRole("button", { name: "Review request" }),
+  ).toBeTruthy();
+});
+
+test("Decision card footer keeps both full and compact 1/2 acceptance labels and carries meta into Send back", async () => {
+  open();
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+  const acceptanceBtn = card.getByRole("button", { name: "Acceptance 1 of 2" });
+  expect(
+    acceptanceBtn.querySelector(".ticket-acceptance-long")?.textContent,
+  ).toBe("Acceptance 1 of 2");
+  expect(
+    acceptanceBtn.querySelector(".ticket-acceptance-short")?.textContent,
+  ).toBe("1/2");
+
+  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  const sendBackAcceptance = await card.findByRole("button", {
+    name: "Acceptance 1 of 2",
+  });
+  expect(
+    sendBackAcceptance.querySelector(".ticket-acceptance-short")?.textContent,
+  ).toBe("1/2");
 });
