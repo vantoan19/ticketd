@@ -140,4 +140,29 @@ describe("sentence", () => {
     expect(cancelled.sentence).not.toContain("confirmed");
     expect(cancelled.action).toBe("retry");
   });
+
+  it("mentions the safety backup for installed_workspace_unavailable only when present", () => {
+    const withBackup = describeFailure(
+      {
+        code: "installed_workspace_unavailable",
+        safety_backup: "/tmp/safety.sqlite3",
+        message: "open failed",
+      },
+      "replace the Workspace",
+    );
+    expect(withBackup.sentence).toBe(
+      "This Workspace was replaced. Its safety backup is available.",
+    );
+    expect(withBackup.safetyBackup).toBe("/tmp/safety.sqlite3");
+
+    const withoutBackup = describeFailure(
+      {
+        code: "installed_workspace_unavailable",
+        message: "open failed",
+      },
+      "replace the Workspace",
+    );
+    expect(withoutBackup.sentence).toBe("This Workspace was replaced.");
+    expect(withoutBackup.safetyBackup).toBeUndefined();
+  });
 });

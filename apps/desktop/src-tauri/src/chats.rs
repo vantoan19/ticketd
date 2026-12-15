@@ -341,14 +341,15 @@ pub struct Created {
 /// around it; the data is the backup's either way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Restored {
-    /// The safety copy of the workspace as it was before.
-    pub safety_path: String,
+    /// The safety copy of the workspace as it was before, if one existed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub safety_path: Option<String>,
     pub warning: Option<String>,
 }
 
 /// An installed replacement can still have a sync, Stop or Chat check warning.
 fn restore_outcome(
-    safety: PathBuf,
+    safety: Option<PathBuf>,
     sync_warning: Option<String>,
     reconciled: Outcome<()>,
     unconfirmed: usize,
@@ -370,7 +371,7 @@ fn restore_outcome(
         .chain(unstopped)
         .collect();
     Restored {
-        safety_path: safety.display().to_string(),
+        safety_path: safety.map(|path| path.display().to_string()),
         warning: Some(warnings.join(" ")).filter(|warning| !warning.is_empty()),
     }
 }
@@ -1425,7 +1426,7 @@ impl Chats {
     pub async fn restore(
         self: &Arc<Self>,
         backup: PathBuf,
-        replace: impl FnOnce(PathBuf) -> Result<PathBuf, ticketd_core::Error> + Send + 'static,
+        replace: impl FnOnce(PathBuf) -> Result<Option<PathBuf>, ticketd_core::Error> + Send + 'static,
     ) -> Result<Restored, String> {
         let chats = self.clone();
         // A cancelled caller cannot abandon a replacement already running on a blocking thread.

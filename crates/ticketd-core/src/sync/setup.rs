@@ -1515,16 +1515,16 @@ impl Workspace {
 
     /// Replace this Workspace with the one in `folder_id` of the storage.
     ///
-    /// The two are never merged: the local Workspace is saved whole as a safety
-    /// backup (returned) and an empty one bound to the folder takes its place,
-    /// keeping this desktop's sign-in and sync settings. The next
-    /// [`Workspace::sync_now`] on the returned Workspace is the first download.
-    /// No other connection to this Workspace may be open.
+    /// The two are never merged: when a file exists at the local path, it is
+    /// saved whole as a safety backup (returned) and an empty one bound to the
+    /// folder takes its place, keeping this desktop's sign-in and sync
+    /// settings. The next [`Workspace::sync_now`] on the returned Workspace is
+    /// the first download. No other connection to this Workspace may be open.
     pub fn sync_download_workspace(
         self,
         remote: &dyn RemoteStorage,
         folder_id: &str,
-    ) -> Result<(Workspace, PathBuf), Error> {
+    ) -> Result<(Workspace, Option<PathBuf>), Error> {
         let (workspace, outcome) = self.sync_download_with_safety_copy(remote, folder_id, None)?;
         if let Some(error) = outcome.sync_error {
             tracing::warn!(

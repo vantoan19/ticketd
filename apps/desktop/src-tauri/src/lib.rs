@@ -155,7 +155,7 @@ impl From<ticketd_core::Error> for BridgeFailure {
                 message: source.to_string(),
             },
             ticketd_core::Error::InstalledWorkspaceUnavailable { ref safety, .. } => Self {
-                safety_backup: Some(safety.display().to_string()),
+                safety_backup: safety.as_ref().map(|path| path.display().to_string()),
                 ..Self::coded(error.kind().code(), error.to_string())
             },
             ticketd_core::Error::DependencyReviewChanged

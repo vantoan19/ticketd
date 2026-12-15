@@ -222,7 +222,7 @@ async fn the_runner_is_told_why_there_is_no_chat_host() {
     f.chats
         .restore(backup, move |path| {
             assert!(matches!(chats.automation_host(), Err(HostError::Restoring)));
-            Ok(path)
+            Ok(Some(path))
         })
         .await
         .unwrap();

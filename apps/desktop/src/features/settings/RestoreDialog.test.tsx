@@ -632,3 +632,23 @@ test("reconciles canceled Undo overlay when restoreWorkspace fails after an in-f
     }),
   ).toBeTruthy();
 });
+
+test("Replace workspace into an empty target hides safety backup actions and shows Done", async () => {
+  vi.mocked(client.restoreWorkspace).mockResolvedValue({
+    safety_path: undefined,
+    warning: null,
+  });
+  const reload = vi.fn(async () => {});
+  const dialog = await openReview(reload);
+  await within(dialog).findByText(/Integrity checked/);
+  fireEvent.click(replaceButton(dialog));
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  expect(dialog.textContent).toContain("Workspace restored");
+  expect(dialog.textContent).not.toContain("Safety backup");
+  expect(dialog.textContent).not.toContain("To undo, restore");
+  expect(
+    within(dialog).queryByRole("button", { name: /^Show in / }),
+  ).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});

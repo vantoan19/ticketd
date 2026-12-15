@@ -2,7 +2,7 @@ use rusqlite::Connection;
 use ticketd_core::FORMAT_VERSION;
 use ticketd_core::{
     BackupCheck, ChatAttachmentContent, ChatInputChange, ChatLink, ChatLinkKind, DocumentPatch,
-    EvidenceInput, EvidenceKind, NewChat, SafetyBackupKind, Workspace, WorkspaceSummary,
+    Error, EvidenceInput, EvidenceKind, NewChat, SafetyBackupKind, Workspace, WorkspaceSummary,
 };
 
 use crate::support::old_workspace;
@@ -404,7 +404,7 @@ fn safety_backups_list_restore_and_migration_copies_newest_first() {
     assert!(workspace.safety_backups().unwrap().is_empty());
     workspace.backup(&backup).unwrap();
     drop(workspace);
-    let safety = Workspace::restore(&path, &backup).unwrap();
+    let safety = Workspace::restore(&path, &backup).unwrap().unwrap();
     std::fs::write(dir.path().join("workspace.sqlite3.lock.bak"), b"x").unwrap();
     let migration = dir
         .path()
@@ -618,13 +618,46 @@ fn restore_names_a_missing_backup_and_creates_a_missing_workspace() {
     let missing = dir.path().join("nope.sqlite3");
     let error = Workspace::restore(&target, &missing).unwrap_err();
     assert!(error.to_string().contains("nope.sqlite3"), "{error}");
-    Workspace::restore(&target, &backup).unwrap();
-    assert!(
+    let first = Workspace::restore(&target, &backup).unwrap();
+    assert_eq!(first, None);
+    let restored = Workspace::open(&target).unwrap();
+    assert!(restored.show_ticket("T-KQ1").is_ok());
+    assert!(restored.safety_backups().unwrap().is_empty());
+    drop(restored);
+
+    let second = Workspace::restore(&target, &backup).unwrap();
+    let safety = second.expect("replacing an existing workspace writes a safety copy");
+    assert!(safety.is_file());
+    assert_eq!(
         Workspace::open(&target)
             .unwrap()
-            .show_ticket("T-KQ1")
-            .is_ok()
+            .safety_backups()
+            .unwrap()
+            .len(),
+        1
     );
+
+    let without_safety = Error::RestoreInstalled {
+        safety: None,
+        source: Box::new(Error::Backup("disk error".into())),
+    };
+    assert!(!without_safety.to_string().contains("Safety backup"));
+    assert!(without_safety.to_string().ends_with('.'));
+
+    let restore_err = Error::Restore {
+        safety: None,
+        source: Box::new(Error::Backup("disk error".into())),
+    };
+    assert!(!restore_err.to_string().contains("safety backup"));
+
+    let unavailable = Error::InstalledWorkspaceUnavailable {
+        safety: None,
+        sync_warning: Some("Sync warning.".into()),
+        source: Box::new(Error::Backup("open error".into())),
+    };
+    let text = unavailable.to_string();
+    assert!(!text.contains("Safety backup"), "{text}");
+    assert!(text.contains("Sync warning."), "{text}");
 }
 
 /// Automations and their agents synchronize from format version 76, so their tables
