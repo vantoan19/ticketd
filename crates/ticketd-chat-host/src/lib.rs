@@ -44,7 +44,10 @@ mod wire;
 mod write_credit;
 
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
-pub use codex::CodexAdapter;
+pub use codex::{
+    CodexAdapter, InstallError as CodexInstallError, InstallStage as CodexInstallStage,
+    ManagedCodex,
+};
 pub use contract::*;
 pub use host::*;
 #[cfg(all(debug_assertions, unix))]

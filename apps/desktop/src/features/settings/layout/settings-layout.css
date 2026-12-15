@@ -74,6 +74,14 @@
   align-items: flex-start;
   gap: 14px;
 }
+.settings-page-header-action {
+  margin-inline-start: auto;
+  align-self: center;
+}
+.settings-page-header:has(.settings-page-header-action) {
+  flex-wrap: wrap;
+}
+
 .settings-page-heading {
   min-width: 0;
 }
