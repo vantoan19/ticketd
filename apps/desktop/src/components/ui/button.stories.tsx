@@ -63,7 +63,7 @@ export const Primary: Story = {
 };
 
 export const Secondary: Story = {
-  args: { variant: "secondary", children: "Cancel" },
+  args: { variant: "secondary", children: "Save draft" },
 };
 
 export const Destructive: Story = {
