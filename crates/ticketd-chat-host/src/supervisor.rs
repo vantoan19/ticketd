@@ -371,6 +371,12 @@ fn is_slash_command(text: &str) -> bool {
     text.trim_start().starts_with('/')
 }
 
+enum PreparedDispatch<T> {
+    Ready(T),
+    Skipped,
+    ImageNeedsNewTurn,
+}
+
 enum DispatchProgress {
     Finished,
     Skipped,
@@ -1262,7 +1268,7 @@ impl Supervisor {
                 && !model_changing
                 && (mode != SendMode::Auto
                     || !self.can_steer_input(has_images)
-                    || self.linked_input_waits_for_new_turn(input.change.as_ref())?)
+                    || self.linked_input_waits_for_new_turn(input.clone()).await?)
             {
                 refusal = Some(Refusal::ImageInputUnsupported);
             }
@@ -1289,26 +1295,35 @@ impl Supervisor {
             }
         }
         let chat = self.chat_id.clone();
-        let (receipt, linked) = self
+        let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
+        let auto = mode == SendMode::Auto;
+        let (receipt, linked, older) = self
             .write_user_input(move |core| {
-                core.save_chat_input_with_change(
+                let (receipt, linked) = core.save_chat_input_with_change(
                     input.command_id.as_deref(),
                     &chat,
                     &input.text,
                     &input.attachments,
                     input.change.as_ref(),
-                )
+                )?;
+                let older = auto
+                    && receipt.message.as_ref().is_some_and(|message| {
+                        Self::older_input_waits(core, &chat, &message.id).unwrap_or(false)
+                    });
+                Ok((receipt, linked, older))
             })
             .await?;
         if linked {
             self.refresh_context(ContextRefreshScope::LinkedInput);
         }
-        if mode == SendMode::Auto
+        if auto
+            && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
             && let Some(message) = &receipt.message
         {
-            // Use the turn that is live now. Events continue while input is saved.
+            // Use the turn that is live now. A loss during the write leaves
+            // the input saved for explicit recovery.
             let steers = self.can_steer_input(has_images) && !is_slash_command(&message.text);
-            self.schedule_saved(message, self.active.is_none() || steers);
+            self.schedule_saved(message, self.active.is_none() || steers, older);
         }
         Ok(receipt)
     }
@@ -1351,39 +1366,44 @@ impl Supervisor {
 
     /// A new link schedules a refresh. An existing link or the held input's
     /// context requirement only prevents a steer while that context is pending.
-    fn linked_input_waits_for_new_turn(
-        &self,
-        change: Option<&ChatInputChange>,
-    ) -> Result<bool, Error> {
-        let Some(change) = change.filter(|_| self.context.is_some()) else {
+    async fn linked_input_waits_for_new_turn(
+        &mut self,
+        input: Arc<UserInput>,
+    ) -> Result<bool, HostError> {
+        if input.change.is_none() || self.context.is_none() {
             return Ok(false);
-        };
-        let (links, replaces) = match change {
-            ChatInputChange::Link(links) => (links.as_slice(), &[][..]),
-            ChatInputChange::Edit(edit) => (edit.links.as_slice(), edit.replaces.as_slice()),
-        };
+        }
         let pending = self.context_pending();
-        self.core(|core| {
+        let chat_id = self.chat_id.clone();
+        self.read_user_input(move |core| {
+            let (links, replaces) = match input.change.as_ref() {
+                Some(ChatInputChange::Link(links)) => (links.as_slice(), &[][..]),
+                Some(ChatInputChange::Edit(edit)) => {
+                    (edit.links.as_slice(), edit.replaces.as_slice())
+                }
+                None => return Ok(false),
+            };
             if !links.is_empty() {
-                let chat = core.chat(&self.chat_id)?;
+                let chat = core.chat(&chat_id)?;
                 if pending || links.iter().any(|link| !chat.links.contains(link)) {
                     return Ok(true);
                 }
             }
             if pending {
                 for original in replaces {
-                    if core.chat_input_requires_link_context(&self.chat_id, original)? {
+                    if core.chat_input_requires_link_context(&chat_id, original)? {
                         return Ok(true);
                     }
                 }
             }
             Ok(false)
         })
+        .await
     }
 
-    fn schedule_saved(&mut self, message: &ChatMessage, immediate: bool) {
+    fn schedule_saved(&mut self, message: &ChatMessage, immediate: bool, older: bool) {
         if immediate && self.can_schedule_saved(message) {
-            if self.active.is_none() && self.older_input_waits(&message.id) {
+            if self.active.is_none() && older {
                 // Older input waits in a queue that is not paused: this goes after
                 // it, and the queue runs.
                 self.queue_start = Some(QueueStart::Person);
@@ -1607,18 +1627,17 @@ impl Supervisor {
     }
 
     /// Whether the queue, not paused, holds input saved before `message_id`.
-    fn older_input_waits(&self, message_id: &str) -> bool {
-        let chat = self.chat_id.clone();
-        self.core(|core| {
-            Ok(!core.chat(&chat)?.queue_paused
-                && core
-                    .chat_queue(&chat)?
-                    .iter()
-                    .find(|message| !message.editing)
-                    .is_some_and(|first| first.id != message_id))
-        })
-        // Unreadable now: sent directly, as before; the dispatch reads storage again.
-        .unwrap_or(false)
+    fn older_input_waits(
+        core: &ticketd_core::Workspace,
+        chat: &str,
+        message_id: &str,
+    ) -> Result<bool, Error> {
+        Ok(!core.chat(chat)?.queue_paused
+            && core
+                .chat_queue(chat)?
+                .iter()
+                .find(|message| !message.editing)
+                .is_some_and(|first| first.id != message_id))
     }
 
     /// Whether Stop finds the Chat working at rest: no turn, no input on its way, no
@@ -2826,7 +2845,10 @@ impl Supervisor {
                 && direct
                     .as_ref()
                     .is_none_or(|(_, (_, intent))| *intent != DirectSend::Auto);
-            match self.defer_image_steer_or_dispatch(&input.id, resend.is_some(), from_queue) {
+            match self
+                .defer_image_steer_or_dispatch(&input.id, resend.is_some(), from_queue)
+                .await
+            {
                 DispatchProgress::Finished => return,
                 DispatchProgress::Skipped => {}
                 DispatchProgress::WorkspaceBusy => {
@@ -2846,13 +2868,12 @@ impl Supervisor {
         }
     }
 
-    /// Records the possible submission, then hands the input to the adapter. Nothing
-    /// awaits between the checks, the record and the hand-off; the adapter rechecks
-    /// generation and expected turn at its write.
+    /// The preparation worker records the attempt before hand-off. Recheck its
+    /// runtime and turn after the write, and again at the adapter's write.
     ///
     /// `resend` is set only for input the person asked to send again; it alone may
     /// follow an uncertain attempt. `from_queue` input had no row on screen until now.
-    fn defer_image_steer_or_dispatch(
+    async fn defer_image_steer_or_dispatch(
         &mut self,
         message_id: &str,
         resend: bool,
@@ -2880,65 +2901,74 @@ impl Supervisor {
         let attempt = Uuid::new_v4().to_string();
         let chat = self.chat_id.clone();
         let unattended = self.unattended.clone();
-        let mut image_needs_new_turn = false;
-        let recorded = self.write_input(|core| {
-            core.require_review_handoff_runtime(
-                message_id,
-                native_session.as_ref().map(|id| id.0.as_str()),
-            )?;
-            let attachments = core.chat_message_attachment_contents(&chat, message_id)?;
-            if !starts_turn
-                && handle.supports_steer_image_input() == Some(false)
-                && attachments.iter().any(ChatAttachmentContent::is_image)
-            {
-                image_needs_new_turn = true;
-                return Ok(None);
-            }
-            let message = if let Some(agent) = unattended {
-                let Some(message) = core.record_automation_chat_submission(
-                    &chat,
-                    &agent.settings.run_id,
+        let prepare_chat = chat.clone();
+        let prepare_id = message_id.to_owned();
+        let prepare_attempt = attempt.clone();
+        let allows_images = handle.supports_steer_image_input() != Some(false);
+        let recorded = self
+            .write_input_off_task(Duration::ZERO, move |core| {
+                let chat = &prepare_chat;
+                let message_id = prepare_id.as_str();
+                let attempt = prepare_attempt.as_str();
+                core.require_review_handoff_runtime(
                     message_id,
-                    &attempt,
-                )?
-                else {
-                    return Ok(None);
+                    native_session.as_ref().map(|id| id.0.as_str()),
+                )?;
+                let attachments = core.chat_message_attachment_contents(chat, message_id)?;
+                if !starts_turn
+                    && !allows_images
+                    && attachments.iter().any(ChatAttachmentContent::is_image)
+                {
+                    return Ok(PreparedDispatch::ImageNeedsNewTurn);
+                }
+                let message = if let Some(agent) = unattended {
+                    let Some(message) = core.record_automation_chat_submission(
+                        chat,
+                        &agent.settings.run_id,
+                        message_id,
+                        attempt,
+                    )?
+                    else {
+                        return Ok(PreparedDispatch::Skipped);
+                    };
+                    message
+                } else if resend {
+                    core.record_chat_resubmission(chat, message_id, attempt)?
+                } else if from_queue {
+                    let Some(message) =
+                        core.try_record_chat_queue_submission(chat, message_id, attempt, intent)?
+                    else {
+                        return Ok(PreparedDispatch::Skipped);
+                    };
+                    message
+                } else {
+                    core.record_chat_submission(chat, message_id, attempt, intent)?
                 };
-                message
-            } else if resend {
-                core.record_chat_resubmission(&chat, message_id, &attempt)?
-            } else if from_queue {
-                let Some(message) =
-                    core.try_record_chat_queue_submission(&chat, message_id, &attempt, intent)?
-                else {
-                    return Ok(None);
+                let guide = if needs_guide {
+                    core.chat_workflow_guide(chat)
+                } else {
+                    Ok(None)
                 };
-                message
-            } else {
-                core.record_chat_submission(&chat, message_id, &attempt, intent)?
-            };
-            let guide = if needs_guide {
-                core.chat_workflow_guide(&chat)
-            } else {
-                Ok(None)
-            };
-            Ok(Some((message, attachments, guide)))
-        });
+                Ok(PreparedDispatch::Ready((message, attachments, guide)))
+            })
+            .await;
         let (message, attachments, guide) = match recorded {
-            Ok(Some(recorded)) => recorded,
-            Ok(None) if image_needs_new_turn => return DispatchProgress::ImageNeedsNewTurn,
-            Ok(None) => return DispatchProgress::Skipped,
-            Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+            Ok(PreparedDispatch::Ready(recorded)) => recorded,
+            Ok(PreparedDispatch::ImageNeedsNewTurn) => return DispatchProgress::ImageNeedsNewTurn,
+            Ok(PreparedDispatch::Skipped) => return DispatchProgress::Skipped,
+            Err(HostError::Core(error)) if error.kind() == FailureKind::WorkspaceLocked => {
                 return DispatchProgress::WorkspaceBusy;
             }
-            Err(error) => {
+            Err(HostError::Core(error)) => {
                 // A storage failure is already reported; a refusal is said here.
                 // The queue is paused so the same refusal is not met again unasked.
                 if is_refusal(&error) {
-                    if self
-                        .core(|core| core.is_review_handoff(message_id))
-                        .unwrap_or(false)
-                    {
+                    let message = message_id.to_owned();
+                    if matches!(
+                        self.read_queue_workspace(move |core| core.is_review_handoff(&message))
+                            .await,
+                        Some(Ok(true))
+                    ) {
                         self.pause(ChatProblem::DispatchRefused {
                             detail: error.to_string(),
                         });
@@ -2949,7 +2979,26 @@ impl Supervisor {
                 }
                 return DispatchProgress::Finished;
             }
+            Err(_) => return DispatchProgress::Finished,
         };
+        let expected_turn = match &kind {
+            SubmissionKind::StartTurn => None,
+            SubmissionKind::Steer { expected_turn } => Some(expected_turn),
+        };
+        if !self
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.generation == generation)
+            || expected_turn != self.active.as_ref().map(|turn| &turn.native)
+            || self.lifecycle.serving().is_err()
+            || self.journal.failure().is_some()
+        {
+            self.record(vec![ChatObservation::SubmissionNotDelivered {
+                attempt_id: attempt,
+                detail: Some("The Chat changed before the input was sent.".to_owned()),
+            }]);
+            return DispatchProgress::Finished;
+        }
         // Settle a recorded attempt as unsent if its context cannot be prepared.
         // Anything this input would have used stays for the next one.
         let (guide, note) = match guide.and_then(|guide| {

@@ -297,15 +297,24 @@ impl Supervisor {
         &mut self,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
-        self.run_user_input(call).await
+        self.run_input_storage(SEND_INPUT_BUSY_TIMEOUT, call).await
     }
 
     pub(super) async fn write_user_input<T: Send + 'static>(
         &mut self,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
+        self.write_input_off_task(SEND_INPUT_BUSY_TIMEOUT, call)
+            .await
+    }
+
+    pub(super) async fn write_input_off_task<T: Send + 'static>(
+        &mut self,
+        busy_timeout: Duration,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
         self.views.history_changed();
-        let result = self.run_user_input(call).await;
+        let result = self.run_input_storage(busy_timeout, call).await;
         if let Err(HostError::Core(error)) = &result
             && error.kind() != FailureKind::WorkspaceLocked
             && !is_refusal(error)
@@ -315,8 +324,9 @@ impl Supervisor {
         result
     }
 
-    async fn run_user_input<T: Send + 'static>(
+    async fn run_input_storage<T: Send + 'static>(
         &mut self,
+        busy_timeout: Duration,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         let open = self.open_workspace.clone();
@@ -330,7 +340,7 @@ impl Supervisor {
                 ));
             }
             lifecycle.serving()?;
-            Ok(workspace.try_chat_write_within(SEND_INPUT_BUSY_TIMEOUT, call)?)
+            Ok(workspace.try_chat_write_within(busy_timeout, call)?)
         });
         self.drive(work).await.map_err(|_| HostError::Quitting)?
     }
