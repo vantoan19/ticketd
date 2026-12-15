@@ -381,3 +381,9 @@ mod tests {
         assert!(matches!(result, ScreenCaptureResult::Failed { .. }));
     }
 }
+
+command_family![
+    quick_capture_screenshot,
+    quick_capture_screen_permission,
+    quick_capture_open_screen_settings,
+];

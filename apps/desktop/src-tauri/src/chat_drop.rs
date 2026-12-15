@@ -182,3 +182,5 @@ mod tests {
         assert_eq!(content.bytes(), b"selected");
     }
 }
+
+command_family![chat_capture_dropped_file,];

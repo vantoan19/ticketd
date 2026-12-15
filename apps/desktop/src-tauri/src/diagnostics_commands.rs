@@ -243,3 +243,14 @@ fn os_release_name(path: &Path) -> Option<String> {
         .find_map(|line| line.strip_prefix("PRETTY_NAME="))
         .map(|name| name.trim_matches('"').to_string())
 }
+
+command_family![
+    diagnostics_log_level,
+    diagnostics_start_report,
+    diagnostics_cancel_report,
+    diagnostics_open_logs_folder,
+    diagnostics_recent_errors,
+    diagnostics_export_file_name,
+    diagnostics_issue_details,
+    diagnostics_save_report,
+];

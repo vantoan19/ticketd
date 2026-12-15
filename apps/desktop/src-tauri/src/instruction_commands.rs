@@ -4,11 +4,121 @@ use serde::Serialize;
 use ticketd_core::{
     ChatGuidePreview, ChatInstructionProject, ChatLink, Document, EffectiveGuideSource,
     EffectiveWorkflowGuide, InstructionMode, InstructionTopic, ProjectInstructions,
-    ProjectInstructionsSummary, ProjectWorkflowGuideChoice, Workspace, WriteRequest, WriteResult,
+    ProjectInstructionsSummary, ProjectWorkflowGuideChoice, Workspace, WorkspaceInstructions,
+    WriteRequest, WriteResult,
 };
 use uuid::Uuid;
 
 use crate::{BridgeFailure, open_workspace};
+
+#[tauri::command(async)]
+fn create_topic_instructions(
+    topic: ticketd_core::InstructionTopic,
+    request_id: String,
+) -> Result<Document, BridgeFailure> {
+    match open_workspace().and_then(|mut w| {
+        w.write(
+            Some(&request_id),
+            WriteRequest::CreateTopicInstructions { topic },
+        )
+    })? {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected topic instructions result".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn workspace_instructions() -> Result<WorkspaceInstructions, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.instructions())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn create_workflow_guide(request_id: String) -> Result<Document, BridgeFailure> {
+    match open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::CreateWorkflowGuide))?
+    {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected workflow guide result".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn choose_workflow_guide(id: Option<String>, request_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::ChooseWorkflowGuide { id }))
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn stop_workflow_guide(id: String, request_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::StopWorkflowGuide { id }))
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, BridgeFailure> {
+    match open_workspace().and_then(|mut w| {
+        w.write(
+            Some(&request_id),
+            WriteRequest::DuplicateWorkflowGuide { id },
+        )
+    })? {
+        WriteResult::Document(document) => Ok(document),
+        _ => Err("Unexpected workflow guide result".into()),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct TrashedWorkflowGuide {
+    was_active: bool,
+    project_ids: Vec<String>,
+}
+
+#[tauri::command(async)]
+fn trash_workflow_guide(
+    id: String,
+    request_id: String,
+) -> Result<TrashedWorkflowGuide, BridgeFailure> {
+    match open_workspace()
+        .and_then(|mut w| w.write(Some(&request_id), WriteRequest::TrashWorkflowGuide { id }))?
+    {
+        WriteResult::WorkflowGuideTrashed {
+            was_active,
+            project_ids,
+        } => Ok(TrashedWorkflowGuide {
+            was_active,
+            project_ids,
+        }),
+        _ => Err("Unexpected workflow guide Trash result".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn undo_trash_workflow_guide(
+    id: String,
+    was_active: bool,
+    project_ids: Vec<String>,
+    request_id: String,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.write(
+                Some(&request_id),
+                WriteRequest::UndoTrashWorkflowGuide {
+                    id,
+                    was_active,
+                    project_ids,
+                },
+            )
+        })
+        .map(|_| ())
+        .map_err(BridgeFailure::from)
+}
 
 #[tauri::command(async)]
 pub(crate) fn project_instructions(
@@ -327,3 +437,20 @@ mod tests {
         );
     }
 }
+
+command_family![
+    create_topic_instructions,
+    workspace_instructions,
+    project_instructions,
+    project_instructions_summaries,
+    create_project_topic_instructions,
+    set_project_topic_mode,
+    choose_project_workflow_guide,
+    preview_chat_workflow_guide,
+    create_workflow_guide,
+    choose_workflow_guide,
+    stop_workflow_guide,
+    duplicate_workflow_guide,
+    trash_workflow_guide,
+    undo_trash_workflow_guide,
+];

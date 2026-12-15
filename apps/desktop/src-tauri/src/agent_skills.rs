@@ -184,3 +184,5 @@ mod tests {
         );
     }
 }
+
+command_family![agent_skills, install_agent_skill,];

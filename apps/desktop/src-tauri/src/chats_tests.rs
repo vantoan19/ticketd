@@ -6669,8 +6669,8 @@ async fn review_chat(fixture: &Fixture) -> String {
 async fn return_review(
     fixture: &Fixture,
     ticket: &ticketd_core::Ticket,
-) -> crate::SendBackResponse {
-    crate::send_back_to_chat(
+) -> crate::review_commands::SendBackResponse {
+    crate::review_commands::send_back_to_chat(
         &fixture.chats,
         &ticket.reference,
         "Handle a narrow window.".to_owned(),
@@ -6714,10 +6714,14 @@ async fn review_handoff_resumes_the_credited_idle_chat_once_and_undo_reports_del
         Some(ReviewHandoff::Sent { chat_id }) if chat_id == chat
     ));
 
-    let restored =
-        crate::undo_send_back_in_chat(&f.chats, &ticket.reference, "return-review", "undo-review")
-            .await
-            .unwrap();
+    let restored = crate::review_commands::undo_send_back_in_chat(
+        &f.chats,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id.as_deref(), Some(chat.as_str()));
     assert!(
@@ -6751,10 +6755,14 @@ async fn review_handoff_queues_in_order_waits_for_pause_and_can_be_undone() {
     f.end_turn().await;
     assert_eq!(f.submitted(), ["first"]);
 
-    let restored =
-        crate::undo_send_back_in_chat(&f.chats, &ticket.reference, "return-review", "undo-review")
-            .await
-            .unwrap();
+    let restored = crate::review_commands::undo_send_back_in_chat(
+        &f.chats,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id, None);
     assert!(!restored.delivery_unconfirmed);
@@ -6801,10 +6809,14 @@ async fn review_handoff_undo_reports_unconfirmed_delivery_after_it_commits() {
         Vec::new(),
         None,
     );
-    let restored =
-        crate::undo_send_back_in_chat(&chats, &ticket.reference, "return-review", "undo-review")
-            .await
-            .unwrap();
+    let restored = crate::review_commands::undo_send_back_in_chat(
+        &chats,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
 
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id, None);
@@ -6916,7 +6928,7 @@ async fn review_handoff_reopens_the_dormant_chat_through_its_saved_native_sessio
         Vec::new(),
         None,
     );
-    crate::send_back_to_chat(
+    crate::review_commands::send_back_to_chat(
         &restarted,
         &ticket.reference,
         "Handle a narrow window.".to_owned(),
@@ -6984,7 +6996,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
         Vec::new(),
         None,
     );
-    crate::send_back_to_chat(
+    crate::review_commands::send_back_to_chat(
         &restarted,
         &ticket.reference,
         "Handle a narrow window.".to_owned(),
@@ -7031,7 +7043,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     assert!(adapter.written().is_empty());
     assert_eq!(workspace.chat_queue(&id).unwrap().len(), 2);
 
-    crate::undo_send_back_in_chat(
+    crate::review_commands::undo_send_back_in_chat(
         &restarted,
         &ticket.reference,
         "return-review",

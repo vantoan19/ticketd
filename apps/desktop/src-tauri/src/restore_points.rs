@@ -147,3 +147,9 @@ pub(crate) fn save_restore_point() -> Result<RestorePoint, BridgeFailure> {
         })
         .map_err(BridgeFailure::from)
 }
+
+command_family![
+    restore_points,
+    daily_restore_point_status,
+    save_restore_point,
+];
