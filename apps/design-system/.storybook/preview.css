@@ -3,6 +3,12 @@
 /* Vite's default scan starts in this workspace. Include the desktop UI utilities. */
 @source "../../desktop/src";
 
+/* Let centered examples shrink within Storybook's padded canvas. */
+.sb-main-centered #storybook-root {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .sb-show-main,
 .sbdocs.sbdocs-wrapper,
 .sbdocs.sbdocs-preview .docs-story {

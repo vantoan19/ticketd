@@ -1,4 +1,4 @@
-import "./styles.css";
+import "./desktop.css";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { windowClient } from "@/lib/api/window";
