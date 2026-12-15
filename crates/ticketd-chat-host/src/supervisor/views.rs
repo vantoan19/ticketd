@@ -1,16 +1,22 @@
 //! History and live updates delivered to attached views.
 
-use ticketd_core::{ChatItem, ChatObservationBatch, ChatSnapshot, Error};
+use std::collections::VecDeque;
+use std::future::pending;
+use std::sync::Arc;
+
+use ticketd_core::{ChatItem, ChatObservationBatch, ChatSnapshot, Error, FailureKind};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
-use crate::host::{Activity, CLOSE_TIMEOUT, ChatLive, ChatView, WorkspaceOpener};
-use crate::persistence::Confirmation;
+use crate::host::{
+    Activity, CLOSE_TIMEOUT, ChatLive, ChatView, HostError, SNAPSHOT_ITEMS, WorkspaceOpener,
+};
+use crate::persistence::{Confirmation, Persistence};
 use crate::preview::{AttachedHistory, Preview};
 use crate::subscription::{self, ChatUpdate, Publisher, Subscription};
 
-use super::{Done, QUEUE_READ_RETRY, TextBuffer};
+use super::{Done, QUEUE_READ_RETRY, Reply, TextBuffer};
 
 struct AttachedView {
     publisher: Publisher,
@@ -44,12 +50,31 @@ pub(super) struct HistorySource<'a> {
     pub(super) done: &'a mpsc::UnboundedSender<Done>,
 }
 
+pub(super) struct AttachRequest {
+    pub(super) start: Option<i64>,
+    pub(super) load_earlier: bool,
+    pub(super) reply: Reply<(ChatView, Subscription)>,
+}
+
+pub(super) enum AttachSnapshot {
+    Workspace(Box<ChatSnapshot>),
+    Cached { lock_error: Option<Error> },
+}
+
+struct AttachRead {
+    request: Option<AttachRequest>,
+    committed: u64,
+    worker: JoinHandle<Result<AttachSnapshot, Error>>,
+}
+
 #[derive(Default)]
 pub(super) struct Views {
     preview: Preview,
     attached_history: Option<AttachedHistory>,
     subscribers: Vec<AttachedView>,
     history_reader: Option<JoinHandle<()>>,
+    attach_reader: Option<AttachRead>,
+    pending_attaches: VecDeque<AttachRequest>,
     retry_history_at: Option<Instant>,
     cursor: i64,
     last_live: Option<ChatLive>,
@@ -109,6 +134,108 @@ impl Views {
 
     pub(super) fn cached_window(&self, start: Option<i64>) -> Option<ChatSnapshot> {
         self.attached_history.as_ref()?.window(start)
+    }
+
+    pub(super) fn request_attach(&mut self, request: AttachRequest, capacity: usize) {
+        self.pending_attaches
+            .retain(|request| !request.reply.is_closed());
+        if self.pending_attaches.len() >= capacity {
+            let _ = request.reply.send(Err(HostError::Working));
+        } else {
+            self.pending_attaches.push_back(request);
+        }
+    }
+
+    pub(super) fn read_for_attach(
+        &mut self,
+        progress: JournalProgress,
+        chat_id: &str,
+        open: &WorkspaceOpener,
+        persistence: &Arc<Persistence>,
+    ) {
+        if self.attach_reader.is_some() {
+            return;
+        }
+        self.pending_attaches
+            .retain(|request| !request.reply.is_closed());
+        let Some(request) = self.pending_attaches.pop_front() else {
+            return;
+        };
+        let can_cache = !request.load_earlier
+            && self
+                .attached_history
+                .as_ref()
+                .is_some_and(|history| history.covers(request.start));
+        let (start, load_earlier) = (request.start, request.load_earlier);
+        let chat_id = chat_id.to_owned();
+        let open = open.clone();
+        let persistence = persistence.clone();
+        let worker = tokio::task::spawn_blocking(move || {
+            if progress.workspace_waiting && can_cache && !persistence.needs_rebind()? {
+                return Ok(AttachSnapshot::Cached { lock_error: None });
+            }
+            match open().and_then(|workspace| {
+                workspace.chat_history_window(&chat_id, SNAPSHOT_ITEMS, start, load_earlier)
+            }) {
+                Ok(snapshot) => Ok(AttachSnapshot::Workspace(Box::new(snapshot))),
+                Err(error)
+                    if can_cache
+                        && error.kind() == FailureKind::WorkspaceLocked
+                        && !persistence.needs_rebind()? =>
+                {
+                    Ok(AttachSnapshot::Cached {
+                        lock_error: Some(error),
+                    })
+                }
+                Err(error) => Err(error),
+            }
+        });
+        self.attach_reader = Some(AttachRead {
+            request: Some(request),
+            committed: progress.committed,
+            worker,
+        });
+    }
+
+    pub(super) async fn next_attach(
+        &mut self,
+    ) -> (
+        Option<AttachRequest>,
+        u64,
+        Result<AttachSnapshot, HostError>,
+    ) {
+        let Some(read) = &mut self.attach_reader else {
+            return pending().await;
+        };
+        let snapshot = (&mut read.worker)
+            .await
+            .map_err(|_| HostError::Quitting)
+            .and_then(|result| result.map_err(HostError::Core));
+        let (request, committed) = (read.request.take(), read.committed);
+        self.attach_reader = None;
+        (request, committed, snapshot)
+    }
+
+    pub(super) fn retry_attach(&mut self, request: AttachRequest) {
+        self.pending_attaches.push_front(request);
+    }
+
+    pub(super) fn snapshot_is_current(&self, snapshot: &ChatSnapshot, committed: u64) -> bool {
+        // Another read may have advanced the feed, or a confirmation may have retired
+        // previews, while the new snapshot was being read.
+        self.preview.retired_through() <= committed
+            && snapshot.sequence >= self.cursor
+            && self
+                .attached_history
+                .as_ref()
+                .is_none_or(|history| snapshot.sequence >= history.sequence())
+    }
+
+    pub(super) fn cancel_attaches(&mut self) {
+        self.pending_attaches.clear();
+        if let Some(reader) = &mut self.attach_reader {
+            reader.request = None;
+        }
     }
 
     pub(super) fn overlay<'a>(
@@ -263,13 +390,27 @@ impl Views {
     }
 
     pub(super) async fn finish_history_read(&mut self) -> bool {
-        let Some(reader) = self.history_reader.take() else {
-            return true;
-        };
         // A blocking read already in flight retains the Workspace journal owner
         // through its opener. Keep the shutdown receipt behind that release.
-        reader.abort();
-        timeout(CLOSE_TIMEOUT, reader).await.is_ok()
+        self.cancel_attaches();
+        let history = self.history_reader.take();
+        let attach = self.attach_reader.take().map(|read| read.worker);
+        if let Some(reader) = &history {
+            reader.abort();
+        }
+        if let Some(reader) = &attach {
+            reader.abort();
+        }
+        timeout(CLOSE_TIMEOUT, async {
+            if let Some(reader) = history {
+                let _ = reader.await;
+            }
+            if let Some(reader) = attach {
+                let _ = reader.await;
+            }
+        })
+        .await
+        .is_ok()
     }
 
     pub(super) fn on_history_read(
