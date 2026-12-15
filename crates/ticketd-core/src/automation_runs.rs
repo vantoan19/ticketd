@@ -41,6 +41,7 @@ pub(crate) const NEEDS_YOU: &str = "status = 'needs_attention' AND attention_cle
 pub(crate) const DISMISSED: i64 = 1;
 const RAN_AGAIN: i64 = 2;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How the person answered a run that needed attention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,6 +50,7 @@ pub enum RunAnswer {
     RanAgain,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationRunStatus {
@@ -72,6 +74,7 @@ impl AutomationRunStatus {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The status of a step a run reached. A step with no record was not reached: it is
 /// Waiting while the run is active and Not run once it has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +85,7 @@ pub enum AutomationStepStatus {
     Failed,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationRunStep {
     pub step_id: String,
@@ -97,6 +101,7 @@ pub struct AutomationRunStep {
     pub ended_at: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The ticket a run acts on, as it is called now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationRunTicket {
@@ -105,6 +110,7 @@ pub struct AutomationRunTicket {
     pub title: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationRun {
     pub id: String,
@@ -137,6 +143,7 @@ pub struct AutomationRun {
     pub steps: Vec<AutomationRunStep>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A run as a list shows it: no definition, event or steps. The run view reads the
 /// whole run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -184,6 +191,7 @@ pub enum AutomationRunScope {
     Ticket(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The runs going now and the Chats their agents work in: what quitting would stop.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunningAutomationRuns {

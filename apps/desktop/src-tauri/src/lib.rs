@@ -18,6 +18,8 @@ mod chat_ticketd;
 mod chat_view;
 mod chats;
 mod cli_status;
+#[cfg(test)]
+mod desktop_bindings;
 mod diagnostics_commands;
 mod document_commands;
 mod drive_commands;
@@ -68,6 +70,7 @@ use source_commands::{
 use ticket_record_commands::OpenWorkspace;
 use ticketd_core::{Workspace, source::ExtensionRegistry};
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// A failure the interface acts on by kind. The message is only for reading, so
 /// the interface never has to parse it to decide what to do; it keeps the
 /// underlying cause for the interface's "Details".
@@ -79,9 +82,11 @@ pub(crate) struct BridgeFailure {
     code: &'static str,
     /// For `batch_operation`, which operation of the batch was rejected.
     index: Option<usize>,
+    #[cfg_attr(test, ts(optional))]
     /// For `batch_operation`, the kind of the rejected operation's failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     safety_backup: Option<String>,
     message: String,

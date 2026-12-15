@@ -541,6 +541,7 @@ pub struct CliChatLinksResult {
     pub links: Vec<ChatLinkedRecord>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A Ticket linked to one sub-agent of a Chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubAgentLinkedTicket {
@@ -652,6 +653,7 @@ pub struct FolderChat {
     pub trashed: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatListFilter {
@@ -785,12 +787,14 @@ pub enum ChatSubAgentInputOutcome {
     Uncertain,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What ticketd told the harness along with a message, kept as it was said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessageNote {
     pub kind: ChatMessageNoteKind,
     /// The native IDs of the sub-agents it is about.
     pub sub_agents: Vec<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     /// The native IDs of the background tasks it is about. A note that tells both says
     /// `LostSubAgents` and names both lists.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -799,6 +803,7 @@ pub struct ChatMessageNote {
     pub text: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatMessageNoteKind {
@@ -1049,6 +1054,7 @@ pub struct ChatContextRecord {
     pub silent_link_seq: Option<i64>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatInteractionKind {
@@ -1104,6 +1110,7 @@ pub const AGENT_CHANGES_RECORD_NAME: &str = "ticketd changes";
 /// Characters of an Activity shown as its excerpt.
 const CHAT_AGENT_EXCERPT_LIMIT: usize = 140;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A change the Chat's agent made in ticketd, through the CLI under its agent name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

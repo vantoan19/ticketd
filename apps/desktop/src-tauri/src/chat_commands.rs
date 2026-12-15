@@ -361,6 +361,7 @@ type SubAgentLinkDigest = Vec<(String, String, String)>;
 type LabelWatch = DigestWatch<LabelDigest>;
 type SubAgentLinkWatch = DigestWatch<SubAgentLinkDigest>;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// Counts and the local ticket agents, with one digest shared by the renderer.
 #[derive(Clone, Serialize)]
 pub struct ChatOverview<T> {

@@ -41,6 +41,7 @@ pub struct ShortcutStatus {
     pub error: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCaptureContext {

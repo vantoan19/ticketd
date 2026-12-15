@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::{BridgeFailure, chat_commands, chats, command_dispatch::blocking};
 use ticketd_core::{Ticket, WriteRequest, WriteResult};
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub(super) struct SendBackResponse {
     #[serde(flatten)]
@@ -100,6 +101,7 @@ fn review_handoff_status(
         .map_err(|error| BridgeFailure::coded(error.code, error.message))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub(super) struct UndoSendBackResponse {
     #[serde(flatten)]

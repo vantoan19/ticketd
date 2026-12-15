@@ -177,6 +177,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// One field that needs review because concurrent changes to a record do not
 /// combine safely.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +206,7 @@ impl SyncConflictField {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A record that needs review, with every field still in conflict.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncConflict {
@@ -218,6 +220,7 @@ pub struct SyncConflict {
     pub fields: Vec<SyncConflictField>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncChoice {
@@ -226,6 +229,7 @@ pub enum SyncChoice {
     Edited(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncResolution {
     pub field: String,
@@ -236,6 +240,7 @@ pub struct SyncResolution {
     pub detected_at: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Something sync did or needs help completing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -276,11 +281,13 @@ pub enum SyncNoticeKind {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncNotice {
     pub id: String,
     pub timestamp: String,
     pub read: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// For a notice about a Ticket's file, that Ticket's reference while the
     /// Ticket is in this Workspace, so the notice can open it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1562,6 +1569,7 @@ fn winning_layout(
     Ok(record.filter(|record| record.kind == SyncKind::TicketTagLayout && record.id == key.id))
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Progress through the fixed cohort of changed records a pass checks for
 /// upload. A processed record may have been written, already match the remote,
 /// or need another pass. Attachment and download phases are indeterminate.

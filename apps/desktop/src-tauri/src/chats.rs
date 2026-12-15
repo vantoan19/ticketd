@@ -88,17 +88,20 @@ const OPTIONS_TTL: Duration = Duration::from_secs(5 * 60);
 const RESTORING_WORKSPACE: &str =
     "The workspace is being restored from a backup. Try again when it has finished.";
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// A Chat command failure. `stale` names a request, turn or runtime that is no
 /// longer current. `contact_lost` means an answer's delivery is unknown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatFailure {
     pub code: &'static str,
     pub message: String,
+    #[cfg_attr(test, ts(optional))]
     /// The saved checkout when preparing or sending the first turn failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prepared_worktree: Option<PreparedWorktree>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PreparedWorktree {
     pub id: uuid::Uuid,
@@ -173,6 +176,7 @@ impl From<HostError> for ChatFailure {
 
 pub(crate) type Outcome<T> = Result<T, ChatFailure>;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DocumentSelection {
@@ -184,6 +188,7 @@ pub enum DocumentSelection {
     Plan(ticketd_chat_host::records::PlanRecord),
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentInput {
@@ -200,6 +205,7 @@ impl AttachmentInput {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct QueuedDraft {
     text: String,
@@ -220,6 +226,7 @@ pub fn log_failure<T>(chat_id: Option<&str>, what: &str, result: Outcome<T>) {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkKind {
@@ -229,6 +236,7 @@ pub enum LinkKind {
     Plan,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkRef {
@@ -250,6 +258,7 @@ impl From<LinkRef> for ChatLink {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QueueEditSave {
@@ -257,6 +266,7 @@ pub struct QueueEditSave {
     message_ids: Vec<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct QueueEditStatus {
     saved: Vec<String>,
@@ -269,6 +279,7 @@ fn queue_edit_save_id(command_id: &str) -> Outcome<String> {
     Ok(format!("{id}:queue-edit-save"))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewChatInput {
@@ -423,6 +434,7 @@ fn refusal(check: BackupCheck) -> Option<String> {
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Overview {
     /// Chats waiting for the person (a request, uncertain delivery, an unseen failure),
@@ -451,6 +463,7 @@ impl Stopping {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessStatus {
     pub mark_id: &'static str,
@@ -479,6 +492,7 @@ pub struct HarnessStatus {
     pub version: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct HarnessInfo {
     id: &'static str,
@@ -507,6 +521,7 @@ impl From<Harness> for HarnessInfo {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Snapshot {
     pub chat: ChatState,
@@ -517,6 +532,7 @@ pub struct Snapshot {
     pub cursor: u64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Opened {
     /// Names the feed, to close it.
@@ -781,6 +797,7 @@ fn links(workspace: &Workspace, chat_id: &str) -> Result<Vec<LinkedRecord>, tick
     Ok(links)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// A file or folder offered by the composer's `@` menu, relative to the Chat's folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FolderFile {
@@ -1117,6 +1134,7 @@ struct RestoreState {
     generation: u64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct ReviewDelivery {
     status: Option<ReviewHandoff>,

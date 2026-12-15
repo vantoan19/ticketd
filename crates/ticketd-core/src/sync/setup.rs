@@ -182,6 +182,7 @@ fn add_columns(connection: &Connection, columns: &[(&str, &str, &str)]) -> Resul
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncConnection {
@@ -191,6 +192,7 @@ pub enum SyncConnection {
     Connected,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncState {
@@ -201,6 +203,7 @@ pub enum SyncState {
     NeedsAttention,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why the last sync run could not use the storage. Local work is kept in
 /// every one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,6 +272,7 @@ impl SyncRecovery {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The storage a Workspace's sync folder lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -287,6 +291,7 @@ impl SyncProvider {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Where an S3 binding keeps its folder, and how this desktop reaches it.
 /// The bucket and prefix belong to the Workspace; the profile and the path to
 /// the `aws` program are this desktop's own, like a credential.
@@ -349,6 +354,7 @@ pub fn s3_service_changed(recorded: &str, now: &str) -> String {
     )
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentDownload {
@@ -357,6 +363,7 @@ pub enum AttachmentDownload {
     OnOpen,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncDirection {
@@ -364,6 +371,7 @@ pub enum SyncDirection {
     Download,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncSettings {
     /// This desktop's name in the device registry; the computer name until set.
@@ -373,6 +381,7 @@ pub struct SyncSettings {
     pub attachment_download: AttachmentDownload,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// One computer of the device registry, as Settings lists the computers that share this Workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncDevice {
@@ -386,6 +395,7 @@ pub struct SyncDevice {
     pub this: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A record or Attachment named in the status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncItem {
@@ -395,17 +405,20 @@ pub struct SyncItem {
     pub reference: Option<String>,
     /// The record's title or name, or the Attachment's display name.
     pub title: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Managed Attachment size, when the pending item is a file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<u64>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncFolder {
     pub id: String,
     pub name: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Progress of the first upload or download after setup, counted in files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirstSync {
@@ -414,6 +427,7 @@ pub struct FirstSync {
     pub total: u64,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncStatus {
     pub connection: SyncConnection,
@@ -465,6 +479,7 @@ pub struct SyncBinding {
     pub poll_secs: u64,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncCounts {
     pub tickets: u64,
@@ -472,6 +487,7 @@ pub struct SyncCounts {
     pub attachments: u64,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A Workspace folder found in the storage, as far as the storage can tell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExistingWorkspace {
@@ -484,6 +500,7 @@ pub struct ExistingWorkspace {
     pub counts: SyncCounts,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupOptions {
     pub local: SyncCounts,

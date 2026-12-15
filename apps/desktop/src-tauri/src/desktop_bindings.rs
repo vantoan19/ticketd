@@ -1,0 +1,289 @@
+//! The Rust types emitted or accepted by the desktop IPC boundary.
+//!
+//! This inventory names boundary roots. ts-rs exports their field types recursively.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+use serde_json::json;
+use ticketd_core as core;
+use ts_rs::{Config, ExportError, TS};
+
+use crate::{
+    BridgeFailure, automation_commands, chat_commands, chat_view, chats, drive_commands,
+    folder_probe, quick_capture, quick_capture_prefs, restore_points, review_commands,
+    screen_capture, source_commands, sync_commands, ticket_agents, upgrade_progress,
+};
+
+fn export_bindings(config: &Config) -> Result<(), ExportError> {
+    macro_rules! export {
+        ($($ty:ty),+ $(,)?) => {
+            $(<$ty>::export_all(config)?;)+
+        };
+    }
+
+    // Workspace, startup recovery, and backups.
+    export!(
+        core::WorkspaceInfo,
+        core::BackupInspection,
+        core::RestorePointList,
+        core::SafetyBackup,
+        upgrade_progress::UpgradeSnapshot,
+        restore_points::DailyRestorePointStatus,
+    );
+
+    // Tickets, activity and evidence, graph projections, and Inbox.
+    export!(
+        core::SidebarCounts,
+        core::StatusCounts,
+        core::Ticket,
+        core::TicketRow,
+        core::TicketPeekCounts,
+        core::TicketFilter,
+        core::TicketPatch,
+        core::ContextGraph,
+        core::ContextGraphPage,
+        core::WorkspaceGraph,
+        core::WorkspaceGraphRequest,
+        core::DependencyGraph,
+        core::Activity,
+        core::ActivityFeedEntry,
+        core::Evidence,
+        core::EvidenceViewPage,
+        core::LatestUpdate,
+        core::AgentUpdate,
+        core::InboxEntry,
+        core::InboxAttention,
+    );
+
+    // Documents, Attachments, Projects, and Plans.
+    export!(
+        core::Document,
+        core::DocumentSummary,
+        core::DocumentSearchResult,
+        core::DocumentPatch,
+        core::Attachment,
+        core::TicketFile,
+        core::PlanTicketFiles,
+        core::AttachmentRevision,
+        core::AttachmentContentUpdate,
+        core::Project,
+        core::ProjectArchiveOutcome,
+        core::ProjectRemoteDetection,
+        folder_probe::Favicon,
+        core::Plan,
+        core::PlanView,
+        core::PlanActivity,
+        core::PlanFlow,
+        core::PlanRecord,
+        core::PlanFeedEntry,
+        core::PlanUpdate,
+        core::PlanTicketMove,
+    );
+
+    // Sources, GitHub, and refresh events.
+    export!(
+        BridgeFailure,
+        source_commands::SourceFailure,
+        source_commands::SourceEntry,
+        source_commands::SourceHealth,
+        source_commands::RefreshUpdate,
+        core::GithubPullRequestAttention,
+        core::GithubPullRequestWatch,
+        core::GithubPullRequestRead,
+        core::source::GithubIntegration,
+        core::source::GithubHost,
+        core::source::GithubRepository,
+        core::source::SourceStatus,
+        core::source::RefreshReport,
+    );
+
+    // Workspace sync and the desktop's sync status and conflict projections.
+    export!(
+        core::sync::SyncStatus,
+        core::sync::SyncSettings,
+        core::sync::SyncDevice,
+        core::sync::SetupOptions,
+        core::sync::SyncNotice,
+        core::sync::SyncConflict,
+        core::sync::SyncResolution,
+        core::SyncKind,
+        core::sync::SyncChoice,
+        sync_commands::DesktopSyncStatus,
+        sync_commands::ConflictSummary,
+        sync_commands::Conflict,
+        sync_commands::Resolution,
+        sync_commands::VersionEntry,
+        sync_commands::VersionDetail,
+        sync_commands::ExitReport,
+        sync_commands::Downloaded,
+        sync_commands::SettingsChange,
+    );
+
+    // Chat snapshots, list, transcript items, and the typed Chat inputs.
+    export!(
+        chats::ChatFailure,
+        chats::PreparedWorktree,
+        chats::Opened,
+        chats::Snapshot,
+        chat_view::Item,
+        chat_view::ChatState,
+        chat_view::Summary,
+        chats::Overview,
+        chats::LinkRef,
+        chats::QueueEditSave,
+        chats::QueueEditStatus,
+        chats::NewChatInput,
+        chats::QueuedDraft,
+        chats::AttachmentInput,
+        chats::DocumentSelection,
+        chat_view::LinkedRecord,
+        chat_view::Suggestion,
+        chats::FolderFile,
+        chats::HarnessStatus,
+        chats::HarnessInfo,
+        chat_commands::ChatOverview<Vec<(String, Vec<ticket_agents::TicketAgentView>)>>,
+        ticket_agents::TicketAgentView,
+        review_commands::SendBackResponse,
+        review_commands::UndoSendBackResponse,
+        core::ChatAttachmentPreview,
+        core::ChatFileDiff,
+        core::ChatListFilter,
+        core::ManagedWorktree,
+        core::WorktreeBranchChoices,
+        core::WorktreeStorageMeasurement,
+        core::WorktreeRemovalPreview,
+        core::WorktreeRemovalOutcome,
+    );
+
+    // Automation definitions, settings, and run summaries/details.
+    export!(
+        core::Automation,
+        core::AutomationAgent,
+        core::AutomationAgentSettings,
+        core::AutomationRun,
+        core::AutomationRunSummary,
+        core::RunningAutomationRuns,
+        automation_commands::RunDetails,
+        automation_commands::ListedAgent,
+        automation_commands::RunsAtOnce,
+    );
+
+    // Native capture and the typed Drive picker results.
+    export!(
+        quick_capture::QuickCaptureContext,
+        quick_capture_prefs::QuickCaptureSettings,
+        screen_capture::ScreenCaptureResult,
+        screen_capture::ScreenCapturePermission,
+        drive_commands::DriveConfiguration,
+        drive_commands::DriveFiles,
+    );
+    Ok(())
+}
+
+fn bindings(base: &Path, folder: &Path) -> std::io::Result<BTreeMap<PathBuf, String>> {
+    let mut files = BTreeMap::new();
+    if !folder.exists() {
+        return Ok(files);
+    }
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            files.extend(bindings(base, &path)?);
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext == "ts" || ext == "json")
+        {
+            let relative = path.strip_prefix(base).map_err(std::io::Error::other)?;
+            let contents = fs::read_to_string(&path)?;
+            let normalized = contents
+                .lines()
+                .map(str::trim_end)
+                .collect::<Vec<_>>()
+                .join("\n");
+            files.insert(relative.to_owned(), format!("{normalized}\n"));
+        }
+    }
+    Ok(files)
+}
+
+fn export_wire_fixtures(folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let ticket_patch = |project_id| core::TicketPatch {
+        project_id,
+        expected_status_history_number: Some(4_294_967_296),
+        ..Default::default()
+    };
+    let omitted = serde_json::to_value(ticket_patch(None))?;
+    let cleared = serde_json::to_value(ticket_patch(Some(None)))?;
+    let set = serde_json::to_value(ticket_patch(Some(Some("project-id".into()))))?;
+    assert!(omitted.get("project_id").is_none());
+    assert_eq!(cleared.get("project_id"), Some(&serde_json::Value::Null));
+    assert_eq!(set["project_id"], "project-id");
+
+    let plan_event = serde_json::to_value(core::PlanFeedEntry::Automatic {
+        event: core::PlanEvent {
+            id: "event-id".into(),
+            plan_id: "plan-id".into(),
+            occurred_at: "2026-12-15T12:00:00Z".into(),
+            editing_agent: None,
+            change: core::PlanEventChange::PlanSpecChanged {
+                from: Some("original-spec-id".into()),
+                to: None,
+                to_heading: None,
+            },
+        },
+    })?;
+    assert_eq!(plan_event["event"]["kind"], "plan_spec_changed");
+    assert!(plan_event["event"].get("change").is_none());
+
+    let fixtures = json!({
+        "ticketPatch": { "omitted": omitted, "cleared": cleared, "set": set },
+        "planEvent": plan_event,
+    });
+    fs::write(
+        folder.join("wire-fixtures.json"),
+        format!("{}\n", serde_json::to_string_pretty(&fixtures)?),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn desktop_bindings_match_rust_wire_types() -> Result<(), Box<dyn std::error::Error>> {
+    let generated = tempfile::tempdir()?;
+    let config = Config::default()
+        .with_large_int("number")
+        .with_out_dir(generated.path());
+    export_bindings(&config)?;
+    export_wire_fixtures(generated.path())?;
+    let checked_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/api/bindings");
+    let expected = bindings(generated.path(), generated.path())?;
+    let mut actual = bindings(&checked_in, &checked_in)?;
+    if std::env::var("TICKETD_UPDATE_DESKTOP_BINDINGS").as_deref() == Ok("1") {
+        for old in actual.keys().filter(|file| !expected.contains_key(*file)) {
+            fs::remove_file(checked_in.join(old))?;
+        }
+        for (file, contents) in &expected {
+            let destination = checked_in.join(file);
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(destination, contents)?;
+        }
+        actual = bindings(&checked_in, &checked_in)?;
+    }
+    assert!(!expected.is_empty(), "The desktop exported no bindings");
+    let drift: BTreeSet<_> = actual
+        .keys()
+        .chain(expected.keys())
+        .filter(|file| expected.get(*file) != actual.get(*file))
+        .collect();
+    assert!(
+        drift.is_empty(),
+        "Desktop bindings differ in {drift:?}. Run with TICKETD_UPDATE_DESKTOP_BINDINGS=1 to regenerate."
+    );
+    Ok(())
+}

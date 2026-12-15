@@ -80,6 +80,7 @@ const LEASE_SECONDS: i64 = 120;
 const DISPATCH_SECONDS: u64 = 300;
 const DISPATCH_LEASE_SECONDS: i64 = 360;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Where a publication attempt stands. `InFlight` and `Unresolved` block another
 /// create; `Failed` and `Succeeded` are final.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +104,7 @@ impl AttemptState {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The external issue an attempt is known to have created. Present on a
 /// succeeded attempt and on an unresolved one whose issue was seen but could not
 /// be recorded.
@@ -117,6 +119,7 @@ pub struct PublishedIssue {
     partition: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// One try at creating an external issue for a ticket. Holds exactly what was
 /// (or would be) sent; never a credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,11 +128,13 @@ pub struct PublicationAttempt {
     pub reference: String,
     pub provider: String,
     pub destination: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination_label: Option<String>,
     /// The site that received the create request, or a legacy hostname hint.
     #[serde(default)]
     pub destination_host: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     destination_site_unconfirmed: bool,
     pub title: String,

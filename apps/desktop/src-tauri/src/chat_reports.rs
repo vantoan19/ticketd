@@ -13,6 +13,7 @@ use ticketd_chat_host::{
 };
 use ticketd_core::{Chat, ChatTool, ChatToolState};
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanStepView {
     pub text: String,
@@ -20,6 +21,7 @@ pub struct PlanStepView {
     pub active_label: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileView {
     /// Relative to the Chat's folder, or with `~` for the home folder.
@@ -200,12 +202,14 @@ pub fn plan_checklist(plan: &PlanRecord) -> String {
 // Live session: context window and settings
 // ---------------------------------------------------------------------------
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContextCategoryView {
     pub name: String,
     pub tokens: u64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContextView {
     pub used: u64,
@@ -237,6 +241,7 @@ pub fn context(live: &ChatLive) -> Option<ContextView> {
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingOptionView {
     pub id: String,
@@ -249,6 +254,7 @@ pub struct SettingOptionView {
     pub allowed: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingChangeView {
     pub value: String,
@@ -258,6 +264,7 @@ pub struct SettingChangeView {
     pub reason: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingView {
     pub current: Option<String>,
@@ -272,6 +279,7 @@ pub struct SettingView {
     pub change: Option<SettingChangeView>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingsView {
     pub model: Option<SettingView>,

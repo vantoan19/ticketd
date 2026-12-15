@@ -710,6 +710,7 @@ pub enum Error {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
     pub id: String,
@@ -720,6 +721,7 @@ pub struct Ticket {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Device-local identity of the latest status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_history_number: Option<i64>,
@@ -755,34 +757,41 @@ pub struct Ticket {
     pub children: Vec<hierarchy::RelatedTicket>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TicketPatch {
     pub title: Option<String>,
     pub body: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The title the editor last loaded or saved. When set, a title change is
     /// rejected with `TicketChanged` if the stored title has moved on, so an
     /// editor never overwrites someone else's edit. Omitted by the CLI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_title: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The body the editor last loaded or saved; guards a body change like `expected_title`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_body: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The status a person acted on. Check it in the write transaction so a
     /// decision can never overwrite a different status set elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_status: Option<Status>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The status change a decision or Undo applies to, checked in the same
     /// transaction. Zero expects a ticket with no recorded status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_status_history_number: Option<i64>,
     pub status: Option<Status>,
     pub editing_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_project_patch"
     )]
     pub project_id: Option<Option<String>>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

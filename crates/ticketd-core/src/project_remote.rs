@@ -75,6 +75,7 @@ pub(crate) fn normalize_project_remote(input: &str) -> Option<String> {
     Some(format!("{host}/{owner}/{name}"))
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The checkout's valid hosted remotes, with a preferred Project remote when one is named
 /// upstream or origin.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +85,7 @@ pub struct ProjectRemoteDetection {
     pub candidates: Vec<ProjectRemoteCandidate>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectRemoteCandidate {
     pub name: String,

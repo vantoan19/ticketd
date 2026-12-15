@@ -10,6 +10,7 @@ use crate::{Error, Ticket, Workspace, history, relationships, ticket_change};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelatedTicket {
     pub reference: String,

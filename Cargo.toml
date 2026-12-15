@@ -24,6 +24,7 @@ ticketd-diagnostics = { path = "crates/ticketd-diagnostics" }
 ticketd-macos-notifications = { path = "crates/ticketd-macos-notifications" }
 ticketd-test-support = { path = "crates/ticketd-test-support" }
 tracing = "0.1"
+ts-rs = { version = "12.0.1", features = ["chrono-impl", "uuid-impl", "serde-json-impl", "no-serde-warnings"] }
 # The ZIP preview reader uses the versioned iterable archive API.
 zip = { version = "=9.7.0", default-features = false, features = ["deflate"] }
 # Only the pieces the two binaries install: the filter, the JSON and text formatters, and

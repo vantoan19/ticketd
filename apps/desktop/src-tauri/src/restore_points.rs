@@ -19,6 +19,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(30 * 60);
 
 const DAILY_STATUS_EVENT: &str = "restore-points-daily-status";
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct DailyRestorePointStatus {
     revision: u64,

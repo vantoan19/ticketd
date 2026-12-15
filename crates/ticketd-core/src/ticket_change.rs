@@ -125,6 +125,7 @@ pub struct TicketChange {
     pub remove_blockers: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Tickets moved and references that could not be restored during Undo.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanTicketMove {

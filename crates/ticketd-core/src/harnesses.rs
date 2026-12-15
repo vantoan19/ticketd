@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// A well-formed key can outlive its descriptor, so parsing does not require registration.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 pub struct HarnessKey(Cow<'static, str>);
 
 impl HarnessKey {
@@ -86,6 +87,7 @@ pub enum UnattendedSupport {
     Supported(UnattendedCapabilities),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct UnattendedCapabilities {
     pub commands: CommandControl,
@@ -95,6 +97,7 @@ pub struct UnattendedCapabilities {
     pub native_turn_limit: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommandControl {
@@ -104,6 +107,7 @@ pub enum CommandControl {
     OffOrAny,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadControl {
@@ -113,6 +117,7 @@ pub enum ReadControl {
     RequiresCommands,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionSemantics {
@@ -123,6 +128,7 @@ pub enum PermissionSemantics {
     FullAccess,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionAvailability {
@@ -132,6 +138,7 @@ pub enum PermissionAvailability {
     Native,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A declared permission choice. The adapter reports which choices actually apply or
 /// are available for a given session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

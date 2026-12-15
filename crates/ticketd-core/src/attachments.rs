@@ -70,6 +70,7 @@ pub(crate) fn migrate_upload_settings(connection: &Connection) -> Result<(), Err
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentKind {
@@ -77,6 +78,7 @@ pub enum AttachmentKind {
     ExternalReference,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentPurgeState {
@@ -92,6 +94,7 @@ pub enum AttachmentOpenTarget {
     ExternalUrl(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A reusable file identity, separate from Documents and Implementation evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -115,13 +118,16 @@ pub struct Attachment {
     pub added_at: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A file shown on a ticket and the independent origins of its registration and link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TicketFile {
     #[serde(flatten)]
     pub attachment: Attachment,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<RecordOrigin>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_origin: Option<RecordOrigin>,
 }
@@ -173,6 +179,7 @@ impl AttachmentFamily {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanTicketFiles {
     pub reference: String,

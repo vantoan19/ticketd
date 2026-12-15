@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::ProblemKind;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why a Chat cannot continue as it is (spec 21.6), in the Chat screens' terms.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -141,6 +142,7 @@ impl ChatProblemKind {
 const NOT_SUBSCRIPTION: &str = "Not on a subscription";
 const SIGN_IN_UNKNOWN: &str = "Sign-in not checked";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What the installation and sign-in probe found for a harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -159,6 +161,7 @@ pub enum HarnessState {
     Unknown,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A harness that is not ready, as one word beside its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct HarnessWord {

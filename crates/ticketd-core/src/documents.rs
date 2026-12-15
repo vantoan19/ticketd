@@ -29,6 +29,7 @@ use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Document {
     pub id: String,
@@ -49,16 +50,20 @@ pub struct Document {
     /// The author's one-line plain-text summary. ticketd never writes one.
     #[serde(default)]
     pub summary: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Present only on Project-scoped topic instruction Documents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Present only on Project-scoped topic instruction Documents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_mode: Option<InstructionMode>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The Project a Project-scoped topic instruction Document belongs to, as a list row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentInstructionProject {
@@ -67,6 +72,7 @@ pub struct DocumentInstructionProject {
     pub archived: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSummary {
     pub id: String,
@@ -94,16 +100,21 @@ pub struct DocumentSummary {
     pub pinned: bool,
     #[serde(default)]
     pub summary: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub active_workflow_guide: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_project: Option<DocumentInstructionProject>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_mode: Option<InstructionMode>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A Plan a Document is attached to, as a list row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentPlanContext {
@@ -114,6 +125,7 @@ pub struct DocumentPlanContext {
     pub spec: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A ticket whose Documents include this one, as a list row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentTicketContext {
@@ -125,6 +137,7 @@ pub struct DocumentTicketContext {
     pub open: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSearchResult {
     pub id: String,
@@ -146,12 +159,16 @@ pub struct DocumentSearchResult {
     pub pinned: bool,
     #[serde(default)]
     pub summary: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub active_workflow_guide: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_project: Option<DocumentInstructionProject>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_mode: Option<InstructionMode>,
 }
@@ -178,8 +195,10 @@ impl From<DocumentSummary> for DocumentSearchResult {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct DocumentPatch {
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Outer None leaves the title unchanged; Some(None) removes it.
     #[serde(
         default,
@@ -188,6 +207,7 @@ pub struct DocumentPatch {
     )]
     pub title: Option<Option<String>>,
     pub body: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Outer None leaves the summary unchanged; Some(None) or an empty value removes it.
     #[serde(
         default,
@@ -195,6 +215,7 @@ pub struct DocumentPatch {
         deserialize_with = "present_field"
     )]
     pub summary: Option<Option<String>>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The `updated_at` the caller last saw. When present and stale the change is rejected, so
     /// an editor's autosave cannot silently overwrite a change made elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]

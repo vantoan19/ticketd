@@ -39,6 +39,7 @@ pub fn help_url(harness: &str) -> Option<&'static str> {
     ticketd_core::harnesses::descriptor(harness).map(|descriptor| descriptor.help_url)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Problem {
     pub kind: ChatProblemKind,
@@ -47,6 +48,7 @@ pub struct Problem {
     /// Observed now, it keeps the Chat from taking a new message.
     pub blocks_send: bool,
     pub message: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history_recovery: Option<HistoryRecovery>,
     pub command: Option<String>,
@@ -61,6 +63,7 @@ pub struct Problem {
     pub past: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryRecovery {
@@ -76,6 +79,7 @@ fn history_recovery(harness: &str) -> Option<HistoryRecovery> {
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LinkedRecord {
@@ -100,6 +104,7 @@ pub enum LinkedRecord {
     },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// What a step acted on: a path relative to the Chat's folder (`~` for the home
 /// folder outside it), a pattern, a query or a page.
 /// One of New Chat's suggestions, with the tickets it links as the composer shows them.
@@ -148,6 +153,7 @@ impl From<ChatSuggestion> for Suggestion {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StepTarget {
     pub text: String,
@@ -157,6 +163,8 @@ pub struct StepTarget {
     pub scope: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ChatStep"))]
 /// One tool call as a step row. Classified from the stored tool each time the view is
 /// built, so older records read the same way and nothing new is stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -170,10 +178,12 @@ pub struct Step {
     /// ticketd did.
     pub target: String,
     pub targets: Vec<StepTarget>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub omitted_files: Option<OmittedFilesView>,
     /// The command without its shell wrappers, for a command step.
     pub command: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// The harness's own one-line account of a command, when it gave one. Absent from
     /// the record, so a view that predates it reads the same row.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -210,12 +220,14 @@ pub struct Step {
     pub awaiting: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OmittedFilesView {
     /// Older compact patches can reveal missing paths without their count.
     pub count: Option<u32>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// Where a step's whole output is read when its row opens (`chat_step_output`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FullOutput {
@@ -243,14 +255,17 @@ fn output_tail(output: &str) -> &str {
     &output[start..]
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RequestOption {
     pub id: String,
     pub label: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
@@ -258,15 +273,18 @@ pub enum Item {
         id: String,
         at: String,
         text: String,
+        #[cfg_attr(test, ts(as = "Option<_>", optional))]
         #[serde(skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<ChatAttachment>,
         delivery: &'static str,
         /// The turn or sub-agent run that took this message.
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
         /// Sent to steer a turn in progress: what follows is a new segment of it.
         steer: bool,
+        #[cfg_attr(test, ts(optional))]
         /// What ticketd added for the harness, when it did.
         #[serde(skip_serializing_if = "Option::is_none")]
         note: Option<ChatMessageNote>,
@@ -277,6 +295,7 @@ pub enum Item {
         text: String,
         state: &'static str,
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose words these are; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
@@ -286,6 +305,7 @@ pub enum Item {
         at: String,
         steps: Vec<Step>,
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose Steps these are; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
@@ -306,6 +326,7 @@ pub enum Item {
         /// For each net change, as `gone` is for `changes`.
         net_gone: Vec<Option<&'static str>>,
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose run's changes these are; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
@@ -322,10 +343,12 @@ pub enum Item {
         /// `active`, `completed`, `stopped` (by the person), `quit` (ticketd stopped it),
         /// `failed` or `lost` (contact was lost, so how it ended is unknown).
         outcome: &'static str,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose run this is (its `turn_id` is then the run's); absent for
         /// the main agent's turns.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// Who started the turn when the person did not; absent when their message did.
         #[serde(skip_serializing_if = "Option::is_none")]
         origin: Option<TurnOriginView>,
@@ -335,6 +358,7 @@ pub enum Item {
         at: String,
         /// For a sub-agent's request, the run it asked in (the sub-agent's own "turn").
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent that asked; absent for the main agent. Its title is written before
         /// `title` by the interface, which is why `title` then has no harness name.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -358,6 +382,7 @@ pub enum Item {
         resolved_at: Option<String>,
         /// Exactly what would run, when `subject` shows it shortened or as sentences.
         command: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The command’s execution folder when it differs from the Chat’s.
         #[serde(skip_serializing_if = "Option::is_none")]
         folder: Option<String>,
@@ -371,9 +396,11 @@ pub enum Item {
         message: Option<String>,
         /// Set for the marker that ends a turn.
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent it is about; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// For `sub_agents_stopped`: how many.
         #[serde(skip_serializing_if = "Option::is_none")]
         count: Option<i64>,
@@ -391,6 +418,7 @@ pub enum Item {
         id: String,
         at: String,
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
         /// The sub-agent this is a run of; its record is in `ChatState.sub_agents`.
@@ -412,6 +440,7 @@ pub enum Item {
         ended_at: Option<i64>,
         text: Option<String>,
         heading: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose reasoning it is; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
@@ -432,22 +461,26 @@ pub enum Item {
         turn_id: String,
         state: &'static str,
         files: Vec<FileView>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose run's files these are; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
     },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// Who started a turn the person did not: the Chat's harness resuming the main agent by
 /// itself (`harness`) or ticketd waking it (`ticketd`), and the sub-agent whose finish it
 /// follows when that is known.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TurnOriginView {
     pub by: &'static str,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_agent: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessRef {
     pub id: String,
@@ -455,6 +488,7 @@ pub struct HarnessRef {
     pub permissions: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// Another Chat that uses the same folder, as the context popover lists it to open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SharedChat {
@@ -464,6 +498,7 @@ pub struct SharedChat {
     pub retention: &'static str,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Folder {
     pub path: String,
@@ -477,6 +512,7 @@ pub struct Folder {
     pub project: Option<ProjectRef>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// `branch` (with its name), `detached` (with the short commit) or `unreadable`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BranchView {
@@ -503,12 +539,14 @@ impl From<&Branch> for BranchView {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectRef {
     pub id: String,
     pub title: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// A linked ticket as a list row's context item names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TicketRef {
@@ -516,12 +554,14 @@ pub struct TicketRef {
     pub status: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Doing {
     pub label: String,
     pub since: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Steering {
     pub available: bool,
@@ -531,11 +571,13 @@ pub struct Steering {
     pub interrupts_tools: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Queued {
     pub id: String,
     pub text: String,
     pub editing: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ChatAttachment>,
     /// It was sent to steer the running turn and the harness did not take it: why, as
@@ -543,6 +585,7 @@ pub struct Queued {
     pub refused_steer: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatState {
     pub id: String,
@@ -551,14 +594,17 @@ pub struct ChatState {
     pub folder: Folder,
     pub retention: &'static str,
     pub activity: &'static str,
+    #[cfg_attr(test, ts(optional))]
     /// `false` while only sub-agents run: no turn does. Absent otherwise (a turn runs, or
     /// nothing does).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_running: Option<bool>,
+    #[cfg_attr(test, ts(optional))]
     /// Set while ticketd holds a note on lost sub-agents for the next message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_notice: Option<RestartNotice>,
     pub problem: Option<Problem>,
+    #[cfg_attr(test, ts(optional))]
     /// A storage failure when another problem already has the main notice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub storage_problem: Option<Problem>,
@@ -570,16 +616,20 @@ pub struct ChatState {
     /// Stop was asked for and the harness has not ended the turn; Stop waits. Not set
     /// once the wait ran out unconfirmed, so Stop can be asked for again.
     pub stopping: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub saving_history: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// Stop can retry cleanup after the Chat goes idle.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_retry_stop: bool,
     pub links: Vec<LinkedRecord>,
     pub queue: Vec<Queued>,
     pub queue_paused: bool,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_guide: Option<ticketd_core::ChatWorkflowGuideStatus>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_guide_source: Option<ticketd_core::EffectiveGuideSource>,
     /// How full the live session's context window is, when the harness reported it.
@@ -589,11 +639,13 @@ pub struct ChatState {
     /// The last turn ended after the person last saw the Chat, or they marked it unread.
     pub unseen: bool,
     pub muted: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
     /// There is something to type into: the Chat is not in trash, and neither its
     /// folder nor its session is gone.
     pub has_composer: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub automation_ended_without_work: bool,
     /// The last transcript item the person had in view: the New marker goes after it.
@@ -605,12 +657,14 @@ pub struct ChatState {
     /// Every sub-agent of the Chat, oldest first: the one place a sub-agent's title, type,
     /// model, brief and latest status live. Rows and items name one by its `id`.
     pub sub_agents: Vec<SubAgentView>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// Every background task of the Chat, oldest first; absent while there is none.
     /// Rows name their owner by `SubAgentView::id` (`None`: the main agent).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<BackgroundTaskView>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// One background task of a Chat (shell command, monitor, MCP task, workflow, long-running
 /// process), as the screens read it. Contract: `bg-tasks/contract.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -622,25 +676,33 @@ pub struct BackgroundTaskView {
     pub kind: &'static str,
     /// `running`, `completed`, `failed`, `stopped` or `lost`.
     pub state: &'static str,
+    #[cfg_attr(test, ts(optional))]
     /// `SubAgentView::id` of the owning sub-agent; absent for the main agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// The Step that started it (`Item::Step` id), when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_id: Option<String>,
     pub title: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// `person`, `ticketd`, `main_agent` or `harness`, when `state` is `stopped`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<&'static str>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
     pub started_at: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// Milliseconds the task ran (live: until the view was built).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elapsed_ms: Option<u64>,
@@ -650,25 +712,30 @@ pub struct BackgroundTaskView {
     pub output_available: bool,
     /// `rpc` (stored by ticketd), `file` (Claude `output_file`, read bounded) or `none`.
     pub output_source: &'static str,
+    #[cfg_attr(test, ts(optional))]
     /// Claude's recorded log path: shown in the log footer, never read through this field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_file: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// The exit code the harness reported, when it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// The sub-agents that lost contact when ticketd quit, until the person's next message
 /// tells the harness. `resume`: the harness can resume them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RestartNotice {
     pub sub_agents: Vec<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// `BackgroundTaskView::id`s that lost contact; absent when none did.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<String>,
     pub resume: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// One sub-agent of a Chat, as the screens read it. Title, type and model are worded from
 /// what the harness said, each time the view is built.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -676,30 +743,39 @@ pub struct SubAgentView {
     /// The harness's own ID for it, which is also what `owner` and `parent` name.
     pub id: String,
     pub native_id: String,
+    #[cfg_attr(test, ts(optional))]
     /// The sub-agent that started it; absent when the main agent did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub title: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
     pub status: &'static str,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<&'static str>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
     pub started_at: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
     pub runs: usize,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_step: Option<String>,
     pub steps_count: usize,
     pub files_changed: usize,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<SubAgentUsage>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<BriefView>,
     pub capabilities: SubAgentCapabilities,
@@ -707,13 +783,16 @@ pub struct SubAgentView {
     pub linked_tickets: Vec<SubAgentLinkedTicket>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
 pub struct SubAgentUsage {
     pub total_tokens: u64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BriefView {
+    #[cfg_attr(test, ts(optional))]
     /// What it was asked; absent when the harness does not say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -721,6 +800,7 @@ pub struct BriefView {
     pub source: &'static str,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// What the Chat's harness lets ticketd show of its sub-agents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SubAgentCapabilities {
@@ -735,6 +815,7 @@ pub struct SubAgentCapabilities {
     pub direct_message: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommandView {
     /// Without its slash: "review".
@@ -742,6 +823,7 @@ pub struct CommandView {
     pub description: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LinkedSubAgentView {
     pub id: String,
@@ -749,6 +831,7 @@ pub struct LinkedSubAgentView {
     pub status: &'static str,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Summary {
     pub id: String,
@@ -756,6 +839,7 @@ pub struct Summary {
     pub harness_id: String,
     pub harness_name: String,
     pub folder_name: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub turn_running: bool,
@@ -780,14 +864,18 @@ pub struct Summary {
     pub updated_at: String,
     /// The ranked status every Chat surface shows (spec 21.3).
     pub status: Status,
+    #[cfg_attr(test, ts(optional))]
     /// The current Main Chat Step, when the harness reports one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_step: Option<String>,
     pub muted: bool,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_agent: Option<LinkedSubAgentView>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// Running monitor and daemon tasks: a quiet count beside Done or Idle, never a status.
     #[serde(skip_serializing_if = "is_zero")]
     pub quiet_tasks: usize,
