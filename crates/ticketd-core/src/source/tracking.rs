@@ -2223,7 +2223,7 @@ impl Workspace {
             if let (Some(id), Some(hold)) = (source_id, gathered.retry_limit.as_ref())
                 && replaced.is_empty()
             {
-                freshness::record_hold(transaction, id, hold)?;
+                freshness::record_hold(transaction, id, hold, now)?;
             }
             Ok(RefreshReport {
                 imported: applied.imported,

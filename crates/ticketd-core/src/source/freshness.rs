@@ -301,9 +301,14 @@ pub(super) fn record_hold(
     connection: &Connection,
     id: &str,
     hold: &RateLimitHold,
+    started_at: &str,
 ) -> Result<(), Error> {
     let (queries, id) = status_queries(id);
-    connection.execute(queries.hold, params![id, hold.until, hold.ceiling])?;
+    // A ticket-only attempt can set a hold without recording a full run.
+    connection.execute(
+        queries.hold,
+        params![id, hold.until, hold.ceiling, started_at],
+    )?;
     Ok(())
 }
 

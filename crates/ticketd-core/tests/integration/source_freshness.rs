@@ -716,6 +716,34 @@ fn a_failure_from_a_run_that_started_earlier_never_overwrites_a_newer_confirmati
 }
 
 #[test]
+fn an_older_full_refresh_cannot_clear_a_newer_ticket_rate_limit() {
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.refresh_at(T0);
+
+    f.remote(|remote| remote.outage = Some(Failure::RateLimited(Some(3600))));
+    let report = f
+        .workspace
+        .refresh_sources(
+            &f.engine,
+            &RefreshOptions {
+                ticket: Some("T-KQ1".into()),
+                now: Some(T2.into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(report.retry_after_secs(), Some(3600));
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));
+
+    // The full refresh started earlier but saves its successful observation last.
+    f.remote(|remote| remote.outage = None);
+    assert!(f.refresh_at(T1).failures.is_empty());
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));
+    assert!(f.refresh_at(T3).failures.is_empty());
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+}
+
+#[test]
 fn the_core_states_how_each_source_is_doing() {
     let mut f = Fixture::new();
     f.publish(issue(1, T0));

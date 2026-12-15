@@ -48,16 +48,14 @@ pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
                      failing_since = COALESCE(failing_since, ?2), partial_message = NULL
                      WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?2"),
                 hold: concat!(
-                    "INSERT INTO ", $table, " (", $key, ", retry_after) VALUES (?1, ?2)
-                     ON CONFLICT(", $key, ") DO UPDATE SET retry_after = CASE
+                    "INSERT INTO ", $table, " (", $key, ", retry_after, last_attempt_at) VALUES (?1, ?2, ?4)
+                     ON CONFLICT(", $key, ") DO UPDATE SET last_attempt_at = ?4, retry_after = CASE
                          WHEN julianday(retry_after) IS NULL OR julianday(retry_after) < julianday(excluded.retry_after)
                          THEN excluded.retry_after
-                         ELSE ?3
+                         WHEN julianday(retry_after) > julianday(?3) THEN ?3
+                         ELSE retry_after
                      END
-                     WHERE retry_after IS NULL
-                        OR julianday(retry_after) IS NULL
-                        OR julianday(retry_after) < julianday(excluded.retry_after)
-                        OR julianday(retry_after) > julianday(?3)"),
+                     WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?4"),
                 retry_at: concat!("SELECT CAST(strftime('%s', retry_after) AS INTEGER) FROM ", $table, " WHERE ", $key, " = ?1"),
             }
         };
