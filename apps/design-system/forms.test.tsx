@@ -46,14 +46,6 @@ it(
   },
 );
 
-// Radix measures form controls and scrolls options in a real viewport.
-window.ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-};
-Element.prototype.scrollIntoView ??= () => {};
-
 it(
   "keeps the report layout and independent settings separate",
   { timeout: 30000 },
