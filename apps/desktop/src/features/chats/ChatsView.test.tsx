@@ -4508,11 +4508,11 @@ test("a response is saved as a Document only when asked", async () => {
   expect(client.savedDocuments).toEqual([]);
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   // CH-33: said once in the pane's status line, never left above the composer.
-  expect(
-    await screen.findByText("Saved “Login rate limiter” to Documents"),
-  ).toBeTruthy();
+  const confirmation = await screen.findByText(
+    "Saved “Login rate limiter” to Documents",
+  );
   expect(client.savedDocuments).toEqual(["Login rate limiter"]);
-  expect(document.querySelector(".chat-dock .chat-fine")).toBeNull();
+  expect(confirmation.closest(".chat-dock")).toBeNull();
 });
 
 /** With no links there is no chip row: the Chat actions menu links one. */
