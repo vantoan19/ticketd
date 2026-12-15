@@ -106,6 +106,8 @@ function plainCause(
       return "This build of ticketd has no Google Drive app configuration. Install a build with Google Drive enabled. Your local files are unaffected.";
     case "sign_in_cancelled":
       return "Sign-in wasn't finished in your browser, so nothing changed.";
+    case "not_configured":
+      return "Configure the source before using it.";
     case "extension_crash_limit":
       return "The source extension stopped after repeated crashes.";
     case "extension_timeout_limit":
@@ -156,6 +158,7 @@ function plainCause(
 function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
   switch (code) {
     case "unrecognized":
+    case "not_configured":
     case "too_large":
       // Retrying cannot help and the Files page has no limit to change: the text says it.
       return null;

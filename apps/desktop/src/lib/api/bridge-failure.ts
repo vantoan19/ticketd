@@ -4,6 +4,7 @@ import {
   type InvokeOptions,
 } from "@tauri-apps/api/core";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import type { BridgeCommand } from "./bridge-commands";
 import { z } from "zod";
 import {
   reportWorkspaceFailure,
@@ -57,6 +58,7 @@ export const failureCodes = [
   "unsupported",
   "invalid_configuration",
   "unknown_provider",
+  "not_configured",
   "incompatible_contract",
   // A folder that cannot be added as a ticket source, and an approval that is out of date.
   "not_a_folder",
@@ -198,7 +200,7 @@ export async function structured<T>(call: Promise<T>): Promise<T> {
 
 /** Calls a desktop command; every rejection arrives as a BridgeFailure. */
 export function invoke<T>(
-  ...call: [command: string, args?: InvokeArgs, options?: InvokeOptions]
+  ...call: [command: BridgeCommand, args?: InvokeArgs, options?: InvokeOptions]
 ): Promise<T> {
   // Passes on exactly the arguments given, as a direct call would.
   return structured(tauriInvoke<T>(...call));

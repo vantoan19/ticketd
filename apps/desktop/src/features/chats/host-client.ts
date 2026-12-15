@@ -4,6 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
 import { rawBytes } from "@/lib/api/attachments";
 import { chatFailureCodes } from "@/lib/api/bridge-failure";
+import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
@@ -73,7 +74,10 @@ function referenceFirst(
  * client's validation and feed handling run without a window.
  */
 export type HostBridge = {
-  invoke(command: string, args?: Record<string, unknown>): Promise<unknown>;
+  invoke(
+    command: BridgeCommand,
+    args?: Record<string, unknown>,
+  ): Promise<unknown>;
   /** Resolves to a function that stops listening. */
   listen(
     event: string,
@@ -155,7 +159,7 @@ type Feed = {
 export function createHostChatClient(
   bridge: HostBridge = tauriBridge(),
 ): ChatClient {
-  async function call(command: string, args?: Record<string, unknown>) {
+  async function call(command: BridgeCommand, args?: Record<string, unknown>) {
     try {
       return await bridge.invoke(command, args);
     } catch (reason) {
@@ -173,7 +177,10 @@ export function createHostChatClient(
           );
     }
   }
-  const run = async (command: string, args?: Record<string, unknown>) => {
+  const run = async (
+    command: BridgeCommand,
+    args?: Record<string, unknown>,
+  ) => {
     await call(command, args);
   };
   const listProjects = async () =>

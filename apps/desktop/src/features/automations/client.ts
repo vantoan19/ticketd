@@ -1,7 +1,11 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { z } from "zod";
 import type { FlowList } from "@/features/automations/canvas-layout";
 import { ticketStatuses } from "@/lib/statuses";
+import type { BridgeCommand } from "@/lib/api/bridge-commands";
+
+const invoke: <T>(command: BridgeCommand, args?: InvokeArgs) => Promise<T> =
+  tauriInvoke;
 
 const limitSchema = z.number().int().positive();
 const statusSchema = z.enum(ticketStatuses);
