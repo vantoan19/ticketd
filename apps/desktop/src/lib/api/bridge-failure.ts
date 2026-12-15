@@ -86,7 +86,8 @@ export const chatFailureCodes = [
   "contact_lost",
   "unconfirmed",
 ] as const;
-export type ChatFailureCode = (typeof chatFailureCodes)[number] | "unrecognized";
+export type ChatFailureCode =
+  (typeof chatFailureCodes)[number] | "unrecognized";
 
 /** The failures about the whole workspace rather than one change: the workspace band shows them. */
 export const workspaceFailureCodes = [
