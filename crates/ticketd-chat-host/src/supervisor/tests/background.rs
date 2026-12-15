@@ -170,6 +170,96 @@ fn started_event(task: &str, run: Option<&str>) -> EventKind {
     EventKind::BackgroundTaskStarted(started)
 }
 
+#[tokio::test]
+async fn input_buffered_before_a_background_only_stop_waits_for_explicit_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let fake = FakeAdapter::codex();
+    let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
+    let generation = open(&mut supervisor, &chat).await;
+    send(
+        &mut supervisor,
+        generation,
+        started_event("background", None),
+    );
+    supervisor.wait_for_save().await.unwrap();
+
+    let (commands, receiver) = CommandSender::channel(1);
+    supervisor.commands = receiver;
+    let (reply, saved) = oneshot::channel();
+    commands
+        .send(Command::Send {
+            command_id: Some("buffered-before-stop".into()),
+            text: "Held input".into(),
+            mode: SendMode::Auto,
+            attachments: Vec::new(),
+            change: None,
+            reply,
+        })
+        .await
+        .unwrap();
+    let (reply, stopped) = oneshot::channel();
+    commands.send(Command::Stop(reply)).await.unwrap();
+    let actor = tokio::spawn(supervisor.run());
+
+    timeout(Duration::from_secs(5), stopped)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let receipt = timeout(Duration::from_secs(5), saved)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let workspace = Workspace::open(&path).unwrap();
+    let replay = workspace
+        .replay_chat_input_replacing("buffered-before-stop", &chat.id, "Held input", &[], &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt, replay);
+    timeout(Duration::from_secs(5), async {
+        while !workspace.chat(&chat.id).unwrap().queue_paused {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        fake.written()
+            .iter()
+            .all(|entry| !matches!(entry, Written::Submit(_) | Written::Close(_)))
+    );
+
+    let (reply, resumed) = oneshot::channel();
+    commands.send(Command::ResumeQueue(reply)).await.unwrap();
+    timeout(Duration::from_secs(5), resumed)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let submitted: Vec<_> = fake
+                .written()
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    Written::Submit(submission) => Some(submission.text),
+                    _ => None,
+                })
+                .collect();
+            if !submitted.is_empty() {
+                assert_eq!(submitted, ["Held input"]);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    actor.abort();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_refused_chat_stop_of_a_task_is_reported_and_asked_again_next_time() {
     let dir = tempfile::tempdir().unwrap();

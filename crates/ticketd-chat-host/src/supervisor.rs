@@ -572,6 +572,7 @@ pub(crate) struct Supervisor {
     pending_shutdown: Option<StopReason>,
     pending_shutdown_save: Option<crate::unattended::ShutdownSaveSender>,
     accepted_stop_epoch: u64,
+    stop_pause_epoch: u64,
     stop_revision: u64,
     direct_held_after_off: bool,
     done: mpsc::UnboundedSender<Done>,
@@ -742,6 +743,7 @@ impl Supervisor {
             pending_shutdown: None,
             pending_shutdown_save: None,
             accepted_stop_epoch: 0,
+            stop_pause_epoch: 0,
             stop_revision: 0,
             direct_held_after_off: false,
             done,
@@ -1066,7 +1068,7 @@ impl Supervisor {
             Command::Send { ref mut mode, .. } => {
                 // A background-only Stop may have found an empty queue and left
                 // the runtime alive. This older input must still wait for Resume.
-                if !self.queue_paused {
+                if self.stop_pause_epoch < self.accepted_stop_epoch {
                     let _ = self.stage_stop_pause();
                 }
                 *mode = SendMode::Queue;
@@ -1850,6 +1852,7 @@ impl Supervisor {
             return Ok(());
         }
         self.direct_held_after_off = false;
+        self.stop_pause_epoch = self.accepted_stop_epoch;
         // The person asked for the queue to run: it opens a session when none is live.
         self.queue_start = Some(QueueStart::Person);
         if matches!(self.problem, Some(ChatProblem::DispatchRefused { .. })) {
@@ -6013,6 +6016,7 @@ mod tests {
             if let Some((entered, release)) = stall {
                 let _ = entered.send(());
                 let _ = release.recv_timeout(Duration::from_secs(8));
+                self.check_writable()?;
             }
             self.store.accept(generation, batch)
         }
@@ -7589,6 +7593,56 @@ mod tests {
         assert!(snapshot.items.iter().any(|item| matches!(
             item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Checks underway")
         )));
+    }
+
+    #[tokio::test]
+    async fn storage_retry_preserves_a_stop_queued_behind_a_rejected_observation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AdmissionGate::default();
+        let blocked = store.blocked.clone();
+        let stall = store.stall.clone();
+        let (mut supervisor, chat) = supervisor_with_store(
+            dir.path().join("workspace.sqlite3"),
+            FakeAdapter::codex(),
+            Box::new(store),
+        );
+        send_text(&mut supervisor, "keep queued", SendMode::Queue).await;
+
+        let (entered, waiting) = oneshot::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        *stall.lock().unwrap() = Some((entered, resume));
+        supervisor
+            .stage_observations(vec![observed_tool("rejected", ChatToolState::Completed)])
+            .unwrap();
+        waiting.await.unwrap();
+        supervisor.stop_requested(false).await.unwrap();
+
+        blocked.store(true, Ordering::SeqCst);
+        release.send(()).unwrap();
+        assert!(matches!(
+            supervisor.wait_for_admission_attempt().await,
+            Err(HostError::StorageFailed(_))
+        ));
+        assert!(
+            !supervisor
+                .core(|core| core.chat(&chat.id))
+                .unwrap()
+                .queue_paused
+        );
+
+        blocked.store(false, Ordering::SeqCst);
+        supervisor.recover_pending_storage().await.unwrap();
+        let snapshot = supervisor
+            .core(|core| core.chat_snapshot(&chat.id, 500))
+            .unwrap();
+        assert!(snapshot.chat.queue_paused);
+        assert!(!snapshot.items.iter().any(|item| matches!(
+            item, ChatItem::Tool(tool) if tool.name == "rejected"
+        )));
+        assert_eq!(
+            supervisor.core(|core| core.chat_queue(&chat.id)).unwrap()[0].text,
+            "keep queued"
+        );
     }
 
     #[tokio::test(start_paused = true)]

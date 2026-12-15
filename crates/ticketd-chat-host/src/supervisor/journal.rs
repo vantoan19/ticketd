@@ -929,6 +929,7 @@ impl Supervisor {
     }
 
     pub(super) fn stage_stop_pause(&mut self) -> Result<(), String> {
+        self.stop_pause_epoch = self.accepted_stop_epoch;
         let preserve_checkpoint = self.journal.storage_failed.is_none();
         let batch = self.pause_batch();
         self.stage_with_policy(batch.clone(), None, AdmissionPolicy::StopPause)

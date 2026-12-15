@@ -8242,6 +8242,11 @@ async fn a_permission_restart_does_not_open_when_chat_turns_off_during_close() {
     );
 
     f.host.turn_on();
+    f.host.attach(&f.chat.id).await.unwrap();
+    settle().await;
+    assert_eq!(f.submits().len(), 1);
+    assert_eq!(f.queued(), ["queued before turning off", "send this first"]);
+
     f.host.resume_queue(&f.chat.id).await.unwrap();
     settle().await;
     let opens = f.fake.opens();
@@ -10101,6 +10106,45 @@ mod background {
                 .any(|written| matches!(written, Written::Interrupt(_)))
         );
         assert_eq!(stops(&f), ["a"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn whole_chat_stop_and_quit_preempt_an_unanswered_individual_stop() {
+        for quit in [false, true] {
+            let f = Fixture::new(FakeAdapter::codex());
+            f.send("first").await;
+            f.emit(EventKind::BackgroundTaskStarted(start(
+                "held",
+                BackgroundTaskKind::Command,
+                None,
+            )))
+            .await;
+            let _release = f.fake.hold_next_stop_task();
+            let individual = f.host.stop_background_task(&f.chat.id, "held");
+            let whole_chat = async {
+                eventually(|| stops(&f) == ["held"]).await;
+                timeout(Duration::from_secs(3), async {
+                    if quit {
+                        f.fake.script_interrupt(InterruptOutcome::Unconfirmed);
+                        assert!(f.host.quit().await.is_empty());
+                        assert!(closed(&f));
+                    } else {
+                        f.host.stop(&f.chat.id).await.unwrap();
+                        eventually(|| {
+                            f.fake
+                                .written()
+                                .iter()
+                                .any(|written| matches!(written, Written::Interrupt(_)))
+                        })
+                        .await;
+                    }
+                })
+                .await
+                .expect("whole-Chat control preempts the individual request");
+            };
+            let (result, ()) = tokio::join!(individual, whole_chat);
+            assert!(matches!(result, Err(HostError::BackgroundTaskUnconfirmed)));
+        }
     }
 
     #[tokio::test(start_paused = true)]

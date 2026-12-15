@@ -524,12 +524,19 @@ impl Supervisor {
                 task.stop = previous;
             }
         };
-        match self
+        let outcome = self
             .drive_individual_stop(timeout(
                 HARNESS_CALL_TIMEOUT,
                 handle.stop_background_task(request),
             ))
-            .await
+            .await;
+        if outcome.is_none()
+            && let Some(task) = self.background_tasks.get_mut(native_id)
+        {
+            // Whole-Chat control can ask again when the individual call yielded.
+            task.stop_unanswered = true;
+        }
+        match outcome
             .and_then(Result::ok)
             .unwrap_or(StopBackgroundTaskOutcome::Unconfirmed)
         {
