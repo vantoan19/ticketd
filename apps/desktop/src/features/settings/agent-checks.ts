@@ -224,3 +224,11 @@ export function useTrackedCodexAccounts(ids: readonly string[]) {
   }, [store, tracked]);
   return accounts;
 }
+
+export function namedAccountAgent(
+  id: string,
+  profiles: ReadonlyMap<string, HarnessReadiness>,
+) {
+  const status = profiles.get(id)?.status;
+  return status ? { ...status, account_id: id } : undefined;
+}

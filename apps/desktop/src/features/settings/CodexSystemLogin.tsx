@@ -26,12 +26,13 @@ import {
   codexSignInFeedback as feedback,
   useCodexSignIn,
 } from "@/features/chats/use-codex-sign-in";
-import {
-  CodexAccountUsage,
-  namedAccountAgent,
-} from "@/features/sync-status/AgentUsageSummary";
+import { CodexAccountUsage } from "@/features/sync-status/AgentUsageSummary";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
-import { useAgentChecks, useTrackedCodexAccounts } from "./agent-checks";
+import {
+  namedAccountAgent,
+  useAgentChecks,
+  useTrackedCodexAccounts,
+} from "./agent-checks";
 import { agentLine } from "./agents";
 import {
   SettingsList,

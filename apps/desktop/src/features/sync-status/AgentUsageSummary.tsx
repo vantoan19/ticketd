@@ -1,6 +1,7 @@
 import { StatusLabel } from "@/components/ui/status-label";
 import type { HarnessStatus } from "@/features/chats/client";
 import {
+  namedAccountAgent,
   useAgentChecks,
   useTrackedCodexAccounts,
 } from "@/features/settings/agent-checks";
@@ -40,14 +41,6 @@ export function ChatUsageProblem({
       problemsOnly
     />
   ) : null;
-}
-
-export function namedAccountAgent(
-  id: string,
-  profiles: ReturnType<typeof useTrackedCodexAccounts>,
-) {
-  const status = profiles.get(id)?.status;
-  return status ? { ...status, account_id: id } : undefined;
 }
 
 export function CodexAccountUsage({

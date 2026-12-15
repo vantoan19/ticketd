@@ -4,13 +4,13 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
+  namedAccountAgent,
   useAgentChecks,
   useTrackedCodexAccounts,
 } from "@/features/settings/agent-checks";
 import {
   AgentUsageSummary,
   CodexAccountUsage,
-  namedAccountAgent,
 } from "@/features/sync-status/AgentUsageSummary";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import { agentPageId } from "@/features/settings/settings-sections";
