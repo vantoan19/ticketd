@@ -1870,12 +1870,16 @@ impl Supervisor {
             self.chat_id.clone(),
             self.open_workspace.clone(),
         );
-        tokio::task::spawn_blocking(move || {
-            // Capture the causal sequence before asking the CLI for the context.
-            let silent_link_seq = open()
-                .and_then(|core| core.chat_silent_link_change_seq(&chat_id))
-                .ok();
-            let context = source(&chat_id);
+        tokio::spawn(async move {
+            let (silent_link_seq, context) = tokio::task::spawn_blocking(move || {
+                // Capture the causal sequence before asking the CLI for the context.
+                let silent_link_seq = open()
+                    .and_then(|core| core.chat_silent_link_change_seq(&chat_id))
+                    .ok();
+                (silent_link_seq, source(&chat_id))
+            })
+            .await
+            .unwrap_or_else(|error| (None, Err(error.to_string())));
             let _ = done.send(Done::Context {
                 generation,
                 request,
