@@ -194,12 +194,11 @@ impl Fixture {
         }
     }
 
-    /// A Chat whose first message was acknowledged and started `turn-1`.
+    /// A Chat created with an initial message.
     async fn chat(&self) -> String {
         let created = self.chats.create(self.input("first")).await.unwrap();
+        settle().await;
         assert_eq!(created.send_error, None);
-        self.wait_for_turn(&created.chat_id, ChatTurnState::Active)
-            .await;
         created.chat_id
     }
 
@@ -1599,6 +1598,7 @@ fn missing_harness_guidance_includes_install_help_and_its_own_sign_in_command() 
 async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays_nothing() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-1"),
     })
@@ -2094,6 +2094,7 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
     ))
     .await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-1"),
     })
@@ -2356,13 +2357,18 @@ async fn resending_an_uncertain_message_sends_that_message_alone_as_a_new_submis
         .resolve_uncertain(&id, &message_id, resend)
         .await
         .unwrap();
-    settle().await;
+    wait_until("the Harness receives the requested resend", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::TurnEnded {
         turn: turn(),
         outcome: TurnOutcome::Completed,
         submissions: Vec::new(),
     })
     .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     assert_eq!(f.submitted(), ["first", "first"], "the queue was not sent");
