@@ -226,16 +226,6 @@ function inspectorChat(): MockChat {
   };
 }
 
-function simulateNativeDialog(trigger: HTMLElement) {
-  const dialog = trigger.closest("dialog")!;
-  // jsdom doesn't implement the native dialog's top-layer methods.
-  Object.defineProperties(dialog, {
-    show: { value: () => dialog.setAttribute("open", "") },
-    showModal: { value: () => dialog.setAttribute("open", "") },
-    close: { value: () => dialog.removeAttribute("open") },
-  });
-}
-
 test.each([1500, 480])(
   "Quick Look returns to the same file reader before Escape returns to the draft and opener at %ipx",
   async (width) => {
@@ -256,7 +246,6 @@ test.each([1500, 480])(
     expect(screen.getByRole("group", { name: "Preview files" })).toBeTruthy();
     reader.scrollTop = 126;
     const expand = screen.getByRole("button", { name: "Expand to Quick Look" });
-    simulateNativeDialog(expand);
     await user.click(expand);
     const quickLook = screen.getByRole("dialog", {
       name: "Quick Look: notes.txt",
@@ -301,51 +290,71 @@ test.each([1500, 480])(
   },
 );
 
-test("Quick Look keeps a scriptless pane frame through resizing and restores that same frame", async () => {
-  const user = userEvent.setup();
-  const { client } = setup(inspectorChat());
-  vi.mocked(client.attachmentPreview).mockResolvedValue({
-    kind: "html",
-    text: "<h1>Release report</h1><p>Checks passed.</p>",
-  });
-  const { workspace, layout } = await openChat("Inspector conversation");
-  const chat = within(
-    screen.getByRole("region", { name: "Inspector conversation" }),
-  );
-  await user.click(chat.getByRole("button", { name: "notes.txt" }));
-  const paneFrame =
-    await screen.findByLabelText<HTMLIFrameElement>("Report: notes.txt");
-  Object.defineProperties(paneFrame, {
-    offsetWidth: { value: 440 },
-    offsetHeight: { value: 620 },
-  });
-  const expand = screen.getByRole("button", { name: "Expand to Quick Look" });
-  simulateNativeDialog(expand);
-  await user.click(expand);
-  const dialog = screen.getByRole("dialog", { name: "Quick Look: notes.txt" });
-  const popupFrame = within(dialog)
-    .getAllByLabelText<HTMLIFrameElement>("Report: notes.txt")
-    .find((frame) => frame !== paneFrame)!;
-  expect(paneFrame.getAttribute("aria-hidden")).toBe("true");
-  expect(paneFrame.style.width).toBe("440px");
-  expect(paneFrame.style.height).toBe("620px");
-  expect(paneFrame.getAttribute("sandbox")).toBe("");
-  expect(popupFrame.getAttribute("sandbox")).toBe("");
+test.each([
+  [1500, 480],
+  [480, 1500],
+])(
+  "Quick Look returns the same scriptless frame when the width changes from %ipx to %ipx",
+  async (from, to) => {
+    const user = userEvent.setup();
+    const { client } = setup(inspectorChat());
+    vi.mocked(client.attachmentPreview).mockResolvedValue({
+      kind: "html",
+      text: "<h1>Release report</h1><p>Checks passed.</p>",
+    });
+    const { workspace, layout } = await openChat(
+      "Inspector conversation",
+      from,
+    );
+    const chat = within(
+      screen.getByRole("region", { name: "Inspector conversation" }),
+    );
+    await user.click(chat.getByRole("button", { name: "notes.txt" }));
+    const paneFrame =
+      await screen.findByLabelText<HTMLIFrameElement>("Report: notes.txt");
+    const paneWindow = paneFrame.contentWindow;
+    Object.defineProperties(paneFrame, {
+      offsetWidth: { value: 440 },
+      offsetHeight: { value: 620 },
+    });
+    const expand = screen.getByRole("button", { name: "Expand to Quick Look" });
+    await user.click(expand);
+    const dialog = screen.getByRole("dialog", {
+      name: "Quick Look: notes.txt",
+    });
+    const popupFrame = within(dialog)
+      .getAllByLabelText<HTMLIFrameElement>("Report: notes.txt")
+      .find((frame) => frame !== paneFrame)!;
+    expect(paneFrame.getAttribute("aria-hidden")).toBe("true");
+    expect(paneFrame.style.width).toBe("440px");
+    expect(paneFrame.style.height).toBe("620px");
+    expect(paneFrame.getAttribute("sandbox")).toBe("");
+    expect(popupFrame.getAttribute("sandbox")).toBe("");
 
-  resize(workspace, 784);
-  if (layout) resize(layout, 736);
-  expect(screen.getByRole("dialog", { name: "Quick Look: notes.txt" })).toBe(
-    dialog,
-  );
-  expect(popupFrame.isConnected).toBe(true);
-  resize(workspace, 1500);
-  if (layout) resize(layout, 1240);
-  await user.keyboard("{Escape}");
+    resize(workspace, to);
+    if (layout) resize(layout, to - 260);
+    expect(screen.getByRole("dialog", { name: "Quick Look: notes.txt" })).toBe(
+      dialog,
+    );
+    expect(popupFrame.isConnected).toBe(true);
+    expect(
+      screen.queryByRole("dialog", { name: "Artifact inspector" }),
+    ).toBeNull();
+    await user.keyboard("{Escape}");
 
-  expect(screen.getByLabelText("Report: notes.txt")).toBe(paneFrame);
-  expect(paneFrame.getAttribute("aria-hidden")).toBeNull();
-  expect(popupFrame.isConnected).toBe(false);
-});
+    const inspector = screen.getByRole(to < 840 ? "dialog" : "complementary", {
+      name: "Artifact inspector",
+    });
+    expect(within(inspector).getByLabelText("Report: notes.txt")).toBe(
+      paneFrame,
+    );
+    expect(screen.getByLabelText("Report: notes.txt")).toBe(paneFrame);
+    expect(paneFrame.contentWindow).toBe(paneWindow);
+    expect(paneFrame.getAttribute("aria-hidden")).toBeNull();
+    expect(popupFrame.isConnected).toBe(false);
+    expect(document.activeElement).toBe(expand);
+  },
+);
 
 test("closing after a direct file switch returns to the new transcript position and opener", async () => {
   const user = userEvent.setup();
@@ -644,7 +653,7 @@ test("Maximize hides center stream with inert, shares live draft in floating com
   );
 });
 
-test("workspace breakpoints keep list open at 1200, auto-collapse with inline rail at 1040, and use Sheet drawer at 784 and 480", async () => {
+test("workspace breakpoints keep list open at 1200, auto-collapse with inline rail at 1040, and use the drawer at 784 and 480", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
   const { workspace, layout } = await openChat("Inspector conversation", 1200);
@@ -678,7 +687,7 @@ test("workspace breakpoints keep list open at 1200, auto-collapse with inline ra
     await screen.findByRole("complementary", { name: "Artifact inspector" }),
   ).toBeTruthy();
 
-  // At 784px workspace (1024px window), inspector switches to slide-over Sheet drawer.
+  // At 784px workspace (1024px window), inspector switches to the drawer.
   resize(workspace, 784);
   if (layout) resize(layout, 736);
   const tabletDrawer = await screen.findByRole("dialog", {
@@ -849,7 +858,7 @@ test("preserves the selected Preview mode and scroll offset across 1200 <-> 784 
   });
   fireEvent.scroll(scrollBox);
 
-  // Switch into compact Sheet drawer (784px -> 480px) and verify selected mode & scrollTop survive.
+  // Switch into the compact drawer (784px -> 480px) and verify mode and scroll survive.
   resize(workspace, 784);
   if (layout) resize(layout, 736);
   let drawer = await screen.findByRole("dialog", {

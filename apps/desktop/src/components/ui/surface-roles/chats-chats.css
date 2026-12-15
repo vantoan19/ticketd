@@ -1307,6 +1307,15 @@ button.chat-steps:hover .chat-step-command {
   background: var(--scrim-soft);
 }
 
+.chat-inspector[data-chat-file-drawer]:not([data-chat-quick-look]) {
+  background: var(--surface);
+  box-shadow: var(--shadow-modal);
+}
+
+.chat-inspector[data-chat-file-drawer]:not([data-chat-quick-look])::backdrop {
+  background: var(--scrim-soft);
+}
+
 .chat-layout[data-inspector-maximized] > [data-chat-sidebar] {
   border-inline-start-color: transparent;
 }

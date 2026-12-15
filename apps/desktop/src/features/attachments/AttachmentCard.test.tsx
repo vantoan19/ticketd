@@ -123,6 +123,34 @@ test("an authored label names the card and the file name moves to the tooltip", 
   expect(screen.getByRole("button", { name: "Run log" })).toBeTruthy();
 });
 
+test("a kept version names its file format beside the text excerpt", async () => {
+  const arrive = viewport();
+  const file = stored("kept-log", "build.log");
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "attachment_workspace_id"
+      ? "workspace"
+      : {
+          ...info(file, null),
+          status: "unsupported",
+          text_excerpt: { text: "Checks passed", truncated: false },
+        },
+  );
+  render(
+    <AttachmentCard
+      file={file}
+      label="Build results"
+      keptVersionLabel="Version 2"
+      showTextExcerpt
+      onOpen={() => {}}
+    />,
+  );
+  arrive();
+  await screen.findByText("Checks passed");
+  expect(
+    screen.getByRole("button", { name: "Build results" }).textContent,
+  ).toContain("Version 2 · Log · 4 KB");
+});
+
 test("a long name gives way in the middle and keeps its end", () => {
   expect(fitName("refund.png")).toEqual({ text: "refund.png", cut: false });
   const long = "PSP Refunds API v3 — partial captures (signed) 2026-11-25.pdf";
