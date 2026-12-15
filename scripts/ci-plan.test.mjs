@@ -70,7 +70,12 @@ const table = [
   // The docs site includes the privacy policy (content/docs/reference/privacy.mdx).
   ["PRIVACY.md", FRONTEND],
   ["THIRD_PARTY_NOTICES.md", NONE],
-  ["DESIGN.md", NONE],
+  ["DESIGN.md", FRONTEND],
+  ["docs/design/components.md", FRONTEND],
+  ["skills/ticketd-ui/SKILL.md", FRONTEND],
+  ["apps/design-system/Coverage.mdx", FRONTEND],
+  ["apps/desktop/src/styles.css", DESKTOP],
+  ["apps/desktop/src/components/ui/button.stories.tsx", DESKTOP],
   // Embedded by Rust at compile time.
   ["apps/desktop/src/features/chats/client.ts", ALL],
   ["apps/desktop/src/features/chats/Transcript.tsx", ALL],

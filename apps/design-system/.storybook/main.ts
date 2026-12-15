@@ -33,6 +33,7 @@ const config: StorybookConfig = {
     "../../desktop/src/**/*.stories.tsx",
     "../*.stories.tsx",
     "../DevelopingWithAI.mdx",
+    "../Coverage.mdx",
   ],
   addons: [
     "@storybook/addon-docs",
