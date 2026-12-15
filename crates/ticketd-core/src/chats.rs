@@ -823,7 +823,7 @@ pub struct ChatQueueEdit {
 }
 
 /// Links to add when saving input, or a queued edit that also consumes held messages.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum ChatInputChange {
     Link(Vec<ChatLink>),
     Edit(ChatQueueEdit),
