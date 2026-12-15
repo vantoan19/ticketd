@@ -527,6 +527,9 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
         work
     );
 
+    chats.quit().await;
+    drop(host);
+    drop(chats);
     let path = dir.path().join("workspace.sqlite3");
     let restarted = Chats::new(
         Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
