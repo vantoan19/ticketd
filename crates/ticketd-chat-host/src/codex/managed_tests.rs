@@ -1,0 +1,205 @@
+#![allow(clippy::unwrap_used, clippy::panic)] // Disposable installer and app-server fixtures.
+
+use super::managed::{InstallError, InstallStage, ManagedCodex, Release};
+use super::*;
+use crate::{EventKind, RuntimeGeneration, SessionStart, StartSettings};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+
+#[tokio::test]
+async fn a_downloaded_release_becomes_the_executable_of_the_next_chat() {
+    let temp = tempfile::tempdir().unwrap();
+    let managed = ManagedCodex::at(temp.path().join("managed"));
+    let system = fixture_codex(temp.path(), "0.162.1");
+    let mut adapter = CodexAdapter::with_executable(&system);
+    adapter.managed = Some(managed.clone());
+    assert!(matches!(
+        adapter.inspect().await,
+        Inspection::Incompatible { .. }
+    ));
+
+    let executable = fixture_codex(temp.path(), "0.169.0");
+    let (url, digest) = release_server(&executable);
+    let release = Release::fixture(url, digest);
+    let stages = std::sync::Mutex::new(Vec::new());
+    managed
+        .install(&release, |stage| {
+            stages.lock().unwrap().push(stage);
+            true
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        *stages.lock().unwrap(),
+        [
+            InstallStage::Downloading,
+            InstallStage::Verifying,
+            InstallStage::Activating,
+        ]
+    );
+
+    let Inspection::Installed {
+        executable: selected,
+        version,
+        ..
+    } = adapter.inspect().await
+    else {
+        panic!("expected the installed release");
+    };
+    assert_ne!(selected, system);
+    assert!(selected.starts_with(temp.path().join("managed/releases")));
+    assert_eq!(version.as_deref(), Some("codex-cli 0.169.0"));
+
+    let mut runtime = adapter
+        .open(OpenRequest {
+            generation: RuntimeGeneration(1),
+            chat_id: "release-fixture".to_owned(),
+            working_directory: temp.path().to_owned(),
+            session: SessionStart::New,
+            unattended: None,
+            ticketd_cli: None,
+            taken_over: false,
+            recorded_settings: None,
+            settings: StartSettings::default(),
+        })
+        .await
+        .unwrap();
+    let event = runtime.events.recv().await.unwrap();
+    assert!(
+        matches!(event.kind, EventKind::SessionIdentified { native_session } if native_session.0 == "managed-0.169.0")
+    );
+
+    // A compatible system CLI still wins while the managed fallback exists.
+    adapter.selected = Some(executable.clone());
+    assert!(
+        matches!(adapter.inspect().await, Inspection::Installed { executable: found, .. } if found == executable)
+    );
+
+    // Neither a bad artifact nor a canceled replacement can change selection.
+    for canceled in [false, true] {
+        let (url, digest) = release_server(&executable);
+        let release = Release::fixture(url, if canceled { digest } else { "0".repeat(64) });
+        let result = managed
+            .install(&release, |stage| {
+                !canceled || stage != InstallStage::Activating
+            })
+            .await;
+        if canceled {
+            assert!(matches!(result, Err(InstallError::Canceled)));
+        } else {
+            assert!(matches!(result, Err(InstallError::Digest)));
+        }
+        assert_eq!(managed.active().as_deref(), Some(selected.as_path()));
+    }
+
+    let (url, digest) = release_server(&system);
+    let release = Release::fixture(url, digest);
+    assert!(matches!(
+        managed.install(&release, |_| true).await,
+        Err(InstallError::Version)
+    ));
+    assert_eq!(managed.active().as_deref(), Some(selected.as_path()));
+}
+
+#[cfg(windows)]
+fn fixture_codex(dir: &Path, version: &str) -> PathBuf {
+    let source = dir.join(format!("fixture-{version}.rs"));
+    let executable = dir.join(format!("fixture-{version}.exe"));
+    let program = r##"
+use std::io::{self, BufRead, Write};
+fn main() {
+    if std::env::args().any(|arg| arg == "--version") {
+        println!("codex-cli VERSION");
+        return;
+    }
+    for line in io::stdin().lock().lines().map_while(Result::ok) {
+        let Some(id) = line.split("\"id\":").nth(1).and_then(|tail| tail.split([',','}']).next()) else { continue; };
+        let result = if line.contains("initialize") {
+            r#"{"userAgent":"fixture"}"#
+        } else if line.contains("thread/start") {
+            r#"{"thread":{"id":"managed-VERSION"},"model":"fixture"}"#
+        } else if line.contains("account/read") {
+            r#"{"account":{"type":"chatgpt"}}"#
+        } else if line.contains("model/list") {
+            r#"{"data":[]}"#
+        } else {
+            "{}"
+        };
+        println!("{{\"id\":{id},\"result\":{result}}}");
+        io::stdout().flush().unwrap();
+    }
+}
+"##.replace("VERSION", version);
+    std::fs::write(&source, program).unwrap();
+    assert!(
+        std::process::Command::new("rustc")
+            .arg(&source)
+            .args(["--crate-name", "codex_release_fixture"])
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .unwrap()
+            .success()
+    );
+    executable
+}
+
+#[cfg(unix)]
+fn fixture_codex(dir: &Path, version: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = dir.join(format!("fixture-{version}"));
+    let program = r##"#!/bin/sh
+if [ "$1" = --version ]; then printf '%s\n' "codex-cli VERSION"; exit; fi
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  [ -n "$id" ] || continue
+  case "$line" in
+    *thread/start*) result='{"thread":{"id":"managed-VERSION"},"model":"fixture"}';;
+    *account/read*) result='{"account":{"type":"chatgpt"}}';;
+    *initialize*) result='{"userAgent":"fixture"}';;
+    *model/list*) result='{"data":[]}';;
+    *) result='{}';;
+  esac
+  printf '{"id":%s,"result":%s}\n' "$id" "$result"
+done
+"##
+    .replace("VERSION", version);
+    std::fs::write(&executable, program).unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable
+}
+
+fn release_server(executable: &Path) -> (String, String) {
+    use flate2::{Compression, write::GzEncoder};
+    use sha2::{Digest, Sha256};
+
+    let bin = if cfg!(windows) {
+        "bin/codex.exe"
+    } else {
+        "bin/codex"
+    };
+    let contents = std::fs::read(executable).unwrap();
+    let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    let mut header = tar::Header::new_gnu();
+    header.set_size(contents.len() as u64);
+    header.set_mode(0o755);
+    tar.append_data(&mut header, bin, contents.as_slice())
+        .unwrap();
+    let bytes = tar.into_inner().unwrap().finish().unwrap();
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/release.tar.gz", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0; 8192];
+        let _request_size = stream.read(&mut buffer).unwrap();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        )
+        .unwrap();
+        stream.write_all(&bytes).unwrap();
+    });
+    (url, digest)
+}
