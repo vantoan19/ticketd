@@ -4,9 +4,8 @@
 //! The Chat's history keeps the records (core owns run ordering and bounded output); this
 //! side keeps only what the supervisor needs to act on: which tasks run now and who they
 //! belong to, who asked each to stop (so its end is worded right), and which ones a
-//! snapshot stopped listing. After every recorded frame the local entry is re-read from
-//! the store, so a frame the store ignored (a late run, an end already seen) never leaves
-//! this side believing a task runs.
+//! snapshot stopped listing. The runtime starts with the store's retained run IDs and
+//! applies the same run rules to incoming frames without a Workspace checkout.
 //!
 //! Logging is by count and kind only: never a title, a command or output.
 use std::collections::HashSet;
@@ -45,9 +44,6 @@ pub(super) enum TaskStop {
     /// ticketd closing the harness for this reason.
     Ticketd(&'static str),
 }
-
-/// What a start frame says of its task: kind, owner and run.
-type Announced = (BackgroundTaskKind, Option<String>, Option<String>);
 
 /// A task that runs now.
 #[derive(Debug, Clone)]
@@ -138,76 +134,49 @@ impl Supervisor {
         format!("{run}:{}", item.0)
     }
 
-    /// Re-reads one task from the store: the store decides whether it runs, who owns it
-    /// and what it is, once it has applied (or dropped) a frame. A frame is saved
-    /// asynchronously, so a task the store has not seen yet is taken from the frame that
-    /// announced it (`announced`), and an end is final the moment it is recorded.
-    fn sync_task(&mut self, native: &str, announced: Option<Announced>) {
-        let chat = self.chat_id.clone();
-        let Ok(stored) = self.core(|core| core.chat_background_task(&chat, native)) else {
-            return;
-        };
-        let live = match stored {
-            Some(task) if task.state == BackgroundTaskState::Running => {
-                Some((task.kind, task.owner, task.run_id))
-            }
-            // A start the store has not applied yet. Over an ended task, core begins a new
-            // run for a start that names none or a run it has not left behind; a start of
-            // the run it holds or of one it left behind is dropped.
-            Some(task) => announced.filter(|(_, _, run)| match run {
-                None => true,
-                Some(run) => task.run_id.as_ref() != Some(run) && !task.left_run(run),
-            }),
-            None => announced,
-        };
-        match live {
-            Some((kind, owner, run)) => {
-                let entry = self
-                    .background_tasks
-                    .entry(native.to_owned())
-                    .or_insert_with(|| LiveTask {
-                        kind,
-                        owner: owner.clone(),
-                        run: run.clone(),
-                        stop: None,
-                        missing_since: None,
-                        stop_unanswered: false,
-                    });
-                // A replacement run is not the one that was asked to stop.
-                if entry.run.is_some() && run.is_some() && entry.run != run {
-                    entry.stop = None;
-                }
-                entry.kind = kind;
-                entry.owner = owner;
-                entry.run = run;
-            }
-            None => {
-                self.background_tasks.remove(native);
-            }
-        }
-    }
-
     pub(super) fn task_started(&mut self, start: BackgroundTaskStart, run: &str) {
         let native = start.task.0.clone();
         let turn_id = self.active.as_ref().map(|active| active.turn_id.clone());
         let owner = start.owner.map(|owner| owner.0);
-        let announced = (start.kind, owner.clone(), start.run.clone());
+        let announced_run = start.run.clone();
         self.record(vec![ChatObservation::BackgroundTaskStarted {
             native_id: native.clone(),
             run_id: start.run,
             kind: start.kind,
-            owner,
+            owner: owner.clone(),
             tool_id: start.tool.map(|item| Self::task_tool_id(run, &item)),
             turn_id,
             title: start.title.or_else(|| start.command.clone()),
             command: start.command,
             output_file: start.output_file,
         }]);
-        self.ended_tasks.remove(&native);
-        self.sync_task(&native, Some(announced));
-        if let Some(task) = self.background_tasks.get_mut(&native) {
-            task.missing_since = None;
+        let run_state = self.task_runs.entry(native.clone()).or_default();
+        let previous_run = run_state.run_id().map(str::to_owned);
+        if !run_state.start(announced_run) {
+            return;
         }
+        let current_run = run_state.run_id().map(str::to_owned);
+        let task = self
+            .background_tasks
+            .entry(native.clone())
+            .or_insert_with(|| LiveTask {
+                kind: start.kind,
+                owner: owner.clone(),
+                run: current_run.clone(),
+                stop: None,
+                missing_since: None,
+                stop_unanswered: false,
+            });
+        if previous_run.is_some() && previous_run != current_run {
+            task.stop = None;
+            task.stop_unanswered = false;
+            task.owner = owner.clone();
+        } else if task.owner.is_none() {
+            task.owner = owner.clone();
+        }
+        task.kind = start.kind;
+        task.run = current_run;
+        task.missing_since = None;
         // A task that appears while the person's Stop is under way (a turn's end promotes
         // what it left running) is asked to stop too.
         if self.stop.is_some() && !self.closing {
@@ -230,6 +199,7 @@ impl Supervisor {
 
     pub(super) fn task_updated(&mut self, update: BackgroundTaskUpdate, run: &str) {
         let native = update.task.0;
+        self.learn_task_run(&native, update.run.as_deref());
         self.record(vec![ChatObservation::BackgroundTaskUpdated {
             native_id: native,
             run_id: update.run,
@@ -245,6 +215,7 @@ impl Supervisor {
         if progress.summary.is_none() {
             return;
         }
+        self.learn_task_run(&progress.task.0, progress.run.as_deref());
         self.record(vec![ChatObservation::BackgroundTaskUpdated {
             native_id: progress.task.0,
             run_id: progress.run,
@@ -253,6 +224,17 @@ impl Supervisor {
             tool_id: None,
             output_file: None,
         }]);
+    }
+
+    fn learn_task_run(&mut self, native: &str, run: Option<&str>) {
+        if let Some(known) = self.task_runs.get_mut(native) {
+            known.observe_run(run);
+            if let Some(task) = self.background_tasks.get_mut(native)
+                && task.run.is_none()
+            {
+                task.run = known.run_id().map(str::to_owned);
+            }
+        }
     }
 
     /// Output is kept in order and written in batches (with the streamed text's
@@ -368,7 +350,7 @@ impl Supervisor {
         if let Some(run) = settled {
             self.background_tasks.remove(&native);
             // Until the end is written, a list taken before it still names the task.
-            self.ended_tasks.insert(native, run);
+            self.task_runs.entry(native).or_default().end(run);
         }
     }
 
@@ -386,7 +368,11 @@ impl Supervisor {
                 if let Some(task) = self.background_tasks.get_mut(&start.task.0) {
                     task.missing_since = None;
                 }
-            } else if !self.ended_here(&start) && !self.ended_in_store(&start) {
+            } else if !self
+                .task_runs
+                .get(&start.task.0)
+                .is_some_and(|stored| stored.ignores_snapshot(start.run.as_deref()))
+            {
                 self.task_started(start, run);
             }
         }
@@ -398,32 +384,6 @@ impl Supervisor {
                 task.missing_since.get_or_insert(now);
             }
         }
-    }
-
-    /// Whether this side saw the task end after that list was taken, before the store has
-    /// the end: only a started frame, or a run the end did not settle, may begin it again.
-    fn ended_here(&self, start: &BackgroundTaskStart) -> bool {
-        self.ended_tasks.get(&start.task.0).is_some_and(|ended| {
-            start
-                .run
-                .as_ref()
-                .is_none_or(|run| ended.as_ref() == Some(run))
-        })
-    }
-
-    /// Whether the store already has this run of the task as ended. A list reply can be
-    /// older than the end that followed it; only a started frame may begin a task again.
-    fn ended_in_store(&mut self, start: &BackgroundTaskStart) -> bool {
-        let chat = self.chat_id.clone();
-        let native = start.task.0.clone();
-        let Ok(Some(stored)) = self.core(|core| core.chat_background_task(&chat, &native)) else {
-            return false;
-        };
-        !stored.state.is_live()
-            && start
-                .run
-                .as_ref()
-                .is_none_or(|run| stored.run_id.as_ref() == Some(run))
     }
 
     /// When the earliest unlisted task is due to be settled.
@@ -462,6 +422,7 @@ impl Supervisor {
             }]);
             // Settled whether or not the store took it: it must not be settled again.
             self.background_tasks.remove(&native);
+            self.task_runs.entry(native).or_default().end(None);
         }
     }
 
@@ -719,7 +680,7 @@ impl Supervisor {
             self.record(Vec::new());
         }
         self.background_tasks.clear();
-        self.ended_tasks.clear();
+        self.task_runs.clear();
         self.task_output.clear();
     }
 }

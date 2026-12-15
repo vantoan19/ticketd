@@ -15,12 +15,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use ticketd_core::{
-    Chat, ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
-    ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
-    ChatObservation, ChatObservationBatch, ChatOwner, ChatRole, ChatRuntimeLoss, ChatSessionOrigin,
-    ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper,
-    ChatSubmissionIntent, ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter,
-    ChatTurnState, Error, FailureKind, Workspace,
+    Chat, ChatAttachmentContent, ChatBackgroundTaskRuns, ChatContextRecord, ChatInputChange,
+    ChatInputReceipt, ChatInteractionKind, ChatInteractionState, ChatItem, ChatMessage,
+    ChatMessageNote, ChatMessageNoteKind, ChatObservation, ChatObservationBatch, ChatOwner,
+    ChatRole, ChatRuntimeLoss, ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome,
+    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnOrigin,
+    ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error, FailureKind, Workspace,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -249,6 +249,8 @@ struct FinishedOpen {
     result: Result<OpenedRuntime, Problem>,
     accepted: oneshot::Sender<()>,
     context: Result<Option<String>, String>,
+    previous_context: Option<ChatContextRecord>,
+    task_runs: HashMap<String, ChatBackgroundTaskRuns>,
 }
 
 struct Runtime {
@@ -565,9 +567,8 @@ pub(crate) struct Supervisor {
     background_tasks: HashMap<String, background_tasks::LiveTask>,
     /// Task output not written yet: (task, run, text, bytes dropped before it), in order.
     task_output: Vec<(String, Option<String>, String, u64)>,
-    /// Tasks seen ending here, with their run, until a started frame begins them again: a
-    /// list taken before the end must not reopen what the end has not yet written.
-    ended_tasks: HashMap<String, Option<String>>,
+    /// Retained run IDs for rejecting stale frames without reading the Workspace.
+    task_runs: HashMap<String, ChatBackgroundTaskRuns>,
     /// Direct sub-agents that finished with no turn running and have not been told to the
     /// main agent, for a harness that never resumes it by itself.
     unreported: Vec<Finished>,
@@ -804,7 +805,7 @@ impl Supervisor {
             sub_agent_notes: HashMap::new(),
             background_tasks: HashMap::new(),
             task_output: Vec::new(),
-            ended_tasks: HashMap::new(),
+            task_runs: HashMap::new(),
             unreported: Vec::new(),
             wake_after: None,
             wake_polled: Instant::now(),
@@ -3672,6 +3673,7 @@ impl Supervisor {
         let chat_span = self.span.clone();
         let lifecycle = self.lifecycle.clone();
         let worker_use = worktree_use.clone();
+        let open_workspace = self.open_workspace.clone();
         let worker = tokio::spawn(
             async move {
                 // Reading the context runs the CLI and can take seconds: off the async threads.
@@ -3685,6 +3687,26 @@ impl Supervisor {
                     .await
                     .ok()
                     .flatten();
+                let read_chat = request.chat_id.clone();
+                let (previous_context, task_runs) = tokio::task::spawn_blocking(move || {
+                    let Ok(workspace) = open_workspace() else {
+                        return Default::default();
+                    };
+                    let previous = (origin == ChatSessionOrigin::NativeResume)
+                        .then(|| {
+                            workspace
+                                .chat_latest_context_record(&read_chat, CONTEXT_RECORD_NAME)
+                                .ok()
+                                .flatten()
+                        })
+                        .flatten();
+                    let tasks = workspace
+                        .chat_background_task_runs(&read_chat)
+                        .unwrap_or_default();
+                    (previous, tasks)
+                })
+                .await
+                .unwrap_or_default();
                 if worker_start.swap(true, Ordering::SeqCst) {
                     return;
                 }
@@ -3699,6 +3721,8 @@ impl Supervisor {
                     result,
                     accepted,
                     context,
+                    previous_context,
+                    task_runs,
                 });
                 // The old worker may have timed out waiting for this open. Close a
                 // late process before allowing a replacement worker to start.
@@ -4939,6 +4963,8 @@ impl Supervisor {
             result,
             accepted,
             context,
+            previous_context,
+            task_runs,
         } = opened;
         let Some(opening) = self
             .opening
@@ -4951,18 +4977,7 @@ impl Supervisor {
             Ok(opened) => {
                 self.start_settings = StartSettings::default();
                 self.permission_restart_pending = false;
-                // A resumed session remembers confirmed context, which may
-                // have carried only the guide. An unreadable record is treated
-                // as absent, so context is sent again.
-                let previous_context = if opening.origin == ChatSessionOrigin::NativeResume {
-                    self.core(|core| {
-                        core.chat_latest_context_record(&self.chat_id, CONTEXT_RECORD_NAME)
-                    })
-                    .ok()
-                    .flatten()
-                } else {
-                    None
-                };
+                self.task_runs = task_runs;
                 let silent_changed_since_context =
                     match (&previous_context, opening.silent_link_seq) {
                         (Some(previous), Some(seq)) => {
