@@ -236,7 +236,16 @@ fn a_chat_creation_receipt_with_only_start_picks_still_replays() {
 fn a_named_codex_chat_keeps_its_account_when_the_workspace_reopens() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
+    crate::create_workspace_at_format_version(&path, 134).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO chats (id, harness, execution_folder) VALUES ('legacy', 'codex', '/work/app')",
+            [],
+        )
+        .unwrap();
     let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(workspace.chat("legacy").unwrap().codex_account, None);
     let account = CodexAccount {
         id: Uuid::new_v4(),
         name: "Work".to_owned(),

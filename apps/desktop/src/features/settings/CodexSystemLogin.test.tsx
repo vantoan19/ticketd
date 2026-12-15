@@ -131,7 +131,7 @@ it("publishes a named account after sign-in and returns focus when an addition i
   fireEvent.change(screen.getByLabelText("Account name"), {
     target: { value: "Personal" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Sign in", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: /^Sign in$/ }));
   await screen.findByText("Sign-in canceled.");
   expect(document.activeElement).toBe(add);
   expect(screen.queryByText("Personal")).toBeNull();
@@ -140,7 +140,7 @@ it("publishes a named account after sign-in and returns focus when an addition i
   fireEvent.change(screen.getByLabelText("Account name"), {
     target: { value: " Work " },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Sign in", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: /^Sign in$/ }));
   await screen.findByText("Work");
   expect(signIn.mock.calls.map((call) => call[2])).toEqual([
     "Personal",
