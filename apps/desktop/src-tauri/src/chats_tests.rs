@@ -1563,7 +1563,10 @@ async fn an_uncertain_submission_waits_for_the_person_and_is_resent_only_when_th
         .resolve_uncertain(&id, &message_id, resend)
         .await
         .unwrap();
-    settle().await;
+    wait_until("the Harness receives the requested resend", || {
+        f.submitted().len() >= 2
+    })
+    .await;
 
     assert_eq!(f.submitted(), ["first", "first"]);
     let again = f.chats.resolve_uncertain(&id, &message_id, resend).await;
@@ -6921,8 +6924,16 @@ async fn review_handoff_keeps_the_ticket_when_the_adapter_refuses_or_cannot_conf
         settle().await;
         assert_eq!(f.submitted().len(), 2);
         if !uncertain {
+            let host = f.chats.host().unwrap();
+            wait_until("the refused handoff finishes saving", || {
+                host.live().get(&chat).is_some_and(|live| !live.saving)
+            })
+            .await;
             f.chats.resume_queue(&chat).await.unwrap();
-            settle().await;
+            wait_until("the Harness receives the resumed handoff", || {
+                f.submitted().len() >= 3
+            })
+            .await;
             let messages = f.submitted();
             assert_eq!(messages.len(), 3);
             assert_eq!(messages[1], messages[2]);
