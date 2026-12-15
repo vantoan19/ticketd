@@ -3518,8 +3518,9 @@ async fn first_send_retries_when_codex_identified_a_thread_before_receiving_inpu
         Some("retry-thread")
     );
     f.send("first input").await;
-    assert_eq!(f.submits().len(), 1);
-    assert_eq!(f.submits()[0].text, "first input");
+    let submitted = f.wait_for_submissions(1).await;
+    assert_eq!(submitted.len(), 1);
+    assert_eq!(submitted[0].text, "first input");
 }
 
 #[tokio::test(start_paused = true)]

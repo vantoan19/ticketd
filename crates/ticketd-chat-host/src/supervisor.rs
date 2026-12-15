@@ -3504,15 +3504,17 @@ impl Supervisor {
                     && self.native_history_only()
                     && let Ok(chat) = self.core(|core| core.chat(&self.chat_id))
                 {
-                    self.notice(
-                        "The harness could not resume its history. The Chat will continue in a new session.".to_owned(),
-                    );
                     self.open(
                         &chat,
                         SessionStart::New,
                         ChatSessionOrigin::New,
                         None,
                         opening.reply,
+                    );
+                    // Schedule the replacement before staging the notice. The
+                    // supervisor observes the notice before processing the new runtime.
+                    self.notice(
+                        "The harness could not resume its history. The Chat will continue in a new session.".to_owned(),
                     );
                     return;
                 }

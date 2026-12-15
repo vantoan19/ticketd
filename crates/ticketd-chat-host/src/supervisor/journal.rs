@@ -17,9 +17,7 @@ use super::{Supervisor, next_event, sleep_until_some};
 use crate::StopReason;
 use crate::TurnEnding;
 use crate::host::{CLOSE_TIMEOUT, ChatProblem, HostError, is_refusal};
-use crate::persistence::{
-    Admission, Confirmation, DeferredObservationBudget, MAX_PENDING_BYTES, Persistence,
-};
+use crate::persistence::{Admission, Confirmation, DeferredObservationBudget, Persistence};
 use crate::unattended::ObservedEnd;
 
 const ADMISSION_RETRY: Duration = Duration::from_millis(125);
@@ -51,6 +49,7 @@ struct PendingObservedEnding {
 struct DeferredObservation {
     batch: Arc<ChatObservationBatch>,
     ending: Option<String>,
+    retain_on_rejection: bool,
     _budget: DeferredObservationBudget,
 }
 
@@ -122,11 +121,13 @@ impl Journal {
         generation: u64,
         batch: ChatObservationBatch,
         ending: Option<String>,
+        retain_on_rejection: bool,
     ) -> Result<(), String> {
         let budget = persistence.reserve_deferred(generation, &batch)?;
         self.deferred.push_back(DeferredObservation {
             batch: Arc::new(batch),
             ending,
+            retain_on_rejection: retain_on_rejection || !self.deferred.is_empty(),
             _budget: budget,
         });
         Ok(())
@@ -166,11 +167,25 @@ impl Journal {
                 }))
             }
             Ok(Ok(Admission::Busy)) => {
+                if let Some(head) = self.deferred.front_mut() {
+                    head.retain_on_rejection = true;
+                }
                 self.admission_retry_at = Some(Instant::now() + ADMISSION_RETRY);
                 Ok(None)
             }
             Ok(Err(error)) => {
-                self.retained_prefix |= self.storage_failed.is_none();
+                if self
+                    .deferred
+                    .front()
+                    .is_some_and(|head| head.retain_on_rejection)
+                {
+                    self.retained_prefix |= self.storage_failed.is_none();
+                } else {
+                    // An ordinary first attempt was definitively refused. Only
+                    // a durable prefix or an explicitly retained checkpoint is recoverable.
+                    self.deferred.clear();
+                    self.retained_prefix = false;
+                }
                 self.fail(error.clone());
                 Err(error)
             }
@@ -486,13 +501,14 @@ impl Supervisor {
     }
 
     pub(super) fn stage(&mut self, batch: ChatObservationBatch) -> Result<(), String> {
-        self.stage_batch(batch, None)
+        self.stage_batch(batch, None, false)
     }
 
     pub(super) fn stage_batch(
         &mut self,
         batch: ChatObservationBatch,
         ending: Option<&str>,
+        retain_on_rejection: bool,
     ) -> Result<(), String> {
         if let Some(error) = self.journal.storage_failed.clone() {
             if !batch.observations.is_empty() || batch.turn_start.is_some() {
@@ -507,6 +523,7 @@ impl Supervisor {
                 self.workspace_generation,
                 batch,
                 ending.map(str::to_owned),
+                retain_on_rejection,
             )
             .inspect_err(|error| self.journal.fail(error.clone()))?;
         if start {
@@ -568,7 +585,7 @@ impl Supervisor {
         batch: ChatObservationBatch,
         turn_id: &str,
     ) -> Result<(), String> {
-        self.stage_batch(batch, Some(turn_id))
+        self.stage_batch(batch, Some(turn_id), true)
     }
 
     pub(super) fn record_observed_ending(&mut self, batch: ChatObservationBatch, turn_id: String) {
@@ -581,17 +598,19 @@ impl Supervisor {
                     self.workspace_generation,
                     batch.clone(),
                     Some(turn_id.clone()),
+                    true,
                 )
                 .is_ok()
         {
             return;
         }
         let after_stop_pause = self.journal.storage_failed.is_some();
+        let limit = self.persistence.recovery_batch_limit();
         let remaining_bytes = if !after_stop_pause {
             if self.stage_ending(batch.clone(), &turn_id).is_ok() {
                 return;
             }
-            MAX_PENDING_BYTES
+            limit
         } else if let Some(checkpoint_bytes) = self
             .journal
             .pending_stop_pause
@@ -600,11 +619,11 @@ impl Supervisor {
         {
             // Retry can save this ending after the full Stop checkpoint if no
             // intervening observation was lost. Both use the one recovery budget.
-            MAX_PENDING_BYTES - checkpoint_bytes
+            limit - checkpoint_bytes
         } else {
             return;
         };
-        if recovery_batch_bytes(&batch).is_some_and(|bytes| bytes <= remaining_bytes) {
+        if recovery_batch_bytes(&batch, limit).is_some_and(|bytes| bytes <= remaining_bytes) {
             self.journal.pending_ending = Some(PendingObservedEnding {
                 turn_id,
                 batch,
@@ -732,28 +751,29 @@ impl Supervisor {
     pub(super) fn stage_stop_pause(&mut self) -> Result<(), String> {
         let preserve_checkpoint = self.journal.storage_failed.is_none();
         let batch = self.pause_batch();
-        self.stage(batch.clone()).inspect_err(|_| {
-            self.journal.pending_stop_pause.get_or_insert_with(|| {
-                let checkpoint_bytes = if preserve_checkpoint {
-                    recovery_batch_bytes(&batch)
-                } else {
-                    None
-                };
-                let batch = if checkpoint_bytes.is_some() {
-                    batch
-                } else {
-                    // A gap or oversized checkpoint still leaves the person's Stop in effect.
-                    ChatObservationBatch {
-                        pause_queue: true,
-                        ..ChatObservationBatch::new(batch.chat_id, Vec::new())
+        self.stage_batch(batch.clone(), None, true)
+            .inspect_err(|_| {
+                self.journal.pending_stop_pause.get_or_insert_with(|| {
+                    let checkpoint_bytes = if preserve_checkpoint {
+                        recovery_batch_bytes(&batch, self.persistence.recovery_batch_limit())
+                    } else {
+                        None
+                    };
+                    let batch = if checkpoint_bytes.is_some() {
+                        batch
+                    } else {
+                        // A gap or oversized checkpoint still leaves the person's Stop in effect.
+                        ChatObservationBatch {
+                            pause_queue: true,
+                            ..ChatObservationBatch::new(batch.chat_id, Vec::new())
+                        }
+                    };
+                    PendingStopPause {
+                        batch,
+                        checkpoint_bytes,
                     }
-                };
-                PendingStopPause {
-                    batch,
-                    checkpoint_bytes,
-                }
-            });
-        })
+                });
+            })
     }
 
     pub(super) fn lose_stop_checkpoint_prefix(&mut self) {
@@ -765,7 +785,7 @@ impl Supervisor {
 
     pub(super) fn settle_stop_pause(&mut self) -> Result<(), HostError> {
         if let Some(pause) = self.journal.pending_stop_pause.take()
-            && let Err(error) = self.stage(pause.batch.clone())
+            && let Err(error) = self.stage_batch(pause.batch.clone(), None, true)
         {
             self.journal.pending_stop_pause = Some(pause);
             return Err(HostError::StorageFailed(error));
@@ -901,7 +921,7 @@ impl Supervisor {
         let saved = if let Some(turn) = &loss.turn {
             self.stage_ending(batch, turn.turn_id())
         } else {
-            self.stage(batch)
+            self.stage_batch(batch, None, true)
         };
         if let Err(error) = saved {
             self.journal.pending_runtime_loss = Some(loss);
@@ -928,9 +948,9 @@ fn storage_error_detail(error: &Error) -> Option<String> {
     }
 }
 
-fn recovery_batch_bytes(batch: &ChatObservationBatch) -> Option<usize> {
+fn recovery_batch_bytes(batch: &ChatObservationBatch, limit: usize) -> Option<usize> {
     let bytes = serde_json::to_vec(batch).ok()?.len();
-    (bytes <= MAX_PENDING_BYTES).then_some(bytes)
+    (bytes <= limit).then_some(bytes)
 }
 
 #[cfg(test)]

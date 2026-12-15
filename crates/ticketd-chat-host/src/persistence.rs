@@ -433,6 +433,10 @@ impl Persistence {
         Ok(Admission::Accepted(position))
     }
 
+    pub(crate) fn recovery_batch_limit(&self) -> usize {
+        self.max_batch_bytes.min(MAX_PENDING_BYTES)
+    }
+
     pub(crate) fn reserve_deferred(
         self: &Arc<Self>,
         generation: u64,
