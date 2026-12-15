@@ -217,6 +217,7 @@ enum Done {
     Context {
         generation: RuntimeGeneration,
         request: Uuid,
+        silent_link_seq: Option<i64>,
         context: Result<Option<String>, String>,
     },
     Interrupted {
@@ -280,7 +281,6 @@ struct Runtime {
     /// Latest `chats.silent_link_change_seq` accounted for by this runtime's link context.
     seen_silent_link_seq: Option<i64>,
     /// Snapshot of `chats.silent_link_change_seq` captured when the in-flight `refresh_context` began.
-    refresh_silent_link_seq: Option<i64>,
     /// The session has processed context carrying the Chat's frozen guide or its absence.
     workflow_guide_given: bool,
     /// When the session compacted, kept for a context report that comes later.
@@ -1819,9 +1819,9 @@ impl Supervisor {
     /// Reads the ticketd context again for the live session. Without one there is nothing
     /// to tell: the next session reads the context when it opens.
     fn refresh_context(&mut self, mut scope: ContextRefreshScope) {
-        if self.context.is_none() {
+        let Some(source) = self.context.clone() else {
             return;
-        }
+        };
         if let Some(opening) = &mut self.opening {
             if opening.context_changed != Some(ContextRefreshScope::NextTurn) {
                 opening.context_changed = Some(scope);
@@ -1859,39 +1859,29 @@ impl Supervisor {
             }
             None => false,
         };
-        let refresh_silent_link_seq = self
-            .core(|core| core.chat_silent_link_change_seq(&self.chat_id))
-            .ok();
-        if let Some(runtime) = &mut self.runtime {
-            runtime.refresh_silent_link_seq = refresh_silent_link_seq;
-        }
         let request = Uuid::new_v4();
         self.refreshing = Some(ContextRefresh::Reading {
             request,
             retrying,
             scope,
         });
-        self.spawn_context_read(move |context| Done::Context {
-            generation,
-            request,
-            context,
-        });
-    }
-
-    fn spawn_context_read(
-        &self,
-        make_done: impl FnOnce(Result<Option<String>, String>) -> Done + Send + 'static,
-    ) {
-        let Some(source) = self.context.clone() else {
-            return;
-        };
-        let (done, chat_id) = (self.done.clone(), self.chat_id.clone());
-        tokio::spawn(async move {
-            // It runs the CLI and can take seconds: off the async threads.
-            let context = tokio::task::spawn_blocking(move || source(&chat_id))
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()));
-            let _ = done.send(make_done(context));
+        let (done, chat_id, open) = (
+            self.done.clone(),
+            self.chat_id.clone(),
+            self.open_workspace.clone(),
+        );
+        tokio::task::spawn_blocking(move || {
+            // Capture the causal sequence before asking the CLI for the context.
+            let silent_link_seq = open()
+                .and_then(|core| core.chat_silent_link_change_seq(&chat_id))
+                .ok();
+            let context = source(&chat_id);
+            let _ = done.send(Done::Context {
+                generation,
+                request,
+                silent_link_seq,
+                context,
+            });
         });
     }
 
@@ -4643,26 +4633,34 @@ impl Supervisor {
             )
             .await
             .ok();
-            if let Some(DispatchOutcome::NotSent(refusal)) = &outcome
-                && prompt_admission_refused(refusal)
-                && lifecycle.serving().is_ok()
-                && let Ok(mut workspace) = open_workspace()
-                && lifecycle.serves_workspace_generation(workspace_generation)
-            {
-                // The actor may already be closing after the run ended. Settle
-                // known non-delivery even if it can no longer receive Done.
-                let _ = workspace.record_chat_observations(
-                    &chat,
-                    vec![ChatObservation::SubmissionNotDelivered {
-                        attempt_id: attempt_id.clone(),
-                        detail: Some(refusal.reason().to_owned()),
-                    }],
-                );
-            }
+            let admission_refusal = match &outcome {
+                Some(DispatchOutcome::NotSent(refusal)) if prompt_admission_refused(refusal) => {
+                    Some((attempt_id.clone(), refusal.reason().to_owned()))
+                }
+                _ => None,
+            };
             let _ = done.send(Done::Dispatched {
                 attempt_id,
                 outcome,
             });
+            if let Some((attempt_id, detail)) = admission_refusal {
+                // The actor may already be closing. Settle the known non-delivery
+                // independently without delaying its dispatch completion.
+                tokio::task::spawn_blocking(move || {
+                    if lifecycle.serving().is_ok()
+                        && let Ok(mut workspace) = open_workspace()
+                        && lifecycle.serves_workspace_generation(workspace_generation)
+                    {
+                        let _ = workspace.record_chat_observations(
+                            &chat,
+                            vec![ChatObservation::SubmissionNotDelivered {
+                                attempt_id,
+                                detail: Some(detail),
+                            }],
+                        );
+                    }
+                });
+            }
         });
         DispatchProgress::Finished
     }
@@ -4810,6 +4808,7 @@ impl Supervisor {
             Done::Context {
                 generation,
                 request,
+                silent_link_seq,
                 context,
             } => {
                 let Some(ContextRefresh::Reading {
@@ -4826,10 +4825,7 @@ impl Supervisor {
                 }
                 self.refreshing = None;
                 let silent_change_pending = self.runtime.as_ref().is_some_and(|runtime| {
-                    match (
-                        runtime.seen_silent_link_seq,
-                        runtime.refresh_silent_link_seq,
-                    ) {
+                    match (runtime.seen_silent_link_seq, silent_link_seq) {
                         (Some(seen), Some(refresh)) => seen != refresh,
                         _ => true,
                     }
@@ -4841,10 +4837,9 @@ impl Supervisor {
                         if self.link_context_given() != Some(context.as_str())
                             || silent_change_pending =>
                     {
-                        let silent_link_seq = self.runtime.as_mut().and_then(|runtime| {
-                            runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
-                            runtime.refresh_silent_link_seq
-                        });
+                        if let Some(runtime) = &mut self.runtime {
+                            runtime.seen_silent_link_seq = silent_link_seq;
+                        }
                         self.set_session_context(context, silent_link_seq);
                     }
                     Ok(None) => {
@@ -4852,12 +4847,12 @@ impl Supervisor {
                         self.session_context_silent_link_seq = None;
                         if let Some(runtime) = &mut self.runtime {
                             runtime.link_context = None;
-                            runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
+                            runtime.seen_silent_link_seq = silent_link_seq;
                         }
                     }
                     Ok(Some(_)) => {
                         if let Some(runtime) = &mut self.runtime {
-                            runtime.seen_silent_link_seq = runtime.refresh_silent_link_seq;
+                            runtime.seen_silent_link_seq = silent_link_seq;
                         }
                     }
                     Err(error) => self.context_read_failed(error, retrying, scope),
@@ -5014,7 +5009,6 @@ impl Supervisor {
                     workflow_guide_given,
                     link_context,
                     seen_silent_link_seq: opening.silent_link_seq,
-                    refresh_silent_link_seq: opening.silent_link_seq,
                     compacted_at: None,
                     settings: None,
                     setting_changes: Vec::new(),
@@ -7675,6 +7669,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: Uuid::new_v4(),
+            silent_link_seq: Some(0),
             context: Ok(Some("old links".to_owned())),
         });
         supervisor.pump().await;
@@ -7684,6 +7679,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: latest,
+            silent_link_seq: Some(0),
             context: Ok(Some("new links".to_owned())),
         });
         supervisor.pump().await;
@@ -7717,7 +7713,7 @@ mod tests {
             (t1, t2)
         };
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.context = Some(Arc::new(|_| Ok(None)));
+        supervisor.context = Some(Arc::new(|_| Ok(Some("linked: T-1".to_owned()))));
         supervisor.runtime.as_mut().unwrap().link_context = Some("linked: T-1".into());
         assert_eq!(
             supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
@@ -7742,14 +7738,10 @@ mod tests {
         assert!(first_seq > 0);
 
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
-        assert_eq!(
-            supervisor.runtime.as_ref().unwrap().refresh_silent_link_seq,
-            Some(first_seq)
+        let first = supervisor.finished.recv().await.unwrap();
+        assert!(
+            matches!(first, Done::Context { silent_link_seq: Some(seq), .. } if seq == first_seq)
         );
-        let req = match supervisor.refreshing {
-            Some(ContextRefresh::Reading { request, .. }) => request,
-            other => panic!("expected ContextRefresh::Reading, got {other:?}"),
-        };
 
         // Even if another CLI unlink arrives mid-read and Done::Context returns the same
         // "linked: T-1" string previously delivered, it must re-inject and keep the mid-read change pending.
@@ -7769,11 +7761,7 @@ mod tests {
             .unwrap();
         assert!(second_seq > first_seq);
 
-        supervisor.on_done(Done::Context {
-            generation,
-            request: req,
-            context: Ok(Some("linked: T-1".to_owned())),
-        });
+        supervisor.on_done(first);
         assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
         assert_eq!(
             supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
@@ -7784,15 +7772,8 @@ mod tests {
         // once and then catches up to second_seq.
         supervisor.session_context = None;
         supervisor.refresh_context(ContextRefreshScope::NextTurn);
-        let next_req = match supervisor.refreshing {
-            Some(ContextRefresh::Reading { request, .. }) => request,
-            other => panic!("expected ContextRefresh::Reading, got {other:?}"),
-        };
-        supervisor.on_done(Done::Context {
-            generation,
-            request: next_req,
-            context: Ok(Some("linked: T-1".to_owned())),
-        });
+        let next = supervisor.finished.recv().await.unwrap();
+        supervisor.on_done(next);
         assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
         assert_eq!(
             supervisor.runtime.as_ref().unwrap().seen_silent_link_seq,
@@ -7847,6 +7828,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: first_req,
+            silent_link_seq: Some(silent_seq),
             context: Err("transient storage error".to_owned()),
         });
         assert_eq!(
@@ -7865,6 +7847,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: retry_req,
+            silent_link_seq: Some(silent_seq),
             context: Ok(Some("linked: T-1".to_owned())),
         });
         assert_eq!(supervisor.session_context.as_deref(), Some("linked: T-1"));
@@ -7893,6 +7876,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: req,
+            silent_link_seq: Some(0),
             context: Ok(Some("linked: T-1".to_owned())),
         });
         assert_eq!(supervisor.session_context, None);
@@ -7919,6 +7903,7 @@ mod tests {
         supervisor.on_done(Done::Context {
             generation,
             request: latest,
+            silent_link_seq: Some(0),
             context: Ok(Some("new links".to_owned())),
         });
         supervisor.on_dispatched(DispatchOutcome::Written);
