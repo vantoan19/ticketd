@@ -1144,12 +1144,16 @@ test("a group's Add action starts a ticket in that status", async () => {
 });
 
 test("the Duplicate group's Add action chooses a ticket and then reviews its canonical ticket", async () => {
+  const duplicate = bulkTicket(1, { status: "Duplicate", availability: null });
   await renderBulk({
-    find_tickets: () => [
-      bulkTicket(1, { status: "Duplicate", availability: null }),
-    ],
+    find_tickets: () => [duplicate],
     count_tickets: counted({ duplicate: 1 }),
-    search_tickets: () => [bulkTicket(2)],
+    search_tickets: () => [
+      duplicate,
+      bulkTicket(4, { title: "Trashed", trashed: true, availability: null }),
+      bulkTicket(2),
+    ],
+    show_ticket: () => bulkTicket(3),
   });
   fireEvent.click(
     screen.getByRole("button", { name: "Mark a ticket as duplicate…" }),
@@ -1158,10 +1162,19 @@ test("the Duplicate group's Add action chooses a ticket and then reviews its can
   const dialog = screen.getByRole("dialog", {
     name: "Mark a ticket as duplicate",
   });
-  fireEvent.change(
-    within(dialog).getByLabelText("Search tickets by title or reference"),
-    { target: { value: "second" } },
+  const search = within(dialog).getByLabelText(
+    "Search tickets by title or reference",
   );
+  fireEvent.change(search, { target: { value: "T-KQ3" } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  const matches = within(dialog).getAllByRole("option");
+  expect(matches).toHaveLength(2);
+  expect(matches[0]?.textContent).toContain("T-KQ3");
+  expect(matches[1]?.textContent).toContain("T-KQ2");
+
+  fireEvent.change(search, { target: { value: "second" } });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(200);
   });
@@ -1191,34 +1204,6 @@ test("the Duplicate group's Add action chooses a ticket and then reviews its can
   expect(bridge.invoke).not.toHaveBeenCalledWith(
     "change_ticket",
     expect.anything(),
-  );
-});
-
-test("an exact reference leads the matches in the mark-duplicate search", async () => {
-  await renderBulk({
-    find_tickets: () => [
-      bulkTicket(1, { status: "Duplicate", availability: null }),
-    ],
-    count_tickets: counted({ duplicate: 1 }),
-    search_tickets: () => [bulkTicket(2)],
-    show_ticket: () => bulkTicket(3),
-  });
-  fireEvent.click(
-    screen.getByRole("button", { name: "Mark a ticket as duplicate…" }),
-  );
-  await act(async () => {});
-  const dialog = screen.getByRole("dialog", {
-    name: "Mark a ticket as duplicate",
-  });
-  fireEvent.change(
-    within(dialog).getByLabelText("Search tickets by title or reference"),
-    { target: { value: "T-KQ3" } },
-  );
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(200);
-  });
-  expect(within(dialog).getAllByRole("option")[0]?.textContent).toContain(
-    "T-KQ3",
   );
 });
 
