@@ -496,8 +496,14 @@ impl ChatHost {
             let close = host
                 .end_owned_unattended(&agent_chat, &owner, StopReason::TakenOver)
                 .await;
-            host.wait_for_takeover(&chat_id, generation).await;
-            host.wait_for_takeover(&agent_chat, generation).await;
+            timeout(CLOSE_TIMEOUT, async {
+                host.wait_for_takeover(&chat_id, generation).await;
+                if agent_chat != chat_id {
+                    host.wait_for_takeover(&agent_chat, generation).await;
+                }
+            })
+            .await
+            .map_err(|_| HostError::Working)?;
             host.check_route_workspace(generation)?;
             if host
                 .automation_run_for_chat(&chat_id, generation)
@@ -642,7 +648,9 @@ impl ChatHost {
                 {
                     tracing::warn!(chat_id, "the agent in a Chat may still be running");
                 }
-                self.wait_for_takeover(&chat_id, generation).await;
+                timeout(CLOSE_TIMEOUT, self.wait_for_takeover(&chat_id, generation))
+                    .await
+                    .map_err(|_| HostError::Working)?;
                 self.check_route_workspace(generation)?;
                 return Ok(None);
             }

@@ -2717,4 +2717,25 @@ mod tests {
 
         assert!(matches!(stopping.await.unwrap(), Err(HostError::Restoring)));
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_a_live_run_does_not_wait_forever_for_another_takeover() {
+        let (_dir, host, run_id, chat_id) = running_automation(1);
+        register_agent(&host, &run_id, &chat_id);
+        let generation = host.workspace_generation();
+        let gate = host.begin_take_over(&chat_id, &run_id, generation).unwrap();
+
+        assert!(matches!(
+            timeout(
+                CLOSE_TIMEOUT + Duration::from_secs(1),
+                host.stop_live_automation_run(&run_id),
+            )
+            .await
+            .expect("Stop has its own deadline while the takeover is still in progress"),
+            Err(HostError::Working)
+        ));
+        assert!(host.taking_over().contains_key(&chat_id));
+        drop(gate);
+        assert!(host.taking_over().is_empty());
+    }
 }
