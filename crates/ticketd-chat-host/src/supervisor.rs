@@ -6,6 +6,7 @@
 //! being handled while they are pending. Every durable write goes through the core.
 
 mod background_tasks;
+mod journal;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
@@ -18,9 +19,9 @@ use ticketd_core::{
     Chat, ChatAttachmentContent, ChatBackgroundTaskRuns, ChatContextRecord, ChatInputChange,
     ChatInputReceipt, ChatInteractionKind, ChatInteractionState, ChatItem, ChatMessage,
     ChatMessageNote, ChatMessageNoteKind, ChatObservation, ChatObservationBatch, ChatOwner,
-    ChatRole, ChatRuntimeLoss, ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome,
-    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnOrigin,
-    ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error, FailureKind, Workspace,
+    ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentState,
+    ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnOrigin, ChatTurnReceipt,
+    ChatTurnStarter, ChatTurnState, Error, FailureKind,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -35,9 +36,7 @@ use crate::host::{
     SNAPSHOT_ITEMS, SendMode, SettingChangeState, StopState, TEXT_CHECKPOINT_INTERVAL,
     TEXT_UPDATE_INTERVAL, WorkspaceOpener, is_refusal,
 };
-use crate::persistence::{
-    Admission, Confirmation, DeferredObservationBudget, MAX_PENDING_BYTES, Persistence,
-};
+use crate::persistence::Persistence;
 use crate::preview::{AttachedHistory, Preview, assistant_message};
 use crate::records::{
     FILES_RECORD_NAME, FilesRecord, PLAN_RECORD_NAME, PlanRecord, REASONING_RECORD_NAME,
@@ -58,7 +57,7 @@ fn now_millis() -> i64 {
 }
 use crate::outcome::{settle, tool_state};
 use crate::subscription::{self, ChatUpdate, Publisher};
-use crate::unattended::{ObservedEnd, UnattendedChat, set_aside_first_message};
+use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
     ApprovalDecision, AutomationPromptAdmission, Capabilities, CloseOutcome, DeliveryEvidence,
     DispatchOutcome, EventKind, HarnessAdapter, HarnessRuntime, InteractionAnswer, InteractionKind,
@@ -88,11 +87,6 @@ const FINISHED_REPORT_LIMIT: usize = 1_500;
 // Includes the adapter's write and reply windows.
 const HARNESS_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 const QUEUE_READ_RETRY: Duration = Duration::from_millis(250);
-const ADMISSION_RETRY: Duration = Duration::from_millis(125);
-/// Bounded busy wait for saving a person's Chat input so brief same-process writes
-/// (such as another Chat's `synchronous = FULL` journal commit on Windows) settle
-/// cleanly while prolonged external Workspace locks still fail promptly.
-const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(150);
 const LINK_CONTEXT_RETRY: Duration = Duration::from_secs(1);
 const MAX_PENDING_CONTEXTS: usize = 64;
 const TEXT_CHECKPOINT_BYTES: usize = 64 * 1024;
@@ -431,24 +425,6 @@ struct ActiveTurn {
     span: tracing::Span,
 }
 
-struct PendingRuntimeLoss {
-    ending: TurnEnding,
-    turn: Option<ChatTurnReceipt>,
-    pause_queue: bool,
-}
-
-struct PendingStopPause {
-    batch: ChatObservationBatch,
-    /// The serialized size while this still covers the prefix for a later ending.
-    checkpoint_bytes: Option<usize>,
-}
-
-struct PendingObservedEnding {
-    turn_id: String,
-    batch: ChatObservationBatch,
-    after_stop_pause: bool,
-}
-
 struct LiveRequest {
     generation: RuntimeGeneration,
     request: NativeRequestId,
@@ -507,12 +483,6 @@ static NEXT_SUPERVISOR: AtomicU64 = AtomicU64::new(1);
 // Replacement supervisors must reject events and commands left by earlier runtimes.
 static NEXT_RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-struct DeferredObservation {
-    batch: ChatObservationBatch,
-    ending: Option<String>,
-    _budget: DeferredObservationBudget,
-}
-
 pub(crate) struct Supervisor {
     chat_id: String,
     /// This supervisor's number on the board.
@@ -522,8 +492,7 @@ pub(crate) struct Supervisor {
     span: tracing::Span,
     open_workspace: WorkspaceOpener,
     persistence: Arc<Persistence>,
-    confirmations: watch::Receiver<Confirmation>,
-    accepted: u64,
+    journal: journal::Journal,
     turn_start: Option<ChatTurnReceipt>,
     preview: Preview,
     attached_history: Option<AttachedHistory>,
@@ -613,15 +582,6 @@ pub(crate) struct Supervisor {
     stop: Option<StopState>,
     stop_when_turn_known: bool,
     problem: Option<ChatProblem>,
-    storage_failed: Option<String>,
-    pending_runtime_loss: Option<PendingRuntimeLoss>,
-    /// Batches waiting for the journal itself. Only the oldest can be admitted next.
-    deferred: VecDeque<DeferredObservation>,
-    admission_retry_at: Option<Instant>,
-    /// At most one rejected Stop checkpoint survives runtime cleanup for Retry storage.
-    pending_stop_pause: Option<PendingStopPause>,
-    /// One rejected ending can be retried while this supervisor remains alive.
-    pending_ending: Option<PendingObservedEnding>,
     subscribers: Vec<AttachedView>,
     history_reader: Option<JoinHandle<()>>,
     retry_history_at: Option<Instant>,
@@ -748,11 +708,8 @@ impl Supervisor {
             chat_id: chat.id.clone(),
             number: NEXT_SUPERVISOR.fetch_add(1, Ordering::Relaxed),
             open_workspace: persistence.workspace_opener(lifecycle.workspace_generation()),
-            confirmations: persistence.confirmations(),
+            journal: journal::Journal::new(persistence.confirmations()),
             persistence,
-            accepted: 0,
-            deferred: VecDeque::new(),
-            admission_retry_at: None,
             turn_start: None,
             preview: Preview::default(),
             attached_history: None,
@@ -788,10 +745,6 @@ impl Supervisor {
             stop: None,
             stop_when_turn_known: false,
             problem: None,
-            storage_failed: None,
-            pending_runtime_loss: None,
-            pending_stop_pause: None,
-            pending_ending: None,
             subscribers: Vec::new(),
             history_reader: None,
             retry_history_at: None,
@@ -835,12 +788,15 @@ impl Supervisor {
     async fn run(mut self) {
         loop {
             let timer = self.next_timer();
+            let journal_retry = self
+                .journal
+                .retry_at()
+                .filter(|_| self.journal.failure().is_none());
             tokio::select! {
-                Ok(()) = self.confirmations.changed() => {
-                    let report = self.confirmations.borrow_and_update().clone();
+                Some(report) = self.journal.confirmation_changed() => {
                     self.on_confirmation(report);
                 }
-                () = sleep_until_some(self.admission_retry_at), if self.storage_failed.is_none() => {
+                () = sleep_until_some(journal_retry) => {
                     let _ = self.retry_deferred();
                 }
                 command = self.commands.recv() => match command {
@@ -854,23 +810,23 @@ impl Supervisor {
                             let _ = self.wait_for_save_bounded().await;
                         }
                         if let Some(unattended) = &self.unattended {
-                            let save = self.storage_failed.clone().or_else(|| {
-                                (!self.deferred.is_empty()).then(|| {
+                            let save = self.journal.failure().cloned().or_else(|| {
+                                self.journal.waiting_for_admission().then(|| {
                                     "Chat history is still waiting for the local journal.".into()
                                 })
                             });
                             let _ = unattended
                                 .shutdown_save
-                                .set(save.map_or(Ok(self.accepted), Err));
+                                .set(save.map_or(Ok(self.journal.accepted_position()), Err));
                         }
                         if why == StopReason::TurnedOff && self.unattended.is_some() {
                             self.finish_unattended_shutdown(why);
                         }
                         let keep_automation_recovery = why == StopReason::RunEnded
                             && self.unattended.is_some()
-                            && (self.pending_runtime_loss.is_some()
-                                || self.pending_ending.is_some()
-                                || !self.deferred.is_empty());
+                            && (self.journal.runtime_loss_pending()
+                                || self.journal.ending_pending()
+                                || self.journal.waiting_for_admission());
                         if keep_automation_recovery {
                             // The run has stopped. Keep its retained observations
                             // available to Retry storage after releasing unattended settings.
@@ -879,9 +835,9 @@ impl Supervisor {
                         self.publish();
                         let keep_off_recovery = why == StopReason::TurnedOff
                             && (keep_permission_recovery
-                                || self.pending_runtime_loss.is_some()
-                                || self.pending_stop_pause.is_some()
-                                || self.pending_ending.is_some()
+                                || self.journal.runtime_loss_pending()
+                                || self.journal.stop_pause_pending()
+                                || self.journal.ending_pending()
                                 || self.saving());
                         if keep_off_recovery {
                             self.subscribers.clear();
@@ -943,7 +899,7 @@ impl Supervisor {
                 }
             }
             self.stop_if_storage_failed().await;
-            if self.deferred.is_empty()
+            if !self.journal.waiting_for_admission()
                 && let Some(value) = self.reopen_for_permission.take()
             {
                 self.reopen_for_permission(value).await;
@@ -960,7 +916,7 @@ impl Supervisor {
     }
 
     async fn stop_if_storage_failed(&mut self) {
-        if self.storage_failed.is_some() && (self.runtime.is_some() || self.opening.is_some()) {
+        if self.journal.failure().is_some() && (self.runtime.is_some() || self.opening.is_some()) {
             // Publish the storage failure while the Harness is still being closed.
             self.publish();
             if let Some(reason) = self.stop_runtime(StopReason::StorageFailed).await {
@@ -987,380 +943,6 @@ impl Supervisor {
         .into_iter()
         .flatten()
         .min()
-    }
-
-    // ------------------------------------------------------------------
-    // Core access
-    // ------------------------------------------------------------------
-
-    fn core<T>(&self, call: impl FnOnce(&mut Workspace) -> Result<T, Error>) -> Result<T, Error> {
-        let mut workspace = (self.open_workspace)()?;
-        call(&mut workspace)
-    }
-
-    /// A core write. A failure that is not a refusal of this one request means history
-    /// can no longer be kept, so the Chat stops admitting and dispatching work.
-    fn write<T>(
-        &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.unpublished = true;
-        let result = self.core(call);
-        if let Err(error) = &result
-            && !is_refusal(error)
-        {
-            self.mark_storage_failed(error);
-        }
-        result
-    }
-
-    fn write_input<T>(
-        &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.write_input_within(Duration::ZERO, call)
-    }
-
-    fn write_user_input<T>(
-        &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.write_input_within(SEND_INPUT_BUSY_TIMEOUT, call)
-    }
-
-    fn write_input_within<T>(
-        &mut self,
-        timeout: Duration,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.unpublished = true;
-        let result = self.core(|workspace| workspace.try_chat_write_within(timeout, call));
-        if let Err(error) = &result
-            && error.kind() != FailureKind::WorkspaceLocked
-            && !is_refusal(error)
-        {
-            self.mark_storage_failed(error);
-        }
-        result
-    }
-
-    fn mark_storage_failed(&mut self, error: &Error) {
-        if self.storage_failed.is_none() {
-            tracing::error!(
-                chat_id = %self.chat_id,
-                error_kind = error.diagnostic_name(),
-                failure_code = error.kind().code(),
-                error = storage_error_detail(error),
-                "chat storage failed"
-            );
-        }
-        self.storage_failed = Some(error.to_string());
-    }
-
-    /// Records observations after any streamed text that precedes them.
-    fn record(&mut self, observations: Vec<ChatObservation>) {
-        let _ = self.stage_observations(observations);
-    }
-
-    fn stage_observations(&mut self, observations: Vec<ChatObservation>) -> Result<(), String> {
-        let observations = self.observation_batch(observations);
-        if observations.is_empty() {
-            return Ok(());
-        }
-        let mut batch = ChatObservationBatch::new(self.chat_id.clone(), observations);
-        batch.turn_start = self.turn_start.take();
-        self.stage(batch)
-    }
-
-    fn observation_batch(
-        &mut self,
-        mut observations: Vec<ChatObservation>,
-    ) -> Vec<ChatObservation> {
-        self.show_text();
-        let mut batch = Vec::new();
-        for buffer in &mut self.text {
-            if buffer.saved < buffer.text.len() {
-                batch.push(ChatObservation::AssistantTextAppend {
-                    message_id: buffer.message_id.clone(),
-                    turn_id: buffer.turn_id.clone(),
-                    offset: buffer.saved,
-                    text: buffer.text[buffer.saved..].to_owned(),
-                });
-                buffer.saved = buffer.text.len();
-            }
-        }
-        batch.extend(self.pending_tools.drain(..).map(|(_, tool)| tool));
-        batch.extend(self.drain_task_output());
-        batch.append(&mut observations);
-        self.checkpoint_at = None;
-        batch
-    }
-
-    fn stage(&mut self, batch: ChatObservationBatch) -> Result<(), String> {
-        self.stage_batch(batch, None)
-    }
-
-    fn stage_batch(
-        &mut self,
-        batch: ChatObservationBatch,
-        ending: Option<&str>,
-    ) -> Result<(), String> {
-        if let Some(error) = self.storage_failed.clone() {
-            if !batch.observations.is_empty() || batch.turn_start.is_some() {
-                self.lose_stop_checkpoint_prefix();
-            }
-            return Err(error);
-        }
-        self.admit_or_defer(batch, ending)
-            .inspect_err(|error| self.storage_failed = Some(error.clone()))
-    }
-
-    fn admit_or_defer(
-        &mut self,
-        batch: ChatObservationBatch,
-        ending: Option<&str>,
-    ) -> Result<(), String> {
-        if self.deferred.is_empty()
-            && let Admission::Accepted(position) = self
-                .persistence
-                .try_accept(self.workspace_generation, &batch)?
-        {
-            self.record_admission(&batch, ending, position);
-            return Ok(());
-        }
-        let budget = self
-            .persistence
-            .reserve_deferred(self.workspace_generation, &batch)?;
-        self.deferred.push_back(DeferredObservation {
-            batch,
-            ending: ending.map(str::to_owned),
-            _budget: budget,
-        });
-        self.admission_retry_at
-            .get_or_insert_with(|| Instant::now() + ADMISSION_RETRY);
-        Ok(())
-    }
-
-    fn retry_deferred(&mut self) -> Result<(), String> {
-        self.admission_retry_at = None;
-        let Some(deferred) = self.deferred.pop_front() else {
-            return Ok(());
-        };
-        match self
-            .persistence
-            .try_accept(self.workspace_generation, &deferred.batch)
-        {
-            Ok(Admission::Accepted(position)) => {
-                self.record_admission(&deferred.batch, deferred.ending.as_deref(), position);
-                // Yield to incoming events and controls between successful admissions.
-                self.admission_retry_at = (!self.deferred.is_empty()).then(Instant::now);
-                Ok(())
-            }
-            Ok(Admission::Busy) => {
-                self.deferred.push_front(deferred);
-                self.admission_retry_at = Some(Instant::now() + ADMISSION_RETRY);
-                Ok(())
-            }
-            Err(error) => {
-                self.deferred.push_front(deferred);
-                self.storage_failed = Some(error.clone());
-                Err(error)
-            }
-        }
-    }
-
-    fn record_admission(
-        &mut self,
-        batch: &ChatObservationBatch,
-        ending: Option<&str>,
-        position: u64,
-    ) {
-        let preview = self.preview.observe(batch, self.cursor);
-        self.preview.accepted(position, preview);
-        self.accepted = position;
-        if let Some(unattended) = &self.unattended
-            && let Some(observed) = unattended.ending.get()
-            && ending == Some(observed.turn_id.as_str())
-        {
-            let _ = observed.position.set(position);
-        }
-    }
-
-    fn observe_ending(&self, turn_id: &str, ending: &TurnEnding, at: Instant) {
-        if let Some(unattended) = &self.unattended
-            && unattended.turn_id.get().is_some_and(|id| id == turn_id)
-        {
-            let _ = unattended.ending.set(ObservedEnd {
-                turn_id: turn_id.to_owned(),
-                at,
-                ending: ending.clone(),
-                position: std::sync::OnceLock::new(),
-            });
-        }
-    }
-
-    fn stage_ending(&mut self, batch: ChatObservationBatch, turn_id: &str) -> Result<(), String> {
-        self.stage_batch(batch, Some(turn_id))
-    }
-
-    fn record_observed_ending(&mut self, batch: ChatObservationBatch, turn_id: String) {
-        let after_stop_pause = self.storage_failed.is_some();
-        let remaining_bytes = if !after_stop_pause {
-            if self.stage_ending(batch.clone(), &turn_id).is_ok() {
-                return;
-            }
-            MAX_PENDING_BYTES
-        } else if let Some(checkpoint_bytes) = self
-            .pending_stop_pause
-            .as_mut()
-            .and_then(|pause| pause.checkpoint_bytes.take())
-        {
-            // Retry can save this ending after the full Stop checkpoint if no
-            // intervening observation was lost. Both use the one recovery budget.
-            MAX_PENDING_BYTES - checkpoint_bytes
-        } else {
-            return;
-        };
-        if recovery_batch_bytes(&batch).is_some_and(|bytes| bytes <= remaining_bytes) {
-            self.pending_ending = Some(PendingObservedEnding {
-                turn_id,
-                batch,
-                after_stop_pause,
-            });
-        }
-    }
-
-    fn settle_observed_ending(&mut self) -> Result<(), HostError> {
-        if self
-            .pending_ending
-            .as_ref()
-            .is_some_and(|ending| ending.after_stop_pause)
-        {
-            self.settle_stop_pause()?;
-        }
-        if let Some(ending) = self.pending_ending.take()
-            && let Err(error) = self.stage_ending(ending.batch.clone(), &ending.turn_id)
-        {
-            self.pending_ending = Some(ending);
-            return Err(HostError::StorageFailed(error));
-        }
-        Ok(())
-    }
-
-    fn saving(&self) -> bool {
-        !self.deferred.is_empty() || self.awaiting_confirmation()
-    }
-
-    fn awaiting_confirmation(&self) -> bool {
-        self.accepted > self.confirmations.borrow().committed
-    }
-
-    fn on_confirmation(&mut self, report: Confirmation) {
-        self.unpublished = true;
-        if self.accepted > report.committed
-            && let Some(error) = report.failure
-        {
-            self.storage_failed = Some(error);
-        }
-    }
-
-    async fn wait_for_admission(&mut self) -> Result<(), HostError> {
-        while !self.deferred.is_empty() {
-            sleep_until(self.admission_retry_at.unwrap_or_else(Instant::now)).await;
-            self.retry_deferred().map_err(HostError::StorageFailed)?;
-        }
-        Ok(())
-    }
-
-    async fn wait_for_save(&mut self) -> Result<(), HostError> {
-        if !self.deferred.is_empty() {
-            if let Some(detail) = &self.storage_failed {
-                return Err(HostError::StorageFailed(detail.clone()));
-            }
-            self.wait_for_admission().await?;
-        }
-        self.wait_for_confirmation().await
-    }
-
-    async fn wait_for_confirmation(&mut self) -> Result<(), HostError> {
-        let accepted = self.accepted;
-        let confirmation = self
-            .confirmations
-            .wait_for(|report| report.committed >= accepted || report.failure.is_some())
-            .await
-            .map_err(|_| HostError::Quitting)?
-            .clone();
-        let result = match &confirmation.failure {
-            Some(error) if confirmation.committed < accepted => {
-                Err(HostError::StorageFailed(error.clone()))
-            }
-            _ => Ok(()),
-        };
-        self.on_confirmation(confirmation);
-        result
-    }
-
-    async fn wait_for_save_bounded(&mut self) -> Result<(), HostError> {
-        timeout(CLOSE_TIMEOUT, self.wait_for_save())
-            .await
-            .map_err(|_| HostError::Working)?
-    }
-
-    fn stage_pause(&mut self) -> Result<(), String> {
-        let batch = self.pause_batch();
-        self.stage(batch)
-    }
-
-    fn pause_batch(&mut self) -> ChatObservationBatch {
-        self.queue_paused = true;
-        let observations = self.observation_batch(Vec::new());
-        let mut batch = ChatObservationBatch::new(self.chat_id.clone(), observations);
-        batch.turn_start = self.turn_start.take();
-        batch.pause_queue = true;
-        batch
-    }
-
-    fn stage_stop_pause(&mut self) -> Result<(), String> {
-        let preserve_checkpoint = self.storage_failed.is_none();
-        let batch = self.pause_batch();
-        self.stage(batch.clone()).inspect_err(|_| {
-            self.pending_stop_pause.get_or_insert_with(|| {
-                let checkpoint_bytes = if preserve_checkpoint {
-                    recovery_batch_bytes(&batch)
-                } else {
-                    None
-                };
-                let batch = if checkpoint_bytes.is_some() {
-                    batch
-                } else {
-                    // A gap or oversized checkpoint still leaves the person's Stop in effect.
-                    ChatObservationBatch {
-                        pause_queue: true,
-                        ..ChatObservationBatch::new(batch.chat_id, Vec::new())
-                    }
-                };
-                PendingStopPause {
-                    batch,
-                    checkpoint_bytes,
-                }
-            });
-        })
-    }
-
-    fn lose_stop_checkpoint_prefix(&mut self) {
-        if let Some(pause) = &mut self.pending_stop_pause {
-            pause.checkpoint_bytes = None;
-        }
-    }
-
-    fn settle_stop_pause(&mut self) -> Result<(), HostError> {
-        if let Some(pause) = self.pending_stop_pause.take()
-            && let Err(error) = self.stage(pause.batch.clone())
-        {
-            self.pending_stop_pause = Some(pause);
-            return Err(HostError::StorageFailed(error));
-        }
-        Ok(())
     }
 
     fn pause(&mut self, problem: ChatProblem) {
@@ -1551,7 +1133,7 @@ impl Supervisor {
                 }
             },
             Command::RecoverStorage(reply) => {
-                if self.storage_failed.is_some() {
+                if self.journal.failure().is_some() {
                     // A check must not restart a queue that was running before the failure.
                     self.queue_start = None;
                 }
@@ -1637,7 +1219,7 @@ impl Supervisor {
                 let result = async {
                     if self.runtime.is_none()
                         && state == SettingChangeState::Held
-                        && !self.deferred.is_empty()
+                        && self.journal.waiting_for_admission()
                     {
                         // An idle permission pick should survive a restart before
                         // the person sends the next message. A busy journal keeps
@@ -1990,7 +1572,7 @@ impl Supervisor {
         self.publish();
         let chat = self.chat_id.clone();
         let (committed, workspace_waiting) = {
-            let report = self.confirmations.borrow();
+            let report = self.journal.confirmation();
             (report.committed, report.waiting_for_workspace)
         };
         let cached = if workspace_waiting && !load_earlier {
@@ -2028,10 +1610,8 @@ impl Supervisor {
                 Err(error) => return Err(error.into()),
             }
         };
-        self.preview.overlay(
-            &mut snapshot,
-            self.deferred.iter().map(|deferred| &deferred.batch),
-        );
+        self.preview
+            .overlay(&mut snapshot, self.journal.deferred_batches());
         if !load_earlier {
             self.restore_streaming_responses(&mut snapshot);
         }
@@ -2040,7 +1620,7 @@ impl Supervisor {
         self.publish_live(live.clone());
         self.subscribers.push(AttachedView {
             publisher,
-            preview_through: self.accepted,
+            preview_through: self.journal.accepted_position(),
             changes_through: snapshot.sequence,
         });
         Ok((ChatView { snapshot, live }, subscription))
@@ -2065,7 +1645,7 @@ impl Supervisor {
     }
 
     fn restore_streaming_responses(&self, snapshot: &mut ticketd_core::ChatSnapshot) {
-        if !snapshot.earlier || self.storage_failed.is_some() {
+        if !snapshot.earlier || self.journal.failure().is_some() {
             return;
         }
         // The latest page can leave an active response behind. Keep its full live
@@ -2304,100 +1884,10 @@ impl Supervisor {
         }) == Some(false)
     }
 
-    /// Clears a storage error once the supervisor can read ownership or reconcile a lost runtime.
-    fn recover_storage(&mut self) -> Result<(), HostError> {
-        if self.storage_failed.is_none() {
-            if matches!(self.problem, Some(ChatProblem::StorageFailed { .. })) {
-                // The ownership read failed before submission and left the runtime intact.
-                self.core(|core| match &self.unattended {
-                    Some(unattended) => core
-                        .automation_chat_owned_by_run(&self.chat_id, &unattended.settings.run_id)
-                        .map(|_| ()),
-                    None => core.chat(&self.chat_id).map(|_| ()),
-                })
-                .map_err(|error| HostError::StorageFailed(error.to_string()))?;
-                self.problem = None;
-            }
-            return Ok(());
-        }
-        if self.saving() {
-            return Err(HostError::StorageFailed(
-                self.storage_failed.clone().unwrap_or_default(),
-            ));
-        }
-        self.storage_failed = None;
-        let has_observed_ending = self.pending_ending.is_some();
-        self.settle_observed_ending()?;
-        self.settle_stop_pause()?;
-        if self.pending_runtime_loss.is_some() {
-            self.settle_runtime_loss()?;
-        } else if !has_observed_ending {
-            let ending = TurnEnding::StoppedByTicketd(StopReason::StorageFailed);
-            self.core(|core| {
-                core.mark_chat_contact_lost(
-                    Some(&self.chat_id),
-                    &ending.detail().unwrap_or_default(),
-                    &ending.key(),
-                )?;
-                Ok(())
-            })
-            .inspect_err(|error| self.mark_storage_failed(error))
-            .map_err(|error| HostError::StorageFailed(error.to_string()))?;
-        }
-        if !matches!(self.problem, Some(ChatProblem::CleanupUnconfirmed { .. })) {
-            self.problem = None;
-        }
-        Ok(())
-    }
-
-    async fn recover_pending_storage(&mut self) -> Result<(), HostError> {
-        if self.storage_failed.is_none() {
-            if self.confirmations.borrow().failure.is_some() {
-                // Another Chat's entry stopped the shared drain. Restart it from
-                // that entry so this Chat's next save is not queued behind it.
-                self.persistence.retry();
-            }
-            self.persistence
-                .retry_admission()
-                .map_err(HostError::StorageFailed)?;
-            return self.recover_storage();
-        }
-        if self.awaiting_confirmation() {
-            if self.confirmations.borrow().failure.is_some() {
-                self.persistence.retry();
-            }
-            let saved = timeout(CLOSE_TIMEOUT, self.wait_for_confirmation()).await;
-            if matches!(saved, Ok(Err(_))) && self.awaiting_confirmation() {
-                // The drain may have reported failure just as storage returned.
-                self.persistence.retry();
-                timeout(CLOSE_TIMEOUT, self.wait_for_confirmation())
-                    .await
-                    .map_err(|_| HostError::Working)??;
-            }
-        }
-        self.persistence
-            .retry_admission()
-            .map_err(HostError::StorageFailed)?;
-        if !self.deferred.is_empty() {
-            // Settle the retained prefix before the recovery records that follow it.
-            timeout(CLOSE_TIMEOUT, async {
-                self.wait_for_admission().await?;
-                self.wait_for_confirmation().await
-            })
-            .await
-            .map_err(|_| HostError::Working)??;
-        }
-        self.recover_storage()?;
-        if self.saving() {
-            self.wait_for_save_bounded().await?;
-        }
-        Ok(())
-    }
-
     async fn resume_queue(&mut self) -> Result<(), HostError> {
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
-        if !self.deferred.is_empty() {
+        if self.journal.waiting_for_admission() {
             return Err(HostError::Working);
         }
         if self.saving() && self.queue_paused {
@@ -2430,7 +1920,7 @@ impl Supervisor {
     /// that input goes; a paused queue stays paused. Refused while a turn runs that
     /// cannot be steered, since the input could only wait in the queue where it is.
     async fn send_queued_now(&mut self, message_id: String) -> Result<(), HostError> {
-        if let Some(detail) = &self.storage_failed {
+        if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.clone()));
         }
         if self.active.is_some() && self.steering().is_none() {
@@ -2987,7 +2477,7 @@ impl Supervisor {
         text: String,
     ) -> Result<(Arc<dyn HarnessRuntime>, SendSubAgentRequest), HostError> {
         let shared_failure = {
-            let report = self.confirmations.borrow();
+            let report = self.journal.confirmation();
             report
                 .failure
                 .clone()
@@ -3183,7 +2673,7 @@ impl Supervisor {
     /// Only that input is dispatched, as a new submission: the queue is paused first, so
     /// nothing else follows it until the person resumes the queue.
     async fn request_resend(&mut self, message_id: String) -> Result<(), HostError> {
-        if let Some(detail) = &self.storage_failed {
+        if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.clone()));
         }
         if self.active.is_some()
@@ -3406,7 +2896,7 @@ impl Supervisor {
         }
         // Cleanup can observe an ending that journal admission rejects. It has no
         // accepted position to wait on, and Retry storage still owns that ending.
-        if let Some(error) = &self.storage_failed {
+        if let Some(error) = self.journal.failure() {
             let _ = reply.send(Err(HostError::StorageFailed(error.clone())));
             return;
         }
@@ -3512,7 +3002,7 @@ impl Supervisor {
                 if let Err(error) = result
                     && !is_refusal(&error)
                 {
-                    self.storage_failed = Some(error.to_string());
+                    self.journal.fail(error.to_string());
                 }
                 return;
             }
@@ -3527,7 +3017,7 @@ impl Supervisor {
         if self.lifecycle.has_retired_permission_runtime(&self.chat_id) {
             return Err(HostError::PermissionRestartCleanupUnconfirmed);
         }
-        if let Some(detail) = &self.storage_failed {
+        if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.clone()));
         }
         // Save the requested mode before the open, including when only a later
@@ -3586,7 +3076,7 @@ impl Supervisor {
             }
             return;
         }
-        if !self.deferred.is_empty() {
+        if self.journal.waiting_for_admission() {
             if let Some(reply) = reply {
                 let _ = reply.send(Err(HostError::Working));
             } else if self.permission_restart_pending {
@@ -4006,12 +3496,7 @@ impl Supervisor {
         if let Some(turn) = &active {
             self.observe_ending(&turn.turn_id, &ending, Instant::now());
         }
-        self.pending_runtime_loss
-            .get_or_insert_with(|| PendingRuntimeLoss {
-                ending,
-                turn: active.map(|turn| self.persistence.receipt_reader.capture(turn.turn_id)),
-                pause_queue,
-            });
+        self.remember_runtime_loss(ending, active.map(|turn| turn.turn_id), pause_queue);
         let _ = self.settle_runtime_loss();
         self.unconfirmed_start = None;
         self.settle_unconfirmed_steers("contact with the harness was lost", None);
@@ -4034,33 +3519,6 @@ impl Supervisor {
         self.stop = None;
         self.stop_deadline = None;
         self.stop_when_turn_known = false;
-    }
-
-    fn settle_runtime_loss(&mut self) -> Result<(), HostError> {
-        // Journal recovery must admit any earlier checkpoint or ending before cleanup.
-        if self.pending_ending.is_some() || self.pending_stop_pause.is_some() {
-            return Ok(());
-        }
-        let Some(loss) = self.pending_runtime_loss.take() else {
-            return Ok(());
-        };
-        let mut batch = ChatObservationBatch::new(self.chat_id.clone(), Vec::new());
-        batch.turn_end.clone_from(&loss.turn);
-        batch.pause_queue = loss.pause_queue;
-        batch.runtime_loss = Some(ChatRuntimeLoss {
-            detail: loss.ending.detail().unwrap_or_default(),
-            ending: loss.ending.key(),
-        });
-        let saved = if let Some(turn) = &loss.turn {
-            self.stage_ending(batch, turn.turn_id())
-        } else {
-            self.stage(batch)
-        };
-        if let Err(error) = saved {
-            self.pending_runtime_loss = Some(loss);
-            return Err(HostError::StorageFailed(error));
-        }
-        Ok(())
     }
 
     fn on_loss(&mut self, detail: String) {
@@ -4129,10 +3587,10 @@ impl Supervisor {
         if self.shutting_down
             || self.lifecycle.serving().is_err()
             || self.lifecycle.has_runtime_cleanup(&self.chat_id)
-            || self.storage_failed.is_some()
+            || self.journal.failure().is_some()
             || self.saving()
             || {
-                let report = self.confirmations.borrow();
+                let report = self.journal.confirmation();
                 report.waiting_for_workspace
                     || report.failure.is_some()
                     || report.admission_failure.is_some()
@@ -5358,7 +4816,7 @@ impl Supervisor {
         origin: Option<TurnOrigin>,
         observations: &mut Vec<ChatObservation>,
     ) -> Option<String> {
-        if self.pending_runtime_loss.is_some() {
+        if self.journal.runtime_loss_pending() {
             // Storage recovery owns the last observed end while the runtime closes.
             return None;
         }
@@ -5563,8 +5021,8 @@ impl Supervisor {
                 let buffered: usize = self.text.iter().map(|buffer| buffer.text.len()).sum();
                 if text.len() > TEXT_BUFFER_BYTES.saturating_sub(buffered) {
                     self.lose_stop_checkpoint_prefix();
-                    self.storage_failed =
-                        Some("The Harness response exceeded the Chat history limit.".into());
+                    self.journal
+                        .fail("The Harness response exceeded the Chat history limit.".into());
                     return;
                 }
                 match self.text.iter_mut().find(|b| b.message_id == message_id) {
@@ -5573,7 +5031,7 @@ impl Supervisor {
                         message_id,
                         turn_id,
                         text,
-                        follows: self.accepted,
+                        follows: self.journal.accepted_position(),
                         shown: 0,
                         saved: 0,
                     }),
@@ -6498,7 +5956,7 @@ impl Supervisor {
 
     fn live(&mut self) -> ChatLive {
         let shared_failure = {
-            let report = self.confirmations.borrow();
+            let report = self.journal.confirmation();
             report
                 .admission_failure
                 .clone()
@@ -6570,7 +6028,7 @@ impl Supervisor {
             can_retry_stop,
             // A failed drain blocks every Chat behind it, including one with
             // nothing of its own waiting to be saved.
-            problem: match self.storage_failed.as_ref().or(shared_failure.as_ref()) {
+            problem: match self.journal.failure().or(shared_failure.as_ref()) {
                 Some(detail) => Some(ChatProblem::StorageFailed {
                     detail: match &self.problem {
                         Some(ChatProblem::CleanupUnconfirmed { reason }) => format!(
@@ -6629,7 +6087,7 @@ impl Supervisor {
         self.subscribers
             .retain(|subscriber| subscriber.publisher.open());
         let (committed, workspace_waiting, preview_available) = {
-            let report = self.confirmations.borrow();
+            let report = self.journal.confirmation();
             (
                 report.committed,
                 report.waiting_for_workspace,
@@ -6652,13 +6110,13 @@ impl Supervisor {
 
         // A later batch can be blocked even when an earlier batch already committed.
         // Keep that prefix available to the preview feed until views can read it.
-        if !workspace_waiting && self.accepted <= committed {
+        if !workspace_waiting && self.journal.accepted_position() <= committed {
             self.read_history(committed);
         }
         self.publish_live(live);
         if !self.subscribers.is_empty() {
             let through = if preview_available {
-                Some(self.accepted)
+                Some(self.journal.accepted_position())
             } else {
                 self.preview.should_flush(committed).then_some(committed)
             };
@@ -6825,28 +6283,6 @@ fn native_session(chat: &Chat) -> (SessionStart, ChatSessionOrigin, Option<Strin
 }
 
 /// Store typed diagnostics without forwarding error text that can contain Chat data or paths.
-fn storage_error_detail(error: &Error) -> Option<String> {
-    match error {
-        Error::WorkspaceUnavailable { source, .. }
-        | Error::Migration { source, .. }
-        | Error::Restore { source, .. }
-        | Error::SafetyCopy { source } => storage_error_detail(source),
-        Error::PreMigrationBackup { source, .. } => storage_error_detail(source),
-        Error::Database(source) => source.sqlite_error().map(ToString::to_string),
-        Error::Directory(source) | Error::RestoreLock { source } => Some(source.kind().to_string()),
-        Error::NoDataDirectory
-        | Error::LegacyEffortWorkspace
-        | Error::NewerSchema(_)
-        | Error::UnknownWorkspaceMigration(_) => Some(error.to_string()),
-        _ => None,
-    }
-}
-
-fn recovery_batch_bytes(batch: &ChatObservationBatch) -> Option<usize> {
-    let bytes = serde_json::to_vec(batch).ok()?.len();
-    (bytes <= MAX_PENDING_BYTES).then_some(bytes)
-}
-
 fn sub_agent_ending(outcome: SubAgentOutcome) -> (ChatSubAgentState, Option<ChatSubAgentStopper>) {
     match outcome {
         SubAgentOutcome::Completed => (ChatSubAgentState::Completed, None),
@@ -6866,10 +6302,13 @@ mod tests {
     #![allow(clippy::unwrap_used)] // test setup and assertions
 
     use super::*;
-    use crate::persistence::{MemoryStore, PendingObservation, PendingStore};
+    use crate::persistence::{
+        Confirmation, MAX_PENDING_BYTES, MemoryStore, PendingObservation, PendingStore,
+    };
     use crate::testing::{FakeAdapter, Written};
     use std::path::Path;
     use ticketd_core::{ChatLink, ChatLinkKind, NewChat, WorkspaceSession};
+    use ticketd_core::{ChatRuntimeLoss, Workspace};
 
     mod background;
 
@@ -7126,8 +6565,12 @@ mod tests {
     fn queue_preview(supervisor: &mut Supervisor, observations: Vec<ChatObservation>) {
         let batch = ChatObservationBatch::new(supervisor.chat_id.clone(), observations);
         let items = supervisor.preview.observe(&batch, supervisor.cursor);
-        supervisor.accepted += 1;
-        supervisor.preview.accepted(supervisor.accepted, items);
+        supervisor
+            .journal
+            .set_accepted_position(supervisor.journal.accepted_position() + 1);
+        supervisor
+            .preview
+            .accepted(supervisor.journal.accepted_position(), items);
     }
 
     #[tokio::test]
@@ -7143,12 +6586,12 @@ mod tests {
             waiting_for_workspace: true,
             ..Confirmation::default()
         });
-        supervisor.confirmations = receiver;
+        supervisor.journal.set_confirmations(receiver);
         supervisor.text.push(TextBuffer {
             message_id: "message".into(),
             turn_id: "turn".into(),
             text: "response".into(),
-            follows: supervisor.accepted,
+            follows: supervisor.journal.accepted_position(),
             shown: 0,
             saved: 0,
         });
@@ -7216,7 +6659,7 @@ mod tests {
             ..Confirmation::default()
         };
         let (_confirmation, receiver) = watch::channel(report.clone());
-        supervisor.confirmations = receiver;
+        supervisor.journal.set_confirmations(receiver);
         supervisor.on_confirmation(report);
         supervisor.publish();
         if supervisor.history_reader.is_some() {
@@ -7293,7 +6736,7 @@ mod tests {
             waiting_for_workspace: true,
             ..Confirmation::default()
         });
-        supervisor.confirmations = receiver;
+        supervisor.journal.set_confirmations(receiver);
         let checkout_attempted = Arc::new(AtomicBool::new(false));
         let checkout = checkout_attempted.clone();
         supervisor.open_workspace = Arc::new(move || {
@@ -7388,7 +6831,7 @@ mod tests {
             let items = supervisor.preview.observe(&batch, supervisor.cursor);
             supervisor.preview.accepted(position, items);
         }
-        supervisor.accepted = 2;
+        supervisor.journal.set_accepted_position(2);
         supervisor
             .core(|core| core.record_chat_observations(&chat.id, first))
             .unwrap();
@@ -7398,7 +6841,7 @@ mod tests {
             ..Confirmation::default()
         };
         let (confirmation, receiver) = watch::channel(report.clone());
-        supervisor.confirmations = receiver;
+        supervisor.journal.set_confirmations(receiver);
         let checkout_attempted = Arc::new(AtomicBool::new(false));
         let checkout = checkout_attempted.clone();
         let opener = std::mem::replace(
@@ -7504,7 +6947,7 @@ mod tests {
                 });
             }
             let items = supervisor.preview.observe(&batch, supervisor.cursor);
-            supervisor.accepted = 1;
+            supervisor.journal.set_accepted_position(1);
             supervisor.preview.accepted(1, items);
             queue_preview(
                 &mut supervisor,
@@ -7531,7 +6974,7 @@ mod tests {
                 ..Confirmation::default()
             };
             let (_confirmation, receiver) = watch::channel(report.clone());
-            supervisor.confirmations = receiver;
+            supervisor.journal.set_confirmations(receiver);
             supervisor.on_confirmation(report);
             supervisor.open_workspace = Arc::new(|| Err(Error::NoDataDirectory));
             supervisor.publish();
@@ -7568,12 +7011,12 @@ mod tests {
             let items = supervisor.preview.observe(&batch, supervisor.cursor);
             supervisor.preview.accepted(position, items);
         }
-        supervisor.accepted = 2;
+        supervisor.journal.set_accepted_position(2);
         let (_confirmation, receiver) = watch::channel(Confirmation {
             committed: 1,
             ..Confirmation::default()
         });
-        supervisor.confirmations = receiver;
+        supervisor.journal.set_confirmations(receiver);
         let cursor = supervisor.cursor;
         supervisor.publish();
         assert_eq!(supervisor.preview.retired_through(), 1);
@@ -7633,7 +7076,7 @@ mod tests {
             supervisor.live().problem,
             Some(ChatProblem::StorageFailed { .. })
         ));
-        assert!(supervisor.storage_failed.is_none());
+        assert!(supervisor.journal.failure().is_none());
 
         supervisor.open_workspace = opener;
         supervisor.recover_storage().unwrap();
