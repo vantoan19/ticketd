@@ -1,6 +1,6 @@
 //! Composition of record storage with the Workspace persistence kernel.
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::Connection;
 
 use crate::{
     Error, chats, device, embedded_attachments,
@@ -114,10 +114,10 @@ pub(crate) fn refresh_cloned_workspace_identity(
     path: &std::path::Path,
     flags: rusqlite::OpenFlags,
 ) -> Result<(), Error> {
-    let mut connection = Connection::open_with_flags(path, flags)?;
+    let connection = Connection::open_with_flags(path, flags)?;
     configure(&connection)?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
-    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = crate::write_scope::begin_immediate(&connection)?;
     device::reset_initial_code(&tx)?;
     embedded_attachments::renew_workspace_id(&tx)?;
     chats::journal::renew_generation(&tx)?;
