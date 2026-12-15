@@ -133,7 +133,7 @@ export function InboxChat({ start }: { start: "inbox" | "chat" }) {
             latestStatusChanges: new Map(),
           }}
         >
-          <div className="relative h-128 max-h-[85vh]">
+          <div className="relative h-128 catalog-viewport">
             <div
               ref={view}
               tabIndex={-1}
@@ -207,7 +207,7 @@ function Conversation({ topic, back, reply, onReply }: ConversationProps) {
         }
       />
       <div className="q-scroll min-h-0 flex-1 overflow-auto px-4 py-6">
-        <div className="mx-auto grid max-w-[640px] gap-4">
+        <div className="mx-auto grid max-w-160 gap-4">
           <div className="chat-you-part">
             <div className="flex flex-col items-end">
               <div className="chat-you-box">

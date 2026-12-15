@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useId, useState } from "react";
 import { Button } from "./button";
 import { Input } from "./input";
+import { FieldError } from "./field";
 import { Label } from "./label";
 import {
   Popover,
@@ -19,9 +20,11 @@ function LabelEditor({
   align: "start" | "center" | "end";
 }) {
   const id = useId();
+  const errorId = useId();
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState("Draft");
   const [draft, setDraft] = useState(label);
+  const invalid = !draft.trim();
   return (
     <div className="flex flex-col items-center gap-2">
       <span role="status">{label}</span>
@@ -52,9 +55,14 @@ function LabelEditor({
                 <Label htmlFor={id}>Label</Label>
                 <Input
                   id={id}
+                  aria-invalid={invalid}
+                  aria-describedby={invalid ? errorId : undefined}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                 />
+                {invalid && (
+                  <FieldError id={errorId}>Enter a label.</FieldError>
+                )}
               </div>
             </PopoverBody>
             <PopoverFooter
@@ -71,7 +79,7 @@ function LabelEditor({
                   >
                     Cancel
                   </Button>
-                  <Button size="compact" type="submit" disabled={!draft.trim()}>
+                  <Button size="compact" type="submit" disabled={invalid}>
                     Apply
                   </Button>
                 </>

@@ -87,6 +87,7 @@ function ReviewDialog({
       onOpenChange={setOpen}
       description="Approve this sample change or leave a comment and send it back. The next sample revision adds the review date."
       primaryLabel="Approve changes"
+      onCancel={() => setComment("")}
       blockedReason={
         note ? "Send back your comment or clear it to approve." : null
       }
@@ -269,7 +270,7 @@ function SampleTurn({ start }: { start: Start }) {
           </div>
         </div>
       </div>
-      <div className="mx-auto grid w-full max-w-[640px] gap-3 px-4 pb-4 text-sm">
+      <div className="mx-auto grid w-full max-w-160 gap-3 px-4 pb-4 text-sm">
         <div
           role="status"
           tabIndex={-1}
@@ -429,7 +430,7 @@ export function AgentWork({
               ? "w-full"
               : rail
                 ? "w-12 shrink-0 border-r"
-                : "w-[248px] shrink-0 border-r"
+                : "w-62 shrink-0 border-r"
           }
         >
           {rail ? (

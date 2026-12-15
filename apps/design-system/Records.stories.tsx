@@ -10,7 +10,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Use the sample report list to create, edit and delete records. Required — validate before committing, name what deletion removes, start destructive confirmation on Cancel and preserve the record on failure. Escape returns to the opener. After deletion focus moves to New report. Default — use one dialog, with Retry in place. Flexible — use [inline editing](./?path=/story/interaction-patterns-record-settings--inline) for a single familiar setting. [Dialog guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/components.md) · [Source](https://github.com/vantoan19/ticketd/blob/main/apps/design-system/ReportManager.tsx)",
+          "Use the sample report list to create, edit and delete records. Required — validate before committing, name what deletion removes, start destructive confirmation on Cancel and preserve the record on failure. Escape retains each create or edit draft and returns to the opener. Cancel discards that draft. After deletion focus moves to New report. Default — use one dialog, with Retry in place. Flexible — use [inline editing](./?path=/story/interaction-patterns-record-settings--inline) for a single familiar setting. [Dialog guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/components.md) · [Source](https://github.com/vantoan19/ticketd/blob/main/apps/design-system/ReportManager.tsx)",
       },
     },
   },

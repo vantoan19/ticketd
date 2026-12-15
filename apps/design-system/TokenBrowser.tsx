@@ -1,3 +1,4 @@
+import { previewMotionChanged } from "./preview-settings";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Plus, MoveLeft, MoveRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -83,9 +84,11 @@ function useValues() {
     observer.observe(root, { attributeFilter: ["data-theme", "data-motion"] });
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     reduced?.addEventListener("change", update);
+    document.addEventListener(previewMotionChanged, update);
     update();
     return () => {
       observer.disconnect();
+      document.removeEventListener(previewMotionChanged, update);
       reduced?.removeEventListener("change", update);
     };
   }, []);

@@ -34,7 +34,7 @@ export function ContentFrame({
   return (
     <section
       aria-label={title}
-      className="flex h-144 max-h-[85vh] min-h-72 flex-col overflow-hidden"
+      className="flex h-144 catalog-viewport min-h-72 flex-col overflow-hidden"
     >
       <PaneHeader
         title={title}

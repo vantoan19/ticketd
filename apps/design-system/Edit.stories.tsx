@@ -36,6 +36,7 @@ function EditReport() {
       return;
     }
     setSaved(draft);
+    setFailed(false);
     setOpen(false);
   }
 
@@ -56,19 +57,15 @@ function EditReport() {
           {saved.totals && " · Totals"}
         </p>
       </div>
-      <Button
-        onClick={() => {
-          setDraft(saved);
-          setFailed(false);
-          setOpen(true);
-        }}
-      >
-        Edit report
-      </Button>
+      <Button onClick={() => setOpen(true)}>Edit report</Button>
       <DialogShell
         title="Edit report"
         open={open}
         onOpenChange={setOpen}
+        onCancel={() => {
+          setDraft(saved);
+          setFailed(false);
+        }}
         primaryLabel="Save changes"
         blockedReason={invalid ? "Enter a report title to save." : null}
         onSubmit={save}
@@ -143,7 +140,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "A picker shows one current grouping. Each switch can change independently. On failure, keep the dialog open with its draft. Retry saves the draft and returns focus to the opener. [Dialog and picker guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/components.md#menus-selects-popovers-and-pickers)",
+          "A picker shows one current grouping. Each switch can change independently. Escape keeps your draft. Cancel discards it. On failure, keep the dialog open with its draft. Retry saves the draft and returns focus to the opener. [Dialog and picker guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/components.md#menus-selects-popovers-and-pickers)",
       },
     },
   },

@@ -27,6 +27,9 @@ it(
     expect(document.activeElement).toBe(field);
     await user.type(field, "Weekly review");
     expect(field.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByRole("alert");
+    expect(error.textContent).toBe("Choose a different title.");
+    expect(field.getAttribute("aria-describedby")).toBe(error.id);
     await user.keyboard("{Enter}");
     expect(screen.getByRole("dialog")).toBeDefined();
     await user.clear(field);
@@ -39,15 +42,41 @@ it(
 );
 
 it(
-  "discards cancelled dialog edits and saves the replacement once",
+  "Escape keeps independent create and edit drafts until Cancel or successful save",
   { timeout: 30000 },
   async () => {
     const user = userEvent.setup();
     render(<Edit />);
     const button = screen.getByRole("button", { name: "Edit Weekly review" });
     await user.click(button);
-    await user.keyboard(" draft{Escape}");
+    const titleField = () =>
+      screen.getByRole("textbox", { name: "Report title" });
+    await user.clear(titleField());
+    await user.keyboard("Review draft{Escape}");
     await waitFor(() => expect(document.activeElement).toBe(button));
+    const create = screen.getByRole("button", { name: "New report" });
+    await user.click(create);
+    await user.keyboard("New draft{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(create));
+    const other = screen.getByRole("button", {
+      name: "Edit Release checklist",
+    });
+    await user.click(other);
+    expect(screen.getByDisplayValue("Release checklist")).toBe(titleField());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(other));
+    await user.click(button);
+    expect(screen.getByDisplayValue("Review draft")).toBe(titleField());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    await user.click(create);
+    expect(screen.getByDisplayValue("New draft")).toBe(titleField());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(create));
+    await user.click(create);
+    expect(screen.getByDisplayValue("")).toBe(titleField());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(create));
     await user.click(button);
     const title = screen.getByRole("textbox", { name: "Report title" });
     expect(screen.getByDisplayValue("Weekly review")).toBe(title);

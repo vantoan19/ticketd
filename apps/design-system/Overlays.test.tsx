@@ -10,7 +10,7 @@ import * as dialogs from "@/components/ui/dialog-shell.stories";
 import * as commands from "@/components/ui/command.stories";
 
 const { Inspect } = composeStories(sheets);
-const { Confirmation } = composeStories(dialogs);
+const { Confirmation, Form } = composeStories(dialogs);
 const { Search } = composeStories(commands);
 const { Placement } = composeStories(popovers);
 const { Remove } = composeStories(confirm);
@@ -102,3 +102,25 @@ it("keeps a checkbox menu open and commits a single choice from its submenu", as
   await waitFor(() => expect(document.activeElement).toBe(trigger));
   expect(screen.getByRole("status").textContent).toContain("By title");
 });
+it.each([
+  { Example: Form, trigger: "Rename draft", name: "Draft title" },
+  { Example: Placement, trigger: "Edit label", name: "Label" },
+])(
+  "associates an inline error with an invalid $name",
+  async ({ Example, trigger, name }) => {
+    const user = userEvent.setup();
+    render(<Example />);
+    await user.click(screen.getByRole("button", { name: trigger }));
+    const input = screen.getByRole("textbox", { name });
+    await user.clear(input);
+    await user.keyboard(" {Enter}");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByRole("alert");
+    expect(error.textContent).toMatch(/enter/i);
+    expect(input.getAttribute("aria-describedby")).toBe(error.id);
+    await user.type(input, "New title");
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(input.hasAttribute("aria-describedby")).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);

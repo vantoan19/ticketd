@@ -10,6 +10,7 @@ import "./preview.css";
 import { catalogThemes } from "./themes";
 import { CatalogTheme, CatalogThemePreference } from "../theme";
 import {
+  installPreviewMotion,
   resolveTheme,
   systemThemeQuery,
   viewports,
@@ -37,28 +38,7 @@ function useDesktopTheme({ theme = "light", motion }: Settings) {
     root.dataset.theme = mode;
     root.classList.toggle("dark", mode === "dark");
   }, [mode]);
-  useLayoutEffect(() => {
-    if (motion !== "reduced") return;
-    // Apply the desktop's own reduced-motion CSS, including its sheet exit rules.
-    // A separate stylesheet also invalidates the desktop motion token cache.
-    const style = document.createElement("style");
-    const rules = Array.from(document.styleSheets)
-      .filter(
-        (sheet) =>
-          !sheet.href || new URL(sheet.href).origin === location.origin,
-      )
-      .flatMap((sheet) => Array.from(sheet.cssRules))
-      .filter(
-        (rule): rule is CSSMediaRule =>
-          rule instanceof CSSMediaRule &&
-          rule.conditionText === "(prefers-reduced-motion: reduce)",
-      );
-    style.textContent = rules
-      .flatMap((rule) => Array.from(rule.cssRules, (child) => child.cssText))
-      .join("\n");
-    document.head.append(style);
-    return () => style.remove();
-  }, [motion]);
+  useLayoutEffect(() => installPreviewMotion(motion), [motion]);
   return mode;
 }
 

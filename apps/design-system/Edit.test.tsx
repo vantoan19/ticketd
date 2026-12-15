@@ -1,9 +1,10 @@
 import { composeStories } from "@storybook/react-vite";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "storybook/test";
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import * as stories from "./Edit.stories";
 
+afterEach(cleanup);
 const { Recover } = composeStories(stories);
 
 it(
@@ -61,5 +62,29 @@ it(
     expect(screen.getByRole("status").textContent).toContain(
       "Grouped by project · Dates · Totals",
     );
+  },
+);
+
+it(
+  "Escape keeps a failed edit and Cancel explicitly discards it",
+  { timeout: 30000 },
+  async () => {
+    const user = userEvent.setup();
+    render(<Recover />);
+    const opener = screen.getByRole("button", { name: "Edit report" });
+    await user.click(opener);
+    await user.clear(screen.getByRole("textbox", { name: "Report title" }));
+    await user.keyboard("Draft title{Enter}");
+    expect(screen.getByRole("alert").textContent).toContain("Couldn't save");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    await user.click(opener);
+    expect(screen.getByDisplayValue("Draft title")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    await user.click(opener);
+    expect(screen.getByDisplayValue("Weekly review")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
   },
 );
