@@ -145,6 +145,7 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
         fixture
             .execute_batch(
                 "DROP TABLE workspace_migrations;
+                 ALTER TABLE source_connection_status DROP COLUMN retry_attempt_at;
                  DROP VIEW active_attachment_merges;
                  DROP TABLE attachment_merges;
                  DROP TABLE attachment_revisions;

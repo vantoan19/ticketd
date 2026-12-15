@@ -444,12 +444,14 @@ fn a_format_134_backup_restores_into_the_named_format() {
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(version, 135);
-    let named: i64 = connection
-        .query_row("SELECT count(*) FROM workspace_migrations", [], |row| {
-            row.get(0)
-        })
+    let hold_order_applied: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM workspace_migrations WHERE id = 'source.order-rate-limit-holds')",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
-    assert_eq!(named, 0);
+    assert!(hold_order_applied);
 }
 
 #[test]

@@ -19,6 +19,16 @@ pub(super) fn public_connection_id(id: &str) -> Option<&str> {
     GithubRefreshJob::parse(id).is_none().then_some(id)
 }
 
+// Restoring device settings can read a Workspace from before the named migration.
+pub(super) fn has_hold_order(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('source_connection_status')
+                       WHERE name = 'retry_attempt_at')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 // Both refresh jobs persist the same observations. Repository rules keep their
 // own status rows and lifetimes, independently of extension connections.
 pub(super) struct StatusQueries {
@@ -38,7 +48,8 @@ pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
                     "INSERT INTO ", $table, " (", $key, ", last_attempt_at, last_refreshed_at, partial_message, last_checked_tickets, read_partitions) VALUES (?1, ?2, ?2, ?3, ?4, ?5)
                      ON CONFLICT(", $key, ") DO UPDATE SET last_attempt_at = ?2, last_refreshed_at = ?2,
                      error_code = NULL, error_message = NULL, failing_since = NULL,
-                     retry_after = NULL,
+                     retry_after = CASE WHEN julianday(retry_attempt_at) > julianday(?2) THEN retry_after END,
+                     retry_attempt_at = CASE WHEN julianday(retry_attempt_at) > julianday(?2) THEN retry_attempt_at END,
                      partial_message = ?3, last_checked_tickets = ?4, read_partitions = ?5
                      WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?2"),
                 failure: concat!(
@@ -48,14 +59,15 @@ pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
                      failing_since = COALESCE(failing_since, ?2), partial_message = NULL
                      WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?2"),
                 hold: concat!(
-                    "INSERT INTO ", $table, " (", $key, ", retry_after, last_attempt_at) VALUES (?1, ?2, ?4)
-                     ON CONFLICT(", $key, ") DO UPDATE SET last_attempt_at = ?4, retry_after = CASE
+                    "INSERT INTO ", $table, " (", $key, ", retry_after, retry_attempt_at) VALUES (?1, ?2, ?4)
+                     ON CONFLICT(", $key, ") DO UPDATE SET retry_attempt_at = ?4, retry_after = CASE
                          WHEN julianday(retry_after) IS NULL OR julianday(retry_after) < julianday(excluded.retry_after)
                          THEN excluded.retry_after
                          WHEN julianday(retry_after) > julianday(?3) THEN ?3
                          ELSE retry_after
                      END
-                     WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?4"),
+                     WHERE (julianday(last_refreshed_at) IS NULL OR julianday(last_refreshed_at) <= julianday(?4))
+                       AND (julianday(retry_attempt_at) IS NULL OR julianday(retry_attempt_at) <= julianday(?4))"),
                 retry_at: concat!("SELECT CAST(strftime('%s', retry_after) AS INTEGER) FROM ", $table, " WHERE ", $key, " = ?1"),
             }
         };
@@ -91,22 +103,26 @@ pub(super) fn status_catalog<'a>(
     let statement = connection.prepare(
         "WITH github_jobs AS (
              SELECT s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets
+                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets,
+                    s.retry_attempt_at
              FROM github_repository_rules r LEFT JOIN github_repository_status s USING(repository)
              UNION ALL
              SELECT s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets
+                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets,
+                    s.retry_attempt_at
              FROM json_each(?1) jobs LEFT JOIN github_tracked_status s ON s.job_id = jobs.value
          ), github_failure AS (
              SELECT error_code, error_message FROM github_jobs WHERE error_code IS NOT NULL
              ORDER BY (error_code = 'rate_limited'), last_attempt_at DESC, error_code, error_message LIMIT 1
          )
          SELECT c.provider, s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, c.id, 0
+                s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, c.id, 0,
+                (s.retry_after IS NOT NULL AND julianday(s.retry_attempt_at) IS NOT NULL AND
+                 (julianday(s.last_attempt_at) IS NULL OR julianday(s.retry_attempt_at) > julianday(s.last_attempt_at)))
          FROM source_connections c LEFT JOIN source_connection_status s ON s.connection_id = c.id
          UNION ALL
          SELECT p.provider, s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, NULL, 0
+                s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, NULL, 0, 0
          FROM (SELECT provider FROM source_status UNION SELECT provider FROM external_identities) p
          LEFT JOIN source_status s ON s.provider = p.provider
            AND NOT EXISTS (SELECT 1 FROM source_connections c WHERE c.provider = p.provider)
@@ -116,7 +132,9 @@ pub(super) fn status_catalog<'a>(
                 (SELECT error_code FROM github_failure), (SELECT error_message FROM github_failure),
                 MIN(failing_since), MAX(retry_after), GROUP_CONCAT(partial_message, '; '),
                 CASE WHEN COUNT(*) = 1 THEN MAX(last_checked_tickets) END, NULL,
-                COUNT(CASE WHEN error_code IS NULL AND last_refreshed_at IS NOT NULL THEN 1 END) > 0
+                COUNT(CASE WHEN error_code IS NULL AND last_refreshed_at IS NOT NULL THEN 1 END) > 0,
+                MAX(retry_after IS NOT NULL AND julianday(retry_attempt_at) IS NOT NULL AND
+                    (julianday(last_attempt_at) IS NULL OR julianday(retry_attempt_at) > julianday(last_attempt_at)))
          FROM github_jobs HAVING COUNT(*) > 0
          ORDER BY 1, 10",
     )?;

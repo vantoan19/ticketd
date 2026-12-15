@@ -716,14 +716,55 @@ fn a_failure_from_a_run_that_started_earlier_never_overwrites_a_newer_confirmati
 }
 
 #[test]
-fn an_older_full_refresh_cannot_clear_a_newer_ticket_rate_limit() {
+fn an_older_full_refresh_records_its_result_without_clearing_a_newer_ticket_hold() {
     let mut f = Fixture::new();
     f.publish(issue(1, T0));
     f.refresh_at(T0);
 
+    // Keep an old full-run error so the newer hold must be visible beside it.
+    f.remote(|remote| remote.outage = Some(Failure::Unavailable));
+    f.refresh_at(T0);
     f.remote(|remote| remote.outage = Some(Failure::RateLimited(Some(3600))));
-    let report = f
-        .workspace
+    let options = RefreshOptions {
+        ticket: Some("T-KQ1".into()),
+        now: Some(T2.into()),
+    };
+    let report = f.workspace.refresh_sources(&f.engine, &options).unwrap();
+    assert_eq!(report.retry_after_secs(), Some(3600));
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));
+    let before = f.workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(before.last_attempt_at.as_deref(), Some(T0));
+    assert_eq!(before.health, SourceHealth::Delayed);
+
+    // The full refresh started earlier but saves a successful read last.
+    f.publish(issue(2, T1));
+    f.remote(|remote| remote.outage = None);
+    assert!(f.refresh_at(T1).failures.is_empty());
+    assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));
+    let after = f.workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(after.last_attempt_at.as_deref(), Some(T1));
+    assert_eq!(after.last_refreshed_at.as_deref(), Some(T1));
+    assert_eq!(after.last_checked_tickets, Some(2));
+    assert_eq!(after.health, SourceHealth::Delayed);
+    assert!(after.error.is_none() && after.failing_since.is_none());
+
+    assert!(f.refresh_at(T3).failures.is_empty());
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+
+    // A late failure from an attempt older than the manual success changes no hold.
+    f.remote(|remote| remote.outage = Some(Failure::RateLimited(Some(3600))));
+    let report = f.workspace.refresh_sources(&f.engine, &options).unwrap();
+    assert_eq!(report.retry_after_secs(), Some(3600));
+    assert_eq!(f.workspace.source_hold_until().unwrap(), None);
+}
+
+#[test]
+fn a_portable_restore_keeps_the_local_hold_order() {
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.refresh_at(T0);
+    f.remote(|remote| remote.outage = Some(Failure::RateLimited(Some(3600))));
+    f.workspace
         .refresh_sources(
             &f.engine,
             &RefreshOptions {
@@ -732,10 +773,15 @@ fn an_older_full_refresh_cannot_clear_a_newer_ticket_rate_limit() {
             },
         )
         .unwrap();
-    assert_eq!(report.retry_after_secs(), Some(3600));
+
+    let destination = f.dir.path().join("workspace.sqlite3");
+    let previous_format = f.dir.path().join("portable-before-hold-order.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&previous_format, 134).unwrap();
+    drop(f.workspace);
+    Workspace::restore(&destination, &previous_format).unwrap();
+    f.workspace = Workspace::open(destination).unwrap();
     assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));
 
-    // The full refresh started earlier but saves its successful observation last.
     f.remote(|remote| remote.outage = None);
     assert!(f.refresh_at(T1).failures.is_empty());
     assert_eq!(f.workspace.source_hold_until().unwrap(), Some(DAY + 4800));

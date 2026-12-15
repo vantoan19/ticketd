@@ -20,9 +20,9 @@
 //! ticket's content, status or ownership, and it has no grace period.
 //! A rate limit is *delayed*, not unavailable.
 
-use crate::format::{ChangeToken::Moves, Storage, Table};
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported_with_omissions(
+const LEGACY_SOURCE_STATUS: Table = Table::exported_with_omissions(
     "source_status",
     "provider, last_attempt_at, last_refreshed_at, error_code, error_message, failing_since, retry_after, last_checked_tickets",
     &[
@@ -36,7 +36,24 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported_with_omi
         ),
     ],
     Moves,
-).legacy_export_order(51)]);
+).legacy_export_order(51);
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[LEGACY_SOURCE_STATUS],
+    migrations: &[Migration {
+        id: "source.order-rate-limit-holds",
+        requires: &[],
+        apply: |transaction| {
+            transaction.execute_batch(
+                "ALTER TABLE source_connection_status ADD COLUMN retry_attempt_at TEXT;
+                 ALTER TABLE github_repository_status ADD COLUMN retry_attempt_at TEXT;
+                 ALTER TABLE github_tracked_status ADD COLUMN retry_attempt_at TEXT;",
+            )?;
+            Ok(())
+        },
+        tables: &[],
+    }],
+};
 
 use super::configured_storage::{self, status_queries};
 use std::collections::{BTreeSet, HashSet};
@@ -261,7 +278,7 @@ pub(crate) struct ProviderRun {
 /// that `read_before` holds: a part that cannot be read for a while stays read,
 /// one that was never read stays unread, and one no longer asked for is
 /// forgotten, so adding it again is a first read again. A successful run also
-/// clears any active rate-limit hold.
+/// clears rate-limit holds from attempts no newer than that run.
 pub(crate) fn record_run(
     connection: &Connection,
     run: &ProviderRun,
@@ -406,7 +423,10 @@ impl Workspace {
                     message: message.unwrap_or_default(),
                 });
                 let has_healthy_job: bool = row.get(10)?;
-                let health = if has_healthy_job && error.is_some() {
+                let newer_hold: bool = row.get(11)?;
+                let health = if newer_hold {
+                    SourceHealth::Delayed
+                } else if has_healthy_job && error.is_some() {
                     SourceHealth::Partial
                 } else {
                     health_of(

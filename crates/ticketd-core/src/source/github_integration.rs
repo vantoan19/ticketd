@@ -590,6 +590,8 @@ fn carry_legacy_observations(
                           AND (covered OR (repository_count = 1 AND read_partitions IS NULL))
                           ORDER BY last_refreshed_at DESC, connection_id LIMIT 1)
          INSERT OR REPLACE INTO github_repository_status
+             (repository, last_attempt_at, last_refreshed_at, error_code, error_message,
+              failing_since, retry_after, partial_message, last_checked_tickets, read_partitions)
          SELECT ?2, a.last_attempt_at, s.last_refreshed_at, a.error_code, a.error_message,
                 a.failing_since, a.retry_after, a.partial_message,
                 CASE WHEN s.repository_count = 1 THEN s.last_checked_tickets
@@ -1434,18 +1436,27 @@ pub(super) fn retain_device_settings(
     restored: &Connection,
     current: &Connection,
 ) -> Result<(), Error> {
+    let hold_order = super::configured_storage::has_hold_order(current)?;
     for (select, copy) in [
         (
             "SELECT * FROM github_repository_rules",
             "INSERT INTO github_repository_rules VALUES (?1,?2,?3,?4,?5,?6)",
         ),
         (
-            "SELECT * FROM github_repository_status",
-            "INSERT INTO github_repository_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            if hold_order {
+                "SELECT * FROM github_repository_status"
+            } else {
+                "SELECT *, NULL FROM github_repository_status"
+            },
+            "INSERT INTO github_repository_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         ),
         (
-            "SELECT * FROM github_tracked_status",
-            "INSERT INTO github_tracked_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            if hold_order {
+                "SELECT * FROM github_tracked_status"
+            } else {
+                "SELECT *, NULL FROM github_tracked_status"
+            },
+            "INSERT INTO github_tracked_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         ),
         (
             "SELECT * FROM github_legacy_accounts",

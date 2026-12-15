@@ -1699,7 +1699,7 @@ pub(crate) fn retain_connections(
     if !has_connections && !has_removals && !has_reservations && !has_github_settings {
         return Ok(());
     }
-    if !crate::backup::table_exists(restored, "github_repository_rules")?
+    if !configured_storage::has_hold_order(restored)?
         || (has_removals && !crate::backup::table_exists(restored, "source_connection_removals")?)
         || (has_secret_references
             && !crate::backup::table_exists(restored, "source_secret_references")?)
@@ -1778,17 +1778,28 @@ pub(crate) fn retain_connections(
             rusqlite::params_from_iter(values),
         )?;
     }
-    let mut holds = current.prepare(
-        "SELECT connection_id, retry_after FROM source_connection_status WHERE retry_after IS NOT NULL",
-    )?;
+    let retry_attempt = if configured_storage::has_hold_order(current)? {
+        "retry_attempt_at"
+    } else {
+        "NULL"
+    };
+    let mut holds = current.prepare(&format!(
+        "SELECT connection_id, retry_after, {retry_attempt}
+         FROM source_connection_status WHERE retry_after IS NOT NULL"
+    ))?;
     let holds = holds.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
     })?;
     for hold in holds {
-        let (id, retry_after) = hold?;
+        let (id, retry_after, retry_attempt_at) = hold?;
         restored.execute(
-            "INSERT INTO source_connection_status (connection_id, retry_after) VALUES (?1, ?2)",
-            params![id, retry_after],
+            "INSERT INTO source_connection_status (connection_id, retry_after, retry_attempt_at)
+             VALUES (?1, ?2, ?3)",
+            params![id, retry_after, retry_attempt_at],
         )?;
     }
     let mut ticket_bindings = current.prepare(
