@@ -2017,7 +2017,7 @@ impl Supervisor {
             if chat.native_session_id.is_some() && !self.permissions.restart_pending() {
                 let chat_id = chat.id.clone();
                 match self
-                    .read_workspace_bounded(move |core| {
+                    .read_workspace_within(QUEUE_READ_TIMEOUT, move |core| {
                         Ok(core.chat_first_input_text(&chat_id)?.is_none()
                             && core.chat_latest_turn(&chat_id)?.is_none())
                     })
@@ -2678,9 +2678,8 @@ impl Supervisor {
             .and_then(|runtime| runtime.capabilities.steering.behavior().copied())
     }
 
-    /// Read while draining Harness events. A timed-out checkout occupies
-    /// the reader slot until the worker exits.
-    async fn read_workspace_bounded<T: Send + 'static>(
+    /// Read for queue dispatch while checking that its inputs still apply.
+    async fn read_queue_workspace<T: Send + 'static>(
         &mut self,
         read: impl FnOnce(&ticketd_core::Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Option<Result<T, Error>> {
@@ -2700,6 +2699,7 @@ impl Supervisor {
         None
     }
 
+    /// A timed-out checkout occupies the reader slot until the worker exits.
     async fn read_workspace_within<T: Send + 'static>(
         &mut self,
         limit: Duration,
@@ -2729,13 +2729,6 @@ impl Supervisor {
             return Some(result);
         }
         None
-    }
-
-    async fn read_workspace_bounded<T: Send + 'static>(
-        &mut self,
-        read: impl FnOnce(&ticketd_core::Workspace) -> Result<T, Error> + Send + 'static,
-    ) -> Option<Result<T, Error>> {
-        self.read_workspace_within(QUEUE_READ_TIMEOUT, read).await
     }
 
     /// Dispatches the next input when nothing else is in flight. Input the person just

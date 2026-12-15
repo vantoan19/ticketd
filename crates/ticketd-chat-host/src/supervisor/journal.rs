@@ -346,28 +346,13 @@ impl Supervisor {
             });
     }
 
+    #[cfg(test)]
     pub(super) fn core<T>(
         &self,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let mut workspace = (self.open_workspace)()?;
         call(&mut workspace)
-    }
-
-    /// A core write. A failure that is not a refusal of this one request means history
-    /// can no longer be kept, so the Chat stops admitting and dispatching work.
-    pub(super) fn write<T>(
-        &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.views.history_changed();
-        let result = self.core(call);
-        if let Err(error) = &result
-            && !is_refusal(error)
-        {
-            self.mark_storage_failed(error);
-        }
-        result
     }
 
     pub(super) async fn read_user_input<T: Send + 'static>(
