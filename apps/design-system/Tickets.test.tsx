@@ -85,3 +85,20 @@ it("returns focus to the list heading after the open Ticket leaves the filter", 
     expect(document.activeElement?.id).toBe("tickets-heading"),
   );
 }, 30_000);
+
+it("opens a long Ticket, expands its notes and returns to the list", async () => {
+  const { ReleaseChecklist } = composeStories(stories);
+  render(<ReleaseChecklist />);
+  const row = (await screen.findByText("Prepare the release handoff")).closest(
+    "button",
+  )!;
+  fireEvent.click(row);
+  expect(
+    await screen.findByRole("heading", { name: "Acceptance criteria" }),
+  ).toBeTruthy();
+  const more = screen.getByRole("button", { name: /more sections?/ });
+  fireEvent.click(more);
+  expect(await screen.findByRole("heading", { name: "Handoff" })).toBeTruthy();
+  fireEvent.keyDown(more, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(row));
+}, 30000);

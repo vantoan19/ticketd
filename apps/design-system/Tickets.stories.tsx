@@ -9,8 +9,9 @@ import { installWidthQueries } from "@/lib/width-queries";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import type { FindFilter } from "@/lib/api/client";
+import { releaseGuide } from "./release-guide";
 
-function installTicketFixture() {
+function installTicketFixture(longDescription: boolean) {
   const tickets = Array.from({ length: 40 }, (_, index) =>
     ticketFor(`T-DS${index + 1}`, {
       title:
@@ -28,6 +29,17 @@ function installTicketFixture() {
       status: "In progress",
     }),
   );
+
+  if (longDescription)
+    tickets.unshift(
+      ticketFor("T-DS42", {
+        title: "Prepare the release handoff",
+        availability: "Ready",
+        body:
+          releaseGuide +
+          "\n\n## Acceptance criteria\n\n- [ ] Review both pane widths\n- [ ] Verify keyboard focus after returning",
+      }),
+    );
   mockWindows("main");
   mockIPC((command, payload) => {
     const { filter, reference, projection } = (payload ?? {}) as {
@@ -101,10 +113,13 @@ function Tickets() {
   );
 }
 
-function FilteredTickets() {
-  useLayoutEffect(installTicketFixture, []);
+function FilteredTickets({ longDescription }: { longDescription: boolean }) {
+  useLayoutEffect(
+    () => installTicketFixture(longDescription),
+    [longDescription],
+  );
   return (
-    <TestReads>
+    <TestReads key={String(longDescription)}>
       <Tickets />
     </TestReads>
   );
@@ -113,8 +128,39 @@ function FilteredTickets() {
 const meta = {
   title: "Product Examples/Tickets",
   component: FilteredTickets,
-  parameters: { layout: "fullscreen" },
+  tags: ["autodocs"],
+  args: { longDescription: false },
+  parameters: {
+    layout: "fullscreen",
+    docs: {
+      story: { inline: false, height: "560px" },
+      description: {
+        component: [
+          "Open a ticket in the Todo list. Switch between split and narrow views and use Back or Escape. Return focus to the opening row, or to the list heading if the filter removed it.",
+          "Use Release Checklist to inspect a long description. Expand the folded sections above Acceptance criteria, then close the detail. The checklist stays visible while the extra context is folded.",
+          "[Ticket workspace source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/TicketWorkspaceView.tsx) · [Read the guide in Documents](./?path=/story/product-examples-documents--release-guide)",
+        ].join("\n\n"),
+      },
+    },
+  },
 } satisfies Meta<typeof FilteredTickets>;
 export default meta;
 
-export const FilteredList: StoryObj<typeof meta> = {};
+export const FilteredList: StoryObj<typeof meta> = {
+  tags: [
+    "canonical",
+    "manifest",
+    "intent-tickets",
+    "intent-filtered-list",
+    "intent-return-to-ticket",
+  ],
+};
+export const ReleaseChecklist: StoryObj<typeof meta> = {
+  args: { longDescription: true },
+  tags: [
+    "canonical",
+    "manifest",
+    "intent-long-ticket",
+    "intent-acceptance-criteria",
+  ],
+};
