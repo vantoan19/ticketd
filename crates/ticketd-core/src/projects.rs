@@ -185,32 +185,32 @@ impl Workspace {
     }
 
     pub fn remove_checkout(&mut self, id: &str, path: &str) -> Result<Project, Error> {
-        let tx = self.connection.savepoint()?;
-        crate::write_scope::lock(&tx)?;
-        let project = ensure_active(&tx, id)?;
-        // The folder may be gone already, which is why it is being unregistered.
+        // The folder may be gone already, which is why it is being unregistered;
+        // normalize outside the write lock just like `register_checkout`.
         let normalized = normalize(path).unwrap_or_else(|_| path.trim().to_owned());
-        let removed = tx.execute(
-            "DELETE FROM project_checkouts WHERE project_id = ?1 AND path = ?2",
-            params![id, normalized],
-        )?;
-        // A stale primary path that an older version left behind counts as registered:
-        // unregistering it clears it below.
-        if removed == 0 && project.path != normalized {
-            return Err(Error::CheckoutNotRegistered(project.name));
-        }
-        // `path` names the primary checkout and must stay one of `paths`: move it to a
-        // remaining checkout, or clear it when the last one is gone.
-        let remaining = paths(&tx, id)?;
-        if !remaining.contains(&project.path) {
-            let next = remaining.into_iter().next().unwrap_or_default();
-            tx.execute(
-                "UPDATE projects SET path = ?1 WHERE id = ?2",
-                params![next, id],
+        crate::write_scope::run(&self.connection, |tx| {
+            let project = ensure_active(tx, id)?;
+            let removed = tx.execute(
+                "DELETE FROM project_checkouts WHERE project_id = ?1 AND path = ?2",
+                params![id, &normalized],
             )?;
-        }
-        tx.commit()?;
-        self.show_project(id)
+            // A stale primary path that an older version left behind counts as registered:
+            // unregistering it clears it below.
+            if removed == 0 && project.path != normalized {
+                return Err(Error::CheckoutNotRegistered(project.name));
+            }
+            // `path` names the primary checkout and must stay one of `paths`: move it to a
+            // remaining checkout, or clear it when the last one is gone.
+            let remaining = paths(tx, id)?;
+            if !remaining.contains(&project.path) {
+                let next = remaining.into_iter().next().unwrap_or_default();
+                tx.execute(
+                    "UPDATE projects SET path = ?1 WHERE id = ?2",
+                    params![next, id],
+                )?;
+            }
+            find(tx, id)
+        })
     }
 
     pub fn resolve_project(&self, directory: &std::path::Path) -> Result<Option<Project>, Error> {
