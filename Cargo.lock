@@ -5593,6 +5593,8 @@ name = "ticketd-test-support"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "serde_json",
  "tempfile",
  "ticketd-chat-host",
  "ticketd-core",

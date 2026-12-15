@@ -17,12 +17,14 @@ workspace = true
 
 [features]
 # Fixture dependencies are enabled only by the tests that use them.
-chat = ["dep:async-trait", "dep:ticketd-chat-host", "dep:tokio"]
-source = ["dep:ticketd-core"]
+chat = ["dep:async-trait", "dep:serde_json", "dep:ticketd-chat-host", "dep:ticketd-core", "dep:tokio"]
+source = ["dep:chrono", "dep:serde_json", "dep:ticketd-core"]
 workspace = ["dep:tempfile"]
 
 [dependencies]
 async-trait = { version = "0.1", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"], optional = true }
+serde_json = { version = "1", optional = true }
 tempfile = { version = "3", optional = true }
 ticketd-chat-host = { workspace = true, features = ["test-support"], optional = true }
 ticketd-core = { workspace = true, optional = true }
