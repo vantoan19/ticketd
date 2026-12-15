@@ -6569,7 +6569,7 @@ impl Supervisor {
         let live = self.live();
         self.board
             .report(&self.chat_id, self.number, Some(live.clone()));
-        self.publish_live(live);
+        self.views.publish_live(live);
     }
 
     /// Publishes history and changes to live state since the last call.
