@@ -1,3 +1,28 @@
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "activity_search_fts",
+        "a search index derived from Activity briefs",
+        Unchanged,
+    ),
+    Table::omitted(
+        "plan_graph_fts",
+        "a search index derived from Plans",
+        Unchanged,
+    ),
+    Table::omitted(
+        "ticket_graph_fts",
+        "a search index derived from tickets",
+        Unchanged,
+    ),
+    Table::omitted(
+        "ticket_search_fts",
+        "a search index derived from tickets",
+        Unchanged,
+    ),
+]);
+
 #[derive(Debug, Serialize)]
 pub struct TicketWithUpdate {
     pub ticket: crate::Ticket,

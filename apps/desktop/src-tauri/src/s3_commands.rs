@@ -485,3 +485,13 @@ mod tests {
         assert!(check_bucket("-bucket").is_err());
     }
 }
+
+command_family![
+    s3_profiles,
+    s3_choose_cli,
+    s3_identity,
+    s3_sign_in,
+    s3_buckets,
+    sync_connect_s3,
+    s3_folder_links,
+];

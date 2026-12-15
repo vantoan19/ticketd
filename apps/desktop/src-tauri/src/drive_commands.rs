@@ -390,3 +390,19 @@ pub fn cancel_drive_selection(
     }
     Ok(())
 }
+
+command_family![
+    drive_configuration,
+    drive_reference,
+    drive_uploaded_copy_status,
+    check_drive_reference,
+    recover_drive_reference,
+    select_drive_files,
+    select_drive_upload_folder,
+    attachment_upload_destination,
+    set_attachment_upload_destination,
+    begin_attachment_upload,
+    check_drive_upload,
+    open_drive_upload,
+    cancel_drive_selection,
+];

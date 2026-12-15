@@ -1,3 +1,15 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported_with_omissions(
+    "attachment_merges",
+    "source_id, target_id, revision_id, previous_revision, frozen_revision, uploaded_at, tags, created_at, undone_at",
+    &[(
+        "request_id",
+        "an operation receipt used to make merge retries idempotent",
+    )],
+    Moves,
+).legacy_export_order(6)]);
+
 use std::fs;
 
 use super::{

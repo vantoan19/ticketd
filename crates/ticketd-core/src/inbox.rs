@@ -1,3 +1,21 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported(
+        "inbox_entries",
+        "id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent",
+        Moves,
+    )
+    .legacy_export_order(36),
+    Table::exported("ticket_follows", "person, ticket_id", Moves).legacy_export_order(34),
+    Table::exported(
+        "ticket_reminders",
+        "person, ticket_id, due_at, delivered",
+        Moves,
+    )
+    .legacy_export_order(35),
+]);
+
 use crate::{Error, Workspace};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -91,6 +109,16 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
 pub(crate) fn migrate_reminders(tx: &Transaction<'_>) -> Result<(), Error> {
     tx.execute_batch("CREATE TABLE ticket_reminders (person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), due_at TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(person, ticket_id));")?;
     Ok(())
+}
+
+pub(crate) fn is_acting_local_person(connection: &Connection) -> Result<bool, Error> {
+    let local: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person')
+            AND NOT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'origin_command_line')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(local && crate::events::actor(connection)?.is_none())
 }
 
 pub(crate) fn record(
@@ -190,8 +218,8 @@ fn store_reminder(
 }
 
 impl Workspace {
-    /// Marks this connection as the local person's own hands (the desktop):
-    /// their unattributed changes create no inbox entries for themselves.
+    /// Marks this connection as the local person using the desktop.
+    /// Their unattributed changes skip their Inbox and mark their own Plan updates read.
     pub fn act_as_local_person(&mut self) -> Result<(), Error> {
         self.connection
             .execute_batch("CREATE TEMP TABLE IF NOT EXISTS acting_person (x INTEGER)")?;

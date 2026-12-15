@@ -22,6 +22,55 @@
 //! short savepoint afterwards, so no network call happens while the database
 //! is locked.
 
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported_with_omissions(
+        "external_duplicate_targets",
+        "ticket_id, provider, external_id, locator, display",
+        &[
+            (
+                "url",
+                "the target's viewer address, as documented in docs/contracts/export.md",
+            ),
+            (
+                "last_known",
+                "its last-known flag, as documented in docs/contracts/export.md",
+            ),
+        ],
+        Moves,
+    ).legacy_export_order(49),
+    Table::exported(
+        "external_identities",
+        "ticket_id, provider, external_id, locator, display, url, origin, linked_at, partition, provider_name, provider_icon_svg, repository",
+        Moves,
+    ).legacy_export_order(46),
+    Table::exported(
+        "external_ownership",
+        "ticket_id, authority, changed_at",
+        Moves,
+    ).legacy_export_order(47),
+    Table::exported_with_omissions(
+        "source_sync",
+        "ticket_id, state_category, state_name, external_updated_at, last_refreshed_at, last_attempt_at, last_error_code, last_error_message, conversation_updated_at, failing_since, external_author, external_created_at",
+        &[
+            (
+                "discovery_matches",
+                "membership depends on the local connection's settings",
+            ),
+            (
+                "conversation_error_code",
+                "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
+            ),
+            (
+                "conversation_error_message",
+                "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
+            ),
+        ],
+        Moves,
+    ).legacy_export_order(48),
+]);
+
 use super::configured_storage::{self, Tracked, tracked};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},

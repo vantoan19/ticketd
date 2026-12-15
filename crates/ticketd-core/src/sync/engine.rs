@@ -4,6 +4,22 @@
 //! Nothing here deletes a record, and a failing storage call ends the run with
 //! everything still marked for the next one.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "sync_conflicts",
+        "device-local Workspace sync state",
+        Unchanged,
+    ),
+    Table::omitted("sync_files", "device-local Workspace sync state", Unchanged),
+    Table::omitted(
+        "sync_notices",
+        "device-local Workspace sync state",
+        Unchanged,
+    ),
+]);
+
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},

@@ -74,6 +74,170 @@ impl FailureKind {
 }
 
 impl Error {
+    /// The specific error variant for structured diagnostics. Recovery still uses `kind`.
+    pub fn diagnostic_name(&self) -> &'static str {
+        match self {
+            Self::ActivityNotFound(_) => "activity_not_found",
+            Self::AlreadyLocal(_) => "already_local",
+            Self::AmbiguousProject(_) => "ambiguous_project",
+            Self::Attachment(_) => "attachment",
+            Self::AutomationAgentInUse(_) => "automation_agent_in_use",
+            Self::AutomationAgentNotFound(_) => "automation_agent_not_found",
+            Self::AutomationNotFound(_) => "automation_not_found",
+            Self::AutomationRun(_) => "automation_run",
+            Self::AutomationRunAutomationDeleted => "automation_run_automation_deleted",
+            Self::AutomationRunNotFound(_) => "automation_run_not_found",
+            Self::AutomationUnfinished(_) => "automation_unfinished",
+            Self::Backup(_) => "backup",
+            Self::BatchNamed { .. } => "batch_named",
+            Self::BatchOperation { .. } => "batch_operation",
+            Self::Chat(_) => "chat",
+            Self::ChatJournal(_) => "chat_journal",
+            Self::ChatJournalBackupRecovery { .. } => "chat_journal_backup_recovery",
+            Self::ChatJournalUnavailable { .. } => "chat_journal_unavailable",
+            Self::ChatNotFound(_) => "chat_not_found",
+            Self::ChatSubmissionUnresolved(_) => "chat_submission_unresolved",
+            Self::ChatTrashed(_) => "chat_trashed",
+            Self::CheckoutNotRegistered(_) => "checkout_not_registered",
+            Self::CheckoutTaken(_) => "checkout_taken",
+            Self::ConflictingActivitySupport => "conflicting_activity_support",
+            Self::ConnectSourceChanged => "connect_source_changed",
+            Self::Database(_) => "database",
+            Self::DependencyCycle { .. } => "dependency_cycle",
+            Self::DependencyReviewChanged => "dependency_review_changed",
+            Self::DependencyReviewMode(_) => "dependency_review_mode",
+            Self::DependencySelf(_) => "dependency_self",
+            Self::DevWorkspaceMigrationBlocked { .. } => "dev_workspace_migration_blocked",
+            Self::Directory(_) => "directory",
+            Self::DocumentChanged(_) => "document_changed",
+            Self::DocumentNotFound(_) => "document_not_found",
+            Self::DocumentTrashed(_) => "document_trashed",
+            Self::Drive(_) => "drive",
+            Self::DuplicateCanonicalUnresolved(_) => "duplicate_canonical_unresolved",
+            Self::DuplicateCycle => "duplicate_cycle",
+            Self::DuplicateDependencies => "duplicate_dependencies",
+            Self::DuplicateNeedsCanonical => "duplicate_needs_canonical",
+            Self::EmptyActivityBrief => "empty_activity_brief",
+            Self::EmptyPlanName => "empty_plan_name",
+            Self::EmptyProject => "empty_project",
+            Self::EmptyRequestId => "empty_request_id",
+            Self::EmptyTag => "empty_tag",
+            Self::EmptyTitle => "empty_title",
+            Self::EvidenceNotFound(_) => "evidence_not_found",
+            Self::ExternalContent { .. } => "external_content",
+            Self::ExternalStatus { .. } => "external_status",
+            Self::FileExists(_) => "file_exists",
+            Self::FixedInstructionsTitle => "fixed_instructions_title",
+            Self::InboxEntryNotFound(_) => "inbox_entry_not_found",
+            Self::InstalledWorkspaceUnavailable { .. } => "installed_workspace_unavailable",
+            Self::InstructionTargetChanged => "instruction_target_changed",
+            Self::InstructionsRequireDesktop => "instructions_require_desktop",
+            Self::InvalidAutomation(_) => "invalid_automation",
+            Self::InvalidAutomationAgent(_) => "invalid_automation_agent",
+            Self::InvalidBatch(_) => "invalid_batch",
+            Self::InvalidChatLinkTarget(_) => "invalid_chat_link_target",
+            Self::InvalidCheckoutPath => "invalid_checkout_path",
+            Self::InvalidEvidence(_) => "invalid_evidence",
+            Self::InvalidGraphRequest(_) => "invalid_graph_request",
+            Self::InvalidHierarchy => "invalid_hierarchy",
+            Self::InvalidInstructionMode(_) => "invalid_instruction_mode",
+            Self::InvalidProjectRemote => "invalid_project_remote",
+            Self::InvalidReminderTime(_) => "invalid_reminder_time",
+            Self::InvalidTag { .. } => "invalid_tag",
+            Self::InvalidTicketTagDescription { .. } => "invalid_ticket_tag_description",
+            Self::InvalidTicketTagGlyph => "invalid_ticket_tag_glyph",
+            Self::InvalidTicketTagGroupName { .. } => "invalid_ticket_tag_group_name",
+            Self::InvalidTicketTagImage => "invalid_ticket_tag_image",
+            Self::InvalidTicketTagMove => "invalid_ticket_tag_move",
+            Self::InvalidTicketTagMoveChoices => "invalid_ticket_tag_move_choices",
+            Self::LegacyEffortWorkspace => "legacy_effort_workspace",
+            Self::Migration { .. } => "migration",
+            Self::MissingRelatedTicket => "missing_related_ticket",
+            Self::NewerSchema(_) => "newer_schema",
+            Self::UnknownWorkspaceMigration(_) => "unknown_workspace_migration",
+            Self::NoCheckoutFolder(_) => "no_checkout_folder",
+            Self::NoDataDirectory => "no_data_directory",
+            Self::NoReminder(_) => "no_reminder",
+            Self::NotFound(_) => "not_found",
+            Self::NotSynchronized(_) => "not_synchronized",
+            Self::NotWorkflowGuide(_) => "not_workflow_guide",
+            Self::Path(_) => "path",
+            Self::PlanArchived => "plan_archived",
+            Self::PlanNameTooLong(_) => "plan_name_too_long",
+            Self::PlanNotFound(_) => "plan_not_found",
+            Self::PreMigrationBackup { .. } => "pre_migration_backup",
+            Self::ProjectAlreadyHasRemote(_) => "project_already_has_remote",
+            Self::ProjectArchived(_) => "project_archived",
+            Self::ProjectCheckoutRequired(_) => "project_checkout_required",
+            Self::ProjectNotFound(_) => "project_not_found",
+            Self::ProjectRemoteRequired(_) => "project_remote_required",
+            Self::ProjectRemoteTaken { .. } => "project_remote_taken",
+            Self::ProjectSourceHostMismatch { .. } => "project_source_host_mismatch",
+            Self::ProjectSourceNotConnected { .. } => "project_source_not_connected",
+            Self::Publication(_) => "publication",
+            Self::RelationshipSelfLink => "relationship_self_link",
+            Self::Remote(_) => "remote",
+            Self::RequestConflict(_) => "request_conflict",
+            Self::Restore { .. } => "restore",
+            Self::RestoreInstalled { .. } => "restore_installed",
+            Self::RestoreLock { .. } => "restore_lock",
+            Self::ReviewSameTicket => "review_same_ticket",
+            Self::SafetyCopy { .. } => "safety_copy",
+            Self::Serialization(_) => "serialization",
+            Self::SnoozeNotLater { .. } => "snooze_not_later",
+            Self::Source(_) => "source",
+            Self::SourceAvailable { .. } => "source_available",
+            Self::SourceRepositoryNotListed(_) => "source_repository_not_listed",
+            Self::Sync(_) => "sync",
+            Self::SyncFile(_) => "sync_file",
+            Self::SyncFileIdentityCollision => "sync_file_identity_collision",
+            Self::SyncReviewChanged => "sync_review_changed",
+            Self::TagBecameGroupChoice => "tag_became_group_choice",
+            Self::TicketChanged(_) => "ticket_changed",
+            Self::TicketTagGroupNameTaken(_) => "ticket_tag_group_name_taken",
+            Self::TicketTagGroupNotFound => "ticket_tag_group_not_found",
+            Self::TicketTagGroupOrderChanged => "ticket_tag_group_order_changed",
+            Self::TicketTagGroupRenamed(_) => "ticket_tag_group_renamed",
+            Self::TicketTagGroupRestoreConflict(_) => "ticket_tag_group_restore_conflict",
+            Self::TicketTagGroupValueChanged(_) => "ticket_tag_group_value_changed",
+            Self::TicketTagMoveMembershipChanged => "ticket_tag_move_membership_changed",
+            Self::TicketTagMoveReviewChanged => "ticket_tag_move_review_changed",
+            Self::TicketTagMoveUndoChanged(_) => "ticket_tag_move_undo_changed",
+            Self::TicketTagNameTaken(_) => "ticket_tag_name_taken",
+            Self::TicketTagNotFound => "ticket_tag_not_found",
+            Self::TicketTagNotInGroup => "ticket_tag_not_in_group",
+            Self::TitleNotOneLine => "title_not_one_line",
+            Self::TitleTooLong(_) => "title_too_long",
+            Self::TopicInstructionsAlreadyExist { .. } => "topic_instructions_already_exist",
+            Self::Trashed(_) => "trashed",
+            Self::UnknownInstructionTopic(_) => "unknown_instruction_topic",
+            Self::UploadLimit { .. } => "upload_limit",
+            Self::WorkspaceUnavailable { .. } => "workspace_unavailable",
+            Self::Worktree(_) => "worktree",
+            Self::WorktreeSelectionRequired => "worktree_selection_required",
+        }
+    }
+
+    /// The stable failure code sent to the desktop interface.
+    pub fn bridge_code(&self) -> &'static str {
+        match self {
+            Self::BatchOperation { .. } => "batch_operation",
+            Self::DependencyReviewChanged
+            | Self::SyncReviewChanged
+            | Self::TicketTagMoveMembershipChanged
+            | Self::TicketTagMoveReviewChanged => "review_changed",
+            Self::DependencyReviewMode(_) => "review_mode",
+            Self::InvalidProjectRemote => "invalid_project_remote",
+            Self::ProjectRemoteTaken { .. } => "project_remote_taken",
+            Self::ProjectCheckoutRequired(_) => "project_checkout_required",
+            Self::SourceRepositoryNotListed(_) => "source_repository_not_listed",
+            Self::ProjectSourceHostMismatch { .. } => "project_source_host_mismatch",
+            Self::Source(error) => error.code(),
+            Self::Publication(error) => error.code(),
+            other => other.kind().code(),
+        }
+    }
+
     /// The kind of this failure. A batch or a reopen reports the kind of its cause.
     pub fn kind(&self) -> FailureKind {
         match self {
@@ -250,6 +414,7 @@ impl Error {
             | Self::SyncFileIdentityCollision
             | Self::Sync(_)
             | Self::NewerSchema(_)
+            | Self::UnknownWorkspaceMigration(_)
             | Self::DevWorkspaceMigrationBlocked { .. }
             | Self::ChatJournal(_) => FailureKind::Failed,
         }
@@ -369,6 +534,24 @@ mod tests {
             FailureKind::TooLarge
         );
         assert_eq!(Error::EmptyTitle.kind(), FailureKind::Failed);
+    }
+
+    #[test]
+    fn diagnostic_names_distinguish_errors_that_share_the_same_recovery() {
+        let title = Error::EmptyTitle;
+        let brief = Error::EmptyActivityBrief;
+        assert_eq!(title.bridge_code(), "failed");
+        assert_eq!(brief.bridge_code(), "failed");
+        assert_eq!(title.diagnostic_name(), "empty_title");
+        assert_eq!(brief.diagnostic_name(), "empty_activity_brief");
+
+        let batch = Error::BatchOperation {
+            index: 0,
+            source: Box::new(title),
+        };
+        assert_eq!(batch.bridge_code(), "batch_operation");
+        assert_eq!(batch.kind().code(), "failed");
+        assert_eq!(batch.diagnostic_name(), "batch_operation");
     }
 
     #[test]

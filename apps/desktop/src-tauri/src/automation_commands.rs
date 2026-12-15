@@ -370,3 +370,33 @@ pub fn set_start_at_login(app: AppHandle, enabled: bool) -> Result<(), String> {
     }
     .map_err(|error| error.to_string())
 }
+
+command_family![
+    automation_agent_list,
+    automation_agent_defaults,
+    automation_agent_create,
+    automation_agent_update,
+    automation_agent_delete,
+    automation_list,
+    automation_create,
+    automation_create_example,
+    automation_duplicate,
+    automation_update,
+    automation_delete,
+    automation_set_enabled,
+    automation_run_list,
+    automation_run_list_all,
+    automation_text_preview,
+    automation_run_get,
+    automation_run_stop,
+    automation_run_again,
+    automation_run_now,
+    automation_run_dismiss,
+    automation_run_taken_over_in,
+    automation_run_list_for_ticket,
+    automation_stop_and_turn_off,
+    automation_runs_at_once,
+    set_automation_runs_at_once,
+    start_at_login,
+    set_start_at_login,
+];

@@ -37,6 +37,14 @@
 //! compare-and-set on the stored status, in one write transaction that holds no
 //! network call.
 
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "publication_attempts",
+    "id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, failure_code, failure_message, external_id, locator, display, url, partition, destination_host, destination_site_unconfirmed",
+    Moves,
+).legacy_export_order(53)]);
+
 use std::{collections::BTreeMap, fs::File};
 
 use fs2::FileExt;
@@ -1286,7 +1294,7 @@ impl Workspace {
                         Err(error) => {
                             tracing::warn!(
                                 source_id = %started.source.saved.id,
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 "could not lock a publication before dispatch"
                             );
                             Err(SourceError::NotSent(
@@ -1536,7 +1544,7 @@ impl Workspace {
             Err(error) => {
                 tracing::warn!(
                     source_id = %started.source.saved.id,
-                    error_kind = error.kind().code(),
+                    error_kind = error.diagnostic_name(),
                     "could not claim a publication before dispatch"
                 );
                 Err(SourceError::NotSent(

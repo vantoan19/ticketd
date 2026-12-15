@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "attachment_revisions",
+    "attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, author, label, replaced_at, expired_at",
+    Moves,
+).legacy_export_order(5)]);
+
 use std::{
     fs::{self, File},
     io::{Seek, SeekFrom},

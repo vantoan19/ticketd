@@ -12,6 +12,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+ticketd-remote-storage.workspace = true
+ticketd-s3.workspace = true
 ticketd-source-sdk.workspace = true
 aho-corasick = "1"
 percent-encoding = "2.3"
@@ -36,9 +38,6 @@ regex = "1"
 base64 = "0.23"
 png = "0.18"
 saphyr = { version = "0.3", default-features = false }
-aws-sigv4 = { version = "1.6.6", default-features = false, features = ["sign-http", "http1"] }
-aws-credential-types = "1.3.1"
-aws-smithy-runtime-api = "1.22.0"
 quick-xml = "0.42.0"
 zip.workspace = true
 

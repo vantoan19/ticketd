@@ -314,7 +314,7 @@ pub fn persist_capture(
                     },
                 ) {
                     tracing::warn!(
-                        error_kind = error.kind().code(),
+                        error_kind = error.diagnostic_name(),
                         "created document in quick capture but could not link it to the selected plan"
                     );
                     warning = Some(
@@ -908,3 +908,14 @@ mod tests {
         assert!(workspace.attachments(50, 0).unwrap().is_empty());
     }
 }
+
+command_family![
+    set_active_project_context,
+    quick_capture_context,
+    quick_capture_take_pending_open,
+    quick_capture_shortcut_status,
+    quick_capture_hide,
+    quick_capture_set_blur_guard,
+    quick_capture_resize,
+    quick_capture_submit,
+];

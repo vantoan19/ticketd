@@ -1,3 +1,35 @@
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "activity_graph_numbers",
+        "an index derived from Activity text, rebuilt from it",
+        Unchanged,
+    ),
+    Table::omitted(
+        "activity_graph_targets",
+        "an index derived from Activity text, rebuilt from it",
+        Moves,
+    ),
+    Table::exported(
+        "activity_mentions",
+        "activity_id, target_id, passage",
+        Moves,
+    )
+    .legacy_export_order(15),
+    Table::exported("context_mentions", "source_id, target_id, passage", Moves)
+        .legacy_export_order(13),
+    Table::exported(
+        "numeric_mentions",
+        "source_id, activity, reference, passage",
+        Unchanged,
+    )
+    .legacy_export_order(14),
+]);
+
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;

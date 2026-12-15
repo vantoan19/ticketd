@@ -828,3 +828,5 @@ mod tests {
         assert_eq!(fs::read_link(m.system.join(CLI_EXE)).unwrap(), m.bundled);
     }
 }
+
+command_family![check_cli, install_cli, install_cli_in_user_bin,];

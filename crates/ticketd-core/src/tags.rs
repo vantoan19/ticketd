@@ -1,3 +1,10 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("tags", "name", Moves).legacy_export_order(37),
+    Table::exported("ticket_tags", "ticket_id, tag_name", Moves).legacy_export_order(41),
+]);
+
 use rusqlite::{Connection, params};
 
 use crate::write_scope::WriteScope;

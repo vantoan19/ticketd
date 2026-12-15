@@ -5456,9 +5456,6 @@ name = "ticketd-core"
 version = "0.2.0"
 dependencies = [
  "aho-corasick",
- "aws-credential-types",
- "aws-sigv4",
- "aws-smithy-runtime-api",
  "base64 0.23.1",
  "chrono",
  "dbus-secret-service",
@@ -5485,6 +5482,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ticketd-core",
+ "ticketd-remote-storage",
+ "ticketd-s3",
  "ticketd-source-sdk",
  "tokio",
  "tracing",
@@ -5555,6 +5554,37 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-user-notifications",
+]
+
+[[package]]
+name = "ticketd-remote-storage"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ticketd-s3"
+version = "0.2.0"
+dependencies = [
+ "aws-credential-types",
+ "aws-sigv4",
+ "aws-smithy-runtime-api",
+ "base64 0.23.1",
+ "chrono",
+ "percent-encoding",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "ticketd-remote-storage",
+ "tracing",
+ "ureq",
+ "url",
+ "uuid",
 ]
 
 [[package]]

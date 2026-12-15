@@ -105,7 +105,10 @@ function problem(inspection: BackupInspection) {
     case "newer_format":
       return {
         title: "Saved by a newer ticketd",
-        detail: `It uses workspace format ${check.backup_version}; this app reads up to ${check.supported_version}. Update ticketd, then try again.`,
+        detail:
+          check.backup_version === check.supported_version
+            ? "It uses newer Workspace migrations. Update ticketd, then try again."
+            : `It uses workspace format ${check.backup_version}; this app reads up to ${check.supported_version}. Update ticketd, then try again.`,
       };
     case "not_ticketd":
       return {

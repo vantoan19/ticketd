@@ -1,3 +1,15 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("attachment_upload_settings", "id, limit_bytes", Moves).legacy_export_order(3),
+    Table::exported(
+        "attachments",
+        "id, display_name, original_filename, size_bytes, kind, locator, quarantined, added_at, purge_state",
+        Moves,
+    ).legacy_export_order(4),
+    Table::exported("ticket_attachments", "ticket_id, attachment_id", Moves).legacy_export_order(7),
+]);
+
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},

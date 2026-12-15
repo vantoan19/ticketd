@@ -2,6 +2,27 @@
 //! Whether an Automation is on, and where it has read the Workspace event log to,
 //! belong to this device and live beside the record, not in it.
 
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "automation_arrivals",
+        "device-local: whether Workspace sync brought an Automation here switched off",
+        Moves,
+    ),
+    Table::omitted(
+        "automation_device_state",
+        "device-local: whether an Automation is on here, and its place in the event log",
+        Moves,
+    ),
+    Table::exported(
+        "automations",
+        "id, name, definition, trashed, created_at",
+        Moves,
+    )
+    .legacy_export_order(69),
+]);
+
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, params};

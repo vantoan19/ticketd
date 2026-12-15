@@ -1,5 +1,20 @@
 //! The independent, device-local store for accepted Chat observations.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "chat_observation_receipts",
+        "device-local receipts for replaying accepted Chat observations",
+        Unchanged,
+    ),
+    Table::omitted(
+        "chat_workspace_generation",
+        "device-local identity for the independent Chat journal",
+        Unchanged,
+    ),
+]);
+
 use std::{
     borrow::Borrow,
     fs::{File, OpenOptions},
@@ -507,7 +522,7 @@ impl ChatJournalCutoff {
             tracing::info!(
                 accepted_position = self.accepted,
                 wait_ms = started.elapsed().as_millis(),
-                error_kind = result.as_ref().err().map(|error| error.kind().code()),
+                error_kind = result.as_ref().err().map(|error| error.diagnostic_name()),
                 "backup finished waiting for Chat history"
             );
         }

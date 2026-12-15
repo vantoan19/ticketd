@@ -1,3 +1,29 @@
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "document_fts",
+        "a search index derived from Documents",
+        Unchanged,
+    ),
+    Table::exported("document_opens", "sequence, document_id", Unchanged).legacy_export_order(16),
+    Table::exported("document_pins", "document_id", Moves).legacy_export_order(17),
+    Table::exported("document_tags", "document_id, tag_name", Moves).legacy_export_order(18),
+    Table::exported_with_omissions(
+        "documents",
+        "id, title, body, created_at, updated_at, trashed, originating_activity_id, originating_plan_update_id, kept, summary, role, project_id, instruction_mode",
+        &[
+            ("body_heading", "derived from the body"),
+            ("kind", "always 'document'"),
+        ],
+        Moves,
+    ).legacy_export_order(11),
+    Table::exported("entities", "id, kind", Moves).legacy_export_order(10),
+]);
+
 use crate::{DocumentRole, Error, InstructionMode, LibraryTagFilter, TagCollection, Workspace};
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};

@@ -192,3 +192,5 @@ mod tests {
         assert_eq!(backing_up["percent"], 42);
     }
 }
+
+command_family![workspace_upgrade_state,];

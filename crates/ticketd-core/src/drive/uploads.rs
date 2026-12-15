@@ -1,3 +1,12 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "drive_upload_operations",
+    "request_id, attachment_id, operation",
+    Moves,
+)
+.legacy_export_order(2)]);
+
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
