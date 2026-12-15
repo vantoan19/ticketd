@@ -4220,7 +4220,7 @@ impl Supervisor {
 
     fn on_timer(&mut self) {
         let now = Instant::now();
-        if self.views.retry_due(now) {}
+        self.views.clear_expired_retry(now);
         if let Some(opening) = self.opening.take_if(|opening| opening.deadline <= now) {
             if opening.start_claimed.swap(true, Ordering::SeqCst) {
                 // The adapter may still open a process. The opening worker owns its cleanup.

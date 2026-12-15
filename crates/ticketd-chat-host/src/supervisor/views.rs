@@ -85,12 +85,10 @@ impl Views {
         self.retry_history_at
     }
 
-    pub(super) fn retry_due(&mut self, now: Instant) -> bool {
+    pub(super) fn clear_expired_retry(&mut self, now: Instant) {
         if self.retry_history_at.is_some_and(|at| at <= now) {
             self.retry_history_at = None;
-            return true;
         }
-        false
     }
 
     pub(super) fn remember_snapshot(
