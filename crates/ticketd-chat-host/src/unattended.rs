@@ -168,8 +168,8 @@ impl ChatHost {
             }
         };
         agent.send(first).await.map_err(|_| not_sent())?;
-        sent.await.map_err(|_| not_sent())??;
-        let deadline = Instant::now() + time_limit;
+        let saved_at = sent.await.map_err(|_| not_sent())??;
+        let deadline = saved_at + time_limit;
         let confirmations = self.save_confirmations();
         let waiting = async {
             loop {

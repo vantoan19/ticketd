@@ -118,7 +118,7 @@ pub(crate) enum Command {
     },
     SendUnattended {
         text: String,
-        reply: Reply<ChatMessage>,
+        reply: Reply<Instant>,
     },
     Stop(Reply<()>),
     StopOrdinary(Reply<bool>),
@@ -914,7 +914,7 @@ impl Supervisor {
                         self.direct.push_back((input, DirectSend::Auto));
                     }
                 }
-                let _ = reply.send(result);
+                let _ = reply.send(result.map(|_| Instant::now()));
             }
             Command::Send {
                 command_id,
