@@ -304,8 +304,6 @@ pub fn sync_connect_s3(bucket: String, prefix: String, profile: String) -> Outco
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::PoisonError;
-    use ticketd_core::Workspace;
 
     #[test]
     fn a_missing_or_old_cli_is_a_state_with_no_profiles() {
