@@ -5969,6 +5969,9 @@ mod tests {
             release.send(()).unwrap();
         };
         tokio::join!(sending, changed);
+        // The test invoked the command directly. Service admission as the
+        // supervisor loop would before it can send the committed reply.
+        supervisor.wait_for_save().await.unwrap();
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let refused = loop {
