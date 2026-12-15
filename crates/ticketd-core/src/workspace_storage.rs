@@ -110,7 +110,7 @@ pub fn create_workspace_at_format_version(
     SCHEMA.create_workspace_at_format_version(path, version)
 }
 
-fn refresh_cloned_workspace_identity(
+pub(crate) fn refresh_cloned_workspace_identity(
     path: &std::path::Path,
     flags: rusqlite::OpenFlags,
 ) -> Result<(), Error> {

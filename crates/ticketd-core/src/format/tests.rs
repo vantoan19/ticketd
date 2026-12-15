@@ -512,20 +512,14 @@ fn shared_template_file_populates_once_and_clones_identically() {
 
     let first_path = dir.path().join("ws1.sqlite3");
     let second_path = dir.path().join("ws2.sqlite3");
-    SCHEMA
-        .clone_empty_workspace_from_file(
-            &template_path,
-            &first_path,
+    for path in [&first_path, &second_path] {
+        Schema::clone_empty_workspace_from_file(&template_path, path).unwrap();
+        crate::workspace_storage::refresh_cloned_workspace_identity(
+            path,
             rusqlite::OpenFlags::default(),
         )
         .unwrap();
-    SCHEMA
-        .clone_empty_workspace_from_file(
-            &template_path,
-            &second_path,
-            rusqlite::OpenFlags::default(),
-        )
-        .unwrap();
+    }
 
     assert_template_workspace_matches_ladder(&first_path);
     assert_template_workspace_matches_ladder(&second_path);
