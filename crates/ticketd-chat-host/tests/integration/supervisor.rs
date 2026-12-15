@@ -3219,7 +3219,7 @@ async fn a_pending_open_blocks_both_resume_paths_until_late_cleanup_finishes() {
     assert!(f.fake.opens().is_empty());
 
     f.storage_up.store(false, Ordering::SeqCst);
-    assert!(f.host.resume_queue(&f.chat.id).await.is_err());
+    let storage_failure = f.host.resume_queue(&f.chat.id).await.unwrap_err();
     f.storage_up.store(true, Ordering::SeqCst);
 
     // Both commands reach the same supervisor before it records the hold.
@@ -3231,10 +3231,14 @@ async fn a_pending_open_blocks_both_resume_paths_until_late_cleanup_finishes() {
         Poll::Ready(())
     })
     .await;
-    assert!(matches!(
-        explicit.await,
-        Err(HostError::PermissionRestartCleanupUnconfirmed)
-    ));
+    let explicit = explicit.await;
+    assert!(
+        matches!(
+            explicit,
+            Err(HostError::PermissionRestartCleanupUnconfirmed)
+        ),
+        "after storage failure {storage_failure:?}, explicit resume returned {explicit:?}"
+    );
     queue.await.unwrap();
     settle().await;
     assert!(f.fake.opens().is_empty());

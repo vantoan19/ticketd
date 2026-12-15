@@ -2048,6 +2048,13 @@ impl Supervisor {
             return;
         }
         if let Err(error) = self.chat_for_resume().await {
+            let error = if matches!(error, HostError::Working)
+                && self.lifecycle.has_pending_open_cleanup(&self.chat_id)
+            {
+                HostError::PermissionRestartCleanupUnconfirmed
+            } else {
+                error
+            };
             let _ = reply.send(Err(error));
             return;
         }
@@ -2104,10 +2111,13 @@ impl Supervisor {
     async fn chat_for_resume(&mut self) -> Result<Chat, HostError> {
         let chat_id = self.chat_id.clone();
         let result = self
-            .read_workspace_bounded(move |core| core.chat(&chat_id))
+            .read_workspace_command(move |core| core.chat(&chat_id))
             .await;
         self.lifecycle.serving()?;
-        let chat = result.ok_or(HostError::Working)??;
+        if self.workspace_generation != self.lifecycle.workspace_generation() {
+            return Err(HostError::Working);
+        }
+        let chat = result?;
         if chat.trashed {
             return Err(Error::ChatTrashed(chat.id).into());
         }
