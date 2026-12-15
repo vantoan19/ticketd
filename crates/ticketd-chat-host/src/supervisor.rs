@@ -776,7 +776,8 @@ impl Supervisor {
                     // Dropping the handoff while Off lets the opening worker close
                     // the late runtime. Other completions wait for storage recovery.
                     if !self.shutting_down {
-                        self.turn_span().in_scope(|| self.on_opened(opened));
+                        let span = self.turn_span();
+                        self.on_opened(opened).instrument(span).await;
                     }
                 }
                 (request, committed, snapshot) = self.views.next_attach() => {
@@ -2353,7 +2354,7 @@ impl Supervisor {
                 return None;
             }
             tokio::select! {
-                Some(opened) = self.finished_open.recv() => self.on_opened(opened),
+                Some(opened) = self.finished_open.recv() => self.on_opened(opened).await,
                 Some(done) = self.finished.recv() => self.on_done(done),
                 () = sleep_until(deadline) => break,
             }
@@ -3399,7 +3400,7 @@ impl Supervisor {
         }
     }
 
-    fn on_opened(&mut self, opened: FinishedOpen) {
+    async fn on_opened(&mut self, opened: FinishedOpen) {
         let FinishedOpen {
             generation,
             result,
@@ -3484,59 +3485,28 @@ impl Supervisor {
                 Ok(())
             }
             Err(problem) => {
-                // A handoff can arrive during the open, remain queued across retries,
-                // or be explicitly resent after uncertain delivery.
-                let can_open_fresh = problem.kind == crate::ProblemKind::NativeHistoryUnavailable
+                let native_only = self.native_history_only();
+                if problem.kind == crate::ProblemKind::NativeHistoryUnavailable
                     && opening.origin == ChatSessionOrigin::NativeResume
                     && !self.permissions.restart_pending()
-                    && matches!(
-                        self.core(|core| {
-                            if let Some(input) = &self.resend
-                                && core.is_review_handoff(&input.id)?
-                            {
-                                return Ok(true);
-                            }
-                            core.has_queued_review_handoff(&self.chat_id)
-                        }),
-                        Ok(false)
-                    );
-                if can_open_fresh
-                    && self.native_history_only()
-                    && let Ok(chat) = self.core(|core| core.chat(&self.chat_id))
+                    && !self.closing
+                    && let Some(chat) = self.fresh_fallback_chat(native_only).await
                 {
+                    let preamble = if native_only { None } else { opening.preamble };
                     self.open(
                         &chat,
                         SessionStart::New,
                         ChatSessionOrigin::New,
-                        None,
+                        preamble,
                         opening.reply,
                     );
                     // Schedule the replacement before staging the notice. The
                     // supervisor observes the notice before processing the new runtime.
-                    self.notice(
-                        "The harness could not resume its history. The Chat will continue in a new session.".to_owned(),
-                    );
-                    return;
-                }
-                // A take-over: Codex records a thread id when it starts one but keeps nothing until
-                // the first turn runs, so a Chat whose session never completed a turn (a run
-                // taken over early) has nothing to resume: open a fresh session, with
-                // the same reply, rather than a dead Chat (#387 6A1).
-                if can_open_fresh
-                    && self.unattended.is_none()
-                    && self
-                        .core(|core| core.chat_ran_an_automation_agent(&self.chat_id))
-                        .unwrap_or(false)
-                    && self.never_completed_a_turn()
-                    && let Ok(chat) = self.core(|core| core.chat(&self.chat_id))
-                {
-                    self.open(
-                        &chat,
-                        SessionStart::New,
-                        ChatSessionOrigin::New,
-                        opening.preamble,
-                        opening.reply,
-                    );
+                    if native_only {
+                        self.notice(
+                            "The harness could not resume its history. The Chat will continue in a new session.".to_owned(),
+                        );
+                    }
                     return;
                 }
                 self.pause(ChatProblem::OpenFailed {
@@ -3551,17 +3521,44 @@ impl Supervisor {
         }
     }
 
-    /// Whether no turn of this Chat ever completed, so the harness may have kept nothing.
-    /// Unreadable counts as having completed one.
-    fn never_completed_a_turn(&self) -> bool {
-        const SCAN: usize = 200;
-        self.core(|core| core.chat_snapshot(&self.chat_id, SCAN))
-            .is_ok_and(|snapshot| {
-                !snapshot.earlier
-                    && !snapshot.items.iter().any(|item| {
-                        matches!(item, ticketd_core::ChatItem::Turn(turn) if turn.state == ChatTurnState::Completed)
-                    })
+    async fn fresh_fallback_chat(&mut self, native_only: bool) -> Option<Chat> {
+        if !native_only && self.unattended.is_some() {
+            return None;
+        }
+        let chat_id = self.chat_id.clone();
+        let resend = self.resend.as_ref().map(|input| input.id.clone());
+        self.read_queue_workspace(move |core| {
+            core.read(|core| {
+                // A queued or resent review handoff must keep its native history.
+                if let Some(resend) = &resend
+                    && core.is_review_handoff(resend)?
+                {
+                    return Ok(None);
+                }
+                if core.has_queued_review_handoff(&chat_id)? {
+                    return Ok(None);
+                }
+                if !native_only {
+                    // Codex can identify a session before it saves a first turn.
+                    // After an early Automation takeover, there may be no history to resume.
+                    if !core.chat_ran_an_automation_agent(&chat_id)? {
+                        return Ok(None);
+                    }
+                    let snapshot = core.chat_snapshot(&chat_id, SNAPSHOT_ITEMS)?;
+                    if snapshot.earlier
+                        || snapshot.items.iter().any(|item| {
+                            matches!(item, ChatItem::Turn(turn) if turn.state == ChatTurnState::Completed)
+                        })
+                    {
+                        return Ok(None);
+                    }
+                }
+                Ok(Some(core.chat(&chat_id)?))
             })
+        })
+        .await
+        .and_then(Result::ok)
+        .flatten()
     }
 
     /// Maps what the adapter observed about one submission to core observations. An
@@ -5847,7 +5844,7 @@ mod tests {
         supervisor.open(chat, SessionStart::New, ChatSessionOrigin::New, None, None);
         let opened = supervisor.finished_open.recv().await.unwrap();
         let generation = opened.generation;
-        supervisor.on_opened(opened);
+        supervisor.on_opened(opened).await;
         generation
     }
 
@@ -6975,7 +6972,7 @@ mod tests {
         let (reply, result) = oneshot::channel();
         supervisor.resume(ResumeMode::Native, reply).await;
         let opened = supervisor.finished_open.recv().await.unwrap();
-        supervisor.on_opened(opened);
+        supervisor.on_opened(opened).await;
         result.await.unwrap().unwrap();
         assert_eq!(fake.opens().len(), 2);
     }
