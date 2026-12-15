@@ -6,6 +6,8 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createMockChatClient } from "@/features/chats/mock-client";
@@ -167,25 +169,56 @@ it("changes the default, retries the named sign-in, and returns focus after remo
       <CodexSystemLogin agent={codex} checkAgain={vi.fn()} />
     </ChatClientContext.Provider>,
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Make Work the default" }),
-  );
+  const actions = await screen.findByRole("button", {
+    name: "Actions for Work",
+  });
+  actions.focus();
+  fireEvent.keyDown(actions, { key: "ArrowDown" });
+  const makeDefault = await screen.findByRole("menuitem", {
+    name: "Make default",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(makeDefault));
+  fireEvent.keyDown(makeDefault, { key: "Enter" });
   await screen.findByText("Work is the default for new Chats.");
   expect(setDefault).toHaveBeenCalledWith(work.id);
+  await waitFor(() => expect(document.activeElement).toBe(actions));
+
+  fireEvent.keyDown(actions, { key: "ArrowDown" });
   fireEvent.click(
-    screen.getByRole("button", { name: "Sign in again for Work" }),
+    await screen.findByRole("menuitem", { name: "Sign in again" }),
   );
   await screen.findByText("Sign-in canceled.");
   fireEvent.click(
     screen.getByRole("button", { name: "Retry sign-in for Work" }),
   );
-  await screen.findByRole("button", { name: "Sign in again for Work" });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Retry sign-in for Work" }),
+    ).toBeNull(),
+  );
   expect(signIn.mock.calls.map((call) => call[3])).toEqual([work.id, work.id]);
-  fireEvent.click(screen.getByRole("button", { name: "Remove Work" }));
-  expect(
-    await screen.findByRole("alertdialog", { name: "Remove Work?" }),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
+  fireEvent.keyDown(actions, { key: "ArrowDown" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Remove account" }),
+  );
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Remove Work?",
+  });
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
+  fireEvent.click(cancel);
+  await waitFor(() => expect(document.activeElement).toBe(actions));
+  expect(remove).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(actions, { key: "ArrowDown" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Remove account" }),
+  );
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Remove account",
+    }),
+  );
   await screen.findByText("Work removed.");
   expect(remove).toHaveBeenCalledWith(work.id);
   expect(screen.queryByText("Work")).toBeNull();

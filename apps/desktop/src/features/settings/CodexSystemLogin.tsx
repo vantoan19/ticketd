@@ -1,9 +1,18 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Plus, Trash2, UserRound } from "lucide-react";
+import { useEffect, useId, useRef, useState, type Ref } from "react";
+import { Ellipsis, LogIn, Plus, Star, Trash2, UserRound } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   describeFailure,
   type FailureDescription,
@@ -32,6 +41,9 @@ import {
 } from "./layout/SettingsList";
 import { SettingsSection } from "./layout/SettingsSection";
 
+const accountRowLayout =
+  "flex-wrap [&>.settings-list-row-main]:min-w-28 [&>.settings-list-row-trailing]:ml-auto";
+
 export function CodexSystemLogin({
   agent,
   checkAgain,
@@ -51,13 +63,12 @@ export function CodexSystemLogin({
   const namedUsage = useAgentUsage(checks.harnesses, false);
   const [defaultAccount, setDefaultAccount] = useState<string | null>();
   const [savingDefault, setSavingDefault] = useState(false);
-  const [removal, setRemoval] = useState<string>();
   const [removing, setRemoving] = useState(false);
-  const [removeFailure, setRemoveFailure] = useState<FailureDescription>();
   const [listFailed, setListFailed] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addedMessage, setAddedMessage] = useState("");
   const addButton = useRef<HTMLButtonElement>(null);
+  const systemActions = useRef<HTMLButtonElement>(null);
   const accountButtons = useRef(new Map<string, HTMLButtonElement>());
   const installed = Boolean(agent);
   async function refreshAccounts() {
@@ -126,12 +137,9 @@ export function CodexSystemLogin({
         profiles.filter((profile) => profile.id !== account.id),
       );
       setDefaultAccount((id) => (id === account.id ? null : id));
-      setRemoval(undefined);
       setAddedMessage(`${account.name} removed.`);
       const next = accounts[index + 1] ?? accounts[index - 1];
       (next ? accountButtons.current.get(next.id) : addButton.current)?.focus();
-    } catch (reason) {
-      setRemoveFailure(describeFailure(reason, "remove the Codex account"));
     } finally {
       setRemoving(false);
     }
@@ -158,23 +166,23 @@ export function CodexSystemLogin({
           ? "Sign in"
           : "Check again";
 
-  const defaultControl = (account: CodexAccount | null) => {
+  const defaultAction = (account: CodexAccount | null) => {
     const id = account?.id ?? null;
-    return defaultAccount === id ? (
-      <StatusLabel tone="neutral">Default</StatusLabel>
-    ) : (
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-label={`Make ${account?.name ?? "System login"} the default`}
-        disabled={savingDefault || removing || defaultAccount === undefined}
-        onClick={() => void chooseDefault(account)}
+    const isDefault = defaultAccount === id;
+    return (
+      <DropdownMenuItem
+        disabled={
+          isDefault || savingDefault || removing || defaultAccount === undefined
+        }
+        reason={isDefault ? "Already the default" : undefined}
+        onSelect={() => void chooseDefault(account)}
       >
+        <Star aria-hidden />
         Make default
-      </Button>
+      </DropdownMenuItem>
     );
   };
+  const systemMenu = button === "Sign in again";
 
   return (
     <SettingsSection
@@ -199,12 +207,18 @@ export function CodexSystemLogin({
     >
       <SettingsList>
         <SettingsRow
+          className={accountRowLayout}
           leading={
             <SettingsRowTile>
               <UserRound />
             </SettingsRowTile>
           }
-          title="System login"
+          title={
+            <AccountTitle
+              name="System login"
+              isDefault={defaultAccount === null}
+            />
+          }
           description={
             <>
               <span role="status">{message}</span>
@@ -217,7 +231,10 @@ export function CodexSystemLogin({
             </>
           }
           detail={
-            <StatusLabel tone={busy ? "neutral" : (line?.tone ?? "neutral")}>
+            <StatusLabel
+              size="caption"
+              tone={busy ? "neutral" : (line?.tone ?? "neutral")}
+            >
               {busy
                 ? "Signing in"
                 : ready
@@ -227,20 +244,39 @@ export function CodexSystemLogin({
           }
           trailing={
             <div className="flex items-center gap-2">
-              {defaultControl(null)}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy && !canCancel}
-                onClick={() => {
-                  if (canCancel) void cancel();
-                  else if (button === "Check again") void checkAgain();
-                  else void signIn();
-                }}
-              >
-                {button}
-              </Button>
+              {!systemMenu && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy && !canCancel}
+                  onClick={(event) => {
+                    if (canCancel) void cancel();
+                    else if (button === "Check again") void checkAgain();
+                    else {
+                      const opener = event.currentTarget;
+                      void signIn().then((outcome) => {
+                        if (
+                          outcome === "signed_in" &&
+                          document.activeElement === opener
+                        )
+                          systemActions.current?.focus();
+                      });
+                    }
+                  }}
+                >
+                  {button}
+                </Button>
+              )}
+              <AccountMenu name="System login" triggerRef={systemActions}>
+                {defaultAction(null)}
+                {systemMenu && (
+                  <DropdownMenuItem onSelect={() => void signIn()}>
+                    <LogIn aria-hidden />
+                    Sign in again
+                  </DropdownMenuItem>
+                )}
+              </AccountMenu>
             </div>
           }
         />
@@ -254,46 +290,16 @@ export function CodexSystemLogin({
                 usage={namedUsage}
               />
             }
-            readiness={profiles.get(account.id)?.status?.status}
+            readiness={profiles.get(account.id)?.status}
+            isDefault={defaultAccount === account.id}
+            defaultAction={defaultAction(account)}
+            removalDisabled={busy || savingDefault || removing}
+            removing={removing}
+            onRemove={() => remove(account, index)}
             onButton={(button) => {
               if (button) accountButtons.current.set(account.id, button);
               else accountButtons.current.delete(account.id);
             }}
-            actions={
-              <>
-                {defaultControl(account)}
-                <ConfirmPopover
-                  open={removal === account.id}
-                  onOpenChange={(open) => {
-                    setRemoval(open ? account.id : undefined);
-                    setRemoveFailure(undefined);
-                  }}
-                  title={`Remove ${account.name}?`}
-                  description={
-                    defaultAccount === account.id
-                      ? "Chats using this account keep their history. New Chats will use System login."
-                      : "Chats using this account keep their history and can’t continue."
-                  }
-                  icon={<Trash2 aria-hidden />}
-                  confirmLabel="Remove account"
-                  confirmVariant="destructive"
-                  busy={removing}
-                  error={removeFailure ?? null}
-                  onConfirm={() => void remove(account, index)}
-                  trigger={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Remove ${account.name}`}
-                      disabled={busy || savingDefault || removing}
-                    >
-                      Remove
-                    </Button>
-                  }
-                />
-              </>
-            }
           />
         ))}
         {adding && (
@@ -329,64 +335,190 @@ export function CodexSystemLogin({
   );
 }
 
+function AccountTitle({
+  name,
+  isDefault,
+}: {
+  name: string;
+  isDefault: boolean;
+}) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="min-w-0 wrap-anywhere">{name}</span>
+      {isDefault && <Badge size="sm">Default</Badge>}
+    </span>
+  );
+}
+
+function AccountMenu({
+  name,
+  triggerRef,
+  children,
+}: {
+  name: string;
+  triggerRef: Ref<HTMLButtonElement>;
+  children: React.ReactNode;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton
+          ref={triggerRef}
+          label={`Actions for ${name}`}
+          size="icon-row-action"
+        >
+          <Ellipsis aria-hidden />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">{children}</DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function NamedCodexAccount({
   account,
-  actions,
+  defaultAction,
+  isDefault,
+  removalDisabled,
+  removing,
+  onRemove,
   onButton,
   usage,
   readiness,
 }: {
   account: CodexAccount;
   usage: React.ReactNode;
-  readiness: HarnessStatus["status"] | undefined;
-  actions: React.ReactNode;
+  readiness: HarnessStatus | undefined;
+  defaultAction: React.ReactNode;
+  isDefault: boolean;
+  removalDisabled: boolean;
+  removing: boolean;
+  onRemove: () => Promise<void>;
   onButton: (button: HTMLButtonElement | null) => void;
 }) {
   const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(() => {});
+  const actions = useRef<HTMLButtonElement>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [removeFailure, setRemoveFailure] = useState<FailureDescription>();
+  const line = readiness ? agentLine(readiness) : undefined;
+  const ready = readiness?.status === "ready";
+  const failed = phase !== "idle" && phase !== "signed_in" && !busy;
   const label = busy
     ? "Cancel sign-in"
-    : phase === "idle" || phase === "signed_in"
-      ? readiness === "not_signed_in"
+    : failed
+      ? "Retry sign-in"
+      : readiness?.status === "not_signed_in"
         ? "Sign in"
-        : "Sign in again"
-      : "Retry sign-in";
+        : "Sign in again";
+  function signInAccount(opener?: HTMLButtonElement) {
+    void signIn(undefined, account.id).then((outcome) => {
+      if (
+        outcome === "signed_in" &&
+        opener &&
+        document.activeElement === opener
+      )
+        actions.current?.focus();
+    });
+  }
   return (
     <SettingsRow
+      className={accountRowLayout}
       leading={
         <SettingsRowTile>
           <UserRound aria-hidden />
         </SettingsRowTile>
       }
-      title={account.name}
+      title={<AccountTitle name={account.name} isDefault={isDefault} />}
       description={
-        busy || (phase !== "idle" && phase !== "signed_in") ? (
+        phase !== "idle" && phase !== "signed_in" ? (
           <span role="status">{feedback[phase]}</span>
-        ) : (
+        ) : ready ? (
           usage
-        )
+        ) : undefined
       }
       detail={
-        readiness === "ready" && !busy ? (
-          <StatusLabel tone="neutral">Signed in</StatusLabel>
-        ) : undefined
+        <StatusLabel
+          size="caption"
+          tone={busy ? "neutral" : (line?.tone ?? "neutral")}
+        >
+          {busy
+            ? "Signing in"
+            : ready
+              ? "Signed in"
+              : (line?.label ?? "Sign-in not checked")}
+        </StatusLabel>
       }
       trailing={
         <div className="flex items-center gap-2">
-          <Button
-            ref={onButton}
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-label={`${label} for ${account.name}`}
-            disabled={busy && !canCancel}
-            onClick={() => {
-              if (canCancel) void cancel();
-              else void signIn(undefined, account.id);
+          {label !== "Sign in again" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`${label} for ${account.name}`}
+              disabled={busy && !canCancel}
+              onClick={(event) => {
+                if (canCancel) void cancel();
+                else signInAccount(event.currentTarget);
+              }}
+            >
+              {label}
+            </Button>
+          )}
+          <ConfirmPopover
+            open={confirming}
+            onOpenChange={(open) => {
+              setConfirming(open);
+              setRemoveFailure(undefined);
             }}
-          >
-            {label}
-          </Button>
-          {actions}
+            title={`Remove ${account.name}?`}
+            description={
+              isDefault
+                ? "Chats using this account keep their history. New Chats will use System login."
+                : "Chats using this account keep their history and can’t continue."
+            }
+            icon={<Trash2 aria-hidden />}
+            confirmLabel="Remove account"
+            confirmVariant="destructive"
+            busy={removing}
+            error={removeFailure ?? null}
+            returnFocus={actions}
+            onConfirm={() => {
+              void onRemove().catch((reason) =>
+                setRemoveFailure(
+                  describeFailure(reason, "remove the Codex account"),
+                ),
+              );
+            }}
+            anchor={
+              <div>
+                <AccountMenu
+                  name={account.name}
+                  triggerRef={(button) => {
+                    actions.current = button;
+                    onButton(button);
+                  }}
+                >
+                  {defaultAction}
+                  {label === "Sign in again" && (
+                    <DropdownMenuItem onSelect={() => signInAccount()}>
+                      <LogIn aria-hidden />
+                      Sign in again
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={busy || removalDisabled}
+                    variant="destructive"
+                    onSelect={() => setConfirming(true)}
+                  >
+                    <Trash2 aria-hidden />
+                    Remove account
+                  </DropdownMenuItem>
+                </AccountMenu>
+              </div>
+            }
+          />
         </div>
       }
     />
