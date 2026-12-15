@@ -3800,6 +3800,73 @@ async fn an_attachment_only_first_message_is_saved_and_replayed_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_committed_named_create_replays_without_a_live_profile() {
+    let f = Fixture::new().await;
+    let mut input = f.input("first");
+    let account = ticketd_core::CodexAccount {
+        id: uuid::Uuid::new_v4(),
+        name: "Work".to_owned(),
+    };
+    input.codex_account_id = Some(account.id);
+    let mut workspace = f.core();
+    let chat = workspace
+        .create_chat_for_first_message(
+            &format!("{}:chat", input.command_id),
+            NewChat {
+                title: Some(input.message.clone()),
+                harness: input.harness_id.clone(),
+                execution_folder: input.folder.clone().unwrap(),
+                folder_managed: false,
+                links: vec![],
+            },
+            ChatStartPicks {
+                codex_account: Some(&account),
+                ..ChatStartPicks::default()
+            },
+            &input.message,
+            &[],
+        )
+        .unwrap();
+    workspace
+        .save_chat_input(
+            Some(&format!("{}:first", input.command_id)),
+            &chat.id,
+            &input.message,
+        )
+        .unwrap();
+    drop(workspace);
+
+    assert_eq!(
+        f.chats.create(input.clone()).await.unwrap().chat_id,
+        chat.id
+    );
+    assert!(f.fake.opens().is_empty());
+    for id in [None, Some(uuid::Uuid::new_v4())] {
+        let conflict = f
+            .chats
+            .create(NewChatInput {
+                codex_account_id: id,
+                ..input.clone()
+            })
+            .await
+            .unwrap_err();
+        assert!(conflict.message.contains("different"), "{conflict:?}");
+    }
+    let uncommitted = f
+        .chats
+        .create(NewChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            ..input
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        uncommitted.message.contains("unavailable"),
+        "{uncommitted:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_legacy_first_message_receipt_still_validates_requested_start_settings() {
     let f = Fixture::new().await;
     f.fake.set_options(codex_options());

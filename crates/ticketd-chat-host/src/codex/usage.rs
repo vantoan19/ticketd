@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::{HarnessUsage, LoginState, UsageScope, UsageState, UsageWindow, device_usage_identity};
 
-use super::runtime::login_state;
+use super::runtime::{account_identity, account_workspace, login_state};
 
 pub(super) fn account_usage(reply: &Value) -> HarnessUsage {
     let account = &reply["account"];
@@ -26,7 +26,9 @@ pub(super) fn account_usage(reply: &Value) -> HarnessUsage {
                 .pointer("/workspaceRouting/chatgptAccountId")
                 .and_then(text),
         ];
-        if identifiers.iter().any(Option::is_some) {
+        if let Some(identity) = account_identity(reply) {
+            usage.identity = Some(device_usage_identity(identity));
+        } else if identifiers.iter().any(Option::is_some) {
             usage.identity = Some(device_usage_identity(identifiers));
         }
         usage.account = text(&account["email"])
@@ -43,6 +45,9 @@ pub(super) fn account_usage(reply: &Value) -> HarnessUsage {
 /// ones may have an opaque user ID or workspace. With no stable identifier,
 /// the two reads still check the observed auth mode and detect account events.
 pub(super) fn same_account(before: &Value, after: &Value) -> bool {
+    if let Some(identity) = account_identity(before) {
+        return account_identity(after).as_deref() == Some(identity.as_str());
+    }
     login_state(after) == LoginState::SignedIn
         && before["userId"] == after["userId"]
         && before.pointer("/workspaceRouting/chatgptAccountId")
@@ -59,12 +64,7 @@ pub(super) fn same_account(before: &Value, after: &Value) -> bool {
 }
 
 pub(super) fn limits_for_account(limits: &Value, account: &Value) -> bool {
-    match (
-        text(&limits["accountId"]),
-        account
-            .pointer("/workspaceRouting/chatgptAccountId")
-            .and_then(text),
-    ) {
+    match (text(&limits["accountId"]), account_workspace(account)) {
         (Some(used), Some(current)) => used == current,
         _ => true,
     }

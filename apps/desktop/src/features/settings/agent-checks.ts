@@ -27,6 +27,7 @@ function checksStore(client: ChatClient) {
   const views = new Map<symbol, readonly string[]>();
   let tracking = false;
   let sent = "";
+  let trackingUncertain = false;
   let request = 0;
   let event = 0;
   const updatedAt = new Map<string, number>();
@@ -37,6 +38,7 @@ function checksStore(client: ChatClient) {
     listeners.forEach((notify) => notify());
   };
   const refresh = (force = false): Promise<void> => {
+    void track();
     const pending = forcing ?? (force ? undefined : reading);
     if (pending) return pending;
     const started = ++request;
@@ -98,31 +100,40 @@ function checksStore(client: ChatClient) {
     accountSnapshot = new Map(accountSnapshot).set(id, update);
     listeners.forEach((notify) => notify());
   }
+  const trackedIds = () => [...new Set([...views.values()].flat())].sort();
   async function track() {
     if (tracking || !client.trackCodexAccounts) return;
     tracking = true;
     // Mounts, unmounts, and picker changes can move several views in one render.
     await Promise.resolve();
     try {
+      let failed: string | undefined;
       for (;;) {
-        const ids = [...new Set([...views.values()].flat())].sort();
+        const ids = trackedIds();
         const next = ids.join(",");
-        if (next === sent) break;
-        sent = next;
+        if (next === sent && !trackingUncertain) break;
         const before = accountSnapshot;
-        const results = await client.trackCodexAccounts(ids);
-        for (const update of results) {
-          const id = update.account_id;
-          if (id && before.get(id) === accountSnapshot.get(id))
-            receiveAccount(update);
+        try {
+          const results = await client.trackCodexAccounts(ids);
+          sent = next;
+          trackingUncertain = false;
+          failed = undefined;
+          for (const update of results) {
+            const id = update.account_id;
+            if (id && before.get(id) === accountSnapshot.get(id))
+              receiveAccount(update);
+          }
+        } catch {
+          trackingUncertain = true;
+          if (failed === next && trackedIds().join(",") === next) break;
+          failed = next;
         }
       }
-    } catch {
-      // Keep receiving live observations when a snapshot cannot be loaded.
     } finally {
       tracking = false;
     }
   }
+  const onFocus = () => void track();
   return {
     getSnapshot: () => snapshot,
     getAccounts: () => accountSnapshot,
@@ -136,6 +147,7 @@ function checksStore(client: ChatClient) {
       };
     },
     subscribe(listener: () => void) {
+      if (listeners.size === 0) window.addEventListener("focus", onFocus);
       listeners.add(listener);
       unlisten ??= client.onHarnessReadiness?.((update) => {
         const { harness_id, status, account_id } = update;
@@ -159,6 +171,7 @@ function checksStore(client: ChatClient) {
       return () => {
         listeners.delete(listener);
         if (listeners.size === 0) {
+          window.removeEventListener("focus", onFocus);
           unlisten?.();
           unlisten = undefined;
         }
@@ -210,4 +223,12 @@ export function useTrackedCodexAccounts(ids: readonly string[]) {
     if (tracked) return store.trackAccounts(tracked.split(","));
   }, [store, tracked]);
   return accounts;
+}
+
+export function namedAccountAgent(
+  id: string,
+  profiles: ReadonlyMap<string, HarnessReadiness>,
+) {
+  const status = profiles.get(id)?.status;
+  return status ? { ...status, account_id: id } : undefined;
 }

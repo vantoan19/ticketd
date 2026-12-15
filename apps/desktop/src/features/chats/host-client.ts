@@ -274,6 +274,8 @@ export function createHostChatClient(
     removeCodexAccount: async (accountId) => {
       await run("codex_remove_account", { accountId });
     },
+    pendingCodexCleanup: async () =>
+      z.array(z.uuid()).parse(await run("codex_pending_cleanup")),
     codexAccountReady: async (accountId) =>
       z
         .boolean()

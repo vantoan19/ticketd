@@ -1,6 +1,7 @@
 import { StatusLabel } from "@/components/ui/status-label";
 import type { HarnessStatus } from "@/features/chats/client";
 import {
+  namedAccountAgent,
   useAgentChecks,
   useTrackedCodexAccounts,
 } from "@/features/settings/agent-checks";
@@ -40,14 +41,6 @@ export function ChatUsageProblem({
       problemsOnly
     />
   ) : null;
-}
-
-export function namedAccountAgent(
-  id: string,
-  profiles: ReturnType<typeof useTrackedCodexAccounts>,
-) {
-  const status = profiles.get(id)?.status;
-  return status ? { ...status, account_id: id } : undefined;
 }
 
 export function CodexAccountUsage({
@@ -110,7 +103,9 @@ export function AgentUsageSummary({
   const signedOut = reading?.answer?.state === "signed_out";
   const failure =
     reading?.phase === "done" &&
-    (reading.answer === null || reading.answer.state === "unavailable");
+    (reading.answer === null ||
+      reading.answer.state === "unavailable" ||
+      reading.answer.state === "identity_unknown");
 
   if (signedOut) return <StatusLabel tone="attention">Signed out</StatusLabel>;
   if (problemsOnly && online && !failure && window?.used_percent !== 100)

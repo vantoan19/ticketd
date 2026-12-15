@@ -830,11 +830,14 @@ impl ChatHost {
         Ok(adapter.inspect().await)
     }
 
-    pub fn usage_profiles(&self, harness: &str) -> (Vec<uuid::Uuid>, Option<uuid::Uuid>) {
-        self.inner
-            .adapters
-            .get(harness)
-            .map_or_else(Default::default, |adapter| adapter.usage_profiles())
+    pub fn usage_profiles(
+        &self,
+        harness: &str,
+    ) -> std::io::Result<(Vec<uuid::Uuid>, Option<uuid::Uuid>)> {
+        self.inner.adapters.get(harness).map_or_else(
+            || Ok((Vec::new(), None)),
+            |adapter| adapter.usage_profiles(),
+        )
     }
 
     /// Gives the desktop shared installation facts for account-specific checks.
@@ -844,6 +847,21 @@ impl ChatHost {
             .get(harness)?
             .inspect_installation()
             .await
+    }
+
+    pub fn installation_fingerprint(&self, harness: &str) -> Option<u64> {
+        self.inner.adapters.get(harness)?.installation_fingerprint()
+    }
+
+    pub fn bind_usage_executable(
+        &self,
+        target: crate::UsageTarget,
+        path: std::path::PathBuf,
+        fingerprint: u64,
+    ) {
+        self.inner
+            .usage_cache
+            .bind_executable(target, path, fingerprint);
     }
 
     pub async fn inspect_login(

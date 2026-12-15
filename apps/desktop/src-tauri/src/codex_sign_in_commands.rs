@@ -145,6 +145,13 @@ pub fn codex_set_default_account(
 }
 
 #[tauri::command]
+pub fn codex_pending_cleanup() -> Result<Vec<Uuid>, &'static str> {
+    local_accounts()?
+        .pending_cleanup()
+        .map_err(|_| "Could not check removed Codex accounts for local files.")
+}
+
+#[tauri::command]
 pub fn codex_remove_account(
     bridge: State<'_, ChatBridge>,
     state: State<'_, CodexSignInState>,
@@ -157,11 +164,19 @@ pub fn codex_remove_account(
     let accounts = local_accounts()?;
     let chats = bridge.chats();
     chats.invalidate_codex_login(Some(account_id), true, false);
-    let result = accounts
-        .remove(account_id)
-        .map_err(|_| "Could not remove the Codex account.");
-    chats.invalidate_codex_login(Some(account_id), false, result.is_ok());
-    result
+    let result = accounts.remove(account_id);
+    let removed = result.is_ok()
+        || accounts
+            .get(account_id)
+            .is_ok_and(|account| account.is_none());
+    chats.invalidate_codex_login(Some(account_id), false, removed);
+    result.map_err(|_| {
+        if removed {
+            "The Codex account was removed. Some local files remain. Close other Codex sessions using this profile and retry cleanup."
+        } else {
+            "Could not remove the Codex account. Wait for any account checks or sends to finish and try again."
+        }
+    })
 }
 
 #[tauri::command]

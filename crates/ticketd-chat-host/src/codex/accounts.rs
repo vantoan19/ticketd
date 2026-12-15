@@ -1,11 +1,16 @@
+use std::collections::HashMap;
 use std::io::{self, ErrorKind, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use ticketd_core::CodexAccount;
-use tokio::sync::oneshot;
+use tokio::sync::{RwLock, oneshot};
 use uuid::Uuid;
 
-use super::{CodexAdapter, CodexSignIn};
+use super::{CodexAdapter, CodexSignIn, runtime};
+use crate::LoginState;
+
+type Revisions = HashMap<PathBuf, Weak<RwLock<u64>>>;
 
 /// The device-local account catalog. Codex owns everything under each home.
 #[derive(Debug, Clone)]
@@ -52,6 +57,11 @@ impl CodexAccounts {
     }
 
     pub fn get(&self, id: Uuid) -> io::Result<Option<CodexAccount>> {
+        match self.root.join(format!("removed-{id}")).symlink_metadata() {
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
         let path = self.root.join(id.to_string()).join("name");
         match std::fs::read_to_string(path) {
             Ok(name) => Ok(Some(CodexAccount { id, name })),
@@ -87,62 +97,153 @@ impl CodexAccounts {
     }
 
     pub fn remove(&self, id: Uuid) -> io::Result<()> {
-        if self.get(id)?.is_none() {
+        if !self.root.try_exists()? {
             return Ok(());
         }
-        let dir = self.root.join(id.to_string());
-        // Unpublish the ID in one step, before attempting to clean up its home.
-        let removed = self.root.join(format!("removed-{id}"));
-        std::fs::rename(dir, &removed)?;
-        let _ = std::fs::remove_dir_all(removed);
-        Ok(())
+        let revision = self.revision(id)?;
+        let mut revision = revision
+            .try_write()
+            .map_err(|_| io::Error::new(ErrorKind::WouldBlock, "The Codex account is busy"))?;
+        let root = self.root.canonicalize()?;
+        let dir = root.join(id.to_string());
+        let removed = root.join(format!("removed-{id}"));
+        match removed.symlink_metadata() {
+            Ok(metadata) if metadata.is_dir() => {
+                // Earlier versions tried cleanup from a renamed directory.
+                safe_directory(&removed)?;
+                return std::fs::remove_dir_all(removed);
+            }
+            Ok(metadata) if metadata.is_file() && removed.canonicalize()? == removed => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "Invalid Codex cleanup marker",
+                ));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                if self.get(id)?.is_none() {
+                    return Ok(());
+                }
+                safe_directory(&dir)?;
+                // Windows may prevent moving a profile with open files. Revoke
+                // access independently so the same cleanup can be retried.
+                std::fs::File::create_new(&removed)?.sync_all()?;
+                *revision = revision.wrapping_add(1);
+            }
+            Err(error) => return Err(error),
+        }
+        match safe_directory(&dir) {
+            Ok(()) => std::fs::remove_dir_all(dir)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        std::fs::remove_file(removed)
+    }
+
+    pub fn pending_cleanup(&self) -> io::Result<Vec<Uuid>> {
+        let entries = match self.root.read_dir() {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut ids = Vec::new();
+        for entry in entries {
+            if let Some(id) = entry?
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_prefix("removed-"))
+                .and_then(|id| Uuid::parse_str(id).ok())
+            {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
     }
 
     pub(super) fn identity(&self, id: Uuid) -> io::Result<String> {
-        std::fs::read_to_string(self.root.join(id.to_string()).join("identity"))
+        let path = self.root.canonicalize()?.join(id.to_string());
+        safe_directory(&path)?;
+        let identity = path.join("identity");
+        if !identity.symlink_metadata()?.is_file() || identity.canonicalize()? != identity {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "Invalid Codex account binding",
+            ));
+        }
+        let identity = std::fs::read_to_string(identity)?;
+        if identity.strip_prefix("v1:").is_some_and(|hash| {
+            hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }) {
+            Ok(identity)
+        } else {
+            Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "Invalid Codex account binding",
+            ))
+        }
     }
 
-    pub(super) fn matches_identity(&self, id: Uuid, actual: &str) -> io::Result<bool> {
-        if self.get(id)?.is_none() {
-            return Ok(false);
+    pub(super) fn revision(&self, id: Uuid) -> io::Result<Arc<RwLock<u64>>> {
+        static REVISIONS: OnceLock<Mutex<Revisions>> = OnceLock::new();
+        let path = self.root.canonicalize()?.join(id.to_string());
+        let mut revisions = REVISIONS
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        revisions.retain(|_, revision| revision.strong_count() > 0);
+        let entry = revisions.entry(path).or_default();
+        if let Some(revision) = entry.upgrade() {
+            return Ok(revision);
         }
-        match self.identity(id) {
-            Ok(expected) => Ok(expected == actual),
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                // Seed a legacy binding only from its original, still signed-in home.
-                let dir = self.root.join(id.to_string());
-                let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-                file.write_all(actual.as_bytes())?;
-                match file.persist_noclobber(dir.join("identity")) {
-                    Ok(_) => Ok(true),
-                    Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
-                        Ok(self.identity(id)? == actual)
-                    }
-                    Err(error) => Err(error.error),
-                }
-            }
-            Err(error) => Err(error),
-        }
+        let revision = Arc::new(RwLock::new(0));
+        *entry = Arc::downgrade(&revision);
+        Ok(revision)
     }
 
     pub async fn sign_in_again(
         &self,
         adapter: CodexAdapter,
         id: Uuid,
-        cancel: oneshot::Receiver<()>,
+        mut cancel: oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> CodexSignIn {
-        if self.identity(id).is_err() {
-            adapter.clone().account_ready(id).await;
-        }
-        let Some(adapter) = adapter.for_account(id) else {
+        let Ok(revision) = self.revision(id) else {
             return CodexSignIn::Unavailable;
         };
+        let mut revision = tokio::select! {
+            biased;
+            _ = &mut cancel => return CodexSignIn::Canceled,
+            guard = revision.write() => guard,
+        };
+        if !self.get(id).is_ok_and(|account| account.is_some()) {
+            return CodexSignIn::Unavailable;
+        }
+        let Ok(home) = self.home(id) else {
+            return CodexSignIn::Unavailable;
+        };
+        let adapter = adapter.with_home(home);
         let Ok(expected) = self.identity(id) else {
-            // An unverified legacy profile must first establish its identity while signed in.
             return CodexSignIn::VerificationFailed;
         };
-        let (outcome, actual) = adapter.sign_in_with_identity(cancel, open_browser).await;
+        let Some(executable) = adapter.executable().await else {
+            return CodexSignIn::Unavailable;
+        };
+        let before = tokio::select! {
+            biased;
+            _ = &mut cancel => return CodexSignIn::Canceled,
+            reply = adapter.probe_account(&executable) => reply,
+        };
+        // Recovery must never replace a working login or move its path-bound credentials.
+        match before
+            .as_ref()
+            .map(|reply| runtime::profile_login(reply, &expected))
+        {
+            Some(LoginState::SignedIn) => return CodexSignIn::SignedIn,
+            Some(LoginState::SignedOut | LoginState::NonSubscription) => {}
+            Some(LoginState::Unknown) | None => return CodexSignIn::VerificationFailed,
+        }
+        *revision = revision.wrapping_add(1);
+        let (outcome, actual) = adapter.sign_in_at(&executable, cancel, open_browser).await;
         if outcome == CodexSignIn::SignedIn && actual.as_ref() != Some(&expected) {
             return CodexSignIn::DifferentAccount;
         }
@@ -211,6 +312,17 @@ impl CodexAccounts {
         }
         Ok(outcome)
     }
+}
+
+fn safe_directory(path: &Path) -> io::Result<()> {
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_dir() || path.canonicalize()? != path {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "Invalid Codex account directory",
+        ));
+    }
+    Ok(())
 }
 
 struct PendingAccount {

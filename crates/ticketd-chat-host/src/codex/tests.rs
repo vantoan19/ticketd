@@ -1616,6 +1616,30 @@ async fn named_usage_drops_a_different_identity_without_reading_its_limits() {
     assert!(usage.windows.is_empty());
 }
 #[tokio::test(start_paused = true)]
+async fn named_usage_clears_windows_when_the_second_account_read_loses_its_id() {
+    let (mut peer, io) = pipes();
+    let mut script: Vec<_> = fixture!("usage").lines().collect();
+    *script.last_mut().unwrap() = r#"{"server":{"id":4,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus"},"requiresOpenaiAuth":true}}}"#;
+    peer.load(&script.join("\n"));
+    let expected = super::runtime::account_identity(&json!({
+        "account": { "type": "chatgpt", "email": "same-user-after-a-rename@example.test" },
+        "userId": "private-account-id"
+    }))
+    .unwrap();
+    let (usage, ()) = tokio::join!(
+        super::runtime::probe_profile_usage(io, options(), &expected),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_eq!(usage.state, crate::UsageState::IdentityUnknown);
+    assert!(usage.windows.is_empty());
+    assert!(usage.identity.is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_usage_probe_closes_if_codex_never_answers() {
     let (mut peer, io) = pipes();
     peer.load(

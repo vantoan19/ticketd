@@ -16,7 +16,7 @@
 
 ## Replayability and conflict guards
 
-- **Replayable requests ([ADR 0002](../adr/0002-atomic-writes-and-retries.md)):** Mutations accept a `request_id`. The core checks prior receipts, validates against live state, commits data and receipt atomically, and replays the original result if the same `request_id` is retried after a lost response. Batches commit all-or-nothing.
+- **Replayable requests ([ADR 0002](../adr/0002-atomic-writes-and-retries.md)):** Mutations accept a `request_id`. The core checks prior receipts, validates against live state, commits data and receipt atomically, and replays the original result if the same `request_id` is retried after a lost response. A recorded Chat create validates the requested Codex profile ID against the saved binding even if that profile has since been removed. Batches commit all-or-nothing.
 - **Optional expected-value guards ([ADR 0003](../adr/0003-defer-record-versioning.md), [ADR 0015](../adr/0015-optional-expected-values-guard-editor-saves.md)):** Full record versioning is intentionally absent. Editors may pass the `title`, `body`, or Document `updated_at` they last loaded so the core rejects stale overwrites; callers that omit them (such as the CLI) keep last-successful-write wins per supplied field. Dependencies and tags use explicit additions and removals rather than whole-list replacement.
 - **Checked batch moves:** Plan wrap-up moves require each ticket's expected Plan assignment inside the write transaction and roll back the entire batch on mismatch; Undo restores only tickets still at the move's destination and reports skipped items.
 

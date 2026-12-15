@@ -1342,6 +1342,7 @@ export interface ChatClient {
   codexDefaultAccount(): Promise<string | null>;
   setCodexDefaultAccount(accountId: string | null): Promise<void>;
   removeCodexAccount(accountId: string): Promise<void>;
+  pendingCodexCleanup?(): Promise<string[]>;
   codexAccountReady(accountId: string): Promise<boolean | null>;
   cancelCodexSignIn(attempt: string): Promise<void>;
   /** Compiled-in harness data, without probing installations or starting Chat. */

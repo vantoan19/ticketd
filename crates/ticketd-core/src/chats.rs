@@ -3425,14 +3425,26 @@ impl Workspace {
         self.chat_write(|connection| create_chat_in(connection, command_id, chat))
     }
 
-    /// Whether the command already has a receipt, so a replay can decode attachments
-    /// against the backup limit even if the Workspace upload limit has since fallen.
-    pub fn has_chat_creation_receipt(&self, command_id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM request_outcomes WHERE id = ?1)",
-            [command_id],
-            |row| row.get(0),
-        )?)
+    /// The profile snapshot of a recorded create, including System login (`Some(None)`).
+    /// A command without a receipt returns `None`.
+    pub fn chat_creation_account(
+        &self,
+        command_id: &str,
+    ) -> Result<Option<Option<CodexAccount>>, Error> {
+        let Some((stored, _)) = request_outcome(&self.connection, command_id)? else {
+            return Ok(None);
+        };
+        let request: Value = serde_json::from_str(&stored)?;
+        if request["operation"] != "create_chat" {
+            return Err(Error::RequestConflict(command_id.to_owned()));
+        }
+        Ok(Some(
+            request
+                .pointer("/start_picks/codex_account")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()?,
+        ))
     }
 
     /// Finds the Chat created by this request without starting a new write.
