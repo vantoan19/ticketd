@@ -4,11 +4,14 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import { useAgentChecks } from "@/features/settings/agent-checks";
+import { AgentUsageSummary } from "@/features/sync-status/AgentUsageSummary";
+import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import {
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -152,6 +155,7 @@ export function NewChat({
   crumb?: ReactNode;
 }) {
   const client = useChatClient();
+  const systemUsageId = useId();
   const beside = useContext(BesideTicket) !== null;
   const draft = draftOf(client, NEW_CHAT);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
@@ -175,6 +179,7 @@ export function NewChat({
   const [recent] = useState(recentFolders);
   const { quotes, remove: removeQuote } = useQuotes(NEW_CHAT);
   const { checks, refresh, checkAgain } = useAgentChecks();
+  const usage = useAgentUsage(checks.harnesses, false);
   const harnesses =
     checks.harnesses.length || checks.phase === "done"
       ? checks.harnesses
@@ -1018,7 +1023,10 @@ export function NewChat({
                       <ChevronDown aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
+                  <DropdownMenuContent
+                    align="start"
+                    className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
+                  >
                     <DropdownMenuLabel>Codex account</DropdownMenuLabel>
                     <DropdownMenuRadioGroup
                       value={accountId ?? "system"}
@@ -1026,20 +1034,41 @@ export function NewChat({
                         setAccountPick(id === "system" ? null : id)
                       }
                     >
-                      <DropdownMenuRadioItem value="system">
-                        System login
-                        {defaultAccount === null && (
-                          <span className="chat-fine" aria-hidden>
-                            Default
+                      <DropdownMenuRadioItem
+                        value="system"
+                        textValue="System login"
+                        aria-label="System login"
+                        aria-describedby={systemUsageId}
+                      >
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <span className="flex flex-wrap items-center gap-2">
+                            System login
+                            {defaultAccount === null && (
+                              <span className="chat-fine" aria-hidden>
+                                Default
+                              </span>
+                            )}
                           </span>
-                        )}
+                          <span id={systemUsageId}>
+                            {harness && (
+                              <AgentUsageSummary
+                                agent={harness}
+                                reading={usage.reading(harness)}
+                                now={usage.now}
+                                model={pick.model ?? null}
+                              />
+                            )}
+                          </span>
+                        </div>
                       </DropdownMenuRadioItem>
                       {accounts.map((account) => (
                         <DropdownMenuRadioItem
                           key={account.id}
                           value={account.id}
                         >
-                          {account.name}
+                          <span className="min-w-0 wrap-anywhere whitespace-normal">
+                            {account.name}
+                          </span>
                           {defaultAccount === account.id && (
                             <span className="chat-fine" aria-hidden>
                               Default
@@ -1120,6 +1149,27 @@ export function NewChat({
             )}
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
+            {found.length > 0 && (
+              <div className="chat-fine flex flex-wrap items-center gap-2">
+                {harness && (!codex || !accountId) && (
+                  <AgentUsageSummary
+                    agent={harness}
+                    reading={usage.reading(harness)}
+                    now={usage.now}
+                    model={pick.model ?? null}
+                  />
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  disabled={checks.forcing}
+                  onClick={checkAgain}
+                >
+                  {checks.forcing ? "Refreshing…" : "Force refresh"}
+                </Button>
+              </div>
+            )}
             {typed.trim() === "" && !saving && !harnessProblem && (
               <Suggestions
                 folder={folder}

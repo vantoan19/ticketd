@@ -20,6 +20,8 @@ import {
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { useAgentChecks } from "@/features/settings/agent-checks";
+import { AgentUsageSummary } from "@/features/sync-status/AgentUsageSummary";
+import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import {
   agentLine,
   isInstalled,
@@ -51,6 +53,7 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
   // The Agents page already checked; this reads that answer, and rechecks when
   // the window regains focus (a person signs in in a terminal and comes back).
   const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
+  const usage = useAgentUsage(checks.harnesses, false);
   const info = useHarnessCatalog().find((entry) => entry.id === id);
   const agent = checks.harnesses.find((entry) => entry.id === id);
   const settled = checks.phase === "done" || checks.phase === "failed";
@@ -60,8 +63,22 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
   }, [settled, agent, info, onBack]);
   const name = agent?.name ?? info?.name ?? id;
   const markId = agent?.mark_id ?? info?.mark_id;
+  const summary = agent && (
+    <AgentUsageSummary
+      agent={agent}
+      reading={usage.reading(agent)}
+      now={usage.now}
+    />
+  );
   if (id === "codex") {
-    return <CodexPage agent={agent} onBack={onBack} checkAgain={checkAgain} />;
+    return (
+      <CodexPage
+        agent={agent}
+        onBack={onBack}
+        checkAgain={checkAgain}
+        usage={summary}
+      />
+    );
   }
   return (
     <SettingsDrillIn
@@ -75,7 +92,7 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
       lede="Runs your Chats with its own sign-in and settings."
     >
       {agent ? (
-        <AgentFacts agent={agent} checkAgain={checkAgain} />
+        <AgentFacts agent={agent} checkAgain={checkAgain} usage={summary} />
       ) : (
         <div role="status" aria-label={`Checking ${name}`}>
           <SettingsSection title="Sign-in">
@@ -96,10 +113,12 @@ function CodexPage({
   agent,
   onBack,
   checkAgain,
+  usage,
 }: {
   agent: HarnessStatus | undefined;
   onBack: () => void;
   checkAgain: () => void;
+  usage: React.ReactNode;
 }) {
   const [defaultName, setDefaultName] = useState<string | null>(null);
   const ready = Boolean(agent?.usable);
@@ -144,6 +163,7 @@ function CodexPage({
         agent={agent?.path && isInstalled(agent) ? agent : undefined}
         checkAgain={checkAgain}
         onDefaultChange={setDefaultName}
+        usage={usage}
       />
       {agent ? (
         <CodexInstallation agent={agent} checkAgain={checkAgain} />
@@ -157,14 +177,18 @@ function CodexPage({
 function AgentFacts({
   agent,
   checkAgain,
+  usage,
 }: {
   agent: HarnessStatus;
   checkAgain: () => void | Promise<void>;
+  usage: React.ReactNode;
 }) {
   const installed = isInstalled(agent);
   return (
     <>
-      {installed && <AgentSignIn agent={agent} checkAgain={checkAgain} />}
+      {installed && (
+        <AgentSignIn agent={agent} checkAgain={checkAgain} usage={usage} />
+      )}
       <SettingsSection title="Program">
         {installed ? (
           <SettingsList>
@@ -197,9 +221,11 @@ function AgentFacts({
 function AgentSignIn({
   agent,
   checkAgain,
+  usage,
 }: {
   agent: HarnessStatus;
   checkAgain: () => void;
+  usage: React.ReactNode;
 }) {
   const line = agentLine(agent);
   const command = signInCommand(agent);
@@ -217,7 +243,17 @@ function AgentSignIn({
               {agent.status === "ready" ? "Signed in" : line.label}
             </StatusLabel>
           }
-          description={signInText(agent, command)}
+          description={
+            <>
+              {signInText(agent, command)}
+              {agent.usable && (
+                <>
+                  <br />
+                  {usage}
+                </>
+              )}
+            </>
+          }
           trailing={
             agent.status === "not_signed_in" && agent.command ? (
               <CopyCommand command={agent.command} agent={agent.name} />

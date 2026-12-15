@@ -36,6 +36,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -1603,6 +1604,12 @@ function Conversation({
             // glides as one block when something arrives or leaves.
             <div className="chat-tray" ref={setTray}>
               <DockSlot className="chat-tray-top">
+                {!problem && !chat.codex_account && (
+                  <ChatUsageProblem
+                    harnessId={chat.harness.id}
+                    model={chat.settings?.model?.current ?? null}
+                  />
+                )}
                 {problem && !needsCodexSignIn && (
                   <ProblemNotice
                     flat

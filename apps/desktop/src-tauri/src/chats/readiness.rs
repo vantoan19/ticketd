@@ -1,7 +1,7 @@
 //! Readiness observations are device-local and bound to the current system login.
 
 use std::sync::Weak;
-use tokio::sync::broadcast;
+use tokio::sync::{OnceCell, broadcast};
 
 use super::*;
 
@@ -29,6 +29,7 @@ pub(crate) struct Readiness {
     entries: Mutex<HashMap<&'static str, Entry>>,
     updates: broadcast::Sender<HarnessReadiness>,
     force: Mutex<Weak<()>>,
+    force_refresh: Mutex<Weak<OnceCell<Vec<HarnessStatus>>>>,
 }
 
 impl Default for Readiness {
@@ -37,6 +38,7 @@ impl Default for Readiness {
             entries: Mutex::default(),
             updates: broadcast::channel(32).0,
             force: Mutex::default(),
+            force_refresh: Mutex::default(),
         }
     }
 }
@@ -47,18 +49,46 @@ impl Chats {
     }
 
     pub async fn harnesses_with(self: &Arc<Self>, force: bool) -> Outcome<Vec<HarnessStatus>> {
+        self.probe_harnesses(&self.host()?, force, false).await
+    }
+
+    pub async fn force_refresh_harnesses(self: &Arc<Self>) -> Outcome<Vec<HarnessStatus>> {
         let host = self.host()?;
+        let batch = {
+            let mut current = lock(&self.readiness.force_refresh);
+            current.upgrade().unwrap_or_else(|| {
+                let batch = Arc::new(OnceCell::new());
+                *current = Arc::downgrade(&batch);
+                batch
+            })
+        };
+        let statuses = batch
+            .get_or_try_init(|| self.probe_harnesses(&host, true, true))
+            .await
+            .cloned();
+        drop(batch);
+        self.wake_usage();
+        statuses
+    }
+
+    async fn probe_harnesses(
+        self: &Arc<Self>,
+        host: &ChatHost,
+        force: bool,
+        refresh_usage: bool,
+    ) -> Outcome<Vec<HarnessStatus>> {
         let force = force.then(|| self.readiness_force());
         let mut probes = tokio::task::JoinSet::new();
         for (index, descriptor) in self.catalog().into_iter().enumerate() {
             let (chats, host, force) = (self.clone(), host.clone(), force.clone());
             probes.spawn(async move {
-                (
-                    index,
-                    chats
-                        .wait_for_readiness(&host, descriptor, force.as_ref())
-                        .await,
-                )
+                let status = chats
+                    .wait_for_readiness(&host, descriptor, force.as_ref())
+                    .await;
+                if refresh_usage && status.supports_usage && status.status == HarnessState::Ready {
+                    let _ = host.force_read_usage(status.id).await;
+                }
+                (index, status)
             });
         }
         let mut statuses = Vec::new();
@@ -67,6 +97,12 @@ impl Chats {
         }
         statuses.sort_unstable_by_key(|(index, _)| *index);
         Ok(statuses.into_iter().map(|(_, status)| status).collect())
+    }
+
+    pub(super) fn force_refreshing(&self) -> bool {
+        lock(&self.readiness.force_refresh)
+            .upgrade()
+            .is_some_and(|batch| batch.get().is_none())
     }
 
     // Keep the same request identity for overlapping force reads, even after a fast row settles.
@@ -313,7 +349,7 @@ impl Chats {
                     Some(previous) => (previous != binding, previous != binding),
                 }
             };
-            if invalidated {
+            if invalidated || binding.is_none() {
                 host.invalidate_usage(id);
             }
             status.usage_generation = host.usage_generation(id);

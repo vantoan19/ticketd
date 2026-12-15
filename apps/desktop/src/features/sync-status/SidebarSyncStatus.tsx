@@ -1,6 +1,7 @@
 import { useContext, useState } from "react";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useSyncStatus } from "@/features/sync/sync-status";
+import { useAgentChecks } from "@/features/settings/agent-checks";
 import { useAgentSyncRows } from "./AgentSyncRows";
 import { useBackupsSyncRow } from "./BackupsSyncRow";
 import { useSourceSyncRows } from "./SourceSyncRows";
@@ -15,6 +16,7 @@ export function SidebarSyncStatus() {
   const backups = useBackupsSyncRow(open);
   const sourceRows = useSourceSyncRows();
   const agents = useAgentSyncRows(open);
+  const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
   return (
     <SyncStatusPopup
       onOpenChange={setOpen}
@@ -24,7 +26,18 @@ export function SidebarSyncStatus() {
           ? [{ id: "sources", label: "Ticket sources", rows: sourceRows }]
           : []),
         ...(agents.length
-          ? [{ id: "agents", label: "Agents", rows: agents }]
+          ? [
+              {
+                id: "agents",
+                label: "Agents",
+                rows: agents,
+                action: {
+                  label: checks.forcing ? "Refreshing…" : "Force refresh",
+                  onClick: checkAgain,
+                  disabled: checks.forcing,
+                },
+              },
+            ]
           : []),
       ]}
       links={[

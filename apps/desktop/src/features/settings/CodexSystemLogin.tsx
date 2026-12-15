@@ -30,10 +30,12 @@ export function CodexSystemLogin({
   agent,
   checkAgain,
   onDefaultChange,
+  usage,
 }: {
   agent: HarnessStatus | undefined;
   checkAgain: () => void | Promise<void>;
   onDefaultChange?: (name: string | null) => void;
+  usage?: React.ReactNode;
 }) {
   const client = useChatClient();
   const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(checkAgain);
@@ -194,7 +196,17 @@ export function CodexSystemLogin({
             </SettingsRowTile>
           }
           title="System login"
-          description={<span role="status">{message}</span>}
+          description={
+            <>
+              <span role="status">{message}</span>
+              {ready && usage && (
+                <>
+                  <br />
+                  {usage}
+                </>
+              )}
+            </>
+          }
           detail={
             <StatusLabel tone={busy ? "neutral" : (line?.tone ?? "neutral")}>
               {busy

@@ -172,7 +172,11 @@ const strings = (value: unknown) =>
 
 const resetTimestamp = z.iso.datetime({ offset: true });
 
-function usageWindow(label: string, value: unknown): UsageWindow[] {
+function usageWindow(
+  label: string,
+  value: unknown,
+  scope?: UsageWindow["scope"],
+): UsageWindow[] {
   if (!isObject(value)) return [];
   const percent = number(value.utilization);
   if (
@@ -191,6 +195,7 @@ function usageWindow(label: string, value: unknown): UsageWindow[] {
       label,
       used_percent: percent,
       resets_at: seconds >= 0 && seconds <= 253402300799 ? seconds : null,
+      ...(scope && { scope }),
     },
   ];
 }
@@ -235,13 +240,13 @@ function usageReport(info: unknown, report: unknown): UsageReport {
   ) {
     const limits = report.rate_limits;
     windows.push(
-      ...usageWindow("Session", limits.five_hour),
-      ...usageWindow("Weekly", limits.seven_day),
+      ...usageWindow("Session", limits.five_hour, "account"),
+      ...usageWindow("Weekly", limits.seven_day, "account"),
     );
     const models = new Map<string, UsageWindow>();
     for (const window of [
-      ...usageWindow("Opus weekly", limits.seven_day_opus),
-      ...usageWindow("Sonnet weekly", limits.seven_day_sonnet),
+      ...usageWindow("Opus weekly", limits.seven_day_opus, { model: null }),
+      ...usageWindow("Sonnet weekly", limits.seven_day_sonnet, { model: null }),
     ]) {
       models.set(window.label.toLowerCase(), window);
     }
@@ -249,7 +254,10 @@ function usageReport(info: unknown, report: unknown): UsageReport {
       for (const bucket of limits.model_scoped.filter(isObject)) {
         const name = usageText(bucket.display_name, 100);
         if (name) {
-          for (const window of usageWindow(`${name} weekly`, bucket)) {
+          const model = usageText(bucket.model_id, 200);
+          for (const window of usageWindow(`${name} weekly`, bucket, {
+            model,
+          })) {
             models.set(window.label.toLowerCase(), window);
           }
         }

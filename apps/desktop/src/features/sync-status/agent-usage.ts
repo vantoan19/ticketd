@@ -1,14 +1,28 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { HarnessStatus } from "@/features/chats/client";
+import {
+  useChatClient,
+  type ChatClient,
+  type HarnessStatus,
+} from "@/features/chats/client";
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
+import { useNow } from "@/lib/use-now";
+
+export const USAGE_FRESH_MS = 3 * 60_000;
+const USAGE_EXPIRY_MS = 15 * 60_000;
 
 const unixSeconds = z.number().int().min(0).max(253402300799);
 const usageWindow = z.object({
   label: z.string().min(1),
   used_percent: z.number().min(0).max(100),
   resets_at: unixSeconds.nullable(),
+  scope: z
+    .union([
+      z.literal("account"),
+      z.object({ model: z.string().min(1).nullable() }),
+    ])
+    .optional(),
 });
 
 const harnessUsage = z.object({
@@ -24,17 +38,90 @@ const harnessUsageUpdate = z.object({
   harness_id: z.string().min(1),
   generation: z.number().int().nonnegative().optional(),
   usage: harnessUsage,
+  previous: harnessUsage.optional(),
 });
 
 export type HarnessUsage = z.infer<typeof harnessUsage>;
 export type HarnessUsageUpdate = z.infer<typeof harnessUsageUpdate>;
 export type UsageWindow = z.infer<typeof usageWindow>;
+
+export function tightestUsage(windows: readonly UsageWindow[]) {
+  return windows.reduce<UsageWindow | undefined>(
+    (most, window) =>
+      !most || window.used_percent > most.used_percent ? window : most,
+    undefined,
+  );
+}
 export type UsageReading = {
   binding: string | null;
   phase: "idle" | "reading" | "done";
   answer: HarnessUsage | null;
   observation: HarnessUsage | null;
 };
+
+function usageDeadlines(usage: HarnessUsage): number[] {
+  if (usage.read_at === null) return [];
+  const read = usage.read_at * 1000;
+  const expires = read + USAGE_EXPIRY_MS;
+  return [
+    read + USAGE_FRESH_MS,
+    ...usage.windows.map((window) =>
+      Math.min(expires, (window.resets_at ?? Infinity) * 1000),
+    ),
+  ];
+}
+
+export function useUsageNow(readings: ReadonlyMap<string, UsageReading>) {
+  const minute = useNow();
+  const [timer, setTimer] = useState(Date.now);
+  const now = Math.max(minute, timer);
+  let next = Infinity;
+  for (const { observation } of readings.values()) {
+    if (!observation) continue;
+    for (const deadline of usageDeadlines(observation)) {
+      if (deadline > now) next = Math.min(next, deadline);
+    }
+  }
+  useEffect(() => {
+    if (!Number.isFinite(next)) return;
+    const timeout = window.setTimeout(
+      () => setTimer(Date.now()),
+      Math.max(0, next - Date.now()),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [next]);
+  return now;
+}
+
+export function visibleUsageWindows(
+  reading: UsageReading | undefined,
+  now: number,
+) {
+  const observation = reading?.observation;
+  if (
+    observation?.read_at == null ||
+    now >= observation.read_at * 1000 + USAGE_EXPIRY_MS
+  )
+    return [];
+  const stale = now >= observation.read_at * 1000 + USAGE_FRESH_MS;
+  if (stale && !observation.identity) return [];
+  return observation.windows.filter(
+    (window) => window.resets_at === null || window.resets_at * 1000 > now,
+  );
+}
+
+function subscribeOnline(listener: () => void) {
+  window.addEventListener("online", listener);
+  window.addEventListener("offline", listener);
+  return () => {
+    window.removeEventListener("online", listener);
+    window.removeEventListener("offline", listener);
+  };
+}
+
+export function useUsageOnline() {
+  return useSyncExternalStore(subscribeOnline, () => navigator.onLine);
+}
 
 export function formatUsageResetTime(reset: number, now: number) {
   const time = new Date(reset);
@@ -103,9 +190,8 @@ function complete(
   const confirmed =
     answer !== null &&
     observation !== null &&
-    (answer.identity || observation.identity
-      ? !!answer.identity && answer.identity === observation.identity
-      : !!answer.account && answer.account === observation.account) &&
+    !!answer.identity &&
+    answer.identity === observation.identity &&
     (["account", "plan"] as const).every(
       (field) => answer[field] === null || answer[field] === observation[field],
     );
@@ -134,6 +220,8 @@ type Reader = {
 
 function usageStore() {
   let configured = false;
+  let consumers = 0;
+  let disconnect: (() => void) | undefined;
   let snapshot: ReadonlyMap<string, UsageReading> = new Map();
   const readers = new Map<string, Reader>();
   const pendingCached = new Map<string, HarnessUsageUpdate>();
@@ -146,7 +234,7 @@ function usageStore() {
     listeners.forEach((notify) => notify());
   }
 
-  function request(id: string, force: boolean) {
+  function request(id: string) {
     const reader = readers.get(id);
     if (!reader?.state.binding || reader.pending?.epoch === reader.epoch)
       return;
@@ -156,11 +244,7 @@ function usageStore() {
     const read = (reader.pending?.read ?? Promise.resolve())
       .then(async () => {
         if (expected !== reader.epoch) return;
-        const answer = await (
-          force
-            ? agentUsageClient.read(id, { force: true })
-            : agentUsageClient.read(id)
-        ).catch(() => null);
+        const answer = await agentUsageClient.read(id).catch(() => null);
         if (expected === reader.epoch)
           publish(id, reader, complete(reader.state, answer));
       })
@@ -170,11 +254,41 @@ function usageStore() {
     reader.pending = { epoch: expected, read };
   }
 
-  return {
+  const store = {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
+    },
+    connect() {
+      consumers++;
+      if (consumers === 1) {
+        let active = true;
+        let stop: (() => void) | undefined;
+        void agentUsageClient
+          .listen((update) => {
+            if (active) store.receive(update);
+          })
+          .then((unlisten) => {
+            if (active) stop = unlisten;
+            else unlisten();
+          })
+          .catch(() => undefined);
+        void agentUsageClient
+          .cached()
+          .then((updates) => {
+            if (active) store.hydrate(updates);
+          })
+          .catch(() => undefined);
+        disconnect = () => {
+          active = false;
+          stop?.();
+        };
+      }
+      return () => {
+        consumers--;
+        if (consumers === 0) disconnect?.();
+      };
     },
     configure(agents: readonly HarnessStatus[], shown: boolean) {
       if (agents.length > 0) configured = true;
@@ -195,27 +309,24 @@ function usageStore() {
         const changed = binding !== reader.state.binding;
         if (changed) {
           reader.epoch++;
-          const stashed =
-            binding !== null && reader.state.binding === null
-              ? pendingCached.get(id)
-              : undefined;
-          pendingCached.delete(id);
+          const stashed = binding === null ? undefined : pendingCached.get(id);
+          if (binding !== null) pendingCached.delete(id);
           publish(
             id,
             reader,
-            stashed && (stashed.generation ?? 0) >= reader.generation
-              ? complete(idle(binding), stashed.usage)
+            stashed && (stashed.generation ?? 0) === reader.generation
+              ? complete(
+                  { ...idle(binding), observation: stashed.previous ?? null },
+                  stashed.usage,
+                )
               : idle(binding),
           );
         }
         if (binding !== null && shown && reader.state.phase === "idle") {
-          request(id, false);
+          request(id);
         }
       }
-      if (configured) {
-        pendingCached.clear();
-        pendingLive.clear();
-      }
+      if (configured) pendingLive.clear();
     },
     hydrate(updates: readonly HarnessUsageUpdate[]) {
       for (const update of updates) {
@@ -229,10 +340,17 @@ function usageStore() {
         if (
           !reader.state.binding ||
           reader.state.phase !== "idle" ||
-          (update.generation ?? 0) < reader.generation
+          (update.generation ?? 0) !== reader.generation
         )
           continue;
-        publish(id, reader, complete(reader.state, update.usage));
+        publish(
+          id,
+          reader,
+          complete(
+            { ...reader.state, observation: update.previous ?? null },
+            update.usage,
+          ),
+        );
       }
     },
     receive(update: HarnessUsageUpdate) {
@@ -245,55 +363,61 @@ function usageStore() {
         }
         return;
       }
-      if (!reader.state.binding || (update.generation ?? 0) < reader.generation)
+      const generation = update.generation ?? 0;
+      if (generation < reader.generation) return;
+      if (!reader.state.binding || generation > reader.generation) {
+        // A usage push can arrive before React binds the readiness update that enabled it.
+        pendingCached.set(id, update);
         return;
-      // Preserve the reading indicator until an explicit caller's force refresh settles.
+      }
+      // Keep the reading indicator active while the direct read is pending.
       const phase = reader.pending?.epoch === reader.epoch ? "reading" : "done";
-      publish(id, reader, complete(reader.state, update.usage, phase));
-    },
-    refresh(id: string) {
-      request(id, true);
+      publish(
+        id,
+        reader,
+        complete(
+          {
+            ...reader.state,
+            observation: update.previous ?? reader.state.observation,
+          },
+          update.usage,
+          phase,
+        ),
+      );
     },
   };
+  return store;
+}
+
+const stores = new WeakMap<ChatClient, ReturnType<typeof usageStore>>();
+
+function storeFor(client: ChatClient) {
+  let store = stores.get(client);
+  if (!store) {
+    store = usageStore();
+    stores.set(client, store);
+  }
+  return store;
 }
 
 export function useAgentUsage(
   agents: readonly HarnessStatus[],
   visible: boolean,
 ) {
-  const [store] = useState(usageStore);
+  const client = useChatClient();
+  const store = storeFor(client);
   const readings = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => {
-    store.configure(agents, visible);
-  }, [agents, store, visible]);
-  useEffect(() => {
-    let active = true;
-    void agentUsageClient
-      .cached()
-      .then((updates) => {
-        if (active && updates.length) store.hydrate(updates);
-      })
-      .catch(() => undefined);
-    let stop: (() => void) | undefined;
-    void agentUsageClient
-      .listen((update) => {
-        if (active) store.receive(update);
-      })
-      .then((unlisten) => {
-        if (active) stop = unlisten;
-        else unlisten();
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      stop?.();
-    };
-  }, [store]);
+    // The native scheduler owns probes and applies the desktop focus and visibility rules.
+    store.configure(agents, visible && !client.onHarnessReadiness);
+  }, [agents, client, store, visible]);
+  useEffect(() => store.connect(), [store]);
+  const now = useUsageNow(readings);
   return {
+    now,
     reading(agent: HarnessStatus) {
       const reading = readings.get(agent.id);
       return reading?.binding === bindingOf(agent) ? reading : undefined;
     },
-    refresh: store.refresh,
   };
 }
