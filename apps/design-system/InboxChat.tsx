@@ -1,0 +1,258 @@
+import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
+import { ActivityDock } from "@/features/chats/ActivityDock";
+import { ChatStatus } from "@/features/chats/ChatStatus";
+import { HarnessMark } from "@/features/chats/HarnessMark";
+import { QuestionDrafts } from "@/features/chats/question-drafts";
+import type { PendingRequest } from "@/features/chats/model";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Inbox } from "@/features/tickets/Inbox";
+import { InboxAttentionContext } from "@/features/tickets/use-inbox-attention";
+import { ChatClientContext, chatSummarySchema } from "@/features/chats/client";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import {
+  ChatFeatureContext,
+  NO_CHAT_OVERVIEW,
+} from "@/features/chats/use-chats";
+import "@/features/chats/chats.css";
+
+const questions = [
+  {
+    id: "notes",
+    title: "Draft release notes",
+    prompt: "Draft the release notes for the new keyboard shortcuts.",
+    response:
+      "I found the changes to navigation and search. I can tailor the examples to your readers.",
+    subject: "Who should the notes address?",
+    choices: ["Customers", "Support team"],
+  },
+  {
+    id: "checks",
+    title: "Review keyboard checks",
+    prompt: "Check keyboard navigation through the release checklist.",
+    response: "I have two window sizes to verify before the review.",
+    subject: "Which layout should I check first?",
+    choices: ["Narrow", "Wide"],
+  },
+];
+type Topic = (typeof questions)[number];
+const at = "2026-12-14T12:00:00Z";
+
+export function InboxChat({ start }: { start: "inbox" | "chat" }) {
+  const [client] = useState(() => createMockChatClient());
+  const [replies, setReplies] = useState<Record<string, string>>({});
+  const [unread, setUnread] = useState<Record<string, boolean>>({});
+  const mark = async (id: string, next: boolean) => {
+    setUnread((prev) => ({ ...prev, [id]: next }));
+  };
+  const [active, setActive] = useState<Topic | null>(
+    start === "chat" ? questions[0]! : null,
+  );
+  const view = useRef<HTMLDivElement>(null);
+  const returning = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!active && returning.current) {
+      const root = view.current;
+      const entries = Array.from(
+        root?.querySelectorAll<HTMLButtonElement>(".inbox-ticket") ?? [],
+      );
+      const title = returning.current;
+      const target =
+        entries.find((entry) => entry.textContent?.startsWith(title)) ??
+        entries[0] ??
+        root;
+      target?.focus({ preventScroll: true });
+      returning.current = null;
+    }
+  }, [active]);
+  useLayoutEffect(() => {
+    mockIPC((command) =>
+      command === "sync_conflicts" || command === "sync_notices"
+        ? []
+        : undefined,
+    );
+    return () => clearMocks();
+  }, []);
+  const waiting = questions
+    .filter((topic) => !replies[topic.id])
+    .map(({ title, id, subject }) =>
+      chatSummarySchema.parse({
+        id,
+        title,
+        harness_id: "codex",
+        harness_name: "Codex",
+        tickets: [],
+        retention: "active",
+        activity: "waiting",
+        needs_you: true,
+        created_at: at,
+        updated_at: at,
+        status: {
+          rank: "question",
+          unseen: unread[id] ?? false,
+          word: "Question",
+          detail: subject,
+        },
+        muted: false,
+      }),
+    );
+  return (
+    <ChatClientContext
+      value={{
+        ...client,
+        markRead: (id) => mark(id, false),
+        markUnread: (id) => mark(id, true),
+      }}
+    >
+      <ChatFeatureContext
+        value={{
+          overview: { ...NO_CHAT_OVERVIEW, needs_you: waiting.length },
+          revision: 0,
+          openRequest: null,
+          chatRequest: null,
+          requestChat: (request) => {
+            if (request.kind !== "open") return;
+
+            setActive(
+              questions.find((topic) => topic.id === request.chatId) ?? null,
+            );
+          },
+        }}
+      >
+        <InboxAttentionContext
+          value={{
+            entries: [],
+            waitingChats: waiting,
+            chats: waiting,
+            needsCount: waiting.length,
+            loading: false,
+            error: null,
+            reload: () => {},
+            statuses: new Map(),
+            reminders: new Map(),
+            latestStatusChanges: new Map(),
+          }}
+        >
+          <div className="relative h-128 max-h-[85vh]">
+            <div
+              ref={view}
+              tabIndex={-1}
+              role="region"
+              aria-label="Inbox"
+              className="absolute inset-0"
+              hidden={!!active}
+            >
+              <Inbox
+                active={!active}
+                revision={0}
+                select={() => {}}
+                onBrowse={() => {}}
+              />
+            </div>
+            {active && (
+              <Conversation
+                topic={active}
+                back={() => {
+                  returning.current = active.title;
+                  setActive(null);
+                }}
+                reply={replies[active.id]}
+                onReply={(text) =>
+                  setReplies((prev) => ({ ...prev, [active.id]: text }))
+                }
+              />
+            )}
+          </div>
+        </InboxAttentionContext>
+      </ChatFeatureContext>
+    </ChatClientContext>
+  );
+}
+
+type ConversationProps = {
+  topic: Topic;
+  back: () => void;
+  reply: string | undefined;
+  onReply: (response: string) => void;
+};
+function Conversation({ topic, back, reply, onReply }: ConversationProps) {
+  const [drafts] = useState(() => new QuestionDrafts());
+  const crumb = useRef<HTMLSpanElement>(null);
+  const focusBack = () => crumb.current?.querySelector("button")?.focus();
+  useLayoutEffect(() => {
+    if (reply) focusBack();
+  }, [reply]);
+  const request: PendingRequest = {
+    id: topic.id,
+    at,
+    kind: "request",
+    request: "question",
+    title: "Codex is asking you",
+    subject: topic.subject,
+    options: topic.choices.map((label) => ({ id: label, label })),
+    free_text: false,
+    state: "pending",
+  };
+  return (
+    <section
+      aria-label="Chat"
+      className="chat-pane flex h-full min-w-0 flex-col"
+    >
+      <PaneHeader
+        title={topic.title}
+        leading={
+          <span ref={crumb}>
+            <ReturnCrumb origin="Inbox" separator={false} onReturn={back} />
+          </span>
+        }
+      />
+      <div className="q-scroll min-h-0 flex-1 overflow-auto px-4 py-6">
+        <div className="mx-auto grid max-w-[640px] gap-4">
+          <div className="chat-you-part">
+            <div className="flex flex-col items-end">
+              <div className="chat-you-box">
+                <div className="chat-you">
+                  <span className="sr-only">You </span>
+                  {topic.prompt}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <HarnessMark name="Codex" harness="codex" decorative />
+            <strong>Codex</strong>
+            <ChatStatus
+              spinner
+              activity={reply ? "working" : "waiting"}
+              status={
+                reply
+                  ? { rank: "working", unseen: false, word: "Working" }
+                  : { rank: "question", unseen: false, word: "Question" }
+              }
+            />
+          </div>
+          <p>{topic.response}</p>
+          {reply ? (
+            <p role="status">You chose {reply}.</p>
+          ) : (
+            <ActivityDock
+              chat={chatState({
+                id: topic.id,
+                title: topic.title,
+                activity: "waiting",
+              })}
+              requests={[request]}
+              questionDrafts={drafts}
+              focusFirst
+              focusTarget={{ id: topic.id }}
+              onLeave={focusBack}
+              onAnswer={async (_, answer) => {
+                onReply("option_id" in answer ? answer.option_id : answer.text);
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
