@@ -427,8 +427,14 @@ impl StoredWorktree {
         ticket_id: Option<&str>,
         options: &NewManagedWorktree,
     ) -> Result<(), Error> {
-        let different_source = self.creation.source != source
-            && source.canonicalize().ok().as_ref() != Some(&self.creation.source);
+        let canonical_source = source
+            .canonicalize()
+            .ok()
+            .map(crate::projects::simplify_path_for_storage);
+        let different_source = !crate::projects::paths_match(&self.creation.source, source)
+            && !canonical_source.as_deref().is_some_and(|canonical| {
+                crate::projects::paths_match(&self.creation.source, canonical)
+            });
         let different_ticket = if let Some(requested) = &self.creation.requested_ticket {
             requested.id.as_deref() != ticket_id
         } else {
@@ -557,14 +563,18 @@ impl Workspace {
         &self,
         path: &Path,
     ) -> Result<Option<(Project, PathBuf)>, Error> {
-        let Ok(source) = path.canonicalize() else {
+        let Ok(canonical) = path.canonicalize() else {
             return Ok(None);
         };
+        let source = crate::projects::simplify_path_for_storage(canonical);
         Ok(self
             .list_projects()?
             .into_iter()
             .find(|project| {
-                !project.archived && project.paths.iter().any(|path| Path::new(path) == source)
+                !project.archived
+                    && project.paths.iter().any(|registered| {
+                        crate::projects::paths_match(Path::new(registered), &source)
+                    })
             })
             .map(|project| (project, source)))
     }
@@ -1047,12 +1057,8 @@ pub(crate) fn ready_worktree_projects_for_folder(
         if stored.creation.removed_branch.is_some() {
             continue;
         }
-        let root = stored
-            .worktree
-            .path
-            .canonicalize()
-            .unwrap_or(stored.worktree.path);
-        if folder.starts_with(root)
+        let root = crate::projects::canonicalize_for_matching(&stored.worktree.path);
+        if crate::projects::path_is_within(&folder, &root)
             && !project_ids
                 .iter()
                 .any(|existing| existing == &stored.worktree.project_id)
@@ -1086,12 +1092,8 @@ pub(crate) fn ready_worktree_project_if_folder_matches(
     }
     if let Some(folder) = folder {
         let folder = crate::projects::canonicalize_for_matching(folder);
-        let root = stored
-            .worktree
-            .path
-            .canonicalize()
-            .unwrap_or(stored.worktree.path);
-        if !folder.starts_with(root) {
+        let root = crate::projects::canonicalize_for_matching(&stored.worktree.path);
+        if !crate::projects::path_is_within(&folder, &root) {
             return Ok(None);
         }
     }
