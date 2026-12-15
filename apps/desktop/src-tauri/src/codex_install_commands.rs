@@ -66,7 +66,7 @@ fn begin() -> Option<(InstallGuard, watch::Receiver<bool>)> {
 
 #[tauri::command]
 pub async fn install_codex(
-    _bridge: State<'_, ChatBridge>,
+    bridge: State<'_, ChatBridge>,
     progress: Channel<CodexInstallStage>,
 ) -> CodexInstallResult {
     let Some((_guard, mut canceled)) = begin() else {
@@ -84,7 +84,10 @@ pub async fn install_codex(
         }) => result,
     };
     match installed {
-        Ok(()) => CodexInstallResult::Installed,
+        Ok(()) => {
+            bridge.chats().invalidate_harness_readiness("codex");
+            CodexInstallResult::Installed
+        }
         Err(CodexInstallError::Canceled) => CodexInstallResult::Canceled,
         Err(error) => CodexInstallResult::failure(error),
     }
