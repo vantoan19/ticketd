@@ -2532,7 +2532,7 @@ mod tests {
         };
         let generation = host.workspace_generation();
         let first_gate = host.begin_take_over(&first, &run_id, generation).unwrap();
-        let mut second_gate = host
+        let second_gate = host
             .begin_take_over(&next.chat_id, &run_id, generation)
             .unwrap();
         {
