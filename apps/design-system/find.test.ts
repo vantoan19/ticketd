@@ -39,3 +39,41 @@ it("recommends the approved example for a task or component, excluding lookalike
   }
   expect(recommendations(entries, "delete")).toEqual([]);
 });
+it("ranks a whole task or component name above related matches and drops removed stories", () => {
+  const picker = {
+    type: "story",
+    id: "components-picker--multiple",
+    name: "Multiple",
+    title: "Components/Choice list",
+    importPath: "../desktop/src/components/ui/choice-list.stories.tsx",
+    componentPath: "../desktop/src/components/ui/choice-list.tsx",
+    tags: [
+      "manifest",
+      "canonical",
+      "intent-multi-select",
+      "intent-searchable-picker",
+    ],
+  };
+  const entries = [
+    { ...picker, id: "removed", tags: [...picker.tags, "removed"] },
+    picker,
+  ];
+  for (const query of [
+    "ChoiceList",
+    "multi select picker",
+    "search for multiple choices",
+    "choice-list",
+  ]) {
+    const matches = recommendations(entries, query);
+    expect(
+      matches.map((result) => result.id),
+      query,
+    ).toEqual([picker.id]);
+    expect(matches[0]).toMatchObject({
+      status: "canonical",
+      component: "apps/desktop/src/components/ui/choice-list.tsx",
+      guidance: "docs/design/components.md",
+    });
+  }
+  expect(recommendations(entries.slice(0, 1), "")).toEqual([]);
+});
