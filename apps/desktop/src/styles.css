@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@source not "./**/*.stories.tsx";
 
 @font-face {
   font-family: Geist;
