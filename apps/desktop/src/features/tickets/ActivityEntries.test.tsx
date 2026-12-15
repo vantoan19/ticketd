@@ -344,7 +344,7 @@ test("Earlier reuses detail Document reads until the workspace revision changes"
     </DocumentNavigation.Provider>,
   );
   const current = await screen.findByRole("button", {
-    name: "Attached: current",
+    name: "Attached: current · Document Open",
   });
   expect(within(current).getByText("current")).toBeTruthy();
   expect(within(current).getByText("· Document")).toBeTruthy();
@@ -356,13 +356,15 @@ test("Earlier reuses detail Document reads until the workspace revision changes"
   fireEvent.click(
     await screen.findByRole("button", { name: "Show 49 earlier updates" }),
   );
-  await screen.findByRole("button", { name: "Attached: earlier" });
+  await screen.findByRole("button", {
+    name: "Attached: earlier · Document Open",
+  });
   expect(reads).toEqual(["current", "pending", "earlier"]);
 
   revised = true;
   await act(async () => signal.change());
   await screen.findByRole("button", {
-    name: "Attached: Renamed",
+    name: "Attached: Renamed · Document Open",
     description: "In Trash",
   });
   expect(screen.getByText("In Trash")).toBeTruthy();
@@ -376,10 +378,12 @@ test("Earlier reuses detail Document reads until the workspace revision changes"
   ]);
   await act(async () => pending.resolve(doc("pending", "Stale title")));
   expect(
-    screen.getByRole("button", { name: "Attached: pending" }),
+    screen.getByRole("button", { name: "Attached: pending · Document Open" }),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: "Attached: Stale title" }),
+    screen.queryByRole("button", {
+      name: "Attached: Stale title · Document Open",
+    }),
   ).toBeNull();
 });
 
@@ -409,7 +413,7 @@ test("reopening a cached ticket retries its failed detail Document read", async 
   });
   const reference = "T-KQ20";
   const view = render(<Activity {...props} reference={reference} />);
-  await screen.findByRole("button", { name: "Open details" });
+  await screen.findByRole("button", { name: "Details · Document Open" });
   expect(showDocument).toHaveBeenCalledTimes(1);
 
   view.rerender(
@@ -417,7 +421,9 @@ test("reopening a cached ticket retries its failed detail Document read", async 
   );
   view.rerender(<Activity {...props} reference={reference} />);
   expect(
-    await screen.findByRole("button", { name: "Attached: Recovered details" }),
+    await screen.findByRole("button", {
+      name: "Attached: Recovered details · Document Open",
+    }),
   ).toBeTruthy();
   expect(showDocument).toHaveBeenCalledTimes(2);
 });

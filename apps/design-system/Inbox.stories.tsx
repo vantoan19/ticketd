@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect } from "storybook/test";
 import { InboxChat } from "./InboxChat";
 const meta = {
   title: "Product Examples/Inbox",
@@ -7,6 +8,7 @@ const meta = {
   argTypes: { start: { control: false } },
   tags: ["autodocs"],
   parameters: {
+    layout: "padded",
     docs: {
       description: {
         component: [
@@ -21,5 +23,12 @@ const meta = {
 } satisfies Meta<typeof InboxChat>;
 export default meta;
 export const NeedsYou: StoryObj<typeof meta> = {
+  play: async ({ canvas }) => {
+    const pane = canvas.getByRole("region", { name: "Inbox" });
+    await expect(pane).toBeVisible();
+    // jsdom has no layout. Measure the pane when the viewport has a width.
+    if (pane.ownerDocument.documentElement.clientWidth > 0)
+      await expect(pane.getBoundingClientRect().width).toBeGreaterThan(0);
+  },
   tags: ["canonical", "manifest", "intent-inbox", "intent-open-chat"],
 };
