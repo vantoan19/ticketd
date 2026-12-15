@@ -22,6 +22,8 @@ function useDesktopTheme(dark: boolean) {
 }
 
 const preview: Preview = {
+  // Only reviewed examples opt into agent discovery.
+  tags: ["!manifest"],
   globalTypes: {
     theme: {
       description: "Desktop theme",
