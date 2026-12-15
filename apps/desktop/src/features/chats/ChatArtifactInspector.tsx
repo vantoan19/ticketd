@@ -751,7 +751,7 @@ export function ChatArtifactInspector({
             }
           />
         )}
-        {activeMode === "preview" && (
+        {activeMode === "preview" && !quickLook && (
           <InspectorSwitcher
             label="Preview files"
             entries={previewCandidates}

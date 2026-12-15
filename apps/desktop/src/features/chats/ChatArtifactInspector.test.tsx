@@ -194,6 +194,7 @@ function inspectorChat(): MockChat {
         delivery: "delivered",
         attachments: [
           { id: "notes", name: "notes.txt", media_type: "text/plain" },
+          { id: "appendix", name: "appendix.txt", media_type: "text/plain" },
         ],
       },
       {
@@ -233,13 +234,16 @@ test.each([1500, 480])(
     await openChat("Inspector conversation", width);
     const chat = screen.getByRole("region", { name: "Inspector conversation" });
     const composer = within(chat).getByRole("textbox") as HTMLTextAreaElement;
-    await user.type(composer, "Keep my reply");
+    composer.focus();
+    await user.keyboard("Keep my reply");
+    expect(composer.value).toBe("Keep my reply");
     const opener = within(chat).getByRole("button", { name: /notes\.txt/ });
     const transcript = opener.closest<HTMLElement>(".chat-scroll")!;
     transcript.scrollTop = 75;
     await user.click(opener);
 
     const reader = await screen.findByRole("region", { name: "notes.txt" });
+    expect(screen.getByRole("group", { name: "Preview files" })).toBeTruthy();
     reader.scrollTop = 126;
     const expand = screen.getByRole("button", { name: "Expand to Quick Look" });
     const dialog = expand.closest("dialog")!;
@@ -253,6 +257,7 @@ test.each([1500, 480])(
     const quickLook = screen.getByRole("dialog", {
       name: "Quick Look: notes.txt",
     });
+    expect(screen.queryByRole("group", { name: "Preview files" })).toBeNull();
     expect(within(quickLook).getByRole("region", { name: "notes.txt" })).toBe(
       reader,
     );
@@ -263,6 +268,7 @@ test.each([1500, 480])(
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: /Quick Look/ })).toBeNull();
     expect(screen.getByRole("region", { name: "notes.txt" })).toBe(reader);
+    expect(screen.getByRole("group", { name: "Preview files" })).toBeTruthy();
     expect(reader.scrollTop).toBe(126);
     expect(document.activeElement).toBe(expand);
 
@@ -271,7 +277,9 @@ test.each([1500, 480])(
     expect(screen.queryByRole("region", { name: "notes.txt" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(transcript.scrollTop).toBe(75);
-    expect(composer.value).toBe("Keep my reply");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
+      "Keep my reply",
+    );
   },
 );
 
