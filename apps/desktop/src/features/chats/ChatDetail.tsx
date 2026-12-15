@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
+import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -741,9 +742,13 @@ function Conversation({
   const activeAccount =
     chat.harness.id === "codex" ? chat.codex_account : undefined;
   const accountId = activeAccount?.id;
+  const trackedAccounts = useTrackedCodexAccounts(
+    visible && accountId ? [accountId] : [],
+  );
+  const trackedAccount = accountId ? trackedAccounts.get(accountId) : undefined;
   const [accountReady, setAccountReady] = useState<boolean | null>();
   useEffect(() => {
-    if (!accountId || !visible) return;
+    if (!accountId || !visible || client.trackCodexAccounts) return;
     let current = true;
     void client.codexAccountReady(accountId).then(
       (ready) => {
@@ -760,8 +765,19 @@ function Conversation({
   );
   const recoverAccount =
     needsCodexSignIn ||
-    Boolean(accountId && accountReady !== undefined && accountReady !== true);
-  const accountMissing = Boolean(accountId && accountReady === null);
+    Boolean(
+      accountId &&
+      (client.trackCodexAccounts
+        ? trackedAccount?.removed ||
+          trackedAccount?.status?.status === "not_signed_in"
+        : accountReady !== undefined && accountReady !== true),
+    );
+  const accountMissing = Boolean(
+    accountId &&
+    (client.trackCodexAccounts
+      ? trackedAccount?.removed
+      : accountReady === null),
+  );
   const accountName = activeAccount?.name ?? "System login";
   const recovery = useCodexSignIn(async () => {
     await client.checkAgain(id);
@@ -1604,9 +1620,10 @@ function Conversation({
             // glides as one block when something arrives or leaves.
             <div className="chat-tray" ref={setTray}>
               <DockSlot className="chat-tray-top">
-                {!problem && !chat.codex_account && (
+                {!problem && !recoverAccount && (
                   <ChatUsageProblem
                     harnessId={chat.harness.id}
+                    accountId={accountId}
                     model={chat.settings?.model?.current ?? null}
                   />
                 )}

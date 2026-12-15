@@ -6,6 +6,7 @@ import {
   type HarnessStatus,
 } from "@/features/chats/client";
 import { z } from "zod";
+import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
 import { invoke } from "@/lib/api/bridge-failure";
 import { useNow } from "@/lib/use-now";
 
@@ -36,6 +37,7 @@ const harnessUsage = z.object({
 
 const harnessUsageUpdate = z.object({
   harness_id: z.string().min(1),
+  account_id: z.string().uuid().optional(),
   generation: z.number().int().nonnegative().optional(),
   usage: harnessUsage,
   previous: harnessUsage.optional(),
@@ -170,10 +172,14 @@ function idle(binding: string | null): UsageReading {
   return { binding, phase: "idle", answer: null, observation: null };
 }
 
+function usageKey(harnessId: string, accountId?: string) {
+  return accountId ? JSON.stringify([harnessId, accountId]) : harnessId;
+}
+
 function bindingOf(agent: HarnessStatus) {
   return agent.supports_usage && agent.status === "ready"
     ? JSON.stringify([
-        agent.id,
+        usageKey(agent.id, agent.account_id),
         agent.version,
         agent.path,
         agent.usage_generation,
@@ -292,7 +298,9 @@ function usageStore() {
     },
     configure(agents: readonly HarnessStatus[], shown: boolean) {
       if (agents.length > 0) configured = true;
-      const current = new Map(agents.map((agent) => [agent.id, agent]));
+      const current = new Map(
+        agents.map((agent) => [usageKey(agent.id, agent.account_id), agent]),
+      );
       for (const id of current.keys()) {
         if (!readers.has(id))
           readers.set(id, {
@@ -322,18 +330,25 @@ function usageStore() {
               : idle(binding),
           );
         }
-        if (binding !== null && shown && reader.state.phase === "idle") {
+        if (
+          binding !== null &&
+          shown &&
+          !agent?.account_id &&
+          reader.state.phase === "idle"
+        ) {
           request(id);
         }
       }
-      if (configured) pendingLive.clear();
+      if (configured) {
+        for (const id of current.keys()) pendingLive.delete(id);
+      }
     },
     hydrate(updates: readonly HarnessUsageUpdate[]) {
       for (const update of updates) {
-        const id = update.harness_id;
+        const id = usageKey(update.harness_id, update.account_id);
         const reader = readers.get(id);
         if (!reader) {
-          if (!configured && !pendingLive.has(id))
+          if ((!configured || update.account_id) && !pendingLive.has(id))
             pendingCached.set(id, update);
           continue;
         }
@@ -354,10 +369,10 @@ function usageStore() {
       }
     },
     receive(update: HarnessUsageUpdate) {
-      const id = update.harness_id;
+      const id = usageKey(update.harness_id, update.account_id);
       const reader = readers.get(id);
       if (!reader) {
-        if (!configured) {
+        if (!configured || update.account_id) {
           pendingLive.add(id);
           pendingCached.set(id, update);
         }
@@ -407,16 +422,23 @@ export function useAgentUsage(
   const client = useChatClient();
   const store = storeFor(client);
   const readings = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const accounts = useTrackedCodexAccounts([]);
   useEffect(() => {
+    const named = [...accounts.values()].flatMap(({ account_id, status }) =>
+      account_id && status ? [{ ...status, account_id }] : [],
+    );
     // The native scheduler owns probes and applies the desktop focus and visibility rules.
-    store.configure(agents, visible && !client.onHarnessReadiness);
-  }, [agents, client, store, visible]);
+    store.configure(
+      [...agents, ...named],
+      visible && !client.onHarnessReadiness,
+    );
+  }, [accounts, agents, client, store, visible]);
   useEffect(() => store.connect(), [store]);
   const now = useUsageNow(readings);
   return {
     now,
     reading(agent: HarnessStatus) {
-      const reading = readings.get(agent.id);
+      const reading = readings.get(usageKey(agent.id, agent.account_id));
       return reading?.binding === bindingOf(agent) ? reading : undefined;
     },
   };

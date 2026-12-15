@@ -275,7 +275,17 @@ export const harnessStatusSchema = z.object({
   /** The version number it reported ("2.1.322"). */
   version: z.string().nullish(),
 });
-export type HarnessStatus = z.infer<typeof harnessStatusSchema>;
+export type HarnessStatus = z.infer<typeof harnessStatusSchema> & {
+  account_id?: string;
+};
+
+export const harnessReadinessSchema = z.object({
+  harness_id: z.string(),
+  account_id: z.string().uuid().optional(),
+  removed: z.boolean().optional(),
+  status: harnessStatusSchema.nullable(),
+});
+export type HarnessReadiness = z.infer<typeof harnessReadinessSchema>;
 
 export const harnessInfoSchema = z.object({
   id: z.string(),
@@ -1319,11 +1329,9 @@ export interface ChatClient {
   /** Reads shared installation and sign-in readiness, forcing a fresh check when requested. */
   harnesses(force?: boolean): Promise<HarnessStatus[]>;
   onHarnessReadiness?(
-    listener: (update: {
-      harness_id: string;
-      status: HarnessStatus | null;
-    }) => void,
+    listener: (update: HarnessReadiness) => void,
   ): Unsubscribe;
+  trackCodexAccounts?(accountIds: string[]): Promise<HarnessReadiness[]>;
   signInToCodex(
     attempt: string,
     onProgress: (progress: CodexSignInProgress) => void,

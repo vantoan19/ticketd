@@ -7,6 +7,7 @@ import {
   useChatClient,
   type ChatClient,
   type HarnessStatus,
+  type HarnessReadiness,
 } from "@/features/chats/client";
 
 export type AgentChecks = {
@@ -22,6 +23,10 @@ function checksStore(client: ChatClient) {
   let reading: Promise<void> | undefined;
   let forcing: Promise<void> | undefined;
   let unlisten: (() => void) | undefined;
+  let accountSnapshot: ReadonlyMap<string, HarnessReadiness> = new Map();
+  const views = new Map<symbol, readonly string[]>();
+  let tracking = false;
+  let sent = "";
   let request = 0;
   let event = 0;
   const updatedAt = new Map<string, number>();
@@ -87,11 +92,57 @@ function checksStore(client: ChatClient) {
     });
     return read;
   };
+  function receiveAccount(update: HarnessReadiness) {
+    const id = update.account_id;
+    if (!id) return;
+    accountSnapshot = new Map(accountSnapshot).set(id, update);
+    listeners.forEach((notify) => notify());
+  }
+  async function track() {
+    if (tracking || !client.trackCodexAccounts) return;
+    tracking = true;
+    // Mounts, unmounts, and picker changes can move several views in one render.
+    await Promise.resolve();
+    try {
+      for (;;) {
+        const ids = [...new Set([...views.values()].flat())].sort();
+        const next = ids.join(",");
+        if (next === sent) break;
+        sent = next;
+        const before = accountSnapshot;
+        const results = await client.trackCodexAccounts(ids);
+        for (const update of results) {
+          const id = update.account_id;
+          if (id && before.get(id) === accountSnapshot.get(id))
+            receiveAccount(update);
+        }
+      }
+    } catch {
+      // Keep receiving live observations when a snapshot cannot be loaded.
+    } finally {
+      tracking = false;
+    }
+  }
   return {
     getSnapshot: () => snapshot,
+    getAccounts: () => accountSnapshot,
+    trackAccounts(ids: readonly string[]) {
+      const view = Symbol();
+      views.set(view, ids);
+      void track();
+      return () => {
+        views.delete(view);
+        void track();
+      };
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
-      unlisten ??= client.onHarnessReadiness?.(({ harness_id, status }) => {
+      unlisten ??= client.onHarnessReadiness?.((update) => {
+        const { harness_id, status, account_id } = update;
+        if (account_id) {
+          receiveAccount(update);
+          return;
+        }
         updatedAt.set(harness_id, ++event);
         if (status) invalidated.delete(harness_id);
         else invalidated.add(harness_id);
@@ -148,4 +199,15 @@ export function useAgentChecks({
     refresh: store.refresh,
     checkAgain: () => store.refresh(true),
   };
+}
+
+export function useTrackedCodexAccounts(ids: readonly string[]) {
+  const client = useChatClient();
+  const store = agentChecksStore(client);
+  const accounts = useSyncExternalStore(store.subscribe, store.getAccounts);
+  const tracked = [...new Set(ids)].sort().join(",");
+  useEffect(() => {
+    if (tracked) return store.trackAccounts(tracked.split(","));
+  }, [store, tracked]);
+  return accounts;
 }

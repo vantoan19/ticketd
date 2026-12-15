@@ -1,6 +1,9 @@
 import { StatusLabel } from "@/components/ui/status-label";
 import type { HarnessStatus } from "@/features/chats/client";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import {
+  useAgentChecks,
+  useTrackedCodexAccounts,
+} from "@/features/settings/agent-checks";
 import { agentLine } from "@/features/settings/agents";
 import { ago } from "@/features/tickets/ticket-source";
 import {
@@ -15,14 +18,19 @@ import {
 
 export function ChatUsageProblem({
   harnessId,
+  accountId,
   model,
 }: {
   harnessId: string;
+  accountId?: string | undefined;
   model: string | null;
 }) {
   const { checks } = useAgentChecks({ readOnShow: false });
   const usage = useAgentUsage(checks.harnesses, false);
-  const agent = checks.harnesses.find(({ id }) => id === harnessId);
+  const profiles = useTrackedCodexAccounts([]);
+  const agent = accountId
+    ? namedAccountAgent(accountId, profiles)
+    : checks.harnesses.find(({ id }) => id === harnessId);
   return agent ? (
     <AgentUsageSummary
       agent={agent}
@@ -32,6 +40,38 @@ export function ChatUsageProblem({
       problemsOnly
     />
   ) : null;
+}
+
+export function namedAccountAgent(
+  id: string,
+  profiles: ReturnType<typeof useTrackedCodexAccounts>,
+) {
+  const status = profiles.get(id)?.status;
+  return status ? { ...status, account_id: id } : undefined;
+}
+
+export function CodexAccountUsage({
+  agent,
+  usage,
+  model,
+}: {
+  agent: HarnessStatus | undefined;
+  usage: ReturnType<typeof useAgentUsage>;
+  model?: string | null | undefined;
+}) {
+  if (!agent) return <>Sign-in not checked</>;
+  if (agent.status !== "ready") {
+    const line = agentLine(agent);
+    return <StatusLabel tone={line.tone}>{line.label}</StatusLabel>;
+  }
+  return (
+    <AgentUsageSummary
+      agent={agent}
+      reading={usage.reading(agent)}
+      now={usage.now}
+      model={model}
+    />
+  );
 }
 
 export function AgentUsageSummary({

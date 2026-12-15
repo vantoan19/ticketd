@@ -17,6 +17,12 @@ import {
   codexSignInFeedback as feedback,
   useCodexSignIn,
 } from "@/features/chats/use-codex-sign-in";
+import {
+  CodexAccountUsage,
+  namedAccountAgent,
+} from "@/features/sync-status/AgentUsageSummary";
+import { useAgentUsage } from "@/features/sync-status/agent-usage";
+import { useAgentChecks, useTrackedCodexAccounts } from "./agent-checks";
 import { agentLine } from "./agents";
 import {
   SettingsList,
@@ -40,6 +46,9 @@ export function CodexSystemLogin({
   const client = useChatClient();
   const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(checkAgain);
   const [accounts, setAccounts] = useState<CodexAccount[]>([]);
+  const profiles = useTrackedCodexAccounts(accounts.map(({ id }) => id));
+  const { checks } = useAgentChecks({ readOnShow: false });
+  const namedUsage = useAgentUsage(checks.harnesses, false);
   const [defaultAccount, setDefaultAccount] = useState<string | null>();
   const [savingDefault, setSavingDefault] = useState(false);
   const [removal, setRemoval] = useState<string>();
@@ -239,6 +248,13 @@ export function CodexSystemLogin({
           <NamedCodexAccount
             key={account.id}
             account={account}
+            usage={
+              <CodexAccountUsage
+                agent={namedAccountAgent(account.id, profiles)}
+                usage={namedUsage}
+              />
+            }
+            readiness={profiles.get(account.id)?.status?.status}
             onButton={(button) => {
               if (button) accountButtons.current.set(account.id, button);
               else accountButtons.current.delete(account.id);
@@ -317,8 +333,12 @@ function NamedCodexAccount({
   account,
   actions,
   onButton,
+  usage,
+  readiness,
 }: {
   account: CodexAccount;
+  usage: React.ReactNode;
+  readiness: HarnessStatus["status"] | undefined;
   actions: React.ReactNode;
   onButton: (button: HTMLButtonElement | null) => void;
 }) {
@@ -326,7 +346,9 @@ function NamedCodexAccount({
   const label = busy
     ? "Cancel sign-in"
     : phase === "idle" || phase === "signed_in"
-      ? "Sign in again"
+      ? readiness === "not_signed_in"
+        ? "Sign in"
+        : "Sign in again"
       : "Retry sign-in";
   return (
     <SettingsRow
@@ -337,11 +359,16 @@ function NamedCodexAccount({
       }
       title={account.name}
       description={
-        phase !== "idle" && (
-          <span role="status">
-            {phase === "signed_in" ? "Signed in" : feedback[phase]}
-          </span>
+        busy || (phase !== "idle" && phase !== "signed_in") ? (
+          <span role="status">{feedback[phase]}</span>
+        ) : (
+          usage
         )
+      }
+      detail={
+        readiness === "ready" && !busy ? (
+          <StatusLabel tone="neutral">Signed in</StatusLabel>
+        ) : undefined
       }
       trailing={
         <div className="flex items-center gap-2">

@@ -1,8 +1,16 @@
 import { useContext, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import type { HarnessStatus } from "@/features/chats/client";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import {
+  useChatClient,
+  type CodexAccount,
+  type HarnessStatus,
+} from "@/features/chats/client";
+import {
+  useAgentChecks,
+  useTrackedCodexAccounts,
+} from "@/features/settings/agent-checks";
+import { CodexAccountUsage, namedAccountAgent } from "./AgentUsageSummary";
 import { agentLine, signInCommand } from "@/features/settings/agents";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";
@@ -81,6 +89,26 @@ function setupFix(agent: HarnessStatus, signedOut: boolean) {
 
 export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
   const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
+  const client = useChatClient();
+  const [profiles, setProfiles] = useState<CodexAccount[]>([]);
+  useEffect(() => {
+    if (!visible) return;
+    let current = true;
+    void client.codexAccounts().then(
+      (accounts) => {
+        if (current) setProfiles(accounts);
+      },
+      () => {
+        if (current) setProfiles([]);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, visible]);
+  const profileReadiness = useTrackedCodexAccounts(
+    visible ? profiles.map(({ id }) => id) : [],
+  );
   const settings = useContext(SettingsNavigation);
   const { agentSkills, refreshIndicators } = useSettingsState();
   const usage = useAgentUsage(checks.harnesses, visible);
@@ -188,7 +216,19 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
           ? `${lastRead} · ${online ? "Couldn’t refresh usage" : "Offline"}`
           : lastRead;
     }
+    const namedProfiles = agent.id === "codex" ? profiles : [];
+    const namedNeedsAttention = namedProfiles.some(({ id }) => {
+      const profile = namedAccountAgent(id, profileReadiness);
+      return (
+        profile?.status === "not_signed_in" ||
+        (profile &&
+          visibleUsageWindows(usage.reading(profile), now).some(
+            ({ used_percent }) => used_percent >= 80,
+          ))
+      );
+    });
     const rowNeedsAttention =
+      namedNeedsAttention ||
       signedOut ||
       needsSkill ||
       (!ready && readiness.tone === "attention") ||
@@ -240,9 +280,30 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
           skillFailure === agent.id
             ? "Could not update the ticketd skill. Try again."
             : description,
-        children: current.length ? (
-          <SyncStatusUsageWindows windows={current} now={now} />
-        ) : undefined,
+        children:
+          current.length || namedProfiles.length ? (
+            <div className="flex flex-col gap-2">
+              {current.length > 0 && (
+                <SyncStatusUsageWindows windows={current} now={now} />
+              )}
+              {namedProfiles.map(({ id, name }) => {
+                const profile = namedAccountAgent(id, profileReadiness);
+                const windows = profile
+                  ? visibleUsageWindows(usage.reading(profile), now)
+                  : [];
+                return (
+                  <div key={id} className="flex min-w-0 flex-col gap-1">
+                    <span className="font-medium wrap-anywhere">{name}</span>
+                    {windows.length > 0 ? (
+                      <SyncStatusUsageWindows windows={windows} now={now} />
+                    ) : (
+                      <CodexAccountUsage agent={profile} usage={usage} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : undefined,
         facts: [
           ...(account && ready ? [{ label: "Account", value: account }] : []),
           ...(!reportsUsage && (ready || signedOut)
