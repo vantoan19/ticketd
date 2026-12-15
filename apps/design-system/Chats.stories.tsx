@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect } from "storybook/test";
 import { InboxChat } from "./InboxChat";
 const meta = {
   title: "Product Examples/Chats",
@@ -7,6 +8,7 @@ const meta = {
   argTypes: { start: { control: false } },
   tags: ["autodocs"],
   parameters: {
+    layout: "padded",
     docs: {
       description: {
         component: [
@@ -21,6 +23,10 @@ const meta = {
 } satisfies Meta<typeof InboxChat>;
 export default meta;
 export const WaitingForInput: StoryObj<typeof meta> = {
+  play: async ({ canvas }) => {
+    const pane = canvas.getByRole("region", { name: "Chat" });
+    await expect(pane.getBoundingClientRect().width).toBeGreaterThan(0);
+  },
   tags: [
     "canonical",
     "manifest",
