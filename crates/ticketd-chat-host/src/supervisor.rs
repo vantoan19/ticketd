@@ -6554,7 +6554,7 @@ mod tests {
         supervisor.on_event(Some(tool_update(Some("Checks underway".into()))));
         blocked.store(true, Ordering::SeqCst);
         assert!(matches!(
-            supervisor.request_stop(),
+            supervisor.stop_requested().await,
             Err(HostError::StorageFailed(_))
         ));
         let interrupted = supervisor.finished.recv().await.unwrap();
