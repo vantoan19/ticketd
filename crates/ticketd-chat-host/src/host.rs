@@ -2121,6 +2121,14 @@ mod tests {
         steps: usize,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
     ) -> (tempfile::TempDir, ChatHost, String, String) {
+        running_automation_with_checkout(steps, adapters, || {})
+    }
+
+    fn running_automation_with_checkout(
+        steps: usize,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        before_checkout: impl Fn() + Send + Sync + 'static,
+    ) -> (tempfile::TempDir, ChatHost, String, String) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&path).unwrap();
@@ -2160,7 +2168,10 @@ mod tests {
         drop(workspace);
 
         let host = ChatHost::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            Arc::new(move || {
+                before_checkout();
+                WorkspaceSession::for_file(&path)?.workspace()
+            }),
             adapters,
         )
         .unwrap();
@@ -2231,6 +2242,53 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn a_stalled_takeover_checkout_releases_the_gate_before_the_worker_returns() {
+        let checkout_gate = Arc::new(Mutex::new(None));
+        let (_dir, host, run_id, chat_id) = running_automation_with_checkout(1, Vec::new(), {
+            let gate = checkout_gate.clone();
+            move || {
+                let pending: Option<(oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)> =
+                    gate.lock().unwrap().take();
+                if let Some((entered, release)) = pending {
+                    let _ = entered.send(());
+                    let _ = release.recv();
+                }
+            }
+        });
+        register_agent(&host, &run_id, &chat_id);
+        let (entered, waiting) = oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        *checkout_gate.lock().unwrap() = Some((entered, held));
+
+        let reply = tokio::spawn({
+            let host = host.clone();
+            let chat_id = chat_id.clone();
+            async move {
+                host.send(&chat_id, Some("stalled"), "Canceled reply", SendMode::Queue)
+                    .await
+            }
+        });
+        waiting.await.unwrap();
+        assert!(matches!(
+            timeout(CLOSE_TIMEOUT + Duration::from_secs(1), reply)
+                .await
+                .expect("a stalled checkout cannot hold open Send")
+                .unwrap(),
+            Err(HostError::Working)
+        ));
+        assert!(host.taking_over().is_empty());
+        let saved = host
+            .send(&chat_id, Some("retry"), "Take control", SendMode::Queue)
+            .await
+            .unwrap();
+        assert_eq!(saved.text, "Take control");
+        release.send(()).unwrap();
+        let queue = host.workspace().unwrap().chat_queue(&chat_id).unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].id, saved.id);
     }
 
     #[tokio::test]

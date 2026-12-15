@@ -555,8 +555,12 @@ impl ChatHost {
         let mut previous_lock = None;
         loop {
             self.check_route_workspace(generation)?;
-            let (host, open, apply, caller) =
-                (self.clone(), open.clone(), apply.clone(), caller.clone());
+            let (host, open, apply, caller) = (
+                self.clone(),
+                open.clone(),
+                Arc::downgrade(&apply),
+                caller.clone(),
+            );
             let lease = Arc::new(AtomicBool::new(false));
             let worker_lease = lease.clone();
             let mut write = tokio::task::spawn_blocking(move || {
@@ -577,6 +581,9 @@ impl ChatHost {
                 if Instant::now() >= deadline || worker_lease.swap(true, Ordering::AcqRel) {
                     return Err(HostError::Working);
                 }
+                // A checkout canceled before the write cannot keep takeover
+                // ownership or request data alive while its opener unwinds.
+                let apply = apply.upgrade().ok_or(HostError::Quitting)?;
                 apply(&mut workspace)
             });
             let result = match timeout_at(deadline, &mut write).await {
