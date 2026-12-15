@@ -1,7 +1,7 @@
 //! Readiness observations are device-local and bound to a specific login.
 
 use std::sync::Weak;
-use ticketd_chat_host::UsageTarget;
+use ticketd_chat_host::{UsageState, UsageTarget};
 use tokio::sync::{OnceCell, broadcast};
 use uuid::Uuid;
 
@@ -72,13 +72,14 @@ struct InstallationObservation {
 
 #[derive(Clone, PartialEq, Eq)]
 struct InstallationIdentity {
-    path: PathBuf,
+    path: Option<PathBuf>,
     version: Option<String>,
     file: Option<(u64, std::time::SystemTime)>,
+    fingerprint: Option<u64>,
 }
 
 impl InstallationIdentity {
-    fn observed(inspection: &Inspection) -> Option<Self> {
+    fn observed(inspection: &Inspection, fingerprint: Option<u64>) -> Self {
         match inspection {
             Inspection::Installed {
                 executable,
@@ -89,12 +90,18 @@ impl InstallationIdentity {
                 executable,
                 version,
                 ..
-            } => Some(Self {
-                path: executable.clone(),
+            } => Self {
+                path: Some(executable.clone()),
                 version: version.clone(),
                 file: Self::file(executable),
-            }),
-            Inspection::NotInstalled | Inspection::ProbeFailed { .. } => None,
+                fingerprint,
+            },
+            Inspection::NotInstalled | Inspection::ProbeFailed { .. } => Self {
+                path: None,
+                version: None,
+                file: None,
+                fingerprint,
+            },
         }
     }
 
@@ -153,12 +160,14 @@ impl Chats {
         force: bool,
         refresh_usage: bool,
     ) -> Outcome<Vec<HarnessStatus>> {
+        self.check_codex_installation(host);
         let force = force.then(|| self.readiness_force());
         let mut probes = tokio::task::JoinSet::new();
         for (index, descriptor) in self.catalog().into_iter().enumerate() {
             let system = UsageTarget::system(descriptor.key.as_str());
             let profiles = if refresh_usage && system.harness_id == "codex" {
-                host.usage_profiles("codex").0
+                self.account_catalog(host)
+                    .map_or_else(Vec::new, |(profiles, _)| profiles)
             } else {
                 Vec::new()
             };
@@ -292,6 +301,9 @@ impl Chats {
         tokio::spawn(async move {
             loop {
                 let inspected = chats.inspect_login(&host, target, force.as_ref()).await;
+                if target.harness_id == "codex" {
+                    chats.check_codex_installation(&host);
+                }
                 let mut entries = lock(&chats.readiness.entries);
                 let Some(entry) = entries
                     .get_mut(&target)
@@ -359,14 +371,20 @@ impl Chats {
         };
         let observation = probe
             .get_or_init(|| async {
-                let inspection = host.inspect_installation("codex").await;
+                let fingerprint = host.installation_fingerprint("codex");
+                let mut inspection = host.inspect_installation("codex").await;
+                if host.installation_fingerprint("codex") != fingerprint {
+                    inspection = Some(Inspection::ProbeFailed {
+                        reason: "The Codex installation changed during the check.".to_owned(),
+                    });
+                }
                 let ttl = if matches!(inspection, Some(Inspection::ProbeFailed { .. })) {
                     RETRY_DELAY
                 } else {
                     READINESS_TTL
                 };
                 if let Some(facts) = &inspection {
-                    self.observe_installation(&probe, facts);
+                    self.observe_installation(&probe, facts, fingerprint);
                 }
                 InstallationObservation {
                     inspection,
@@ -393,6 +411,7 @@ impl Chats {
         &self,
         probe: &Arc<OnceCell<InstallationObservation>>,
         facts: &Inspection,
+        fingerprint: Option<u64>,
     ) {
         let mut entries = lock(&self.readiness.entries);
         let current = lock(&self.readiness.installation);
@@ -403,12 +422,12 @@ impl Chats {
             return;
         }
         let mut previous = lock(&self.readiness.last_installation);
-        let observed = InstallationIdentity::observed(facts);
-        if previous.is_some() && *previous != observed {
+        let observed = InstallationIdentity::observed(facts, fingerprint);
+        if previous.as_ref().is_some_and(|old| *old != observed) {
             // Old per-login observations cannot outlive shared installation facts.
             self.reset_installation_entries("codex", &mut entries);
         }
-        *previous = observed;
+        *previous = Some(observed);
     }
 
     pub(crate) fn invalidate_harness_readiness(&self, id: &str) {
@@ -466,25 +485,33 @@ impl Chats {
         self.wake_usage();
     }
 
-    pub(crate) fn observe_named_usage(
+    pub(crate) fn observe_usage_login(
         &self,
         host: &ChatHost,
         update: &ticketd_chat_host::HarnessUsageUpdate,
     ) {
-        let Some(id) = update.account_id else {
+        if update.harness_id != "codex" {
             return;
+        }
+        self.check_codex_installation(host);
+        let login = match update.usage.state {
+            UsageState::SignedOut => HarnessState::NotSignedIn,
+            UsageState::IdentityUnknown => HarnessState::SignInUnknown,
+            _ => return,
         };
-        let target = UsageTarget::codex(id);
+        let target = UsageTarget {
+            harness_id: "codex",
+            account_id: update.account_id,
+        };
         let mut entries = lock(&self.readiness.entries);
-        if update.usage.state == ticketd_chat_host::UsageState::SignedOut
-            && let Some(entry) = entries.get_mut(&target)
+        if let Some(entry) = entries.get_mut(&target)
             && let Some((previous, _)) = &entry.checked
             && previous.status == HarnessState::Ready
             && update.generation == host.target_usage_generation(target)
         {
             let mut status = previous.clone();
             self.reset_readiness(target, entry, false, false);
-            status.status = HarnessState::NotSignedIn;
+            status.status = login;
             status.usable = false;
             status.word = status.status.word();
             status.usage_generation = host.target_usage_generation(target);
@@ -537,17 +564,19 @@ impl Chats {
         ids: HashSet<Uuid>,
     ) -> Outcome<Vec<HarnessReadiness>> {
         let host = self.host()?;
-        let (profiles, _) = host.usage_profiles("codex");
+        let catalog = self.account_catalog(&host);
         let entries = lock(&self.readiness.entries);
         let observed = ids
             .iter()
             .map(|&id| {
                 let target = UsageTarget::codex(id);
-                let removed = !profiles.contains(&id);
+                let removed = catalog
+                    .as_ref()
+                    .is_some_and(|(profiles, _)| !profiles.contains(&id));
                 let status = entries
                     .get(&target)
                     .and_then(|entry| entry.checked.as_ref())
-                    .filter(|_| !removed)
+                    .filter(|_| catalog.is_some() && !removed)
                     .map(|(status, _)| status.clone());
                 HarnessReadiness::observation(target, status, removed)
             })
@@ -557,21 +586,29 @@ impl Chats {
         Ok(observed)
     }
 
-    fn eligible_profiles(&self, host: &ChatHost) -> HashSet<Uuid> {
-        let (profiles, default) = host.usage_profiles("codex");
+    fn account_catalog(&self, host: &ChatHost) -> Option<(Vec<Uuid>, Option<Uuid>)> {
+        let catalog = host.usage_profiles("codex").ok();
         let mut entries = lock(&self.readiness.entries);
         for (&target, entry) in entries.iter_mut() {
-            if let Some(id) = target.account_id
-                && !entry.removed
-                && !entry.paused
-                && !profiles.contains(&id)
-            {
-                self.reset_readiness(target, entry, false, true);
+            let Some(id) = target.account_id.filter(|_| !entry.paused) else {
+                continue;
+            };
+            if let Some((profiles, _)) = &catalog {
+                let removed = !profiles.contains(&id);
+                if removed != entry.removed {
+                    self.reset_readiness(target, entry, false, removed);
+                }
+            } else if !entry.removed && (entry.checked.is_some() || entry.running.is_some()) {
+                self.reset_readiness(target, entry, false, false);
             }
         }
-        drop(entries);
+        catalog
+    }
+
+    fn eligible_profiles(&self, host: &ChatHost) -> Option<HashSet<Uuid>> {
+        let (profiles, default) = self.account_catalog(host)?;
         if profiles.is_empty() {
-            return HashSet::new();
+            return Some(HashSet::new());
         }
         let mut eligible = lock(&self.readiness.viewed).clone();
         eligible.extend(default);
@@ -596,14 +633,15 @@ impl Chats {
         }
         eligible.extend(&live.profiles);
         eligible.retain(|id| profiles.contains(id));
-        eligible
+        Some(eligible)
     }
 
     pub(crate) fn ready_usage_targets(&self, host: &ChatHost) -> Vec<UsageTarget> {
+        self.check_codex_installation(host);
         if self.force_refreshing() {
             return Vec::new();
         }
-        let eligible = self.eligible_profiles(host);
+        let eligible = self.eligible_profiles(host).unwrap_or_default();
         lock(&self.usage_bindings)
             .iter()
             .filter_map(|(&target, binding)| {
@@ -616,16 +654,12 @@ impl Chats {
     pub(crate) fn refresh_due_readiness(self: &Arc<Self>) -> Option<Instant> {
         let host = self.started_host()?;
         host.serving().ok()?;
-        let replaced = lock(&self.readiness.last_installation)
-            .as_ref()
-            .is_some_and(|identity| InstallationIdentity::file(&identity.path) != identity.file);
-        if replaced {
-            self.invalidate_harness_readiness("codex");
-        }
+        self.check_codex_installation(&host);
         let eligible = self.eligible_profiles(&host);
         let mut entries = lock(&self.readiness.entries);
         let now = Instant::now();
-        let mut next = None;
+        let mut next = eligible.is_none().then_some(now + RETRY_DELAY);
+        let eligible = eligible.unwrap_or_default();
         for descriptor in self.catalog() {
             let system = UsageTarget::system(descriptor.key.as_str());
             let accounts = eligible
@@ -656,6 +690,23 @@ impl Chats {
             }
         }
         next
+    }
+
+    pub(super) fn check_codex_installation(&self, host: &ChatHost) {
+        let replaced = lock(&self.readiness.last_installation)
+            .as_ref()
+            .is_some_and(|identity| {
+                identity.fingerprint != host.installation_fingerprint("codex")
+                    || (identity.fingerprint.is_none()
+                        && identity
+                            .path
+                            .as_deref()
+                            .and_then(InstallationIdentity::file)
+                            != identity.file)
+            });
+        if replaced {
+            self.invalidate_harness_readiness("codex");
+        }
     }
 
     fn record_readiness(
@@ -729,6 +780,15 @@ impl Chats {
             };
             if invalidated || binding.is_none() {
                 host.invalidate_target_usage(target);
+            }
+            if let Some(binding) = binding
+                && id == "codex"
+                && let Some(fingerprint) = lock(&self.readiness.last_installation)
+                    .as_ref()
+                    .and_then(|installation| installation.fingerprint)
+                && let Some(path) = binding.path
+            {
+                host.bind_usage_executable(target, path.into(), fingerprint);
             }
             status.usage_generation = host.target_usage_generation(target);
             if notify {

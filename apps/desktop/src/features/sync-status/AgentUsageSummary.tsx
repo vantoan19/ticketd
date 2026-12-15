@@ -110,7 +110,9 @@ export function AgentUsageSummary({
   const signedOut = reading?.answer?.state === "signed_out";
   const failure =
     reading?.phase === "done" &&
-    (reading.answer === null || reading.answer.state === "unavailable");
+    (reading.answer === null ||
+      reading.answer.state === "unavailable" ||
+      reading.answer.state === "identity_unknown");
 
   if (signedOut) return <StatusLabel tone="attention">Signed out</StatusLabel>;
   if (problemsOnly && online && !failure && window?.used_percent !== 100)

@@ -5,6 +5,7 @@
 //! storage, disk, or diagnostic logs.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -105,6 +106,13 @@ struct UsageSlot {
     cached: Option<CachedEntry>,
     active: Option<ActiveProbe>,
     queued: Option<QueuedProbe>,
+    executable: Option<UsageExecutable>,
+}
+
+#[derive(Clone)]
+enum UsageExecutable {
+    Checked { path: PathBuf, fingerprint: u64 },
+    Invalidated,
 }
 
 impl UsageSlot {
@@ -299,6 +307,9 @@ impl UsageCache {
         if let Some(slot) = slots.get_mut(&key) {
             slot.generation = slot.generation.wrapping_add(1);
             slot.cached = None;
+            if slot.executable.is_some() {
+                slot.executable = Some(UsageExecutable::Invalidated);
+            }
             if let Some(queued) = slot.queued.as_mut() {
                 // The queued probe has not started yet, so it will observe the new state.
                 queued.generation = slot.generation;
@@ -315,6 +326,11 @@ impl UsageCache {
                 queued.generation = slot.generation;
             }
         }
+    }
+
+    pub(crate) fn bind_executable(&self, key: UsageTarget, path: PathBuf, fingerprint: u64) {
+        self.slots().entry(key).or_default().executable =
+            Some(UsageExecutable::Checked { path, fingerprint });
     }
 
     pub(crate) fn trigger_refresh(
@@ -450,9 +466,26 @@ impl UsageCache {
         mut result_tx: watch::Sender<Option<HarnessUsage>>,
     ) {
         loop {
-            let usage = match key.account_id {
-                Some(id) => adapter.read_profile_usage(id).await,
-                None => adapter.read_usage().await,
+            let executable = {
+                let slots = self.slots();
+                slots.get(&key).and_then(|slot| slot.executable.clone())
+            };
+            let usage = match executable {
+                Some(UsageExecutable::Checked { path, fingerprint })
+                    if adapter.installation_fingerprint() == Some(fingerprint) =>
+                {
+                    let usage = adapter.read_usage_at(&path, key.account_id).await;
+                    if adapter.installation_fingerprint() == Some(fingerprint) {
+                        usage
+                    } else {
+                        HarnessUsage::empty(UsageState::Unavailable)
+                    }
+                }
+                Some(_) => HarnessUsage::empty(UsageState::Unavailable),
+                None => match key.account_id {
+                    Some(id) => adapter.read_profile_usage(id).await,
+                    None => adapter.read_usage().await,
+                },
             };
             let now = Instant::now();
             let next = {

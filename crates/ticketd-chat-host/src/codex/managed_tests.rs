@@ -81,8 +81,32 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
     assert!(reopened.open(request(work, resume())).await.is_ok());
 
     let home = accounts.home(work.id).unwrap();
+    let old_runtime = reopened
+        .open(request(work, resume()))
+        .await
+        .unwrap()
+        .runtime;
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .sign_in_again(reopened.clone(), work.id, cancellation, |_| panic!(
+                "a verified login must not start OAuth"
+            ))
+            .await,
+        CodexSignIn::SignedIn
+    );
     std::fs::remove_file(home.join("fixture-signed-in")).unwrap();
     assert_eq!(reopened.clone().account_ready(work.id).await, Some(false));
+    let (cancel, cancellation) = tokio::sync::oneshot::channel();
+    cancel.send(()).unwrap();
+    assert_eq!(
+        accounts
+            .sign_in_again(reopened.clone(), work.id, cancellation, |_| panic!(
+                "canceled recovery must not open OAuth"
+            ))
+            .await,
+        CodexSignIn::Canceled
+    );
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
     assert_eq!(
         accounts
@@ -90,7 +114,24 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
             .await,
         CodexSignIn::SignedIn
     );
-    assert!(reopened.open(request(work, resume())).await.is_ok());
+    let recovered = reopened
+        .open(request(work, resume()))
+        .await
+        .unwrap()
+        .runtime;
+    let submission = |kind| Submission {
+        submission: SubmissionId("stale-dispatch".to_owned()),
+        generation: RuntimeGeneration(1),
+        kind,
+        text: "must stay local".to_owned(),
+        attachments: vec![],
+    };
+    assert!(matches!(
+        old_runtime
+            .submit(submission(SubmissionKind::StartTurn))
+            .await,
+        DispatchOutcome::NotSent(crate::Refusal::CodexAccountUnavailable)
+    ));
 
     std::fs::write(home.join("fixture-replacement"), []).unwrap();
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
@@ -107,10 +148,62 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
             ..
         })
     ));
+    std::fs::remove_file(home.join("fixture-replacement")).unwrap();
+    std::fs::remove_file(home.join("fixture-signed-in")).unwrap();
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .sign_in_again(reopened.clone(), work.id, cancellation, |_| true)
+            .await,
+        CodexSignIn::SignedIn
+    );
+    let identity = home.parent().unwrap().join("identity");
+    let binding = std::fs::read_to_string(&identity).unwrap();
+    std::fs::remove_file(&identity).unwrap();
+    assert_eq!(reopened.clone().account_ready(work.id).await, Some(false));
+    assert_eq!(
+        reopened.read_profile_usage(work.id).await.state,
+        UsageState::IdentityUnknown
+    );
+    assert!(reopened.open(request(work, resume())).await.is_err());
+    assert!(!identity.exists());
+    std::fs::write(identity, binding).unwrap();
 
     accounts.set_default(Some(work.id)).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let locked = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(home.join("fixture-locked"))
+            .unwrap();
+        assert!(accounts.remove(work.id).is_err());
+        assert!(accounts.get(work.id).unwrap().is_none());
+        assert!(
+            accounts
+                .list()
+                .unwrap()
+                .iter()
+                .all(|profile| profile.id != work.id)
+        );
+        let restarted = CodexAccounts::at(temp.path().join("accounts"));
+        assert_eq!(restarted.pending_cleanup().unwrap(), [work.id]);
+        assert!(reopened.open(request(work, resume())).await.is_err());
+        drop(locked);
+    }
     accounts.remove(work.id).unwrap();
+    assert!(accounts.pending_cleanup().unwrap().is_empty());
     assert_eq!(accounts.default_account().unwrap(), None);
+    assert!(matches!(
+        recovered
+            .submit(submission(SubmissionKind::Steer {
+                expected_turn: crate::NativeTurnId("stale-turn".to_owned())
+            }))
+            .await,
+        DispatchOutcome::NotSent(crate::Refusal::CodexAccountUnavailable)
+    ));
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
     assert_eq!(
         accounts
@@ -286,9 +379,9 @@ fn main() {
             if profile.is_some() && !home.as_ref().unwrap().join("fixture-signed-in").is_file() {
                 r#"{"requiresOpenaiAuth":true}"#
             } else if home.as_ref().is_some_and(|home| home.join("fixture-replacement").is_file()) {
-                r#"{"account":{"type":"chatgpt","email":"other@example.test"}}"#
+                r#"{"account":{"type":"chatgpt","email":"original@example.test","userId":"fixture-other-user"}}"#
             } else {
-                r#"{"account":{"type":"chatgpt","email":"original@example.test"}}"#
+                r#"{"account":{"type":"chatgpt","email":"original@example.test","userId":"fixture-original-user"}}"#
             }
         } else if line.contains("model/list") {
             r#"{"data":[]}"#
@@ -354,9 +447,9 @@ while IFS= read -r line; do
       if [ -n "$profile" ] && [ ! -f "$CODEX_HOME/fixture-signed-in" ]; then
         result='{"requiresOpenaiAuth":true}'
       elif [ -f "$CODEX_HOME/fixture-replacement" ]; then
-        result='{"account":{"type":"chatgpt","email":"other@example.test"}}'
+        result='{"account":{"type":"chatgpt","email":"original@example.test","userId":"fixture-other-user"}}'
       else
-        result='{"account":{"type":"chatgpt","email":"original@example.test"}}'
+        result='{"account":{"type":"chatgpt","email":"original@example.test","userId":"fixture-original-user"}}'
       fi;;
     *initialize*) result='{"userAgent":"fixture"}';;
     *model/list*) result='{"data":[]}';;

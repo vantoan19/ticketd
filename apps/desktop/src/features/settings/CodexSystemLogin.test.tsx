@@ -150,6 +150,34 @@ it("publishes a named account after sign-in and returns focus when an addition i
   ]);
 });
 
+it("retries cleanup for an account already removed from the catalog", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  if (!codex) throw new Error("Expected a Codex fixture");
+  const id = "617333f5-5f20-4e42-8cc3-075060ffeb96";
+  const remove = vi
+    .spyOn(client, "removeCodexAccount")
+    .mockRejectedValueOnce(new Error("files locked"))
+    .mockResolvedValueOnce();
+  render(
+    <ChatClientContext.Provider
+      value={{ ...client, pendingCodexCleanup: async () => [id] }}
+    >
+      <CodexSystemLogin agent={codex} checkAgain={vi.fn()} />
+    </ChatClientContext.Provider>,
+  );
+  const retry = await screen.findByRole("button", { name: "Retry cleanup" });
+  expect(screen.queryByRole("button", { name: "Actions for Work" })).toBeNull();
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry.hasAttribute("disabled")).toBe(false));
+  expect(remove).toHaveBeenNthCalledWith(1, id);
+  fireEvent.click(retry);
+  await screen.findByText("Removed Codex account files cleaned up.");
+  expect(remove).toHaveBeenNthCalledWith(2, id);
+});
+
 it("changes the default, retries the named sign-in, and returns focus after removing it", async () => {
   const client = createMockChatClient();
   const codex = (await client.harnesses()).find(

@@ -27,7 +27,13 @@ const usageWindow = z.object({
 });
 
 const harnessUsage = z.object({
-  state: z.enum(["reported", "not_reported", "unavailable", "signed_out"]),
+  state: z.enum([
+    "reported",
+    "not_reported",
+    "unavailable",
+    "signed_out",
+    "identity_unknown",
+  ]),
   identity: z.string().optional(),
   account: z.string().nullable(),
   plan: z.string().nullable(),

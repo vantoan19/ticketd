@@ -28,6 +28,7 @@ pub(crate) mod tests;
 mod ticket_tool;
 mod usage;
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -138,13 +139,22 @@ impl CodexAdapter {
 
     async fn sign_in_with_identity(
         &self,
-        mut cancel: tokio::sync::oneshot::Receiver<()>,
+        cancel: tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> (CodexSignIn, Option<String>) {
         let Some(executable) = self.executable().await else {
             return (CodexSignIn::Unavailable, None);
         };
-        let Ok(reported) = version_output(&executable, &[]).await else {
+        self.sign_in_at(&executable, cancel, open_browser).await
+    }
+
+    async fn sign_in_at(
+        &self,
+        executable: &Path,
+        mut cancel: tokio::sync::oneshot::Receiver<()>,
+        open_browser: impl FnOnce(&str) -> bool,
+    ) -> (CodexSignIn, Option<String>) {
+        let Ok(reported) = version_output(executable, &[]).await else {
             return (CodexSignIn::Unavailable, None);
         };
         if discovery::parse_version(&reported).is_none_or(|found| found < MINIMUM_VERSION) {
@@ -152,7 +162,7 @@ impl CodexAdapter {
         }
         // Sign-in may emit sensitive provider information on stderr.
         let Ok(io) = spawn_configured(
-            &executable,
+            executable,
             ARGUMENTS,
             Serving::Nothing,
             &ticketd_core::harnesses::CODEX,
@@ -171,7 +181,7 @@ impl CodexAdapter {
         tokio::select! {
             biased;
             _ = &mut cancel => (CodexSignIn::Canceled, None),
-            identity = self.probe_account(&executable) => {
+            identity = self.probe_account(executable) => {
                 if let Some(identity) = identity.as_ref().and_then(runtime::account_identity) {
                     (CodexSignIn::SignedIn, Some(identity))
                 } else {
@@ -210,18 +220,11 @@ impl CodexAdapter {
 
     /// Check that this local profile is still signed in to its confirmed account.
     pub async fn account_ready(self, id: uuid::Uuid) -> Option<bool> {
-        let accounts = self.accounts.clone()?;
-        let adapter = self.for_account(id)?;
-        let Some(executable) = adapter.executable().await else {
+        self.accounts.as_ref()?.get(id).ok().flatten()?;
+        let Some(executable) = self.executable().await else {
             return Some(false);
         };
-        let reply = adapter.probe_account(&executable).await;
-        Some(
-            reply
-                .as_ref()
-                .and_then(runtime::account_identity)
-                .is_some_and(|identity| accounts.matches_identity(id, &identity).unwrap_or(false)),
-        )
+        Some(self.profile_login(&executable, id).await == crate::LoginState::SignedIn)
     }
 
     async fn profile_login(&self, executable: &Path, id: uuid::Uuid) -> crate::LoginState {
@@ -229,27 +232,44 @@ impl CodexAdapter {
         let Some(accounts) = &self.accounts else {
             return LoginState::SignedOut;
         };
+        match accounts.get(id) {
+            Ok(Some(_)) => {}
+            Ok(None) => return LoginState::SignedOut,
+            Err(_) => return LoginState::Unknown,
+        }
+        let (Ok(expected), Ok(revision)) = (accounts.identity(id), accounts.revision(id)) else {
+            return LoginState::Unknown;
+        };
+        let Ok(_lease) = revision.try_read() else {
+            return LoginState::Unknown;
+        };
         let Some(adapter) = self.clone().for_account(id) else {
-            return LoginState::SignedOut;
+            return LoginState::Unknown;
         };
         let Some(reply) = adapter.probe_account(executable).await else {
             return LoginState::Unknown;
         };
-        let Some(identity) = runtime::account_identity(&reply) else {
-            return LoginState::SignedOut;
-        };
-        match accounts.matches_identity(id, &identity) {
-            Ok(true) => LoginState::SignedIn,
-            Ok(false) => LoginState::SignedOut,
-            Err(_) => LoginState::Unknown,
-        }
+        runtime::profile_login(&reply, &expected)
     }
 
     async fn installation(&self) -> Inspection {
-        let Some(executable) = self.executable().await else {
-            return Inspection::NotInstalled;
+        let (system, managed) = self.candidates();
+        let system = match system {
+            Some(path) => Some((version_output(&path, &[]).await, path)),
+            None => None,
         };
-        let reported = match version_output(&executable, &[]).await {
+        let (reported, executable) = match (system, managed) {
+            (Some((Ok(version), path)), Some(_))
+                if discovery::parse_version(&version)
+                    .is_some_and(|version| version >= MINIMUM_VERSION) =>
+            {
+                (Ok(version), path)
+            }
+            (_, Some(path)) => (version_output(&path, &[]).await, path),
+            (Some(system), None) => system,
+            (None, None) => return Inspection::NotInstalled,
+        };
+        let reported = match reported {
             Ok(reported) => reported,
             Err(reason) => return Inspection::ProbeFailed { reason },
         };
@@ -271,14 +291,53 @@ impl CodexAdapter {
         }
     }
 
-    async fn usage(&self, expected: Option<&str>) -> HarnessUsage {
-        let Some(executable) = self.executable().await else {
-            return HarnessUsage::empty(UsageState::Unavailable);
+    async fn read_named_usage(&self, id: uuid::Uuid, executable: Option<&Path>) -> HarnessUsage {
+        let Some(accounts) = &self.accounts else {
+            return HarnessUsage::empty(UsageState::SignedOut);
         };
+        match accounts.get(id) {
+            Ok(Some(_)) => {}
+            Ok(None) => return HarnessUsage::empty(UsageState::SignedOut),
+            Err(_) => return HarnessUsage::empty(UsageState::IdentityUnknown),
+        };
+        let (Ok(expected), Ok(revision)) = (accounts.identity(id), accounts.revision(id)) else {
+            return HarnessUsage::empty(UsageState::IdentityUnknown);
+        };
+        let Ok(_lease) = revision.try_read() else {
+            return HarnessUsage::empty(UsageState::IdentityUnknown);
+        };
+        let Some(adapter) = self.clone().for_account(id) else {
+            return HarnessUsage::empty(UsageState::IdentityUnknown);
+        };
+        let resolved;
+        let executable = match executable {
+            Some(path) => path,
+            None => {
+                resolved = adapter.executable().await;
+                let Some(path) = resolved.as_deref() else {
+                    return HarnessUsage::empty(UsageState::Unavailable);
+                };
+                path
+            }
+        };
+        let result = adapter.usage(executable, Some(&expected)).await;
+        if accounts
+            .identity(id)
+            .as_deref()
+            .is_ok_and(|actual| actual == expected)
+            && accounts.get(id).is_ok_and(|account| account.is_some())
+        {
+            result
+        } else {
+            HarnessUsage::empty(UsageState::IdentityUnknown)
+        }
+    }
+
+    async fn usage(&self, executable: &Path, expected: Option<&str>) -> HarnessUsage {
         // Readiness already checks the version. This probe discards stderr because
         // the harness may write account details to it.
         match spawn_configured(
-            &executable,
+            executable,
             ARGUMENTS,
             Serving::Nothing,
             self.harness(),
@@ -298,12 +357,17 @@ impl CodexAdapter {
         }
     }
 
-    async fn executable(&self) -> Option<PathBuf> {
+    fn candidates(&self) -> (Option<PathBuf>, Option<PathBuf>) {
         let system = match &self.selected {
             Some(selected) => selected.is_file().then(|| selected.clone()),
             None => find(),
         };
-        let Some(managed) = self.managed.as_ref().and_then(ManagedCodex::active) else {
+        (system, self.managed.as_ref().and_then(ManagedCodex::active))
+    }
+
+    async fn executable(&self) -> Option<PathBuf> {
+        let (system, managed) = self.candidates();
+        let Some(managed) = managed else {
             return system;
         };
         if let Some(path) = system
@@ -502,23 +566,35 @@ impl HarnessAdapter for CodexAdapter {
         installation
     }
 
-    fn usage_profiles(&self) -> (Vec<uuid::Uuid>, Option<uuid::Uuid>) {
+    fn usage_profiles(&self) -> std::io::Result<(Vec<uuid::Uuid>, Option<uuid::Uuid>)> {
         let Some(accounts) = &self.accounts else {
-            return (Vec::new(), None);
+            return Ok((Vec::new(), None));
         };
-        (
+        Ok((
             accounts
-                .list()
-                .unwrap_or_default()
+                .list()?
                 .into_iter()
                 .map(|account| account.id)
                 .collect(),
-            accounts.default_account().ok().flatten(),
-        )
+            accounts.default_account()?,
+        ))
     }
 
     async fn inspect_installation(&self) -> Option<Inspection> {
         Some(self.installation().await)
+    }
+
+    fn installation_fingerprint(&self) -> Option<u64> {
+        let (system, managed) = self.candidates();
+        let mut hash = DefaultHasher::new();
+        for candidate in [system, managed] {
+            candidate.hash(&mut hash);
+            if let Some(metadata) = candidate.and_then(|path| path.metadata().ok()) {
+                metadata.len().hash(&mut hash);
+                metadata.modified().ok().hash(&mut hash);
+            }
+        }
+        Some(hash.finish())
     }
 
     async fn inspect_login(
@@ -533,30 +609,21 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     async fn read_profile_usage(&self, id: uuid::Uuid) -> HarnessUsage {
-        let Some(accounts) = &self.accounts else {
-            return HarnessUsage::empty(UsageState::SignedOut);
-        };
-        let Some(adapter) = self.clone().for_account(id) else {
-            return HarnessUsage::empty(UsageState::SignedOut);
-        };
-        let Ok(expected) = accounts.identity(id) else {
-            return HarnessUsage::empty(UsageState::SignedOut);
-        };
-        let result = adapter.usage(Some(&expected)).await;
-        if accounts
-            .identity(id)
-            .as_deref()
-            .is_ok_and(|actual| actual == expected)
-            && accounts.get(id).is_ok_and(|account| account.is_some())
-        {
-            result
-        } else {
-            HarnessUsage::empty(UsageState::SignedOut)
+        self.read_named_usage(id, None).await
+    }
+
+    async fn read_usage_at(&self, executable: &Path, id: Option<uuid::Uuid>) -> HarnessUsage {
+        match id {
+            Some(id) => self.read_named_usage(id, Some(executable)).await,
+            None => self.usage(executable, None).await,
         }
     }
 
     async fn read_usage(&self) -> HarnessUsage {
-        self.usage(None).await
+        let Some(executable) = self.executable().await else {
+            return HarnessUsage::empty(UsageState::Unavailable);
+        };
+        self.usage(&executable, None).await
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {
@@ -594,6 +661,29 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
+        let revision = request
+            .codex_account
+            .as_ref()
+            .map(|account| {
+                self.accounts
+                    .as_ref()
+                    .and_then(|accounts| accounts.revision(account.id).ok())
+                    .ok_or_else(|| account_unavailable(&account.name))
+            })
+            .transpose()?;
+        let lease = revision
+            .as_ref()
+            .map(|revision| {
+                revision.try_read().map_err(|_| {
+                    account_unavailable(
+                        request
+                            .codex_account
+                            .as_ref()
+                            .map_or("Codex", |account| &account.name),
+                    )
+                })
+            })
+            .transpose()?;
         let named = match &request.codex_account {
             Some(account) => Some(
                 self.clone()
@@ -656,11 +746,21 @@ impl HarnessAdapter for CodexAdapter {
             detail: Some(ProviderDetail::new("spawn", &error.to_string())),
             resets_at: None,
         })?;
+        let profile = request.codex_account.as_ref().and_then(|account| {
+            let accounts = self.accounts.clone()?;
+            Some(runtime::ProfileBinding {
+                expected: accounts.identity(account.id).ok()?,
+                accounts,
+                id: account.id,
+                revision: revision.clone()?,
+                opened: **lease.as_ref()?,
+            })
+        });
         runtime::open_over(
             io,
             &request,
             Options {
-                accounts: self.accounts.clone(),
+                profile,
                 ..Options::default()
             },
         )

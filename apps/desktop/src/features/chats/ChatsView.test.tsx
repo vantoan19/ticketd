@@ -33,6 +33,7 @@ import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { rememberHarness } from "@/features/chats/harness-pick";
 import {
   createHostChatClient,
   type HostBridge,
@@ -5499,12 +5500,24 @@ test("New Chat picks harness, model and effort in one composer picker and starts
 
 test("New Chat picks a named Codex account while System login is signed out", async () => {
   localStorage.clear();
-  const client = await open([]);
   const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
   const personal = {
     id: "1b108625-037a-4124-9c68-20d3eb109bd0",
     name: "Personal",
   };
+  let pushReadiness:
+    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  const client = await open([], undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      codexAccounts: async () => [work, personal],
+      onHarnessReadiness: (listener) => {
+        pushReadiness = listener;
+        return () => {};
+      },
+    }),
+  });
+  rememberHarness("codex");
   vi.spyOn(client, "codexAccounts").mockResolvedValue([work, personal]);
   client.setHarnesses([
     { id: "codex", name: "Codex", status: "not_signed_in" },
@@ -5516,11 +5529,46 @@ test("New Chat picks a named Codex account while System login is signed out", as
   fireEvent.keyDown(picker, { key: "ArrowDown" });
   const system = await screen.findByRole("menuitemradio", {
     name: "System login",
+    description: /Default.*Not signed in/,
   });
   expect(system.getAttribute("aria-checked")).toBe("true");
-  expect(screen.getByRole("menuitemradio", { name: "Personal" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Work" }));
+  expect(
+    await screen.findByRole("menuitemradio", { name: "Personal" }),
+  ).toBeTruthy();
+  const keyboard = userEvent.setup();
+  await keyboard.keyboard("w{Enter}");
+  const workPicker = await screen.findByRole("button", {
+    name: "Account: Work",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(workPicker));
   type("Use the Work profile", "Describe a task or ask a question");
+  act(() => {
+    pushReadiness?.({
+      harness_id: "claude-code",
+      status: {
+        id: "claude-code",
+        name: "Claude Code",
+        status: "ready",
+        usable: true,
+      },
+    });
+    pushReadiness?.({ harness_id: "codex", status: null });
+  });
+  expect(screen.getByRole("button", { name: "Account: Work" })).toBeTruthy();
+  expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Start Chat"));
+  expect(client.created).toHaveLength(0);
+  act(() =>
+    pushReadiness?.({
+      harness_id: "codex",
+      status: {
+        id: "codex",
+        name: "Codex",
+        status: "not_signed_in",
+        usable: false,
+      },
+    }),
+  );
   fireEvent.click(button("Start Chat"));
   await waitFor(() =>
     expect(client.created.at(-1)?.codex_account_id).toBe(work.id),
@@ -5564,6 +5612,12 @@ test("New Chat reports named account readiness independently of System login", a
     name: "Personal",
   });
   expect(await within(workRow).findByText("Not signed in")).toBeTruthy();
+  expect(
+    screen.getByRole("menuitemradio", {
+      name: "Work",
+      description: "Not signed in",
+    }),
+  ).toBe(workRow);
   expect(
     await within(personalRow).findByText("No current usage reading"),
   ).toBeTruthy();

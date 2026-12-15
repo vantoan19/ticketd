@@ -24,6 +24,7 @@ import { rememberPick } from "@/features/chats/harness-pick";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { SettingsNav } from "@/features/settings/SettingsNav";
+import { agentChecksStore } from "@/features/settings/agent-checks";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
@@ -32,6 +33,34 @@ import { cliClient } from "@/lib/api/cli";
 import { notificationClient } from "@/lib/api/notifications";
 import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
+import { deferred } from "@/lib/workspace-reads/test-support";
+
+test("Codex tracking recovers on refocus and registers changes during a failed request", async () => {
+  const first = deferred<never>();
+  const track = vi
+    .fn()
+    .mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValue([]);
+  const store = agentChecksStore({
+    ...createMockChatClient(),
+    trackCodexAccounts: track,
+  });
+  const unsubscribe = store.subscribe(() => {});
+  const closeWork = store.trackAccounts(["work"]);
+  await waitFor(() => expect(track).toHaveBeenNthCalledWith(1, ["work"]));
+  closeWork();
+  const closePersonal = store.trackAccounts(["personal"]);
+  first.reject(new Error("unavailable"));
+  await waitFor(() => expect(track).toHaveBeenCalledTimes(3));
+  expect(track).toHaveBeenNthCalledWith(2, ["personal"]);
+  fireEvent.focus(window);
+  await waitFor(() => expect(track).toHaveBeenNthCalledWith(4, ["personal"]));
+  closePersonal();
+  await waitFor(() => expect(track).toHaveBeenNthCalledWith(5, []));
+  unsubscribe();
+});
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockResolvedValue(null),

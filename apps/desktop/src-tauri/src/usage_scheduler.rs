@@ -171,13 +171,13 @@ where
             event = updates.recv() => {
                 match event {
                     Ok(update) => {
-                        chats.observe_named_usage(&host, &update);
+                        chats.observe_usage_login(&host, &update);
                         chats.notify_usage_activity();
                         emit(update);
                     }
                     Err(RecvError::Lagged(_)) => {
                         for update in host.cached_usages() {
-                            chats.observe_named_usage(&host, &update);
+                            chats.observe_usage_login(&host, &update);
                             emit(update);
                         }
                     }
@@ -329,6 +329,58 @@ mod tests {
 
         scheduler.abort();
         let _ = scheduler.await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_system_usage_sign_out_revokes_readiness_immediately() {
+        use ticketd_chat_host::conditions::HarnessState;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path).unwrap());
+        let (probes, mut pending) = mpsc::unbounded_channel();
+        let chats = Chats::new(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            vec![Arc::new(ControlledUsageAdapter {
+                signed_in: Arc::new(AtomicBool::new(true)),
+                probes,
+            })],
+            Vec::new(),
+            None,
+        );
+        assert!(
+            chats
+                .harnesses()
+                .await
+                .unwrap()
+                .iter()
+                .any(|status| status.id == "codex" && status.status == HarnessState::Ready)
+        );
+        let mut readiness = chats.subscribe_readiness();
+        let scheduler = tokio::spawn(run_usage_scheduler(chats.clone(), || false, |_| {}));
+        tokio::task::yield_now().await;
+        let read = tokio::spawn({
+            let chats = chats.clone();
+            async move { chats.read_usage("codex", false).await.unwrap() }
+        });
+        reply(
+            pending.recv().await.unwrap(),
+            HarnessUsage::empty(UsageState::SignedOut),
+        );
+        assert_eq!(read.await.unwrap().state, UsageState::SignedOut);
+        let _invalidation = readiness.recv().await.unwrap();
+        assert_eq!(
+            readiness.recv().await.unwrap().status.unwrap().status,
+            HarnessState::NotSignedIn
+        );
+        assert!(
+            chats
+                .harnesses()
+                .await
+                .unwrap()
+                .iter()
+                .any(|status| status.id == "codex" && !status.usable)
+        );
+        scheduler.abort();
     }
 
     #[tokio::test(start_paused = true)]

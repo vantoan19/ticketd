@@ -456,16 +456,30 @@ export function NewChat({
       ) ??
       found.find((item) => item.usable) ??
       found[0]);
+  const pickedHarness = selectedHarness || harness?.id;
+  const codex = pickedHarness === "codex";
+  const pickerHarnesses: typeof found =
+    codex && !harness
+      ? [
+          ...found,
+          {
+            id: "codex",
+            name: "Codex",
+            status: "unknown",
+            usable: false,
+            word: { word: "Checking", dot: false },
+          },
+        ]
+      : found;
   const goToSettings = useContext(SettingsNavigation);
   const [accountPick, setAccountPick] = useState<string | null>();
-  const accountId =
-    harness?.id === "codex"
-      ? accountPick === undefined
-        ? pendingCreate
-          ? pendingCreate.request.codex_account_id
-          : defaultAccount
-        : accountPick
-      : null;
+  const accountId = codex
+    ? accountPick === undefined
+      ? pendingCreate
+        ? pendingCreate.request.codex_account_id
+        : defaultAccount
+      : accountPick
+    : null;
   const selectedAccount = accounts.find((account) => account.id === accountId);
   const profileReadiness = useTrackedCodexAccounts(
     accountsOpen ? accounts.map(({ id }) => id) : accountId ? [accountId] : [],
@@ -475,13 +489,14 @@ export function NewChat({
     : undefined;
   const systemSignInNeeded = harness?.status === "not_signed_in";
   const ready =
-    (harness?.id !== "codex" ||
-      Boolean(accountCatalog) ||
-      accountPick === null) &&
+    Boolean(harness) &&
+    (!codex || Boolean(accountCatalog) || accountPick === null) &&
     (accountId
       ? Boolean(
           selectedAccount &&
-          (selectedAgent?.usable ?? (harness?.usable || systemSignInNeeded)),
+          (profileReadiness.has(accountId)
+            ? selectedAgent?.usable
+            : harness?.usable || systemSignInNeeded),
         )
       : (harness?.usable ?? false));
   const harnessProblem = accountId
@@ -519,7 +534,7 @@ export function NewChat({
   // What each usable harness offers, asked once per harness version by the host.
   const [options, setOptions] = useState<Record<string, HarnessOptions>>({});
   const usableHarness = ready ? harness?.id : undefined;
-  const harnessKey = accountId ?? usableHarness;
+  const harnessKey = accountId ?? pickedHarness;
   useEffect(() => {
     if (!harnessKey || !usableHarness) return;
     let current = true;
@@ -563,23 +578,24 @@ export function NewChat({
       },
   );
   const restored =
-    restoredPick?.harnessId === harness?.id ? restoredPick?.pick : undefined;
-  const pick = harness
+    restoredPick?.harnessId === pickedHarness ? restoredPick?.pick : undefined;
+  const pick = pickedHarness
     ? startPick(
         offered,
-        restored ?? picks[harness.id] ?? rememberedPick(harness.id),
+        restored ?? picks[pickedHarness] ?? rememberedPick(pickedHarness),
       )
     : NO_PICK;
   const choosePick = (next: Pick) => {
-    if (!harness) return;
+    if (!pickedHarness) return;
+    setHarnessId(pickedHarness);
+    if (codex && accountId !== undefined) setAccountPick(accountId);
     setRestoredPick(null);
-    setPicks((known) => ({ ...known, [harness.id]: next }));
-    rememberPick(harness.id, next);
+    setPicks((known) => ({ ...known, [pickedHarness]: next }));
+    rememberPick(pickedHarness, next);
   };
   const folderName = selectedWorktree?.branch
     ? worktreeName(selectedWorktree.branch)
     : displayFolder?.split(/[\\/]/).filter(Boolean).at(-1);
-  const codex = harness?.id === "codex";
   const canListSkills = codex && ready;
   const { commands, openers } = useCodexCommands(
     codex,
@@ -781,6 +797,11 @@ export function NewChat({
                 draft={draft}
                 onText={(text) => {
                   if (before && text !== before.prompt) setBefore(null);
+                  if (text.trim() && pickedHarness && !selectedHarness) {
+                    setHarnessId(pickedHarness);
+                    if (codex && accountId !== undefined)
+                      setAccountPick(accountId);
+                  }
                 }}
                 mentions={mentions}
                 above={
@@ -796,8 +817,8 @@ export function NewChat({
                 })}
                 leading={
                   <NewChatControls
-                    harnesses={found}
-                    harnessId={harness?.id ?? null}
+                    harnesses={pickerHarnesses}
+                    harnessId={pickedHarness ?? null}
                     onHarness={(id) => {
                       if (id !== harness?.id) setRestoredPick(null);
                       setHarnessId(id);
@@ -858,7 +879,7 @@ export function NewChat({
                   )
                 }
                 onSend={async (typed, mentioned, attachments) => {
-                  if (!harness) return;
+                  if (!ready || !harness) return;
                   const message = quotedMessage(quotes, typed);
                   const target = {
                     folder: selectedWorktree?.path ?? folder,
@@ -1054,34 +1075,39 @@ export function NewChat({
                     <DropdownMenuLabel>Codex account</DropdownMenuLabel>
                     <DropdownMenuRadioGroup
                       value={accountId ?? "system"}
-                      onValueChange={(id) =>
-                        setAccountPick(id === "system" ? null : id)
-                      }
+                      onValueChange={(id) => {
+                        setHarnessId("codex");
+                        setAccountPick(id === "system" ? null : id);
+                      }}
                     >
                       <DropdownMenuRadioItem
                         value="system"
                         textValue="System login"
                         aria-label="System login"
-                        aria-describedby={systemUsageId}
+                        aria-describedby={
+                          defaultAccount === null
+                            ? `${systemUsageId}-default ${systemUsageId}-system`
+                            : `${systemUsageId}-system`
+                        }
                       >
                         <div className="flex min-w-0 flex-col gap-1">
                           <span className="flex flex-wrap items-center gap-2">
                             System login
                             {defaultAccount === null && (
-                              <span className="chat-fine" aria-hidden>
+                              <span
+                                className="chat-fine"
+                                id={`${systemUsageId}-default`}
+                              >
                                 Default
                               </span>
                             )}
                           </span>
-                          <span id={systemUsageId}>
-                            {harness && (
-                              <AgentUsageSummary
-                                agent={harness}
-                                reading={usage.reading(harness)}
-                                now={usage.now}
-                                model={pick.model ?? null}
-                              />
-                            )}
+                          <span id={`${systemUsageId}-system`}>
+                            <CodexAccountUsage
+                              agent={harness}
+                              usage={usage}
+                              model={pick.model ?? null}
+                            />
                           </span>
                         </div>
                       </DropdownMenuRadioItem>
@@ -1091,24 +1117,34 @@ export function NewChat({
                           value={account.id}
                           textValue={account.name}
                           aria-label={account.name}
+                          aria-describedby={
+                            defaultAccount === account.id
+                              ? `${systemUsageId}-${account.id}-default ${systemUsageId}-${account.id}`
+                              : `${systemUsageId}-${account.id}`
+                          }
                         >
                           <div className="flex min-w-0 flex-col gap-1">
                             <span className="flex flex-wrap items-center gap-2">
                               {account.name}
                               {defaultAccount === account.id && (
-                                <span className="chat-fine" aria-hidden>
+                                <span
+                                  className="chat-fine"
+                                  id={`${systemUsageId}-${account.id}-default`}
+                                >
                                   Default
                                 </span>
                               )}
                             </span>
-                            <CodexAccountUsage
-                              agent={namedAccountAgent(
-                                account.id,
-                                profileReadiness,
-                              )}
-                              usage={usage}
-                              model={pick.model ?? null}
-                            />
+                            <span id={`${systemUsageId}-${account.id}`}>
+                              <CodexAccountUsage
+                                agent={namedAccountAgent(
+                                  account.id,
+                                  profileReadiness,
+                                )}
+                                usage={usage}
+                                model={pick.model ?? null}
+                              />
+                            </span>
                           </div>
                         </DropdownMenuRadioItem>
                       ))}

@@ -64,6 +64,7 @@ export function CodexSystemLogin({
   const [defaultAccount, setDefaultAccount] = useState<string | null>();
   const [savingDefault, setSavingDefault] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [cleanup, setCleanup] = useState<string[]>([]);
   const [listFailed, setListFailed] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addedMessage, setAddedMessage] = useState("");
@@ -84,6 +85,21 @@ export function CodexSystemLogin({
       setListFailed(true);
     }
   }
+  useEffect(() => {
+    if (!client.pendingCodexCleanup) return;
+    let current = true;
+    void client.pendingCodexCleanup().then(
+      (ids) => current && setCleanup(ids),
+      () =>
+        current &&
+        setAddedMessage(
+          "Couldn’t check removed Codex accounts for local files.",
+        ),
+    );
+    return () => {
+      current = false;
+    };
+  }, [client]);
   useEffect(() => {
     if (!installed) return;
     let current = true;
@@ -140,8 +156,37 @@ export function CodexSystemLogin({
       setAddedMessage(`${account.name} removed.`);
       const next = accounts[index + 1] ?? accounts[index - 1];
       (next ? accountButtons.current.get(next.id) : addButton.current)?.focus();
+    } catch (reason) {
+      const pending = await client
+        .pendingCodexCleanup?.()
+        .catch((): string[] => []);
+      if (!pending?.includes(account.id)) throw reason;
+      setCleanup(pending);
+      setAccounts((profiles) =>
+        profiles.filter((profile) => profile.id !== account.id),
+      );
+      setDefaultAccount((id) => (id === account.id ? null : id));
+      addButton.current?.focus();
     } finally {
       setRemoving(false);
+    }
+  }
+
+  async function retryCleanup() {
+    setRemoving(true);
+    const remaining: string[] = [];
+    for (const id of cleanup) {
+      try {
+        await client.removeCodexAccount(id);
+      } catch {
+        remaining.push(id);
+      }
+    }
+    setCleanup(remaining);
+    setRemoving(false);
+    if (remaining.length === 0) {
+      setAddedMessage("Removed Codex account files cleaned up.");
+      addButton.current?.focus();
     }
   }
 
@@ -331,6 +376,21 @@ export function CodexSystemLogin({
         </p>
       )}
       {addedMessage && <p role="status">{addedMessage}</p>}
+      {cleanup.length > 0 && (
+        <p role="status">
+          Some files for removed Codex accounts remain. Close Codex sessions
+          using those accounts, then retry cleanup.{" "}
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            disabled={removing || busy}
+            onClick={() => void retryCleanup()}
+          >
+            Retry cleanup
+          </Button>
+        </p>
+      )}
     </SettingsSection>
   );
 }

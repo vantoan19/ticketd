@@ -1938,15 +1938,21 @@ impl Chats {
         harness_id: &str,
         force: bool,
     ) -> Outcome<ticketd_chat_host::HarnessUsage> {
-        self.host()?
-            .read_usage_with(harness_id, force)
+        let host = self.host()?;
+        if harness_id == "codex" {
+            self.check_codex_installation(&host);
+        }
+        host.read_usage_with(harness_id, force)
             .await
             .map_err(|_| failed("Could not read agent usage."))
     }
 
     pub fn cached_usages(&self) -> Vec<ticketd_chat_host::HarnessUsageUpdate> {
         self.started_host()
-            .map(|host| host.cached_usages())
+            .map(|host| {
+                self.check_codex_installation(&host);
+                host.cached_usages()
+            })
             .unwrap_or_default()
     }
 
@@ -2127,16 +2133,27 @@ impl Chats {
             permission: input.permission,
             ..StartSettings::default()
         };
-        let codex_account = match input.codex_account_id {
-            Some(id) if input.harness_id == "codex" => Some(
-                ticketd_chat_host::CodexAccounts::local()
-                    .and_then(|accounts| accounts.get(id).ok().flatten())
-                    .ok_or_else(|| {
-                        failed("This Codex account is unavailable. Check Accounts in Settings.")
-                    })?,
-            ),
-            Some(_) => return Err(failed("A Codex account can only be used with Codex.")),
-            None => None,
+        if input.codex_account_id.is_some() && input.harness_id != "codex" {
+            return Err(failed("A Codex account can only be used with Codex."));
+        }
+        let saved_account = self.workspace()?.chat_creation_account(&create)?;
+        let has_receipt = saved_account.is_some();
+        let live_codex_account = |id| {
+            ticketd_chat_host::CodexAccounts::local()
+                .and_then(|accounts| accounts.get(id).ok().flatten())
+                .ok_or_else(|| {
+                    failed("This Codex account is unavailable. Check Accounts in Settings.")
+                })
+        };
+        let codex_account = match (saved_account, input.codex_account_id) {
+            (Some(account), requested)
+                if account.as_ref().map(|account| account.id) == requested =>
+            {
+                account
+            }
+            (Some(_), _) => return Err(ticketd_core::Error::RequestConflict(create).into()),
+            (None, Some(id)) => Some(live_codex_account(id)?),
+            (None, None) => None,
         };
         let requested = ChatStartPicks {
             codex_account: codex_account.as_ref(),
@@ -2162,7 +2179,6 @@ impl Chats {
         let worktree_id = new_worktree.as_ref().map(|_| request_id).or(reuse);
         let (new_chat, attachments, legacy_saved, worktree_replay) = {
             let workspace = self.workspace()?;
-            let has_receipt = workspace.has_chat_creation_receipt(&create)?;
             // Beside the Workspace, one folder per Chat, named by the request.
             let worktree_path = if has_receipt && let Some((source, options)) = &new_worktree {
                 let ticket_id = input
@@ -2278,6 +2294,12 @@ impl Chats {
             }
             (new_chat, attachments, legacy_saved, worktree_replay)
         };
+        if has_receipt
+            && legacy_saved.is_none()
+            && let Some(id) = input.codex_account_id
+        {
+            live_codex_account(id)?;
+        }
         if legacy_saved.is_none() {
             let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
             if !self.adapters.iter().any(|a| served(a) == input.harness_id) {
@@ -3579,10 +3601,13 @@ impl Chats {
             return Err(failed(message));
         }
         let sign_in_unknown = status.status == HarnessState::SignInUnknown;
-        if matches!(
-            self.live(chat_id).problem,
-            Some(ChatProblem::OpenFailed { .. })
-        ) {
+        let live = self.live(chat_id);
+        if matches!(live.problem, Some(ChatProblem::OpenFailed { .. })) {
+            if chat.codex_account.is_some() && live.activity == Activity::Working {
+                return Err(failed(
+                    "The current turn is still running. Check again after it finishes.",
+                ));
+            }
             host.resume(chat_id, ResumeMode::Native).await?;
         }
         let mut tracker = Tracker::from_items(&items);
