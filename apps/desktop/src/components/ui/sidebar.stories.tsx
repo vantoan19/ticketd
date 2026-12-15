@@ -25,7 +25,7 @@ function WorkspaceNavigation({ variant }: { variant: "default" | "outline" }) {
   return (
     <SidebarProvider className="min-h-0">
       <Sidebar collapsible="none">
-        <SidebarContent className="sidebar-body">
+        <SidebarContent>
           <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
             <nav className="sidebar-nav" aria-label="Workspace">
