@@ -49,6 +49,10 @@ impl PermissionSettings {
         self.recorded.as_ref()
     }
 
+    pub(super) fn admit_recorded(&mut self, settings: &str) {
+        self.recorded = Some(settings.to_owned());
+    }
+
     pub(super) fn start_with(&mut self, settings: StartSettings) {
         self.start = settings;
     }
@@ -85,11 +89,10 @@ impl Supervisor {
         setting: SettingKey,
         value: String,
     ) -> Result<SettingChangeState, HostError> {
-        let before = (
-            self.permissions.recorded.clone(),
-            self.permissions.start.permission.clone(),
-        );
+        let previous_pick = self.permissions.start.permission.clone();
+        let previous_queue = self.journal.pending_batch_count();
         let state = self.change_setting(setting, value);
+        let staged_pick = self.journal.pending_batch_count() > previous_queue;
         async {
             if self.runtime.is_none()
                 && state == SettingChangeState::Held
@@ -101,7 +104,10 @@ impl Supervisor {
                 if let Ok(Err(error)) = timeout(CLOSE_TIMEOUT, self.wait_for_admission()).await {
                     // The journal refused the pick after staging it: it was
                     // never saved, so the Chat keeps showing the mode it had.
-                    (self.permissions.recorded, self.permissions.start.permission) = before;
+                    if staged_pick {
+                        self.journal.discard_rejected_idle_settings();
+                    }
+                    self.permissions.start.permission = previous_pick;
                     return Err(error);
                 }
             }
@@ -280,13 +286,21 @@ impl Supervisor {
     /// Saves `value` with the Chat as the permission its next session opens with, as
     /// soon as the change is accepted, ordered with the Harness's settings reports.
     pub(super) fn record_permission(&mut self, value: &str) -> Result<(), HostError> {
-        let Some(updated) = self.adapter.as_ref().and_then(|adapter| {
-            adapter.record_permission(self.permissions.recorded.as_deref(), value)
-        }) else {
+        // Compose successive changes with the staged tail. Idle displays
+        // still read only settings that reached the local journal.
+        let recorded = self
+            .journal
+            .pending_recorded_settings()
+            .or(self.permissions.recorded.as_deref());
+        let Some(updated) = self
+            .adapter
+            .as_ref()
+            .and_then(|adapter| adapter.record_permission(recorded, value))
+        else {
             return Ok(());
         };
-        // A permission restart can retry after its choice was already accepted.
-        if self.permissions.recorded.as_deref() == Some(updated.as_str()) {
+        // A permission restart can retry after its choice was already staged.
+        if recorded == Some(updated.as_str()) {
             return Ok(());
         }
         self.record_effective_settings(updated)
@@ -294,11 +308,7 @@ impl Supervisor {
     }
 
     pub(super) fn record_effective_settings(&mut self, settings: String) -> Result<(), String> {
-        self.stage_observations(vec![ChatObservation::EffectiveSettings {
-            settings: settings.clone(),
-        }])?;
-        self.permissions.recorded = Some(settings);
-        Ok(())
+        self.stage_observations(vec![ChatObservation::EffectiveSettings { settings }])
     }
 
     /// The settings shown while no session runs or opens: the permission its next
@@ -431,14 +441,34 @@ impl Supervisor {
             }
             return;
         }
-        let chat = match self.core(|core| core.chat(&self.chat_id)) {
-            Ok(chat) if !chat.trashed => chat,
+        let open_workspace = self.open_workspace.clone();
+        let chat_id = self.chat_id.clone();
+        let lookup = tokio::task::spawn_blocking(move || open_workspace()?.chat(&chat_id));
+        let result = self.drive(lookup).await;
+        // Off or Restore can start while the previous runtime is gone and the
+        // Workspace checkout is still waiting.
+        if !self
+            .lifecycle
+            .serves_workspace_generation(self.workspace_generation)
+        {
+            self.hold_queue();
+            if let Some(value) = self.permissions.start.permission.clone() {
+                let _ = self.record_permission(&value);
+            }
+            self.direct = direct;
+            self.resend = resend;
+            return;
+        }
+        let chat = match result {
+            Ok(Ok(chat)) if !chat.trashed => chat,
             result => {
                 self.hold_queue();
-                if let Err(error) = result
-                    && !is_refusal(&error)
-                {
-                    self.journal.fail(error.to_string());
+                match result {
+                    Ok(Err(error)) if !is_refusal(&error) => {
+                        self.journal.fail(error.to_string());
+                    }
+                    Err(error) => self.journal.fail(error.to_string()),
+                    _ => {}
                 }
                 return;
             }

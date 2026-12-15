@@ -259,6 +259,7 @@ impl Fixture {
     }
 
     async fn request_approval(&self) -> String {
+        let (_, mut view) = self.host.attach(&self.chat.id).await.unwrap();
         self.emit(EventKind::InteractionRequested(InteractionRequest {
             request: NativeRequestId::new("approval-1"),
             turn: None,
@@ -272,9 +273,21 @@ impl Fixture {
             detail: None,
         }))
         .await;
-        let live = self.live().await;
-        assert_eq!(live.activity, Activity::WaitingForYou);
-        live.interactions[0].interaction_id.clone()
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(update) = view.next().await {
+                if let ChatUpdate::Live(live) = update
+                    && let Some(interaction) = live.interactions.iter().find(|interaction| {
+                        interaction.interaction_id.ends_with(":request:approval-1")
+                    })
+                {
+                    assert_eq!(live.activity, Activity::WaitingForYou);
+                    return interaction.interaction_id.clone();
+                }
+            }
+            panic!("the Chat view closed before reporting the approval");
+        })
+        .await
+        .expect("the live Chat should report the requested approval")
     }
 }
 
@@ -3505,8 +3518,9 @@ async fn first_send_retries_when_codex_identified_a_thread_before_receiving_inpu
         Some("retry-thread")
     );
     f.send("first input").await;
-    assert_eq!(f.submits().len(), 1);
-    assert_eq!(f.submits()[0].text, "first input");
+    let submitted = f.wait_for_submissions(1).await;
+    assert_eq!(submitted.len(), 1);
+    assert_eq!(submitted[0].text, "first input");
 }
 
 #[tokio::test(start_paused = true)]
@@ -3576,7 +3590,7 @@ async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_e
 
     f.send("continue").await;
     assert_eq!(
-        f.submits()[1].text,
+        f.wait_for_submissions(2).await[1].text,
         "Earlier: we agreed on the plan.\n\ncontinue"
     );
 }

@@ -2,22 +2,22 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ticketd_core::{
     ChatObservation, ChatObservationBatch, ChatRuntimeLoss, ChatTurnReceipt, Error, FailureKind,
     Workspace,
 };
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
+use tokio::task::{JoinError, JoinHandle, spawn_blocking};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::Supervisor;
+use super::{Supervisor, next_event, sleep_until_some};
 use crate::StopReason;
 use crate::TurnEnding;
 use crate::host::{CLOSE_TIMEOUT, ChatProblem, HostError, is_refusal};
-use crate::persistence::{
-    Admission, Confirmation, DeferredObservationBudget, MAX_PENDING_BYTES, Persistence,
-};
+use crate::persistence::{Admission, Confirmation, DeferredObservationBudget, Persistence};
 use crate::unattended::ObservedEnd;
 
 const ADMISSION_RETRY: Duration = Duration::from_millis(125);
@@ -26,6 +26,7 @@ const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 /// (such as another Chat's `synchronous = FULL` journal commit on Windows) settle
 /// cleanly while prolonged external Workspace locks still fail promptly.
 const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(150);
+const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(700);
 
 struct PendingRuntimeLoss {
     ending: TurnEnding,
@@ -46,8 +47,9 @@ struct PendingObservedEnding {
 }
 
 struct DeferredObservation {
-    batch: ChatObservationBatch,
+    batch: Arc<ChatObservationBatch>,
     ending: Option<String>,
+    retain_on_rejection: bool,
     _budget: DeferredObservationBudget,
 }
 
@@ -55,6 +57,25 @@ struct AdmittedObservation {
     batch: ChatObservationBatch,
     ending: Option<String>,
     position: u64,
+}
+
+type AdmissionResult = Result<Result<Admission, String>, JoinError>;
+
+pub(super) enum JournalEvent {
+    Confirmed(Confirmation),
+    Retry,
+    AdmissionFinished(AdmissionResult),
+}
+
+fn recorded_settings(batch: &ChatObservationBatch) -> Option<&str> {
+    batch
+        .observations
+        .iter()
+        .rev()
+        .find_map(|observation| match observation {
+            ChatObservation::EffectiveSettings { settings } => Some(settings.as_str()),
+            _ => None,
+        })
 }
 
 pub(super) struct Journal {
@@ -65,6 +86,12 @@ pub(super) struct Journal {
     // Batches waiting for the journal itself. Only the oldest can be admitted next.
     deferred: VecDeque<DeferredObservation>,
     admission_retry_at: Option<Instant>,
+    admission: Option<JoinHandle<Result<Admission, String>>>,
+    admission_recheck: Option<JoinHandle<Result<(), String>>>,
+    input_checkout: Option<JoinHandle<()>>,
+    admission_unconfirmed: bool,
+    /// A refused attempt left an intact FIFO that Retry storage can admit.
+    retained_prefix: bool,
     pending_stop_pause: Option<PendingStopPause>,
     pending_ending: Option<PendingObservedEnding>,
 }
@@ -78,72 +105,112 @@ impl Journal {
             pending_runtime_loss: None,
             deferred: VecDeque::new(),
             admission_retry_at: None,
+            admission: None,
+            admission_recheck: None,
+            input_checkout: None,
+            admission_unconfirmed: false,
+            retained_prefix: false,
             pending_stop_pause: None,
             pending_ending: None,
         }
     }
 
-    fn admit_or_defer(
+    fn enqueue(
         &mut self,
         persistence: &Arc<Persistence>,
         generation: u64,
         batch: ChatObservationBatch,
         ending: Option<String>,
-    ) -> Result<Option<AdmittedObservation>, String> {
-        if self.deferred.is_empty()
-            && let Admission::Accepted(position) = persistence.try_accept(generation, &batch)?
-        {
-            return Ok(Some(AdmittedObservation {
-                batch,
-                ending,
-                position,
-            }));
-        }
+        retain_on_rejection: bool,
+    ) -> Result<(), String> {
         let budget = persistence.reserve_deferred(generation, &batch)?;
         self.deferred.push_back(DeferredObservation {
-            batch,
+            batch: Arc::new(batch),
             ending,
+            retain_on_rejection: retain_on_rejection || !self.deferred.is_empty(),
             _budget: budget,
         });
-        self.admission_retry_at
-            .get_or_insert_with(|| Instant::now() + ADMISSION_RETRY);
-        Ok(None)
+        Ok(())
     }
 
-    fn retry_deferred(
-        &mut self,
-        persistence: &Arc<Persistence>,
-        generation: u64,
-    ) -> Result<Option<AdmittedObservation>, String> {
-        self.admission_retry_at = None;
-        let Some(deferred) = self.deferred.pop_front() else {
-            return Ok(None);
+    fn start_admission(&mut self, persistence: &Arc<Persistence>, generation: u64) {
+        if self.admission.is_some() || self.admission_unconfirmed {
+            return;
+        }
+        let Some(head) = self.deferred.front() else {
+            return;
         };
-        match persistence.try_accept(generation, &deferred.batch) {
-            Ok(Admission::Accepted(position)) => {
-                // Yield to incoming events and controls between successful admissions.
+        self.admission_retry_at = None;
+        let batch = head.batch.clone();
+        let persistence = persistence.clone();
+        self.admission = Some(spawn_blocking(move || {
+            persistence.try_accept(generation, &batch)
+        }));
+    }
+
+    fn finish_admission(
+        &mut self,
+        result: AdmissionResult,
+    ) -> Result<Option<AdmittedObservation>, String> {
+        self.admission = None;
+        match result {
+            Ok(Ok(Admission::Accepted(position))) => {
+                let Some(DeferredObservation { batch, ending, .. }) = self.deferred.pop_front()
+                else {
+                    return Ok(None);
+                };
                 self.admission_retry_at = (!self.deferred.is_empty()).then(Instant::now);
-                let DeferredObservation {
-                    batch,
-                    ending,
-                    _budget,
-                } = deferred;
                 Ok(Some(AdmittedObservation {
-                    batch,
+                    batch: Arc::unwrap_or_clone(batch),
                     ending,
                     position,
                 }))
             }
-            Ok(Admission::Busy) => {
-                self.deferred.push_front(deferred);
+            Ok(Ok(Admission::Busy)) => {
+                if let Some(head) = self.deferred.front_mut() {
+                    head.retain_on_rejection = true;
+                }
                 self.admission_retry_at = Some(Instant::now() + ADMISSION_RETRY);
                 Ok(None)
             }
-            Err(error) => {
-                self.deferred.push_front(deferred);
-                self.storage_failed = Some(error.clone());
+            Ok(Err(error)) => {
+                if self
+                    .deferred
+                    .front()
+                    .is_some_and(|head| head.retain_on_rejection)
+                {
+                    self.retained_prefix |= self.storage_failed.is_none();
+                } else {
+                    // An ordinary first attempt was definitively refused. Only
+                    // a durable prefix or an explicitly retained checkpoint is recoverable.
+                    self.deferred.clear();
+                    self.retained_prefix = false;
+                }
+                self.fail(error.clone());
                 Err(error)
             }
+            Err(error) => {
+                // An interrupted worker may have handed the batch to SQLite. Never
+                // replay it or move past its unconfirmed position in this generation.
+                self.admission_unconfirmed = true;
+                self.retained_prefix = false;
+                let detail = format!("Chat journal admission did not complete: {error}");
+                self.fail(detail.clone());
+                Err(detail)
+            }
+        }
+    }
+
+    pub(super) async fn next_event(&mut self) -> JournalEvent {
+        let retry = self
+            .admission_retry_at
+            .filter(|_| self.storage_failed.is_none());
+        tokio::select! {
+            Ok(()) = self.confirmations.changed() => {
+                JournalEvent::Confirmed(self.confirmations.borrow_and_update().clone())
+            }
+            result = wait_admission(&mut self.admission) => JournalEvent::AdmissionFinished(result),
+            () = sleep_until_some(retry) => JournalEvent::Retry,
         }
     }
 
@@ -159,16 +226,47 @@ impl Journal {
         self.accepted
     }
 
-    pub(super) fn retry_at(&self) -> Option<Instant> {
-        self.admission_retry_at
-    }
-
     pub(super) fn waiting_for_admission(&self) -> bool {
         !self.deferred.is_empty()
     }
 
     pub(super) fn deferred_batches(&self) -> impl Iterator<Item = &ChatObservationBatch> {
-        self.deferred.iter().map(|deferred| &deferred.batch)
+        self.deferred.iter().map(|deferred| deferred.batch.as_ref())
+    }
+
+    pub(super) fn pending_recorded_settings(&self) -> Option<&str> {
+        self.deferred
+            .iter()
+            .rev()
+            .find_map(|deferred| recorded_settings(&deferred.batch))
+    }
+
+    pub(super) fn pending_batch_count(&self) -> usize {
+        self.deferred.len()
+    }
+
+    pub(super) fn discard_rejected_idle_settings(&mut self) {
+        if self.admission.is_some() || self.admission_unconfirmed {
+            return;
+        }
+        let Some(tail) = self.deferred.back_mut() else {
+            return;
+        };
+        let batch = Arc::make_mut(&mut tail.batch);
+        batch.observations.retain(|observation| {
+            !matches!(observation, ChatObservation::EffectiveSettings { .. })
+        });
+        if batch.observations.is_empty()
+            && batch.turn_start.is_none()
+            && batch.turn_end.is_none()
+            && batch.runtime_loss.is_none()
+            && !batch.pause_queue
+        {
+            self.deferred.pop_back();
+            if self.deferred.is_empty() {
+                self.admission_retry_at = None;
+            }
+        }
     }
 
     pub(super) fn failure(&self) -> Option<&String> {
@@ -177,6 +275,18 @@ impl Journal {
 
     pub(super) fn fail(&mut self, detail: String) {
         self.storage_failed = Some(detail);
+    }
+
+    pub(super) fn rechecking_admission(&self) -> bool {
+        self.admission_recheck
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+    }
+
+    pub(super) fn input_checkout_running(&self) -> bool {
+        self.input_checkout
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
     }
 
     pub(super) fn runtime_loss_pending(&self) -> bool {
@@ -195,11 +305,6 @@ impl Journal {
         self.confirmations.borrow()
     }
 
-    pub(super) async fn confirmation_changed(&mut self) -> Option<Confirmation> {
-        self.confirmations.changed().await.ok()?;
-        Some(self.confirmations.borrow_and_update().clone())
-    }
-
     #[cfg(test)]
     pub(super) fn set_confirmations(&mut self, confirmations: watch::Receiver<Confirmation>) {
         self.confirmations = confirmations;
@@ -208,6 +313,15 @@ impl Journal {
     #[cfg(test)]
     pub(super) fn set_accepted_position(&mut self, position: u64) {
         self.accepted = position;
+    }
+}
+
+async fn wait_admission(
+    task: &mut Option<JoinHandle<Result<Admission, String>>>,
+) -> AdmissionResult {
+    match task {
+        Some(task) => task.await,
+        None => std::future::pending().await,
     }
 }
 
@@ -251,34 +365,84 @@ impl Supervisor {
         result
     }
 
-    pub(super) fn write_input<T>(
+    pub(super) async fn read_user_input<T: Send + 'static>(
         &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.write_input_within(Duration::ZERO, call)
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        self.run_input_storage(SEND_INPUT_BUSY_TIMEOUT, call).await
     }
 
-    pub(super) fn write_user_input<T>(
+    pub(super) async fn write_user_input<T: Send + 'static>(
         &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.write_input_within(SEND_INPUT_BUSY_TIMEOUT, call)
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        self.write_input_off_task(SEND_INPUT_BUSY_TIMEOUT, call)
+            .await
     }
 
-    pub(super) fn write_input_within<T>(
+    pub(super) async fn write_input_off_task<T: Send + 'static>(
         &mut self,
-        timeout: Duration,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
+        busy_timeout: Duration,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
         self.views.history_changed();
-        let result = self.core(|workspace| workspace.try_chat_write_within(timeout, call));
-        if let Err(error) = &result
+        let result = self.run_input_storage(busy_timeout, call).await;
+        if let Err(HostError::Core(error)) = &result
             && error.kind() != FailureKind::WorkspaceLocked
             && !is_refusal(error)
         {
             self.mark_storage_failed(error);
         }
         result
+    }
+
+    pub(super) async fn run_input_storage<T: Send + 'static>(
+        &mut self,
+        busy_timeout: Duration,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        if self.journal.input_checkout_running() {
+            return Err(HostError::Working);
+        }
+        let open = self.open_workspace.clone();
+        let lifecycle = self.lifecycle.clone();
+        let generation = self.workspace_generation;
+        let lease = Arc::new(AtomicBool::new(false));
+        let worker_lease = lease.clone();
+        let (reply, mut answer) = oneshot::channel();
+        self.journal.input_checkout = Some(spawn_blocking(move || {
+            let checked_out = (|| -> Result<T, HostError> {
+                lifecycle.serving()?;
+                let mut workspace = open()?;
+                lifecycle.serving()?;
+                if generation != lifecycle.workspace_generation() {
+                    return Err(HostError::StorageFailed(
+                        "The Workspace changed while saving Chat input.".into(),
+                    ));
+                }
+                if worker_lease.swap(true, Ordering::SeqCst) {
+                    return Err(HostError::Working);
+                }
+                Ok(workspace.try_chat_write_within(busy_timeout, call)?)
+            })();
+            let _ = reply.send(checked_out);
+        }));
+        let completed = match self
+            .drive(timeout(INPUT_CHECKOUT_TIMEOUT, &mut answer))
+            .await
+        {
+            Ok(result) => result,
+            Err(_) if !lease.swap(true, Ordering::SeqCst) => {
+                // No operation has claimed this checkout. The worker checks
+                // the same lease before it can execute a late write.
+                return Err(HostError::Working);
+            }
+            // The write may already be durable. Keep processing events while
+            // awaiting the real result instead of telling the caller to retry.
+            Err(_) => self.drive(answer).await,
+        };
+        self.journal.input_checkout = None;
+        completed.map_err(|_| HostError::Quitting)?
     }
 
     pub(super) fn mark_storage_failed(&mut self, error: &Error) {
@@ -337,13 +501,14 @@ impl Supervisor {
     }
 
     pub(super) fn stage(&mut self, batch: ChatObservationBatch) -> Result<(), String> {
-        self.stage_batch(batch, None)
+        self.stage_batch(batch, None, false)
     }
 
     pub(super) fn stage_batch(
         &mut self,
         batch: ChatObservationBatch,
         ending: Option<&str>,
+        retain_on_rejection: bool,
     ) -> Result<(), String> {
         if let Some(error) = self.journal.storage_failed.clone() {
             if !batch.observations.is_empty() || batch.turn_start.is_some() {
@@ -351,26 +516,29 @@ impl Supervisor {
             }
             return Err(error);
         }
-        let admitted = self
-            .journal
-            .admit_or_defer(
+        let start = !self.journal.waiting_for_admission();
+        self.journal
+            .enqueue(
                 &self.persistence,
                 self.workspace_generation,
                 batch,
                 ending.map(str::to_owned),
+                retain_on_rejection,
             )
             .inspect_err(|error| self.journal.fail(error.clone()))?;
-        if let Some(admitted) = admitted {
-            self.record_admission(admitted);
+        if start {
+            self.retry_deferred();
         }
         Ok(())
     }
 
-    pub(super) fn retry_deferred(&mut self) -> Result<(), String> {
-        if let Some(admitted) = self
-            .journal
-            .retry_deferred(&self.persistence, self.workspace_generation)?
-        {
+    pub(super) fn retry_deferred(&mut self) {
+        self.journal
+            .start_admission(&self.persistence, self.workspace_generation);
+    }
+
+    pub(super) fn receive_admission(&mut self, result: AdmissionResult) -> Result<(), String> {
+        if let Some(admitted) = self.journal.finish_admission(result)? {
             self.record_admission(admitted);
         }
         Ok(())
@@ -382,8 +550,15 @@ impl Supervisor {
             ending,
             position,
         } = admitted;
+        if let Some(settings) = recorded_settings(&batch) {
+            self.permissions.admit_recorded(settings);
+        }
         self.views.admitted(position, &batch);
         self.journal.accepted = position;
+        // The Workspace drain can report failure before this admission completion
+        // reaches the supervisor. Reconcile that report with the newly accepted position.
+        let report = self.journal.confirmation().clone();
+        self.journal.confirmed(report);
         if let Some(unattended) = &self.unattended
             && let Some(observed) = unattended.ending.get()
             && ending.as_deref() == Some(observed.turn_id.as_str())
@@ -410,16 +585,32 @@ impl Supervisor {
         batch: ChatObservationBatch,
         turn_id: &str,
     ) -> Result<(), String> {
-        self.stage_batch(batch, Some(turn_id))
+        self.stage_batch(batch, Some(turn_id), true)
     }
 
     pub(super) fn record_observed_ending(&mut self, batch: ChatObservationBatch, turn_id: String) {
+        if self.journal.retained_prefix
+            && self.journal.storage_failed.is_some()
+            && self
+                .journal
+                .enqueue(
+                    &self.persistence,
+                    self.workspace_generation,
+                    batch.clone(),
+                    Some(turn_id.clone()),
+                    true,
+                )
+                .is_ok()
+        {
+            return;
+        }
         let after_stop_pause = self.journal.storage_failed.is_some();
+        let limit = self.persistence.recovery_batch_limit();
         let remaining_bytes = if !after_stop_pause {
             if self.stage_ending(batch.clone(), &turn_id).is_ok() {
                 return;
             }
-            MAX_PENDING_BYTES
+            limit
         } else if let Some(checkpoint_bytes) = self
             .journal
             .pending_stop_pause
@@ -428,11 +619,11 @@ impl Supervisor {
         {
             // Retry can save this ending after the full Stop checkpoint if no
             // intervening observation was lost. Both use the one recovery budget.
-            MAX_PENDING_BYTES - checkpoint_bytes
+            limit - checkpoint_bytes
         } else {
             return;
         };
-        if recovery_batch_bytes(&batch).is_some_and(|bytes| bytes <= remaining_bytes) {
+        if recovery_batch_bytes(&batch, limit).is_some_and(|bytes| bytes <= remaining_bytes) {
             self.journal.pending_ending = Some(PendingObservedEnding {
                 turn_id,
                 batch,
@@ -472,10 +663,38 @@ impl Supervisor {
         self.journal.confirmed(report);
     }
 
+    pub(super) async fn wait_for_admission_attempt(&mut self) -> Result<(), HostError> {
+        loop {
+            tokio::select! {
+                biased;
+                result = wait_admission(&mut self.journal.admission) => {
+                    return self.receive_admission(result).map_err(HostError::StorageFailed);
+                }
+                event = next_event(&mut self.runtime) => {
+                    self.on_event(event);
+                    self.flush_if_due();
+                }
+            }
+        }
+    }
+
+    pub(super) fn admission_running(&self) -> bool {
+        self.journal.admission.is_some()
+    }
+
     pub(super) async fn wait_for_admission(&mut self) -> Result<(), HostError> {
-        while !self.journal.deferred.is_empty() {
-            sleep_until(self.journal.admission_retry_at.unwrap_or_else(Instant::now)).await;
-            self.retry_deferred().map_err(HostError::StorageFailed)?;
+        while self.journal.waiting_for_admission() {
+            if self.journal.admission_unconfirmed {
+                return Err(HostError::StorageFailed(
+                    self.journal.storage_failed.clone().unwrap_or_default(),
+                ));
+            }
+            if !self.admission_running() {
+                let retry = self.journal.admission_retry_at.unwrap_or_else(Instant::now);
+                self.drive(sleep_until(retry)).await;
+                self.retry_deferred();
+            }
+            self.wait_for_admission_attempt().await?;
         }
         Ok(())
     }
@@ -532,31 +751,33 @@ impl Supervisor {
     pub(super) fn stage_stop_pause(&mut self) -> Result<(), String> {
         let preserve_checkpoint = self.journal.storage_failed.is_none();
         let batch = self.pause_batch();
-        self.stage(batch.clone()).inspect_err(|_| {
-            self.journal.pending_stop_pause.get_or_insert_with(|| {
-                let checkpoint_bytes = if preserve_checkpoint {
-                    recovery_batch_bytes(&batch)
-                } else {
-                    None
-                };
-                let batch = if checkpoint_bytes.is_some() {
-                    batch
-                } else {
-                    // A gap or oversized checkpoint still leaves the person's Stop in effect.
-                    ChatObservationBatch {
-                        pause_queue: true,
-                        ..ChatObservationBatch::new(batch.chat_id, Vec::new())
+        self.stage_batch(batch.clone(), None, true)
+            .inspect_err(|_| {
+                self.journal.pending_stop_pause.get_or_insert_with(|| {
+                    let checkpoint_bytes = if preserve_checkpoint {
+                        recovery_batch_bytes(&batch, self.persistence.recovery_batch_limit())
+                    } else {
+                        None
+                    };
+                    let batch = if checkpoint_bytes.is_some() {
+                        batch
+                    } else {
+                        // A gap or oversized checkpoint still leaves the person's Stop in effect.
+                        ChatObservationBatch {
+                            pause_queue: true,
+                            ..ChatObservationBatch::new(batch.chat_id, Vec::new())
+                        }
+                    };
+                    PendingStopPause {
+                        batch,
+                        checkpoint_bytes,
                     }
-                };
-                PendingStopPause {
-                    batch,
-                    checkpoint_bytes,
-                }
-            });
-        })
+                });
+            })
     }
 
     pub(super) fn lose_stop_checkpoint_prefix(&mut self) {
+        self.journal.retained_prefix = false;
         if let Some(pause) = &mut self.journal.pending_stop_pause {
             pause.checkpoint_bytes = None;
         }
@@ -564,7 +785,7 @@ impl Supervisor {
 
     pub(super) fn settle_stop_pause(&mut self) -> Result<(), HostError> {
         if let Some(pause) = self.journal.pending_stop_pause.take()
-            && let Err(error) = self.stage(pause.batch.clone())
+            && let Err(error) = self.stage_batch(pause.batch.clone(), None, true)
         {
             self.journal.pending_stop_pause = Some(pause);
             return Err(HostError::StorageFailed(error));
@@ -594,6 +815,7 @@ impl Supervisor {
             ));
         }
         self.journal.storage_failed = None;
+        self.journal.retained_prefix = false;
         let has_observed_ending = self.journal.pending_ending.is_some();
         self.settle_observed_ending()?;
         self.settle_stop_pause()?;
@@ -618,6 +840,29 @@ impl Supervisor {
         Ok(())
     }
 
+    async fn recheck_admission(&mut self) -> Result<(), HostError> {
+        let mut recheck = match self.journal.admission_recheck.take() {
+            Some(task) => task,
+            None => {
+                if self.journal.confirmation().admission_failure.is_none() {
+                    return Ok(());
+                }
+                let persistence = self.persistence.clone();
+                spawn_blocking(move || persistence.retry_admission())
+            }
+        };
+        match self.drive(timeout(CLOSE_TIMEOUT, &mut recheck)).await {
+            Ok(result) => result
+                .map_err(|_| HostError::Quitting)?
+                .map_err(HostError::StorageFailed),
+            Err(_) => {
+                // Retry observes this checkout's actual result before starting another.
+                self.journal.admission_recheck = Some(recheck);
+                Err(HostError::Working)
+            }
+        }
+    }
+
     pub(super) async fn recover_pending_storage(&mut self) -> Result<(), HostError> {
         if self.journal.storage_failed.is_none() {
             if self.journal.confirmations.borrow().failure.is_some() {
@@ -625,9 +870,7 @@ impl Supervisor {
                 // that entry so this Chat's next save is not queued behind it.
                 self.persistence.retry();
             }
-            self.persistence
-                .retry_admission()
-                .map_err(HostError::StorageFailed)?;
+            self.recheck_admission().await?;
             return self.recover_storage();
         }
         if self.awaiting_confirmation() {
@@ -643,9 +886,7 @@ impl Supervisor {
                     .map_err(|_| HostError::Working)??;
             }
         }
-        self.persistence
-            .retry_admission()
-            .map_err(HostError::StorageFailed)?;
+        self.recheck_admission().await?;
         if !self.journal.deferred.is_empty() {
             // Settle the retained prefix before the recovery records that follow it.
             timeout(CLOSE_TIMEOUT, async {
@@ -680,7 +921,7 @@ impl Supervisor {
         let saved = if let Some(turn) = &loss.turn {
             self.stage_ending(batch, turn.turn_id())
         } else {
-            self.stage(batch)
+            self.stage_batch(batch, None, true)
         };
         if let Err(error) = saved {
             self.journal.pending_runtime_loss = Some(loss);
@@ -707,9 +948,9 @@ fn storage_error_detail(error: &Error) -> Option<String> {
     }
 }
 
-fn recovery_batch_bytes(batch: &ChatObservationBatch) -> Option<usize> {
+fn recovery_batch_bytes(batch: &ChatObservationBatch, limit: usize) -> Option<usize> {
     let bytes = serde_json::to_vec(batch).ok()?.len();
-    (bytes <= MAX_PENDING_BYTES).then_some(bytes)
+    (bytes <= limit).then_some(bytes)
 }
 
 #[cfg(test)]
