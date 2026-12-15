@@ -36,7 +36,7 @@ export function AgentsPage({ onOpen }: { onOpen: (id: string) => void }) {
             type="button"
             variant="ghost"
             size="sm"
-            disabled={checks.phase === "loading"}
+            disabled={checks.forcing}
             onClick={checkAgain}
           >
             <RefreshCw aria-hidden="true" />

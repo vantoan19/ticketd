@@ -169,7 +169,9 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
             sign in.
           </>
         )
-      : !ready || agent.status === "not_subscription"
+      : !ready ||
+          agent.status === "not_subscription" ||
+          agent.status === "sign_in_unknown"
         ? readiness.description
         : undefined;
     const needsSkill = ready && !!skillStatus?.fix;
@@ -180,7 +182,7 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
       (!reading || reading.phase === "idle" || reading.phase === "reading");
     const status = signedOut
       ? "Signed out"
-      : !ready
+      : !ready || agent.status === "sign_in_unknown"
         ? readiness.label
         : reached
           ? "Limit reached"

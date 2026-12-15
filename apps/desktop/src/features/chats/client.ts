@@ -1307,8 +1307,14 @@ export interface ChatClient {
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
   subscribeOverview(listener: (overview: ChatOverview) => void): Unsubscribe;
   listChats(scope: Retention): Promise<ChatSummary[]>;
-  /** Probes installation and sign-in again on every call. */
-  harnesses(): Promise<HarnessStatus[]>;
+  /** Reads shared installation and sign-in readiness, forcing a fresh check when requested. */
+  harnesses(force?: boolean): Promise<HarnessStatus[]>;
+  onHarnessReadiness?(
+    listener: (update: {
+      harness_id: string;
+      status: HarnessStatus | null;
+    }) => void,
+  ): Unsubscribe;
   signInToCodex(
     attempt: string,
     onProgress: (progress: CodexSignInProgress) => void,
@@ -1538,7 +1544,8 @@ export const unavailableChatClient: ChatClient = new Proxy({} as ChatClient, {
     if (
       method === "subscribeOverview" ||
       method === "onQuitRequested" ||
-      method === "onOpenRequested"
+      method === "onOpenRequested" ||
+      method === "onHarnessReadiness"
     )
       return () => () => {};
     return async () => {

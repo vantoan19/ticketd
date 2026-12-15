@@ -6,6 +6,8 @@ use ticketd_chat_host::{CodexAdapter, CodexSignIn};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+use crate::chat_commands::ChatBridge;
+
 type ActiveAttempt = (Uuid, Option<oneshot::Sender<()>>);
 
 #[derive(Default)]
@@ -29,6 +31,7 @@ impl Drop for SignInLease<'_> {
 pub async fn codex_sign_in(
     app: AppHandle,
     state: State<'_, CodexSignInState>,
+    bridge: State<'_, ChatBridge>,
     attempt: Uuid,
     progress: Channel<&'static str>,
 ) -> Result<CodexSignIn, &'static str> {
@@ -59,6 +62,7 @@ pub async fn codex_sign_in(
             progress.send("browser_opened").is_ok()
         })
         .await;
+    bridge.chats().invalidate_harness_readiness("codex");
     Ok(outcome)
 }
 

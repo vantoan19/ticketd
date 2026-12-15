@@ -4586,8 +4586,12 @@ test("Check again shows only while the harness isn't ready, and a failed recheck
 });
 
 test("a check that never answers reads as Couldn't check after a while", async () => {
-  const client = await open(one({ id: "c1", title: "Limiter" }));
-  client.harnesses = () => new Promise(() => {});
+  await open(one({ id: "c1", title: "Limiter" }), undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      harnesses: () => new Promise(() => {}),
+    }),
+  });
   vi.useFakeTimers();
   try {
     fireEvent.click(button(/^Folder web-app/));

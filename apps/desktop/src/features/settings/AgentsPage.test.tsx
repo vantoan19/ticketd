@@ -169,6 +169,54 @@ const navItem = (name: string) =>
     "button",
     { name: new RegExp(`^${name}`) },
   );
+test("publishes a settled agent during a slow check and starts a forced read after a click", async () => {
+  const client = spied();
+  const settled = await client.harnesses();
+  const claude = settled.find((agent) => agent.id === "claude-code");
+  if (!claude) throw new Error("missing Claude fixture");
+
+  let deliver:
+    | Parameters<NonNullable<MockChatClient["onHarnessReadiness"]>>[0]
+    | undefined;
+  client.onHarnessReadiness = (listener) => {
+    deliver = listener;
+    return () => {
+      deliver = undefined;
+    };
+  };
+  vi.mocked(client.harnesses).mockClear();
+  let finishFirst!: (statuses: typeof settled) => void;
+  let finishForced!: (statuses: typeof settled) => void;
+  const first = new Promise<typeof settled>((resolve) => {
+    finishFirst = resolve;
+  });
+  const forced = new Promise<typeof settled>((resolve) => {
+    finishForced = resolve;
+  });
+  vi.mocked(client.harnesses)
+    .mockReturnValueOnce(first)
+    .mockReturnValueOnce(forced);
+
+  render(<Settings client={client} />);
+  await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
+  act(() => deliver?.({ harness_id: claude.id, status: claude }));
+  expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
+    "Claude Code",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  expect(client.harnesses).toHaveBeenCalledWith(true);
+
+  await act(async () => finishForced(settled));
+  expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
+    "Codex",
+  );
+  await act(async () => finishFirst([claude]));
+  expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
+    "Codex",
+  );
+});
+
 test("Agents links to Agent skills", async () => {
   render(<Settings client={spied()} />);
   await screen.findByRole("list", { name: "Agents" });
