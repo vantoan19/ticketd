@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
 import { rawBytes } from "@/lib/api/attachments";
+import { chatFailureCodes } from "@/lib/api/bridge-failure";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
@@ -104,16 +105,9 @@ export function tauriBridge(): HostBridge {
 }
 
 const failureSchema = z.object({
-  code: z.enum([
-    "stale",
-    "gone",
-    "failed",
-    "workspace_locked",
-    "project_archived",
-    "worktree_selection_required",
-    "document_source_not_saved",
-    "contact_lost",
-    "unconfirmed",
+  code: z.union([
+    z.enum(chatFailureCodes),
+    z.string().transform(() => "unrecognized" as const),
   ]),
   message: z.string(),
   prepared_worktree: worktreeFolderSchema

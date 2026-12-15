@@ -1,4 +1,4 @@
-import { toFailure, type FailureCode } from "./bridge-failure";
+import { toFailure, type ReportedFailureCode } from "./bridge-failure";
 
 /**
  * What a failure says to people, decided by its kind: a title naming what did
@@ -6,7 +6,7 @@ import { toFailure, type FailureCode } from "./bridge-failure";
  * and what is safe, the next step, and the raw text for "Details" only.
  */
 export type FailureDescription = {
-  code: FailureCode;
+  code: ReportedFailureCode;
   /** "Couldn't {verb} {object}", sentence case, no period. */
   title: string;
   /** The plain cause and what is safe, ending with a period. */
@@ -68,7 +68,7 @@ export function sentence(text: string): string {
 }
 
 function plainCause(
-  code: FailureCode,
+  code: ReportedFailureCode,
   message: string,
   readable: boolean,
 ): string {
@@ -153,8 +153,9 @@ function plainCause(
   }
 }
 
-function nextStep(code: FailureCode): FailureDescription["action"] {
+function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
   switch (code) {
+    case "unrecognized":
     case "too_large":
       // Retrying cannot help and the Files page has no limit to change: the text says it.
       return null;
