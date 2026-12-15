@@ -283,6 +283,21 @@ test.each([1500, 480])(
   },
 );
 
+test("closing the file drawer with its button returns focus to the transcript file", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation", 480);
+  const opener = screen.getByRole("button", { name: "notes.txt" });
+  await user.click(opener);
+  const drawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    within(drawer).getByRole("button", { name: "Close Artifact inspector" }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
 test("file stepping stays within the message and follows its order", async () => {
   const user = userEvent.setup();
   const chat = inspectorChat();
