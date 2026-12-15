@@ -34,6 +34,14 @@ const raw = Object.values(reports)[0];
 const generated: Report | undefined = raw ? JSON.parse(raw) : undefined;
 const repo = "https://github.com/vantoan19/ticketd/blob/main/";
 
+function coverageKey(text: string) {
+  return text.toLowerCase().replace(/[\s-]+/g, "");
+}
+
+function coverageLabel(label: string) {
+  return label.charAt(0).toUpperCase() + label.slice(1).replaceAll("-", " ");
+}
+
 export function Coverage({ report = generated }: { report?: Report }) {
   const link = useCatalogLink();
   const [query, setQuery] = useState("");
@@ -46,6 +54,7 @@ export function Coverage({ report = generated }: { report?: Report }) {
       </p>
     );
   const { rows, errors, other } = report;
+  const search = coverageKey(query);
   const shown = rows.filter(
     (row) =>
       (!review || row.review.length > 0) &&
@@ -54,11 +63,7 @@ export function Coverage({ report = generated }: { report?: Report }) {
         row.label,
         ...row.parts,
         ...row.states.map((state) => state.name),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .replaceAll("-", " ")
-        .includes(query.trim().toLowerCase().replaceAll("-", " ")),
+      ].some((value) => coverageKey(value).includes(search)),
   );
   const sections = [...new Set(shown.map((row) => row.section))];
   return (
@@ -151,7 +156,7 @@ export function Coverage({ report = generated }: { report?: Report }) {
             .map((row) => (
               <article key={row.label}>
                 <header>
-                  <strong>{row.label}</strong>
+                  <strong>{coverageLabel(row.label)}</strong>
                   {row.docs ? (
                     <a href={link("docs/" + row.docs)} target="_parent">
                       Guidance
