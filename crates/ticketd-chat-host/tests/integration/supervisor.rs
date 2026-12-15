@@ -1543,6 +1543,9 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
 
+    let accepted_before_tool = ticketd_core::ChatJournalCutoff::capture(&f.path)
+        .unwrap()
+        .accepted();
     for (id, title, output) in [
         ("first", "Accepted Step", "saved output".to_owned()),
         ("too-large", "Unaccepted Step", "x".repeat(4 * 1024)),
@@ -1556,6 +1559,13 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
             detail: None,
         })
         .await;
+        if id == "first" {
+            eventually(|| {
+                ticketd_core::ChatJournalCutoff::capture(&f.path)
+                    .is_ok_and(|cutoff| cutoff.accepted() > accepted_before_tool)
+            })
+            .await;
+        }
     }
     eventually(|| {
         matches!(
@@ -2082,7 +2092,12 @@ async fn steering_a_slash_command_is_refused_with_a_note_and_it_stays_queued() {
 async fn a_message_introducing_a_new_link_refuses_to_steer_and_stays_queued() {
     let f = fixture_with_link_context(FakeAdapter::codex(), || Ok(()));
     f.send("first").await;
-    f.wait_for_submissions(1).await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
     let link = ChatLink {
         kind: ChatLinkKind::Ticket,
         id: f.core().create_ticket("Brand new").unwrap().id,
@@ -2103,7 +2118,12 @@ async fn a_message_introducing_a_new_link_refuses_to_steer_and_stays_queued() {
         .send_queued_now(&f.chat.id, &linked.id)
         .await
         .unwrap();
-    settle().await;
+    eventually(|| {
+        notices(&f)
+            .iter()
+            .any(|notice| notice.starts_with("refused_steer:"))
+    })
+    .await;
 
     assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
     assert_eq!(f.queued(), ["Read this"]);

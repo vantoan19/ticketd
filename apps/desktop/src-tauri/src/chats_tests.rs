@@ -4508,7 +4508,18 @@ async fn a_refused_resend_asks_the_person_again_and_says_what_happened() {
         .resolve_uncertain(&id, &message_id, resend)
         .await
         .unwrap();
-    settle().await;
+    let workspace = f.core();
+    wait_until("the Workspace records the refused resend", || {
+        workspace.chat_snapshot(&id, 10).is_ok_and(|snapshot| {
+            snapshot.items.iter().any(|item| {
+                matches!(item, ChatItem::Message(message)
+                if message.id == message_id && message.attempts.last().is_some_and(|attempt| {
+                    attempt.delivery == ChatDelivery::Rejected
+                }))
+            })
+        })
+    })
+    .await;
 
     let (opened, _) = f.open(&id).await;
     // The first attempt may still have arrived: the message does not read "Not sent".
