@@ -1386,7 +1386,8 @@ test.each([
         onRetry={vi.fn()}
       />,
     );
-    const frame = await screen.findByLabelText("Report: E2E report");
+    const frame =
+      await screen.findByLabelText<HTMLIFrameElement>("Report: E2E report");
     reportMessage(frame, { type: "location", path: "index.html" });
     const post = vi.spyOn(frame.contentWindow!, "postMessage");
     const metrics = (
