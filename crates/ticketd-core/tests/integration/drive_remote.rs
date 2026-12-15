@@ -590,3 +590,248 @@ fn a_file_keeps_its_identity_through_an_update_and_one_written_again_is_another_
     assert!(made(&again) > made(&first));
     assert_eq!(remote.list(FOLDER).unwrap(), [again]);
 }
+
+#[test]
+fn concurrent_writes_for_a_missing_subfolder_create_one_subfolder() {
+    let sim = DriveSim::default();
+    let seed = connected(&sim);
+    let tickets_folder_id = sim
+        .items()
+        .into_iter()
+        .find(|item| item["appProperties"]["ticketdRole"] == "tickets")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    sim.trash(&tickets_folder_id);
+    // Reload without the trashed subfolder so parallel writes both miss it initially.
+    seed.list(FOLDER).unwrap();
+    drop(seed);
+
+    let remote = remote(&sim);
+    std::thread::scope(|scope| {
+        for i in 0..4 {
+            let remote = &remote;
+            scope.spawn(move || {
+                put(
+                    remote,
+                    &key(&format!("parallel-{i}")),
+                    None,
+                    format!("body-{i}").as_bytes(),
+                )
+                .unwrap();
+            });
+        }
+    });
+
+    let active_ticket_subfolders = sim
+        .items()
+        .into_iter()
+        .filter(|item| {
+            item["trashed"] == false && item["appProperties"]["ticketdRole"] == "tickets"
+        })
+        .count();
+    assert_eq!(active_ticket_subfolders, 1);
+    assert_eq!(remote.list(FOLDER).unwrap().len(), 4);
+}
+
+#[test]
+fn rate_limit_cooldown_is_shared_across_concurrent_threads() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    let sim = DriveSim::default();
+    let setup = connected(&sim);
+    drop(setup);
+
+    let (release_t2, wait_t2_start) = mpsc::sync_channel::<()>(1);
+    let (signal_t2_done, wait_t2_done) = mpsc::sync_channel::<()>(1);
+    let wait_t2_done = Mutex::new(wait_t2_done);
+    let first_pause = AtomicBool::new(true);
+    let pauses = Mutex::new(Vec::new());
+    let remote = DriveRemote::new(CONNECTION, &Vault, &sim).with_pause(|pause| {
+        pauses.lock().unwrap().push(pause);
+        if first_pause.swap(false, Ordering::SeqCst) {
+            let _ = release_t2.send(());
+            let _ = wait_t2_done
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+        }
+    });
+
+    sim.fault(Fault {
+        headers: vec![("Retry-After".into(), "5".into())],
+        ..Fault::new("GET", "/drive/v3/files?", 429)
+    });
+
+    let remote_ref = &remote;
+    std::thread::scope(|scope| {
+        let t1 = scope.spawn(|| remote_ref.list(FOLDER));
+        let t2 = scope.spawn(move || {
+            wait_t2_start.recv_timeout(Duration::from_secs(5)).unwrap();
+            let result = remote_ref.list(FOLDER);
+            let _ = signal_t2_done.send(());
+            result
+        });
+        t1.join().unwrap().unwrap();
+        t2.join().unwrap().unwrap();
+    });
+
+    let recorded = pauses.lock().unwrap();
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    assert!(recorded[0] >= Duration::from_secs(5), "{recorded:?}");
+    assert!(
+        !recorded[1].is_zero() && recorded[1] <= Duration::from_secs(5),
+        "{recorded:?}"
+    );
+}
+
+#[test]
+fn shorter_concurrent_rate_limit_waits_for_active_cooldown() {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use ticketd_core::drive::{DriveError, DriveRequest, DriveResponse, DriveTransport};
+
+    struct OverlappingTransport<'a> {
+        inner: &'a DriveSim,
+        barrier: Barrier,
+        arrived: AtomicUsize,
+        released: AtomicBool,
+        wait_t1_paused: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl DriveTransport for OverlappingTransport<'_> {
+        fn send(&self, request: DriveRequest) -> Result<DriveResponse, DriveError> {
+            if !self.released.load(Ordering::SeqCst)
+                && request.method == "GET"
+                && request.url.contains("/drive/v3/files?")
+            {
+                let slot = self.arrived.fetch_add(1, Ordering::SeqCst);
+                if slot < 2 {
+                    self.barrier.wait();
+                    if slot == 1 {
+                        if let Some(rx) = self.wait_t1_paused.lock().unwrap().take() {
+                            let _ = rx.recv_timeout(Duration::from_secs(5));
+                        }
+                        self.released.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+            self.inner.send(request)
+        }
+    }
+
+    let sim = DriveSim::default();
+    let setup = connected(&sim);
+    drop(setup);
+
+    let (t1_paused_tx, t1_paused_rx) = mpsc::sync_channel::<()>(1);
+    let (t2_paused_tx, t2_paused_rx) = mpsc::sync_channel::<()>(1);
+    let t2_paused_rx = Mutex::new(t2_paused_rx);
+    let transport = OverlappingTransport {
+        inner: &sim,
+        barrier: Barrier::new(2),
+        arrived: AtomicUsize::new(0),
+        released: AtomicBool::new(false),
+        wait_t1_paused: Mutex::new(Some(t1_paused_rx)),
+    };
+    let pauses = Mutex::new(Vec::new());
+    let first_pause = AtomicBool::new(true);
+    let remote = DriveRemote::new(CONNECTION, &Vault, &transport).with_pause(|pause| {
+        pauses.lock().unwrap().push(pause);
+        if first_pause.swap(false, Ordering::SeqCst) {
+            let _ = t1_paused_tx.send(());
+            let _ = t2_paused_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+        } else {
+            let _ = t2_paused_tx.send(());
+        }
+    });
+
+    sim.fault(Fault {
+        headers: vec![("Retry-After".into(), "10".into())],
+        ..Fault::new("GET", "/drive/v3/files?", 429)
+    });
+    sim.fault(Fault {
+        headers: vec![("Retry-After".into(), "1".into())],
+        ..Fault::new("GET", "/drive/v3/files?", 429)
+    });
+
+    std::thread::scope(|scope| {
+        let t1 = scope.spawn(|| remote.list(FOLDER));
+        let t2 = scope.spawn(|| remote.list(FOLDER));
+        t1.join().unwrap().unwrap();
+        t2.join().unwrap().unwrap();
+    });
+
+    let recorded = pauses.lock().unwrap();
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    assert!(
+        recorded.iter().all(|d| *d >= Duration::from_secs(5)),
+        "expected shorter concurrent 429 to inherit the longer 10s cooldown: {recorded:?}"
+    );
+}
+
+#[test]
+fn concurrent_unauthorized_responses_refresh_token_once() {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use ticketd_core::drive::{DriveError, DriveRequest, DriveResponse, DriveTransport};
+
+    struct SynchronizedExpiryTransport<'a> {
+        inner: &'a DriveSim,
+        armed: AtomicBool,
+        arrived: AtomicUsize,
+        barrier: Barrier,
+    }
+
+    impl DriveTransport for SynchronizedExpiryTransport<'_> {
+        fn send(&self, request: DriveRequest) -> Result<DriveResponse, DriveError> {
+            if self.armed.load(Ordering::SeqCst)
+                && request.method == "GET"
+                && request.url.contains("/drive/v3/files?")
+            {
+                let slot = self.arrived.fetch_add(1, Ordering::SeqCst);
+                if slot < 2 {
+                    self.barrier.wait();
+                    if slot == 1 {
+                        self.armed.store(false, Ordering::SeqCst);
+                    }
+                }
+            }
+            self.inner.send(request)
+        }
+    }
+
+    let sim = DriveSim::default();
+    let setup = connected(&sim);
+    drop(setup);
+
+    let transport = SynchronizedExpiryTransport {
+        inner: &sim,
+        armed: AtomicBool::new(false),
+        arrived: AtomicUsize::new(0),
+        barrier: Barrier::new(2),
+    };
+    let remote = DriveRemote::new(CONNECTION, &Vault, &transport)
+        .with_pause(|_| panic!("401 renewal must not backoff-pause"));
+    assert_eq!(remote.list(FOLDER).unwrap(), vec![]);
+    let before = sim.count("POST", "/token");
+
+    sim.expire_access_token();
+    transport.armed.store(true, Ordering::SeqCst);
+
+    let remote_ref = &remote;
+    std::thread::scope(|scope| {
+        let t1 = scope.spawn(|| remote_ref.list(FOLDER));
+        let t2 = scope.spawn(|| remote_ref.list(FOLDER));
+        assert_eq!(t1.join().unwrap().unwrap(), vec![]);
+        assert_eq!(t2.join().unwrap().unwrap(), vec![]);
+    });
+
+    assert_eq!(sim.count("POST", "/token"), before + 1);
+}

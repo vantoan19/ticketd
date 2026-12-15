@@ -5,7 +5,10 @@
 //! updates only files it created there; it never deletes or shares anything.
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{
+    Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -158,6 +161,8 @@ pub struct DriveRemote<'a> {
     client: DriveClient<'a>,
     folders: Mutex<HashMap<String, Folders>>,
     files: Mutex<HashMap<(String, RemoteKey), String>>,
+    subfolder_create: Mutex<()>,
+    subfolder_epoch: AtomicU64,
 }
 
 impl SyncUploadsFolder for DriveRemote<'_> {
@@ -235,6 +240,8 @@ impl<'a> DriveRemote<'a> {
             client: DriveClient::new(connection_id, vault, transport),
             folders: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
+            subfolder_create: Mutex::new(()),
+            subfolder_epoch: AtomicU64::new(0),
         }
     }
 
@@ -384,6 +391,7 @@ impl<'a> DriveRemote<'a> {
         if cached && let Some(folders) = lock(&self.folders).get(folder) {
             return Ok(folders.clone());
         }
+        let start_epoch = self.subfolder_epoch.load(Ordering::Acquire);
         let entries = self.query(&format!("{} and trashed=false", property(SYNC, folder)))?;
         let mut found: Vec<&Entry> = entries
             .iter()
@@ -409,12 +417,28 @@ impl<'a> DriveRemote<'a> {
         let Some(root) = root else {
             return Err(self.folder_gone(folder));
         };
-        let folders = Folders {
+        let mut folders = Folders {
             root,
             subfolders,
             all: found.iter().map(|entry| entry.id.clone()).collect(),
         };
-        lock(&self.folders).insert(folder.into(), folders.clone());
+        let mut cache = lock(&self.folders);
+        if self.subfolder_epoch.load(Ordering::Acquire) != start_epoch
+            && let Some(existing) = cache.get(folder)
+            && existing.root == folders.root
+        {
+            // Keep subfolders created concurrently while our listing query was in flight.
+            for (role, id) in &existing.subfolders {
+                folders
+                    .subfolders
+                    .entry(role.clone())
+                    .or_insert_with(|| id.clone());
+                if !folders.all.contains(id) {
+                    folders.all.push(id.clone());
+                }
+            }
+        }
+        cache.insert(folder.into(), folders.clone());
         Ok(folders)
     }
 
@@ -471,7 +495,23 @@ impl<'a> DriveRemote<'a> {
         if let Some(id) = folders.subfolders.get(name) {
             return Ok(id.clone());
         }
-        let id = self.create_folder(folder, name, name, Some(&folders.root))?;
+        // Parallel uploads may start with clones from before the subfolder existed;
+        // serialize creation and re-read the shared cache so only the first creates it.
+        let _creating = lock(&self.subfolder_create);
+        let root = {
+            let cache = lock(&self.folders);
+            if let Some(id) = cache
+                .get(folder)
+                .and_then(|cached| cached.subfolders.get(name))
+            {
+                return Ok(id.clone());
+            }
+            cache
+                .get(folder)
+                .map_or_else(|| folders.root.clone(), |cached| cached.root.clone())
+        };
+        let id = self.create_folder(folder, name, name, Some(&root))?;
+        self.subfolder_epoch.fetch_add(1, Ordering::Release);
         if let Some(cached) = lock(&self.folders).get_mut(folder) {
             cached.subfolders.insert(name.into(), id.clone());
             cached.all.push(id.clone());
@@ -692,14 +732,22 @@ impl RemoteStorage for DriveRemote<'_> {
         let folders = match self.resolve(folder, false) {
             Ok(folders) => folders,
             Err(RemoteError::FolderMissing) => {
-                let root = self.create_folder(folder, WORKSPACE, name, None)?;
-                let folders = Folders {
-                    root: root.clone(),
-                    subfolders: HashMap::new(),
-                    all: vec![root],
-                };
-                lock(&self.folders).insert(folder.into(), folders.clone());
-                folders
+                let _creating = lock(&self.subfolder_create);
+                match self.resolve(folder, false) {
+                    Ok(folders) => folders,
+                    Err(RemoteError::FolderMissing) => {
+                        let root = self.create_folder(folder, WORKSPACE, name, None)?;
+                        let folders = Folders {
+                            root: root.clone(),
+                            subfolders: HashMap::new(),
+                            all: vec![root],
+                        };
+                        self.subfolder_epoch.fetch_add(1, Ordering::Release);
+                        lock(&self.folders).insert(folder.into(), folders.clone());
+                        folders
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             Err(error) => return Err(error),
         };

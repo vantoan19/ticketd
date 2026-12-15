@@ -122,7 +122,7 @@ fn an_uploaded_copy_is_created_under_its_reserved_id_with_one_authorization() {
     let sim = sim_with_folder();
     let drive = GoogleDrive::new(CONNECTION, &Vault, &sim);
     let id = drive.reserve_file_id().unwrap();
-    let bytes = vec![7u8; 256 * 1024 + 3];
+    let bytes = vec![7u8; 2 * 1024 * 1024 + 3];
     let mut progress = Vec::new();
     drive
         .upload_blob(
