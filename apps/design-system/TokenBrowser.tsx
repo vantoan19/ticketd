@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, Plus, MoveRight } from "lucide-react";
+import { ArrowUpRight, Plus, MoveLeft, MoveRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import css from "@/styles.css?raw";
@@ -114,8 +114,14 @@ function SpringDemo() {
           </div>
         </div>
       ))}
-      <Button size="sm" variant="secondary" onClick={() => setEnd(!end)}>
-        {end ? "Move back" : "Compare springs"} <MoveRight aria-hidden />
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-pressed={end}
+        onClick={() => setEnd(!end)}
+      >
+        Compare springs{" "}
+        {end ? <MoveLeft aria-hidden /> : <MoveRight aria-hidden />}
       </Button>
     </div>
   );
@@ -131,7 +137,10 @@ function Sample({ name }: { name: string }) {
         style={{
           fontSize: token,
           lineHeight: "var(" + name + "-line, normal)",
-          letterSpacing: "var(" + name + "-tracking, normal)",
+          letterSpacing:
+            name === "--text-ticket-title-compact"
+              ? "var(--text-ticket-title-tracking)"
+              : "var(" + name + "-tracking, normal)",
           fontFamily: mono ? "var(--font-mono)" : undefined,
           fontWeight: /title|section|heading/.test(name) ? 600 : 400,
         }}
