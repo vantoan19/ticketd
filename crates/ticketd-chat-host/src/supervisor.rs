@@ -198,6 +198,11 @@ pub(crate) enum Command {
 /// The result of an adapter call that ran in its own task.
 enum Done {
     OpenCleanupComplete,
+    HistoryRead {
+        cursor: i64,
+        committed: u64,
+        result: Result<ticketd_core::ChatCatchUp, Error>,
+    },
     Dispatched {
         attempt_id: String,
         outcome: Option<DispatchOutcome>,
@@ -616,6 +621,8 @@ pub(crate) struct Supervisor {
     /// One rejected ending can be retried while this supervisor remains alive.
     pending_ending: Option<PendingObservedEnding>,
     subscribers: Vec<AttachedView>,
+    reading_history: bool,
+    retry_history_at: Option<Instant>,
     cursor: i64,
     last_live: Option<ChatLive>,
     show_text_at: Option<Instant>,
@@ -784,6 +791,8 @@ impl Supervisor {
             pending_stop_pause: None,
             pending_ending: None,
             subscribers: Vec::new(),
+            reading_history: false,
+            retry_history_at: None,
             cursor: 0,
             last_live: None,
             show_text_at: None,
@@ -958,6 +967,7 @@ impl Supervisor {
             self.stop_deadline,
             self.unconfirmed_deadline,
             self.queue_read_retry_at,
+            self.retry_history_at,
             self.wake_until,
             self.wake_after.filter(|at| *at > self.wake_polled),
             self.stale_tasks_due(),
@@ -972,17 +982,8 @@ impl Supervisor {
     // Core access
     // ------------------------------------------------------------------
 
-    // ponytail: SQLite runs on the supervisor task; move to spawn_blocking if a slow
-    // disk shows up as stalled Chats.
     fn core<T>(&self, call: impl FnOnce(&mut Workspace) -> Result<T, Error>) -> Result<T, Error> {
-        let mut workspace = (self.open_workspace)().or_else(|error| {
-            if error.kind() != FailureKind::WorkspaceLocked {
-                return Err(error);
-            }
-            // Retry opening once, before the caller can write anything.
-            std::thread::sleep(Duration::from_millis(25));
-            (self.open_workspace)()
-        })?;
+        let mut workspace = (self.open_workspace)()?;
         call(&mut workspace)
     }
 
@@ -4708,6 +4709,11 @@ impl Supervisor {
     fn on_done(&mut self, done: Done) {
         match done {
             Done::OpenCleanupComplete => {}
+            Done::HistoryRead {
+                cursor,
+                committed,
+                result,
+            } => self.on_history_read(cursor, committed, result),
             Done::Dispatched {
                 attempt_id,
                 outcome,
@@ -6345,6 +6351,9 @@ impl Supervisor {
 
     fn on_timer(&mut self) {
         let now = Instant::now();
+        if self.retry_history_at.is_some_and(|at| at <= now) {
+            self.retry_history_at = None;
+        }
         if let Some(opening) = self.opening.take_if(|opening| opening.deadline <= now) {
             if opening.start_claimed.swap(true, Ordering::SeqCst) {
                 // The adapter may still open a process. The opening worker owns its cleanup.
@@ -6425,16 +6434,8 @@ impl Supervisor {
         if self.subscribers.is_empty() || !self.preview.has_unpublished_through(through) {
             return;
         }
-        let (committed, workspace_waiting) = {
-            let report = self.confirmations.borrow();
-            (report.committed, report.waiting_for_workspace)
-        };
-        if !workspace_waiting && self.accepted <= committed && self.publish_changes(true) {
-            self.preview
-                .retire_committed(committed, |id| self.interactions.contains_key(id), None);
-        } else {
-            self.publish_previews_through(through);
-        }
+        // The authoritative catch-up may still be reading SQLite.
+        self.publish_previews_through(through);
     }
 
     /// A notice from the harness. One it repeats word for word (the same unknown
@@ -6626,10 +6627,8 @@ impl Supervisor {
 
         // A later batch can be blocked even when an earlier batch already committed.
         // Keep that prefix available to the preview feed until views can read it.
-        let new_commits = committed > self.preview.retired_through();
-        if !workspace_waiting && self.accepted <= committed && self.publish_changes(new_commits) {
-            self.preview
-                .retire_committed(committed, |id| self.interactions.contains_key(id), None);
+        if !workspace_waiting && self.accepted <= committed {
+            self.read_history(committed);
         }
         self.publish_live(live);
         if !self.subscribers.is_empty() {
@@ -6670,66 +6669,97 @@ impl Supervisor {
         }
     }
 
-    fn publish_changes(&mut self, new_commits: bool) -> bool {
+    fn read_history(&mut self, committed: u64) {
+        if self.reading_history || self.retry_history_at.is_some_and(|at| at > Instant::now()) {
+            return;
+        }
+        self.retry_history_at = None;
+        if !std::mem::take(&mut self.unpublished) && committed <= self.preview.retired_through() {
+            return;
+        }
+        self.reading_history = true;
         let chat = self.chat_id.clone();
-        self.unpublished |= new_commits;
-        // Streamed text between checkpoints writes nothing, so there is nothing to read.
-        while std::mem::take(&mut self.unpublished) {
-            let cursor = self.cursor;
-            match self.core(|core| core.chat_changes(&chat, cursor, 500)) {
-                Ok(ticketd_core::ChatCatchUp::Changes {
-                    mut changes,
-                    sequence,
-                    more,
-                }) => {
-                    self.cursor = sequence;
-                    if let Some(history) = &mut self.attached_history {
-                        history.committed(&changes, sequence);
+        let open = self.open_workspace.clone();
+        let done = self.done.clone();
+        let cursor = self.cursor;
+        tokio::task::spawn_blocking(move || {
+            let result = open().and_then(|workspace| workspace.chat_changes(&chat, cursor, 500));
+            let _ = done.send(Done::HistoryRead {
+                cursor,
+                committed,
+                result,
+            });
+        });
+    }
+
+    fn on_history_read(
+        &mut self,
+        cursor: i64,
+        committed: u64,
+        result: Result<ticketd_core::ChatCatchUp, Error>,
+    ) {
+        self.reading_history = false;
+        if self.cursor != cursor {
+            // An attach with no prior subscribers already advanced the cursor.
+            self.unpublished = true;
+            return;
+        }
+        match result {
+            Ok(ticketd_core::ChatCatchUp::Changes {
+                mut changes,
+                sequence,
+                more,
+            }) => {
+                self.cursor = sequence;
+                if let Some(history) = &mut self.attached_history {
+                    history.committed(&changes, sequence);
+                }
+                // A persisted checkpoint can be shorter than the text already shown.
+                for change in &mut changes {
+                    if let ticketd_core::ChatRecord::Item(ChatItem::Message(message)) =
+                        &mut change.record
+                        && !message.complete
+                        && let Some(buffer) = self
+                            .text
+                            .iter()
+                            .find(|buffer| buffer.message_id == message.id)
+                        && buffer.shown > message.text.len()
+                    {
+                        message.text = buffer.text[..buffer.shown].to_owned();
                     }
-                    // A persisted checkpoint can be shorter than the text already
-                    // shown. Keep the live prefix until an authoritative final item.
-                    for change in &mut changes {
-                        if let ticketd_core::ChatRecord::Item(ChatItem::Message(message)) =
-                            &mut change.record
-                            && !message.complete
-                            && let Some(buffer) = self
-                                .text
-                                .iter()
-                                .find(|buffer| buffer.message_id == message.id)
-                            && buffer.shown > message.text.len()
-                        {
-                            message.text = buffer.text[..buffer.shown].to_owned();
+                }
+                if !changes.is_empty() {
+                    for subscriber in &self.subscribers {
+                        let first = changes.partition_point(|change| {
+                            change.sequence <= subscriber.changes_through
+                        });
+                        if first < changes.len() {
+                            subscriber
+                                .publisher
+                                .push(ChatUpdate::Changes(changes[first..].to_vec()));
                         }
                     }
-                    if !changes.is_empty() {
-                        for subscriber in &self.subscribers {
-                            let first = changes.partition_point(|change| {
-                                change.sequence <= subscriber.changes_through
-                            });
-                            if first < changes.len() {
-                                subscriber
-                                    .publisher
-                                    .push(ChatUpdate::Changes(changes[first..].to_vec()));
-                            }
-                        }
-                    }
-                    self.unpublished = more;
                 }
-                Ok(ticketd_core::ChatCatchUp::Resync) => {
-                    self.attached_history = None;
-                    for subscriber in self.subscribers.drain(..) {
-                        subscriber.publisher.resync();
-                    }
-                    return true;
-                }
-                // Storage trouble is reported by the write that hits it.
-                Err(_) => {
-                    self.unpublished = true;
-                    return false;
+                self.unpublished |= more;
+                if !more {
+                    self.preview.retire_committed(
+                        committed,
+                        |id| self.interactions.contains_key(id),
+                        None,
+                    );
                 }
             }
+            Ok(ticketd_core::ChatCatchUp::Resync) => {
+                self.attached_history = None;
+                for subscriber in self.subscribers.drain(..) {
+                    subscriber.publisher.resync();
+                }
+            }
+            Err(_) => {
+                self.unpublished = true;
+                self.retry_history_at = Some(Instant::now() + QUEUE_READ_RETRY);
+            }
         }
-        true
     }
 
     fn publish_live(&mut self, live: ChatLive) {
@@ -6803,6 +6833,106 @@ mod tests {
     use ticketd_core::{ChatLink, ChatLinkKind, NewChat, WorkspaceSession};
 
     mod background;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn workspace_readback_does_not_starve_the_framed_harness_event_stream() {
+        use crate::json_rpc::{CallOutcome, Connection, Incoming, Options, Peer, Response};
+
+        struct StreamingHarness;
+        impl Peer for StreamingHarness {
+            type Call = ();
+
+            fn replied(&mut self, (): (), _: &crate::json_rpc::Reply, _: bool) -> Vec<EventKind> {
+                Vec::new()
+            }
+
+            fn received(&mut self, frame: Incoming) -> (Vec<EventKind>, Option<Response>) {
+                let events = if matches!(frame, Incoming::Notification { .. }) {
+                    vec![EventKind::TextDelta {
+                        turn: NativeTurnId::new("turn"),
+                        item: NativeItemId::new("item"),
+                        text: ".".to_owned(),
+                    }]
+                } else {
+                    Vec::new()
+                };
+                (events, None)
+            }
+
+            fn disconnected(&mut self) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let generation = open(&mut supervisor, &chat).await;
+        supervisor.on_event(Some(RuntimeEvent {
+            generation,
+            kind: EventKind::TurnStarted {
+                turn: NativeTurnId::new("turn"),
+                origin: None,
+            },
+        }));
+        supervisor.wait_for_save().await.unwrap();
+        let (_view, _subscription) = supervisor.attach(None, false).unwrap();
+        supervisor.unpublished = true;
+
+        let open = supervisor.open_workspace.clone();
+        let (entered, waiting) = oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(Some((entered, gate)));
+        supervisor.open_workspace = Arc::new(move || {
+            if let Some((entered, gate)) = gate.lock().unwrap().take() {
+                let _ = entered.send(());
+                let _ = gate.recv_timeout(Duration::from_secs(8));
+            }
+            open()
+        });
+
+        let (mut harness, io) = crate::scripted::pipes();
+        let (connection, events, _) = Connection::start(
+            io,
+            StreamingHarness,
+            generation,
+            Options {
+                harness: &ticketd_core::harnesses::CODEX,
+                include_version: false,
+                reply_timeout: Duration::from_secs(3),
+            },
+        );
+        supervisor.runtime.as_mut().unwrap().events = events;
+        let (commands, receiver) = mpsc::channel(1);
+        supervisor.commands = receiver;
+        let actor = tokio::spawn(supervisor.run());
+
+        let progress = "{\"method\":\"progress\"}\n";
+        harness.send(progress).await;
+        timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        let request = tokio::spawn(async move {
+            connection
+                .call("probe", |_| Ok((serde_json::Value::Null, ())))
+                .await
+        });
+        let id = harness.written().await["id"].clone();
+        harness
+            .send(&progress.repeat(crate::EVENT_BUFFER + 2))
+            .await;
+        harness
+            .send(&format!("{{\"id\":{id},\"result\":true}}\n"))
+            .await;
+
+        let reply = timeout(Duration::from_secs(2), request).await;
+        let _ = release.send(());
+        assert!(matches!(
+            reply,
+            Ok(Ok(CallOutcome::Reply(serde_json::Value::Bool(true))))
+        ));
+        drop(commands);
+        harness.exit(0);
+        actor.await.unwrap();
+    }
 
     fn supervisor(path: PathBuf) -> (Supervisor, Chat) {
         supervisor_with(path, FakeAdapter::codex())
@@ -6995,6 +7125,10 @@ mod tests {
         supervisor.confirmations = receiver;
         supervisor.on_confirmation(report);
         supervisor.publish();
+        if supervisor.reading_history {
+            let saved = supervisor.finished.recv().await.unwrap();
+            supervisor.on_done(saved);
+        }
         supervisor.subscribers[1].publisher.push(ChatUpdate::Resync);
 
         let mut changed = Vec::new();
@@ -7221,6 +7355,8 @@ mod tests {
         confirmation.send_replace(report.clone());
         supervisor.on_confirmation(report);
         supervisor.publish();
+        let saved = supervisor.finished.recv().await.unwrap();
+        supervisor.on_done(saved);
         assert_eq!(
             next_steps(&mut updates).await,
             [("first".into(), true), ("second".into(), true)]
