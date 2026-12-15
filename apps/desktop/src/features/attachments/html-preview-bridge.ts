@@ -91,7 +91,8 @@ const previewMessage = z.discriminatedUnion("type", [
     type: z.literal("metrics"),
     nonce,
     width: dimension,
-    height: dimension,
+    // Fit uses the width. A long document can exceed the layout width limit.
+    height: z.int().positive(),
     viewportWidth: dimension,
     clientWidth: dimension,
     shrinkRevision: z.int().nonnegative().optional(),

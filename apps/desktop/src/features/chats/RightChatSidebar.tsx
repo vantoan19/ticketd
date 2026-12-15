@@ -251,7 +251,6 @@ export function RightChatSidebar({
   onBackToDetails,
   onToggleMaximize,
   onCloseInspector,
-  onReturnFileFocus,
 }: {
   id: string;
   snapshot: ChatSnapshot;
@@ -277,7 +276,6 @@ export function RightChatSidebar({
   onBackToDetails: () => void;
   onToggleMaximize: () => void;
   onCloseInspector: () => void;
-  onReturnFileFocus: () => boolean;
 }) {
   const { chat, items } = snapshot;
   const { status: gitStatus } = useChatGitStatus(chat);
@@ -413,7 +411,6 @@ export function RightChatSidebar({
     chip.focus({ preventScroll: true });
     return true;
   }, []);
-  const closedFromInspecting = useRef(false);
   const focusComposerOnClose = useRef(false);
   useLayoutEffect(() => {
     const opener = ticketOpener.current;
@@ -845,16 +842,9 @@ export function RightChatSidebar({
       )}
     </div>
   );
-  // Changes and Preview share mounted tabs, including unsaved line comments.
-  const reviewingFile =
-    inspecting && (selectedMode === "preview" || selectedMode === "changes");
+  // File and task tabs share a mounted reader, including unsaved line comments.
+  const reviewingFile = inspecting && selectedMode !== "ticket";
   function closePanel() {
-    // ChatsView restores ticket focus. File and task drawers return to their opener.
-    closedFromInspecting.current =
-      drawerHost !== null &&
-      inspecting &&
-      !reviewingFile &&
-      selectedMode !== "ticket";
     if (inspecting) onCloseInspector();
     else close();
   }
@@ -978,17 +968,9 @@ export function RightChatSidebar({
         onCloseAutoFocus={(event) => {
           if (focusComposerOnClose.current) {
             focusComposerOnClose.current = false;
-            closedFromInspecting.current = false;
             event.preventDefault();
             requestAnimationFrame(focusMainComposer);
             return;
-          }
-          if (closedFromInspecting.current) {
-            closedFromInspecting.current = false;
-            if (onReturnFileFocus()) {
-              event.preventDefault();
-              return;
-            }
           }
           if (!previewFromDrawer.current) return;
           previewFromDrawer.current = false;

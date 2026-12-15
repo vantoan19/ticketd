@@ -165,7 +165,10 @@ function ChatSentAttachment({
             break;
           }
           case "text":
-            setStill({ kind: "text", text: preview.text.slice(0, 401) });
+            setStill({
+              kind: "text",
+              text: preview.text.trimStart().slice(0, 401),
+            });
             break;
           case "unsupported":
             break;

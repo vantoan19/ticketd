@@ -217,7 +217,7 @@ test("sent HTML and text use passive previews once near the transcript viewport"
       })
       .mockResolvedValueOnce({
         kind: "text",
-        text: "Two groups tested the upload flow.",
+        text: " ".repeat(401) + "Two groups tested the upload flow.",
       });
     const list = screen.getByRole("list", { name: "Sent attachments" });
     const report = within(list).getByRole("button", {

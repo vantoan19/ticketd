@@ -158,7 +158,7 @@ test("reading position commands stay bound to the live report frame", async () =
   expect(await report()).toBe(frame);
 });
 
-test("a wide HTML report stays hidden until its fitted layout is ready", async () => {
+test("a wide, tall HTML report stays hidden until its fitted layout is ready", async () => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(432);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(632);
   render(preview());
@@ -169,7 +169,7 @@ test("a wide HTML report stays hidden until its fitted layout is ready", async (
     send(frame, {
       type: "metrics",
       width,
-      height: 600,
+      height: 1_000_001,
       viewportWidth,
       clientWidth: viewportWidth,
     });

@@ -2797,7 +2797,6 @@ export function ChatDetail({
           onBackToDetails={backToDetails}
           onToggleMaximize={() => setInspectorMaximized((current) => !current)}
           onCloseInspector={() => closeInspector(true)}
-          onReturnFileFocus={restoreFileFocus}
         />
       )}
     </>

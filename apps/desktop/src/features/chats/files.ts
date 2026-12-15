@@ -110,12 +110,7 @@ export function linkedMessageFiles(source: string) {
         });
     } else if (image) {
       const path = localChatImagePath(url);
-      if (
-        path &&
-        !path.split(/[/\\]/).includes("..") &&
-        /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(path) &&
-        !links.has(path)
-      )
+      if (path && !path.split(/[/\\]/).includes("..") && !links.has(path))
         links.set(path, {
           kind: "image",
           path,
