@@ -215,3 +215,63 @@
     grid-template-columns: 1fr;
   }
 }
+
+.catalog-search {
+  margin: 16px 0 12px;
+}
+.catalog-search > small {
+  margin-top: 8px;
+}
+.catalog-search ul {
+  max-height: 18rem;
+  overflow-y: auto;
+  margin-block: 4px;
+  padding: 4px;
+}
+.catalog-search li a {
+  display: block;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+}
+.catalog-search li a:hover,
+.catalog-search li a:focus-visible {
+  background: var(--accent);
+}
+.catalog-shortcuts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.catalog-shortcuts a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.catalog-shortcuts a:hover {
+  text-decoration: underline;
+}
+.catalog-shortcuts a > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.catalog-review {
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+}
+.catalog-review input {
+  margin-top: 8px;
+}
+.catalog-review details {
+  margin-block: 12px;
+}
+.catalog-review summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.catalog-review li small {
+  color: var(--muted-foreground);
+}
