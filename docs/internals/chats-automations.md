@@ -39,7 +39,7 @@ Core records worktree ownership (`project`, base commit, checkout path, Git admi
 
 - **Actor rules:** `person` and external-source `sync` events trigger matching Automations; `automation` events (tagged via `TICKETD_AUTOMATION_RUN_ID`) and incoming `workspace_sync` events never trigger Automations. One active run per `(ticket, Automation)` is enforced by a partial unique index.
 - **State machine:** Pure matching and step progression live in core (`advance_automation_run`). `Change ticket` and `If` execute atomically inside core; `Run agent` creates a run-owned Chat (`chats.automation_run_id`) with ticket prose fenced as data and enforces time/turn limits; optional `on_failure` paths handle domain refusals (storage errors always end as `Needs attention`). Runs survive locally for 90 days; runs orphaned by process exit end as `Needs attention` on next launch.
-- **Takeover:** Sending a message or pressing Stop in a running Automation Chat fences the run, ends it as `Taken over`, closes every unattended session of that run, and resumes that Chat as a normal person-driven Chat with the user's own defaults.
+- **Takeover:** Sending a message or pressing Stop in a running Automation Chat fences the run, ends it as `Taken over`, closes every unattended session of that run, and resumes that Chat as a normal person-driven Chat with the user's own defaults. The takeover coordinator serializes Prompt writes with a gate pinned to the Workspace generation. A reply fences sibling Chats before the transaction commits, and a bounded checkout can release the gate before an unstarted reply write. A write already in progress reports its actual result.
 
 ## Tray lifecycle and Quick Capture
 
