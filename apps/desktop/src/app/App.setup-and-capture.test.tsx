@@ -1993,7 +1993,11 @@ test("supporting Document open failure survives an unrelated browse success and 
   fireEvent.click(
     await screen.findByRole("button", { name: /Supporting reader outcome/ }),
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open details" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Attached: Supporting context · Document Open",
+    }),
+  );
   await act(async () => rejectOpen?.(new Error("Open unavailable")));
   await act(async () =>
     finishBrowse?.([{ id: "known-browse", heading: "Known browse record" }]),

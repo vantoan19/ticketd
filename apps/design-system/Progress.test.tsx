@@ -100,3 +100,14 @@ it(
     ).toBeNull();
   },
 );
+
+it("names the Activity strip with the visible document action and describes its trash status", () => {
+  const { DocumentInTrash } = composeStories(activity);
+  render(<DocumentInTrash />);
+  expect(
+    screen.getByRole("button", {
+      name: "Details: Release checklist · Document Open",
+      description: "In Trash",
+    }),
+  ).toBeDefined();
+});

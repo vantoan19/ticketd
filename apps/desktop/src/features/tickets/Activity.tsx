@@ -1792,13 +1792,17 @@ export function DetailsChip({
           size="card"
           type="button"
           onClick={open}
-          aria-label={label}
           aria-describedby={info?.trashed ? trashBadgeId : undefined}
         >
           <FileText aria-hidden="true" />
-          <strong className="truncate">{info?.heading ?? "Details"}</strong>
-          <span className="activity-details-kind">· Document</span>
-          <span className="activity-details-open" aria-hidden="true">
+          {info && (
+            <span className="sr-only">
+              {info.attached ? "Attached:" : "Details:"}
+            </span>
+          )}{" "}
+          <strong className="truncate">{info?.heading ?? "Details"}</strong>{" "}
+          <span className="activity-details-kind">· Document</span>{" "}
+          <span className="activity-details-open">
             Open <ArrowUpRight aria-hidden="true" />
           </span>
         </Button>
