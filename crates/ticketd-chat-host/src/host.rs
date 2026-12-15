@@ -2558,7 +2558,10 @@ mod tests {
 
         host.turn_on();
         let mut workspace = Workspace::open(&path).unwrap();
-        assert_eq!(workspace.chat_queue(&chat).unwrap(), [prompt.clone()]);
+        assert_eq!(
+            workspace.chat_queue(&chat).unwrap().as_slice(),
+            std::slice::from_ref(&prompt)
+        );
         assert!(matches!(workspace.try_record_chat_queue_submission(
             &chat, &prompt.id, "ordinary-attempt", ticketd_core::ChatSubmissionIntent::NewTurn,
         ), Err(Error::Chat(detail)) if detail.contains("owning Automation run")));

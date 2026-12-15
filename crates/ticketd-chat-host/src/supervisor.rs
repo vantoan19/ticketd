@@ -5880,9 +5880,7 @@ mod tests {
             ),
         };
 
-        logs.with_default(|| {
-            assert!(supervisor.write::<()>(|_| Err(error)).is_err());
-        });
+        logs.with_default(|| supervisor.mark_storage_failed(&error));
 
         let log_file = std::fs::read_dir(&logs_dir)
             .unwrap()
@@ -7364,7 +7362,8 @@ mod tests {
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let generation = open(&mut supervisor, &chat).await;
         supervisor
-            .write(|core| core.set_chat_queue_paused(&chat.id, true))
+            .write_user_input(move |core| core.set_chat_queue_paused(&chat.id, true))
+            .await
             .unwrap();
 
         sub_agent_finishes_at_rest(&mut supervisor, generation).await;
