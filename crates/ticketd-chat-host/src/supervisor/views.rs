@@ -1,0 +1,372 @@
+//! History and live updates delivered to attached views.
+
+use ticketd_core::{ChatItem, ChatObservationBatch, ChatSnapshot, Error};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout};
+
+use crate::host::{Activity, CLOSE_TIMEOUT, ChatLive, ChatView, WorkspaceOpener};
+use crate::persistence::Confirmation;
+use crate::preview::{AttachedHistory, Preview};
+use crate::subscription::{self, ChatUpdate, Publisher, Subscription};
+
+use super::{Done, QUEUE_READ_RETRY, TextBuffer};
+
+struct AttachedView {
+    publisher: Publisher,
+    /// Locally accepted observations already represented by the attached snapshot.
+    preview_through: u64,
+    /// Committed changes already represented by the attached snapshot.
+    changes_through: i64,
+}
+
+pub(super) struct JournalProgress {
+    accepted: u64,
+    committed: u64,
+    workspace_waiting: bool,
+    preview_available: bool,
+}
+
+impl JournalProgress {
+    pub(super) fn new(accepted: u64, confirmation: &Confirmation) -> Self {
+        Self {
+            accepted,
+            committed: confirmation.committed,
+            workspace_waiting: confirmation.waiting_for_workspace,
+            preview_available: confirmation.waiting_for_workspace || confirmation.failure.is_some(),
+        }
+    }
+}
+
+pub(super) struct HistorySource<'a> {
+    pub(super) chat_id: &'a str,
+    pub(super) open: &'a WorkspaceOpener,
+    pub(super) done: &'a mpsc::UnboundedSender<Done>,
+}
+
+#[derive(Default)]
+pub(super) struct Views {
+    preview: Preview,
+    attached_history: Option<AttachedHistory>,
+    subscribers: Vec<AttachedView>,
+    history_reader: Option<JoinHandle<()>>,
+    retry_history_at: Option<Instant>,
+    cursor: i64,
+    last_live: Option<ChatLive>,
+    unpublished: bool,
+}
+
+impl Views {
+    pub(super) fn new() -> Self {
+        Self {
+            unpublished: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn admitted(&mut self, position: u64, batch: &ChatObservationBatch) {
+        let items = self.preview.observe(batch, self.cursor);
+        self.preview.accepted(position, items);
+    }
+
+    pub(super) fn history_changed(&mut self) {
+        self.unpublished = true;
+    }
+
+    pub(super) fn invalidate_live(&mut self) {
+        self.last_live = None;
+    }
+
+    pub(super) fn detach_all(&mut self) {
+        self.subscribers.clear();
+    }
+
+    pub(super) fn retry_at(&self) -> Option<Instant> {
+        self.retry_history_at
+    }
+
+    pub(super) fn retry_due(&mut self, now: Instant) -> bool {
+        if self.retry_history_at.is_some_and(|at| at <= now) {
+            self.retry_history_at = None;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn remember_snapshot(
+        &mut self,
+        snapshot: &ChatSnapshot,
+        committed: u64,
+        has_interaction: impl Fn(&str) -> bool,
+    ) {
+        // A commit may have landed after publish. Existing views still
+        // need its change records, even if this snapshot includes them.
+        if self.subscribers.is_empty() {
+            self.preview
+                .retire_committed(committed, has_interaction, None);
+            self.cursor = snapshot.sequence;
+        }
+        self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
+    }
+
+    pub(super) fn cached_window(&self, start: Option<i64>) -> Option<ChatSnapshot> {
+        self.attached_history.as_ref()?.window(start)
+    }
+
+    pub(super) fn overlay<'a>(
+        &self,
+        snapshot: &mut ChatSnapshot,
+        deferred: impl Iterator<Item = &'a ChatObservationBatch>,
+    ) {
+        self.preview.overlay(snapshot, deferred);
+    }
+
+    pub(super) fn attach(
+        &mut self,
+        snapshot: ChatSnapshot,
+        live: ChatLive,
+        accepted: u64,
+    ) -> (ChatView, Subscription) {
+        let (publisher, subscription) = subscription::channel();
+        self.publish_live(live.clone());
+        self.subscribers.push(AttachedView {
+            publisher,
+            preview_through: accepted,
+            changes_through: snapshot.sequence,
+        });
+        (ChatView { snapshot, live }, subscription)
+    }
+
+    pub(super) fn broadcast(&self, update: ChatUpdate) {
+        for subscriber in &self.subscribers {
+            subscriber.publisher.push(update.clone());
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn reading_history(&self) -> bool {
+        self.history_reader.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn cursor(&self) -> i64 {
+        self.cursor
+    }
+
+    #[cfg(test)]
+    pub(super) fn retired_through(&self) -> u64 {
+        self.preview.retired_through()
+    }
+
+    pub(super) fn publish_before_text(&mut self, through: u64) {
+        if self.subscribers.is_empty() || !self.preview.has_unpublished_through(through) {
+            return;
+        }
+        // The authoritative catch-up may still be reading SQLite.
+        self.publish_previews_through(through);
+    }
+
+    /// Publishes history and changes to live state since the last call.
+    pub(super) fn publish(
+        &mut self,
+        live: ChatLive,
+        progress: JournalProgress,
+        history: HistorySource<'_>,
+        shutting_down: bool,
+        has_interaction: impl Fn(&str) -> bool,
+    ) {
+        self.subscribers
+            .retain(|subscriber| subscriber.publisher.open());
+        let JournalProgress {
+            accepted,
+            committed,
+            workspace_waiting,
+            preview_available,
+        } = progress;
+        if self.subscribers.is_empty() {
+            if live.activity == Activity::Idle && !live.saving {
+                self.attached_history = None;
+            }
+            if self.attached_history.is_none() {
+                self.preview
+                    .retire_committed(committed, has_interaction, None);
+                return;
+            }
+        }
+
+        // A later batch can be blocked even when an earlier batch already committed.
+        // Keep that prefix available to the preview feed until views can read it.
+        if !workspace_waiting && accepted <= committed {
+            self.read_history(committed, history, shutting_down);
+        }
+        self.publish_live(live);
+        if !self.subscribers.is_empty() {
+            let through = if preview_available {
+                Some(accepted)
+            } else {
+                self.preview.should_flush(committed).then_some(committed)
+            };
+            if let Some(through) = through {
+                self.publish_previews_through(through);
+            }
+        }
+        let retire_through = if self.subscribers.is_empty() {
+            committed
+        } else {
+            self.preview.published_through().min(committed)
+        };
+        if retire_through > self.preview.retired_through() {
+            self.preview.retire_committed(
+                retire_through,
+                has_interaction,
+                self.attached_history.as_mut(),
+            );
+        }
+    }
+
+    pub(super) fn publish_previews_through(&mut self, through: u64) {
+        for (position, items) in self.preview.for_feed(through) {
+            if !items.is_empty() {
+                for subscriber in &self.subscribers {
+                    if position > subscriber.preview_through {
+                        subscriber
+                            .publisher
+                            .push(ChatUpdate::Preview(items.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    fn read_history(&mut self, committed: u64, history: HistorySource<'_>, shutting_down: bool) {
+        if shutting_down
+            || self.history_reader.is_some()
+            || self.retry_history_at.is_some_and(|at| at > Instant::now())
+        {
+            return;
+        }
+        self.retry_history_at = None;
+        if !std::mem::take(&mut self.unpublished) && committed <= self.preview.retired_through() {
+            return;
+        }
+        let chat = history.chat_id.to_owned();
+        let open = history.open.clone();
+        let done = history.done.clone();
+        let cursor = self.cursor;
+        self.history_reader = Some(tokio::task::spawn_blocking(move || {
+            let result = open().and_then(|workspace| workspace.chat_changes(&chat, cursor, 500));
+            drop(open);
+            let _ = done.send(Done::HistoryRead {
+                cursor,
+                committed,
+                result,
+            });
+        }));
+    }
+
+    pub(super) async fn finish_history_read(&mut self) -> bool {
+        let Some(reader) = self.history_reader.take() else {
+            return true;
+        };
+        // A blocking read already in flight retains the Workspace journal owner
+        // through its opener. Keep the shutdown receipt behind that release.
+        reader.abort();
+        timeout(CLOSE_TIMEOUT, reader).await.is_ok()
+    }
+
+    pub(super) fn on_history_read(
+        &mut self,
+        cursor: i64,
+        committed: u64,
+        result: Result<ticketd_core::ChatCatchUp, Error>,
+        text: &[TextBuffer],
+        has_interaction: impl Fn(&str) -> bool,
+    ) {
+        self.history_reader = None;
+        if self.cursor != cursor {
+            // An attach with no prior subscribers already advanced the cursor.
+            self.unpublished = true;
+            return;
+        }
+        match result {
+            Ok(ticketd_core::ChatCatchUp::Changes {
+                mut changes,
+                sequence,
+                more,
+            }) => {
+                self.cursor = sequence;
+                if let Some(history) = &mut self.attached_history {
+                    history.committed(&changes, sequence);
+                }
+                // A persisted checkpoint can be shorter than the text already shown.
+                for change in &mut changes {
+                    if let ticketd_core::ChatRecord::Item(ChatItem::Message(message)) =
+                        &mut change.record
+                        && !message.complete
+                        && let Some(buffer) =
+                            text.iter().find(|buffer| buffer.message_id == message.id)
+                        && buffer.shown > message.text.len()
+                    {
+                        message.text = buffer.text[..buffer.shown].to_owned();
+                    }
+                }
+                if !changes.is_empty() {
+                    for subscriber in &self.subscribers {
+                        let first = changes.partition_point(|change| {
+                            change.sequence <= subscriber.changes_through
+                        });
+                        if first < changes.len() {
+                            subscriber
+                                .publisher
+                                .push(ChatUpdate::Changes(changes[first..].to_vec()));
+                        }
+                    }
+                }
+                self.unpublished |= more;
+                if !more {
+                    self.preview
+                        .retire_committed(committed, has_interaction, None);
+                }
+            }
+            Ok(ticketd_core::ChatCatchUp::Resync) => {
+                self.attached_history = None;
+                for subscriber in self.subscribers.drain(..) {
+                    subscriber.publisher.resync();
+                }
+            }
+            Err(_) => {
+                self.unpublished = true;
+                self.retry_history_at = Some(Instant::now() + QUEUE_READ_RETRY);
+            }
+        }
+    }
+
+    fn publish_live(&mut self, live: ChatLive) {
+        if self.last_live.as_ref() != Some(&live) {
+            for subscriber in &self.subscribers {
+                subscriber
+                    .publisher
+                    .push(ChatUpdate::Live(Box::new(live.clone())));
+            }
+            self.last_live = Some(live);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_history_read_started_before_the_current_snapshot_does_not_schedule_a_retry() {
+        let mut views = Views {
+            cursor: 9,
+            ..Views::default()
+        };
+        views.on_history_read(8, 1, Err(Error::NoDataDirectory), &[], |_| false);
+
+        assert_eq!(views.cursor, 9);
+        assert!(views.unpublished);
+        assert_eq!(views.retry_at(), None);
+    }
+}

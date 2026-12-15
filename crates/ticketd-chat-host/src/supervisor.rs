@@ -6,6 +6,7 @@
 //! being handled while they are pending. Every durable write goes through the core.
 
 mod background_tasks;
+mod views;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
@@ -38,7 +39,7 @@ use crate::host::{
 use crate::persistence::{
     Admission, Confirmation, DeferredObservationBudget, MAX_PENDING_BYTES, Persistence,
 };
-use crate::preview::{AttachedHistory, Preview, assistant_message};
+use crate::preview::assistant_message;
 use crate::records::{
     FILES_RECORD_NAME, FilesRecord, PLAN_RECORD_NAME, PlanRecord, REASONING_RECORD_NAME,
     ReasoningRecord,
@@ -57,7 +58,7 @@ fn now_millis() -> i64 {
         })
 }
 use crate::outcome::{settle, tool_state};
-use crate::subscription::{self, ChatUpdate, Publisher};
+use crate::subscription::ChatUpdate;
 use crate::unattended::{ObservedEnd, UnattendedChat, set_aside_first_message};
 use crate::{
     ApprovalDecision, AutomationPromptAdmission, Capabilities, CloseOutcome, DeliveryEvidence,
@@ -70,6 +71,7 @@ use crate::{
     SubmissionId, SubmissionKind, Subscription, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome,
     TurnStarter,
 };
+use views::{HistorySource, JournalProgress, Views};
 
 /// How long a Chat whose last sub-agent just finished with no turn running stays working,
 /// for the harness to resume the main agent by itself (Claude Code does, a second or
@@ -474,14 +476,6 @@ struct TextBuffer {
     saved: usize,
 }
 
-struct AttachedView {
-    publisher: Publisher,
-    /// Locally accepted observations already represented by the attached snapshot.
-    preview_through: u64,
-    /// Committed changes already represented by the attached snapshot.
-    changes_through: i64,
-}
-
 /// What ticketd tells the harness along with the person's next message when sub-agents lost
 /// contact (a restart): which ones, and for a harness that can, that they can be resumed.
 pub(crate) fn lost_sub_agents_text(titles: &[String], can_resume: bool) -> String {
@@ -525,8 +519,7 @@ pub(crate) struct Supervisor {
     confirmations: watch::Receiver<Confirmation>,
     accepted: u64,
     turn_start: Option<ChatTurnReceipt>,
-    preview: Preview,
-    attached_history: Option<AttachedHistory>,
+    views: Views,
     workspace_generation: u64,
     adapter: Option<Arc<dyn HarnessAdapter>>,
     context: Option<ContextSource>,
@@ -622,11 +615,6 @@ pub(crate) struct Supervisor {
     pending_stop_pause: Option<PendingStopPause>,
     /// One rejected ending can be retried while this supervisor remains alive.
     pending_ending: Option<PendingObservedEnding>,
-    subscribers: Vec<AttachedView>,
-    history_reader: Option<JoinHandle<()>>,
-    retry_history_at: Option<Instant>,
-    cursor: i64,
-    last_live: Option<ChatLive>,
     show_text_at: Option<Instant>,
     checkpoint_at: Option<Instant>,
     stop_deadline: Option<Instant>,
@@ -643,8 +631,6 @@ pub(crate) struct Supervisor {
     queue_read_retry_at: Option<Instant>,
     /// The runtime is being closed on purpose; its connection ending is not a loss.
     closing: bool,
-    /// Something may have been written since views were last brought up to date.
-    unpublished: bool,
     /// A context read or its paced retry. Unrelated steering can continue.
     refreshing: Option<ContextRefresh>,
     /// The person's picks for the next session, new or resumed: New Chat's, or a change
@@ -754,8 +740,7 @@ impl Supervisor {
             deferred: VecDeque::new(),
             admission_retry_at: None,
             turn_start: None,
-            preview: Preview::default(),
-            attached_history: None,
+            views: Views::new(),
             workspace_generation: lifecycle.workspace_generation(),
             adapter,
             context,
@@ -792,11 +777,6 @@ impl Supervisor {
             pending_runtime_loss: None,
             pending_stop_pause: None,
             pending_ending: None,
-            subscribers: Vec::new(),
-            history_reader: None,
-            retry_history_at: None,
-            cursor: 0,
-            last_live: None,
             show_text_at: None,
             checkpoint_at: None,
             stop_deadline: None,
@@ -821,7 +801,6 @@ impl Supervisor {
             saved_reply: None,
             queue_read_retry_at: None,
             closing: false,
-            unpublished: true,
             refreshing: None,
             start_settings: StartSettings::default(),
             reopen_for_permission: None,
@@ -884,14 +863,14 @@ impl Supervisor {
                                 || self.pending_ending.is_some()
                                 || self.saving());
                         if keep_off_recovery {
-                            self.subscribers.clear();
+                            self.views.detach_all();
                         }
                         if keep_automation_recovery || keep_off_recovery {
                             self.queue_start = None;
                             let _ = reply.send(unconfirmed);
                             continue;
                         }
-                        if !self.finish_history_read().await {
+                        if !self.views.finish_history_read().await {
                             let reason = unconfirmed.get_or_insert_with(String::new);
                             if !reason.is_empty() {
                                 reason.push_str(". ");
@@ -919,7 +898,7 @@ impl Supervisor {
                     None => {
                         self.shutting_down = true;
                         self.stop_runtime(StopReason::Quit).await;
-                        let _ = self.finish_history_read().await;
+                        let _ = self.views.finish_history_read().await;
                         self.board.report(&self.chat_id, self.number, None);
                         return;
                     }
@@ -978,7 +957,7 @@ impl Supervisor {
             self.stop_deadline,
             self.unconfirmed_deadline,
             self.queue_read_retry_at,
-            self.retry_history_at,
+            self.views.retry_at(),
             self.wake_until,
             self.wake_after.filter(|at| *at > self.wake_polled),
             self.stale_tasks_due(),
@@ -1004,7 +983,7 @@ impl Supervisor {
         &mut self,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.unpublished = true;
+        self.views.history_changed();
         let result = self.core(call);
         if let Err(error) = &result
             && !is_refusal(error)
@@ -1033,7 +1012,7 @@ impl Supervisor {
         timeout: Duration,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.unpublished = true;
+        self.views.history_changed();
         let result = self.core(|workspace| workspace.try_chat_write_within(timeout, call));
         if let Err(error) = &result
             && error.kind() != FailureKind::WorkspaceLocked
@@ -1175,8 +1154,7 @@ impl Supervisor {
         ending: Option<&str>,
         position: u64,
     ) {
-        let preview = self.preview.observe(batch, self.cursor);
-        self.preview.accepted(position, preview);
+        self.views.admitted(position, batch);
         self.accepted = position;
         if let Some(unattended) = &self.unattended
             && let Some(observed) = unattended.ending.get()
@@ -1256,7 +1234,7 @@ impl Supervisor {
     }
 
     fn on_confirmation(&mut self, report: Confirmation) {
-        self.unpublished = true;
+        self.views.history_changed();
         if self.accepted > report.committed
             && let Some(error) = report.failure
         {
@@ -1429,7 +1407,7 @@ impl Supervisor {
 
     async fn on_command(&mut self, command: Command) {
         // A command may follow a write made outside this task (links, folder, retention).
-        self.unpublished = true;
+        self.views.history_changed();
         match command {
             Command::Attach {
                 start,
@@ -1564,7 +1542,7 @@ impl Supervisor {
                 // Unlike a person's immediate send, a review handoff joins the
                 // normal queue, including when it has to open a dormant session.
                 self.queue_start.get_or_insert(QueueStart::ReviewHandoff);
-                self.last_live = None;
+                self.views.invalidate_live();
                 let _ = reply.send(Ok(()));
             }
             Command::SendQueuedNow { message_id, reply } => {
@@ -1663,7 +1641,7 @@ impl Supervisor {
             Command::LinksChanged => self.refresh_context(ContextRefreshScope::NextTurn),
             // Views read the Chat again even when no record changed: what they show
             // can depend on the folder too, such as its branch.
-            Command::Changed => self.last_live = None,
+            Command::Changed => self.views.invalidate_live(),
             Command::Shutdown(..) => {}
         }
     }
@@ -2005,17 +1983,9 @@ impl Supervisor {
                 .core(|core| core.chat_history_window(&chat, SNAPSHOT_ITEMS, start, load_earlier))
             {
                 Ok(snapshot) => {
-                    // A commit may have landed after publish. Existing views still
-                    // need its change records, even if this snapshot includes them.
-                    if self.subscribers.is_empty() {
-                        self.preview.retire_committed(
-                            committed,
-                            |id| self.interactions.contains_key(id),
-                            None,
-                        );
-                        self.cursor = snapshot.sequence;
-                    }
-                    self.attached_history = Some(AttachedHistory::new(snapshot.clone()));
+                    self.views.remember_snapshot(&snapshot, committed, |id| {
+                        self.interactions.contains_key(id)
+                    });
                     snapshot
                 }
                 Err(error)
@@ -2028,32 +1998,22 @@ impl Supervisor {
                 Err(error) => return Err(error.into()),
             }
         };
-        self.preview.overlay(
+        self.views.overlay(
             &mut snapshot,
             self.deferred.iter().map(|deferred| &deferred.batch),
         );
         if !load_earlier {
             self.restore_streaming_responses(&mut snapshot);
         }
-        let (publisher, subscription) = subscription::channel();
         let live = self.live();
-        self.publish_live(live.clone());
-        self.subscribers.push(AttachedView {
-            publisher,
-            preview_through: self.accepted,
-            changes_through: snapshot.sequence,
-        });
-        Ok((ChatView { snapshot, live }, subscription))
+        Ok(self.views.attach(snapshot, live, self.accepted))
     }
 
     fn cached_snapshot(
         &self,
         start: Option<i64>,
     ) -> Result<Option<ticketd_core::ChatSnapshot>, HostError> {
-        if let Some(snapshot) = self
-            .attached_history
-            .as_ref()
-            .and_then(|history| history.window(start))
+        if let Some(snapshot) = self.views.cached_window(start)
             && self
                 .lifecycle
                 .serves_workspace_generation(self.workspace_generation)
@@ -4736,7 +4696,7 @@ impl Supervisor {
         // On failure the caller records that the submission never went out before
         // marking storage failed, which stops accepting observations.
         self.core(|core| core.record_chat_message_note(&chat, &message.id, &note))?;
-        self.unpublished = true;
+        self.views.history_changed();
         Ok(Some(note))
     }
 
@@ -4751,7 +4711,11 @@ impl Supervisor {
                 cursor,
                 committed,
                 result,
-            } => self.on_history_read(cursor, committed, result),
+            } => self
+                .views
+                .on_history_read(cursor, committed, result, &self.text, |id| {
+                    self.interactions.contains_key(id)
+                }),
             Done::Dispatched {
                 attempt_id,
                 outcome,
@@ -6376,9 +6340,7 @@ impl Supervisor {
 
     fn on_timer(&mut self) {
         let now = Instant::now();
-        if self.retry_history_at.is_some_and(|at| at <= now) {
-            self.retry_history_at = None;
-        }
+        if self.views.retry_due(now) {}
         if let Some(opening) = self.opening.take_if(|opening| opening.deadline <= now) {
             if opening.start_claimed.swap(true, Ordering::SeqCst) {
                 // The adapter may still open a process. The opening worker owns its cleanup.
@@ -6415,7 +6377,7 @@ impl Supervisor {
         if self.wake_until.is_some_and(|at| at <= now) {
             // The main agent did not resume: the Chat is quiet.
             self.wake_until = None;
-            self.unpublished = true;
+            self.views.history_changed();
         }
         if self.stop_deadline.is_some_and(|at| at <= now) {
             self.stop_deadline = None;
@@ -6440,7 +6402,7 @@ impl Supervisor {
                 continue;
             }
             if buffer.shown == 0 {
-                self.publish_before_text(buffer.follows);
+                self.views.publish_before_text(buffer.follows);
             }
             let buffer = &mut self.text[index];
             let update = ChatUpdate::Text {
@@ -6449,18 +6411,8 @@ impl Supervisor {
                 delta: buffer.text[buffer.shown..].to_owned(),
             };
             buffer.shown = buffer.text.len();
-            for subscriber in &self.subscribers {
-                subscriber.publisher.push(update.clone());
-            }
+            self.views.broadcast(update);
         }
-    }
-
-    fn publish_before_text(&mut self, through: u64) {
-        if self.subscribers.is_empty() || !self.preview.has_unpublished_through(through) {
-            return;
-        }
-        // The authoritative catch-up may still be reading SQLite.
-        self.publish_previews_through(through);
     }
 
     /// A notice from the harness. One it repeats word for word (the same unknown
@@ -6626,189 +6578,16 @@ impl Supervisor {
         let live = self.live();
         self.board
             .report(&self.chat_id, self.number, Some(live.clone()));
-        self.subscribers
-            .retain(|subscriber| subscriber.publisher.open());
-        let (committed, workspace_waiting, preview_available) = {
-            let report = self.confirmations.borrow();
-            (
-                report.committed,
-                report.waiting_for_workspace,
-                report.waiting_for_workspace || report.failure.is_some(),
-            )
+        let progress = JournalProgress::new(self.accepted, &self.confirmations.borrow());
+        let history = HistorySource {
+            chat_id: &self.chat_id,
+            open: &self.open_workspace,
+            done: &self.done,
         };
-        if self.subscribers.is_empty() {
-            if live.activity == Activity::Idle && !live.saving {
-                self.attached_history = None;
-            }
-            if self.attached_history.is_none() {
-                self.preview.retire_committed(
-                    committed,
-                    |id| self.interactions.contains_key(id),
-                    None,
-                );
-                return;
-            }
-        }
-
-        // A later batch can be blocked even when an earlier batch already committed.
-        // Keep that prefix available to the preview feed until views can read it.
-        if !workspace_waiting && self.accepted <= committed {
-            self.read_history(committed);
-        }
-        self.publish_live(live);
-        if !self.subscribers.is_empty() {
-            let through = if preview_available {
-                Some(self.accepted)
-            } else {
-                self.preview.should_flush(committed).then_some(committed)
-            };
-            if let Some(through) = through {
-                self.publish_previews_through(through);
-            }
-        }
-        let retire_through = if self.subscribers.is_empty() {
-            committed
-        } else {
-            self.preview.published_through().min(committed)
-        };
-        if retire_through > self.preview.retired_through() {
-            self.preview.retire_committed(
-                retire_through,
-                |id| self.interactions.contains_key(id),
-                self.attached_history.as_mut(),
-            );
-        }
-    }
-
-    fn publish_previews_through(&mut self, through: u64) {
-        for (position, items) in self.preview.for_feed(through) {
-            if !items.is_empty() {
-                for subscriber in &self.subscribers {
-                    if position > subscriber.preview_through {
-                        subscriber
-                            .publisher
-                            .push(ChatUpdate::Preview(items.clone()));
-                    }
-                }
-            }
-        }
-    }
-
-    fn read_history(&mut self, committed: u64) {
-        if self.shutting_down
-            || self.history_reader.is_some()
-            || self.retry_history_at.is_some_and(|at| at > Instant::now())
-        {
-            return;
-        }
-        self.retry_history_at = None;
-        if !std::mem::take(&mut self.unpublished) && committed <= self.preview.retired_through() {
-            return;
-        }
-        let chat = self.chat_id.clone();
-        let open = self.open_workspace.clone();
-        let done = self.done.clone();
-        let cursor = self.cursor;
-        self.history_reader = Some(tokio::task::spawn_blocking(move || {
-            let result = open().and_then(|workspace| workspace.chat_changes(&chat, cursor, 500));
-            drop(open);
-            let _ = done.send(Done::HistoryRead {
-                cursor,
-                committed,
-                result,
+        self.views
+            .publish(live, progress, history, self.shutting_down, |id| {
+                self.interactions.contains_key(id)
             });
-        }));
-    }
-
-    async fn finish_history_read(&mut self) -> bool {
-        let Some(reader) = self.history_reader.take() else {
-            return true;
-        };
-        // A blocking read already in flight retains the Workspace journal owner
-        // through its opener. Keep the shutdown receipt behind that release.
-        reader.abort();
-        timeout(CLOSE_TIMEOUT, reader).await.is_ok()
-    }
-
-    fn on_history_read(
-        &mut self,
-        cursor: i64,
-        committed: u64,
-        result: Result<ticketd_core::ChatCatchUp, Error>,
-    ) {
-        self.history_reader = None;
-        if self.cursor != cursor {
-            // An attach with no prior subscribers already advanced the cursor.
-            self.unpublished = true;
-            return;
-        }
-        match result {
-            Ok(ticketd_core::ChatCatchUp::Changes {
-                mut changes,
-                sequence,
-                more,
-            }) => {
-                self.cursor = sequence;
-                if let Some(history) = &mut self.attached_history {
-                    history.committed(&changes, sequence);
-                }
-                // A persisted checkpoint can be shorter than the text already shown.
-                for change in &mut changes {
-                    if let ticketd_core::ChatRecord::Item(ChatItem::Message(message)) =
-                        &mut change.record
-                        && !message.complete
-                        && let Some(buffer) = self
-                            .text
-                            .iter()
-                            .find(|buffer| buffer.message_id == message.id)
-                        && buffer.shown > message.text.len()
-                    {
-                        message.text = buffer.text[..buffer.shown].to_owned();
-                    }
-                }
-                if !changes.is_empty() {
-                    for subscriber in &self.subscribers {
-                        let first = changes.partition_point(|change| {
-                            change.sequence <= subscriber.changes_through
-                        });
-                        if first < changes.len() {
-                            subscriber
-                                .publisher
-                                .push(ChatUpdate::Changes(changes[first..].to_vec()));
-                        }
-                    }
-                }
-                self.unpublished |= more;
-                if !more {
-                    self.preview.retire_committed(
-                        committed,
-                        |id| self.interactions.contains_key(id),
-                        None,
-                    );
-                }
-            }
-            Ok(ticketd_core::ChatCatchUp::Resync) => {
-                self.attached_history = None;
-                for subscriber in self.subscribers.drain(..) {
-                    subscriber.publisher.resync();
-                }
-            }
-            Err(_) => {
-                self.unpublished = true;
-                self.retry_history_at = Some(Instant::now() + QUEUE_READ_RETRY);
-            }
-        }
-    }
-
-    fn publish_live(&mut self, live: ChatLive) {
-        if self.last_live.as_ref() != Some(&live) {
-            for subscriber in &self.subscribers {
-                subscriber
-                    .publisher
-                    .push(ChatUpdate::Live(Box::new(live.clone())));
-            }
-            self.last_live = Some(live);
-        }
     }
 }
 
@@ -6913,7 +6692,7 @@ mod tests {
         }));
         supervisor.wait_for_save().await.unwrap();
         let (_view, _subscription) = supervisor.attach(None, false).unwrap();
-        supervisor.unpublished = true;
+        supervisor.views.history_changed();
 
         let open = supervisor.open_workspace.clone();
         let (entered, waiting) = oneshot::channel();
@@ -7125,9 +6904,8 @@ mod tests {
 
     fn queue_preview(supervisor: &mut Supervisor, observations: Vec<ChatObservation>) {
         let batch = ChatObservationBatch::new(supervisor.chat_id.clone(), observations);
-        let items = supervisor.preview.observe(&batch, supervisor.cursor);
         supervisor.accepted += 1;
-        supervisor.preview.accepted(supervisor.accepted, items);
+        supervisor.views.admitted(supervisor.accepted, &batch);
     }
 
     #[tokio::test]
@@ -7202,7 +6980,7 @@ mod tests {
         assert!(late.snapshot.items.iter().any(|item| matches!(
             item, ChatItem::Tool(tool) if tool.id == "step" && tool.state == ChatToolState::Completed
         )));
-        supervisor.publish_previews_through(2);
+        supervisor.views.publish_previews_through(2);
         supervisor
             .core(|core| {
                 core.record_chat_observations(
@@ -7219,11 +6997,11 @@ mod tests {
         supervisor.confirmations = receiver;
         supervisor.on_confirmation(report);
         supervisor.publish();
-        if supervisor.history_reader.is_some() {
+        if supervisor.views.reading_history() {
             let saved = supervisor.finished.recv().await.unwrap();
             supervisor.on_done(saved);
         }
-        supervisor.subscribers[1].publisher.push(ChatUpdate::Resync);
+        supervisor.views.broadcast(ChatUpdate::Resync);
 
         let mut changed = Vec::new();
         let mut previewed = 0;
@@ -7269,7 +7047,7 @@ mod tests {
         let (view, _updates) = supervisor.attach(None, false).unwrap();
         let mut snapshot = view.snapshot;
         snapshot.earlier = true;
-        supervisor.attached_history = Some(AttachedHistory::new(snapshot));
+        supervisor.views.remember_snapshot(&snapshot, 0, |_| false);
         let text = "older prefix and new text";
         supervisor.text.push(TextBuffer {
             message_id: "old-response".into(),
@@ -7300,7 +7078,7 @@ mod tests {
             checkout.store(true, Ordering::SeqCst);
             Err(Error::NoDataDirectory)
         });
-        supervisor.unpublished = true;
+        supervisor.views.history_changed();
         supervisor.pump().await;
         let (late, _) = supervisor.attach(None, false).unwrap();
         let start = late.snapshot.items.first().unwrap().position();
@@ -7385,8 +7163,7 @@ mod tests {
         let second = vec![append(2, "tail"), tool("second")];
         for (position, observations) in [(1, &first), (2, &second)] {
             let batch = ChatObservationBatch::new(chat.id.clone(), observations.clone());
-            let items = supervisor.preview.observe(&batch, supervisor.cursor);
-            supervisor.preview.accepted(position, items);
+            supervisor.views.admitted(position, &batch);
         }
         supervisor.accepted = 2;
         supervisor
@@ -7419,8 +7196,8 @@ mod tests {
             [("first".into(), false), ("second".into(), false)]
         );
 
-        assert_eq!(supervisor.preview.retired_through(), 1);
-        let cursor = supervisor.cursor;
+        assert_eq!(supervisor.views.retired_through(), 1);
+        let cursor = supervisor.views.cursor();
         let (late, _) = supervisor.attach(None, false).unwrap();
         assert!(!checkout_attempted.load(Ordering::SeqCst));
         assert_eq!(late.snapshot.sequence, cursor);
@@ -7503,9 +7280,8 @@ mod tests {
                     ending: Some("failed".to_owned()),
                 });
             }
-            let items = supervisor.preview.observe(&batch, supervisor.cursor);
             supervisor.accepted = 1;
-            supervisor.preview.accepted(1, items);
+            supervisor.views.admitted(1, &batch);
             queue_preview(
                 &mut supervisor,
                 vec![observed_tool("later", ChatToolState::Completed)],
@@ -7535,7 +7311,7 @@ mod tests {
             supervisor.on_confirmation(report);
             supervisor.open_workspace = Arc::new(|| Err(Error::NoDataDirectory));
             supervisor.publish();
-            assert_eq!(supervisor.preview.retired_through(), 1);
+            assert_eq!(supervisor.views.retired_through(), 1);
             let (late, _) = supervisor.attach(None, false).unwrap();
             assert_eq!(late.snapshot.sequence, attached.snapshot.sequence);
             assert_eq!(late.snapshot.chat.active_turn, None);
@@ -7565,8 +7341,7 @@ mod tests {
                     output: None,
                 }],
             );
-            let items = supervisor.preview.observe(&batch, supervisor.cursor);
-            supervisor.preview.accepted(position, items);
+            supervisor.views.admitted(position, &batch);
         }
         supervisor.accepted = 2;
         let (_confirmation, receiver) = watch::channel(Confirmation {
@@ -7574,15 +7349,10 @@ mod tests {
             ..Confirmation::default()
         });
         supervisor.confirmations = receiver;
-        let cursor = supervisor.cursor;
+        let cursor = supervisor.views.cursor();
         supervisor.publish();
-        assert_eq!(supervisor.preview.retired_through(), 1);
-        let mut snapshot = supervisor
-            .attached_history
-            .as_ref()
-            .unwrap()
-            .window(None)
-            .unwrap();
+        assert_eq!(supervisor.views.retired_through(), 1);
+        let mut snapshot = supervisor.views.cached_window(None).unwrap();
         let tools = |snapshot: &ticketd_core::ChatSnapshot| {
             snapshot
                 .items
@@ -7595,9 +7365,7 @@ mod tests {
         };
         assert_eq!(snapshot.sequence, cursor);
         assert_eq!(tools(&snapshot), ["first"]);
-        supervisor
-            .preview
-            .overlay(&mut snapshot, std::iter::empty());
+        supervisor.views.overlay(&mut snapshot, std::iter::empty());
         assert_eq!(tools(&snapshot), ["first", "second"]);
     }
 
