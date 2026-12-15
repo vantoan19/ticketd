@@ -1918,23 +1918,26 @@ impl ChatHost {
             (active, closing, taking_over)
         };
         let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
-        let mut waiting = tokio::task::JoinSet::new();
+        let mut waiting = Vec::new();
         for (chat_id, commands) in chats {
-            waiting.spawn(async move {
+            // The cleanup continues if the caller stops waiting after detaching the route.
+            waiting.push(tokio::spawn(async move {
                 let (reply, done) = oneshot::channel();
                 let cleanup = async move {
                     commands.send(Command::Shutdown(why, reply)).await.ok()?;
-                    done.await.ok().flatten()
+                    done.await.unwrap_or_else(|_| {
+                        Some("the Chat closed before reporting cleanup".to_owned())
+                    })
                 };
                 let reason = timeout_at(deadline, cleanup).await.unwrap_or_else(|_| {
                     Some("the Chat did not confirm cleanup in time".to_owned())
                 });
                 reason.map(|reason| UnconfirmedCleanup { chat_id, reason })
-            });
+            }));
         }
         let mut unconfirmed = Vec::new();
-        while let Some(result) = waiting.join_next().await {
-            if let Ok(Some(warning)) = result {
+        for cleanup in waiting {
+            if let Ok(Some(warning)) = cleanup.await {
                 unconfirmed.push(warning);
             }
         }
