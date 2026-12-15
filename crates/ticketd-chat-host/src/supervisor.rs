@@ -3544,7 +3544,8 @@ impl Supervisor {
                     if !core.chat_ran_an_automation_agent(&chat_id)? {
                         return Ok(None);
                     }
-                    let snapshot = core.chat_snapshot(&chat_id, SNAPSHOT_ITEMS)?;
+                    const COMPLETED_TURN_SEARCH_WINDOW: usize = 200;
+                    let snapshot = core.chat_snapshot(&chat_id, COMPLETED_TURN_SEARCH_WINDOW)?;
                     if snapshot.earlier
                         || snapshot.items.iter().any(|item| {
                             matches!(item, ChatItem::Turn(turn) if turn.state == ChatTurnState::Completed)
