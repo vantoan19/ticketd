@@ -1,26 +1,30 @@
-import { ArrowRight, Bot, MousePointer2, PanelsTopLeft } from "lucide-react";
-import { useContext } from "react";
-import { CatalogTheme } from "./theme";
+import {
+  ArrowRight,
+  Bot,
+  Columns2,
+  ListChecks,
+  MousePointer2,
+  PanelsTopLeft,
+} from "lucide-react";
+import { TaskSearch } from "./TaskSearch";
+import { useCatalogLink } from "./use-catalog-link";
 import { Button } from "@/components/ui/button";
 import "./catalog.css";
 
 export const repo = "https://github.com/vantoan19/ticketd/blob/main/";
 
 export function PrimaryStoryLink() {
-  const theme = useContext(CatalogTheme);
+  const link = useCatalogLink();
   return (
-    <a
-      href={`./?path=/story/components-button--primary&globals=theme:${theme}`}
-      target="_parent"
-    >
+    <a href={link("story/components-button--primary")} target="_parent">
       Button → Primary
     </a>
   );
 }
 
 export function Overview() {
-  const theme = useContext(CatalogTheme);
-  const link = (path: string) => `./?path=/${path}&globals=theme:${theme}`;
+  const link = useCatalogLink();
+
   const button = link("story/components-button--primary");
   const foundations = link(
     "story/foundations-token-reference--token-reference",
@@ -30,6 +34,42 @@ export function Overview() {
       <small>Overview</small>
       <h1>ticketd Design System</h1>
       <p>Explore the components and patterns behind ticketd.</p>
+      <TaskSearch link={link} />
+      <nav className="catalog-shortcuts" aria-label="Shortcuts">
+        <a
+          href={link("story/product-components-status--comparison")}
+          target="_parent"
+        >
+          Product components
+        </a>
+        <a
+          href={link("story/layout-patterns-navigation--application-shell")}
+          target="_parent"
+        >
+          Layouts
+        </a>
+        <a
+          href={link("story/scenario-patterns-human-and-ai-agent-work--start")}
+          target="_parent"
+        >
+          Scenarios
+        </a>
+        <a
+          href={link("story/scenario-patterns-compare--current-and-proposed")}
+          target="_parent"
+        >
+          <Columns2 aria-hidden />
+          Compare
+        </a>
+        <a href={link("docs/developing-with-ai--docs")} target="_parent">
+          <Bot aria-hidden />
+          AI review
+        </a>
+        <a href={link("docs/coverage--docs")} target="_parent">
+          <ListChecks aria-hidden />
+          Coverage
+        </a>
+      </nav>
       <nav className="catalog-grid" aria-label="Explore">
         <a href={foundations} target="_parent">
           <div aria-hidden="true" className="sample-type">

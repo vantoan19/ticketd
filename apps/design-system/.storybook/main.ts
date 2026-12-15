@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 // The manager runs outside Vite's preview iframe. Share just the desktop
 // fonts and token blocks, leaving Tailwind and desktop layout in the iframe.
-function managerHead(head: string) {
+function managerHead(head = "") {
   const css = readFileSync(
     new URL("../../desktop/src/styles.css", import.meta.url),
     "utf8",

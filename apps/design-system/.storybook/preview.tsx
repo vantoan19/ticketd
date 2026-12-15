@@ -4,25 +4,65 @@ import {
 } from "@storybook/addon-docs/blocks";
 import type { Preview } from "@storybook/react-vite";
 import { useLayoutEffect, useState, type PropsWithChildren } from "react";
-import { GLOBALS_UPDATED } from "storybook/internal/core-events";
+import { GLOBALS_UPDATED, SET_GLOBALS } from "storybook/internal/core-events";
+import { MotionConfig } from "motion/react";
 import "./preview.css";
 import { catalogThemes } from "./themes";
-import { CatalogTheme } from "../theme";
+import { CatalogTheme, CatalogThemePreference } from "../theme";
+import {
+  resolveTheme,
+  systemThemeQuery,
+  viewports,
+  type ThemePreference,
+} from "../preview-settings";
 import { MotionProvider } from "@/components/ui/motion";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-// Match the desktop's token and utility selectors, including content portalled
-// to body. The native theme preference and window client stay out of the preview.
-function useDesktopTheme(dark: boolean) {
+type Settings = { theme?: ThemePreference; motion?: string };
+
+function useDesktopTheme({ theme = "light", motion }: Settings) {
+  const [systemDark, setDark] = useState(
+    () => window.matchMedia(systemThemeQuery).matches,
+  );
+  useLayoutEffect(() => {
+    const media = window.matchMedia(systemThemeQuery);
+    const update = () => setDark(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const mode = resolveTheme(theme, systemDark);
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = dark ? "dark" : "light";
-    root.classList.toggle("dark", dark);
-  }, [dark]);
+    root.dataset.theme = mode;
+    root.classList.toggle("dark", mode === "dark");
+  }, [mode]);
+  useLayoutEffect(() => {
+    if (motion !== "reduced") return;
+    // Apply the desktop's own reduced-motion CSS, including its sheet exit rules.
+    // A separate stylesheet also invalidates the desktop motion token cache.
+    const style = document.createElement("style");
+    const rules = Array.from(document.styleSheets)
+      .filter(
+        (sheet) =>
+          !sheet.href || new URL(sheet.href).origin === location.origin,
+      )
+      .flatMap((sheet) => Array.from(sheet.cssRules))
+      .filter(
+        (rule): rule is CSSMediaRule =>
+          rule instanceof CSSMediaRule &&
+          rule.conditionText === "(prefers-reduced-motion: reduce)",
+      );
+    style.textContent = rules
+      .flatMap((rule) => Array.from(rule.cssRules, (child) => child.cssText))
+      .join("\n");
+    document.head.append(style);
+    return () => style.remove();
+  }, [motion]);
+  return mode;
 }
 
 const preview: Preview = {
-  // Only reviewed examples opt into agent discovery.
   tags: ["!manifest"],
   globalTypes: {
     theme: {
@@ -32,51 +72,66 @@ const preview: Preview = {
         items: [
           { value: "light", title: "Light" },
           { value: "dark", title: "Dark" },
+          { value: "system", title: "System" },
         ],
         dynamicTitle: true,
       },
     },
+    motion: {
+      description: "Motion preference",
+      toolbar: {
+        icon: "timer",
+        items: [
+          { value: "system", title: "System motion" },
+          { value: "reduced", title: "Reduced motion" },
+        ],
+      },
+    },
   },
-  initialGlobals: { theme: "light" },
+  initialGlobals: { theme: "light", motion: "system" },
   parameters: {
+    viewport: { options: viewports },
     options: {
       storySort: {
         order: [
           "Overview",
           "Foundations",
           "Components",
+          "Product Components",
+          "Layout Patterns",
           "Interaction Patterns",
+          "Scenario Patterns",
           "Product Examples",
           "Developing with AI",
+          "Coverage",
         ],
       },
     },
     docs: {
-      // Standalone MDX pages have no story to decorate. Read the toolbar directly.
       container: function ThemedDocs({
         context,
         children,
       }: PropsWithChildren<DocsContainerProps>) {
         const { channel } = context;
-        const [dark, setDark] = useState(
-          () => channel.last(GLOBALS_UPDATED)?.[0]?.globals.theme === "dark",
+        const [settings, setSettings] = useState<Settings>(
+          () =>
+            channel.last(GLOBALS_UPDATED)?.[0]?.globals ??
+            channel.last(SET_GLOBALS)?.[0]?.globals ??
+            {},
         );
         useLayoutEffect(() => {
-          function update({ globals }: { globals: { theme?: string } }) {
-            setDark(globals.theme === "dark");
+          function update({ globals }: { globals: Settings }) {
+            setSettings(globals);
           }
           channel.on(GLOBALS_UPDATED, update);
           return () => channel.off(GLOBALS_UPDATED, update);
         }, [channel]);
-        useDesktopTheme(dark);
+        const mode = useDesktopTheme(settings);
         return (
-          <DocsContainer
-            context={context}
-            theme={dark ? catalogThemes.dark : catalogThemes.light}
-          >
-            <CatalogTheme value={dark ? "dark" : "light"}>
-              {children}
-            </CatalogTheme>
+          <DocsContainer context={context} theme={catalogThemes[mode]}>
+            <CatalogThemePreference value={settings.theme ?? "light"}>
+              <CatalogTheme value={mode}>{children}</CatalogTheme>
+            </CatalogThemePreference>
           </DocsContainer>
         );
       },
@@ -86,16 +141,25 @@ const preview: Preview = {
   },
   decorators: [
     function Desktop(Story, context) {
-      useDesktopTheme(context.globals.theme === "dark");
+      const mode = useDesktopTheme(context.globals);
       return (
-        <MotionProvider>
-          <TooltipProvider>
-            <Story />
-          </TooltipProvider>
-        </MotionProvider>
+        <CatalogThemePreference value={context.globals.theme ?? "light"}>
+          <CatalogTheme value={mode}>
+            <MotionProvider>
+              <MotionConfig
+                reducedMotion={
+                  context.globals.motion === "reduced" ? "always" : "user"
+                }
+              >
+                <TooltipProvider>
+                  <Story />
+                </TooltipProvider>
+              </MotionConfig>
+            </MotionProvider>
+          </CatalogTheme>
+        </CatalogThemePreference>
       );
     },
   ],
 };
-
 export default preview;

@@ -95,6 +95,7 @@ export function Disclosure({
       >
         <ChevronRight aria-hidden="true" />
         <span>{label}</span>
+        {count !== undefined && " "}
         {count !== undefined && <Count>{count}</Count>}
       </button>
       {/* Kept mounted while closed, as <details> is, so state inside survives;
