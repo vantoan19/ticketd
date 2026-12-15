@@ -80,7 +80,10 @@ const table = [
   ["apps/desktop/src-tauri/src/lib.rs", ALL],
   ["apps/desktop/src-tauri/tauri.conf.json", ALL],
   ["apps/desktop/src-tauri/icons/32x32.png", ALL],
-  ["crates/ticketd-source-linear/description.json", { ...RUST, frontend: true }],
+  [
+    "crates/ticketd-source-linear/description.json",
+    { ...RUST, frontend: true },
+  ],
   // Rust only.
   ["crates/ticketd-core/src/lib.rs", RUST],
   ["skills/ticketd/SKILL.md", RUST],
