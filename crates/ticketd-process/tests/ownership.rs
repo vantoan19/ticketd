@@ -135,6 +135,34 @@ async fn an_exited_parent_cannot_leave_descendants_running() {
     assert_tree_closed(sockets);
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn polling_the_root_does_not_consume_evidence_needed_to_wait_for_exit() {
+    let (listener, address) = listener();
+    let mut child = OwnedChild::spawn(fixture("grandchild", &address).into()).unwrap();
+    drop(ready(&listener, b"G").await);
+    let status = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    for _ in 0..16 {
+        assert_eq!(child.try_wait().unwrap(), Some(status));
+    }
+    assert_eq!(
+        tokio::time::timeout(WAIT, child.wait())
+            .await
+            .unwrap()
+            .unwrap(),
+        status
+    );
+}
+
 #[tokio::test]
 async fn force_quitting_the_host_closes_every_process_in_the_tree() {
     let (listener, address) = listener();

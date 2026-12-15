@@ -2,13 +2,34 @@ use std::{io, process::ExitStatus};
 
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 
+#[cfg(windows)]
+use process_wrap::tokio::ChildWrapper;
+
 pub struct OwnedChild {
     #[cfg(unix)]
     child: tokio::process::Child,
     #[cfg(unix)]
     guardian: Option<Guardian>,
     #[cfg(windows)]
-    child: Box<dyn process_wrap::tokio::ChildWrapper>,
+    child: WindowsChild,
+    #[cfg(windows)]
+    job: win32job::Job,
+}
+
+#[cfg(windows)]
+enum WindowsChild {
+    Running(Box<dyn ChildWrapper>),
+    Exited(ExitStatus),
+}
+
+#[cfg(windows)]
+impl WindowsChild {
+    fn running(&mut self) -> Option<&mut dyn ChildWrapper> {
+        match self {
+            Self::Running(child) => Some(child.as_mut()),
+            Self::Exited(_) => None,
+        }
+    }
 }
 
 impl OwnedChild {
@@ -30,16 +51,42 @@ impl OwnedChild {
         use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
         use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
+        let mut limits = win32job::ExtendedLimitInfo::new();
+        limits.limit_kill_on_job_close();
+        let job = win32job::Job::create_with_limit_info(&limits).map_err(io::Error::other)?;
+        // The spawn hook runs while JobObject still has the root suspended. Keep an
+        // outer Job handle for accounting because process-wrap's job handle is private.
         let child = CommandWrap::from(command)
             .wrap(KillOnDrop)
             .wrap(CreationFlags(CREATE_NO_WINDOW))
             .wrap(JobObject)
-            .spawn()?;
-        Ok(Self { child })
+            .spawn_with(|command| {
+                let child = command.spawn()?;
+                let process = child
+                    .raw_handle()
+                    .ok_or_else(|| io::Error::other("missing suspended child process handle"))?;
+                job.assign_process(process as isize)
+                    .map_err(io::Error::other)?;
+                Ok(child)
+            })?;
+        Ok(Self {
+            child: WindowsChild::Running(child),
+            job,
+        })
     }
 
     pub fn id(&self) -> Option<u32> {
-        self.child.id()
+        #[cfg(unix)]
+        {
+            self.child.id()
+        }
+        #[cfg(windows)]
+        {
+            match &self.child {
+                WindowsChild::Running(child) => child.id(),
+                WindowsChild::Exited(_) => None,
+            }
+        }
     }
 
     pub fn stdin(&mut self) -> Option<ChildStdin> {
@@ -49,7 +96,7 @@ impl OwnedChild {
         }
         #[cfg(windows)]
         {
-            self.child.stdin().take()
+            self.child.running()?.stdin().take()
         }
     }
 
@@ -60,7 +107,7 @@ impl OwnedChild {
         }
         #[cfg(windows)]
         {
-            self.child.stdout().take()
+            self.child.running()?.stdout().take()
         }
     }
 
@@ -71,13 +118,23 @@ impl OwnedChild {
         }
         #[cfg(windows)]
         {
-            self.child.stderr().take()
+            self.child.running()?.stderr().take()
         }
     }
 
     /// Observe the program's exit without relinquishing ownership of descendants.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.child.try_wait()
+        #[cfg(unix)]
+        {
+            self.child.try_wait()
+        }
+        #[cfg(windows)]
+        {
+            match &mut self.child {
+                WindowsChild::Running(child) => child.inner_mut().try_wait(),
+                WindowsChild::Exited(status) => Ok(Some(*status)),
+            }
+        }
     }
 
     #[cfg(unix)]
@@ -99,7 +156,9 @@ impl OwnedChild {
         }
         #[cfg(windows)]
         {
-            self.child.start_kill()
+            self.child
+                .running()
+                .map_or(Ok(()), ChildWrapper::start_kill)
         }
     }
 
@@ -117,11 +176,55 @@ impl OwnedChild {
         }
         #[cfg(windows)]
         {
-            let status = self.child.inner_mut().wait().await?;
-            self.child.start_kill()?;
-            self.child.wait().await?;
+            let status = match &mut self.child {
+                WindowsChild::Running(child) => {
+                    let status = child.inner_mut().wait().await?;
+                    child.start_kill()?;
+                    // Accounting may still include an exited root while its handle is open.
+                    self.child = WindowsChild::Exited(status);
+                    status
+                }
+                WindowsChild::Exited(status) => *status,
+            };
+            wait_for_empty_job(|| {
+                self.job
+                    .query_basic_and_io_accounting_info()
+                    .map(|accounting| accounting.active_processes)
+                    .map_err(io::Error::other)
+            })
+            .await?;
             Ok(status)
         }
+    }
+}
+
+#[cfg(windows)]
+async fn wait_for_empty_job(active_processes: impl Fn() -> io::Result<u32>) -> io::Result<()> {
+    while active_processes()? != 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::{cell::Cell, future::ready};
+
+    use super::wait_for_empty_job;
+
+    #[tokio::test]
+    async fn job_confirmation_remains_pending_after_canceling_a_wait() {
+        let active = Cell::new(1);
+        let query = || Ok(active.get());
+        for _ in 0..2 {
+            tokio::select! {
+                biased;
+                result = wait_for_empty_job(query) => assert!(result.is_err()),
+                () = ready(()) => {}
+            }
+        }
+        active.set(0);
+        assert!(wait_for_empty_job(query).await.is_ok());
     }
 }
 
