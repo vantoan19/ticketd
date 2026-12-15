@@ -129,22 +129,34 @@ fn overview_ranks_review_and_ready_work_by_distinct_open_dependents() {
 #[test]
 fn flow_refuses_excess_prerequisites_or_members_while_index_stays_complete() {
     let dir = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
     let plan = workspace.create_plan("Launch").unwrap();
     let scope = Some(plan.id.as_str());
     let waiting = workspace
         .create_ticket_in_context("Waiting", None, scope)
         .unwrap();
-    let mut external = Vec::new();
-    for index in 0..51 {
-        let blocker = workspace
-            .create_ticket(&format!("Outside blocker {index}"))
-            .unwrap();
-        workspace
-            .add_dependency(&blocker.reference, &waiting.reference, None)
-            .unwrap();
-        external.push(blocker);
+    // Batch the bulk setup, then cross each limit through the public API.
+    let mut db = rusqlite::Connection::open(path).unwrap();
+    let tx = db.transaction().unwrap();
+    for index in 1..=50 {
+        let id = uuid::Uuid::new_v4().to_string();
+        tx.execute(
+            "INSERT INTO tickets (id, reference, title, status) VALUES (?1, ?2, 'Outside blocker', 'Todo')",
+            [&id, &format!("T-AB{index}")],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO dependencies (blocker_id, dependent_id) VALUES (?1, ?2)",
+            [&id, &waiting.id],
+        )
+        .unwrap();
     }
+    tx.commit().unwrap();
+    let blocker = workspace.create_ticket("One more blocker").unwrap();
+    workspace
+        .add_dependency(&blocker.reference, &waiting.reference, None)
+        .unwrap();
     let flow = workspace.plan_flow(&plan.id).unwrap();
     assert!(flow.omitted);
     assert!(flow.work.is_none());
@@ -155,17 +167,21 @@ fn flow_refuses_excess_prerequisites_or_members_while_index_stays_complete() {
         .unwrap();
     assert_eq!((index.blocked, index.wrap_up), (1, true));
     workspace
-        .remove_dependency(&external[0].reference, &waiting.reference, None)
+        .remove_dependency(&blocker.reference, &waiting.reference, None)
         .unwrap();
     let flow = workspace.plan_flow(&plan.id).unwrap();
     assert!(!flow.omitted);
     assert_eq!(flow.work.unwrap().lanes[1], [waiting.reference]);
 
+    let tx = db.transaction().unwrap();
     for index in 1..500 {
-        workspace
-            .create_ticket_in_context(&format!("Ready {index}"), None, scope)
-            .unwrap();
+        tx.execute(
+            "INSERT INTO tickets (id, reference, title, status, plan_id) VALUES (?1, ?2, 'Ready', 'Todo', ?3)",
+            [&uuid::Uuid::new_v4().to_string(), &format!("T-CD{index}"), &plan.id],
+        )
+        .unwrap();
     }
+    tx.commit().unwrap();
     assert_eq!(workspace.plan_flow(&plan.id).unwrap().members.len(), 500);
     workspace
         .create_ticket_in_context("Overflow", None, scope)
