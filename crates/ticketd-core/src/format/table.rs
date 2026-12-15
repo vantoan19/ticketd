@@ -106,7 +106,11 @@ pub(crate) fn exported_tables() -> Result<Vec<(&'static str, &'static str)>, Err
     let legacy_order: BTreeMap<_, _> = RECORDS
         .iter()
         .flat_map(|record| record.baseline)
-        .filter_map(|table| table.legacy_export_order.map(|position| (table.name, position)))
+        .filter_map(|table| {
+            table
+                .legacy_export_order
+                .map(|position| (table.name, position))
+        })
         .collect();
     let mut tables: Vec<_> = current()?
         .into_iter()
