@@ -257,7 +257,7 @@ impl Chats {
     ) -> HarnessStatus {
         let id = descriptor.key.as_str();
         let name = descriptor.name;
-        let status = match inspected {
+        let mut status = match inspected {
             Ok(inspection) => {
                 let status = harness_status(descriptor, inspection);
                 let previous_version = lock(&self.versions)
@@ -275,6 +275,7 @@ impl Chats {
                     mark_id: descriptor.mark_id,
                     sync_status_mark_id: descriptor.sync_status_mark_id,
                     supports_usage: descriptor.supports_usage,
+                    usage_generation: 0,
                     id,
                     name,
                     status: HarnessState::Unavailable,
@@ -315,6 +316,7 @@ impl Chats {
             if invalidated {
                 host.invalidate_usage(id);
             }
+            status.usage_generation = host.usage_generation(id);
             if notify {
                 self.wake_usage();
             }

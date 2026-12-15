@@ -863,6 +863,11 @@ impl ChatHost {
         self.inner.usage_cache.cached(harness)
     }
 
+    /// Identifies which usage observations are still valid for this harness.
+    pub fn usage_generation(&self, harness: &str) -> u64 {
+        self.inner.usage_cache.generation(harness)
+    }
+
     /// Returns all currently cached harness usage readings without starting probes.
     pub fn cached_usages(&self) -> Vec<HarnessUsageUpdate> {
         self.inner.usage_cache.cached_all()

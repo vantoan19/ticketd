@@ -241,6 +241,7 @@ export const harnessStatusSchema = z.object({
   mark_id: z.string().optional(),
   sync_status_mark_id: z.string().nullish(),
   supports_usage: z.boolean().optional(),
+  usage_generation: z.number().int().nonnegative().optional(),
   status: z.enum([
     "ready",
     "not_installed",
