@@ -40,6 +40,7 @@ a[href^="./?path=/docs/overview--docs"]::before {
 }
 .catalog-label svg {
   flex-shrink: 0;
+  stroke-width: var(--icon-stroke);
   color: var(--muted-foreground);
 }
 /* Only replace Storybook's type glyph when our label supplies its own. */

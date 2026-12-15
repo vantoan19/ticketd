@@ -35,8 +35,7 @@ addons.setConfig({
         "span",
         { className: "catalog-label" },
         createElement(Icon, {
-          size: Icon === Circle ? 8 : 15,
-          strokeWidth: 1.6,
+          size: Icon === Circle ? 8 : 14,
           "aria-hidden": true,
         }),
         item.name,
