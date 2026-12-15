@@ -79,9 +79,11 @@ export function TicketPicker({
       {...(search.error && { notice: search.error })}
       empty={(text) => (
         <span role="option" aria-disabled="true" aria-selected="false">
-          {text
-            ? `No tickets match “${text}”`
-            : "Type part of a title, or a reference such as T-KQ12."}
+          {search.pending
+            ? "Searching tickets…"
+            : text
+              ? `No tickets match “${text}”`
+              : "Type part of a title, or a reference such as T-KQ12."}
         </span>
       )}
     />

@@ -299,18 +299,15 @@ export function PlanHeader({
           <>
             {compact && viewSwitch}
             {view && !loadError && !current.archived && compact && (
-              <IconButton
-                label="Start a chat with this plan"
-                onClick={startChat}
-              >
+              <IconButton label="Start chat with this plan" onClick={startChat}>
                 <MessageCircle />
               </IconButton>
             )}
             {view && !loadError && !current.archived && !compact && (
               <span className="plan-start-chat">
-                <Tooltip content="Start a chat with this plan" side="bottom">
+                <Tooltip content="Start chat with this plan" side="bottom">
                   <Button
-                    aria-label="Start a chat with this plan"
+                    aria-label="Start chat with this plan"
                     variant="outline"
                     size="compact"
                     className="w-full"

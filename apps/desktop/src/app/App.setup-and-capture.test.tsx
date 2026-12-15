@@ -2179,7 +2179,7 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
   // The views fold into a menu; Start chat and Add tickets are icon buttons.
   const views = within(header).getByRole("button", { name: "List" });
   expect(views.getAttribute("aria-haspopup")).toBe("menu");
-  for (const name of ["Add tickets", "Start a chat with this plan"])
+  for (const name of ["Add tickets", "Start chat with this plan"])
     expect(within(header).getByRole("button", { name }).textContent).toBe("");
   expect(
     within(header).getByRole("button", { name: "Plan actions" }),
