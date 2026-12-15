@@ -10,6 +10,8 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   FileDiff,
   Image,
   Maximize2,
@@ -23,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { StatusDot } from "@/components/ui/status-dot";
-import { Tooltip } from "@/components/ui/tooltip";
+import { Tooltip, TooltipLayer } from "@/components/ui/tooltip";
 import { isPersistent } from "@/features/chats/background-task-words";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import { ChatFileStage } from "@/features/chats/ChatFileStage";
@@ -40,6 +42,7 @@ import {
 import { draftOf } from "@/features/chats/drafts";
 import { conversationFiles, filterLinkedFiles } from "@/features/chats/files";
 import {
+  chatFileKey,
   focusChatFilePreview,
   modeOfTab,
   type ChatFileTabStore,
@@ -49,6 +52,7 @@ import {
 import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
 import { InspectingChatId } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { useBackLayer } from "@/lib/back-layers";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import "./diff-review.css";
@@ -203,6 +207,7 @@ export function ChatArtifactInspector({
     open: openTabs,
     active,
     selectionVersion,
+    messageFiles,
   } = useSyncExternalStore(store.subscribe, store.snapshot);
   const activeTab = useMemo(
     () =>
@@ -424,7 +429,7 @@ export function ChatArtifactInspector({
 
   const stageRef = useRef<HTMLDivElement>(null);
   const lastFocusedTab = useRef<string | null>(null);
-  const [inspectorRoot, setInspectorRoot] = useState<HTMLDivElement | null>(
+  const [inspectorRoot, setInspectorRoot] = useState<HTMLDialogElement | null>(
     null,
   );
   const showFloatingComposer =
@@ -443,6 +448,61 @@ export function ChatArtifactInspector({
           : activeMode === "tasklog"
             ? (openTabs.find((tab) => modeOfTab(tab) === "tasklog") ?? null)
             : null;
+
+  const previewingFile = activeMode === "preview" && stageTab !== null;
+  const [quickLook, setQuickLook] = useState(false);
+  if (quickLook && !previewingFile) setQuickLook(false);
+  useBackLayer(quickLook, () => setQuickLook(false));
+  const previewControl = useRef<HTMLButtonElement>(null);
+  const modalOpen = useRef(false);
+  const returnPosition = useRef<{
+    key: string;
+    scroll: { element: HTMLElement; top: number; left: number }[];
+  } | null>(null);
+
+  function expandFile() {
+    const stage = stageRef.current;
+    if (!stageTab || !stage) return;
+    const scrollers = stage.querySelectorAll<HTMLElement>(
+      ".attachment-preview-stage, .attachment-report-viewport",
+    );
+    returnPosition.current = {
+      key: stageTab.key,
+      scroll: [stage, ...scrollers].map((element) => ({
+        element,
+        top: element.scrollTop,
+        left: element.scrollLeft,
+      })),
+    };
+    setQuickLook(true);
+  }
+
+  useLayoutEffect(() => {
+    if (!inspectorRoot || modalOpen.current === quickLook) return;
+    modalOpen.current = quickLook;
+    inspectorRoot.close();
+    if (quickLook) {
+      // Moving a connected iframe to a portal would restart its document.
+      inspectorRoot.showModal();
+    } else {
+      inspectorRoot.show();
+      const position = returnPosition.current;
+      returnPosition.current = null;
+      if (position && position.key === stageTab?.key) {
+        for (const { element, top, left } of position.scroll) {
+          element.scrollTop = top;
+          element.scrollLeft = left;
+        }
+      }
+    }
+    previewControl.current?.focus({ preventScroll: true });
+  }, [inspectorRoot, quickLook, stageTab?.key]);
+
+  const messageIndex = previewingFile
+    ? messageFiles.findIndex((target) => chatFileKey(target) === stageTab.key)
+    : -1;
+  const previousFile = messageIndex > 0 ? messageFiles[messageIndex - 1] : null;
+  const nextFile = messageIndex >= 0 ? messageFiles[messageIndex + 1] : null;
 
   const attachStage = useCallback(
     (element: HTMLDivElement | null) => {
@@ -472,6 +532,7 @@ export function ChatArtifactInspector({
     if (
       focused?.closest(".inspect-tabs") ||
       focused?.closest(".diff-file-switcher") ||
+      focused?.closest(".inspect-file-navigation") ||
       focused?.closest(".floating-composer-pill")
     ) {
       return;
@@ -543,20 +604,78 @@ export function ChatArtifactInspector({
   };
   const hasReviewBar = canReview && reviewComments.length > 0;
 
-  return (
-    <div className="chat-inspector" ref={setInspectorRoot}>
+  const inspector = (
+    <dialog
+      className="chat-inspector"
+      ref={setInspectorRoot}
+      open
+      role={quickLook ? "dialog" : "region"}
+      aria-label={
+        quickLook
+          ? `Quick Look: ${stageTab?.title}`
+          : "Artifact inspector reader"
+      }
+      aria-modal={quickLook || undefined}
+      data-chat-quick-look={quickLook ? "" : undefined}
+      onCancel={(event) => {
+        event.preventDefault();
+        setQuickLook(false);
+      }}
+      onKeyDown={(event) => {
+        if (
+          quickLook &&
+          event.key === "Escape" &&
+          !event.defaultPrevented &&
+          !event.nativeEvent.isComposing
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          setQuickLook(false);
+        }
+      }}
+      onClick={(event) => {
+        if (!quickLook || event.target !== event.currentTarget) return;
+        const { left, top, right, bottom } =
+          event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX < left ||
+          event.clientX > right ||
+          event.clientY < top ||
+          event.clientY > bottom
+        ) {
+          setQuickLook(false);
+        }
+      }}
+    >
       <div className="detail-header inspect-header">
-        <button
-          type="button"
-          className="inspect-back-crumb"
-          aria-label="Back to Chat details"
-          onClick={onBackToDetails}
-        >
-          <ArrowLeft size={14} aria-hidden />
-          <span>Chat details</span>
-        </button>
+        {quickLook ? (
+          <h2 className="ui-section-title truncate">{stageTab?.title}</h2>
+        ) : (
+          <button
+            type="button"
+            className="inspect-back-crumb"
+            aria-label="Back to Chat details"
+            onClick={onBackToDetails}
+          >
+            <ArrowLeft size={14} aria-hidden />
+            <span>Chat details</span>
+          </button>
+        )}
+        {!quickLook && previewingFile && (
+          <span className="ui-section-title min-w-0 flex-1 truncate px-2">
+            {stageTab.title}
+          </span>
+        )}
         <div className="detail-actions">
-          {!compact && (
+          {previewingFile ? (
+            <IconButton
+              ref={previewControl}
+              label={quickLook ? "Close Quick Look" : "Expand to Quick Look"}
+              onClick={quickLook ? () => setQuickLook(false) : expandFile}
+            >
+              {quickLook ? <X aria-hidden /> : <Maximize2 aria-hidden />}
+            </IconButton>
+          ) : !compact ? (
             <IconButton
               label={maximized ? "Restore inspector" : "Maximize inspector"}
               aria-pressed={maximized}
@@ -568,10 +687,12 @@ export function ChatArtifactInspector({
                 <Maximize2 aria-hidden />
               )}
             </IconButton>
+          ) : null}
+          {!quickLook && (
+            <IconButton label="Close Artifact inspector" onClick={onClose}>
+              <X aria-hidden />
+            </IconButton>
           )}
-          <IconButton label="Close Artifact inspector" onClick={onClose}>
-            <X aria-hidden />
-          </IconButton>
         </div>
       </div>
       <Tabs.Root
@@ -580,7 +701,11 @@ export function ChatArtifactInspector({
         value={activeMode}
         onValueChange={(next) => switchMode(next as InspectMode)}
       >
-        <Tabs.List aria-label="Artifact inspector" className="inspect-tabs">
+        <Tabs.List
+          aria-label="Artifact inspector"
+          className="inspect-tabs"
+          hidden={quickLook}
+        >
           {availableModes.map((mode) => {
             const Icon = inspectorModeIcons[mode.id];
             const monitoring =
@@ -626,7 +751,7 @@ export function ChatArtifactInspector({
             }
           />
         )}
-        {activeMode === "preview" && (
+        {activeMode === "preview" && !quickLook && (
           <InspectorSwitcher
             label="Preview files"
             entries={previewCandidates}
@@ -697,7 +822,32 @@ export function ChatArtifactInspector({
           )}
         </Tabs.Content>
       </Tabs.Root>
-      {showFloatingComposer && (
+      {messageIndex >= 0 && messageFiles.length > 1 && (
+        <div
+          className="inspect-file-navigation flex items-center gap-1 border-t border-(--group-hairline) px-2 py-1"
+          role="group"
+          aria-label="Files in this message"
+        >
+          <IconButton
+            label="Previous file"
+            disabled={!previousFile}
+            onClick={() => previousFile && store.open(previousFile)}
+          >
+            <ChevronLeft aria-hidden />
+          </IconButton>
+          <span aria-live="polite" className="text-muted-foreground">
+            {messageIndex + 1} of {messageFiles.length}
+          </span>
+          <IconButton
+            label="Next file"
+            disabled={!nextFile}
+            onClick={() => nextFile && store.open(nextFile)}
+          >
+            <ChevronRight aria-hidden />
+          </IconButton>
+        </div>
+      )}
+      {showFloatingComposer && !quickLook && (
         <div className="inspect-floating-dock">
           <OverlayBoundary element={inspectorRoot}>
             <FloatingComposerPill
@@ -708,7 +858,7 @@ export function ChatArtifactInspector({
           </OverlayBoundary>
         </div>
       )}
-      {(hasReviewBar || footer) && (
+      {!quickLook && (hasReviewBar || footer) && (
         <div className="inspect-footer">
           {hasReviewBar && (
             <ReviewBatchBar
@@ -720,6 +870,11 @@ export function ChatArtifactInspector({
           {footer}
         </div>
       )}
-    </div>
+    </dialog>
+  );
+  return (
+    <TooltipLayer container={quickLook ? inspectorRoot : null}>
+      {inspector}
+    </TooltipLayer>
   );
 }

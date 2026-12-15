@@ -197,6 +197,19 @@ function WorkspaceStage({
   const { file, busy } = preview;
   const stage = useRef<HTMLDivElement>(null);
   const htmlCommands = useRef<HtmlStageCommands>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const inspector = stage.current?.closest(".chat-inspector");
+    const dismissReaderLayer = (event: Event) => {
+      if (htmlCommands.current?.handleEscape()) event.preventDefault();
+    };
+    inspector?.addEventListener("ticketd:inspector-escape", dismissReaderLayer);
+    return () =>
+      inspector?.removeEventListener(
+        "ticketd:inspector-escape",
+        dismissReaderLayer,
+      );
+  }, [active]);
   return (
     <InsetStage
       onKeyDown={(event) => {

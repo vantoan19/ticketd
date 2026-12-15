@@ -3011,11 +3011,38 @@ button.web-source-pill {
 
 .chat-inspector {
   position: relative;
+  inset: auto;
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
+  width: auto;
+  max-width: none;
   min-width: 0;
+  max-height: none;
   min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.chat-inspector[data-chat-quick-look] {
+  position: fixed;
+  inset: 0;
+  width: min(1200px, calc(100vw - 48px));
+  height: calc(100dvh - 64px);
+  margin: auto;
+  overflow: hidden;
+}
+
+.chat-inspector[data-chat-quick-look] .inspect-tabs[hidden] {
+  display: none;
+}
+
+@media (max-width: 879px) {
+  .chat-inspector[data-chat-quick-look] {
+    width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
+  }
 }
 
 .inspect-header {
@@ -3414,6 +3441,10 @@ button.web-source-pill {
 }
 [data-chat-sidebar="drawer"][data-mode="inspector"] {
   width: min(440px, 100%);
+}
+
+[data-chat-sidebar="drawer"][data-file-preview] {
+  width: min(440px, calc(100% - 40px));
 }
 
 .chat-tree-leaf {

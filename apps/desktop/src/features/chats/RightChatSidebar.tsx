@@ -898,6 +898,9 @@ export function RightChatSidebar({
         container={drawerHost}
         data-chat-sidebar="drawer"
         data-mode={inspecting ? "inspector" : "details"}
+        data-file-preview={
+          inspecting && selectedMode === "preview" ? "" : undefined
+        }
         showCloseButton={false}
         returnFocus={returnFocus}
         onEscapeKeyDown={(event) => {
@@ -926,6 +929,13 @@ export function RightChatSidebar({
               });
               if (!inspectorRoot.dispatchEvent(escapeEvent)) {
                 event.preventDefault();
+                return;
+              }
+              if (inspectorRoot.hasAttribute("data-chat-quick-look")) {
+                event.preventDefault();
+                inspectorRoot.dispatchEvent(
+                  new Event("cancel", { cancelable: true }),
+                );
                 return;
               }
             }

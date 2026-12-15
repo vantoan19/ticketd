@@ -1292,6 +1292,21 @@ button.chat-steps:hover .chat-step-command {
   background: var(--surface);
 }
 
+.chat-inspector {
+  background: transparent;
+  color: inherit;
+}
+
+.chat-inspector[data-chat-quick-look] {
+  background: var(--surface);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-modal);
+}
+
+.chat-inspector[data-chat-quick-look]::backdrop {
+  background: var(--scrim-soft);
+}
+
 .chat-layout[data-inspector-maximized] > [data-chat-sidebar] {
   border-inline-start-color: transparent;
 }
