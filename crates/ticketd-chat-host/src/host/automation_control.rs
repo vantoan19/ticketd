@@ -282,8 +282,10 @@ impl ChatHost {
         run_id: &str,
         generation: u64,
     ) -> Result<OwnedMutexGuard<()>, HostError> {
+        // An admitted Prompt can still be inside its transport write window
+        // after the runtime's initial close attempt has timed out.
         timeout(
-            CLOSE_TIMEOUT,
+            WRITE_TIMEOUT + CLOSE_TIMEOUT,
             self.prompt_fence(run_id, generation).lock_owned(),
         )
         .await
