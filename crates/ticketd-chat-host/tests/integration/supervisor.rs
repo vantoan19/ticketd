@@ -3589,7 +3589,7 @@ async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_e
 
     f.send("continue").await;
     assert_eq!(
-        f.submits()[1].text,
+        f.wait_for_submissions(2).await[1].text,
         "Earlier: we agreed on the plan.\n\ncontinue"
     );
 }

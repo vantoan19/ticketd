@@ -68,6 +68,17 @@ pub(super) enum JournalEvent {
     AdmissionFinished(AdmissionResult),
 }
 
+fn recorded_settings(batch: &ChatObservationBatch) -> Option<&str> {
+    batch
+        .observations
+        .iter()
+        .rev()
+        .find_map(|observation| match observation {
+            ChatObservation::EffectiveSettings { settings } => Some(settings.as_str()),
+            _ => None,
+        })
+}
+
 pub(super) struct Journal {
     confirmations: watch::Receiver<Confirmation>,
     accepted: u64,
@@ -206,6 +217,41 @@ impl Journal {
 
     pub(super) fn deferred_batches(&self) -> impl Iterator<Item = &ChatObservationBatch> {
         self.deferred.iter().map(|deferred| deferred.batch.as_ref())
+    }
+
+    pub(super) fn pending_recorded_settings(&self) -> Option<&str> {
+        self.deferred
+            .iter()
+            .rev()
+            .find_map(|deferred| recorded_settings(&deferred.batch))
+    }
+
+    pub(super) fn pending_batch_count(&self) -> usize {
+        self.deferred.len()
+    }
+
+    pub(super) fn discard_rejected_idle_settings(&mut self) {
+        if self.admission.is_some() || self.admission_unconfirmed {
+            return;
+        }
+        let Some(tail) = self.deferred.back_mut() else {
+            return;
+        };
+        let batch = Arc::make_mut(&mut tail.batch);
+        batch.observations.retain(|observation| {
+            !matches!(observation, ChatObservation::EffectiveSettings { .. })
+        });
+        if batch.observations.is_empty()
+            && batch.turn_start.is_none()
+            && batch.turn_end.is_none()
+            && batch.runtime_loss.is_none()
+            && !batch.pause_queue
+        {
+            self.deferred.pop_back();
+            if self.deferred.is_empty() {
+                self.admission_retry_at = None;
+            }
+        }
     }
 
     pub(super) fn failure(&self) -> Option<&String> {
@@ -487,6 +533,9 @@ impl Supervisor {
             ending,
             position,
         } = admitted;
+        if let Some(settings) = recorded_settings(&batch) {
+            self.permissions.admit_recorded(settings);
+        }
         self.views.admitted(position, &batch);
         self.journal.accepted = position;
         // The Workspace drain can report failure before this admission completion
