@@ -1048,10 +1048,10 @@ impl Supervisor {
     /// The note the person's message carries after sub-agents lost contact: what ticketd
     /// says to the harness about them, kept on the message so the person sees exactly it,
     /// and told once. A message that was sent before keeps the note it carried.
-    pub(super) fn lost_sub_agents_note(
+    pub(super) async fn lost_sub_agents_note(
         &mut self,
         message: &ChatMessage,
-    ) -> Result<Option<ChatMessageNote>, Error> {
+    ) -> Result<Option<ChatMessageNote>, HostError> {
         if let Some(note) = &message.note {
             return Ok(Some(note.clone()));
         }
@@ -1059,51 +1059,57 @@ impl Supervisor {
             return Ok(None);
         }
         let chat = self.chat_id.clone();
-        let Ok((lost, lost_tasks)) = self.core(|core| {
-            Ok((
-                core.chat_restart_notice(&chat)?,
-                core.chat_background_restart_notice(&chat)?,
-            ))
-        }) else {
-            return Ok(None);
-        };
-        if lost.is_empty() && lost_tasks.is_empty() {
-            return Ok(None);
-        }
         let resume = self
             .adapter
             .as_ref()
             .is_some_and(|adapter| adapter.harness().sub_agents.resume);
-        let titles: Vec<String> = lost.iter().map(ChatSubAgent::title).collect();
-        let task_labels: Vec<String> = lost_tasks
-            .iter()
-            .map(background_tasks::task_label)
-            .collect();
-        // Sub-agents first; a note about both says both, one line each.
-        let mut lines = Vec::new();
-        if !lost.is_empty() {
-            lines.push(lost_sub_agents_text(&titles, resume));
+        let message_id = message.id.clone();
+        let note = self
+            .run_input_storage(Duration::ZERO, move |core| {
+                let (Ok(lost), Ok(lost_tasks)) = (
+                    core.chat_restart_notice(&chat),
+                    core.chat_background_restart_notice(&chat),
+                ) else {
+                    return Ok(None);
+                };
+                if lost.is_empty() && lost_tasks.is_empty() {
+                    return Ok(None);
+                }
+                let titles: Vec<String> = lost.iter().map(ChatSubAgent::title).collect();
+                let task_labels: Vec<String> = lost_tasks
+                    .iter()
+                    .map(background_tasks::task_label)
+                    .collect();
+                // Sub-agents first; a note about both says both, one line each.
+                let mut lines = Vec::new();
+                if !lost.is_empty() {
+                    lines.push(lost_sub_agents_text(&titles, resume));
+                }
+                if !lost_tasks.is_empty() {
+                    lines.push(background_tasks::lost_background_tasks_text(&task_labels));
+                }
+                let note = ChatMessageNote {
+                    kind: if lost.is_empty() {
+                        ChatMessageNoteKind::LostBackgroundTasks
+                    } else {
+                        ChatMessageNoteKind::LostSubAgents
+                    },
+                    sub_agents: lost.into_iter().map(|record| record.native_id).collect(),
+                    background_tasks: lost_tasks.into_iter().map(|task| task.native_id).collect(),
+                    text: lines.join("\n"),
+                };
+                // Told with this message, whether or not it gets through: a resend carries the
+                // stored note again.
+                // On failure the caller records that the submission never went out before
+                // marking storage failed, which stops accepting observations.
+                core.record_chat_message_note(&chat, &message_id, &note)?;
+                Ok(Some(note))
+            })
+            .await?;
+        if note.is_some() {
+            self.views.history_changed();
         }
-        if !lost_tasks.is_empty() {
-            lines.push(background_tasks::lost_background_tasks_text(&task_labels));
-        }
-        let note = ChatMessageNote {
-            kind: if lost.is_empty() {
-                ChatMessageNoteKind::LostBackgroundTasks
-            } else {
-                ChatMessageNoteKind::LostSubAgents
-            },
-            sub_agents: lost.into_iter().map(|record| record.native_id).collect(),
-            background_tasks: lost_tasks.into_iter().map(|task| task.native_id).collect(),
-            text: lines.join("\n"),
-        };
-        // Told with this message, whether or not it gets through: a resend carries the
-        // stored note again.
-        // On failure the caller records that the submission never went out before
-        // marking storage failed, which stops accepting observations.
-        self.core(|core| core.record_chat_message_note(&chat, &message.id, &note))?;
-        self.views.history_changed();
-        Ok(Some(note))
+        Ok(note)
     }
 
     /// Records a sub-agent's reasoning or files as the tool record that keeps it, owned by

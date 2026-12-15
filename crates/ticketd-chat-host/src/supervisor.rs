@@ -2981,6 +2981,35 @@ impl Supervisor {
             }
             Err(_) => return DispatchProgress::Finished,
         };
+        // Settle a recorded attempt as unsent if its context cannot be prepared.
+        // Anything this input would have used stays for the next one.
+        let context = match guide {
+            Ok(guide) => self
+                .lost_sub_agents_note(&message)
+                .await
+                .map(|note| (guide, note)),
+            Err(error) => Err(HostError::Core(error)),
+        };
+        let (guide, note) = match context {
+            Ok(context) => context,
+            Err(error) => {
+                let detail = format!("ticketd could not record what it tells the harness: {error}");
+                // Nothing went out: say so, so the input is not left as possibly sent.
+                self.record(vec![ChatObservation::SubmissionNotDelivered {
+                    attempt_id: attempt,
+                    detail: Some(detail.clone()),
+                }]);
+                if let HostError::Core(error) = error {
+                    if is_refusal(&error) {
+                        self.notice(format!("A message was not sent: {detail}"));
+                        let _ = self.stage_pause();
+                    } else {
+                        self.mark_storage_failed(&error);
+                    }
+                }
+                return DispatchProgress::Finished;
+            }
+        };
         let expected_turn = match &kind {
             SubmissionKind::StartTurn => None,
             SubmissionKind::Steer { expected_turn } => Some(expected_turn),
@@ -2999,29 +3028,6 @@ impl Supervisor {
             }]);
             return DispatchProgress::Finished;
         }
-        // Settle a recorded attempt as unsent if its context cannot be prepared.
-        // Anything this input would have used stays for the next one.
-        let (guide, note) = match guide.and_then(|guide| {
-            self.lost_sub_agents_note(&message)
-                .map(|note| (guide, note))
-        }) {
-            Ok(context) => context,
-            Err(error) => {
-                let detail = format!("ticketd could not record what it tells the harness: {error}");
-                // Nothing went out: say so, so the input is not left as possibly sent.
-                self.record(vec![ChatObservation::SubmissionNotDelivered {
-                    attempt_id: attempt,
-                    detail: Some(detail.clone()),
-                }]);
-                if is_refusal(&error) {
-                    self.notice(format!("A message was not sent: {detail}"));
-                    let _ = self.stage_pause();
-                } else {
-                    self.mark_storage_failed(&error);
-                }
-                return DispatchProgress::Finished;
-            }
-        };
         if starts_turn {
             // An earlier Stop was about an earlier submission.
             self.stop_when_turn_known = false;

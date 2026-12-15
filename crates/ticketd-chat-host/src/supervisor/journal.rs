@@ -324,7 +324,7 @@ impl Supervisor {
         result
     }
 
-    async fn run_input_storage<T: Send + 'static>(
+    pub(super) async fn run_input_storage<T: Send + 'static>(
         &mut self,
         busy_timeout: Duration,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
