@@ -845,6 +845,14 @@ export function RightChatSidebar({
       )}
     </div>
   );
+  function closePanel() {
+    // ChatsView restores ticket focus. File and task drawers return to their opener.
+    closedFromInspecting.current =
+      drawerHost !== null && inspecting && selectedMode !== "ticket";
+    if (inspecting) onCloseInspector();
+    else close();
+  }
+
   const content = (
     <>
       {(!inspecting || openedFromDetails) && detailsContent}
@@ -868,7 +876,7 @@ export function RightChatSidebar({
             scrollPositionsRef={scrollPositionsRef}
             onBackToDetails={onBackToDetails}
             onToggleMaximize={onToggleMaximize}
-            onClose={onCloseInspector}
+            onClose={closePanel}
             onSendReviewClose={() => {
               focusComposerOnClose.current = true;
               onCloseInspector();
@@ -882,14 +890,7 @@ export function RightChatSidebar({
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        if (!next) {
-          // ChatsView restores focus for tickets. Only file and task views use
-          // the drawer's file opener.
-          closedFromInspecting.current =
-            inspecting && selectedMode !== "ticket";
-          if (inspecting) onCloseInspector();
-          else close();
-        }
+        if (!next) closePanel();
       }}
     >
       <SheetContent
