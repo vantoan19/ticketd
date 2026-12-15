@@ -14,11 +14,11 @@ use ticketd_core::{
     ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatLink, ChatMessage, ChatQueueEdit,
     ChatSnapshot, Error, FailureKind, ManagedWorktreeUse, WorkspaceGuard,
 };
-use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::StopReason;
-use crate::supervisor::{Command, Reply, Supervisor, bounded_close};
+use crate::supervisor::{Command, CommandSender, Reply, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::usage_cache::{HarnessUsageUpdate, UsageCache};
 use crate::{
@@ -449,7 +449,7 @@ struct Inner {
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     usage_cache: Arc<UsageCache>,
-    chats: Mutex<HashMap<String, mpsc::Sender<Command>>>,
+    chats: Mutex<HashMap<String, CommandSender>>,
     /// The settings of each Chat that is running unattended, read when its
     /// supervisor starts.
     unattended: Mutex<HashMap<String, Arc<UnattendedChat>>>,
@@ -1510,7 +1510,7 @@ impl ChatHost {
     }
 
     async fn ask_sender<T>(
-        sender: mpsc::Sender<Command>,
+        sender: CommandSender,
         command: impl FnOnce(Reply<T>) -> Command,
     ) -> Result<T, HostError> {
         let (reply, answer) = oneshot::channel();
@@ -1524,7 +1524,7 @@ impl ChatHost {
     /// The Chat's supervisor, started on first use.
     // ponytail: supervisors and idle runtimes live until quit or trash; add an idle
     // timeout when the number of open harness processes becomes a cost.
-    fn sender(&self, chat_id: &str) -> Result<mpsc::Sender<Command>, HostError> {
+    fn sender(&self, chat_id: &str) -> Result<CommandSender, HostError> {
         self.sender_for(chat_id, None, false)
     }
 
@@ -1532,7 +1532,7 @@ impl ChatHost {
         &self,
         gate: &TakeOver,
         generation: u64,
-    ) -> Result<mpsc::Sender<Command>, HostError> {
+    ) -> Result<CommandSender, HostError> {
         self.sender_for(&gate.chat_id, Some(generation), true)
     }
 
@@ -1583,7 +1583,7 @@ impl ChatHost {
         chat_id: &str,
         generation: Option<u64>,
         takeover: bool,
-    ) -> Result<mpsc::Sender<Command>, HostError> {
+    ) -> Result<CommandSender, HostError> {
         self.serving()?;
         self.refresh_journal_workspace()?;
         let workspace_generation = generation.unwrap_or_else(|| self.workspace_generation());
@@ -1639,7 +1639,7 @@ impl ChatHost {
         &self,
         chat_id: &str,
         unattended: &Arc<UnattendedChat>,
-    ) -> Result<Option<mpsc::Sender<Command>>, HostError> {
+    ) -> Result<Option<CommandSender>, HostError> {
         self.serving()?;
         self.refresh_journal_workspace()?;
         let generation = unattended.workspace_generation;
@@ -1684,7 +1684,7 @@ impl ChatHost {
         chat: &ticketd_core::Chat,
         adapter: Option<Arc<dyn HarnessAdapter>>,
         unattended: Option<Arc<UnattendedChat>>,
-    ) -> mpsc::Sender<Command> {
+    ) -> CommandSender {
         Supervisor::spawn(
             chat,
             self.inner.persistence.clone(),
@@ -1915,7 +1915,7 @@ impl ChatHost {
         Ok((self.inner.open_workspace)()?)
     }
 
-    fn chats(&self) -> MutexGuard<'_, HashMap<String, mpsc::Sender<Command>>> {
+    fn chats(&self) -> MutexGuard<'_, HashMap<String, CommandSender>> {
         self.inner
             .chats
             .lock()
@@ -1972,6 +1972,105 @@ mod tests {
             changed: watch::channel(0).0,
             signals: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[tokio::test]
+    async fn restore_refuses_a_harness_whose_close_during_a_claimed_write_is_unconfirmed() {
+        use crate::testing::{FakeAdapter, Written};
+        use crate::{CloseOutcome, InterruptOutcome};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&path).unwrap();
+        let chat = Workspace::open(&path)
+            .unwrap()
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let fake = FakeAdapter::codex();
+        let host = ChatHost::new(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.send(&chat.id, Some("first"), "Open a Harness", SendMode::Auto)
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(3), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        let (entered, claimed) = oneshot::channel();
+        let (release, stalled) = std::sync::mpsc::channel();
+        let stalled = Mutex::new(stalled);
+        let route = host.sender(&chat.id).unwrap();
+        route
+            .send(Command::StallNextClaimedWrite(Box::new(move || {
+                entered.send(()).unwrap();
+                stalled
+                    .into_inner()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(12))
+                    .unwrap();
+            })))
+            .await
+            .unwrap();
+        let sending = tokio::spawn({
+            let host = host.clone();
+            let chat_id = chat.id.clone();
+            async move {
+                host.send_replacing(
+                    &chat_id,
+                    Some("second"),
+                    "Preserve this receipt",
+                    SendMode::Auto,
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .await
+            }
+        });
+        timeout(Duration::from_secs(3), claimed)
+            .await
+            .unwrap()
+            .unwrap();
+        fake.script_interrupt(InterruptOutcome::Unconfirmed);
+        let reason = "The old Harness did not confirm exit.";
+        fake.set_close_outcome(CloseOutcome::Unconfirmed {
+            reason: reason.into(),
+        });
+        let refusal = timeout(Duration::from_secs(8), host.begin_restore())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refusal.chat_id, chat.id);
+        assert_eq!(refusal.reason, reason);
+        assert!(
+            fake.written()
+                .iter()
+                .any(|entry| matches!(entry, Written::Close(_)))
+        );
+        assert!(!sending.is_finished());
+        release.send(()).unwrap();
+        let receipt = timeout(Duration::from_secs(3), sending)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            workspace
+                .replay_chat_input_replacing("second", &chat.id, "Preserve this receipt", &[], &[])
+                .unwrap(),
+            Some(receipt)
+        );
+        host.finish_restore();
     }
 
     #[tokio::test]
@@ -2587,8 +2686,8 @@ mod tests {
             panic!("the run did not start its second agent");
         };
         register_agent(&host, &run_id, &next.chat_id);
-        let (first_route, mut first_mailbox) = mpsc::channel(1);
-        let (second_route, mut second_mailbox) = mpsc::channel(1);
+        let (first_route, mut first_mailbox) = CommandSender::channel(1);
+        let (second_route, mut second_mailbox) = CommandSender::channel(1);
         host.chats().insert(first.clone(), first_route);
         host.chats().insert(next.chat_id.clone(), second_route);
 
@@ -2676,8 +2775,8 @@ mod tests {
     async fn a_saved_takeover_reply_waits_for_mailbox_space_before_admitting_later_sends() {
         let (_dir, host, _run, chat) = running_automation(1);
         // An ordinary supervisor already has the route, before the run registers.
-        let (sender, mut mailbox) = mpsc::channel(1);
-        assert!(sender.try_send(Command::Changed).is_ok());
+        let (sender, mut mailbox) = CommandSender::channel(1);
+        assert!(sender.send(Command::Changed).await.is_ok());
         host.chats().insert(chat.clone(), sender);
         let sending = tokio::spawn({
             let host = host.clone();
@@ -2714,7 +2813,7 @@ mod tests {
         let (_dir, host, run_id, chat_id) = running_automation(1);
         let owner = agent(&host, &run_id);
         assert!(host.register_unattended(&chat_id, owner.clone()).unwrap());
-        let (route, mut mailbox) = mpsc::channel(1);
+        let (route, mut mailbox) = CommandSender::channel(1);
         host.chats().insert(chat_id.clone(), route);
 
         // Hold `prompt_fence` so the first Stop acquires the takeover gate while `owner`

@@ -7,11 +7,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use ticketd_core::{ChatItem, ChatObservation, Error, Workspace};
-use tokio::sync::{Mutex, mpsc, oneshot, watch};
+use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 
 use crate::host::{Activity, ChatHost, ChatLive, ChatProblem, HostError};
-use crate::supervisor::Command;
+use crate::supervisor::{Command, CommandSender};
 use crate::{ProblemKind, StopReason, TurnEnding, Unattended};
 
 /// The registration shared by the Automation waiter and its supervisor.
@@ -254,7 +254,7 @@ impl ChatHost {
     /// Shuts down the Chat's unattended harness with bounded cleanup.
     /// A reply carries the reason the harness exit could not be confirmed, if any.
     pub(crate) async fn close_unattended(
-        commands: &mpsc::Sender<Command>,
+        commands: &CommandSender,
         why: StopReason,
     ) -> Option<Option<String>> {
         let (reply, done) = oneshot::channel();

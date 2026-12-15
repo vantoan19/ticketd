@@ -186,6 +186,8 @@ pub(crate) enum Command {
         reply: Reply<()>,
     },
     Changed,
+    #[cfg(test)]
+    StallNextClaimedWrite(Box<dyn FnOnce() + Send + Sync>),
     /// The Chat's links were changed; the session is given the new context.
     LinksChanged,
     /// Stop the runtime and report unconfirmed cleanup. An unresolved permission
@@ -443,6 +445,67 @@ static NEXT_SUPERVISOR: AtomicU64 = AtomicU64::new(1);
 // Replacement supervisors must reject events and commands left by earlier runtimes.
 static NEXT_RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(1);
 
+// Stop and Shutdown must reach the active Harness when ordinary requests are queued.
+#[derive(Clone)]
+pub(crate) struct CommandSender {
+    ordinary: mpsc::Sender<Command>,
+    control: mpsc::UnboundedSender<Command>,
+}
+
+pub(crate) struct CommandMailbox {
+    ordinary: mpsc::Receiver<Command>,
+    control: mpsc::UnboundedReceiver<Command>,
+}
+
+impl CommandSender {
+    pub(crate) fn channel(capacity: usize) -> (Self, CommandMailbox) {
+        let (ordinary, pending) = mpsc::channel(capacity);
+        let (control, priority) = mpsc::unbounded_channel();
+        (
+            Self { ordinary, control },
+            CommandMailbox {
+                ordinary: pending,
+                control: priority,
+            },
+        )
+    }
+
+    pub(crate) async fn send(
+        &self,
+        command: Command,
+    ) -> Result<(), mpsc::error::SendError<Command>> {
+        match command {
+            Command::Stop(_) | Command::StopOrdinary(_) | Command::Shutdown(..) => {
+                self.control.send(command)
+            }
+            _ => self.ordinary.send(command).await,
+        }
+    }
+
+    pub(crate) async fn closed(&self) {
+        self.ordinary.closed().await;
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.ordinary.is_closed()
+    }
+}
+
+impl CommandMailbox {
+    pub(crate) async fn recv(&mut self) -> Option<Command> {
+        tokio::select! {
+            biased;
+            Some(command) = self.control.recv() => Some(command),
+            command = self.ordinary.recv() => command,
+        }
+    }
+
+    fn close(&mut self) {
+        self.ordinary.close();
+        self.control.close();
+    }
+}
+
 pub(crate) struct Supervisor {
     chat_id: String,
     /// This supervisor's number on the board.
@@ -461,7 +524,9 @@ pub(crate) struct Supervisor {
     /// Set for the Chat of an Automation run: every session opens with these settings.
     unattended: Option<Arc<UnattendedChat>>,
     board: Arc<Board>,
-    commands: mpsc::Receiver<Command>,
+    commands: CommandMailbox,
+    pending_shutdown: Option<StopReason>,
+    stop_revision: u64,
     done: mpsc::UnboundedSender<Done>,
     finished: mpsc::UnboundedReceiver<Done>,
     open_done: mpsc::UnboundedSender<FinishedOpen>,
@@ -576,7 +641,7 @@ impl Supervisor {
         board: Arc<Board>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
-    ) -> mpsc::Sender<Command> {
+    ) -> CommandSender {
         let (supervisor, sender) = Self::new(
             chat,
             persistence,
@@ -599,8 +664,8 @@ impl Supervisor {
         board: Arc<Board>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
-    ) -> (Self, mpsc::Sender<Command>) {
-        let (sender, commands) = mpsc::channel(64);
+    ) -> (Self, CommandSender) {
+        let (sender, commands) = CommandSender::channel(64);
         let (done, finished) = mpsc::unbounded_channel();
         let (open_done, finished_open) = mpsc::unbounded_channel();
         // A root span, so a Chat opened from inside a command or a pass is not held open by it.
@@ -627,6 +692,8 @@ impl Supervisor {
             unattended,
             board,
             commands,
+            pending_shutdown: None,
+            stop_revision: 0,
             done,
             finished,
             open_done,
@@ -686,14 +753,23 @@ impl Supervisor {
                         let _ = self.receive_admission(result);
                     }
                 },
-                command = self.commands.recv() => match command {
+                command = async {
+                    if let Some(why) = self.pending_shutdown.take() {
+                        return Some(Command::Shutdown(why, oneshot::channel().0));
+                    }
+                    self.commands.recv().await
+                } => match command {
                     Some(Command::Shutdown(why, reply)) => {
                         self.shutting_down = true;
                         self.views.cancel_attaches();
                         let keep_permission_recovery = self.permissions.restart_pending()
                             && self.runtime.is_none()
                             && self.opening.is_none();
-                        let mut unconfirmed = self.stop_runtime(why).await;
+                        let mut unconfirmed = if self.shut_down_for == Some(why) {
+                            None
+                        } else {
+                            self.stop_runtime(why).await
+                        };
                         if self.saving() {
                             let _ = self.wait_for_save_bounded().await;
                         }
@@ -897,6 +973,7 @@ impl Supervisor {
                     let _ = reply.send(Err(HostError::Quitting));
                     return;
                 };
+                let stop_revision = self.stop_revision;
                 let result = async {
                     self.recover_pending_storage().await?;
                     let chat_id = self.chat_id.clone();
@@ -911,7 +988,10 @@ impl Supervisor {
                 if let Ok((message, _)) = &result {
                     let _ = unattended.first_message.set(message.id.clone());
                     // The run cannot drain the ordinary queue, even when older input waits.
-                    if self.active.is_none() && self.can_schedule_saved(message) {
+                    if self.stop_revision == stop_revision
+                        && self.active.is_none()
+                        && self.can_schedule_saved(message)
+                    {
                         let input = self.pending_input(message);
                         self.direct.push_back((input, DirectSend::Auto));
                     }
@@ -940,13 +1020,20 @@ impl Supervisor {
                 let _ = reply.send(Ok(()));
             }
             Command::Stop(reply) => {
-                let _ = reply.send(self.stop_requested().await);
+                let stopped = if self.shutting_down {
+                    Err(HostError::Quitting)
+                } else {
+                    self.stop_requested(false).await
+                };
+                let _ = reply.send(stopped);
             }
             Command::StopOrdinary(reply) => {
-                let stopped = if self.unattended.is_some() {
+                let stopped = if self.shutting_down {
+                    Err(HostError::Quitting)
+                } else if self.unattended.is_some() {
                     Ok(false)
                 } else {
-                    self.stop_requested().await.map(|()| true)
+                    self.stop_requested(false).await.map(|()| true)
                 };
                 let _ = reply.send(stopped);
             }
@@ -1082,6 +1169,10 @@ impl Supervisor {
             // Views read the Chat again even when no record changed: what they show
             // can depend on the folder too, such as its branch.
             Command::Changed => self.views.invalidate_live(),
+            #[cfg(test)]
+            Command::StallNextClaimedWrite(stall) => {
+                self.journal.before_claimed_write = Some(stall)
+            }
             Command::Shutdown(..) => {}
         }
     }
@@ -1168,7 +1259,7 @@ impl Supervisor {
         self.record(Vec::new());
         self.publish();
         self.views
-            .request_attach(request, self.commands.max_capacity());
+            .request_attach(request, self.commands.ordinary.max_capacity());
         self.read_next_attach();
     }
 
@@ -1305,6 +1396,7 @@ impl Supervisor {
         mode: SendMode,
         input: Arc<UserInput>,
     ) -> Result<ChatInputReceipt, HostError> {
+        let stop_revision = self.stop_revision;
         // An already saved edit must return the original receipt even when
         // recovery would reject a new input.
         if input.change.is_some() && input.command_id.is_some() {
@@ -1389,6 +1481,7 @@ impl Supervisor {
             self.refresh_context(ContextRefreshScope::LinkedInput);
         }
         if auto
+            && self.stop_revision == stop_revision
             && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
             && let Some(message) = &receipt.message
         {
@@ -1559,6 +1652,7 @@ impl Supervisor {
     }
 
     async fn resume_queue(&mut self) -> Result<(), HostError> {
+        let stop_revision = self.stop_revision;
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
         if self.saving() && self.queue_paused {
@@ -1578,6 +1672,9 @@ impl Supervisor {
         }
         if self.journal.waiting_for_admission() {
             return Err(HostError::Working);
+        }
+        if stop_revision != self.stop_revision {
+            return Ok(());
         }
         let chat = self.chat_id.clone();
         let superseded = Arc::new(AtomicBool::new(false));
@@ -1768,8 +1865,9 @@ impl Supervisor {
         matches!(empty, Some(Ok(true))) && self.may_be_working_at_rest()
     }
 
-    async fn stop_requested(&mut self) -> Result<(), HostError> {
-        let pause_queue = !self.stop_finds_it_working_at_rest().await;
+    async fn stop_requested(&mut self, write_in_progress: bool) -> Result<(), HostError> {
+        // A claimed write may add input after an otherwise empty queue is inspected.
+        let pause_queue = write_in_progress || !self.stop_finds_it_working_at_rest().await;
         let wait_for_pause = pause_queue && !self.journal.waiting_for_admission();
         let paused = self.request_stop(pause_queue);
         let stopped = self.stop_sub_agents_or_pending_start().await;
@@ -1788,6 +1886,8 @@ impl Supervisor {
     /// nothing to hold back, and the pause would outlive the Stop: with no turn to end, no
     /// later wake or message would be dispatched, and the Chat would read as working.
     fn request_stop(&mut self, pause_queue: bool) -> Result<(), HostError> {
+        self.stop_revision += 1;
+        self.supersede_queue_resume();
         let paused = if pause_queue {
             self.stage_stop_pause()
         } else {
@@ -1851,6 +1951,7 @@ impl Supervisor {
     /// Only that input is dispatched, as a new submission: the queue is paused first, so
     /// nothing else follows it until the person resumes the queue.
     async fn request_resend(&mut self, message_id: String) -> Result<(), HostError> {
+        let stop_revision = self.stop_revision;
         if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.clone()));
         }
@@ -1879,8 +1980,14 @@ impl Supervisor {
         if self.active.is_some() || self.unconfirmed_start.is_some() {
             return Err(HostError::Working);
         }
+        if self.stop_revision != stop_revision {
+            return Ok(());
+        }
         self.write_workspace_command(move |core| core.set_chat_queue_paused(&chat, true))
             .await?;
+        if self.stop_revision != stop_revision {
+            return Ok(());
+        }
         self.clear_direct();
         self.problem = None;
         self.resend = Some(PendingInput {
@@ -2573,6 +2680,8 @@ impl Supervisor {
         if let Some(reason) = &unconfirmed {
             let retired = retain_on_unconfirmed
                 || permission_restart
+                || why == StopReason::Restore
+                || self.pending_shutdown.is_some()
                 || self.sub_agents.person_stopping().is_some()
                 || self.unattended.is_some()
                 || worktree_use.is_some();
@@ -2580,7 +2689,9 @@ impl Supervisor {
                 self.lifecycle.retire_runtime(
                     &self.chat_id,
                     handle,
-                    self.unattended.is_some() || worktree_use.is_some(),
+                    why == StopReason::Restore
+                        || self.unattended.is_some()
+                        || worktree_use.is_some(),
                     worktree_use,
                 );
             }
@@ -3097,6 +3208,7 @@ impl Supervisor {
         let prepare_id = message_id.to_owned();
         let prepare_attempt = attempt.clone();
         let allows_images = handle.supports_steer_image_input() != Some(false);
+        let stop_revision = self.stop_revision;
         let recorded = self
             .write_input_off_task(Duration::ZERO, move |core| {
                 let chat = &prepare_chat;
@@ -3146,7 +3258,10 @@ impl Supervisor {
             .await;
         let (message, attachments, guide) = match recorded {
             Ok(PreparedDispatch::Ready(recorded)) => recorded,
-            Ok(PreparedDispatch::ImageNeedsNewTurn) => return DispatchProgress::ImageNeedsNewTurn,
+            Ok(PreparedDispatch::ImageNeedsNewTurn) if self.stop_revision == stop_revision => {
+                return DispatchProgress::ImageNeedsNewTurn;
+            }
+            Ok(PreparedDispatch::ImageNeedsNewTurn) => return DispatchProgress::Finished,
             Ok(PreparedDispatch::Skipped) => return DispatchProgress::Skipped,
             Err(HostError::Core(error)) if error.kind() == FailureKind::WorkspaceLocked => {
                 return DispatchProgress::WorkspaceBusy;
@@ -3212,6 +3327,7 @@ impl Supervisor {
             .as_ref()
             .is_some_and(|runtime| runtime.generation == generation)
             || expected_turn != self.active.as_ref().map(|turn| &turn.native)
+            || self.stop_revision != stop_revision
             || self.lifecycle.serving().is_err()
             || self.journal.failure().is_some()
         {
@@ -4892,6 +5008,159 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stop_interrupts_while_a_claimed_send_is_stalled() {
+        control_while_a_claimed_send_is_stalled(None).await;
+    }
+
+    #[tokio::test]
+    async fn quit_and_off_close_the_harness_while_a_claimed_send_is_stalled() {
+        for why in [StopReason::Quit, StopReason::TurnedOff] {
+            control_while_a_claimed_send_is_stalled(Some(why)).await;
+        }
+    }
+
+    async fn control_while_a_claimed_send_is_stalled(shutdown: Option<StopReason>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let fake = FakeAdapter::codex();
+        let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
+        let generation = open(&mut supervisor, &chat).await;
+        let turn = NativeTurnId::new("active");
+        assert!(
+            fake.emit(EventKind::TurnStarted {
+                turn: turn.clone(),
+                origin: None
+            })
+            .await
+        );
+        let started = next_event(&mut supervisor.runtime).await;
+        supervisor.on_event(started);
+        supervisor.wait_for_save().await.unwrap();
+
+        let (entered, claimed) = oneshot::channel();
+        let (release, stalled) = std::sync::mpsc::channel();
+        let stalled = std::sync::Mutex::new(stalled);
+        supervisor.journal.before_claimed_write = Some(Box::new(move || {
+            entered.send(()).unwrap();
+            stalled
+                .into_inner()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(12))
+                .unwrap();
+        }));
+        let (commands, receiver) = CommandSender::channel(1);
+        supervisor.commands = receiver;
+        let actor = tokio::spawn(supervisor.run());
+        let (reply, mut receipt) = oneshot::channel();
+        let command_id = Uuid::new_v4().to_string();
+        let text = "Saved after the stop";
+        commands
+            .send(Command::Send {
+                command_id: Some(command_id.clone()),
+                text: text.into(),
+                mode: SendMode::Auto,
+                attachments: Vec::new(),
+                change: None,
+                reply,
+            })
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(3), claimed)
+            .await
+            .unwrap()
+            .unwrap();
+        commands.ordinary.try_send(Command::Changed).unwrap();
+        assert_eq!(commands.ordinary.capacity(), 0);
+        if let Some(why) = shutdown {
+            fake.script_interrupt(InterruptOutcome::Unconfirmed);
+            let (reply, finished) = oneshot::channel();
+            commands.send(Command::Shutdown(why, reply)).await.unwrap();
+            let warning = timeout(Duration::from_secs(3), finished)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert!(warning.contains("Workspace operation"), "{warning}");
+            assert!(fake.written().contains(&Written::Close(generation)));
+        } else {
+            let (reply, finished) = oneshot::channel();
+            commands.send(Command::StopOrdinary(reply)).await.unwrap();
+            assert!(
+                timeout(Duration::from_secs(3), finished)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+            );
+            timeout(Duration::from_secs(3), async {
+                while !fake.written().iter().any(|command| matches!(command, Written::Interrupt(request) if request.expected_turn == turn)) {
+                    tokio::task::yield_now().await;
+                }
+            }).await.unwrap();
+            assert!(
+                fake.emit(EventKind::TurnEnded {
+                    turn,
+                    outcome: TurnOutcome::Interrupted,
+                    submissions: Vec::new()
+                })
+                .await
+            );
+        }
+
+        assert!(matches!(
+            receipt.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        release.send(()).unwrap();
+        let first = timeout(Duration::from_secs(3), receipt)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let workspace = Workspace::open(&path).unwrap();
+        let replay = workspace
+            .replay_chat_input_replacing(&command_id, &chat.id, text, &[], &[])
+            .unwrap()
+            .unwrap();
+        assert_eq!(first, replay);
+        assert!(
+            workspace
+                .chat_queue(&chat.id)
+                .unwrap()
+                .iter()
+                .any(|item| item.text == text)
+        );
+        if shutdown.is_none() {
+            let (reply, attached) = oneshot::channel();
+            commands
+                .send(Command::Attach {
+                    start: None,
+                    load_earlier: false,
+                    reply,
+                })
+                .await
+                .unwrap();
+            let (view, _) = timeout(Duration::from_secs(3), attached)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert!(view.snapshot.chat.queue_paused);
+        }
+        assert!(
+            !fake
+                .written()
+                .iter()
+                .any(|command| matches!(command, Written::Submit(_)))
+        );
+        drop(commands);
+        timeout(Duration::from_secs(8), actor)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn an_attach_refreshes_a_snapshot_older_than_the_adopted_history() {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
@@ -5040,7 +5309,7 @@ mod tests {
             },
         );
         supervisor.runtime.as_mut().unwrap().events = events;
-        let (commands, receiver) = mpsc::channel(1);
+        let (commands, receiver) = CommandSender::channel(1);
         supervisor.commands = receiver;
         let actor = tokio::spawn(supervisor.run());
 
@@ -5160,7 +5429,7 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let (commands, receiver) = mpsc::channel(1);
+        let (commands, receiver) = CommandSender::channel(1);
         supervisor.commands = receiver;
         let actor = tokio::spawn(supervisor.run());
         let (reply, mut stopped) = oneshot::channel();
@@ -6965,7 +7234,7 @@ mod tests {
         }));
         supervisor.on_event(Some(tool_update(Some("Checks underway".to_owned()))));
 
-        supervisor.stop_requested().await.unwrap();
+        supervisor.stop_requested(false).await.unwrap();
         supervisor.wait_for_save().await.unwrap();
 
         let snapshot = supervisor
@@ -7032,7 +7301,7 @@ mod tests {
         supervisor.on_event(Some(tool_update(Some("Checks underway".into()))));
         blocked.store(true, Ordering::SeqCst);
         assert!(matches!(
-            supervisor.stop_requested().await,
+            supervisor.stop_requested(false).await,
             Err(HostError::StorageFailed(_))
         ));
         let interrupted = supervisor.finished.recv().await.unwrap();
@@ -7528,7 +7797,7 @@ mod tests {
             }],
         });
 
-        supervisor.stop_requested().await.unwrap();
+        supervisor.stop_requested(false).await.unwrap();
         let dispatch = supervisor.dispatching.take().unwrap();
         supervisor.not_accepted(dispatch, false, "rejected".to_owned());
 

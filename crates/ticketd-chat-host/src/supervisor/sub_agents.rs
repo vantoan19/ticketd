@@ -925,6 +925,7 @@ impl Supervisor {
             text,
         };
         let chat = self.chat_id.clone();
+        let stop_revision = self.stop_revision;
         let request = self
             .write_user_input(move |core| {
                 core.begin_chat_sub_agent_input(
@@ -946,9 +947,10 @@ impl Supervisor {
         });
         let refusal = if let Some(error) = storage_failure {
             Some(HostError::StorageFailed(error))
-        } else if !self
-            .lifecycle
-            .serves_workspace_generation(self.workspace_generation)
+        } else if self.stop_revision != stop_revision
+            || !self
+                .lifecycle
+                .serves_workspace_generation(self.workspace_generation)
         {
             Some(HostError::SubAgentInputRefused(Refusal::RuntimeClosed))
         } else {

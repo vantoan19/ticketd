@@ -13,7 +13,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinError, JoinHandle, spawn_blocking};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::{Supervisor, next_event, sleep_until_some};
+use super::{Command, Supervisor, next_event, sleep_until_some};
 use crate::StopReason;
 use crate::TurnEnding;
 use crate::host::{CLOSE_TIMEOUT, ChatProblem, HostError, is_refusal};
@@ -94,6 +94,8 @@ pub(super) struct Journal {
     admission: Option<JoinHandle<Result<Admission, String>>>,
     admission_recheck: Option<JoinHandle<Result<(), String>>>,
     input_checkout: Option<JoinHandle<()>>,
+    #[cfg(test)]
+    pub(super) before_claimed_write: Option<Box<dyn FnOnce() + Send + Sync>>,
     admission_unconfirmed: bool,
     /// A refused attempt left an intact FIFO that Retry storage can admit.
     retained_prefix: bool,
@@ -113,6 +115,8 @@ impl Journal {
             admission: None,
             admission_recheck: None,
             input_checkout: None,
+            #[cfg(test)]
+            before_claimed_write: None,
             admission_unconfirmed: false,
             retained_prefix: false,
             pending_stop_pause: None,
@@ -449,6 +453,13 @@ impl Supervisor {
         let lease = Arc::new(AtomicBool::new(false));
         let worker_lease = lease.clone();
         let (reply, mut answer) = oneshot::channel();
+        let deadline = Instant::now() + INPUT_CHECKOUT_TIMEOUT;
+        #[cfg(test)]
+        let before_claimed_write = if matches!(access, WorkspaceAccess::Write) {
+            self.journal.before_claimed_write.take()
+        } else {
+            None
+        };
         self.journal.input_checkout = Some(spawn_blocking(move || {
             let checked_out = (|| -> Result<Result<T, Error>, HostError> {
                 lifecycle.serving()?;
@@ -465,28 +476,96 @@ impl Supervisor {
                 if worker_lease.swap(true, Ordering::SeqCst) {
                     return Err(HostError::Working);
                 }
+                #[cfg(test)]
+                if let Some(before_claimed_write) = before_claimed_write {
+                    before_claimed_write();
+                }
                 Ok(match busy_timeout {
-                    Some(wait) => workspace.try_chat_write_within(wait, call),
+                    Some(wait) => workspace.try_chat_write_within(
+                        wait.min(deadline.saturating_duration_since(Instant::now())),
+                        call,
+                    ),
                     None => call(&mut workspace),
                 })
             })();
             let _ = reply.send(checked_out);
         }));
-        let completed = match self
-            .drive(timeout(INPUT_CHECKOUT_TIMEOUT, &mut answer))
-            .await
-        {
-            Ok(result) => result,
-            Err(_) => {
-                let claimed = lease.swap(true, Ordering::SeqCst);
-                if matches!(access, WorkspaceAccess::Read) || !claimed {
-                    // Cancel an unclaimed checkout before it can run later.
-                    // A claimed read can finish without changing Chat storage.
-                    return Err(HostError::Working);
+        let mut checkout_deadline = Some(deadline);
+        let completed = loop {
+            let journal = &mut self.journal;
+            tokio::select! {
+                biased;
+                Some(command) = self.commands.control.recv(), if matches!(access, WorkspaceAccess::Write) => {
+                    match command {
+                        Command::Shutdown(why, reply) => {
+                            if self.pending_shutdown.is_none() {
+                                self.shutting_down = true;
+                                self.stop_revision += 1;
+                                self.supersede_queue_resume();
+                                self.views.cancel_attaches();
+                                self.pending_shutdown = Some(why);
+                                let claimed = lease.swap(true, Ordering::SeqCst);
+                                let cleanup = Box::pin(self.stop_runtime(why)).await;
+                                if !claimed {
+                                    // The worker cannot start mutating after shutdown.
+                                    let _ = reply.send(cleanup);
+                                    return Err(HostError::Quitting);
+                                }
+                                let mut reason = cleanup.unwrap_or_default();
+                                if !reason.is_empty() {
+                                    reason.push_str(". ");
+                                }
+                                reason.push_str("a Workspace operation was still running at shutdown");
+                                let _ = reply.send(Some(reason));
+                            } else {
+                                let _ = reply.send(Some("a Workspace operation was still running at shutdown".into()));
+                            }
+                        }
+                        Command::Stop(reply) => {
+                            let result = if self.shutting_down {
+                                Err(HostError::Quitting)
+                            } else {
+                                Box::pin(self.stop_requested(true)).await
+                            };
+                            let _ = reply.send(result);
+                        }
+                        Command::StopOrdinary(reply) => {
+                            let result = if self.shutting_down {
+                                Err(HostError::Quitting)
+                            } else if self.unattended.is_some() {
+                                Ok(false)
+                            } else {
+                                Box::pin(self.stop_requested(true)).await.map(|()| true)
+                            };
+                            let _ = reply.send(result);
+                        }
+                        _ => {}
+                    }
                 }
-                // The write may already be durable. Keep processing events
-                // while awaiting the real outcome.
-                self.drive(answer).await
+                result = &mut answer => break result,
+                () = sleep_until_some(checkout_deadline) => {
+                    let claimed = lease.swap(true, Ordering::SeqCst);
+                    if matches!(access, WorkspaceAccess::Read) || !claimed {
+                        // Cancel an unclaimed checkout before it can run later.
+                        // A claimed read can finish without changing Chat storage.
+                        return Err(HostError::Working);
+                    }
+                    // Preserve the started write's outcome without holding Stop or Shutdown.
+                    checkout_deadline = None;
+                }
+                event = journal.next_event() => match event {
+                    JournalEvent::Confirmed(report) => self.on_confirmation(report),
+                    JournalEvent::Retry => self.retry_deferred(),
+                    JournalEvent::AdmissionFinished(result) => {
+                        let _ = self.receive_admission(result);
+                    }
+                },
+                Some(done) = self.finished.recv() => self.on_done(done),
+                () = sleep_until_some(self.stop_deadline) => self.on_timer(),
+                event = next_event(&mut self.runtime) => {
+                    self.on_event(event);
+                    self.flush_if_due();
+                }
             }
         };
         self.journal.input_checkout = None;
@@ -762,13 +841,16 @@ impl Supervisor {
 
     pub(super) async fn wait_for_confirmation(&mut self) -> Result<(), HostError> {
         let accepted = self.journal.accepted;
+        let mut confirmations = self.journal.confirmations.clone();
         let confirmation = self
-            .journal
-            .confirmations
-            .wait_for(|report| report.committed >= accepted || report.failure.is_some())
+            .drive(async move {
+                confirmations
+                    .wait_for(|report| report.committed >= accepted || report.failure.is_some())
+                    .await
+                    .map(|report| report.clone())
+            })
             .await
-            .map_err(|_| HostError::Quitting)?
-            .clone();
+            .map_err(|_| HostError::Quitting)?;
         let result = match &confirmation.failure {
             Some(error) if confirmation.committed < accepted => {
                 Err(HostError::StorageFailed(error.clone()))
