@@ -159,7 +159,6 @@ impl Peer {
                 let frame = self.bound(frame, &step.at)?;
                 self.send(&format!("{frame}\n")).await;
             } else if let Some(expected) = step.line.get("client") {
-                let expected = self.bound(expected, &step.at)?;
                 let actual = self
                     .try_written()
                     .await
@@ -168,9 +167,12 @@ impl Peer {
                     return Err(format!(
                         "{}: the fixture expects the adapter to write\n  {}\nbut it wrote nothing in 5 s",
                         step.at,
-                        shown(&expected),
+                        shown(expected),
                     ));
                 };
+                // An outgoing frame can refer to state created as the adapter
+                // prepared it, such as the persisted submission attempt.
+                let expected = self.bound(expected, &step.at)?;
                 if actual != expected {
                     return Err(format!(
                         "{}: the adapter wrote a frame the fixture does not expect\n  fixture: {}\n  adapter: {}\n  first difference: {}",
