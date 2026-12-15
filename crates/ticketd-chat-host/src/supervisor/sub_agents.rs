@@ -1072,17 +1072,21 @@ impl Supervisor {
             sub_agent: NativeSubAgentId::new(native_id),
         };
         match self
-            .drive(timeout(
+            .drive_individual_stop(timeout(
                 HARNESS_CALL_TIMEOUT,
                 handle.stop_sub_agent(request),
             ))
             .await
+            .and_then(Result::ok)
             .unwrap_or(StopSubAgentOutcome::Unconfirmed)
         {
             StopSubAgentOutcome::Asked => {
                 // What it started stops with it.
                 let tasks = self.stop_tasks_of_sub_agent(native_id);
-                self.send_task_stops(tasks).await;
+                let done = self.done.clone();
+                tokio::spawn(async move {
+                    background_tasks::ask_task_stops(&handle, generation, &done, tasks).await;
+                });
                 Ok(())
             }
             StopSubAgentOutcome::NotRunning => Err(HostError::SubAgentGone),

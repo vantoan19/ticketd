@@ -3567,12 +3567,30 @@ impl Workspace {
         self.with_chat_busy_timeout(timeout, operation)
     }
 
+    /// Acquires the write lock once, within both the busy wait and the deadline.
+    /// Once a write starts, returns its actual result even if the deadline passes.
+    pub fn try_chat_write_before<T>(
+        &mut self,
+        wait: std::time::Duration,
+        deadline: std::time::Instant,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.with_chat_busy_timeout(wait, |workspace| {
+            let previous = workspace
+                .chat_write_budget
+                .replace(write_scope::ChatWriteBudget { deadline, wait });
+            let result = operation(workspace);
+            workspace.chat_write_budget = previous;
+            result
+        })
+    }
+
     /// One immediate transaction: records and their change entries commit together or not at all.
     fn chat_write<T>(
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        write_scope::run_chat(&self.connection, true, write)
+        write_scope::run_chat(&self.connection, true, self.chat_write_budget, write)
     }
 
     fn update_chat(
@@ -4176,20 +4194,25 @@ impl Workspace {
         if through.is_none() && !chat.marked_unread {
             return Ok((chat, false));
         }
-        write_scope::run_chat(&self.connection, retry, |connection| {
-            // Another view may have marked the same outcome while this write
-            // waited. Keep the observed position and log only a change we made.
-            let changed = connection.execute(
-                "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0
+        write_scope::run_chat(
+            &self.connection,
+            retry,
+            self.chat_write_budget,
+            |connection| {
+                // Another view may have marked the same outcome while this write
+                // waited. Keep the observed position and log only a change we made.
+                let changed = connection.execute(
+                    "UPDATE chats SET seen_through = MAX(seen_through, ?2), marked_unread = 0
                      WHERE id = ?1 AND (seen_through < ?2 OR marked_unread = 1)",
-                params![id, through.unwrap_or(0)],
-            )? != 0;
-            if changed {
-                log(connection, id, "chat", id)?;
-                trim(connection, id)?;
-            }
-            Ok((read_chat(connection, id)?, changed))
-        })
+                    params![id, through.unwrap_or(0)],
+                )? != 0;
+                if changed {
+                    log(connection, id, "chat", id)?;
+                    trim(connection, id)?;
+                }
+                Ok((read_chat(connection, id)?, changed))
+            },
+        )
     }
 
     /// Mark as unread: the Chat reads as unread until it is next seen. Its last outcome

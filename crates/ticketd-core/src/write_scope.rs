@@ -16,7 +16,7 @@
 //! the events.
 
 use std::ops::Deref;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, Savepoint, Transaction, TransactionBehavior};
 
@@ -64,19 +64,49 @@ pub(crate) fn begin_savepoint(connection: &mut Connection) -> rusqlite::Result<S
     connection.savepoint()
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ChatWriteBudget {
+    pub(crate) deadline: Instant,
+    pub(crate) wait: Duration,
+}
+
+impl ChatWriteBudget {
+    fn remaining(self) -> Result<Duration, Error> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or_else(|| {
+                rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    Some("Chat input exceeded the Workspace write deadline".into()),
+                )
+                .into()
+            })
+    }
+}
+
 /// Chat records and their change entries commit together. Retry only a busy
 /// begin, before the operation has run.
 pub(crate) fn run_chat<T>(
     connection: &Connection,
     retry_before_write: bool,
+    budget: Option<ChatWriteBudget>,
     operation: impl FnOnce(&Connection) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let transaction = match begin_immediate(connection).map_err(Error::from) {
-        Err(error) if retry_before_write && error.kind() == FailureKind::WorkspaceLocked => {
-            std::thread::sleep(Duration::from_millis(25));
-            begin_immediate(connection)?
+    let transaction = if let Some(budget) = budget {
+        connection.busy_timeout(budget.wait.min(budget.remaining()?))?;
+        let transaction = begin_immediate(connection)?;
+        // A contender can release the lock just as the busy wait expires.
+        budget.remaining()?;
+        transaction
+    } else {
+        match begin_immediate(connection).map_err(Error::from) {
+            Err(error) if retry_before_write && error.kind() == FailureKind::WorkspaceLocked => {
+                std::thread::sleep(Duration::from_millis(25));
+                begin_immediate(connection)?
+            }
+            result => result?,
         }
-        result => result?,
     };
     let result = operation(&transaction)?;
     transaction.commit()?;

@@ -45,14 +45,34 @@ struct PendingStopPause {
     checkpoint_bytes: Option<usize>,
 }
 
+impl PendingStopPause {
+    fn pause_only(chat_id: String) -> Self {
+        Self {
+            batch: ChatObservationBatch {
+                pause_queue: true,
+                ..ChatObservationBatch::new(chat_id, Vec::new())
+            },
+            checkpoint_bytes: None,
+        }
+    }
+}
+
 struct PendingObservedEnding {
     turn_id: String,
     batch: ChatObservationBatch,
     after_stop_pause: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AdmissionPolicy {
+    Ordinary,
+    Checkpoint,
+    StopPause,
+}
+
 struct DeferredObservation {
     batch: Arc<ChatObservationBatch>,
+    stop_pause: bool,
     ending: Option<String>,
     retain_on_rejection: bool,
     _budget: DeferredObservationBudget,
@@ -130,13 +150,14 @@ impl Journal {
         generation: u64,
         batch: ChatObservationBatch,
         ending: Option<String>,
-        retain_on_rejection: bool,
+        policy: AdmissionPolicy,
     ) -> Result<(), String> {
         let budget = persistence.reserve_deferred(generation, &batch)?;
         self.deferred.push_back(DeferredObservation {
             batch: Arc::new(batch),
             ending,
-            retain_on_rejection: retain_on_rejection || !self.deferred.is_empty(),
+            stop_pause: policy == AdmissionPolicy::StopPause,
+            retain_on_rejection: policy != AdmissionPolicy::Ordinary || !self.deferred.is_empty(),
             _budget: budget,
         });
         Ok(())
@@ -192,7 +213,13 @@ impl Journal {
                 } else {
                     // An ordinary first attempt was definitively refused. Only
                     // a durable prefix or an explicitly retained checkpoint is recoverable.
+                    if let Some(stop) = self.deferred.iter().find(|pending| pending.stop_pause) {
+                        self.pending_stop_pause =
+                            Some(PendingStopPause::pause_only(stop.batch.chat_id.clone()));
+                        self.pending_ending = None;
+                    }
                     self.deferred.clear();
+                    self.admission_retry_at = None;
                     self.retained_prefix = false;
                 }
                 self.fail(error.clone());
@@ -473,7 +500,7 @@ impl Supervisor {
                         "The Workspace changed while saving Chat input.".into(),
                     ));
                 }
-                if worker_lease.swap(true, Ordering::SeqCst) {
+                if Instant::now() >= deadline || worker_lease.swap(true, Ordering::SeqCst) {
                     return Err(HostError::Working);
                 }
                 #[cfg(test)]
@@ -481,12 +508,7 @@ impl Supervisor {
                     before_claimed_write();
                 }
                 Ok(match busy_timeout {
-                    Some(wait) => {
-                        // A Chat write can retry BEGIN once after a 25 ms backoff.
-                        let remaining = deadline.saturating_duration_since(Instant::now());
-                        let per_attempt = remaining.saturating_sub(Duration::from_millis(25)) / 2;
-                        workspace.try_chat_write_within(wait.min(per_attempt), call)
-                    }
+                    Some(wait) => workspace.try_chat_write_before(wait, deadline.into_std(), call),
                     None => call(&mut workspace),
                 })
             })();
@@ -647,6 +669,20 @@ impl Supervisor {
         ending: Option<&str>,
         retain_on_rejection: bool,
     ) -> Result<(), String> {
+        let policy = if retain_on_rejection {
+            AdmissionPolicy::Checkpoint
+        } else {
+            AdmissionPolicy::Ordinary
+        };
+        self.stage_with_policy(batch, ending, policy)
+    }
+
+    fn stage_with_policy(
+        &mut self,
+        batch: ChatObservationBatch,
+        ending: Option<&str>,
+        policy: AdmissionPolicy,
+    ) -> Result<(), String> {
         if let Some(error) = self.journal.storage_failed.clone() {
             if !batch.observations.is_empty() || batch.turn_start.is_some() {
                 self.lose_stop_checkpoint_prefix();
@@ -660,7 +696,7 @@ impl Supervisor {
                 self.workspace_generation,
                 batch,
                 ending.map(str::to_owned),
-                retain_on_rejection,
+                policy,
             )
             .inspect_err(|error| self.journal.fail(error.clone()))?;
         if start {
@@ -738,7 +774,7 @@ impl Supervisor {
                     self.workspace_generation,
                     batch.clone(),
                     Some(turn_id.clone()),
-                    true,
+                    AdmissionPolicy::Checkpoint,
                 )
                 .is_ok()
         {
@@ -895,7 +931,7 @@ impl Supervisor {
     pub(super) fn stage_stop_pause(&mut self) -> Result<(), String> {
         let preserve_checkpoint = self.journal.storage_failed.is_none();
         let batch = self.pause_batch();
-        self.stage_batch(batch.clone(), None, true)
+        self.stage_with_policy(batch.clone(), None, AdmissionPolicy::StopPause)
             .inspect_err(|_| {
                 self.journal.pending_stop_pause.get_or_insert_with(|| {
                     let checkpoint_bytes = if preserve_checkpoint {
@@ -903,18 +939,14 @@ impl Supervisor {
                     } else {
                         None
                     };
-                    let batch = if checkpoint_bytes.is_some() {
-                        batch
+                    if checkpoint_bytes.is_some() {
+                        PendingStopPause {
+                            batch,
+                            checkpoint_bytes,
+                        }
                     } else {
                         // A gap or oversized checkpoint still leaves the person's Stop in effect.
-                        ChatObservationBatch {
-                            pause_queue: true,
-                            ..ChatObservationBatch::new(batch.chat_id, Vec::new())
-                        }
-                    };
-                    PendingStopPause {
-                        batch,
-                        checkpoint_bytes,
+                        PendingStopPause::pause_only(batch.chat_id)
                     }
                 });
             })
@@ -929,7 +961,8 @@ impl Supervisor {
 
     pub(super) fn settle_stop_pause(&mut self) -> Result<(), HostError> {
         if let Some(pause) = self.journal.pending_stop_pause.take()
-            && let Err(error) = self.stage_batch(pause.batch.clone(), None, true)
+            && let Err(error) =
+                self.stage_with_policy(pause.batch.clone(), None, AdmissionPolicy::StopPause)
         {
             self.journal.pending_stop_pause = Some(pause);
             return Err(HostError::StorageFailed(error));

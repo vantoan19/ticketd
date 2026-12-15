@@ -525,11 +525,12 @@ impl Supervisor {
             }
         };
         match self
-            .drive(timeout(
+            .drive_individual_stop(timeout(
                 HARNESS_CALL_TIMEOUT,
                 handle.stop_background_task(request),
             ))
             .await
+            .and_then(Result::ok)
             .unwrap_or(StopBackgroundTaskOutcome::Unconfirmed)
         {
             StopBackgroundTaskOutcome::Asked => Ok(()),

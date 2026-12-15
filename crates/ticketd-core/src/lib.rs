@@ -882,6 +882,7 @@ pub enum UpgradeState {
 
 pub struct Workspace {
     connection: Connection,
+    chat_write_budget: Option<write_scope::ChatWriteBudget>,
     _lock: std::fs::File,
 }
 
@@ -1070,6 +1071,7 @@ impl Workspace {
                 }
                 return Ok(Self {
                     connection,
+                    chat_write_budget: None,
                     _lock: lock,
                 });
             }

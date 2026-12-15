@@ -460,6 +460,7 @@ pub(crate) struct CommandSender {
 }
 
 pub(crate) struct CommandMailbox {
+    pending_control: Option<RoutedCommand>,
     ordinary: mpsc::Receiver<RoutedCommand>,
     control: mpsc::UnboundedReceiver<RoutedCommand>,
 }
@@ -476,6 +477,7 @@ impl CommandSender {
                 ordinary_workspace: None,
             },
             CommandMailbox {
+                pending_control: None,
                 ordinary: pending,
                 control: priority,
             },
@@ -527,6 +529,9 @@ impl CommandSender {
 
 impl CommandMailbox {
     async fn recv_routed(&mut self) -> Option<RoutedCommand> {
+        if let Some(command) = self.pending_control.take() {
+            return Some(command);
+        }
         tokio::select! {
             biased;
             Some(command) = self.control.recv() => Some(command),
@@ -568,6 +573,7 @@ pub(crate) struct Supervisor {
     pending_shutdown_save: Option<crate::unattended::ShutdownSaveSender>,
     accepted_stop_epoch: u64,
     stop_revision: u64,
+    direct_held_after_off: bool,
     done: mpsc::UnboundedSender<Done>,
     finished: mpsc::UnboundedReceiver<Done>,
     open_done: mpsc::UnboundedSender<FinishedOpen>,
@@ -737,6 +743,7 @@ impl Supervisor {
             pending_shutdown_save: None,
             accepted_stop_epoch: 0,
             stop_revision: 0,
+            direct_held_after_off: false,
             done,
             finished,
             open_done,
@@ -953,6 +960,9 @@ impl Supervisor {
                     self.turn_span().in_scope(|| self.on_timer());
                 }
             }
+            if self.commands.pending_control.is_some() {
+                continue;
+            }
             self.stop_if_storage_failed().await;
             if !self.journal.waiting_for_admission()
                 && let Some(value) = self.permissions.take_reopen()
@@ -1013,12 +1023,19 @@ impl Supervisor {
     /// Pauses the queue and drops what was to go ahead of it: input stays queued
     /// until the person resumes or sends it.
     fn hold_queue(&mut self) {
+        self.fence_queue_dispatch();
         let _ = self.stage_pause();
+    }
+
+    fn fence_queue_dispatch(&mut self) {
+        self.stop_revision += 1;
+        self.supersede_queue_resume();
         self.clear_direct();
         self.resend = None;
     }
 
     fn clear_direct(&mut self) {
+        self.direct_held_after_off = false;
         self.saved_reply = None;
         self.queue_read_retry_at = None;
         self.direct.clear();
@@ -1047,6 +1064,11 @@ impl Supervisor {
             || HostError::Core(Error::Chat("A newer Stop superseded this request.".into()));
         match command {
             Command::Send { ref mut mode, .. } => {
+                // A background-only Stop may have found an empty queue and left
+                // the runtime alive. This older input must still wait for Resume.
+                if !self.queue_paused {
+                    let _ = self.stage_stop_pause();
+                }
                 *mode = SendMode::Queue;
                 Some(command)
             }
@@ -1613,12 +1635,20 @@ impl Supervisor {
             && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
             && let Some(message) = &receipt.message
         {
+            self.discard_held_direct();
             // Use the turn that is live now. A loss during the write leaves
             // the input saved for explicit recovery.
             let steers = self.can_steer_input(has_images) && !is_slash_command(&message.text);
             self.schedule_saved(message, self.active.is_none() || steers, older);
         }
         Ok(receipt)
+    }
+
+    fn discard_held_direct(&mut self) {
+        if self.direct_held_after_off {
+            self.clear_direct();
+            self.resend = None;
+        }
     }
 
     fn can_steer_input(&self, has_images: bool) -> bool {
@@ -1819,6 +1849,7 @@ impl Supervisor {
         if superseded.load(Ordering::SeqCst) {
             return Ok(());
         }
+        self.direct_held_after_off = false;
         // The person asked for the queue to run: it opens a session when none is live.
         self.queue_start = Some(QueueStart::Person);
         if matches!(self.problem, Some(ChatProblem::DispatchRefused { .. })) {
@@ -1837,6 +1868,7 @@ impl Supervisor {
     /// that input goes; a paused queue stays paused. Refused while a turn runs that
     /// cannot be steered, since the input could only wait in the queue where it is.
     async fn send_queued_now(&mut self, message_id: String) -> Result<(), HostError> {
+        let stop_revision = self.stop_revision;
         if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.clone()));
         }
@@ -1850,6 +1882,9 @@ impl Supervisor {
             .into_iter()
             .find(|message| message.id == message_id && !message.editing)
             .ok_or_else(|| Error::Chat("this input is not in the queue".to_owned()))?;
+        if self.stop_revision != stop_revision || self.lifecycle.serving().is_err() {
+            return Ok(());
+        }
         if self.active.is_some() && self.steering().is_none() {
             return Err(HostError::Working);
         }
@@ -1881,6 +1916,7 @@ impl Supervisor {
                     "refused_steer: \"{words}\" was not sent into the running turn because \
                      {reason}. It stays queued and goes as a new turn after this one."
                 ));
+                self.discard_held_direct();
                 let input = self.pending_input(&queued);
                 match self
                     .direct
@@ -1894,6 +1930,10 @@ impl Supervisor {
             }
         }
         self.confirm_permission_restart_cleanup().await?;
+        if self.stop_revision != stop_revision || self.lifecycle.serving().is_err() {
+            return Ok(());
+        }
+        self.discard_held_direct();
         self.prepared_queue_edits.remove(&message_id);
         let input = self.pending_input(&queued);
         match self
@@ -2014,15 +2054,12 @@ impl Supervisor {
     /// nothing to hold back, and the pause would outlive the Stop: with no turn to end, no
     /// later wake or message would be dispatched, and the Chat would read as working.
     fn request_stop(&mut self, pause_queue: bool) -> Result<(), HostError> {
-        self.stop_revision += 1;
-        self.supersede_queue_resume();
+        self.fence_queue_dispatch();
         let paused = if pause_queue {
             self.stage_stop_pause()
         } else {
             Ok(())
         };
-        self.clear_direct();
-        self.resend = None;
         // Nothing is to be told to the main agent after a Stop.
         self.sub_agents.drop_finished();
         // Nor what an input on its way carries: it is not told if that input is rejected.
@@ -2854,6 +2891,31 @@ impl Supervisor {
         }
     }
 
+    /// An unanswered individual request must give way to whole-Chat controls.
+    async fn drive_individual_stop<T>(&mut self, call: impl Future<Output = T>) -> Option<T> {
+        tokio::pin!(call);
+        loop {
+            tokio::select! {
+                biased;
+                Some(command) = self.commands.control.recv() => {
+                    if self.unattended.is_some()
+                        && let Command::StopOrdinary(reply) = command.command
+                    {
+                        let _ = reply.send(Ok(false));
+                    } else {
+                        self.commands.pending_control = Some(command);
+                        return None;
+                    }
+                }
+                output = &mut call => return Some(output),
+                event = next_event(&mut self.runtime) => {
+                    self.on_event(event);
+                    self.flush_if_due();
+                }
+            }
+        }
+    }
+
     /// Writes what is held when the checkpoint is due. The loop's timer does it, but not
     /// while a call is awaited, so task output cannot pile up past the journal's limit there.
     fn flush_if_due(&mut self) {
@@ -3003,6 +3065,7 @@ impl Supervisor {
         }
         self.queue_read_retry_at = None;
         if self.shutting_down
+            || self.direct_held_after_off
             || self.lifecycle.serving().is_err()
             || self.lifecycle.has_runtime_cleanup(&self.chat_id)
             || self.journal.failure().is_some()
@@ -3276,23 +3339,28 @@ impl Supervisor {
                 && direct
                     .as_ref()
                     .is_none_or(|(_, (_, intent))| *intent != DirectSend::Auto);
-            match self
+            let stop_revision = self.stop_revision;
+            let progress = self
                 .defer_image_steer_or_dispatch(&input.id, resend.is_some(), from_queue)
-                .await
-            {
+                .await;
+            if self.stop_revision != stop_revision || self.lifecycle.serving().is_err() {
+                return;
+            }
+            match progress {
                 DispatchProgress::Finished => return,
                 DispatchProgress::Skipped => {}
                 DispatchProgress::WorkspaceBusy => {
                     self.resend = resend;
                     if let Some((index, input)) = direct {
-                        self.direct.insert(index, input);
+                        self.direct.insert(index.min(self.direct.len()), input);
                     }
                     self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
                     return;
                 }
                 DispatchProgress::ImageNeedsNewTurn => {
                     if let Some((index, (input, DirectSend::SendNow))) = direct {
-                        self.direct.insert(index, (input, DirectSend::AfterTurn));
+                        self.direct
+                            .insert(index.min(self.direct.len()), (input, DirectSend::AfterTurn));
                     }
                 }
             }
@@ -4511,7 +4579,7 @@ impl Supervisor {
                     self.stop_deadline = None;
                     if pause_queue {
                         self.queue_paused = true;
-                        self.direct.clear();
+                        self.fence_queue_dispatch();
                     }
                 }
             }

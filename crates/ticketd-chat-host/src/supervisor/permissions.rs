@@ -435,9 +435,8 @@ impl Supervisor {
             if let Some(value) = self.permissions.start.permission.clone() {
                 let _ = self.record_permission(&value);
             }
-            if unconfirmed.is_none() {
-                self.direct = direct;
-                self.resend = resend;
+            if unconfirmed.is_none() && self.lifecycle.is_off() {
+                self.hold_permission_restart_input(direct, resend);
             }
             return;
         }
@@ -455,8 +454,9 @@ impl Supervisor {
             if let Some(value) = self.permissions.start.permission.clone() {
                 let _ = self.record_permission(&value);
             }
-            self.direct = direct;
-            self.resend = resend;
+            if self.lifecycle.is_off() {
+                self.hold_permission_restart_input(direct, resend);
+            }
             return;
         }
         let chat = match result {
@@ -482,6 +482,18 @@ impl Supervisor {
         self.resend = resend;
         let (session, origin, preamble) = native_session(&chat);
         self.open(&chat, session, origin, preamble, None);
+    }
+
+    fn hold_permission_restart_input(
+        &mut self,
+        direct: VecDeque<(PendingInput, DirectSend)>,
+        resend: Option<PendingInput>,
+    ) {
+        // Explicit Resume can release the previous ordering. Attaching after
+        // Chat is switched back on must leave the input parked.
+        self.direct_held_after_off = !direct.is_empty() || resend.is_some();
+        self.direct = direct;
+        self.resend = resend;
     }
 
     pub(super) fn prepare_permission_restart(
