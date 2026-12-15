@@ -1,6 +1,6 @@
-import { useContext, useState } from "react";
+import { useState } from "react";
 import { SearchInput } from "@/components/ui/search-input";
-import { CatalogTheme, CatalogThemePreference } from "./theme";
+import { useCatalogLink } from "./use-catalog-link";
 import type { Entry } from "./find";
 import "./catalog.css";
 import "./coverage.css";
@@ -35,12 +35,9 @@ const generated: Report | undefined = raw ? JSON.parse(raw) : undefined;
 const repo = "https://github.com/vantoan19/ticketd/blob/main/";
 
 export function Coverage({ report = generated }: { report?: Report }) {
-  const resolved = useContext(CatalogTheme);
-  const theme = useContext(CatalogThemePreference) ?? resolved;
+  const link = useCatalogLink();
   const [query, setQuery] = useState("");
   const [review, setReview] = useState(false);
-  const link = (kind: string, id: string) =>
-    `./?path=/${kind}/${id}&globals=theme:${theme}`;
   if (!report)
     return (
       <p>
@@ -100,7 +97,7 @@ export function Coverage({ report = generated }: { report?: Report }) {
         <ul>
           {other.map((entry) => (
             <li key={entry.id}>
-              <a href={link("story", entry.id)} target="_parent">
+              <a href={link("story/" + entry.id)} target="_parent">
                 {entry.title} · {entry.name}
               </a>{" "}
               —{" "}
@@ -156,7 +153,7 @@ export function Coverage({ report = generated }: { report?: Report }) {
                 <header>
                   <strong>{row.label}</strong>
                   {row.docs ? (
-                    <a href={link("docs", row.docs)} target="_parent">
+                    <a href={link("docs/" + row.docs)} target="_parent">
                       Guidance
                     </a>
                   ) : (
@@ -177,7 +174,7 @@ export function Coverage({ report = generated }: { report?: Report }) {
                     {row.states.map((state) => (
                       <a
                         key={state.id}
-                        href={link("story", state.id)}
+                        href={link("story/" + state.id)}
                         target="_parent"
                       >
                         {state.name}
