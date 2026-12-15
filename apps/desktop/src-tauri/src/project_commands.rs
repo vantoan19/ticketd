@@ -1,0 +1,96 @@
+use crate::{BridgeFailure, folder_probe, open_workspace};
+use ticketd_core::{Project, ProjectArchiveOutcome, ProjectRemoteChange};
+
+#[tauri::command(async)]
+fn list_projects() -> Result<Vec<Project>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.list_projects())
+        .map_err(BridgeFailure::from)
+}
+
+/// The favicon a Project's folder ships, probed now and never stored. `None` when no
+/// checkout has one, so the Project shows its letter tile.
+#[tauri::command(async)]
+fn project_icon(id: String) -> Result<Option<folder_probe::Favicon>, BridgeFailure> {
+    let project = open_workspace()
+        .and_then(|w| w.show_project(&id))
+        .map_err(BridgeFailure::from)?;
+    Ok(std::iter::once(&project.path)
+        .chain(&project.paths)
+        .find_map(|path| folder_probe::favicon(std::path::Path::new(path))))
+}
+
+#[tauri::command(async)]
+fn detect_project_remote(path: String) -> ticketd_core::ProjectRemoteDetection {
+    ticketd_core::detect_project_remote(std::path::Path::new(&path))
+}
+
+#[tauri::command(async)]
+fn create_project(
+    name: String,
+    path: String,
+    remote: Option<String>,
+) -> Result<Project, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.create_project_with_remote(&name, &path, remote.as_deref()))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn edit_project(
+    id: String,
+    name: String,
+    path: String,
+    remote: Option<String>,
+    clear_remote: Option<bool>,
+) -> Result<Project, BridgeFailure> {
+    let remote = match (remote.as_deref(), clear_remote.unwrap_or(false)) {
+        (Some(_), true) => {
+            return Err(BridgeFailure::plain(
+                "Choose one change to the Project remote.",
+            ));
+        }
+        (Some(remote), false) => ProjectRemoteChange::Set(remote),
+        (None, true) => ProjectRemoteChange::Clear,
+        (None, false) => ProjectRemoteChange::Keep,
+    };
+    open_workspace()
+        .and_then(|mut w| w.edit_project_with_remote(&id, &name, &path, remote))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn set_project_archived(
+    id: String,
+    archived: bool,
+    expected_change: Option<String>,
+) -> Result<ProjectArchiveOutcome, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.change_project_archive(&id, archived, expected_change.as_deref()))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn register_checkout(id: String, path: String) -> Result<Project, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.register_checkout(&id, &path))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn remove_checkout(id: String, path: String) -> Result<Project, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.remove_checkout(&id, &path))
+        .map_err(BridgeFailure::from)
+}
+
+command_family![
+    list_projects,
+    register_checkout,
+    remove_checkout,
+    detect_project_remote,
+    create_project,
+    edit_project,
+    set_project_archived,
+    project_icon,
+];

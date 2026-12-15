@@ -780,3 +780,12 @@ mod tests {
         assert!(phase.may_check(false, true));
     }
 }
+
+command_family![
+    updates_state,
+    updates_set_automatic,
+    updates_check,
+    updates_dismiss,
+    updates_restart_details,
+    updates_install,
+];

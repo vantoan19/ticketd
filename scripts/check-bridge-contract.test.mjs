@@ -3,17 +3,40 @@ import test from "node:test";
 import { commandNames, compareNames } from "./check-bridge-contract.mjs";
 
 test("Tauri registrations have one owner per invoke name", () => {
-  assert.deepEqual(commandNames(["generate_handler![a::update, read]"]), [
-    "read",
-    "update",
-  ]);
+  const dispatch = [
+    "command_dispatch.rs",
+    "const COMMAND_FAMILIES: &[CommandFamily] = &[a::COMMAND_FAMILY, b::COMMAND_FAMILY];",
+  ];
+  assert.deepEqual(
+    commandNames([
+      dispatch,
+      ["a.rs", "command_family![update];"],
+      ["b.rs", "command_family![read];"],
+    ]),
+    ["read", "update"],
+  );
   assert.throws(
     () =>
       commandNames([
-        "generate_handler![a::update]",
-        "generate_handler![b::update]",
+        dispatch,
+        ["a.rs", "command_family![update];"],
+        ["b.rs", "command_family![update];"],
       ]),
     /Duplicate Tauri command update/,
+  );
+  assert.throws(
+    () =>
+      commandNames([
+        dispatch,
+        ["a.rs", "command_family![update];"],
+        ["b.rs", "command_family![read];"],
+        ["forgotten.rs", "command_family![forgotten];"],
+      ]),
+    /Unregistered command family forgotten/,
+  );
+  assert.throws(
+    () => commandNames([dispatch, ["a.rs", "command_family![update];"]]),
+    /Missing command family b/,
   );
 });
 

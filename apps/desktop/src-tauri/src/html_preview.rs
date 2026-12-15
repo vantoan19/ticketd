@@ -728,3 +728,9 @@ pub(crate) fn open_html_preview_link(
 
 #[cfg(test)]
 mod tests;
+
+command_family![
+    open_html_preview,
+    close_html_preview,
+    open_html_preview_link,
+];

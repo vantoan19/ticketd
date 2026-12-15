@@ -7,6 +7,50 @@ use ticketd_core::{
 
 use super::{BridgeFailure, open_workspace};
 
+#[tauri::command(async)]
+fn attachment_tags(id: String) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.attachment_tags(&id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn set_attachment_tag(
+    id: String,
+    tag: String,
+    present: bool,
+    ordinary_only: Option<bool>,
+) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            if ordinary_only.unwrap_or_default() {
+                workspace.set_attachment_ordinary_tag(&id, &tag, present)
+            } else {
+                workspace.set_attachment_tag(&id, &tag, present)
+            }
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command(async)]
+fn set_attachment_tag_group_value(
+    id: String,
+    group_id: String,
+    expected_tag_id: Option<String>,
+    next_tag_id: Option<String>,
+) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            workspace.set_attachment_tag_group_value(
+                &id,
+                &group_id,
+                expected_tag_id.as_deref(),
+                next_tag_id.as_deref(),
+            )
+        })
+        .map_err(BridgeFailure::from)
+}
+
 #[derive(serde::Serialize)]
 pub struct ContentChange {
     #[serde(flatten)]
@@ -914,3 +958,67 @@ pub fn resolve_attachment_uri(uri: String) -> Result<ResolvedAttachment, BridgeF
         kept_version,
     })
 }
+
+command_family![
+    upload_drive_file,
+    import_attachment,
+    capture_attachment,
+    cancel_attachment_upload,
+    attachment_upload_limit,
+    attachment_workspace_id,
+    set_attachment_upload_limit,
+    list_attachments,
+    record_attachment_open,
+    record_attachment_pdf_pages,
+    current_work_attachments,
+    search_files,
+    attachment_home_set,
+    attachment_contact_sheet,
+    browse_attachments,
+    attachment_stack_page,
+    attachment_browse_counts,
+    finished_attachments,
+    unused_attachments,
+    search_attachments,
+    attachment_cleanup_reviews,
+    attachment_cleanup_review,
+    purge_attachment,
+    remove_remote_attachment,
+    open_removed_drive_file,
+    quarantine_attachment,
+    restore_attachment,
+    rename_attachment,
+    inspect_attachment,
+    ticket_attachments,
+    set_ticket_attachment,
+    replace_ticket_attachment,
+    export_attachment,
+    export_markdown_with_files,
+    ticket_export_markdown,
+    open_attachment,
+    attachment_uri,
+    resolve_attachment_uri,
+    attachment_preview,
+    attachment_history,
+    merge_attachment,
+    undo_attachment_merge,
+    duplicate_attachment_groups,
+    merge_duplicate_attachment_group,
+    update_attachment_content,
+    keep_attachment_version,
+    restore_attachment_version,
+    undo_attachment_content,
+    attachment_version_uri,
+    attachment_html,
+    attachment_text_first_line,
+    attachment_pdf,
+    attachment_text,
+    draft_retentions,
+    complete_draft_cutover,
+    draft_cutover_pending,
+    retain_draft,
+    attachment_usage,
+    attachment_tags,
+    set_attachment_tag,
+    set_attachment_tag_group_value,
+];

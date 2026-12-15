@@ -189,3 +189,9 @@ mod tests {
         assert_eq!(unreadable.asked.get(), 0);
     }
 }
+
+command_family![
+    notification_permission,
+    request_notification_permission,
+    open_notification_settings,
+];
