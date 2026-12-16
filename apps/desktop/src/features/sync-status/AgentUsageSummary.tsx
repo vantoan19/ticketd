@@ -93,7 +93,7 @@ export function AgentUsageSummary({
   now: number;
   model?: string | null | undefined;
   problemsOnly?: boolean;
-  onDetails?: () => void;
+  onDetails?: (button: HTMLButtonElement) => void;
   meter?: Meter | undefined;
 }) {
   const online = useUsageOnline();
@@ -179,12 +179,13 @@ export function AgentUsageSummary({
       <div className="chat-fine flex min-w-0 flex-wrap items-center gap-2">
         <span className="wrap-anywhere">
           {subject} · {stale ? `Last read ${age}` : resetText}
+          {stale && reached && reset && ` · ${resetText}`}
         </span>
         <Button
           type="button"
           variant="ghost"
           size="compact"
-          onClick={onDetails}
+          onClick={(event) => onDetails(event.currentTarget)}
         >
           Details
         </Button>
@@ -196,7 +197,7 @@ export function AgentUsageSummary({
       <span className="flex min-w-0 flex-col items-end text-right text-xs font-normal text-muted-foreground tabular-nums">
         {low ? (
           <StatusLabel tone="attention" size="caption">
-            {reached ? "Limit reached" : `${remaining}% left`}
+            {reached && !stale ? "Limit reached" : `${remaining}% left`}
           </StatusLabel>
         ) : (
           <span>{remaining}% left</span>
@@ -245,7 +246,7 @@ export function AgentUsageSummary({
         )}
         {low && (
           <StatusLabel tone="attention">
-            {selected.used_percent === 100
+            {reached && !stale
               ? "Reported limit reached"
               : "Usage is at or above 80%"}
           </StatusLabel>
@@ -255,17 +256,16 @@ export function AgentUsageSummary({
   }
   if (meter) {
     const compact = meter === "trigger" || meter === "inline";
-    const exception = !online
-      ? "Offline"
-      : failure
-        ? "Refresh failed"
-        : stale
-          ? "Stale"
-          : null;
+    const exception = [
+      stale && "Stale",
+      !online ? "Offline" : failure && "Refresh failed",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     const scopeLabel =
       scope === "account" ? "" : knownScope ? " · Model" : " · Scope unknown";
     const label =
-      (reached
+      (reached && !stale
         ? "Limit reached"
         : `${remaining}%${compact || scopeLabel || exception ? " left" : ""}`) +
       scopeLabel;
@@ -287,7 +287,13 @@ export function AgentUsageSummary({
           <span className="min-w-9 text-right text-foreground">{label}</span>
         )}
         {exception && <span>{exception}</span>}
-        {reached && meter === "inline" && reset && <span>{resetText}</span>}
+        {reached && reset && meter !== "trigger" && (
+          <span
+            className={meter === "settings" ? "account-limit-reset" : undefined}
+          >
+            {resetText}
+          </span>
+        )}
         {meter === "settings" && (
           <span className="account-reset">{reset?.localTime ?? "—"}</span>
         )}

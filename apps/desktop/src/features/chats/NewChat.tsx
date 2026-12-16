@@ -167,6 +167,7 @@ export function NewChat({
 }) {
   const client = useChatClient();
   const accountUsageId = useId();
+  const detailsOpener = useRef<HTMLButtonElement | null>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const [usageView, setUsageView] = useState<string | null>(null);
   const [accountsOpen, setAccountsOpen] = useState(false);
@@ -1167,7 +1168,12 @@ export function NewChat({
                       })}
                     </DropdownMenuRadioGroup>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => setUsageView("all")}>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        detailsOpener.current = null;
+                        setUsageView("all");
+                      }}
+                    >
                       View usage
                     </DropdownMenuItem>
                     {goToSettings && (
@@ -1189,6 +1195,11 @@ export function NewChat({
                   view={usageView}
                   onView={setUsageView}
                   returnFocus={accountButton}
+                  resolveReturnFocus={() =>
+                    detailsOpener.current?.isConnected
+                      ? detailsOpener.current
+                      : null
+                  }
                 />
               )}
               {currentLinks.map((record) => (
@@ -1257,7 +1268,10 @@ export function NewChat({
                   reading={usage.reading(accountAgent)}
                   now={usage.now}
                   model={pick.model ?? null}
-                  onDetails={() => setUsageView(accountId ?? "system")}
+                  onDetails={(button) => {
+                    detailsOpener.current = button;
+                    setUsageView(accountId ?? "system");
+                  }}
                 />
               )}
             {/* Suggestions or the harness's notice, never both: the notice's

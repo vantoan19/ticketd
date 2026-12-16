@@ -94,7 +94,14 @@
   width: 5.25rem;
 }
 
+.account-limit-reset {
+  display: none;
+}
+
 @container (max-width: 32rem) {
+  .account-limit-reset {
+    display: inline;
+  }
   .account-reset,
   .codex-account-row > [data-slot="icon-tile"] {
     display: none;

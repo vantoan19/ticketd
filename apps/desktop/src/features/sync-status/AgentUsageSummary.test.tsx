@@ -108,9 +108,10 @@ test("labels an exhausted model and keeps stale details available to the picker"
     />,
   );
   expect(
-    screen.getByText(/Limit reached/).closest("[data-slot=status-label]"),
+    screen.getByText("0% left · Model").closest("[data-slot=status-label]"),
   ).toBeTruthy();
   expect(container.textContent).toContain("Stale");
+  expect(screen.getByText(/^Resets /)).toBeTruthy();
   expect(
     screen.getByText(
       /Special \(special-v1\) · 100% used · Last read 3 min ago · Resets/,
@@ -190,5 +191,20 @@ test("a model-specific limit is labelled separately from account capacity", asyn
     />,
   );
   expect(screen.getByText("12% left · Model")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+test("keeps stale capacity labelled after a failed refresh", async () => {
+  render(
+    <AgentUsageSummary
+      agent={await readyAgent()}
+      reading={{ ...reading, answer: null }}
+      model="other-v1"
+      now={(whenRead + 200) * 1000}
+      meter="picker"
+    />,
+  );
+  expect(screen.getByText("Stale · Refresh failed")).toBeTruthy();
+  expect(screen.getByText("75% left")).toBeTruthy();
   expect(screen.queryByRole("progressbar")).toBeNull();
 });

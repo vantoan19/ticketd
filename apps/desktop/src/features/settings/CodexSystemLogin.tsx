@@ -66,6 +66,7 @@ export function CodexSystemLogin({
   const { checks } = useAgentChecks({ readOnShow: false });
   const usage = useAgentUsage(checks.harnesses, false);
   const [usageView, setUsageView] = useState<string | null>(null);
+  const usageId = useId();
   const usageButton = useRef<HTMLButtonElement>(null);
   const [defaultAccount, setDefaultAccount] = useState<string | null>();
   const [savingDefault, setSavingDefault] = useState(false);
@@ -246,6 +247,7 @@ export function CodexSystemLogin({
     accounts.some(({ id }) => profiles.get(id)?.status?.supports_usage);
   function meter(account?: CodexAccount) {
     const status = account ? namedAccountAgent(account.id, profiles) : agent;
+    const id = `${usageId}-${account?.id ?? "system"}`;
     if (!status?.supports_usage || status.status !== "ready") return null;
     return (
       <Button
@@ -253,13 +255,16 @@ export function CodexSystemLogin({
         variant="ghost"
         size="compact-wrap"
         className="max-w-full"
+        aria-describedby={id}
         aria-label={`View usage for ${account?.name ?? "System login"}`}
         onClick={(event) => {
           usageButton.current = event.currentTarget;
           setUsageView(account?.id ?? "system");
         }}
       >
-        <CodexAccountUsage agent={status} usage={usage} meter="settings" />
+        <span id={id} className="contents">
+          <CodexAccountUsage agent={status} usage={usage} meter="settings" />
+        </span>
       </Button>
     );
   }

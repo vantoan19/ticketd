@@ -1,6 +1,7 @@
-import { useState, type RefObject } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import type { CodexAccount, HarnessStatus } from "@/features/chats/client";
 import {
@@ -22,6 +23,8 @@ export function UsageButton({
   usage: Usage;
   model?: string | null | undefined;
 }) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
   const [view, setView] = useState<string | null>(null);
   return (
     <>
@@ -29,19 +32,24 @@ export function UsageButton({
         type="button"
         size="compact-wrap"
         variant="ghost"
+        ref={button}
+        aria-describedby={id}
         aria-label={`View usage for ${agent.name}`}
         onClick={() => setView("system")}
       >
-        <AgentUsageSummary
-          agent={agent}
-          now={usage.now}
-          reading={usage.reading(agent)}
-          model={model}
-          meter="inline"
-        />
+        <span id={id} className="contents">
+          <AgentUsageSummary
+            agent={agent}
+            now={usage.now}
+            reading={usage.reading(agent)}
+            model={model}
+            meter="inline"
+          />
+        </span>
       </Button>
       {view && (
         <UsageDialog
+          returnFocus={button}
           view={view}
           onView={setView}
           system={agent}
@@ -61,6 +69,7 @@ export function UsageDialog({
   onView,
   model,
   returnFocus,
+  resolveReturnFocus,
 }: {
   system: HarnessStatus | undefined;
   accounts?: readonly CodexAccount[];
@@ -69,6 +78,7 @@ export function UsageDialog({
   onView: (view: string | null) => void;
   model?: string | null | undefined;
   returnFocus?: RefObject<HTMLElement | null>;
+  resolveReturnFocus?: () => HTMLElement | null;
 }) {
   const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
   const profiles = useTrackedCodexAccounts([]);
@@ -99,6 +109,12 @@ export function UsageDialog({
       busy={checks.forcing}
       onSubmit={() => void checkAgain()}
       cancelLabel="Close"
+      error={
+        checks.phase === "failed" && (
+          <FailureAlert failure={checks.failure} size="compact" />
+        )
+      }
+      {...(resolveReturnFocus && { resolveReturnFocus })}
       {...(returnFocus && { returnFocus })}
       footerLeading={
         current &&

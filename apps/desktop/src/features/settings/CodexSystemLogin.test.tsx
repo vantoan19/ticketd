@@ -362,7 +362,36 @@ it("opens System login readings from the remaining column and lets me refresh", 
   const dialog = await screen.findByRole("dialog", {
     name: "System login usage",
   });
-  expect(
+  const refresh = within(dialog).getByRole("button", { name: "Force refresh" });
+  const read = vi
+    .spyOn(client, "harnesses")
+    .mockRejectedValueOnce(new Error("Temporary failure"));
+  fireEvent.click(refresh);
+  expect(await within(dialog).findByRole("alert")).toBeTruthy();
+  expect(read).toHaveBeenCalledWith(true);
+  fireEvent.click(
     within(dialog).getByRole("button", { name: "Force refresh" }),
+  );
+  await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("announces the reading on a Settings usage control", async () => {
+  const client = createMockChatClient({
+    harnesses: [
+      { id: "codex", name: "Codex", status: "ready", supports_usage: true },
+    ],
+  });
+  const [agent] = await client.harnesses();
+  render(
+    <ChatClientContext.Provider value={client}>
+      <CodexSystemLogin agent={agent} checkAgain={vi.fn()} />
+    </ChatClientContext.Provider>,
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: "View usage for System login",
+      description: /usage|not reported|% left/i,
+    }),
   ).toBeTruthy();
 });
