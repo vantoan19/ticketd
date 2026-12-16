@@ -506,7 +506,6 @@ fn assert_clock_is_paused() {
 }
 
 struct WorkspaceFixture {
-    // Release the session before removing the temporary directory.
     session: Arc<WorkspaceSession>,
     _dir: TempDir,
 }
@@ -522,6 +521,16 @@ impl WorkspaceFixture {
     // Borrow the whole fixture so the opener keeps the directory and the session alive.
     fn open(&self) -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error> {
         self.session.workspace()
+    }
+}
+
+impl Drop for WorkspaceFixture {
+    fn drop(&mut self) {
+        // The watcher can briefly retain the session and keep SQLite files open on Windows.
+        let closed = self.session.exclusive(|_| Ok(()));
+        if !std::thread::panicking() {
+            closed.expect("release the scripted Workspace before removing its directory");
+        }
     }
 }
 
