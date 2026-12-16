@@ -190,8 +190,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   },
   {
     title: "On this computer",
-    description:
-      "To let them use ticketd in their own terminal, see Agent skills.",
+    description: "To use ticketd from an agent’s terminal, see Agent skills.",
     keywords:
       "agents harness claude code codex antigravity installed detected version signed in check again copy command",
     section: "agents",
