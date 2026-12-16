@@ -94,8 +94,32 @@ export const tailLength = (name: string) => {
 
 const fileDestinations = new WeakMap<
   TranscriptItem,
-  ReturnType<typeof markdownFileDestinations>
+  ReturnType<typeof linkedMessageFiles>
 >();
+
+/** The previewable links in one Markdown message, in their reading order. */
+export function linkedMessageFiles(source: string) {
+  const links = new Map<string, ChatFileTarget>();
+  for (const { url, label, image } of markdownFileDestinations(source)) {
+    if (url.startsWith(ATTACHMENT_LINK_PREFIX)) {
+      if (!links.has(url))
+        links.set(url, {
+          kind: "attachment",
+          title: label || "Attachment",
+          target: { uri: url },
+        });
+    } else if (image) {
+      const path = localChatImagePath(url);
+      if (path && !path.split(/[/\\]/).includes("..") && !links.has(path))
+        links.set(path, {
+          kind: "image",
+          path,
+          title: label || path.split(/[/\\]/).at(-1) || path,
+        });
+    }
+  }
+  return links;
+}
 
 export function conversationFiles(items: readonly TranscriptItem[]) {
   const files = new Map<string, { file: ChangedFile; reportId: string }>();
@@ -111,32 +135,11 @@ export function conversationFiles(items: readonly TranscriptItem[]) {
       for (const image of item.images ?? []) images.set(image.id, image);
     }
     if ((item.kind === "response" || item.kind === "reasoning") && item.text) {
-      const destinations =
-        fileDestinations.get(item) ?? markdownFileDestinations(item.text);
-      fileDestinations.set(item, destinations);
-      for (const { url, label, image } of destinations) {
-        if (url.startsWith(ATTACHMENT_LINK_PREFIX)) {
-          if (!links.has(url))
-            links.set(url, {
-              kind: "attachment",
-              title: label || "Attachment",
-              target: { uri: url },
-            });
-        } else if (image) {
-          const path = localChatImagePath(url);
-          if (
-            path &&
-            !path.split(/[/\\]/).includes("..") &&
-            /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(path) &&
-            !links.has(path)
-          )
-            links.set(path, {
-              kind: "image",
-              path,
-              title: label || path.split(/[/\\]/).at(-1) || path,
-            });
-        }
-      }
+      const linked =
+        fileDestinations.get(item) ?? linkedMessageFiles(item.text);
+      fileDestinations.set(item, linked);
+      for (const [key, target] of linked)
+        if (!links.has(key)) links.set(key, target);
     }
   }
   return {

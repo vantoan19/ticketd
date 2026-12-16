@@ -251,7 +251,6 @@ export function RightChatSidebar({
   onBackToDetails,
   onToggleMaximize,
   onCloseInspector,
-  onReturnFileFocus,
 }: {
   id: string;
   snapshot: ChatSnapshot;
@@ -277,7 +276,6 @@ export function RightChatSidebar({
   onBackToDetails: () => void;
   onToggleMaximize: () => void;
   onCloseInspector: () => void;
-  onReturnFileFocus: () => boolean;
 }) {
   const { chat, items } = snapshot;
   const { status: gitStatus } = useChatGitStatus(chat);
@@ -413,7 +411,6 @@ export function RightChatSidebar({
     chip.focus({ preventScroll: true });
     return true;
   }, []);
-  const closedFromInspecting = useRef(false);
   const focusComposerOnClose = useRef(false);
   useLayoutEffect(() => {
     const opener = ticketOpener.current;
@@ -845,51 +842,69 @@ export function RightChatSidebar({
       )}
     </div>
   );
+  // File and task tabs share a mounted reader, including unsaved line comments.
+  const reviewingFile = inspecting && selectedMode !== "ticket";
+  function closePanel() {
+    if (inspecting) onCloseInspector();
+    else close();
+  }
+
+  function focusMainComposer() {
+    const target = (
+      drawerHost ?? returnFocus.current?.closest(".chat-layout")
+    )?.querySelector<HTMLTextAreaElement>(
+      ".chat-pane form.chat-composer textarea",
+    );
+    if (target && !target.closest("[inert], [hidden]")) {
+      target.focus({ preventScroll: true });
+      target.setSelectionRange(target.value.length, target.value.length);
+    }
+  }
+
+  const inspector = (
+    <ChatArtifactInspector
+      snapshot={snapshot}
+      store={tabStore}
+      workspace={workspace}
+      besideTicket={besideTicket}
+      compact={compact}
+      maximized={maximized}
+      drawerHost={reviewingFile ? drawerHost : null}
+      openedFromDetails={openedFromDetails}
+      allowFloatingComposer={allowFloatingComposer}
+      {...(canReview !== undefined && { canReview })}
+      composerBridge={composerBridge}
+      selectedMode={selectedMode}
+      onSelectMode={setSelectedMode}
+      scrollPositionsRef={scrollPositionsRef}
+      onBackToDetails={onBackToDetails}
+      onToggleMaximize={onToggleMaximize}
+      onClose={closePanel}
+      onSendReviewClose={() => {
+        if (!reviewingFile) focusComposerOnClose.current = true;
+        onCloseInspector();
+        if (reviewingFile) requestAnimationFrame(focusMainComposer);
+      }}
+    />
+  );
   const content = (
     <>
       {(!inspecting || openedFromDetails) && detailsContent}
       {inspecting && (
         <>
-          {drawerHost && (
+          {drawerHost && !reviewingFile && (
             <SheetTitle className="sr-only">Artifact inspector</SheetTitle>
           )}
-          <ChatArtifactInspector
-            snapshot={snapshot}
-            store={tabStore}
-            workspace={workspace}
-            besideTicket={besideTicket}
-            compact={compact}
-            maximized={maximized}
-            allowFloatingComposer={allowFloatingComposer}
-            {...(canReview !== undefined && { canReview })}
-            composerBridge={composerBridge}
-            selectedMode={selectedMode}
-            onSelectMode={setSelectedMode}
-            scrollPositionsRef={scrollPositionsRef}
-            onBackToDetails={onBackToDetails}
-            onToggleMaximize={onToggleMaximize}
-            onClose={onCloseInspector}
-            onSendReviewClose={() => {
-              focusComposerOnClose.current = true;
-              onCloseInspector();
-            }}
-          />
+          {inspector}
         </>
       )}
     </>
   );
-  return drawerHost ? (
+  return drawerHost && !reviewingFile ? (
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        if (!next) {
-          // ChatsView restores focus for tickets. Only file and task views use
-          // the drawer's file opener.
-          closedFromInspecting.current =
-            inspecting && selectedMode !== "ticket";
-          if (inspecting) onCloseInspector();
-          else close();
-        }
+        if (!next) closePanel();
       }}
     >
       <SheetContent
@@ -953,30 +968,9 @@ export function RightChatSidebar({
         onCloseAutoFocus={(event) => {
           if (focusComposerOnClose.current) {
             focusComposerOnClose.current = false;
-            closedFromInspecting.current = false;
             event.preventDefault();
-            requestAnimationFrame(() => {
-              const target = (
-                drawerHost ?? returnFocus.current?.closest(".chat-layout")
-              )?.querySelector<HTMLTextAreaElement>(
-                ".chat-pane form.chat-composer textarea",
-              );
-              if (target && !target.closest("[inert], [hidden]")) {
-                target.focus({ preventScroll: true });
-                target.setSelectionRange(
-                  target.value.length,
-                  target.value.length,
-                );
-              }
-            });
+            requestAnimationFrame(focusMainComposer);
             return;
-          }
-          if (closedFromInspecting.current) {
-            closedFromInspecting.current = false;
-            if (onReturnFileFocus()) {
-              event.preventDefault();
-              return;
-            }
           }
           if (!previewFromDrawer.current) return;
           previewFromDrawer.current = false;
@@ -998,9 +992,17 @@ export function RightChatSidebar({
   ) : open ? (
     <aside
       id={id}
-      data-chat-sidebar="rail"
+      data-chat-sidebar={drawerHost ? "drawer" : "rail"}
+      data-file-preview-host={reviewingFile ? "" : undefined}
       data-mode={inspecting ? "inspector" : "details"}
-      aria-label={inspecting ? "Artifact inspector" : "Chat details"}
+      role={drawerHost ? "none" : undefined}
+      aria-label={
+        drawerHost
+          ? undefined
+          : inspecting
+            ? "Artifact inspector"
+            : "Chat details"
+      }
     >
       {content}
     </aside>

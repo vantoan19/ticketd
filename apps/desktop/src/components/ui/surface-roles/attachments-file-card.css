@@ -59,6 +59,13 @@
   animation: file-card-fade var(--dur-enter) var(--ease-out) both;
 }
 
+.file-card-excerpt {
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
 img.file-card-still[data-paper] {
   background: var(--sheet);
   box-shadow: var(--shadow-medium);

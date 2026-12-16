@@ -574,6 +574,7 @@
   height: 14px;
 }
 .attachment-report-viewport {
+  position: relative;
   grid-area: 2 / 1;
   min-height: 0;
   overflow: auto;

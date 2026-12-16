@@ -105,7 +105,7 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
 
   const resize = new ResizeObserver(scheduleLayout);
   function scheduleLayout() {
-    if (!animation) animation = requestAnimationFrame(reportLayout);
+    if (!animation) animation = requestAnimationFrame(() => reportLayout());
   }
 
   function countRightEdgeBoxes(body, clientWidth) {
@@ -141,7 +141,7 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     }
   }
 
-  function reportLayout() {
+  function reportLayout(force = false) {
     animation = 0;
     const root = document.documentElement;
     const body = document.body;
@@ -197,7 +197,8 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       width &&
       height &&
       clientWidth &&
-      Object.keys(metrics).some((key) => metrics[key] !== lastMetrics?.[key])
+      (force ||
+        Object.keys(metrics).some((key) => metrics[key] !== lastMetrics?.[key]))
     ) {
       lastMetrics = metrics;
       const { canvasColor, ...dimensions } = metrics;
@@ -516,6 +517,54 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     });
   }
 
+  let savedReadingPosition;
+  let restoringReadingPosition;
+  let restoreTimer;
+  let lastScrolledElement;
+  function stopReadingRestore() {
+    clearTimeout(restoreTimer);
+    restoreTimer = undefined;
+    restoringReadingPosition = undefined;
+  }
+
+  function applyReadingPosition() {
+    if (!restoringReadingPosition) return;
+    const { left, top, width, height, nested } = restoringReadingPosition;
+    window.scrollTo({ left, top, behavior: "instant" });
+    const scroller = nested?.target.deref();
+    if (nested && scroller?.isConnected) {
+      scroller.scrollTo({
+        left: nested.left,
+        top: nested.top,
+        behavior: "instant",
+      });
+      if (
+        scroller.scrollLeft !== nested.left ||
+        scroller.scrollTop !== nested.top
+      )
+        return;
+    }
+    if (
+      window.innerWidth === width &&
+      window.innerHeight === height &&
+      window.scrollX === left &&
+      window.scrollY === top
+    )
+      stopReadingRestore();
+  }
+
+  // Fit may resize the viewport after the pane reopens, but the timer never writes scroll.
+  window.addEventListener("resize", applyReadingPosition);
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (event.isTrusted) stopReadingRestore();
+      },
+      { capture: true, passive: true },
+    );
+  }
+
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (
@@ -528,8 +577,39 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       if (sampleCanvas(document.documentElement)) scheduleLayout();
       return;
     }
+    if (data.type === "measure-layout") {
+      if (animation) cancelAnimationFrame(animation);
+      reportLayout(true);
+      return;
+    }
+    if (data.type === "restore-reading-position") {
+      if (!savedReadingPosition) return;
+      stopReadingRestore();
+      restoringReadingPosition = savedReadingPosition;
+      savedReadingPosition = undefined;
+      restoreTimer = setTimeout(stopReadingRestore, 300);
+      applyReadingPosition();
+      return;
+    }
     if (!Number.isSafeInteger(data.requestId) || data.requestId <= 0) return;
-    if (data.type === "check-location") {
+    if (data.type === "save-reading-position") {
+      const scroller = lastScrolledElement?.deref();
+      savedReadingPosition = restoringReadingPosition ?? {
+        left: window.scrollX,
+        top: window.scrollY,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        nested: scroller?.isConnected
+          ? {
+              target: lastScrolledElement,
+              left: scroller.scrollLeft,
+              top: scroller.scrollTop,
+            }
+          : undefined,
+      };
+      stopReadingRestore();
+      send("reading-position-saved", { requestId: data.requestId });
+    } else if (data.type === "check-location") {
       const path = pagePath(location.pathname);
       send("location-confirmed", {
         requestId: data.requestId,
@@ -688,7 +768,15 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
   prefersDark.addEventListener("change", scheduleLayout);
   forcedColors.addEventListener("change", scheduleLayout);
   window.addEventListener("resize", scheduleLayout);
-  window.addEventListener("scroll", scheduleLayout, true);
+  window.addEventListener(
+    "scroll",
+    (event) => {
+      if (event.target instanceof Element && !findElements.has(event.target))
+        lastScrolledElement = new WeakRef(event.target);
+      scheduleLayout();
+    },
+    true,
+  );
   new MutationObserver((changes) => {
     const authored = changes.filter(({ target }) => !findElements.has(target));
     if (

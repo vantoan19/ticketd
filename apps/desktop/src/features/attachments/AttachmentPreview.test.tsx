@@ -879,13 +879,19 @@ test("an HTML preview offers a retry when the frame never responds", async () =>
     );
     await act(async () => {});
     expect(screen.getByLabelText("Report: E2E report")).toBeTruthy();
+    const viewport = screen.getByRole("region", { name: "HTML page viewport" });
 
     await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(within(viewport).getByRole("alert")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await act(async () => {});
+    expect(
+      within(viewport).getByRole("status", { name: "Loading preview" }),
+    ).toBeTruthy();
     const frame = screen.getByLabelText("Report: E2E report");
     expect(frame.getAttribute("src")).toBe(refreshed.url);
     reportMessage(frame, { type: "location", path: "index.html" }, refreshed);
+    reportMetrics(frame, refreshed);
 
     await act(() => vi.advanceTimersByTimeAsync(45_000));
     expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
@@ -915,6 +921,20 @@ function reportMessage(
       origin: session.origin,
       source: frame.contentWindow,
     }),
+  );
+}
+
+function reportMetrics(frame: HTMLElement, session: HtmlPreviewSession) {
+  reportMessage(
+    frame,
+    {
+      type: "metrics",
+      width: 800,
+      height: 600,
+      viewportWidth: 800,
+      clientWidth: 800,
+    },
+    session,
   );
 }
 
@@ -969,6 +989,7 @@ test.each([
         },
         initial,
       );
+      reportMetrics(frame, initial);
 
       await act(() => vi.advanceTimersByTimeAsync(45_000));
       expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
@@ -1365,8 +1386,10 @@ test.each([
         onRetry={vi.fn()}
       />,
     );
-    const frame = await screen.findByLabelText("Report: E2E report");
+    const frame =
+      await screen.findByLabelText<HTMLIFrameElement>("Report: E2E report");
     reportMessage(frame, { type: "location", path: "index.html" });
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
     const metrics = (
       width: number,
       viewportWidth: number,
@@ -1383,12 +1406,21 @@ test.each([
     metrics(1680, 1168, 0);
     if (measureExpandedWidth) metrics(1680, 1680, 0);
     expect(frame.style.width).toBe("1680px");
+    const page = frame.parentElement;
+    expect(page?.style.width).toBe("1168px");
 
     metrics(1680, 1680, 1);
     expect(frame.style.width).toBe("1168px");
+    expect(frame.style.opacity).toBe("0");
+    expect(page?.style.width).toBe("1168px");
+    expect(post).toHaveBeenCalledWith(
+      { type: "measure-layout", nonce: reportSession.nonce },
+      reportSession.origin,
+    );
     metrics(naturalWidth, 1168, 1);
     metrics(naturalWidth, naturalWidth, 1);
     expect(frame.style.width).toBe(`${naturalWidth}px`);
+    expect(frame.style.opacity).toBe("");
     expect(
       screen.getByRole("button", { name: "Actual size (100%)" }).textContent,
     ).toBe(zoom);
@@ -1755,6 +1787,7 @@ test("retrying a failed ZIP page keeps the page selector and reopens that path",
     expect(frame.getAttribute("src")).toBe(refreshed.url);
     expect(open).toHaveBeenCalledTimes(2);
     reportMessage(frame, { type: "location", path }, refreshed);
+    reportMetrics(frame, refreshed);
     await act(() => vi.advanceTimersByTimeAsync(45_000));
     expect(screen.getByLabelText("Report: E2E report")).toBe(frame);
   } finally {
