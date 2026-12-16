@@ -441,7 +441,7 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
     host.trigger_target_usage(UsageTarget::codex(work));
     let (_, old_work) = usage_rx.recv().await.unwrap();
     // Opening Settings reuses the named and system version checks.
-    assert!(chats.codex_installation_info().await.is_some());
+    assert!(chats.codex_installation_info().await.unwrap().is_some());
     assert_eq!(adapter.installs.load(Ordering::Relaxed), 1);
 
     let forcing = {

@@ -34,7 +34,7 @@ pub struct CodexInstallation {
 pub async fn codex_installation(
     bridge: State<'_, ChatBridge>,
     installed_version: Option<String>,
-) -> CodexInstallation {
+) -> Result<CodexInstallation, crate::chats::ChatFailure> {
     let managed = ManagedCodex::local();
     let recommended_version = managed
         .as_ref()
@@ -46,7 +46,7 @@ pub async fn codex_installation(
         && let Some(Installations {
             system: Inspection::Installed { executable, .. },
             named: Inspection::Incompatible { version, .. },
-        }) = bridge.chats().codex_installation_info().await
+        }) = bridge.chats().codex_installation_info().await?
         && managed_executable.as_ref() != Some(&executable)
     {
         named_fallback = true;
@@ -54,12 +54,12 @@ pub async fn codex_installation(
             update = ManagedCodex::check_update(version.as_deref());
         }
     }
-    CodexInstallation {
+    Ok(CodexInstallation {
         recommended_version,
         managed_executable: managed_executable.map(|path| path.display().to_string()),
         named_fallback,
         update,
-    }
+    })
 }
 
 #[derive(Serialize)]
