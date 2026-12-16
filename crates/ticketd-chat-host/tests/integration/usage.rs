@@ -183,6 +183,42 @@ async fn a_new_login_check_clears_an_earlier_auth_failure_and_leaves_usage_due()
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_the_latest_usage_result_can_revoke_a_login() {
+    let (_dir, host, mut reads, _) = setup_host();
+    let mut updates = host.subscribe_usage();
+    let mut first = Box::pin(host.read_usage("codex"));
+    assert_waiting(first.as_mut());
+    let old_probe = reads.recv().await.unwrap();
+    let mut follow_up = Box::pin(host.force_read_usage("codex"));
+    assert_waiting(follow_up.as_mut());
+
+    reply(old_probe, HarnessUsage::empty(UsageState::SignedOut));
+    reply(reads.recv().await.unwrap(), reported(20));
+    let newer = follow_up.await.unwrap();
+    assert_eq!(first.await.unwrap().state, UsageState::Unavailable);
+    let older = updates.recv().await.unwrap();
+    assert_eq!(older.usage.state, UsageState::SignedOut);
+    assert!(!host.usage_login_is_current(&older));
+    assert_eq!(host.invalidate_current_usage_login(&older), None);
+    assert_eq!(host.cached_usage("codex").unwrap().read_at, newer.read_at);
+
+    let mut read = Box::pin(host.force_read_usage("codex"));
+    assert_waiting(read.as_mut());
+    reply(
+        reads.recv().await.unwrap(),
+        HarnessUsage::empty(UsageState::SignedOut),
+    );
+    assert_eq!(read.await.unwrap().state, UsageState::SignedOut);
+    let _reported = updates.recv().await.unwrap();
+    let signed_out = updates.recv().await.unwrap();
+    assert_eq!(
+        host.invalidate_current_usage_login(&signed_out),
+        Some(signed_out.generation + 1)
+    );
+    assert!(host.cached_usage("codex").is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn usage_snapshot_subscribes_only_to_readings_it_does_not_cover() {
     let (_dir, host, mut reads, _) = setup_host();
     let mut lagging = host.subscribe_usage();

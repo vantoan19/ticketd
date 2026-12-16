@@ -3625,7 +3625,7 @@ impl Chats {
             match host.resume(chat_id, ResumeMode::NativeIfIdle).await {
                 Err(HostError::Working) => {
                     return Err(failed(
-                        "The current turn is still running. Check again after it finishes.",
+                        "This Chat still has work running. Check again after it finishes.",
                     ));
                 }
                 result => result?,

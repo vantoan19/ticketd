@@ -3324,9 +3324,12 @@ impl Supervisor {
             let _ = reply.send(Err(HostError::Busy));
             return;
         }
-        if mode == ResumeMode::NativeIfIdle && self.live().activity != Activity::Idle {
-            let _ = reply.send(Err(HostError::Working));
-            return;
+        if mode == ResumeMode::NativeIfIdle {
+            let live = self.live();
+            if live.activity != Activity::Idle || live.background_tasks > 0 {
+                let _ = reply.send(Err(HostError::Working));
+                return;
+            }
         }
         if let Err(error) = self.chat_for_resume() {
             let _ = reply.send(Err(error.into()));

@@ -9637,6 +9637,23 @@ mod background {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn native_recovery_leaves_a_background_terminal_running() {
+        let f = running(&[("terminal", BackgroundTaskKind::Command)]).await;
+        assert_eq!(f.live().await.activity, Activity::Idle);
+        assert!(matches!(
+            f.host.resume(&f.chat.id, ResumeMode::NativeIfIdle).await,
+            Err(HostError::Working)
+        ));
+        assert_eq!(f.live().await.background_tasks, 1);
+        assert!(stops(&f).is_empty());
+        assert!(!closed(&f));
+
+        f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
+        assert_eq!(stops(&f), ["terminal"]);
+        assert!(closed(&f));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn send_is_not_held_back_while_monitoring() {
         let f = running(&[("sh", BackgroundTaskKind::Command)]).await;
         f.send("another thing").await;

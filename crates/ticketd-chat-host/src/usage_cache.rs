@@ -57,10 +57,21 @@ pub struct HarnessUsageUpdate {
     pub generation: u64,
     #[serde(skip)]
     login_epoch: u64,
+    #[serde(skip)]
+    observation: u64,
     pub usage: HarnessUsage,
     /// Last successful reading if the latest failure confirmed the same identity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<HarnessUsage>,
+}
+
+impl HarnessUsageUpdate {
+    fn target(&self) -> UsageTarget {
+        UsageTarget {
+            harness_id: self.harness_id,
+            account_id: self.account_id,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -73,12 +84,19 @@ struct CachedEntry {
 }
 
 impl CachedEntry {
-    fn update(&self, target: UsageTarget, generation: u64, now: Instant) -> HarnessUsageUpdate {
+    fn update(
+        &self,
+        target: UsageTarget,
+        generation: u64,
+        observation: u64,
+        now: Instant,
+    ) -> HarnessUsageUpdate {
         HarnessUsageUpdate {
             harness_id: target.harness_id,
             account_id: target.account_id,
             generation,
             login_epoch: self.login_epoch,
+            observation,
             usage: self.usage.clone(),
             previous: self
                 .previous
@@ -109,12 +127,14 @@ struct QueuedProbe {
 struct ProbeResult {
     usage: HarnessUsage,
     login_epoch: u64,
+    observation: u64,
 }
 
 #[derive(Default)]
 struct UsageSlot {
     generation: u64,
     login_epoch: u64,
+    observation: u64,
     cached: Option<CachedEntry>,
     active: Option<ActiveProbe>,
     queued: Option<QueuedProbe>,
@@ -128,6 +148,25 @@ enum UsageExecutable {
 }
 
 impl UsageSlot {
+    fn matches_observation(&self, update: &HarnessUsageUpdate) -> bool {
+        self.cached.is_some()
+            && self.generation == update.generation
+            && self.login_epoch == update.login_epoch
+            && self.observation == update.observation
+    }
+
+    fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.cached = None;
+        if self.executable.is_some() {
+            self.executable = Some(UsageExecutable::Invalidated);
+        }
+        if let Some(queued) = self.queued.as_mut() {
+            // The queued probe has not started yet, so it will observe the new state.
+            queued.generation = self.generation;
+        }
+    }
+
     fn is_current(&self, active: &ActiveProbe) -> bool {
         active.generation == self.generation && active.login_epoch == self.login_epoch
     }
@@ -174,6 +213,7 @@ impl UsageSlot {
             } else {
                 backoff_for_streak(failure_streak)
             };
+        self.observation = self.observation.wrapping_add(1);
         self.cached = Some(CachedEntry {
             usage,
             login_epoch,
@@ -272,13 +312,21 @@ impl UsageCache {
     }
 
     pub(crate) fn login_is_current(&self, update: &HarnessUsageUpdate) -> bool {
-        let key = UsageTarget {
-            harness_id: update.harness_id,
-            account_id: update.account_id,
-        };
-        self.slots().get(&key).is_some_and(|slot| {
-            slot.generation == update.generation && slot.login_epoch == update.login_epoch
-        })
+        self.slots()
+            .get(&update.target())
+            .is_some_and(|slot| slot.matches_observation(update))
+    }
+
+    pub(crate) fn invalidate_current_login(&self, update: &HarnessUsageUpdate) -> Option<u64> {
+        if !is_login_failure(update.usage.state) {
+            return None;
+        }
+        let mut slots = self.slots();
+        let slot = slots
+            .get_mut(&update.target())
+            .filter(|slot| slot.matches_observation(update))?;
+        slot.invalidate();
+        Some(slot.generation)
     }
 
     pub(crate) fn cached_all(&self) -> Vec<HarnessUsageUpdate> {
@@ -302,7 +350,7 @@ impl UsageCache {
             .filter_map(|(&harness_id, slot)| {
                 slot.cached
                     .as_ref()
-                    .map(|entry| entry.update(harness_id, slot.generation, now))
+                    .map(|entry| entry.update(harness_id, slot.generation, slot.observation, now))
             })
             .collect()
     }
@@ -363,15 +411,7 @@ impl UsageCache {
     pub(crate) fn invalidate(&self, key: UsageTarget) {
         let mut slots = self.slots();
         if let Some(slot) = slots.get_mut(&key) {
-            slot.generation = slot.generation.wrapping_add(1);
-            slot.cached = None;
-            if slot.executable.is_some() {
-                slot.executable = Some(UsageExecutable::Invalidated);
-            }
-            if let Some(queued) = slot.queued.as_mut() {
-                // The queued probe has not started yet, so it will observe the new state.
-                queued.generation = slot.generation;
-            }
+            slot.invalidate();
         }
     }
 
@@ -446,10 +486,10 @@ impl UsageCache {
             .and_then(|result| (*result).clone())
             .filter(|result| {
                 !is_login_failure(result.usage.state)
-                    || self
-                        .slots()
-                        .get(&key)
-                        .is_some_and(|slot| slot.login_epoch == result.login_epoch)
+                    || self.slots().get(&key).is_some_and(|slot| {
+                        slot.login_epoch == result.login_epoch
+                            && slot.observation == result.observation
+                    })
             })
             .map(|result| result.usage)
             .unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable))
@@ -577,7 +617,9 @@ impl UsageCache {
                 {
                     slot.record(usage.clone(), login_epoch, now);
                     if let Some(entry) = &slot.cached {
-                        let _ = self.updates.send(entry.update(key, generation, now));
+                        let _ =
+                            self.updates
+                                .send(entry.update(key, generation, slot.observation, now));
                     }
                     usage
                 } else {
@@ -586,6 +628,7 @@ impl UsageCache {
                 let _ = result_tx.send(Some(ProbeResult {
                     usage: result,
                     login_epoch,
+                    observation: slot.observation,
                 }));
                 if let Some(queued) = slot.queued.take() {
                     slot.active = Some(ActiveProbe {

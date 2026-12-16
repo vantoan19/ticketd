@@ -65,19 +65,20 @@ impl LiveProfiles {
         &mut self,
         running: HashSet<String>,
         read_profile: impl Fn(&str) -> Result<Option<Uuid>, ticketd_core::Error>,
-    ) {
+    ) -> bool {
         let mut profiles = HashSet::new();
         for id in &running {
             match read_profile(id) {
                 Ok(profile) => profiles.extend(profile),
                 Err(ticketd_core::Error::ChatNotFound(_)) => {}
-                Err(_) => return,
+                Err(_) => return false,
             }
         }
         *self = Self {
             chats: running,
             profiles,
         };
+        true
     }
 }
 
@@ -565,19 +566,20 @@ impl Chats {
             account_id: update.account_id,
         };
         let mut entries = lock(&self.readiness.entries);
-        if !host.usage_login_is_current(update) {
-            return false;
-        }
         if let Some(entry) = entries.get_mut(&target)
             && let Some((previous, _)) = &entry.checked
             && previous.status == HarnessState::Ready
         {
+            let Some(generation) = host.invalidate_current_usage_login(update) else {
+                return false;
+            };
             let mut status = previous.clone();
-            self.reset_readiness(target, entry, false, false);
+            self.clear_readiness_entry(target, entry, false, false);
+            self.publish_readiness_invalidation(target, false);
             status.status = login;
             status.usable = false;
             status.word = status.status.word();
-            status.usage_generation = host.target_usage_generation(target);
+            status.usage_generation = generation;
             entry.checked = Some((status.clone(), Instant::now() + RETRY_DELAY));
             let _ = self.readiness.updates.send(HarnessReadiness::observation(
                 target,
@@ -585,11 +587,27 @@ impl Chats {
                 false,
             ));
             self.wake_usage();
+            true
+        } else {
+            host.usage_login_is_current(update)
         }
-        true
     }
 
     fn reset_readiness(&self, target: UsageTarget, entry: &mut Entry, paused: bool, removed: bool) {
+        self.clear_readiness_entry(target, entry, paused, removed);
+        if let Some(host) = self.started_host() {
+            host.invalidate_target_usage(target);
+        }
+        self.publish_readiness_invalidation(target, removed);
+    }
+
+    fn clear_readiness_entry(
+        &self,
+        target: UsageTarget,
+        entry: &mut Entry,
+        paused: bool,
+        removed: bool,
+    ) {
         *entry = Entry {
             generation: entry.generation.wrapping_add(1),
             paused,
@@ -597,9 +615,9 @@ impl Chats {
             ..Entry::default()
         };
         lock(&self.usage_bindings).remove(&target);
-        if let Some(host) = self.started_host() {
-            host.invalidate_target_usage(target);
-        }
+    }
+
+    fn publish_readiness_invalidation(&self, target: UsageTarget, removed: bool) {
         let _ = self
             .readiness
             .updates
@@ -673,27 +691,33 @@ impl Chats {
         catalog
     }
 
-    fn eligible_profiles(&self, host: &ChatHost) -> Option<HashSet<Uuid>> {
-        let (profiles, default) = self.account_catalog(host)?;
+    fn eligible_profiles(&self, host: &ChatHost) -> (HashSet<Uuid>, bool) {
+        let Some((profiles, default)) = self.account_catalog(host) else {
+            return (HashSet::new(), true);
+        };
         if profiles.is_empty() {
-            return Some(HashSet::new());
+            return (HashSet::new(), false);
         }
         let mut eligible = lock(&self.readiness.viewed).clone();
         eligible.extend(default);
         let running = host.running_chat_ids();
         let mut live = lock(&self.readiness.live_profiles);
+        let mut retry = false;
         if running.is_empty() {
             *live = LiveProfiles::default();
-        } else if live.chats != running
-            && let Ok(workspace) = self.workspace()
-        {
-            live.refresh(running, |id| {
-                Ok(workspace.chat(id)?.codex_account.map(|account| account.id))
+        } else if live.chats != running {
+            retry = !self.workspace().is_ok_and(|workspace| {
+                live.refresh(running, |id| {
+                    Ok(workspace.chat(id)?.codex_account.map(|account| account.id))
+                })
             });
+            if !retry {
+                self.wake_usage();
+            }
         }
         eligible.extend(&live.profiles);
         eligible.retain(|id| profiles.contains(id));
-        Some(eligible)
+        (eligible, retry)
     }
 
     pub(crate) fn ready_usage_targets(&self, host: &ChatHost) -> Vec<UsageTarget> {
@@ -701,7 +725,7 @@ impl Chats {
         if self.force_refreshing() {
             return Vec::new();
         }
-        let eligible = self.eligible_profiles(host).unwrap_or_default();
+        let (eligible, _) = self.eligible_profiles(host);
         lock(&self.usage_bindings)
             .iter()
             .filter_map(|(&target, binding)| {
@@ -715,11 +739,10 @@ impl Chats {
         let host = self.started_host()?;
         host.serving().ok()?;
         self.check_codex_installation(&host);
-        let eligible = self.eligible_profiles(&host);
+        let (eligible, retry) = self.eligible_profiles(&host);
         let mut entries = lock(&self.readiness.entries);
         let now = Instant::now();
-        let mut next = eligible.is_none().then_some(now + RETRY_DELAY);
-        let eligible = eligible.unwrap_or_default();
+        let mut next = retry.then_some(now + RETRY_DELAY);
         for descriptor in self.catalog() {
             let system = UsageTarget::system(descriptor.key.as_str());
             let accounts = eligible

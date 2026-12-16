@@ -1030,6 +1030,11 @@ impl ChatHost {
         self.inner.usage_cache.login_is_current(update)
     }
 
+    /// Invalidates usage only if this sign-in failure is still the latest observation.
+    pub fn invalidate_current_usage_login(&self, update: &HarnessUsageUpdate) -> Option<u64> {
+        self.inner.usage_cache.invalidate_current_login(update)
+    }
+
     /// A snapshot and the updates that follow it. Attaching never starts a harness.
     pub async fn attach(&self, chat_id: &str) -> Result<(ChatView, Subscription), HostError> {
         self.attach_with_history(chat_id, None, false).await
