@@ -173,16 +173,18 @@ where
             event = updates.recv() => {
                 match event {
                     Ok(update) => {
-                        chats.observe_usage_login(&host, &update);
+                        if chats.accept_usage_update(&host, &update) {
+                            emit(update);
+                        }
                         chats.notify_usage_activity();
-                        emit(update);
                     }
                     Err(RecvError::Lagged(_)) => {
                         let (snapshot, following) = host.usage_snapshot_and_updates();
                         updates = following;
                         for update in snapshot {
-                            chats.observe_usage_login(&host, &update);
-                            emit(update);
+                            if chats.accept_usage_update(&host, &update) {
+                                emit(update);
+                            }
                         }
                         chats.notify_usage_activity();
                     }
@@ -469,13 +471,22 @@ mod tests {
             .find(|status| status.id == "codex")
             .unwrap();
         assert_eq!(checked.status, HarnessState::Ready);
-
-        reply(older, HarnessUsage::empty(UsageState::SignedOut));
-        read.await.unwrap();
+        let host = chats.started_usage_host().unwrap();
         assert_eq!(
-            observed.recv().await.unwrap().generation,
-            checked.usage_generation
+            host.usage_due_harnesses(&["codex"], Instant::now()),
+            ["codex"]
         );
+
+        reply(
+            older,
+            HarnessUsage {
+                read_at: Some(10),
+                ..HarnessUsage::empty(UsageState::SignedOut)
+            },
+        );
+        assert_eq!(read.await.unwrap().state, UsageState::Unavailable);
+        assert!(chats.cached_usages().is_empty());
+        assert!(observed.try_recv().is_err());
         assert!(
             chats
                 .harnesses()
@@ -484,6 +495,23 @@ mod tests {
                 .iter()
                 .any(|status| status.id == "codex" && status.status == HarnessState::Ready)
         );
+
+        let fresh = tokio::spawn({
+            let chats = chats.clone();
+            async move { chats.read_usage("codex", false).await.unwrap() }
+        });
+        reply(
+            pending.recv().await.unwrap(),
+            HarnessUsage {
+                read_at: Some(20),
+                ..HarnessUsage::empty(UsageState::SignedOut)
+            },
+        );
+        assert_eq!(fresh.await.unwrap().state, UsageState::SignedOut);
+        let accepted = observed.recv().await.unwrap();
+        assert_eq!(accepted.generation, checked.usage_generation);
+        assert_eq!(accepted.usage.state, UsageState::SignedOut);
+        assert_eq!(accepted.usage.read_at, Some(20));
         scheduler.abort();
     }
 

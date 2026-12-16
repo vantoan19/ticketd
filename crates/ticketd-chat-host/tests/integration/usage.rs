@@ -162,6 +162,27 @@ async fn a_skipped_probe_leaves_the_first_bound_usage_read_due() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_new_login_check_clears_an_earlier_auth_failure_and_leaves_usage_due() {
+    let (_dir, host, mut reads, _) = setup_host();
+    let target = UsageTarget::system("codex");
+    let mut updates = host.subscribe_usage();
+    let mut read = Box::pin(host.read_usage("codex"));
+    assert_waiting(read.as_mut());
+    reply(
+        reads.recv().await.unwrap(),
+        HarnessUsage::empty(UsageState::SignedOut),
+    );
+    let queued = updates.recv().await.unwrap();
+    assert_eq!(queued.usage.state, UsageState::SignedOut);
+    host.confirm_usage_login(target);
+
+    assert_eq!(read.await.unwrap().state, UsageState::Unavailable);
+    assert!(!host.usage_login_is_current(&queued));
+    assert!(host.cached_usages().is_empty());
+    assert_eq!(host.due_usage_targets(&[target], Instant::now()), [target]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn usage_snapshot_subscribes_only_to_readings_it_does_not_cover() {
     let (_dir, host, mut reads, _) = setup_host();
     let mut lagging = host.subscribe_usage();

@@ -94,14 +94,21 @@ impl CachedEntry {
 struct ActiveProbe {
     is_forced: bool,
     generation: u64,
-    result: watch::Receiver<Option<HarnessUsage>>,
+    login_epoch: u64,
+    result: watch::Receiver<Option<ProbeResult>>,
 }
 
 struct QueuedProbe {
     is_forced: bool,
     generation: u64,
-    result_tx: watch::Sender<Option<HarnessUsage>>,
-    result_rx: watch::Receiver<Option<HarnessUsage>>,
+    result_tx: watch::Sender<Option<ProbeResult>>,
+    result_rx: watch::Receiver<Option<ProbeResult>>,
+}
+
+#[derive(Clone)]
+struct ProbeResult {
+    usage: HarnessUsage,
+    login_epoch: u64,
 }
 
 #[derive(Default)]
@@ -121,10 +128,14 @@ enum UsageExecutable {
 }
 
 impl UsageSlot {
+    fn is_current(&self, active: &ActiveProbe) -> bool {
+        active.generation == self.generation && active.login_epoch == self.login_epoch
+    }
+
     fn has_current_probe(&self) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|active| active.generation == self.generation)
+            .is_some_and(|active| self.is_current(active))
             || self
                 .queued
                 .as_ref()
@@ -173,6 +184,10 @@ impl UsageSlot {
     }
 }
 
+fn is_login_failure(state: UsageState) -> bool {
+    matches!(state, UsageState::SignedOut | UsageState::IdentityUnknown)
+}
+
 pub(crate) fn backoff_for_streak(streak: u32) -> Duration {
     let shift = streak.saturating_sub(1).min(4);
     let secs = USAGE_FAILURE_BACKOFF_INITIAL
@@ -200,11 +215,11 @@ fn next_success_delay(usage: &HarnessUsage) -> Duration {
 
 enum ReadPlan {
     Hit(HarnessUsage),
-    Wait(watch::Receiver<Option<HarnessUsage>>),
+    Wait(watch::Receiver<Option<ProbeResult>>),
     Spawn {
         generation: u64,
-        result_tx: watch::Sender<Option<HarnessUsage>>,
-        result_rx: watch::Receiver<Option<HarnessUsage>>,
+        result_tx: watch::Sender<Option<ProbeResult>>,
+        result_rx: watch::Receiver<Option<ProbeResult>>,
     },
 }
 
@@ -247,6 +262,13 @@ impl UsageCache {
         let mut slots = self.slots();
         let slot = slots.entry(key).or_default();
         slot.login_epoch = slot.login_epoch.wrapping_add(1);
+        if slot
+            .cached
+            .as_ref()
+            .is_some_and(|entry| is_login_failure(entry.usage.state))
+        {
+            slot.cached = None;
+        }
     }
 
     pub(crate) fn login_is_current(&self, update: &HarnessUsageUpdate) -> bool {
@@ -421,7 +443,15 @@ impl UsageCache {
         rx.wait_for(Option::is_some)
             .await
             .ok()
-            .and_then(|usage| (*usage).clone())
+            .and_then(|result| (*result).clone())
+            .filter(|result| {
+                !is_login_failure(result.usage.state)
+                    || self
+                        .slots()
+                        .get(&key)
+                        .is_some_and(|slot| slot.login_epoch == result.login_epoch)
+            })
+            .map(|result| result.usage)
             .unwrap_or_else(|| HarnessUsage::empty(UsageState::Unavailable))
     }
 
@@ -440,7 +470,7 @@ impl UsageCache {
                 return ReadPlan::Hit(entry.usage.clone());
             }
             if let Some(active) = slot.active.as_ref() {
-                if active.generation == slot.generation {
+                if slot.is_current(active) {
                     return ReadPlan::Wait(active.result.clone());
                 }
                 return ReadPlan::Wait(Self::queue_follow_up(slot, false));
@@ -449,6 +479,7 @@ impl UsageCache {
             slot.active = Some(ActiveProbe {
                 is_forced: false,
                 generation: slot.generation,
+                login_epoch: slot.login_epoch,
                 result: result_rx.clone(),
             });
             return ReadPlan::Spawn {
@@ -460,7 +491,7 @@ impl UsageCache {
 
         // Forced read: bypass TTL and backoff.
         if let Some(active) = slot.active.as_ref() {
-            if active.is_forced && active.generation == slot.generation && slot.queued.is_none() {
+            if active.is_forced && slot.is_current(active) && slot.queued.is_none() {
                 return ReadPlan::Wait(active.result.clone());
             }
             return ReadPlan::Wait(Self::queue_follow_up(slot, true));
@@ -470,6 +501,7 @@ impl UsageCache {
         slot.active = Some(ActiveProbe {
             is_forced: true,
             generation: slot.generation,
+            login_epoch: slot.login_epoch,
             result: result_rx.clone(),
         });
         ReadPlan::Spawn {
@@ -479,7 +511,7 @@ impl UsageCache {
         }
     }
 
-    fn queue_follow_up(slot: &mut UsageSlot, force: bool) -> watch::Receiver<Option<HarnessUsage>> {
+    fn queue_follow_up(slot: &mut UsageSlot, force: bool) -> watch::Receiver<Option<ProbeResult>> {
         if let Some(queued) = slot.queued.as_mut()
             && queued.generation == slot.generation
         {
@@ -503,14 +535,19 @@ impl UsageCache {
         key: UsageTarget,
         adapter: Arc<dyn HarnessAdapter>,
         mut generation: u64,
-        mut result_tx: watch::Sender<Option<HarnessUsage>>,
+        mut result_tx: watch::Sender<Option<ProbeResult>>,
     ) {
         loop {
             let (executable, login_epoch) = {
-                let slots = self.slots();
+                let mut slots = self.slots();
                 slots
-                    .get(&key)
-                    .map(|slot| (slot.executable.clone(), slot.login_epoch))
+                    .get_mut(&key)
+                    .map(|slot| {
+                        if let Some(active) = &mut slot.active {
+                            active.login_epoch = slot.login_epoch;
+                        }
+                        (slot.executable.clone(), slot.login_epoch)
+                    })
                     .unwrap_or_default()
             };
             let usage = match executable {
@@ -536,6 +573,7 @@ impl UsageCache {
                 let slot = slots.entry(key).or_default();
                 let result = if generation == slot.generation
                     && let Some(usage) = usage
+                    && (login_epoch == slot.login_epoch || !is_login_failure(usage.state))
                 {
                     slot.record(usage.clone(), login_epoch, now);
                     if let Some(entry) = &slot.cached {
@@ -545,11 +583,15 @@ impl UsageCache {
                 } else {
                     HarnessUsage::empty(UsageState::Unavailable)
                 };
-                let _ = result_tx.send(Some(result));
+                let _ = result_tx.send(Some(ProbeResult {
+                    usage: result,
+                    login_epoch,
+                }));
                 if let Some(queued) = slot.queued.take() {
                     slot.active = Some(ActiveProbe {
                         is_forced: queued.is_forced,
                         generation: queued.generation,
+                        login_epoch: slot.login_epoch,
                         result: queued.result_rx,
                     });
                     Some((queued.generation, queued.result_tx))
