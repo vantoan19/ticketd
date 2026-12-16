@@ -94,7 +94,11 @@ describe("the desktop Chat client", () => {
       }),
     );
     await client.signInToCodex("retry", () => {}, undefined, account);
-    expect(invoke.mock.calls.at(-1)?.[1]).not.toHaveProperty("restoreChatId");
+    expect(invoke).toHaveBeenLastCalledWith("codex_sign_in", {
+      attempt: "retry",
+      progress: expect.anything(),
+      accountId: account,
+    });
   });
 
   it("returns the accounts with pending credential cleanup", async () => {
