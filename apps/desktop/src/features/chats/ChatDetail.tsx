@@ -564,8 +564,10 @@ function createInspectorComposerBridge() {
     setting,
     value,
   ) => handlers!.onChangeSetting(setting, value);
+  const inputRef: InspectorComposerBridgeStore["inputRef"] = { current: null };
   return {
     store: {
+      inputRef,
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -771,7 +773,9 @@ function Conversation({
   const recovery = useCodexSignIn(async () => {
     await client.checkAgain(id);
     setAccountReady(true);
-    messageBox.current?.focus({ preventScroll: true });
+    const activeInput =
+      composerBridge?.store.inputRef.current ?? messageBox.current;
+    activeInput?.focus({ preventScroll: true });
   });
   const recoverAccount =
     recovery.busy ||

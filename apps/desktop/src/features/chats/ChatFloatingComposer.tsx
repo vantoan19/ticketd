@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { UserRound } from "lucide-react";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -66,6 +67,7 @@ export type InspectorComposerBridge = {
 };
 
 export type InspectorComposerBridgeStore = {
+  inputRef: RefObject<HTMLTextAreaElement | null>;
   subscribe: (listener: () => void) => () => void;
   snapshot: () => InspectorComposerBridge | null;
 };
@@ -91,7 +93,8 @@ export function FloatingComposerPill({
     bridgeStore?.subscribe ?? noopSubscribe,
     bridgeStore?.snapshot ?? nullSnapshot,
   );
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const localInput = useRef<HTMLTextAreaElement>(null);
+  const inputRef = bridgeStore?.inputRef ?? localInput;
   const retryRef = useRef<(() => void) | null>(null);
   const [localFailure, setLocalFailure] = useState<ChatFailureNotice | null>(
     null,
@@ -103,7 +106,7 @@ export function FloatingComposerPill({
   useEffect(() => {
     if (quotes.length > quoteCount.current) inputRef.current?.focus();
     quoteCount.current = quotes.length;
-  }, [quotes.length]);
+  }, [inputRef, quotes.length]);
   const { items: draftFiles } = useSyncExternalStore(
     draft.subscribe,
     draft.snapshot,
