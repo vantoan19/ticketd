@@ -29,6 +29,8 @@ import {
 type Children = { children?: React.ReactNode; className?: string };
 
 export type MenuItemProps = Children & {
+  "aria-label"?: string;
+  "aria-description"?: string;
   onSelect?: (event: Event) => void;
   disabled?: boolean;
   /** Why a disabled row is unavailable, on a 12/16 line under its label. */
@@ -57,7 +59,11 @@ export type MenuParts = {
     Children & { value: string; onValueChange?: (value: string) => void }
   >;
   RadioItem: React.ComponentType<
-    Children & { value: string; disabled?: boolean }
+    Children & {
+      value: string;
+      disabled?: boolean;
+      onSelect?: (event: Event) => void;
+    }
   >;
   Label: React.ComponentType<Children>;
   Separator: React.ComponentType<{ className?: string }>;

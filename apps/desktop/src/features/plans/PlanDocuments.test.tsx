@@ -293,7 +293,7 @@ test("right-clicking a Document opens its menu with the ⋯ rows plus Open and C
     within(menu)
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
-  ).toEqual(["Open↵", "Copy Markdown link", "Set as spec", "Remove from Plan"]);
+  ).toEqual(["Open↵", "Set as spec", "Copy Markdown link", "Remove from Plan"]);
   expect(row.getAttribute("data-ctx-target")).toBe("row");
   fireEvent.click(
     within(menu).getByRole("menuitem", { name: "Copy Markdown link" }),

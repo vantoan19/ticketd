@@ -320,7 +320,7 @@ function InboxRowMenu({
             Snooze
             <Shortcut>{shortcutLabel("inbox-remind")}</Shortcut>
           </SubTrigger>
-          <SubContent indicators>
+          <SubContent>
             {snoozeChoices.map((choice) => (
               <Item key={choice.value} onSelect={() => onSnooze(choice.value)}>
                 {choice.value === "tomorrow" ? (

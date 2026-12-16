@@ -579,9 +579,10 @@ function AppContent() {
     project: string | null;
   } | null>(null);
   const seedCount = useRef(0);
+  const newTicketBlocked = editingBlockedReason(workspaceProblem);
   useEffect(() => {
     setNewTicketHandler((seed) => {
-      if (editingBlockedReason(workspaceProblem)) return;
+      if (newTicketBlocked) return;
       void (async () => {
         let project = seed.project ?? null;
         if (!project && seed.reference)
@@ -595,9 +596,9 @@ function AppContent() {
         setCreateSeed({ key: seedCount.current, body: seed.body, project });
         setCreating(true);
       })();
-    });
+    }, newTicketBlocked);
     return () => setNewTicketHandler(null);
-  }, [workspaceProblem]);
+  }, [newTicketBlocked]);
   // C opens New ticket over the current view, unless typing or another
   // dialog or menu has the keys (P18).
   useEffect(() => {
@@ -817,12 +818,13 @@ function AppContent() {
     const focused =
       document.activeElement instanceof Element
         ? document.activeElement.closest<HTMLElement>(
-            "[data-ticket-reference], [data-board-reference]",
+            "[data-ticket-reference], [data-board-reference], [data-overview-reference]",
           )
         : null;
     return (
       focused?.dataset.ticketReference ??
       focused?.dataset.boardReference ??
+      focused?.dataset.overviewReference ??
       (view === "tickets" ? workspace.selected : null)
     );
   }

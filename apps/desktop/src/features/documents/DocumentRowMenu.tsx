@@ -1,4 +1,11 @@
-import { useRef, useState, type ReactElement } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
+import { createPortal } from "react-dom";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useMarkdownExport } from "@/features/attachments/use-markdown-export";
@@ -49,8 +56,26 @@ export function DocumentRowMenu({
   const statusLine = useStatusLine();
   const copyLink = useCopyDocumentLink();
   const [historyOpen, setHistoryOpen] = useState(false);
-  const returnFocus = useRef<HTMLElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
   const exporter = useMarkdownExport({ kind: "document", id }, returnFocus);
+  const captureFocus = () => {
+    returnFocus.current = document.querySelector<HTMLElement>(
+      `[data-document-row="${CSS.escape(id)}"]`,
+    );
+  };
+  const retryExport = useEffectEvent(() => void exporter.run());
+  const exportError = exporter.error;
+  useEffect(() => {
+    if (!exportError) return;
+    statusLine.show({
+      tone: "error",
+      message: `${exportError.title}. ${exportError.sentence}`,
+      details: exportError.details,
+      ...(exportError.action === "retry" && {
+        action: { label: "Retry", run: retryExport },
+      }),
+    });
+  }, [exportError, statusLine]);
   const setTrashed = (next: boolean) => {
     const change = () =>
       documents.setTrashed(id, next, crypto.randomUUID()).then(
@@ -79,7 +104,10 @@ export function DocumentRowMenu({
             actions={{
               onOpen,
               ...(onOpenGraph && { onOpenGraph }),
-              onHistory: () => setHistoryOpen(true),
+              onHistory: () => {
+                captureFocus();
+                setHistoryOpen(true);
+              },
               ...(!trashed && {
                 ...(canPin && { pin: { pinned, toggle: onTogglePin } }),
                 onCreateTicket: () => {
@@ -95,7 +123,10 @@ export function DocumentRowMenu({
                 },
               }),
               onCopyLink: () => copyLink(id, heading),
-              onExport: () => void exporter.run(),
+              onExport: () => {
+                captureFocus();
+                void exporter.run();
+              },
               exportBusy: exporter.busy,
               ...(canTrash && {
                 trash: { trashed, toggle: () => setTrashed(!trashed) },
@@ -106,16 +137,23 @@ export function DocumentRowMenu({
       >
         {children}
       </ContextMenuTarget>
-      {exporter.element}
-      {historyOpen && (
-        <RecordHistory
-          kind="document"
-          id={id}
-          subtitle={heading}
-          onClose={() => setHistoryOpen(false)}
-          onRestored={onChanged}
-        />
-      )}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <>
+            {exporter.ui}
+            {historyOpen && (
+              <RecordHistory
+                kind="document"
+                id={id}
+                subtitle={heading}
+                returnFocus={returnFocus}
+                onClose={() => setHistoryOpen(false)}
+                onRestored={onChanged}
+              />
+            )}
+          </>,
+          document.body,
+        )}
     </>
   );
 }

@@ -267,17 +267,55 @@ test("Smart Bulk: Tags lists the workspace's free tags with counts once the voca
         }
       : fallback(command, args),
   );
-  renderList({ bulk: bulkEdit(["T-KQ1", "T-KQ3"]) });
+  const { bulk } = renderList({ bulk: bulkEdit(["T-KQ1", "T-KQ3"]) });
   fireEvent.contextMenu(row(1));
   await user.click(await screen.findByRole("menuitem", { name: "Tags" }));
-  const docs = await screen.findByRole("menuitemradio", { name: /^docs/ });
+  const docs = await screen.findByRole("menuitemcheckbox", { name: /^docs/ });
   expect(docs.getAttribute("aria-checked")).toBe("true");
+  const bug = await screen.findByRole("menuitemcheckbox", { name: /^bug/ });
+  expect(bug.textContent).toContain("1 of 2");
   expect(
-    (await screen.findByRole("menuitemradio", { name: /^bug/ })).textContent,
-  ).toContain("1 of 2");
-  expect(
-    await screen.findByRole("menuitemradio", { name: /^feature/ }),
+    await screen.findByRole("menuitemcheckbox", { name: /^feature/ }),
   ).toBeTruthy();
+  fireEvent.click(bug);
+  expect(bulk.applyOrganization).toHaveBeenCalledWith(
+    { add_tags: ["bug"] },
+    "Added tag “bug” to 2 tickets",
+  );
+  fireEvent.click(docs);
+  expect(bulk.applyOrganization).toHaveBeenCalledWith(
+    { remove_tags: ["docs"] },
+    "Removed tag “docs” from 2 tickets",
+  );
+});
+
+test("Smart Bulk: Plan submenu counts Remove from Plan across partial and empty selections", async () => {
+  const user = userEvent.setup();
+  saved["T-KQ1"] = ticket(1, { plan_id: "p1" });
+  saved["T-KQ3"] = ticket(3, { plan_id: null });
+  const { bulk } = renderList({ bulk: bulkEdit(["T-KQ1", "T-KQ3"]) });
+  fireEvent.contextMenu(row(1));
+  await user.click(await screen.findByRole("menuitem", { name: "Plan" }));
+  const remove = await screen.findByRole("menuitemradio", {
+    name: /^Remove from Plan/,
+  });
+  expect(remove.textContent).toContain("1 of 2");
+  expect(remove.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(remove);
+  expect(bulk.applyOrganization).toHaveBeenCalledWith(
+    { plan_id: null },
+    "Removed 2 tickets from their Plan",
+  );
+  cleanup();
+  saved["T-KQ1"] = ticket(1, { plan_id: null });
+  renderList({ bulk: bulkEdit(["T-KQ1", "T-KQ3"]) });
+  fireEvent.contextMenu(row(1));
+  await user.click(await screen.findByRole("menuitem", { name: "Plan" }));
+  const removeAll = await screen.findByRole("menuitemradio", {
+    name: /^Remove from Plan/,
+  });
+  expect(removeAll.getAttribute("aria-checked")).toBe("true");
+  expect(removeAll.textContent).not.toContain("of 2");
 });
 
 test("Smart Bulk: Clear selection and Trash use the bulk selection; Trash has Undo", async () => {

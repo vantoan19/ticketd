@@ -107,7 +107,7 @@ export function LinkedChats({
   );
   const menu = chats.length > 0 && (
     <ContextMenuTarget label="Chats actions" ring="chip" menu={rows}>
-      <span className="contents">
+      <span className="inline-flex min-w-0">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

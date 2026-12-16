@@ -275,7 +275,7 @@ export function TicketActions({
               Remind me
               <Shortcut>{shortcutLabel("ticket-reminder")}</Shortcut>
             </SubTrigger>
-            <SubContent indicators>
+            <SubContent>
               <ReminderChoices {...choices} />
             </SubContent>
           </Sub>

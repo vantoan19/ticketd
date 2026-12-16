@@ -1091,3 +1091,61 @@ test("tall expanded rail updates smart-sticky top bi-directionally as the single
   fireEvent.scroll(scroller);
   expect(rail.style.top).toBe("-320px");
 });
+
+test("primary and beside TicketDetails panes use distinct aria-labelledby heading IDs", async () => {
+  const makeTicket = (reference: string, title: string): Ticket => ({
+    ...current,
+    id: reference,
+    reference,
+    title,
+  });
+  const primary = makeTicket("T-111", "Primary");
+  const secondary = makeTicket("T-112", "Secondary");
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    const ref = (args as { reference?: string } | undefined)?.reference;
+    if (command === "show_ticket") return ref === "T-112" ? secondary : primary;
+    return bridgeDefault(command, args as { reference?: string });
+  });
+  render(
+    <TestReads primed={{ ticket: primary }}>
+      <TicketDetails
+        selected="T-111"
+        mention={null}
+        expanded={false}
+        onExpand={vi.fn()}
+        onReturn={vi.fn()}
+        setSelected={vi.fn()}
+        opened={["T-111"]}
+        onMentionReady={vi.fn()}
+        onClearMention={vi.fn()}
+        projects={[]}
+        plans={[]}
+      />
+      <TicketDetails
+        besidePane
+        selected="T-112"
+        mention={null}
+        expanded={false}
+        onExpand={vi.fn()}
+        onReturn={vi.fn()}
+        setSelected={vi.fn()}
+        opened={["T-112"]}
+        onMentionReady={vi.fn()}
+        onClearMention={vi.fn()}
+        projects={[]}
+        plans={[]}
+      />
+    </TestReads>,
+  );
+  await screen.findByRole("heading", { name: "Secondary" });
+  const panes = [...document.querySelectorAll<HTMLElement>(".ticket-detail")];
+  expect(panes).toHaveLength(2);
+  expect(document.querySelectorAll("#detail-heading")).toHaveLength(1);
+  const firstId = panes[0]!.getAttribute("aria-labelledby")!;
+  const secondId = panes[1]!.getAttribute("aria-labelledby")!;
+  expect(firstId).toBe("detail-heading");
+  expect(secondId).toBeTruthy();
+  expect(secondId).not.toBe(firstId);
+  expect(panes[0]!.querySelector("h2")!.id).toBe(firstId);
+  expect(panes[1]!.querySelector("h2")!.id).toBe(secondId);
+});

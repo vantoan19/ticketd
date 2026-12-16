@@ -205,6 +205,20 @@ test("Create ticket from selection inside an update names its author and age", a
   });
 });
 
+test("Create ticket from selection is disabled with its reason when workspace editing is blocked", async () => {
+  const handler = vi.fn();
+  setNewTicketHandler(handler, "The workspace is read-only.");
+  const prose = setup();
+  fireEvent.contextMenu(prose);
+  const create = await screen.findByRole("menuitem", {
+    name: /Create ticket from selection…/,
+  });
+  expect(create.getAttribute("aria-disabled")).toBe("true");
+  expect(create.textContent).toContain("The workspace is read-only.");
+  fireEvent.click(create);
+  expect(handler).not.toHaveBeenCalled();
+});
+
 function stubHighlights() {
   const store = new Map<string, unknown>();
   vi.stubGlobal("CSS", { highlights: store });

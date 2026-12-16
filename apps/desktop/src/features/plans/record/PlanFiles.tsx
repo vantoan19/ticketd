@@ -321,7 +321,7 @@ function PlanDocumentCard({
     .filter(Boolean)
     .join(" · ");
   return (
-    <PlanDocumentContextMenu doc={doc} view={view} state={state}>
+    <PlanDocumentContextMenu doc={doc} view={view} state={state} ring="card">
       <li className="file-card-item">
         <FileCard
           ref={ref}

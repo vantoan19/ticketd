@@ -1440,6 +1440,15 @@ test("Open beside opens the ticket in a new pane to the right, with the full hea
   // The ticket being read stays first; the new pane follows it.
   expect(within(read).getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
   expect(within(beside).getByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(document.querySelectorAll("#detail-heading")).toHaveLength(1);
+  const readLabel = read.getAttribute("aria-labelledby");
+  const besideLabel = beside.getAttribute("aria-labelledby");
+  expect(readLabel).toBe("detail-heading");
+  expect(besideLabel).toBeTruthy();
+  expect(besideLabel).not.toBe(readLabel);
+  expect(within(beside).getByRole("heading", { name: "T-KQ2" }).id).toBe(
+    besideLabel,
+  );
   expect(read.compareDocumentPosition(beside)).toBe(
     Node.DOCUMENT_POSITION_FOLLOWING,
   );

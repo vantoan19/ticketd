@@ -72,7 +72,7 @@ export function TicketContextTarget({
         }
         ring={ring}
         selected={open || checked}
-        indicators
+        indicators={Boolean(showBulk || smartBulk) || !ticket.trashed}
         onOpenChange={(next) => {
           if (next) setBulkMenu(smartBulk);
           onOpenChange?.(next);

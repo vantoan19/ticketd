@@ -367,7 +367,7 @@ export function QueuedRows({
           </Item>
         </>
       )}
-      <Separator />
+      {(canSendNow || canEdit || move) && <Separator />}
       <Item variant="destructive" disabled={!canRemove} onSelect={onRemove}>
         <Trash2 aria-hidden />
         Remove from queue

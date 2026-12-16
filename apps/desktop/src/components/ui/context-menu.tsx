@@ -13,7 +13,6 @@ import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
 import { scrollHost } from "@/components/ui/scroll-host";
-import { keepMenuInWindow } from "@/components/ui/context-menu-anchor";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
 import "./context-menu.css";
@@ -109,21 +108,6 @@ function ContextMenu({
         onOpenChange?.(next);
       }}
       {...props}
-    />
-  );
-}
-
-function ContextMenuTrigger(
-  props: React.ComponentProps<typeof ContextMenuPrimitive.Trigger>,
-) {
-  return (
-    <ContextMenuPrimitive.Trigger
-      data-slot="context-menu-trigger"
-      {...props}
-      onContextMenu={(event) => {
-        props.onContextMenu?.(event);
-        keepMenuInWindow(event);
-      }}
     />
   );
 }
@@ -414,10 +398,15 @@ function ContextMenuSub({
         },
       });
     }
-    if (narrow) level?.setCovered(next);
+    level?.setCovered(next && narrow);
     setOwn(next);
     onOpenChange?.(next);
   };
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    level?.setCovered(narrow);
+    return () => level?.setCovered(false);
+  }, [level, narrow, open]);
   const setTrigger = React.useCallback((node: HTMLElement | null) => {
     trigger.current = node;
   }, []);
@@ -602,7 +591,6 @@ function SubMenuLevel({
 
 export {
   ContextMenu,
-  ContextMenuTrigger,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuCheckboxItem,

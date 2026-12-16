@@ -277,7 +277,7 @@ export function PlanEvidence({
             href={url}
             onOpen={() => void workspaceClient.openLink(url).catch(openFailed)}
           >
-            <span className="contents">
+            <span className="inline-flex min-w-0 max-w-full">
               <Tooltip content={first.name} overflowOnly>
                 <Button
                   data-pull-request-title

@@ -327,8 +327,8 @@ test("right-clicking a Document card offers the card's rows with Open and Copy M
       .map((item) => item.textContent),
   ).toEqual([
     expect.stringMatching(/^Open/),
-    "Copy Markdown link",
     "Stop using as spec",
+    "Copy Markdown link",
     "Remove from Plan",
   ]);
   fireEvent.click(

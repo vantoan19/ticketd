@@ -94,6 +94,7 @@ export function BulkActions({
 }: BulkActionsProps) {
   const {
     Item,
+    CheckboxItem,
     Sub,
     SubTrigger,
     SubContent,
@@ -118,27 +119,30 @@ export function BulkActions({
   const organize = (change: BulkChange, summary: string) =>
     void bulk.applyOrganization(change, summary);
 
-  /** The radio row of one value: checked when every selected ticket has it. */
-  function choice(
+  /** One mutually exclusive row inside a `<RadioGroup>`: checked when every selected ticket has it. */
+  function radioChoice(
     key: string,
     n: number,
     icon: React.ReactNode,
     label: string,
-    apply: () => void,
+    onSelect?: () => void,
   ) {
     const all = n === count;
     return (
-      <RadioGroup key={key} value={all ? key : ""} onValueChange={apply}>
-        <RadioItem value={key} disabled={bulk.pending}>
-          {icon}
-          {label}
-          {n > 0 && !all && (
-            <Meta>
-              {n} of {count}
-            </Meta>
-          )}
-        </RadioItem>
-      </RadioGroup>
+      <RadioItem
+        key={key}
+        value={key}
+        disabled={bulk.pending}
+        {...(onSelect && { onSelect })}
+      >
+        {icon}
+        {label}
+        {n > 0 && !all && (
+          <Meta>
+            {n} of {count}
+          </Meta>
+        )}
+      </RadioItem>
     );
   }
   const withTag = (name: string) =>
@@ -157,6 +161,21 @@ export function BulkActions({
   ]
     .filter((name) => !groupedNames.has(name))
     .sort();
+  const selectedStatus =
+    directStatuses.find(
+      (status) => details.filter((t) => t.status === status).length === count,
+    ) ?? "";
+  const noProjectCount = details.filter((ticket) => !ticket.project_id).length;
+  const selectedProject =
+    activeProjects.find(
+      (project) =>
+        details.filter((t) => t.project_id === project.id).length === count,
+    )?.id ?? (noProjectCount === count ? "none" : "");
+  const noPlanCount = details.filter((ticket) => !ticket.plan_id).length;
+  const selectedPlan =
+    activePlans.find(
+      (plan) => details.filter((t) => t.plan_id === plan.id).length === count,
+    )?.id ?? (noPlanCount === count ? "none" : "");
 
   async function trashSelected() {
     const references = [...selection];
@@ -202,19 +221,24 @@ export function BulkActions({
           Status
         </SubTrigger>
         <SubContent indicators>
-          {directStatuses.map((status) =>
-            choice(
-              status,
-              details.filter((ticket) => ticket.status === status).length,
-              <StatusIcon status={status} decorative />,
-              status,
-              () =>
-                void bulk.applyStatus(
-                  status,
-                  `Set ${ticketsLabel(count)} to ${status}`,
-                ),
-            ),
-          )}
+          <RadioGroup
+            value={selectedStatus}
+            onValueChange={(status) =>
+              void bulk.applyStatus(
+                status,
+                `Set ${ticketsLabel(count)} to ${status}`,
+              )
+            }
+          >
+            {directStatuses.map((status) =>
+              radioChoice(
+                status,
+                details.filter((ticket) => ticket.status === status).length,
+                <StatusIcon status={status} decorative />,
+                status,
+              ),
+            )}
+          </RadioGroup>
         </SubContent>
       </Sub>
       <Sub>
@@ -223,32 +247,41 @@ export function BulkActions({
           Project
         </SubTrigger>
         <SubContent indicators>
-          {activeProjects.map((project) =>
-            choice(
-              project.id,
-              details.filter((ticket) => ticket.project_id === project.id)
-                .length,
-              <Folder aria-hidden="true" />,
-              project.name,
-              () =>
+          <RadioGroup
+            value={selectedProject}
+            onValueChange={(value) => {
+              if (value === "none") {
+                organize(
+                  { project_id: null },
+                  `Removed ${ticketsLabel(count)} from their project`,
+                );
+                return;
+              }
+              const project = activeProjects.find((p) => p.id === value);
+              if (project)
                 organize(
                   { project_id: project.id },
                   `Moved ${ticketsLabel(count)} to ${project.name}`,
-                ),
-            ),
-          )}
-          {activeProjects.length > 0 && <Separator />}
-          {choice(
-            "none",
-            details.filter((ticket) => !ticket.project_id).length,
-            <X aria-hidden="true" />,
-            "No project",
-            () =>
-              organize(
-                { project_id: null },
-                `Removed ${ticketsLabel(count)} from their project`,
+                );
+            }}
+          >
+            {activeProjects.map((project) =>
+              radioChoice(
+                project.id,
+                details.filter((ticket) => ticket.project_id === project.id)
+                  .length,
+                <Folder aria-hidden="true" />,
+                project.name,
               ),
-          )}
+            )}
+            {activeProjects.length > 0 && <Separator />}
+            {radioChoice(
+              "none",
+              noProjectCount,
+              <X aria-hidden="true" />,
+              "No project",
+            )}
+          </RadioGroup>
         </SubContent>
       </Sub>
       <Sub>
@@ -257,32 +290,40 @@ export function BulkActions({
           Plan
         </SubTrigger>
         <SubContent indicators>
-          {activePlans.map((plan) =>
-            choice(
-              plan.id,
-              details.filter((ticket) => ticket.plan_id === plan.id).length,
-              <Layers aria-hidden="true" />,
-              plan.name,
-              () =>
+          <RadioGroup
+            value={selectedPlan}
+            onValueChange={(value) => {
+              if (value === "none") {
+                organize(
+                  { plan_id: null },
+                  `Removed ${ticketsLabel(count)} from their Plan`,
+                );
+                return;
+              }
+              const plan = activePlans.find((p) => p.id === value);
+              if (plan)
                 organize(
                   { plan_id: plan.id },
                   `Added ${ticketsLabel(count)} to ${plan.name}`,
-                ),
-            ),
-          )}
-          {activePlans.length > 0 && <Separator />}
-          <Item
-            disabled={bulk.pending}
-            onSelect={() =>
-              organize(
-                { plan_id: null },
-                `Removed ${ticketsLabel(count)} from their Plan`,
-              )
-            }
+                );
+            }}
           >
-            <X aria-hidden="true" />
-            Remove from Plan
-          </Item>
+            {activePlans.map((plan) =>
+              radioChoice(
+                plan.id,
+                details.filter((ticket) => ticket.plan_id === plan.id).length,
+                <Layers aria-hidden="true" />,
+                plan.name,
+              ),
+            )}
+            {activePlans.length > 0 && <Separator />}
+            {radioChoice(
+              "none",
+              noPlanCount,
+              <X aria-hidden="true" />,
+              "Remove from Plan",
+            )}
+          </RadioGroup>
         </SubContent>
       </Sub>
       <Sub>
@@ -291,56 +332,92 @@ export function BulkActions({
           Tags
         </SubTrigger>
         <SubContent indicators>
-          {vocabulary?.groups.map((group, index) => (
-            <Fragment key={group.id}>
-              {index > 0 && <Separator />}
-              <Label>{group.name}</Label>
-              {vocabulary.tags
-                .filter((tag) => tag.group_id === group.id)
-                .map((tag) =>
-                  choice(
-                    `tag:${tag.id}`,
-                    withTag(tag.name),
-                    <TagChoiceIcon color={tag.color} icon={tag.icon} />,
-                    tag.name,
-                    () =>
-                      organize(
-                        {
-                          set_tag_group: {
-                            group_id: group.id,
-                            tag_id: withTag(tag.name) === count ? null : tag.id,
-                          },
+          {vocabulary?.groups.map((group, index) => {
+            const groupTags = vocabulary.tags.filter(
+              (tag) => tag.group_id === group.id,
+            );
+            const selectedGroupTag =
+              groupTags.find((tag) => withTag(tag.name) === count)?.id ?? "";
+            return (
+              <Fragment key={group.id}>
+                {index > 0 && <Separator />}
+                <Label>{group.name}</Label>
+                <RadioGroup
+                  value={selectedGroupTag}
+                  onValueChange={(tagId) => {
+                    const tag = groupTags.find((t) => t.id === tagId);
+                    if (!tag) return;
+                    organize(
+                      {
+                        set_tag_group: {
+                          group_id: group.id,
+                          tag_id: tag.id,
                         },
-                        withTag(tag.name) === count
-                          ? `Cleared ${group.name} on ${ticketsLabel(count)}`
-                          : `Set ${group.name} to ${tag.name} on ${ticketsLabel(count)}`,
-                      ),
-                  ),
-                )}
-            </Fragment>
-          ))}
+                      },
+                      `Set ${group.name} to ${tag.name} on ${ticketsLabel(count)}`,
+                    );
+                  }}
+                >
+                  {groupTags.map((tag) => {
+                    const n = withTag(tag.name);
+                    return radioChoice(
+                      tag.id,
+                      n,
+                      <TagChoiceIcon color={tag.color} icon={tag.icon} />,
+                      tag.name,
+                      () => {
+                        if (n === count)
+                          organize(
+                            {
+                              set_tag_group: {
+                                group_id: group.id,
+                                tag_id: null,
+                              },
+                            },
+                            `Cleared ${group.name} on ${ticketsLabel(count)}`,
+                          );
+                      },
+                    );
+                  })}
+                </RadioGroup>
+              </Fragment>
+            );
+          })}
           {otherTags.length > 0 && (
             <>
               {(vocabulary?.groups.length ?? 0) > 0 && <Separator />}
               <Label>Tags</Label>
-              {otherTags.map((name) =>
-                choice(
-                  `other:${name}`,
-                  withTag(name),
-                  <TagChoiceIcon />,
-                  name,
-                  () =>
-                    withTag(name) === count
-                      ? organize(
-                          { remove_tags: [name] },
-                          `Removed tag “${name}” from ${ticketsLabel(count)}`,
-                        )
-                      : organize(
-                          { add_tags: [name] },
-                          `Added tag “${name}” to ${ticketsLabel(count)}`,
-                        ),
-                ),
-              )}
+              {otherTags.map((name) => {
+                const n = withTag(name);
+                const all = n === count;
+                return (
+                  <CheckboxItem
+                    key={name}
+                    checked={all}
+                    disabled={bulk.pending}
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={() =>
+                      all
+                        ? organize(
+                            { remove_tags: [name] },
+                            `Removed tag “${name}” from ${ticketsLabel(count)}`,
+                          )
+                        : organize(
+                            { add_tags: [name] },
+                            `Added tag “${name}” to ${ticketsLabel(count)}`,
+                          )
+                    }
+                  >
+                    <TagChoiceIcon />
+                    {name}
+                    {n > 0 && !all && (
+                      <Meta>
+                        {n} of {count}
+                      </Meta>
+                    )}
+                  </CheckboxItem>
+                );
+              })}
             </>
           )}
           <Separator />

@@ -459,4 +459,19 @@ describe("narrow windows", () => {
     expect(await screen.findByRole("menuitem", { name: "Todo" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: /^Back to/ })).toBeNull();
   });
+
+  it("clears data-covered on the parent menu if the window widens past 560px while a submenu is open", async () => {
+    setWidth(500);
+    render(<Rich$ indicators />);
+    fireEvent.contextMenu(row());
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Status/ }));
+    await screen.findByRole("menuitem", { name: "Todo" });
+    const parent = document.querySelector('[data-slot="context-menu-content"]');
+    expect(parent?.hasAttribute("data-covered")).toBe(true);
+    setWidth(800);
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(parent?.hasAttribute("data-covered")).toBe(false);
+  });
 });

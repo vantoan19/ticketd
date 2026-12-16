@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Download,
   Eye,
+  EyeOff,
   FileText,
   History,
   Link2,
@@ -103,7 +104,10 @@ export function TicketHeader({
   scrolled = false,
   narrow = false,
   compact = narrow,
+  headingId = "detail-heading",
 }: {
+  /** DOM ID for this detail pane's heading so Open beside has its own aria-labelledby target. */
+  headingId?: string;
   /** Embedded inside the Chat Artifact inspector: omit the duplicate close button. */
   embedded?: boolean;
   /** The name of the list the ticket was opened from, for the return crumb. */
@@ -234,8 +238,8 @@ export function TicketHeader({
         ? (button(previousLabel) ?? button(nextLabel))
         : (button(nextLabel) ?? button(previousLabel));
     if (next) next.focus();
-    else document.getElementById("detail-heading")?.focus();
-  }, [selected, ticket, position, previousLabel, nextLabel]);
+    else document.getElementById(headingId)?.focus();
+  }, [selected, ticket, position, previousLabel, nextLabel, headingId]);
   const statusLine = useStatusLine();
   const changed = useTicketChanged();
   const trash = useTicketTrash(changed);
@@ -319,7 +323,7 @@ export function TicketHeader({
             )}
             <div className="ticket-header-reference">
               <h2
-                id="detail-heading"
+                id={headingId}
                 tabIndex={-1}
                 className={selected ? "detail-reference" : "sr-only"}
               >
@@ -520,7 +524,11 @@ export function TicketHeader({
                                 disabled={follow.blocked}
                                 onSelect={() => void follow.toggle()}
                               >
-                                <Eye aria-hidden="true" />
+                                {follow.following ? (
+                                  <EyeOff aria-hidden="true" />
+                                ) : (
+                                  <Eye aria-hidden="true" />
+                                )}
                                 <span className="flex min-w-0 flex-col">
                                   {follow.following ? "Unfollow" : "Follow"}
                                   <span className="text-xs/4 text-muted-foreground">

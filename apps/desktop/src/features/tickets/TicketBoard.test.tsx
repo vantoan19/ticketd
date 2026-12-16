@@ -949,6 +949,23 @@ test("any column folds from its right-click menu and unfolds like Canceled", asy
   expect(column().hasAttribute("data-folded")).toBe(true);
 });
 
+test("right-clicking a Board column header opens its column menu", async () => {
+  saved = [ticket(1, "Todo")];
+  render(<App />);
+  await settle();
+  await showBoard();
+  const column = screen.getByRole("region", { name: "Todo column" });
+  const header = column.querySelector<HTMLElement>(".board-column-header")!;
+  fireEvent.contextMenu(header);
+  await settle();
+  const menu = screen.getByRole("menu", { name: "Todo column actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Add Todo ticket…", "Fold Todo"]);
+});
+
 function boardGeometry() {
   const board = screen.getByRole("region", { name: "Ticket status board" });
   vi.spyOn(board, "getBoundingClientRect").mockReturnValue(

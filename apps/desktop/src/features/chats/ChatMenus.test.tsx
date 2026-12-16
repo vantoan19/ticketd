@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { StatusLineContext } from "@/components/ui/use-status-line";
 import { workspaceClient } from "@/lib/api/workspace";
 import { fileManagerName } from "@/lib/platform";
@@ -20,6 +21,7 @@ import { ChatQueueSection } from "./ActivityDock";
 import { FolderGroup } from "./ChatContext";
 import { ChatFileTabs } from "./ChatFileTabs";
 import { createChatFileTabs } from "./chat-file-tabs";
+import { QueuedRows } from "./chat-menus";
 import { RecordChip } from "./LinkPicker";
 import { RightChatSidebar } from "./RightChatSidebar";
 import { SubAgentTree, type AgentTreeState } from "./SubAgentTree";
@@ -498,7 +500,7 @@ test("a queued message offers Send now, Edit, Move and Remove", () => {
   expect(props.onRemove).toHaveBeenCalledWith("q1");
 });
 
-test("a steerable queued message offers Steer during a live turn", () => {
+test("a steerable queued message offers Steer now during a live turn", () => {
   const props = queueSection([{}], {
     activity: "working",
     steering: {
@@ -510,12 +512,41 @@ test("a steerable queued message offers Steer during a live turn", () => {
   const first = screen.getByRole("group", { name: "message 1" });
   fireEvent.contextMenu(first);
   expect(rows("Queued message actions")).toEqual([
-    "Steer",
+    "Steer now",
     "Edit in the message box",
     "Remove from queue",
   ]);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Steer" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Steer now" }));
   expect(props.onSendNow).toHaveBeenCalledWith("q1");
+});
+
+test("QueuedRows omits the leading separator when Remove from queue is the only row", () => {
+  const { container } = render(
+    <ContextMenuTarget
+      label="Empty queue actions"
+      menu={() => (
+        <QueuedRows
+          canSendNow={false}
+          canEdit={false}
+          canRemove
+          move={undefined}
+          onSendNow={() => {}}
+          onEdit={() => {}}
+          onRemove={() => {}}
+        />
+      )}
+    >
+      <div role="row" aria-label="Queued item" />
+    </ContextMenuTarget>,
+  );
+  fireEvent.contextMenu(
+    container.querySelector('[role="row"][aria-label="Queued item"]')!,
+  );
+  const menu = screen.getByRole("menu", { name: "Empty queue actions" });
+  expect(
+    menu.querySelector('[data-slot="dropdown-menu-separator"]'),
+  ).toBeNull();
+  expect(rows("Empty queue actions")).toEqual(["Remove from queue"]);
 });
 
 test("RightChatSidebar offers right-click menus on changed files, folder and linked records", async () => {

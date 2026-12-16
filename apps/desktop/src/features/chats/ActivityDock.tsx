@@ -677,7 +677,7 @@ function QueueCard({
         menu={() => (
           <QueuedRows
             canSendNow={canSendNow}
-            sendLabel={steerEffect === undefined ? "Send now" : "Steer"}
+            sendLabel={steerEffect === undefined ? "Send now" : "Steer now"}
             canEdit={!adopted}
             canRemove={canRemove}
             move={move && { up: move.up, down: move.down, run: reorder }}

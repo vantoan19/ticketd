@@ -16,10 +16,20 @@ export type NewTicketSeed = {
 
 type Handler = (seed: NewTicketSeed) => void;
 let handler: Handler | null = null;
+let blockedReason: string | null = null;
 
 /** The app registers the one handler that opens the dialog; null when it goes away. */
-export function setNewTicketHandler(next: Handler | null) {
+export function setNewTicketHandler(
+  next: Handler | null,
+  blocked: string | null = null,
+) {
   handler = next;
+  blockedReason = next ? blocked : null;
+}
+
+/** Why New ticket cannot open right now, if creating tickets is blocked. */
+export function newTicketBlockedReason(): string | null {
+  return blockedReason;
 }
 
 /** False when nothing can open New ticket now. */

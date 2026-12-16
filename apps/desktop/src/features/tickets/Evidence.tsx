@@ -42,15 +42,8 @@ import { useCopyText } from "@/components/ui/use-copy-text";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { writeClipboard } from "@/lib/clipboard";
 import {
   classifyGithubPullRequest,
   type GithubPullRequestKey,
@@ -123,6 +116,7 @@ export function Evidence({
   const { entries: sources } = useSources();
   const formId = useId();
   const statusLine = useStatusLine();
+  const copyText = useCopyText();
   const evidenceHistory = useEvidenceHistory();
   const { record, changed: ticketChanged } = useOpenTicket();
   const reference = record.reference;
@@ -345,16 +339,17 @@ export function Evidence({
     setDeleteRetry(null);
     setError(plainFailure("Couldn't open the link", "Copy it instead."));
   }
+  function pullRequestMenuRows(link: LinkedPullRequest, identity: string) {
+    return (
+      <PullRequestEvidenceMenuRows
+        link={link}
+        trashed={trashed}
+        onCopyLink={(value) => copyText("link", value)}
+        evidenceRows={(item) => evidenceMenuItems(item, identity)}
+      />
+    );
+  }
   function pullRequestActions(link: LinkedPullRequest, identity: string) {
-    function copyLink(value: string) {
-      void writeClipboard(value).then((failure) =>
-        statusLine.show({
-          message: failure
-            ? `Couldn't copy the link: ${failure}.`
-            : "Copied link",
-        }),
-      );
-    }
     const [first] = link.evidence;
     const multiple = link.evidence.length > 1;
     if (!first) return null;
@@ -364,22 +359,10 @@ export function Evidence({
           label={`Copy link for ${identity}`}
           disabled={pending}
           tooltipSide="top"
-          onClick={() => copyLink(first.value)}
+          onClick={() => copyText("link", first.value)}
         >
           <Link2 aria-hidden="true" />
         </IconButton>
-      );
-    }
-    function itemActions(item: EvidenceRecord) {
-      return (
-        <>
-          <DropdownMenuItem onSelect={() => copyLink(item.value)}>
-            <Link2 aria-hidden="true" />
-            Copy link
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {evidenceMenuItems(item, identity)}
-        </>
       );
     }
     return (
@@ -399,47 +382,7 @@ export function Evidence({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {!multiple && itemActions(first)}
-          {multiple &&
-            link.evidence.map((item) => {
-              const origin = evidenceOriginParts(item);
-              if (trashed) {
-                return (
-                  <DropdownMenuItem
-                    key={item.id}
-                    className="items-start"
-                    aria-label={`Copy link for ${item.name}`}
-                    aria-description={
-                      origin.filter(Boolean).join(" · ") || undefined
-                    }
-                    onSelect={() => copyLink(item.value)}
-                  >
-                    <Link2 aria-hidden="true" />
-                    <div>
-                      Copy link for {item.name}
-                      <RecordOriginLine parts={origin} />
-                    </div>
-                  </DropdownMenuItem>
-                );
-              }
-              const ItemIcon = evidenceIcons[item.kind];
-              return (
-                <DropdownMenuSub key={item.id}>
-                  <DropdownMenuSubTrigger>
-                    <ItemIcon aria-hidden="true" />
-                    {item.name}
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    {origin.some(Boolean) && (
-                      <DropdownMenuLabel>
-                        <RecordOriginLine parts={origin} />
-                      </DropdownMenuLabel>
-                    )}
-                    {itemActions(item)}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              );
-            })}
+          {pullRequestMenuRows(link, identity)}
         </DropdownMenuContent>
       </DropdownMenu>
     );
@@ -639,6 +582,9 @@ export function Evidence({
               void workspaceClient.openLink(url).catch(openFailed)
             }
             actions={pullRequestActions}
+            rowMenu={pullRequestMenuRows}
+            rowIndicators={(link) => !trashed && link.evidence.length > 1}
+            rowMenuDisabled={pending}
           />
           {items.length > 0 && (
             <>
@@ -807,9 +753,88 @@ export function Evidence({
   );
 }
 
+function PullRequestEvidenceMenuRows({
+  link,
+  trashed,
+  onCopyLink,
+  evidenceRows,
+}: {
+  link: LinkedPullRequest;
+  trashed: boolean;
+  onCopyLink: (value: string) => void;
+  evidenceRows: (item: EvidenceRecord) => React.ReactNode;
+}) {
+  const { Item, Separator, Sub, SubTrigger, SubContent, Label } =
+    useMenuParts();
+  const [first] = link.evidence;
+  const multiple = link.evidence.length > 1;
+  if (!first) return null;
+  if (trashed && !multiple) {
+    return (
+      <Item onSelect={() => onCopyLink(first.value)}>
+        <Link2 aria-hidden="true" />
+        Copy link
+      </Item>
+    );
+  }
+  const itemActions = (item: EvidenceRecord) => (
+    <>
+      <Item onSelect={() => onCopyLink(item.value)}>
+        <Link2 aria-hidden="true" />
+        Copy link
+      </Item>
+      <Separator />
+      {evidenceRows(item)}
+    </>
+  );
+  if (!multiple) return itemActions(first);
+  return (
+    <>
+      {link.evidence.map((item) => {
+        const origin = evidenceOriginParts(item);
+        const originText = origin.filter(Boolean).join(" · ");
+        if (trashed) {
+          return (
+            <Item
+              key={item.id}
+              className="items-start"
+              aria-label={`Copy link for ${item.name}`}
+              {...(originText && { "aria-description": originText })}
+              onSelect={() => onCopyLink(item.value)}
+            >
+              <Link2 aria-hidden="true" />
+              <div>
+                Copy link for {item.name}
+                <RecordOriginLine parts={origin} />
+              </div>
+            </Item>
+          );
+        }
+        const ItemIcon = evidenceIcons[item.kind];
+        return (
+          <Sub key={item.id}>
+            <SubTrigger>
+              <ItemIcon aria-hidden="true" />
+              {item.name}
+            </SubTrigger>
+            <SubContent>
+              {origin.some(Boolean) && (
+                <Label>
+                  <RecordOriginLine parts={origin} />
+                </Label>
+              )}
+              {itemActions(item)}
+            </SubContent>
+          </Sub>
+        );
+      })}
+    </>
+  );
+}
+
 /**
  * A record's rows, written once for its "…" menu and its right-click menu:
- * Edit, Copy (the evidence itself, right-click only: the row has a Copy
+ * Edit…, Copy (the evidence itself, right-click only: the row has a Copy
  * button), then Delete, which stays undoable from the status line.
  */
 function EvidenceRows({
@@ -829,7 +854,7 @@ function EvidenceRows({
     <>
       <Item onSelect={onEdit}>
         <Pencil aria-hidden="true" />
-        Edit
+        Edit…
       </Item>
       {copy && (
         <Item onSelect={() => copied(item.name, item.value)}>

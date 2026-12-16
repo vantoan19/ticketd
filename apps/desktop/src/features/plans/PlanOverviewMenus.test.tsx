@@ -180,3 +180,15 @@ test("Shift+F10 on a focused ticket row opens its menu", async () => {
     await screen.findByRole("menu", { name: "T-32 actions" }),
   ).toBeTruthy();
 });
+
+test("pressing s on a focused Plan Overview row opens the Status command for that ticket", async () => {
+  const { overview } = await openPlan([
+    member(31, "Write the notes", "In progress"),
+  ]);
+  const button = overview.querySelector<HTMLElement>(
+    '[data-overview-reference="T-31"]',
+  )!;
+  button.focus();
+  fireEvent.keyDown(button, { key: "s" });
+  expect(await screen.findByText("Status of T-31")).toBeTruthy();
+});

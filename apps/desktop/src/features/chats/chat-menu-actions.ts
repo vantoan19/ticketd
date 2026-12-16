@@ -14,6 +14,24 @@ import { fileManagerName } from "@/lib/platform";
 export function useChatMenuActions() {
   const statusLine = useStatusLine();
   const { copy } = useCopy();
+  async function reveal(path: string) {
+    try {
+      await workspaceClient.reveal(path);
+    } catch (reason) {
+      const failure = describeFailure(
+        reason,
+        `show the file in ${fileManagerName()}`,
+      );
+      statusLine.show({
+        tone: "error",
+        message: `${failure.title}. ${failure.sentence}`,
+        details: failure.details,
+        ...(failure.action === "retry" && {
+          action: { label: "Retry", run: () => void reveal(path) },
+        }),
+      });
+    }
+  }
   return {
     async copy(label: string, text: string) {
       const copied = await copy(label, text);
@@ -26,17 +44,7 @@ export function useChatMenuActions() {
             },
       );
     },
-    async reveal(path: string) {
-      try {
-        await workspaceClient.reveal(path);
-      } catch (reason) {
-        const failure = describeFailure(
-          reason,
-          `show the file in ${fileManagerName()}`,
-        );
-        statusLine.show({ message: failure.title, tone: "error" });
-      }
-    },
+    reveal,
   };
 }
 

@@ -13,6 +13,7 @@ import {
 } from "@/features/chats/selection-source";
 import {
   markdownQuote,
+  newTicketBlockedReason,
   quotedPassage,
   requestNewTicket,
 } from "@/features/tickets/new-ticket-request";
@@ -31,6 +32,7 @@ type Opened = {
   link: string | null;
   project: string | null;
   selection: Selected | null;
+  blocked: string | null;
 };
 
 /**
@@ -61,6 +63,7 @@ export function SelectionContextMenu() {
     link: null,
     project: null,
     selection: null,
+    blocked: null,
   });
   useEffect(() => {
     const open = (event: MouseEvent, text: string) => {
@@ -71,6 +74,7 @@ export function SelectionContextMenu() {
         link: source?.link ?? null,
         project: source?.project ?? null,
         selection: source,
+        blocked: newTicketBlockedReason(),
       };
       event.preventDefault();
       anchor.current?.dispatchEvent(
@@ -154,6 +158,8 @@ function SelectionRows({ opened }: { opened: Opened }) {
         </ContextMenuItem>
       )}
       <ContextMenuItem
+        disabled={Boolean(opened.blocked)}
+        {...(opened.blocked && { reason: opened.blocked })}
         onSelect={() =>
           void requestNewTicket({
             body: quotedPassage(text, link, selection?.update ?? null),

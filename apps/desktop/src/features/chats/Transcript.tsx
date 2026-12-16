@@ -26,8 +26,7 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
 } from "@/components/ui/context-menu";
-import { useStatusLine } from "@/components/ui/use-status-line";
-import { writeClipboard } from "@/lib/clipboard";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { addQuote, chatSource, NEW_CHAT } from "@/features/chats/quotes";
 import {
   AlertCircle,
@@ -551,7 +550,7 @@ function ResponseMenu({
 }) {
   const { chatId } = useContext(ChatFilesContext);
   const quoteTarget = useContext(ChatQuoteContext);
-  const statusLine = useStatusLine();
+  const copy = useCopyText();
   // The code block the right-click landed on, read before the menu opens.
   const [code, setCode] = useState<string | null>(null);
   const source = (
@@ -571,14 +570,6 @@ function ResponseMenu({
     </div>
   );
   if (item.state !== "complete") return source;
-  const copy = (label: string, text: string) =>
-    void writeClipboard(text).then((failure) =>
-      statusLine.show(
-        failure === null
-          ? { message: `Copied ${label}` }
-          : { message: `Couldn't copy ${label}: ${failure}.`, tone: "error" },
-      ),
-    );
   return (
     <ContextMenuTarget
       label="Response actions"

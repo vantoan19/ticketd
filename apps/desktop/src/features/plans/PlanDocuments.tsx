@@ -14,7 +14,10 @@ import {
   StarOff,
   Unlink,
 } from "lucide-react";
-import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import {
+  ContextMenuTarget,
+  type ContextRing,
+} from "@/components/ui/context-menu-target";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -96,14 +99,29 @@ export function PlanDocumentRows({
   return (
     <>
       {openDocument && (
-        <Item
-          onSelect={() => openDocument(doc.id, `Back to ${view.plan.name}`)}
-        >
-          <ArrowUpRight aria-hidden />
-          Open
-          <Shortcut>↵</Shortcut>
-        </Item>
+        <>
+          <Item
+            onSelect={() => openDocument(doc.id, `Back to ${view.plan.name}`)}
+          >
+            <ArrowUpRight aria-hidden />
+            Open
+            <Shortcut>↵</Shortcut>
+          </Item>
+          <Separator />
+        </>
       )}
+      {!view.plan.archived &&
+        (isSpec ? (
+          <Item onSelect={() => setSpec(null)}>
+            <StarOff aria-hidden="true" />
+            Stop using as spec
+          </Item>
+        ) : (
+          <Item disabled={doc.trashed} onSelect={() => setSpec(doc)}>
+            <Star aria-hidden="true" />
+            Set as spec
+          </Item>
+        ))}
       <Item
         onSelect={() =>
           copy("Markdown link", documentLinkMarkdown(doc.id, doc.heading))
@@ -114,18 +132,6 @@ export function PlanDocumentRows({
       </Item>
       {!view.plan.archived && (
         <>
-          <Separator />
-          {isSpec ? (
-            <Item onSelect={() => setSpec(null)}>
-              <StarOff aria-hidden="true" />
-              Stop using as spec
-            </Item>
-          ) : (
-            <Item disabled={doc.trashed} onSelect={() => setSpec(doc)}>
-              <Star aria-hidden="true" />
-              Set as spec
-            </Item>
-          )}
           <Separator />
           <Item variant="destructive" onSelect={() => remove(doc)}>
             <Unlink aria-hidden="true" />
@@ -142,16 +148,19 @@ export function PlanDocumentContextMenu({
   doc,
   view,
   state,
+  ring = "row",
   children,
 }: {
   doc: PlanDocument;
   view: View;
   state: Actions;
+  ring?: ContextRing;
   children: ReactElement;
 }) {
   return (
     <ContextMenuTarget
       label={`${doc.heading} actions`}
+      ring={ring}
       menu={() => <PlanDocumentRows doc={doc} view={view} state={state} />}
     >
       {children}

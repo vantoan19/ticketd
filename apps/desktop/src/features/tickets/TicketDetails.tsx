@@ -6,6 +6,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -120,6 +121,8 @@ export function TicketDetails({
   projects: Project[];
   plans: Plan[];
 }) {
+  const besideHeadingId = useId();
+  const headingId = besidePane ? besideHeadingId : "detail-heading";
   const triage = useInboxTriage();
   // Relationship links unmount their focused control. Keep keyboard navigation
   // on the selected reference without stealing focus from Previous/Next.
@@ -127,11 +130,11 @@ export function TicketDetails({
     if (
       selected &&
       (document.activeElement === document.body ||
-        document.activeElement?.id === "detail-heading")
+        document.activeElement?.id === headingId)
     ) {
-      document.getElementById("detail-heading")?.focus();
+      document.getElementById(headingId)?.focus();
     }
-  }, [selected]);
+  }, [selected, headingId]);
   const [boundary, setBoundary] = useState<HTMLElement | null>(null);
   const pane = useRef<HTMLElement>(null);
   const setPane = useCallback((node: HTMLElement | null) => {
@@ -234,7 +237,7 @@ export function TicketDetails({
       data-expanded={expanded || undefined}
       data-beside-pane={besidePane || undefined}
       data-empty={selected === null || undefined}
-      aria-labelledby="detail-heading"
+      aria-labelledby={headingId}
     >
       <OverlayBoundary element={boundary}>
         <TicketAgentSession
@@ -245,6 +248,7 @@ export function TicketDetails({
           {(agentLoading) => (
             <>
               <TicketHeader
+                headingId={headingId}
                 selected={selected}
                 ticket={ticket}
                 {...(embedded && { embedded })}

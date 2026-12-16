@@ -89,6 +89,7 @@ export function PlanOverviewChanges({
               >
                 <button
                   type="button"
+                  data-overview-reference={event.reference}
                   className="plan-overview-ticket-row-button"
                   aria-current={selected === event.reference || undefined}
                   onClick={(click) =>
