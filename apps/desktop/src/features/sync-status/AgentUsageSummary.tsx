@@ -131,6 +131,7 @@ export function AgentUsageSummary({
 
   if (onDetails && (signedOut || !window || !reading?.observation)) return null;
   if (signedOut) return <StatusLabel tone="attention">Signed out</StatusLabel>;
+  if (meter === "announcement" && failure) return <>Couldn’t refresh usage</>;
   if (problemsOnly && online && !failure && window?.used_percent !== 100)
     return null;
   if (

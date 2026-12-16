@@ -10,7 +10,7 @@ import {
   useTrackedCodexAccounts,
 } from "@/features/settings/agent-checks";
 import { AgentUsageSummary, CodexAccountUsage } from "./AgentUsageSummary";
-import type { useAgentUsage } from "./agent-usage";
+import { readUsageSnapshot, type useAgentUsage } from "./agent-usage";
 
 type Usage = ReturnType<typeof useAgentUsage>;
 
@@ -80,8 +80,11 @@ export function UsageDialog({
   returnFocus?: RefObject<HTMLElement | null>;
   resolveReturnFocus?: () => HTMLElement | null;
 }) {
-  const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
-  const [refreshRequested, setRefreshRequested] = useState(false);
+  const { checks, refresh } = useAgentChecks({ readOnShow: false });
+  const [announcement, setAnnouncement] = useState<
+    Usage | "pending" | "failed" | null
+  >(null);
+  const busy = checks.forcing || announcement === "pending";
   const profiles = useTrackedCodexAccounts([]);
   const rows = [
     {
@@ -104,13 +107,18 @@ export function UsageDialog({
         if (!open) onView(null);
       }}
       title={current ? `${current.name} usage` : "Codex usage"}
-      primaryLabel={checks.forcing ? "Refreshing…" : "Force refresh"}
+      primaryLabel={busy ? "Refreshing…" : "Force refresh"}
       primaryIcon={<RefreshCw aria-hidden />}
       blockedReason={null}
-      busy={checks.forcing}
+      busy={busy}
       onSubmit={() => {
-        setRefreshRequested(true);
-        void checkAgain();
+        if (busy) return;
+        setAnnouncement("pending");
+        void refresh(true)
+          .then(async (ok) =>
+            setAnnouncement(ok ? await readUsageSnapshot() : "failed"),
+          )
+          .catch(() => setAnnouncement("failed"));
       }}
       cancelLabel="Close"
       error={
@@ -135,9 +143,9 @@ export function UsageDialog({
       }
     >
       <div role="status" className="sr-only">
-        {refreshRequested &&
-          !checks.forcing &&
-          (checks.phase === "failed" ? (
+        {announcement &&
+          announcement !== "pending" &&
+          (announcement === "failed" ? (
             "Usage refresh failed."
           ) : (
             <>
@@ -147,7 +155,7 @@ export function UsageDialog({
                   {name && `${name}, `}
                   <CodexAccountUsage
                     agent={agent}
-                    usage={usage}
+                    usage={announcement}
                     model={model}
                     meter="announcement"
                   />

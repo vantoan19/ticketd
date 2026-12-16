@@ -19,6 +19,9 @@ export type AgentChecks = {
   | { phase: "failed"; failure: FailureDescription }
 );
 
+const needsSignIn = ({ harnesses }: AgentChecks) =>
+  harnesses.some(({ status }) => status === "not_signed_in");
+
 function checksStore(client: ChatClient) {
   let snapshot: AgentChecks = {
     phase: "idle",
@@ -26,8 +29,10 @@ function checksStore(client: ChatClient) {
     forcing: false,
     complete: false,
   };
-  let reading: { promise: Promise<void>; readinessOnly: boolean } | undefined;
-  let forcing: Promise<void> | undefined;
+  let reading:
+    { promise: Promise<boolean>; readinessOnly: boolean } | undefined;
+  let forcing: Promise<boolean> | undefined;
+  let signInRecheck: Promise<boolean> | undefined;
   let unlisten: (() => void) | undefined;
   let accountSnapshot: ReadonlyMap<string, HarnessReadiness> = new Map();
   const views = new Map<symbol, readonly string[]>();
@@ -43,8 +48,15 @@ function checksStore(client: ChatClient) {
     snapshot = next;
     listeners.forEach((notify) => notify());
   };
-  const refresh = (force = false, readinessOnly = false): Promise<void> => {
+  const refresh = (force = false, readinessOnly = false): Promise<boolean> => {
     void track();
+    if (forcing && readinessOnly) {
+      signInRecheck ??= forcing.then(() => {
+        signInRecheck = undefined;
+        return needsSignIn(snapshot) && refresh(false, true);
+      });
+      return signInRecheck;
+    }
     const pending =
       forcing ??
       (force || (readinessOnly && !reading?.readinessOnly)
@@ -59,7 +71,7 @@ function checksStore(client: ChatClient) {
     const read = batch
       .then(
         (harnesses) => {
-          if (started !== request) return;
+          if (started !== request) return false;
           // A push sent after this request began may already have replaced or
           // invalidated one of the batch's results.
           const current = new Map(
@@ -83,9 +95,10 @@ function checksStore(client: ChatClient) {
             complete: true,
             forcing: false,
           });
+          return true;
         },
         (reason: unknown) => {
-          if (started !== request) return;
+          if (started !== request) return false;
           publish({
             phase: "failed",
             failure: describeFailure(reason, "check the agents"),
@@ -93,6 +106,7 @@ function checksStore(client: ChatClient) {
             harnesses: snapshot.harnesses,
             forcing: false,
           });
+          return false;
         },
       )
       .finally(() => {
@@ -222,11 +236,7 @@ export function useAgentChecks({
     const onFocus = () => {
       if (!client.onHarnessReadiness) {
         void store.refresh();
-      } else if (
-        store
-          .getSnapshot()
-          .harnesses.some(({ status }) => status === "not_signed_in")
-      ) {
+      } else if (needsSignIn(store.getSnapshot())) {
         // A person may have just signed in from a terminal.
         void store.refresh(false, true);
       }
@@ -237,7 +247,9 @@ export function useAgentChecks({
   return {
     checks,
     refresh: store.refresh,
-    checkAgain: () => store.refresh(true),
+    checkAgain: async () => {
+      await store.refresh(true);
+    },
   };
 }
 

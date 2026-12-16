@@ -223,6 +223,28 @@ function complete(
   };
 }
 
+/** Capture the provider results already written by an awaited Force refresh. */
+export async function readUsageSnapshot() {
+  const updates = await agentUsageClient.cached();
+  return {
+    now: Date.now(),
+    reading(agent: HarnessStatus) {
+      const binding = bindingOf(agent);
+      const update = updates.find(
+        ({ harness_id, account_id, generation }) =>
+          harness_id === agent.id &&
+          account_id === agent.account_id &&
+          (generation ?? 0) === (agent.usage_generation ?? 0),
+      );
+      if (!binding || !update) return undefined;
+      return complete(
+        { ...idle(binding), observation: update.previous ?? null },
+        update.usage,
+      );
+    },
+  };
+}
+
 type Reader = {
   epoch: number;
   generation: number;

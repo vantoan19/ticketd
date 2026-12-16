@@ -419,11 +419,22 @@ it("opens System login readings from the remaining column and lets me refresh", 
     ],
   });
   const [agent] = await client.harnesses();
-  let push: (update: HarnessUsageUpdate) => void = () => {};
-  vi.spyOn(agentUsageClient, "listen").mockImplementation(async (receive) => {
-    push = receive;
-    return () => {};
+  const update = (used_percent: number): HarnessUsageUpdate => ({
+    harness_id: "codex",
+    usage: {
+      state: "reported",
+      account: null,
+      plan: null,
+      read_at: Math.floor(Date.now() / 1000),
+      windows: [
+        { label: "Weekly", scope: "account", resets_at: null, used_percent },
+      ],
+    },
   });
+  const freshSnapshot = deferred<HarnessUsageUpdate[]>();
+  const cached = vi
+    .spyOn(agentUsageClient, "cached")
+    .mockResolvedValue([update(20)]);
   render(
     <ChatClientContext.Provider value={client}>
       <CodexSystemLogin agent={agent} checkAgain={vi.fn()} />
@@ -437,38 +448,28 @@ it("opens System login readings from the remaining column and lets me refresh", 
     name: "System login usage",
   });
   const refresh = within(dialog).getByRole("button", { name: "Force refresh" });
+  expect(await within(dialog).findByText("80% left")).toBeTruthy();
   const read = vi
     .spyOn(client, "harnesses")
     .mockRejectedValueOnce(new Error("Temporary failure"))
-    .mockImplementationOnce(async () => {
-      push({
-        harness_id: "codex",
-        usage: {
-          state: "reported",
-          account: null,
-          plan: null,
-          read_at: Math.floor(Date.now() / 1000),
-          windows: [
-            {
-              label: "Weekly",
-              scope: "account",
-              resets_at: null,
-              used_percent: 90,
-            },
-          ],
-        },
-      });
-      return agent ? [agent] : [];
-    });
+    .mockResolvedValueOnce(agent ? [agent] : []);
   fireEvent.click(refresh);
   expect(await within(dialog).findByRole("alert")).toBeTruthy();
   expect(read).toHaveBeenCalledWith(true);
+  cached.mockReturnValueOnce(freshSnapshot.promise);
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Force refresh" }),
   );
   await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
-  expect(read).toHaveBeenCalledTimes(2);
   const status = within(dialog).getByRole("status");
+  expect(status.textContent).toBe("");
+  const refreshing = within(dialog).getByRole("button", {
+    name: "Refreshing…",
+  });
+  expect(refreshing.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(refreshing);
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => freshSnapshot.resolve([update(90)]));
   expect(status.textContent).toContain(
     "Usage refresh complete. System login, 10% left.",
   );

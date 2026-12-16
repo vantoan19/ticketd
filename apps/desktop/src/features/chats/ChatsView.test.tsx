@@ -5704,6 +5704,11 @@ test("reopening the New Chat account picker refreshes its list and keeps an expl
   );
   fireEvent.click(await screen.findByRole("menuitemradio", { name: "Work" }));
 
+  catalog.mockRejectedValue(new Error("Catalog unavailable"));
+  fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
+  await screen.findByText(/couldn.t list Codex accounts/i);
+  await userEvent.setup().keyboard("{Escape}");
+
   catalog.mockResolvedValue([work, personal]);
   fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
   expect(
@@ -5712,6 +5717,26 @@ test("reopening the New Chat account picker refreshes its list and keeps an expl
   expect(
     screen.getByRole("menuitemradio", { name: "Work", checked: true }),
   ).toBeTruthy();
+  expect(screen.queryByText(/couldn.t list Codex accounts/i)).toBeNull();
+
+  await userEvent.setup().keyboard("{Escape}");
+  vi.spyOn(client, "pickFolder").mockRejectedValueOnce(
+    new Error("Folder unavailable"),
+  );
+  fireEvent.keyDown(button("Scratch folder"), { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Choose a folder…" }),
+  );
+  await screen.findByText(/couldn.t choose the folder/i);
+
+  catalog.mockResolvedValue([work]);
+  fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menuitemradio", { name: "Personal" }),
+    ).toBeNull(),
+  );
+  expect(screen.getByText(/couldn.t choose the folder/i)).toBeTruthy();
 });
 
 test("a ready named account offers Codex models when System login is signed out", async () => {

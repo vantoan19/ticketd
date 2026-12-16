@@ -393,6 +393,43 @@ test("Settings refocus rechecks a signed-out agent without forcing usage", async
   expect(client.harnesses).toHaveBeenCalledTimes(2);
 });
 
+test.each([false, true])(
+  "Settings queues one sign-in recheck when refocused during Force refresh (already ready: %s)",
+  async (alreadyReady) => {
+    const client = spied();
+    client.onHarnessReadiness = () => () => {};
+    const signedOut = await client.harnesses();
+    const signedIn = signedOut.map((agent) =>
+      agent.id === "codex"
+        ? { ...agent, status: "ready" as const, usable: true }
+        : agent,
+    );
+    const pendingForce = deferred<typeof signedOut>();
+    vi.mocked(client.harnesses)
+      .mockClear()
+      .mockImplementation(async (force, readinessOnly) =>
+        force ? pendingForce.promise : readinessOnly ? signedIn : signedOut,
+      );
+    render(<Settings client={client} />);
+    await waitFor(() =>
+      expect(row("Codex").textContent).toContain("Not signed in"),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
+    fireEvent.focus(window);
+    fireEvent.focus(window);
+    expect(client.harnesses).toHaveBeenCalledTimes(2);
+
+    await act(async () =>
+      pendingForce.resolve(alreadyReady ? signedIn : signedOut),
+    );
+    if (!alreadyReady)
+      expect(client.harnesses).toHaveBeenNthCalledWith(3, false, true);
+    expect(client.harnesses).toHaveBeenCalledTimes(alreadyReady ? 2 : 3);
+    expect(row("Codex").textContent).toContain("Ready");
+  },
+);
+
 test("an agent that could not be checked says so and offers Check again on its row", async () => {
   const client = spied([
     { id: "claude-code", name: "Claude Code", status: "unknown" },
@@ -649,6 +686,48 @@ test("Codex shows the system executable selected for new Chats", async () => {
     within(installation).queryByRole("button", { name: "Install Codex" }),
   ).toBeNull();
 });
+
+test.each([
+  ["install", null],
+  ["update", "/local/ticketd/agents/codex/releases/old/bin/codex"],
+] as const)(
+  "Settings offers to %s managed Codex for named accounts while System login stays compatible",
+  async (operation, managed) => {
+    let configured = false;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "codex_installation") {
+        return {
+          recommended_version: "0.169.0",
+          managed_executable: configured ? "/local/new/bin/codex" : managed,
+          named_fallback: !configured,
+          update: { status: "available", version: "0.169.0" },
+        };
+      }
+      if (cmd === `${operation}_codex`) {
+        configured = true;
+        return { status: "installed" };
+      }
+      return null;
+    });
+    const client = spied([{ ...BOARD[1], version: "0.168.0" }]);
+    render(<Settings client={client} initial="agent:codex" />);
+    const installation = within(
+      await screen.findByRole("region", { name: "Installation" }),
+    );
+    expect(installation.getByText("Compatible")).toBeTruthy();
+    expect(installation.getByText("0.168.0")).toBeTruthy();
+    const button = await installation.findByRole("button", {
+      name:
+        operation === "install"
+          ? "Install Codex for named accounts"
+          : "Update Codex for named accounts",
+    });
+    fireEvent.click(button);
+    await installation.findByText("Managed Codex is ready for named accounts.");
+    expect(installation.getByText("0.168.0")).toBeTruthy();
+    expect(installation.getByText("Compatible")).toBeTruthy();
+  },
+);
 
 test("Codex keeps the path and identifies missing installation facts", async () => {
   vi.mocked(invoke).mockImplementation(async (cmd) => {

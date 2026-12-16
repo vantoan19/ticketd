@@ -449,6 +449,8 @@ export function NewChat({
     defaultAccount: string | null;
   }>();
   const [accountCatalogRequest, setAccountCatalogRequest] = useState(0);
+  const [catalogFailure, setCatalogFailure] =
+    useState<ChatFailureNotice | null>(null);
   const accounts = accountCatalog?.accounts ?? [];
   const defaultAccount = accountCatalog?.defaultAccount;
   const hasCodex = found.some((item) => item.id === "codex");
@@ -534,7 +536,8 @@ export function NewChat({
       client.codexDefaultAccount(),
     ]).then(
       ([profiles, defaultAccount]) => {
-        if (current)
+        if (current) {
+          setCatalogFailure(null);
           setAccountCatalog({
             accounts: profiles,
             defaultAccount: profiles.some(
@@ -543,9 +546,11 @@ export function NewChat({
               ? defaultAccount
               : null,
           });
+        }
       },
       (reason: unknown) => {
-        if (current) setFailure(chatFailure(reason, "list Codex accounts"));
+        if (current)
+          setCatalogFailure(chatFailure(reason, "list Codex accounts"));
       },
     );
     return () => {
@@ -748,6 +753,7 @@ export function NewChat({
     ? null
     : (pendingCreate?.failure ??
       failure?.failure ??
+      catalogFailure?.failure ??
       (checks.phase === "failed" ? checks.failure : undefined));
   return (
     <section className="ticket-detail chat-pane" aria-labelledby="chat-heading">
@@ -1403,7 +1409,9 @@ export function NewChat({
                   ? { onRetry: retryCreate }
                   : failure?.retry
                     ? { onRetry: failure.retry }
-                    : checks.phase === "failed" && { onRetry: checkAgain })}
+                    : !failure &&
+                      !catalogFailure &&
+                      checks.phase === "failed" && { onRetry: checkAgain })}
               />
             )}
           </div>
