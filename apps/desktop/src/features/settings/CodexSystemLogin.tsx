@@ -614,16 +614,19 @@ function AddCodexAccount({
     field.current?.focus();
   }, []);
   const [name, setName] = useState("");
-  const [rejectedName, setRejectedName] = useState<string>();
+  const [rejection, setRejection] = useState<{
+    key: string;
+    accounts: CodexAccount[];
+  }>();
   const normalize = (value: string) =>
     value
-      .replace(/[\u200b\u2060\ufeff]/g, "")
+      .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
       .replace(/\p{White_Space}+/gu, " ")
       .trim()
       .toLowerCase();
   const labelKey = normalize(name);
   const conflict =
-    labelKey === rejectedName ||
+    (rejection?.accounts === accounts && rejection.key === labelKey) ||
     labelKey === "system login" ||
     accounts.some((account) => normalize(account.name) === labelKey);
   const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(
@@ -640,7 +643,7 @@ function AddCodexAccount({
             await refresh();
             onClose("Codex account added.");
           } else if (result === "name_in_use") {
-            setRejectedName(labelKey);
+            setRejection({ key: labelKey, accounts });
           } else if (result === "canceled") {
             onClose("Sign-in canceled.");
           }

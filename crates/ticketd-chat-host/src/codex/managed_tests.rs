@@ -61,7 +61,13 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         );
     }
     let profiles = accounts.list().unwrap();
-    for conflict in [" System   login ", " work ", "Work\u{200b}"] {
+    for conflict in [
+        " System   login ",
+        " work ",
+        "Work\u{200b}",
+        "Wor\u{ad}k",
+        "Wor\u{200f}k",
+    ] {
         let (_cancel, cancellation) = tokio::sync::oneshot::channel();
         let outcome = accounts
             .add(&adapter, conflict, cancellation, |_| {

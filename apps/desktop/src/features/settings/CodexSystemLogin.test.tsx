@@ -172,7 +172,13 @@ it("keeps conflicting names out of browser sign-in and lets the user correct the
   fireEvent.click(add);
   const field = screen.getByLabelText("Account name");
   const submit = screen.getByRole("button", { name: "Sign in" });
-  for (const name of [" System   login ", " work ", "Work\u200B"]) {
+  for (const name of [
+    " System   login ",
+    " work ",
+    "Work\u200B",
+    "Wor\u00ADk",
+    "Wor\u200Fk",
+  ]) {
     fireEvent.change(field, { target: { value: name } });
     expect(field.getAttribute("aria-invalid")).toBe("true");
     fireEvent.submit(field.closest("form")!);
@@ -187,6 +193,49 @@ it("keeps conflicting names out of browser sign-in and lets the user correct the
   await screen.findByText("Sign-in canceled.");
   expect(signIn).toHaveBeenCalledTimes(2);
   expect(document.activeElement).toBe(add);
+});
+
+it("allows a released name in the same form after a late catalog arrives", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  type Accounts = Awaited<ReturnType<typeof client.codexAccounts>>;
+  let release!: (accounts: Accounts) => void;
+  const catalog = new Promise<Accounts>((resolve) => {
+    release = resolve;
+  });
+  vi.spyOn(client, "codexAccounts").mockReturnValue(catalog);
+  vi.spyOn(client, "signInToCodex").mockResolvedValue("name_in_use");
+  vi.spyOn(client, "removeCodexAccount").mockResolvedValue();
+  render(
+    <ChatClientContext value={client}>
+      <CodexSystemLogin agent={codex} checkAgain={vi.fn()} />
+    </ChatClientContext>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+  const field = screen.getByLabelText("Account name");
+  fireEvent.change(field, { target: { value: "Work" } });
+  const submit = screen.getByRole("button", { name: "Sign in" });
+  fireEvent.click(submit);
+  await screen.findByText(/That name is already in use/);
+  release([{ id: "work", name: "Work" }]);
+  const actions = await screen.findByRole("button", {
+    name: "Actions for Work",
+  });
+  expect(submit.hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(actions, { key: "ArrowDown" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Remove account" }),
+  );
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Remove account",
+    }),
+  );
+  await waitFor(() => expect(screen.queryByText("Work")).toBeNull());
+  expect(screen.getByLabelText("Account name")).toBe(field);
+  expect(submit.hasAttribute("disabled")).toBe(false);
 });
 
 it("retries cleanup for an account already removed from the catalog", async () => {

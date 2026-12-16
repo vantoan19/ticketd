@@ -18,6 +18,15 @@ pub struct CodexAccounts {
     root: PathBuf,
 }
 
+// Mirror the Settings form's Unicode Default_Ignorable_Code_Point comparison.
+fn ignored_in_account_name(c: char) -> bool {
+    matches!(c as u32,
+        0xAD | 0x34F | 0x61C | 0x115F..=0x1160 | 0x17B4..=0x17B5 | 0x180B..=0x180F
+        | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F
+        | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A
+        | 0xE0000..=0xE0FFF)
+}
+
 impl CodexAccounts {
     pub fn local() -> Option<Self> {
         Some(Self {
@@ -279,7 +288,7 @@ impl CodexAccounts {
             ));
         }
         let label = |name: &str| {
-            name.replace(['\u{200b}', '\u{2060}', '\u{feff}'], "")
+            name.replace(ignored_in_account_name, "")
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
