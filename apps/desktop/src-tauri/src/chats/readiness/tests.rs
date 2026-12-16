@@ -393,6 +393,7 @@ fn usage(used: f64) -> ticketd_chat_host::HarnessUsage {
 
 #[tokio::test(start_paused = true)]
 async fn named_profiles_refresh_independently_and_force_checks_the_idle_account() {
+    use crate::chats::tests::wait_for_turn;
     use ticketd_chat_host::LoginState::SignedIn;
 
     let work = Uuid::from_u128(1);
@@ -545,13 +546,10 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
             .unwrap();
         chats_by_account.insert(id, saved.id);
     }
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while host.live().values().filter(|live| live.running).count() < 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    // A running process can still be opening its session when we interrupt Workspace reads.
+    for chat in chats_by_account.values() {
+        wait_for_turn(&chats.workspace().unwrap(), chat, ChatTurnState::Active).await;
+    }
     workspace_readable.store(false, Ordering::Relaxed);
     assert_eq!(
         chats.refresh_due_readiness(),
@@ -581,23 +579,12 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
         submissions: Vec::new(),
     };
     assert!(adapter.runtimes[&work].emit(final_turn).await);
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if chats
-                .workspace()
-                .unwrap()
-                .chat_latest_turn(work_chat)
-                .ok()
-                .flatten()
-                .is_some_and(|turn| turn.state == ChatTurnState::Failed)
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_turn(
+        &chats.workspace().unwrap(),
+        work_chat,
+        ChatTurnState::Failed,
+    )
+    .await;
 
     let recheck = || {
         let chats = chats.clone();

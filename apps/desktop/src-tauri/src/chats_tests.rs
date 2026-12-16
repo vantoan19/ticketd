@@ -103,6 +103,16 @@ async fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
     .expect(description);
 }
 
+pub(super) async fn wait_for_turn(workspace: &Workspace, chat_id: &str, state: ChatTurnState) {
+    wait_until("the expected Turn state reaches the Workspace", || {
+        workspace
+            .chat_latest_turn(chat_id)
+            .unwrap()
+            .is_some_and(|turn| turn.state == state)
+    })
+    .await;
+}
+
 impl Fixture {
     async fn new() -> Self {
         Self::with_adapter(FakeAdapter::codex()).await
@@ -168,14 +178,7 @@ impl Fixture {
     }
 
     async fn wait_for_turn(&self, chat_id: &str, state: ChatTurnState) {
-        let workspace = self.core();
-        wait_until("the expected Turn state reaches the Workspace", || {
-            workspace
-                .chat_latest_turn(chat_id)
-                .unwrap()
-                .is_some_and(|turn| turn.state == state)
-        })
-        .await;
+        wait_for_turn(&self.core(), chat_id, state).await;
     }
 
     fn input(&self, message: &str) -> NewChatInput {
