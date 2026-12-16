@@ -176,6 +176,7 @@ test("groups 2+ consecutive local media and PDF proofs into .rich-media-grid and
       src: beforeImg,
     },
     beforeBtn,
+    expect.any(Array),
   );
 });
 
@@ -303,6 +304,7 @@ test("groups ticketd://attachment/ images without nested buttons and renders Att
       target: { uri: "ticketd://attachment/ws/att-1" },
     },
     beforeBtn,
+    expect.any(Array),
   );
 });
 
@@ -472,6 +474,61 @@ test("excludes non-media attachments from .rich-media-grid and renders them belo
       target: { uri: "ticketd://attachment/ws/pdf1" },
     },
     expect.any(HTMLElement),
+    expect.any(Array),
+  );
+});
+
+test("a linked text Attachment shows a local excerpt and a failed link can still open", async () => {
+  const notes = {
+    id: "notes",
+    display_name: "Test notes.txt",
+    original_filename: "Test notes.txt",
+    size_bytes: 64,
+    kind: "local_snapshot" as const,
+    locator: "attachment/bytes/notes",
+  };
+  const notesUri = "ticketd://attachment/ws/notes";
+  const goneUri = "ticketd://attachment/ws/gone";
+  vi.spyOn(attachments, "resolve").mockImplementation(async (uri) => {
+    if (uri === notesUri) return notes;
+    throw new Error("Attachment unavailable");
+  });
+  vi.spyOn(attachments, "workspaceId").mockResolvedValue("ws");
+  const read = vi.spyOn(attachments, "preview").mockResolvedValue({
+    attachment: notes,
+    status: "unsupported",
+    can_open: true,
+    text_excerpt: { text: "Two groups tested uploads.", truncated: false },
+  } as Awaited<ReturnType<typeof attachments.preview>>);
+  const onOpen = vi.fn();
+  render(
+    <ChatMarkdown
+      chatId="c1"
+      folder="/work/project"
+      source={`[${notes.display_name}](${notesUri})\n\n[Old report.html](${goneUri})`}
+      onOpen={onOpen}
+    />,
+  );
+
+  expect(await screen.findByText("Two groups tested uploads.")).toBeTruthy();
+  expect(read).toHaveBeenCalledWith("ws", "notes", true);
+  const fallback = screen.getByRole("button", { name: "Old report.html" });
+  fireEvent.click(fallback);
+  expect(onOpen).toHaveBeenCalledWith(
+    { kind: "attachment", title: "Old report.html", target: { uri: goneUri } },
+    fallback,
+    [
+      {
+        kind: "attachment",
+        title: "Test notes.txt",
+        target: { uri: notesUri },
+      },
+      {
+        kind: "attachment",
+        title: "Old report.html",
+        target: { uri: goneUri },
+      },
+    ],
   );
 });
 

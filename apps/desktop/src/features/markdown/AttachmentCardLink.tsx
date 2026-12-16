@@ -1,7 +1,8 @@
 import { useContext, useEffect, useState, type MouseEventHandler } from "react";
-import { File } from "lucide-react";
 import { AttachmentCard } from "@/features/attachments/AttachmentCard";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
+import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
+import { extensionLabel, fileType } from "@/features/attachments/file-words";
 import type { ReferenceReplacement } from "@/features/attachments/AttachmentPreview";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
@@ -61,32 +62,36 @@ export function AttachmentCardLink({
   const availability = useAvailability(
     file && !kept && file.kind === "local_snapshot" ? [file.id] : [],
   );
-  if (file === null)
+  if (file === null && !openInPane)
     return (
       <AttachmentLink uri={uri} onReplace={onReplace}>
         {label ?? "Attachment"}
       </AttachmentLink>
     );
+  const fallback = label ?? "Attachment";
+  const fallbackType = fileType(fallback);
+  const card = file ? (
+    <AttachmentCard
+      file={kept ? { ...file, id: `${file.id}~${kept.id}` } : file}
+      label={label}
+      keptVersionLabel={kept?.label ?? undefined}
+      storage={kept ? undefined : availability.of(file.id)}
+      storageKnown={Boolean(kept) || availability.known}
+      showTextExcerpt={Boolean(openInPane)}
+      onOpen={open}
+    />
+  ) : (
+    <FileCard
+      name={fallback}
+      caption={openInPane ? fallbackType.word : ""}
+      glyph={<FileIcon family={openInPane ? fallbackType.family : "file"} />}
+      label={openInPane ? extensionLabel(fallback) : "FILE"}
+      onOpen={open}
+    />
+  );
   return (
     <>
-      {file ? (
-        <AttachmentCard
-          file={kept ? { ...file, id: `${file.id}~${kept.id}` } : file}
-          label={label}
-          keptVersionLabel={kept?.label ?? undefined}
-          storage={kept ? undefined : availability.of(file.id)}
-          storageKnown={Boolean(kept) || availability.known}
-          onOpen={open}
-        />
-      ) : (
-        <FileCard
-          name={label ?? "Attachment"}
-          caption=""
-          glyph={<File aria-hidden="true" />}
-          label="FILE"
-          onOpen={open}
-        />
-      )}
+      {openInPane ? <div data-chat-file-opener="">{card}</div> : card}
       {opened && (
         <PlacePreview
           uri={opened.uri}

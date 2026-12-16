@@ -4,6 +4,20 @@ import { configure } from "@testing-library/react";
 // second is too short when every test file starts at once on a busy machine.
 configure({ asyncUtilTimeout: 30_000 });
 
+// jsdom doesn't implement native dialog methods. Keep the open attribute in sync.
+if (
+  typeof HTMLDialogElement !== "undefined" &&
+  !HTMLDialogElement.prototype.showModal
+) {
+  HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.showModal =
+    function (this: HTMLDialogElement) {
+      this.open = true;
+    };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.open = false;
+  };
+}
+
 // jsdom has no matchMedia; pages that follow the system theme read it. Light unless a test stubs it.
 if (typeof window !== "undefined" && !window.matchMedia) {
   window.matchMedia = ((query: string) => ({
