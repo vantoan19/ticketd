@@ -617,7 +617,7 @@ pub async fn chat_harnesses(
     if force.unwrap_or(false) {
         bridge.chats.force_refresh_harnesses().await
     } else if readiness_only.unwrap_or(false) {
-        bridge.chats.harnesses_with(true).await
+        bridge.chats.recheck_signed_out_harnesses().await
     } else {
         bridge.chats.harnesses().await
     }

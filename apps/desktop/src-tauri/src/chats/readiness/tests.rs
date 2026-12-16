@@ -153,6 +153,46 @@ async fn publishes_independent_results_and_shares_one_post_click_follow_up() {
     assert!(probes.try_recv().is_err());
 }
 
+#[tokio::test(start_paused = true)]
+async fn settings_refocus_forces_signed_out_system_harnesses_only() {
+    let (_dir, chats, mut probes) = fixture();
+    let first = check(&chats, false);
+    let (codex, claude) = two_probes(&mut probes).await;
+    let installed = |login| Inspection::Installed {
+        executable: PathBuf::from("fixture"),
+        version: Some("1.0.0".to_owned()),
+        login,
+        capabilities: ticketd_chat_host::Capabilities {
+            steering: ticketd_chat_host::Capability::Unsupported {
+                reason: "test".to_owned(),
+            },
+        },
+    };
+    codex.send(installed(LoginState::SignedOut)).unwrap();
+    claude.send(installed(LoginState::SignedIn)).unwrap();
+    first.await.unwrap();
+
+    let refocus = tokio::spawn(async move { chats.recheck_signed_out_harnesses().await.unwrap() });
+    let (id, probe) = probes.recv().await.unwrap();
+    assert_eq!(id, "codex");
+    probe.send(installed(LoginState::SignedIn)).unwrap();
+    let statuses = tokio::time::timeout(Duration::from_secs(1), refocus)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(probes.try_recv().is_err());
+    assert!(
+        statuses
+            .iter()
+            .any(|status| { status.id == "codex" && status.status == HarnessState::Ready })
+    );
+    assert!(
+        statuses
+            .iter()
+            .any(|status| { status.id == "claude-code" && status.status == HarnessState::Ready })
+    );
+}
+
 #[tokio::test]
 async fn invalidation_discards_an_obsolete_probe_before_it_can_publish() {
     let (_dir, chats, mut probes) = fixture();
