@@ -18,6 +18,7 @@ import {
   type HarnessUsageUpdate,
 } from "@/features/sync-status/agent-usage";
 import { UsageDialog } from "@/features/sync-status/UsageDialog";
+import { useTrackedCodexAccounts } from "./agent-checks";
 import { CodexSystemLogin } from "./CodexSystemLogin";
 
 afterEach(() => {
@@ -497,7 +498,7 @@ it("announces the reading on a Settings usage control", async () => {
   ).toBeTruthy();
 });
 
-it("announces fresh named usage ahead of readiness and skips an older account generation", async () => {
+it("announces early named usage but skips older generations and invalidated accounts", async () => {
   const early = { id: "4d01a561-e1b2-4599-b6cb-e0afe93e260d", name: "Early" };
   const unchecked = {
     id: "965d1d41-d384-4841-bc7a-25ed040c9aef",
@@ -507,7 +508,29 @@ it("announces fresh named usage ahead of readiness and skips an older account ge
     id: "797d9fd8-e928-47dc-a116-3a0052be8e53",
     name: "Changed",
   };
-  const client = createMockChatClient();
+  const invalidated = {
+    id: "21871904-3b37-4073-a96a-e1fda4716b99",
+    name: "Invalidated",
+  };
+  const client = createMockChatClient({
+    harnesses: [
+      {
+        id: "codex",
+        name: "Codex",
+        status: "ready",
+        supports_usage: true,
+        usage_generation: 5,
+      },
+    ],
+  });
+  const [agent] = await client.harnesses();
+  client.trackCodexAccounts = async (ids) =>
+    ids.map((account_id) => ({
+      harness_id: "codex",
+      account_id,
+      status: null,
+      removed: false,
+    }));
   let pushReadiness:
     Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
   client.onHarnessReadiness = (listener) => {
@@ -515,16 +538,24 @@ it("announces fresh named usage ahead of readiness and skips an older account ge
     return () => {};
   };
   const cached = deferred<HarnessUsageUpdate[]>();
-  vi.spyOn(agentUsageClient, "cached").mockReturnValue(cached.promise);
-  render(
-    <ChatClientContext.Provider value={client}>
+  const snapshot = vi
+    .spyOn(agentUsageClient, "cached")
+    .mockReturnValue(cached.promise);
+  function Comparison() {
+    useTrackedCodexAccounts([unchecked.id]);
+    return (
       <UsageDialog
-        system={undefined}
-        accounts={[early, unchecked, changed]}
+        system={agent}
+        accounts={[early, unchecked, changed, invalidated]}
         usage={{ now: Date.now(), reading: () => undefined }}
         view="all"
         onView={() => {}}
       />
+    );
+  }
+  render(
+    <ChatClientContext.Provider value={client}>
+      <Comparison />
     </ChatClientContext.Provider>,
   );
   const signedOut = (account_id: string, usage_generation: number) => ({
@@ -538,34 +569,55 @@ it("announces fresh named usage ahead of readiness and skips an older account ge
       usage_generation,
     },
   });
-  act(() => pushReadiness?.(signedOut(early.id, 4)));
+  act(() => {
+    pushReadiness?.(signedOut(early.id, 4));
+    pushReadiness?.({
+      harness_id: "codex",
+      account_id: invalidated.id,
+      status: agent ?? null,
+    });
+  });
   fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
-  act(() => pushReadiness?.(signedOut(changed.id, 6)));
+  await waitFor(() => expect(snapshot).toHaveBeenCalledTimes(1));
+  act(() => {
+    pushReadiness?.(signedOut(changed.id, 6));
+    pushReadiness?.({
+      harness_id: "codex",
+      account_id: invalidated.id,
+      status: null,
+      removed: false,
+    });
+    pushReadiness?.({ harness_id: "codex", status: null, removed: false });
+  });
   await act(async () =>
     cached.resolve(
-      [early, unchecked, changed].map(({ id }) => ({
-        harness_id: "codex",
-        account_id: id,
-        generation: 5,
-        usage: {
-          state: "reported",
-          account: null,
-          plan: null,
-          read_at: Math.floor(Date.now() / 1000),
-          windows: [
-            {
-              label: "Weekly",
-              scope: "account",
-              resets_at: null,
-              used_percent: 90,
-            },
-          ],
-        },
-      })),
+      [undefined, early.id, unchecked.id, changed.id, invalidated.id].map(
+        (id) => ({
+          harness_id: "codex",
+          ...(id && { account_id: id }),
+          generation: 5,
+          usage: {
+            state: "reported",
+            account: null,
+            plan: null,
+            read_at: Math.floor(Date.now() / 1000),
+            windows: [
+              {
+                label: "Weekly",
+                scope: "account",
+                resets_at: null,
+                used_percent: 90,
+              },
+            ],
+          },
+        }),
+      ),
     ),
   );
   const status = screen.getByRole("status");
   expect(status.textContent).toContain("Early, 10% left.");
   expect(status.textContent).toContain("Unchecked, 10% left.");
   expect(status.textContent).toContain("Changed, Not signed in.");
+  expect(status.textContent).toContain("Invalidated, Sign-in not checked.");
+  expect(status.textContent).toContain("System login, Sign-in not checked.");
 });

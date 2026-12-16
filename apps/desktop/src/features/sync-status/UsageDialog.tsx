@@ -80,7 +80,9 @@ export function UsageDialog({
   returnFocus?: RefObject<HTMLElement | null>;
   resolveReturnFocus?: () => HTMLElement | null;
 }) {
-  const { checks, refresh } = useAgentChecks({ readOnShow: false });
+  const { checks, refresh, isInvalidated } = useAgentChecks({
+    readOnShow: false,
+  });
   const [announcement, setAnnouncement] = useState<
     Awaited<ReturnType<typeof readUsageSnapshot>> | "pending" | "failed" | null
   >(null);
@@ -153,12 +155,14 @@ export function UsageDialog({
               {(current ? [current] : rows).map(({ id, name, agent }) => {
                 const accountId = id === "system" ? undefined : id;
                 const harnessId = agent?.id ?? "codex";
-                const latest = accountId
+                const checked = accountId
                   ? agent
-                  : (checks.harnesses.find(({ id }) => id === harnessId) ??
-                    agent);
+                  : checks.harnesses.find(({ id }) => id === harnessId);
+                const invalidated =
+                  !checked && isInvalidated(harnessId, accountId);
+                const latest = invalidated ? undefined : (checked ?? agent);
                 const reading =
-                  accountId && profiles.get(accountId)?.removed
+                  invalidated || (accountId && profiles.get(accountId)?.removed)
                     ? undefined
                     : announcement.reading(
                         harnessId,

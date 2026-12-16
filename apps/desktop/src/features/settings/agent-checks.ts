@@ -43,6 +43,7 @@ function checksStore(client: ChatClient) {
   let event = 0;
   const updatedAt = new Map<string, number>();
   const invalidated = new Set<string>();
+  const invalidatedAccounts = new Set<string>();
   const listeners = new Set<() => void>();
   const publish = (next: AgentChecks) => {
     snapshot = next;
@@ -126,6 +127,7 @@ function checksStore(client: ChatClient) {
   function receiveAccount(update: HarnessReadiness) {
     const id = update.account_id;
     if (!id) return;
+    if (update.status) invalidatedAccounts.delete(id);
     accountSnapshot = new Map(accountSnapshot).set(id, update);
     listeners.forEach((notify) => notify());
   }
@@ -166,6 +168,11 @@ function checksStore(client: ChatClient) {
   return {
     getSnapshot: () => snapshot,
     getAccounts: () => accountSnapshot,
+    isInvalidated(harnessId: string, accountId?: string) {
+      return accountId
+        ? invalidatedAccounts.has(accountId)
+        : invalidated.has(harnessId);
+    },
     trackAccounts(ids: readonly string[]) {
       const view = Symbol();
       views.set(view, ids);
@@ -181,6 +188,8 @@ function checksStore(client: ChatClient) {
       unlisten ??= client.onHarnessReadiness?.((update) => {
         const { harness_id, status, account_id } = update;
         if (account_id) {
+          // Tracking can return an unchecked account. A null push invalidates it.
+          if (!status) invalidatedAccounts.add(account_id);
           receiveAccount(update);
           return;
         }
@@ -247,6 +256,7 @@ export function useAgentChecks({
   return {
     checks,
     refresh: store.refresh,
+    isInvalidated: store.isInvalidated,
     checkAgain: async () => {
       await store.refresh(true);
     },
