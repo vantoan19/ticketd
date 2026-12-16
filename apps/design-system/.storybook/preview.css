@@ -24,6 +24,22 @@
   max-width: 770px;
 }
 
+/* Keep wide controls scrollable within Docs without changing table semantics. */
+.sbdocs-content div:has(> .docblock-argstable) {
+  overflow-x: auto;
+}
+
+.docblock-argstable
+  label[aria-disabled="false"]
+  > input[role="switch"]:checked
+  + span,
+.docblock-argstable
+  label[aria-disabled="false"]
+  > input[role="switch"]:not(:checked)
+  ~ span:last-child {
+  color: var(--muted-foreground);
+}
+
 .catalog-viewport {
   max-height: 85vh;
 }

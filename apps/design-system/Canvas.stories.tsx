@@ -9,6 +9,7 @@ const meta = {
   args: { initial: "ready" },
   argTypes: contentStates,
   parameters: {
+    layout: "padded",
     docs: {
       description: {
         component: [

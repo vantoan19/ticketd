@@ -66,6 +66,7 @@ export const ResizeAndPan: Story = {
     "intent-empty-results",
   ],
   parameters: {
+    layout: "padded",
     docs: {
       description: {
         story:

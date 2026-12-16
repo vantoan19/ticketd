@@ -29,6 +29,9 @@ it("keeps diagnostics behind Details and recovers the region after a retry", asy
 it("removes a filter to recover results without reloading", async () => {
   const { NoMatches } = composeStories(empty);
   render(<NoMatches />);
+  expect(
+    screen.getByText("No results in Release notes with 1 filter applied."),
+  ).toBeDefined();
   await userEvent.click(
     screen.getByRole("button", { name: "Remove Status is Blocked" }),
   );

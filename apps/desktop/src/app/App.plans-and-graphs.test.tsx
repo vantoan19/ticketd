@@ -2633,7 +2633,7 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
     screen.queryByRole("heading", { name: "Your workspace is ready" }),
   ).toBeNull();
   expect(
-    screen.getByText("Nothing in All tickets matches the 2 filters on."),
+    screen.getByText("No results in All tickets with 2 filters applied."),
   ).toBeTruthy();
   expect(
     bridge.invoke.mock.calls

@@ -9,6 +9,23 @@ export function resolveTheme(
     : "light";
 }
 
+// Storybook mounts non-inline examples in separate same-origin previews.
+export function observeDocsTheme(
+  frame: Element | null,
+  onChange: (theme: "light" | "dark") => void,
+) {
+  const root = frame?.closest(".docs-story")?.ownerDocument.documentElement;
+  if (!root) return;
+  function update() {
+    const theme = root?.dataset.theme;
+    if (theme === "light" || theme === "dark") onChange(theme);
+  }
+  update();
+  const observer = new MutationObserver(update);
+  observer.observe(root, { attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
+}
+
 export const systemThemeQuery = "(prefers-color-scheme: dark)";
 
 function viewport(width: number, height: number, type: "desktop" | "mobile") {

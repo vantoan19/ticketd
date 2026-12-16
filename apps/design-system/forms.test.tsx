@@ -52,6 +52,10 @@ it(
   async () => {
     const { Preferences } = composeStories(choices);
     render(<Preferences />);
+    expect(screen.getAllByText("Group by")).toHaveLength(1);
+    expect(
+      screen.getByRole("combobox", { name: "Group by: Status" }).textContent,
+    ).toBe("Status");
     const user = userEvent.setup();
     await user.click(screen.getByRole("radio", { name: "List" }));
     await user.keyboard("{ArrowRight>}");

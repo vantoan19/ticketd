@@ -10,7 +10,7 @@ import { afterEach, expect, it } from "vitest";
 import { useState } from "react";
 import { CatalogTheme } from "./theme";
 import { Comparison, type ComparisonSettings } from "./Comparison";
-import { resolveTheme, viewports } from "./preview-settings";
+import { observeDocsTheme, resolveTheme, viewports } from "./preview-settings";
 import * as stories from "./Comparison.stories";
 
 afterEach(cleanup);
@@ -27,6 +27,22 @@ it("follows system appearance only when selected and offers the review widths", 
     "480px",
     "390px",
   ]);
+});
+
+it("keeps an embedded preview aligned with its Docs page until unmount", async () => {
+  const docs = document.implementation.createHTMLDocument();
+  const story = docs.createElement("div");
+  story.className = "docs-story";
+  const frame = story.appendChild(docs.createElement("iframe"));
+  docs.documentElement.dataset.theme = "dark";
+  const themes: string[] = [];
+  const stop = observeDocsTheme(frame, (theme) => themes.push(theme));
+  docs.documentElement.dataset.theme = "light";
+  await Promise.resolve();
+  stop?.();
+  docs.documentElement.dataset.theme = "dark";
+  await Promise.resolve();
+  expect(themes).toEqual(["dark", "light"]);
 });
 
 const { CurrentAndProposed, Alternatives, RecommendedAndUndesirable } =

@@ -11,6 +11,7 @@ import { catalogThemes } from "./themes";
 import { CatalogTheme, CatalogThemePreference } from "../theme";
 import {
   installPreviewMotion,
+  observeDocsTheme,
   resolveTheme,
   systemThemeQuery,
   viewports,
@@ -20,6 +21,15 @@ import { MotionProvider } from "@/components/ui/motion";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 type Settings = { theme?: ThemePreference; motion?: string };
+
+function docsSettings(context: DocsContainerProps["context"]): Settings {
+  const [story] = context.componentStories();
+  return story
+    ? context.getStoryContext(story).globals
+    : (context.channel.last(GLOBALS_UPDATED)?.[0]?.globals ??
+        context.channel.last(SET_GLOBALS)?.[0]?.globals ??
+        {});
+}
 
 function useDesktopTheme({ theme = "light", motion }: Settings) {
   const [systemDark, setDark] = useState(
@@ -32,7 +42,12 @@ function useDesktopTheme({ theme = "light", motion }: Settings) {
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
-  const mode = resolveTheme(theme, systemDark);
+  const [parentTheme, setParentTheme] = useState<"light" | "dark">();
+  useLayoutEffect(
+    () => observeDocsTheme(window.frameElement, setParentTheme),
+    [],
+  );
+  const mode = parentTheme ?? resolveTheme(theme, systemDark);
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = mode;
@@ -93,19 +108,16 @@ const preview: Preview = {
         children,
       }: PropsWithChildren<DocsContainerProps>) {
         const { channel } = context;
-        const [settings, setSettings] = useState<Settings>(
-          () =>
-            channel.last(GLOBALS_UPDATED)?.[0]?.globals ??
-            channel.last(SET_GLOBALS)?.[0]?.globals ??
-            {},
+        // Embedded previews also publish globals. Read the Docs store so a
+        // child mounting with its defaults cannot reset the page.
+        const [settings, setSettings] = useState<Settings>(() =>
+          docsSettings(context),
         );
         useLayoutEffect(() => {
-          function update({ globals }: { globals: Settings }) {
-            setSettings(globals);
-          }
+          const update = () => setSettings(docsSettings(context));
           channel.on(GLOBALS_UPDATED, update);
           return () => channel.off(GLOBALS_UPDATED, update);
-        }, [channel]);
+        }, [channel, context]);
         const mode = useDesktopTheme(settings);
         return (
           <DocsContainer context={context} theme={catalogThemes[mode]}>
