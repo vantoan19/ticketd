@@ -247,6 +247,7 @@ fn a_named_codex_chat_keeps_its_account_when_the_workspace_reopens() {
     let mut workspace = Workspace::open(&path).unwrap();
     assert_eq!(workspace.chat("legacy").unwrap().codex_account, None);
     let account = CodexAccount {
+        recovery: Some("saved-proof".to_owned()),
         id: Uuid::new_v4(),
         name: "Work".to_owned(),
     };

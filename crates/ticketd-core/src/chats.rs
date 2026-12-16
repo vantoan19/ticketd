@@ -481,6 +481,9 @@ pub struct NewChat {
 pub struct CodexAccount {
     pub id: Uuid,
     pub name: String,
+    /// Profile-specific proof for verifying a fresh sign-in after a backup restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
 }
 
 /// Option IDs the person requested for the first session, including explicit defaults.

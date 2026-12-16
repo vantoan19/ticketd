@@ -2140,7 +2140,7 @@ impl Chats {
         let has_receipt = saved_account.is_some();
         let live_codex_account = |id| {
             ticketd_chat_host::CodexAccounts::local()
-                .and_then(|accounts| accounts.get(id).ok().flatten())
+                .and_then(|accounts| accounts.binding(id).ok().flatten())
                 .ok_or_else(|| {
                     failed("This Codex account is unavailable. Check Accounts in Settings.")
                 })
@@ -3557,6 +3557,13 @@ impl Chats {
             host.notify_changed(&chat_id).await?;
         }
         Ok(())
+    }
+
+    pub(crate) fn saved_codex_account(
+        &self,
+        chat_id: &str,
+    ) -> Outcome<Option<ticketd_core::CodexAccount>> {
+        Ok(self.workspace()?.chat(chat_id)?.codex_account)
     }
 
     /// Checks the current problem. A storage failure is reconciled by the supervisor.

@@ -73,6 +73,13 @@ pub type Harness = &'static ticketd_core::harnesses::HarnessDescriptor;
 // Inspection and capabilities
 // ---------------------------------------------------------------------------
 
+/// Shared executable checks. Some installations can run system Chats but
+/// cannot verify the identity of a named account.
+pub struct Installations {
+    pub system: Inspection,
+    pub named: Inspection,
+}
+
 /// What an installation probe observed. A failed probe is not an incompatibility verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inspection {
@@ -1485,7 +1492,7 @@ pub trait HarnessAdapter: Send + Sync {
     }
 
     /// Installation facts shared by a harness with multiple local accounts.
-    async fn inspect_installation(&self) -> Option<Inspection> {
+    async fn inspect_installation(&self) -> Option<Installations> {
         None
     }
 

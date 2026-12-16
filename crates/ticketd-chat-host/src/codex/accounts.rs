@@ -3,6 +3,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
+use sha2::{Digest, Sha256};
 use ticketd_core::CodexAccount;
 use tokio::sync::{RwLock, oneshot};
 use uuid::Uuid;
@@ -25,6 +26,16 @@ fn ignored_in_account_name(c: char) -> bool {
         | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F
         | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A
         | 0xE0000..=0xE0FFF)
+}
+
+// Scope the verifier to one binding so backups need no provider IDs or credentials.
+pub(super) fn recovery_proof(id: Uuid, identity: &str) -> String {
+    let digest = Sha256::new()
+        .chain_update(b"ticketd:codex:recovery:v1")
+        .chain_update(id.as_bytes())
+        .chain_update(identity)
+        .finalize();
+    format!("{digest:x}")
 }
 
 impl CodexAccounts {
@@ -73,10 +84,22 @@ impl CodexAccounts {
         }
         let path = self.root.join(id.to_string()).join("name");
         match std::fs::read_to_string(path) {
-            Ok(name) => Ok(Some(CodexAccount { id, name })),
+            Ok(name) => Ok(Some(CodexAccount {
+                id,
+                name,
+                recovery: None,
+            })),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    pub fn binding(&self, id: Uuid) -> io::Result<Option<CodexAccount>> {
+        let Some(mut account) = self.get(id)? else {
+            return Ok(None);
+        };
+        account.recovery = Some(recovery_proof(id, &self.identity(id)?));
+        Ok(Some(account))
     }
 
     pub fn default_account(&self) -> io::Result<Option<Uuid>> {
@@ -234,13 +257,13 @@ impl CodexAccounts {
         let Ok(expected) = self.identity(id) else {
             return CodexSignIn::VerificationFailed;
         };
-        let Some(executable) = adapter.executable().await else {
-            return CodexSignIn::Unavailable;
+        let executable = match adapter.named_executable().await {
+            Ok(path) => path,
+            Err(reason) => return reason,
         };
-        let before = tokio::select! {
-            biased;
-            _ = &mut cancel => return CodexSignIn::Canceled,
-            reply = adapter.probe_account(&executable) => reply,
+        let before = match adapter.probe_account(&executable, Some(&mut cancel)).await {
+            Ok(reply) => reply,
+            Err(outcome) => return outcome,
         };
         // Recovery must never replace a working login or move its path-bound credentials.
         match before
@@ -280,6 +303,35 @@ impl CodexAccounts {
         cancel: oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> io::Result<CodexSignIn> {
+        self.add_or_restore(adapter, name, None, cancel, open_browser)
+            .await
+    }
+
+    pub async fn restore(
+        &self,
+        adapter: &CodexAdapter,
+        saved: &CodexAccount,
+        cancel: oneshot::Receiver<()>,
+        open_browser: impl FnOnce(&str) -> bool,
+    ) -> io::Result<CodexSignIn> {
+        if saved.recovery.is_none() {
+            return Ok(CodexSignIn::VerificationFailed);
+        }
+        if self.get(saved.id)?.is_some() || self.pending_cleanup()?.contains(&saved.id) {
+            return Ok(CodexSignIn::Unavailable);
+        }
+        self.add_or_restore(adapter, &saved.name, Some(saved), cancel, open_browser)
+            .await
+    }
+
+    async fn add_or_restore(
+        &self,
+        adapter: &CodexAdapter,
+        name: &str,
+        restore: Option<&CodexAccount>,
+        cancel: oneshot::Receiver<()>,
+        open_browser: impl FnOnce(&str) -> bool,
+    ) -> io::Result<CodexSignIn> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
             return Err(io::Error::new(
@@ -306,7 +358,7 @@ impl CodexAccounts {
         }
 
         std::fs::create_dir_all(&self.root)?;
-        let id = Uuid::new_v4();
+        let id = restore.map_or_else(Uuid::new_v4, |saved| saved.id);
         let dir = self.root.join(id.to_string());
         #[cfg(unix)]
         {
@@ -327,6 +379,11 @@ impl CodexAccounts {
             .sign_in_with_identity(cancel, open_browser)
             .await;
         if let Some(identity) = identity {
+            if let Some(saved) = restore
+                && saved.recovery.as_deref() != Some(&recovery_proof(id, &identity))
+            {
+                return Ok(CodexSignIn::DifferentAccount);
+            }
             std::fs::write(dir.join("identity"), identity)?;
             // A reader sees either a complete name or the still-unpublished profile.
             let mut file = std::fs::File::create_new(dir.join("pending-name"))?;

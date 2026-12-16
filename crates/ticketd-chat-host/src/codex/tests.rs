@@ -1597,6 +1597,77 @@ async fn a_usage_read_discards_windows_when_the_account_switches_or_signs_out() 
     }
 }
 
+fn named_protocol(script: &str) -> String {
+    script.replacen(
+        r#""params":{"clientInfo""#,
+        r#""params":{"capabilities":{"experimentalApi":true},"clientInfo""#,
+        1,
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn canceling_named_verification_closes_stdin_even_during_account_read() {
+    for lines in [2, 5] {
+        let (mut peer, io) = pipes();
+        let script = fixture!("login")
+            .lines()
+            .take(lines)
+            .collect::<Vec<_>>()
+            .join("\n");
+        peer.load(&named_protocol(&script));
+        let (stop, mut cancel) = tokio::sync::oneshot::channel();
+        let (result, ()) = tokio::join!(
+            super::runtime::probe_account(io, options(), true, Some(&mut cancel)),
+            async {
+                peer.play().await;
+                stop.send(()).unwrap();
+                assert!(peer.stdin_closed().await);
+                peer.exit(0);
+            }
+        );
+        assert_eq!(result, Err(super::CodexSignIn::Canceled));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn named_verification_and_usage_request_the_same_workspace_as_chat() {
+    let script = named_protocol(fixture!("usage")).replace(
+        r#""userId":"private-account-id""#,
+        r#""userId":"private-account-id","workspaceRouting":{"chatgptAccountId":"team"}"#,
+    );
+    let (mut peer, io) = pipes();
+    peer.load(&script.lines().take(6).collect::<Vec<_>>().join("\n"));
+    let (account, ()) = tokio::join!(
+        super::runtime::probe_account(io, options(), true, None),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    let reply = account.unwrap().unwrap();
+    let expected = super::runtime::account_identity(&reply).unwrap();
+    let mut other = reply;
+    other["workspaceRouting"]["chatgptAccountId"] = json!("other");
+    assert_eq!(
+        super::runtime::profile_login(&other, &expected),
+        LoginState::SignedOut
+    );
+    let (mut peer, io) = pipes();
+    peer.load(&script);
+    let (usage, ()) = tokio::join!(
+        super::runtime::probe_profile_usage(io, options(), &expected),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert_ne!(usage.state, crate::UsageState::SignedOut);
+    assert_eq!(usage.identity, Some(crate::device_usage_identity(expected)));
+    assert!(!usage.windows.is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn named_usage_drops_a_different_identity_without_reading_its_limits() {
     let (mut peer, io) = pipes();
@@ -1605,7 +1676,7 @@ async fn named_usage_drops_a_different_identity_without_reading_its_limits() {
         .take(6)
         .collect::<Vec<_>>()
         .join("\n");
-    peer.load(&script);
+    peer.load(&named_protocol(&script));
     let (usage, ()) = tokio::join!(
         super::runtime::probe_profile_usage(io, options(), "different-profile-hash"),
         async {
@@ -1623,7 +1694,7 @@ async fn named_usage_clears_windows_when_the_second_account_read_loses_its_id() 
     let (mut peer, io) = pipes();
     let mut script: Vec<_> = fixture!("usage").lines().collect();
     *script.last_mut().unwrap() = r#"{"server":{"id":4,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus","userId":"private-account-id"},"userId":null,"requiresOpenaiAuth":true}}}"#;
-    peer.load(&script.join("\n"));
+    peer.load(&named_protocol(&script.join("\n")));
     let expected = super::runtime::account_identity(&json!({
         "account": { "type": "chatgpt", "email": "same-user-after-a-rename@example.test" },
         "userId": "private-account-id"

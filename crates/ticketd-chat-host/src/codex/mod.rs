@@ -50,6 +50,9 @@ use runtime::Options;
 pub use managed::{CodexUpdate, InstallError, InstallStage, ManagedCodex};
 
 const ARGUMENTS: &[&str] = &["app-server"];
+// account/read gained its verifiable userId in Codex 0.169.
+const NAMED_MINIMUM: (u64, u64, u64) = (0, 169, 0);
+const NAMED_REQUIREMENT: &str = "Codex 0.169.0 or newer for named accounts";
 
 /// Hosts Chats on the Codex installation found in the launch environment, or on an
 /// executable the user selected.
@@ -142,7 +145,14 @@ impl CodexAdapter {
         cancel: tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> (CodexSignIn, Option<String>) {
-        let Some(executable) = self.executable().await else {
+        let executable = if self.home.is_some() {
+            match self.named_executable().await {
+                Ok(path) => path,
+                Err(reason) => return (reason, None),
+            }
+        } else if let Some(path) = self.executable().await {
+            path
+        } else {
             return (CodexSignIn::Unavailable, None);
         };
         self.sign_in_at(&executable, cancel, open_browser).await
@@ -157,7 +167,12 @@ impl CodexAdapter {
         let Ok(reported) = version_output(executable, &[]).await else {
             return (CodexSignIn::Unavailable, None);
         };
-        if discovery::parse_version(&reported).is_none_or(|found| found < MINIMUM_VERSION) {
+        let minimum = if self.home.is_some() {
+            NAMED_MINIMUM
+        } else {
+            MINIMUM_VERSION
+        };
+        if discovery::parse_version(&reported).is_none_or(|found| found < minimum) {
             return (CodexSignIn::Unavailable, None);
         }
         // Sign-in may emit sensitive provider information on stderr.
@@ -178,27 +193,30 @@ impl CodexAdapter {
         if self.home.is_none() || outcome != CodexSignIn::SignedIn {
             return (outcome, None);
         }
-        tokio::select! {
-            biased;
-            _ = &mut cancel => (CodexSignIn::Canceled, None),
-            identity = self.probe_account(executable) => {
-                if let Some(identity) = identity.as_ref().and_then(runtime::account_identity) {
-                    (CodexSignIn::SignedIn, Some(identity))
-                } else {
-                    (CodexSignIn::VerificationFailed, None)
-                }
-            }
+        let reply = match self.probe_account(executable, Some(&mut cancel)).await {
+            Ok(reply) => reply,
+            Err(outcome) => return (outcome, None),
+        };
+        match reply.as_ref().and_then(runtime::account_identity) {
+            Some(identity) => (CodexSignIn::SignedIn, Some(identity)),
+            None => (CodexSignIn::VerificationFailed, None),
         }
     }
 
     async fn probe_login(&self, executable: &Path) -> crate::LoginState {
-        self.probe_account(executable)
+        self.probe_account(executable, None)
             .await
+            .ok()
+            .flatten()
             .as_ref()
             .map_or(crate::LoginState::Unknown, runtime::login_state)
     }
 
-    async fn probe_account(&self, executable: &Path) -> Option<serde_json::Value> {
+    async fn probe_account(
+        &self,
+        executable: &Path,
+        cancel: Option<&mut tokio::sync::oneshot::Receiver<()>>,
+    ) -> Result<Option<Value>, CodexSignIn> {
         let io = spawn_configured(
             executable,
             ARGUMENTS,
@@ -213,15 +231,16 @@ impl CodexAdapter {
             },
         );
         match io {
-            Ok(io) => runtime::probe_account(io, Options::default()).await,
-            Err(_) => None,
+            Ok(io) => {
+                runtime::probe_account(io, Options::default(), self.home.is_some(), cancel).await
+            }
+            Err(_) => Ok(None),
         }
     }
 
     /// Check that this local profile is still signed in to its confirmed account.
     pub async fn account_ready(self, id: uuid::Uuid) -> Option<bool> {
-        self.accounts.as_ref()?.get(id).ok().flatten()?;
-        let Some(executable) = self.executable().await else {
+        let Some(executable) = self.clone().for_account(id)?.executable().await else {
             return Some(false);
         };
         Some(self.profile_login(&executable, id).await == crate::LoginState::SignedIn)
@@ -246,10 +265,58 @@ impl CodexAdapter {
         let Some(adapter) = self.clone().for_account(id) else {
             return LoginState::Unknown;
         };
-        let Some(reply) = adapter.probe_account(executable).await else {
+        let Ok(Some(reply)) = adapter.probe_account(executable, None).await else {
             return LoginState::Unknown;
         };
         runtime::profile_login(&reply, &expected)
+    }
+
+    async fn installations(&self) -> crate::Installations {
+        let system = self.installation().await;
+        let named = match &system {
+            Inspection::Installed {
+                executable,
+                version,
+                ..
+            } if version
+                .as_deref()
+                .and_then(discovery::parse_version)
+                .is_none_or(|v| v < NAMED_MINIMUM) =>
+            {
+                let fallback = self
+                    .managed
+                    .as_ref()
+                    .and_then(ManagedCodex::active)
+                    .filter(|path| path != executable);
+                let (path, report) = if let Some(path) = fallback {
+                    let report = version_output(&path, &[]).await;
+                    (path, report)
+                } else {
+                    (executable.clone(), Ok(version.clone().unwrap_or_default()))
+                };
+                match report {
+                    Err(reason) => Inspection::ProbeFailed { reason },
+                    Ok(report)
+                        if discovery::parse_version(&report)
+                            .is_some_and(|v| v >= NAMED_MINIMUM) =>
+                    {
+                        Inspection::Installed {
+                            capabilities: discovery::capabilities(Some(&report)),
+                            executable: path,
+                            version: Some(report),
+                            login: crate::LoginState::Unknown,
+                        }
+                    }
+                    Ok(report) => Inspection::Incompatible {
+                        executable: path,
+                        version: Some(report),
+                        requirement: NAMED_REQUIREMENT.to_owned(),
+                    },
+                }
+            }
+            _ => system.clone(),
+        };
+        crate::Installations { system, named }
     }
 
     async fn installation(&self) -> Inspection {
@@ -365,7 +432,18 @@ impl CodexAdapter {
         (system, self.managed.as_ref().and_then(ManagedCodex::active))
     }
 
+    async fn named_executable(&self) -> Result<PathBuf, CodexSignIn> {
+        match self.installations().await.named {
+            Inspection::Installed { executable, .. } => Ok(executable),
+            Inspection::Incompatible { .. } => Err(CodexSignIn::UpdateRequired),
+            _ => Err(CodexSignIn::Unavailable),
+        }
+    }
+
     async fn executable(&self) -> Option<PathBuf> {
+        if self.home.is_some() {
+            return self.named_executable().await.ok();
+        }
         let (system, managed) = self.candidates();
         let Some(managed) = managed else {
             return system;
@@ -390,6 +468,15 @@ fn configure_home(command: &mut tokio::process::Command, home: Option<&Path>) {
             .env("CODEX_HOME", home)
             .env_remove("CODEX_API_KEY")
             .env_remove("OPENAI_API_KEY");
+    }
+}
+
+fn named_update_required() -> Problem {
+    Problem {
+        kind: ProblemKind::IncompatibleVersion,
+        message: format!("ticketd needs {NAMED_REQUIREMENT}."),
+        detail: None,
+        resets_at: None,
     }
 }
 
@@ -556,7 +643,11 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     async fn inspect(&self) -> Inspection {
-        let mut installation = self.installation().await;
+        let mut installation = if self.home.is_some() {
+            self.installations().await.named
+        } else {
+            self.installation().await
+        };
         if let Inspection::Installed {
             executable, login, ..
         } = &mut installation
@@ -580,8 +671,8 @@ impl HarnessAdapter for CodexAdapter {
         ))
     }
 
-    async fn inspect_installation(&self) -> Option<Inspection> {
-        Some(self.installation().await)
+    async fn inspect_installation(&self) -> Option<crate::Installations> {
+        Some(self.installations().await)
     }
 
     fn installation_fingerprint(&self) -> Option<u64> {
@@ -693,7 +784,16 @@ impl HarnessAdapter for CodexAdapter {
             None => None,
         };
         let home = named.as_ref().and_then(|adapter| adapter.home.as_deref());
-        let executable = self.executable().await.ok_or_else(|| Problem {
+        let executable = if let Some(adapter) = &named {
+            match adapter.named_executable().await {
+                Ok(path) => Some(path),
+                Err(CodexSignIn::UpdateRequired) => return Err(named_update_required()),
+                Err(_) => None,
+            }
+        } else {
+            self.executable().await
+        }
+        .ok_or_else(|| Problem {
             kind: ProblemKind::NotInstalled,
             message: "Codex was not found. Install the Codex CLI (for example \
                       `npm install -g @openai/codex`), sign in with `codex login`, then \
@@ -722,6 +822,11 @@ impl HarnessAdapter for CodexAdapter {
                 detail: None,
                 resets_at: None,
             })?;
+        if named.is_some()
+            && discovery::parse_version(&reported).is_none_or(|found| found < NAMED_MINIMUM)
+        {
+            return Err(named_update_required());
+        }
         if let Some(problem) = too_old(&reported) {
             return Err(problem);
         }
@@ -748,8 +853,16 @@ impl HarnessAdapter for CodexAdapter {
         })?;
         let profile = request.codex_account.as_ref().and_then(|account| {
             let accounts = self.accounts.clone()?;
+            let expected = accounts.identity(account.id).ok()?;
+            if account
+                .recovery
+                .as_ref()
+                .is_some_and(|proof| *proof != accounts::recovery_proof(account.id, &expected))
+            {
+                return None;
+            }
             Some(runtime::ProfileBinding {
-                expected: accounts.identity(account.id).ok()?,
+                expected,
                 accounts,
                 id: account.id,
                 revision: revision.clone()?,

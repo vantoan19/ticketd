@@ -577,25 +577,43 @@ pub(super) async fn open_over(
 /// thread; the process is closed afterwards.
 #[cfg(test)]
 pub(super) async fn probe_login(io: Io, options: Options) -> LoginState {
-    probe_account(io, options)
+    probe_account(io, options, false, None)
         .await
+        .ok()
+        .flatten()
         .as_ref()
         .map_or(LoginState::Unknown, login_state)
 }
 
-pub(super) async fn probe_account(io: Io, options: Options) -> Option<Value> {
+pub(super) async fn probe_account(
+    io: Io,
+    options: Options,
+    named: bool,
+    cancel: Option<&mut tokio::sync::oneshot::Receiver<()>>,
+) -> Result<Option<Value>, super::CodexSignIn> {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
-        match connection.initialize(false).await {
+        // Named account/read must include the same workspace routing as Chat startup.
+        match connection.initialize(named).await {
             Ok(_) => connection.read_account().await,
             Err(_) => None,
         }
     };
     // A Codex that is slow to start (its MCP servers, say) is "not checked", not a
     // check that never ends.
-    let account = timeout(crate::CHECK_TIMEOUT, read).await.ok().flatten();
+    let read = timeout(crate::CHECK_TIMEOUT, read);
+    // Keep ownership through close even when verification is canceled.
+    let result = if let Some(cancel) = cancel {
+        tokio::select! {
+            biased;
+            _ = cancel => Err(super::CodexSignIn::Canceled),
+            reply = read => Ok(reply.ok().flatten()),
+        }
+    } else {
+        Ok(read.await.ok().flatten())
+    };
     connection.close().await;
-    account
+    result
 }
 
 pub(super) fn account_identity(reply: &Value) -> Option<String> {
@@ -648,17 +666,8 @@ async fn read_usage(io: Io, options: Options, expected: Option<&str>) -> Harness
     };
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
-        connection.initialize(false).await.ok()?;
-        let account = || async {
-            let CallOutcome::Reply(result) = connection
-                .request("account/read", json!({"refreshToken": false}))
-                .await
-            else {
-                return None;
-            };
-            Some(result)
-        };
-        let before = account().await?;
+        connection.initialize(expected.is_some()).await.ok()?;
+        let before = connection.read_account().await?;
         if let Some(state) = profile_problem(&before) {
             return Some(HarnessUsage::empty(state));
         }
@@ -669,7 +678,7 @@ async fn read_usage(io: Io, options: Options, expected: Option<&str>) -> Harness
         let limits = connection
             .request("account/rateLimits/read", Value::Null)
             .await;
-        let after = account().await?;
+        let after = connection.read_account().await?;
         if let Some(state) = profile_problem(&after) {
             return Some(HarnessUsage::empty(state));
         }

@@ -3804,6 +3804,7 @@ async fn a_committed_named_create_replays_without_a_live_profile() {
     let f = Fixture::new().await;
     let mut input = f.input("first");
     let account = ticketd_core::CodexAccount {
+        recovery: None,
         id: uuid::Uuid::new_v4(),
         name: "Work".to_owned(),
     };

@@ -156,6 +156,8 @@ pub enum SendMode {
 pub enum ResumeMode {
     /// Reopen the Chat's native session in a replacement process.
     Native,
+    /// Reopen after a readiness check only when the Chat is idle.
+    NativeIfIdle,
     /// Start a new native session for the same Chat. `history` is the text the person
     /// selected; it is prepended to the next input and nothing is replayed.
     FreshSession { history: String },
@@ -841,7 +843,7 @@ impl ChatHost {
     }
 
     /// Gives the desktop shared installation facts for account-specific checks.
-    pub async fn inspect_installation(&self, harness: &str) -> Option<Inspection> {
+    pub async fn inspect_installation(&self, harness: &str) -> Option<crate::Installations> {
         self.inner
             .adapters
             .get(harness)?
@@ -1007,6 +1009,25 @@ impl ChatHost {
     /// Subscribes to settled harness usage updates published by the host cache.
     pub fn subscribe_usage(&self) -> broadcast::Receiver<HarnessUsageUpdate> {
         self.inner.usage_cache.subscribe()
+    }
+
+    /// Takes a cache snapshot and subscribes only to updates following it.
+    pub fn usage_snapshot_and_updates(
+        &self,
+    ) -> (
+        Vec<HarnessUsageUpdate>,
+        broadcast::Receiver<HarnessUsageUpdate>,
+    ) {
+        self.inner.usage_cache.snapshot_and_updates()
+    }
+
+    /// Records that a login check finished successfully without changing the executable binding.
+    pub fn confirm_usage_login(&self, target: crate::UsageTarget) {
+        self.inner.usage_cache.confirm_login(target);
+    }
+
+    pub fn usage_login_is_current(&self, update: &HarnessUsageUpdate) -> bool {
+        self.inner.usage_cache.login_is_current(update)
     }
 
     /// A snapshot and the updates that follow it. Attaching never starts a harness.

@@ -544,12 +544,19 @@ pub struct Queued {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CodexAccountView {
+    pub id: uuid::Uuid,
+    pub name: String,
+    pub can_restore: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatState {
     pub id: String,
     pub title: String,
     pub harness: HarnessRef,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub codex_account: Option<ticketd_core::CodexAccount>,
+    pub codex_account: Option<CodexAccountView>,
     pub folder: Folder,
     pub retention: &'static str,
     pub activity: &'static str,
@@ -3085,7 +3092,11 @@ pub fn chat_state(
             .is_some_and(|problem| !problem.past && problem.kind.removes_composer());
     ChatState {
         id: chat.id.clone(),
-        codex_account: chat.codex_account.clone(),
+        codex_account: chat.codex_account.as_ref().map(|account| CodexAccountView {
+            id: account.id,
+            name: account.name.clone(),
+            can_restore: account.recovery.is_some(),
+        }),
         title: display_title(chat, around),
         harness: HarnessRef {
             id: chat.harness.clone(),

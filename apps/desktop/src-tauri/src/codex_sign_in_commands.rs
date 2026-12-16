@@ -34,23 +34,29 @@ impl Drop for SignInLease<'_> {
 struct LoginCheck {
     chats: Arc<Chats>,
     account_id: Option<Uuid>,
+    removed: bool,
 }
 
 impl LoginCheck {
     fn pause(chats: Arc<Chats>, account_id: Option<Uuid>) -> Self {
         chats.invalidate_codex_login(account_id, true, false);
-        Self { chats, account_id }
+        Self {
+            chats,
+            account_id,
+            removed: false,
+        }
     }
 }
 
 impl Drop for LoginCheck {
     fn drop(&mut self) {
         self.chats
-            .invalidate_codex_login(self.account_id, false, false);
+            .invalidate_codex_login(self.account_id, false, self.removed);
     }
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri injects the app handle and two state handles.
 pub async fn codex_sign_in(
     app: AppHandle,
     state: State<'_, CodexSignInState>,
@@ -58,9 +64,12 @@ pub async fn codex_sign_in(
     attempt: Uuid,
     name: Option<String>,
     account_id: Option<Uuid>,
+    restore_chat_id: Option<String>,
     progress: Channel<&'static str>,
 ) -> Result<CodexSignIn, String> {
-    if name.is_some() && account_id.is_some() {
+    if (name.is_some() && account_id.is_some())
+        || (restore_chat_id.is_some() && account_id.is_none())
+    {
         return Err("Choose one Codex sign-in target.".to_owned());
     }
     let (send, cancel) = oneshot::channel();
@@ -91,6 +100,26 @@ pub async fn codex_sign_in(
     let adapter = CodexAdapter::new();
     if let Some(id) = account_id {
         let accounts = local_accounts()?;
+        if let Some(chat_id) = restore_chat_id {
+            let chats = bridge.chats();
+            let saved = chats
+                .saved_codex_account(&chat_id)
+                .map_err(|_| "Could not read the original Chat account.")?
+                .filter(|account| account.id == id)
+                .ok_or("This account does not match the saved Chat.")?;
+            chats.invalidate_codex_login(Some(id), true, true);
+            let mut check = LoginCheck {
+                chats,
+                account_id: Some(id),
+                removed: true,
+            };
+            let result = accounts
+                .restore(&adapter, &saved, cancel, open_browser)
+                .await;
+            check.removed = !matches!(result, Ok(CodexSignIn::SignedIn))
+                && !matches!(accounts.get(id), Ok(Some(_)));
+            return result.map_err(|_| "Could not restore the original Codex account.".to_owned());
+        }
         let _check = LoginCheck::pause(bridge.chats(), Some(id));
         Ok(accounts
             .sign_in_again(adapter, id, cancel, open_browser)

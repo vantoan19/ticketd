@@ -60,13 +60,34 @@ struct LiveProfiles {
     profiles: HashSet<Uuid>,
 }
 
+impl LiveProfiles {
+    fn refresh(
+        &mut self,
+        running: HashSet<String>,
+        read_profile: impl Fn(&str) -> Result<Option<Uuid>, ticketd_core::Error>,
+    ) {
+        let mut profiles = HashSet::new();
+        for id in &running {
+            match read_profile(id) {
+                Ok(profile) => profiles.extend(profile),
+                Err(ticketd_core::Error::ChatNotFound(_)) => {}
+                Err(_) => return,
+            }
+        }
+        *self = Self {
+            chats: running,
+            profiles,
+        };
+    }
+}
+
 struct InstallationCheck {
     force: Option<Weak<()>>,
     result: Arc<OnceCell<InstallationObservation>>,
 }
 
 struct InstallationObservation {
-    inspection: Option<Inspection>,
+    inspection: Option<ticketd_chat_host::Installations>,
     expires_at: Instant,
 }
 
@@ -374,17 +395,24 @@ impl Chats {
                 let fingerprint = host.installation_fingerprint("codex");
                 let mut inspection = host.inspect_installation("codex").await;
                 if host.installation_fingerprint("codex") != fingerprint {
-                    inspection = Some(Inspection::ProbeFailed {
+                    let failed = Inspection::ProbeFailed {
                         reason: "The Codex installation changed during the check.".to_owned(),
+                    };
+                    inspection = Some(ticketd_chat_host::Installations {
+                        system: failed.clone(),
+                        named: failed,
                     });
                 }
-                let ttl = if matches!(inspection, Some(Inspection::ProbeFailed { .. })) {
+                let ttl = if inspection.as_ref().is_some_and(|checks| {
+                    matches!(checks.system, Inspection::ProbeFailed { .. })
+                        || matches!(checks.named, Inspection::ProbeFailed { .. })
+                }) {
                     RETRY_DELAY
                 } else {
                     READINESS_TTL
                 };
                 if let Some(facts) = &inspection {
-                    self.observe_installation(&probe, facts, fingerprint);
+                    self.observe_installation(&probe, &facts.system, fingerprint);
                 }
                 InstallationObservation {
                     inspection,
@@ -392,8 +420,14 @@ impl Chats {
                 }
             })
             .await;
-        match observation.inspection.clone() {
-            Some(mut installed) => {
+        match &observation.inspection {
+            Some(checks) => {
+                let mut installed = if target.account_id.is_some() {
+                    &checks.named
+                } else {
+                    &checks.system
+                }
+                .clone();
                 if let Inspection::Installed {
                     executable, login, ..
                 } = &mut installed
@@ -507,7 +541,7 @@ impl Chats {
         if let Some(entry) = entries.get_mut(&target)
             && let Some((previous, _)) = &entry.checked
             && previous.status == HarnessState::Ready
-            && update.generation == host.target_usage_generation(target)
+            && host.usage_login_is_current(update)
         {
             let mut status = previous.clone();
             self.reset_readiness(target, entry, false, false);
@@ -546,8 +580,11 @@ impl Chats {
         self.readiness.updates.subscribe()
     }
 
-    pub(crate) fn readiness_snapshot(&self) -> Vec<HarnessReadiness> {
-        lock(&self.readiness.entries)
+    pub(crate) fn readiness_snapshot_and_updates(
+        &self,
+    ) -> (Vec<HarnessReadiness>, broadcast::Receiver<HarnessReadiness>) {
+        let entries = lock(&self.readiness.entries);
+        let snapshot = entries
             .iter()
             .map(|(&target, entry)| {
                 HarnessReadiness::observation(
@@ -556,7 +593,8 @@ impl Chats {
                     entry.removed,
                 )
             })
-            .collect()
+            .collect();
+        (snapshot, self.subscribe_readiness())
     }
 
     pub(crate) fn track_codex_accounts(
@@ -619,17 +657,9 @@ impl Chats {
         } else if live.chats != running
             && let Ok(workspace) = self.workspace()
         {
-            live.profiles = running
-                .iter()
-                .filter_map(|id| {
-                    workspace
-                        .chat(id)
-                        .ok()?
-                        .codex_account
-                        .map(|account| account.id)
-                })
-                .collect();
-            live.chats = running;
+            live.refresh(running, |id| {
+                Ok(workspace.chat(id)?.codex_account.map(|account| account.id))
+            });
         }
         eligible.extend(&live.profiles);
         eligible.retain(|id| profiles.contains(id));
@@ -768,6 +798,9 @@ impl Chats {
         };
         if target.account_id.is_some() {
             status.usable = status.status == HarnessState::Ready;
+        }
+        if id == "codex" && status.status == HarnessState::Ready {
+            host.confirm_usage_login(target);
         }
         if descriptor.supports_usage {
             let binding = (status.status == HarnessState::Ready).then(|| UsageBinding {

@@ -23,6 +23,7 @@ pub enum CodexSignIn {
     VerificationFailed,
     TimedOut,
     Unavailable,
+    UpdateRequired,
 }
 
 pub(super) async fn sign_in_over(

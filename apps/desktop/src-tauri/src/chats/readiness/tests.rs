@@ -239,14 +239,14 @@ impl HarnessAdapter for ProfileAdapter {
 
     fn inspect_installation<'a, 'async_trait>(
         &'a self,
-    ) -> Pin<Box<dyn Future<Output = Option<Inspection>> + Send + 'async_trait>>
+    ) -> Pin<Box<dyn Future<Output = Option<ticketd_chat_host::Installations>> + Send + 'async_trait>>
     where
         'a: 'async_trait,
         Self: 'async_trait,
     {
         Box::pin(async move {
             self.installs.fetch_add(1, Ordering::Relaxed);
-            Some(Inspection::Installed {
+            let system = Inspection::Installed {
                 executable: PathBuf::from("fixture-codex"),
                 version: Some("codex 0.172.0".to_owned()),
                 login: ticketd_chat_host::LoginState::Unknown,
@@ -255,6 +255,10 @@ impl HarnessAdapter for ProfileAdapter {
                         reason: String::new(),
                     },
                 },
+            };
+            Some(ticketd_chat_host::Installations {
+                named: system.clone(),
+                system,
             })
         })
     }
@@ -454,6 +458,7 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
     let mut chats_by_account = HashMap::new();
     for (id, name) in [(work, "Work"), (personal, "Personal")] {
         let account = ticketd_core::CodexAccount {
+            recovery: None,
             id,
             name: name.to_owned(),
         };

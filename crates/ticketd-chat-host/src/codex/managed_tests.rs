@@ -10,10 +10,11 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 
 #[tokio::test]
-async fn an_email_only_codex_login_works_for_system_but_cannot_bind_a_named_account() {
+async fn an_older_system_codex_never_starts_named_oauth_and_can_use_a_managed_fallback() {
     let temp = tempfile::tempdir().unwrap();
     let accounts = CodexAccounts::at(temp.path().join("accounts"));
-    let adapter = CodexAdapter::with_executable(fixture_codex(temp.path(), "0.168.0"));
+    let system = fixture_codex(temp.path(), "0.168.0");
+    let mut adapter = CodexAdapter::with_executable(&system);
 
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
     assert_eq!(
@@ -23,12 +24,91 @@ async fn an_email_only_codex_login_works_for_system_but_cannot_bind_a_named_acco
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
     assert_eq!(
         accounts
+            .add(&adapter, "Work", cancellation, |_| panic!(
+                "must check the version first"
+            ))
+            .await
+            .unwrap(),
+        CodexSignIn::UpdateRequired
+    );
+    assert!(accounts.list().unwrap().is_empty());
+    let managed = ManagedCodex::at(temp.path().join("managed"));
+    let (url, digest) = release_server(&fixture_codex(temp.path(), "0.169.0"));
+    managed
+        .install(&Release::fixture(url, digest), |_| true)
+        .await
+        .unwrap();
+    let active = managed.active().unwrap();
+    adapter.managed = Some(managed);
+    adapter.accounts = Some(accounts.clone());
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
             .add(&adapter, "Work", cancellation, |_| true)
             .await
             .unwrap(),
-        CodexSignIn::VerificationFailed
+        CodexSignIn::SignedIn
     );
+    let work = accounts.list().unwrap().remove(0);
+    assert_eq!(adapter.executable().await, Some(system));
+    assert_eq!(
+        adapter
+            .clone()
+            .for_account(work.id)
+            .unwrap()
+            .executable()
+            .await,
+        Some(active)
+    );
+    assert_eq!(adapter.account_ready(work.id).await, Some(true));
+}
+
+#[tokio::test]
+async fn cancellation_closes_the_named_login_and_recovery_probe_processes() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let accounts = CodexAccounts::at(dir.join("accounts"));
+    let adapter = CodexAdapter::with_executable(fixture_codex(dir, "0.169.0"));
+    let stop_probe = |stop: tokio::sync::oneshot::Sender<()>| async move {
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            while !dir.join("probe-waiting").exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        stop.send(()).unwrap();
+    };
+    std::fs::write(dir.join("block-probe"), []).unwrap();
+    let (stop, cancel) = tokio::sync::oneshot::channel();
+    let (result, ()) = tokio::join!(
+        accounts.add(&adapter, "Work", cancel, |_| true),
+        stop_probe(stop)
+    );
+    assert_eq!(result.unwrap(), CodexSignIn::Canceled);
+    assert!(dir.join("probe-closed").exists());
     assert!(accounts.list().unwrap().is_empty());
+    for marker in ["block-probe", "probe-waiting", "probe-closed"] {
+        std::fs::remove_file(dir.join(marker)).unwrap();
+    }
+    let (_stop, cancel) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .add(&adapter, "Work", cancel, |_| true)
+            .await
+            .unwrap(),
+        CodexSignIn::SignedIn
+    );
+    let saved = accounts.list().unwrap().pop().unwrap();
+    std::fs::write(dir.join("block-probe"), []).unwrap();
+    let (stop, cancel) = tokio::sync::oneshot::channel();
+    let (result, ()) = tokio::join!(
+        accounts.sign_in_again(adapter, saved.id, cancel, |_| panic!("unexpected browser")),
+        stop_probe(stop)
+    );
+    assert_eq!(result, CodexSignIn::Canceled);
+    assert!(dir.join("probe-closed").exists());
+    assert_eq!(accounts.get(saved.id).unwrap(), Some(saved));
 }
 
 #[tokio::test]
@@ -113,6 +193,55 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
     let work = &profiles[1];
     let resume = || SessionStart::Resume(crate::NativeSessionId(native_id(work)));
     assert!(reopened.open(request(work, resume())).await.is_ok());
+
+    let saved = accounts.binding(work.id).unwrap().unwrap();
+    let fresh = CodexAccounts::at(temp.path().join("restored/accounts"));
+    let restored = CodexAdapter {
+        accounts: Some(fresh.clone()),
+        ..reopened.clone()
+    };
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        fresh
+            .restore(&restored, work, cancellation, |_| panic!(
+                "unverified binding"
+            ))
+            .await
+            .unwrap(),
+        CodexSignIn::VerificationFailed
+    );
+    let mut other = saved.clone();
+    other.recovery = Some(accounts::recovery_proof(work.id, "different workspace"));
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        fresh
+            .restore(&restored, &other, cancellation, |_| true)
+            .await
+            .unwrap(),
+        CodexSignIn::DifferentAccount
+    );
+    assert!(fresh.list().unwrap().is_empty());
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        fresh
+            .restore(&restored, &saved, cancellation, |_| true)
+            .await
+            .unwrap(),
+        CodexSignIn::SignedIn
+    );
+    assert_eq!(fresh.binding(work.id).unwrap().as_ref(), Some(&saved));
+    assert!(restored.open(request(&other, resume())).await.is_err());
+    assert!(restored.open(request(&saved, resume())).await.is_ok());
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        fresh
+            .restore(&restored, &saved, cancellation, |_| panic!(
+                "profile exists"
+            ))
+            .await
+            .unwrap(),
+        CodexSignIn::Unavailable
+    );
 
     accounts.set_default(Some(profiles[0].id)).unwrap();
     assert_eq!(accounts.default_account().unwrap(), Some(profiles[0].id));
@@ -398,7 +527,15 @@ fn main() {
     });
     let thread = profile.map_or_else(|| "managed-VERSION".to_string(), |id| format!("profile-{id}"));
     let thread_reply = format!(r#"{{"thread":{{"id":"{thread}"}},"model":"fixture"}}"#);
-    for line in io::stdin().lock().lines().map_while(Result::ok) {
+    let mut lines = io::stdin().lock().lines().map_while(Result::ok);
+    while let Some(line) = lines.next() {
+        let dir = std::path::Path::new(env!("TICKETD_RELEASE_FIXTURE_WITNESS")).parent().unwrap();
+        if line.contains("experimentalApi") && dir.join("block-probe").exists() {
+            std::fs::write(dir.join("probe-waiting"), []).unwrap();
+            for _ in lines {}
+            std::fs::write(dir.join("probe-closed"), []).unwrap();
+            return;
+        }
         let Some(id) = line.split("\"id\":").nth(1).and_then(|tail| tail.split([',','}']).next()) else { continue; };
         let result = if line.contains("initialize") {
             r#"{"userAgent":"fixture"}"#
@@ -494,6 +631,15 @@ while IFS= read -r line; do
       else
         result='{"account":{"type":"chatgpt","email":null,"planType":"plus"},"userId":"fixture-original-user","requiresOpenaiAuth":true}'
       fi;;
+    *experimentalApi*)
+      dir="$CODEX_HOME/../../.."
+      if [ -n "$profile" ] && [ -f "$dir/block-probe" ]; then
+        touch "$dir/probe-waiting"
+        cat >/dev/null
+        touch "$dir/probe-closed"
+        exit
+      fi
+      result='{"userAgent":"fixture"}';;
     *initialize*) result='{"userAgent":"fixture"}';;
     *model/list*) result='{"data":[]}';;
     *) result='{}';;
