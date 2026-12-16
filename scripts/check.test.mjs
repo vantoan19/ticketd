@@ -108,6 +108,19 @@ test("rust uses the ci nextest profile when CI is set", () => {
   ]);
 });
 
+test("only the last CI shard uses default Cargo target selection", () => {
+  for (const shard of [1, 2]) {
+    const { status, calls } = run(
+      ["rust", "--partition", `${shard}/2`, "--no-doc"],
+      { env: { CI: "true", RUNNER_OS: "macOS" } },
+    );
+    assert.equal(status, 0);
+    assert.deepEqual(calls, [
+      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:${shard}/2${shard === 1 ? " --tests" : ""}`,
+    ]);
+  }
+});
+
 test("Windows distributes neighboring Rust tests across shards without changing CI safeguards", () => {
   for (const shard of [1, 2, 3]) {
     const { status, calls } = run(
@@ -118,7 +131,7 @@ test("Windows distributes neighboring Rust tests across shards without changing 
     );
     assert.equal(status, 0);
     assert.deepEqual(calls, [
-      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition count:${shard}/3`,
+      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition count:${shard}/3${shard === 3 ? "" : " --tests"}`,
     ]);
   }
 });

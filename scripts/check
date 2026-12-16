@@ -142,6 +142,9 @@ if runs slow rust && [[ -f Cargo.toml ]]; then
         Windows | msys* | cygwin*) strategy=count ;;
       esac
       args+=(--partition "$strategy:$shard/$shards")
+      # The last shard still builds Cargo's default targets, including the schema example.
+      # The others need only test targets, avoiding a second build of the desktop library.
+      if [[ -n "${CI:-}" && "$shard" -lt "$shards" ]]; then args+=(--tests); fi
     fi
     cargo nextest run "${args[@]}"
     # nextest does not run doc-tests. Run them once, in the first shard, unless --no-doc is set.
