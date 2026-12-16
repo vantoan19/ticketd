@@ -309,7 +309,9 @@ jobs:
             | "| Job | Result | Queued | Ran | Done after |",
               "| --- | --- | --- | --- | --- |",
               ($jobs[] | select(.completed_at != null and .started_at != null)
-                | "| \(.name) | \(.conclusion) | \((.started_at | t) - (.created_at | t) | mins) | \((.completed_at | t) - (.started_at | t) | mins) | \((.completed_at | t) - $start | mins) |")
+                | "| \(.name) | \(.conclusion) | \((.started_at | t) - (.created_at | t) | mins) | \((.completed_at | t) - (.started_at | t) | mins) | \((.completed_at | t) - $start | mins) |"),
+              ($jobs[] | select(unassigned)
+                | "", "**\(.name)** never got a runner. If GitHub reports a capacity failure and this revision is still current, run `gh run rerun --job \(.id)` from the repository.")
           ' >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not read job timings for the summary."
       - name: Require the planned jobs to succeed and the rest to be skipped
         env:
