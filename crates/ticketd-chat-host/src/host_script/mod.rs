@@ -476,13 +476,7 @@ impl Builder {
             opens: Mutex::new(Vec::new()),
             failures: Mutex::new(Vec::new()),
         });
-        let opener: WorkspaceOpener = Arc::new(move || workspace.open());
-        let adapter = ScriptedAdapter {
-            runtime,
-            shared: Arc::clone(&shared),
-        };
-        let host = ChatHost::new(opener, vec![Arc::new(adapter) as Arc<dyn HarnessAdapter>])
-            .expect("a Chat host");
+        let host = workspace.start_host(runtime, &shared);
         HostScript {
             path,
             host,
@@ -516,6 +510,16 @@ impl WorkspaceFixture {
             session: WorkspaceSession::for_file(path).expect("a temporary Workspace session"),
             _dir: dir,
         }
+    }
+
+    fn start_host(self, runtime: Runtime, shared: &Arc<Shared>) -> ChatHost {
+        let opener: WorkspaceOpener = Arc::new(move || self.open());
+        let adapter = ScriptedAdapter {
+            runtime,
+            shared: Arc::clone(shared),
+        };
+        // Keep the fixture alive until startup releases its Workspace guard, even on replay errors.
+        ChatHost::new(Arc::clone(&opener), vec![Arc::new(adapter)]).expect("a Chat host")
     }
 
     // Borrow the whole fixture so the opener keeps the directory and the session alive.
@@ -703,13 +707,7 @@ impl HostScript {
             opens: Mutex::new(Vec::new()),
             failures: Mutex::new(Vec::new()),
         });
-        let opener: WorkspaceOpener = Arc::new(move || workspace.open());
-        let adapter = ScriptedAdapter {
-            runtime: self.shared.harness.runtime(),
-            shared: Arc::clone(&shared),
-        };
-        let host = ChatHost::new(opener, vec![Arc::new(adapter) as Arc<dyn HarnessAdapter>])
-            .expect("a Chat host");
+        let host = workspace.start_host(self.shared.harness.runtime(), &shared);
         let before = std::mem::replace(&mut self.host, host);
         self.earlier.push(before);
         self.path = path;
