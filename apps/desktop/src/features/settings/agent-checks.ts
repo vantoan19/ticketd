@@ -13,14 +13,20 @@ import {
 export type AgentChecks = {
   harnesses: HarnessStatus[];
   forcing: boolean;
+  complete: boolean;
 } & (
   | { phase: "idle" | "loading" | "done" }
   | { phase: "failed"; failure: FailureDescription }
 );
 
 function checksStore(client: ChatClient) {
-  let snapshot: AgentChecks = { phase: "idle", harnesses: [], forcing: false };
-  let reading: Promise<void> | undefined;
+  let snapshot: AgentChecks = {
+    phase: "idle",
+    harnesses: [],
+    forcing: false,
+    complete: false,
+  };
+  let reading: { promise: Promise<void>; readinessOnly: boolean } | undefined;
   let forcing: Promise<void> | undefined;
   let unlisten: (() => void) | undefined;
   let accountSnapshot: ReadonlyMap<string, HarnessReadiness> = new Map();
@@ -37,14 +43,20 @@ function checksStore(client: ChatClient) {
     snapshot = next;
     listeners.forEach((notify) => notify());
   };
-  const refresh = (force = false): Promise<void> => {
+  const refresh = (force = false, readinessOnly = false): Promise<void> => {
     void track();
-    const pending = forcing ?? (force ? undefined : reading);
+    const pending =
+      forcing ??
+      (force || (readinessOnly && !reading?.readinessOnly)
+        ? undefined
+        : reading?.promise);
     if (pending) return pending;
     const started = ++request;
     const seen = event;
-    const read = client
-      .harnesses(force)
+    const batch = readinessOnly
+      ? client.harnesses(false, true)
+      : client.harnesses(force);
+    const read = batch
       .then(
         (harnesses) => {
           if (started !== request) return;
@@ -68,6 +80,7 @@ function checksStore(client: ChatClient) {
           publish({
             phase: invalidated.size ? "loading" : "done",
             harnesses: merged,
+            complete: true,
             forcing: false,
           });
         },
@@ -76,19 +89,21 @@ function checksStore(client: ChatClient) {
           publish({
             phase: "failed",
             failure: describeFailure(reason, "check the agents"),
+            complete: false,
             harnesses: snapshot.harnesses,
             forcing: false,
           });
         },
       )
       .finally(() => {
-        if (reading === read) reading = undefined;
+        if (reading?.promise === read) reading = undefined;
         if (forcing === read) forcing = undefined;
       });
     if (force) forcing = read;
-    else reading = read;
+    else reading = { promise: read, readinessOnly };
     publish({
       phase: "loading",
+      complete: snapshot.complete,
       harnesses: snapshot.harnesses,
       forcing: force,
     });
@@ -165,6 +180,7 @@ function checksStore(client: ChatClient) {
         publish({
           phase: reading || forcing || invalidated.size ? "loading" : "done",
           harnesses,
+          complete: snapshot.complete,
           forcing: Boolean(forcing),
         });
       });
@@ -194,19 +210,30 @@ export function agentChecksStore(client: ChatClient) {
 
 export function useAgentChecks({
   readOnShow = true,
-}: { readOnShow?: boolean } = {}) {
+  checkSignInOnFocus = false,
+}: { readOnShow?: boolean; checkSignInOnFocus?: boolean } = {}) {
   const client = useChatClient();
   const store = agentChecksStore(client);
   const checks = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => {
     if (readOnShow || store.getSnapshot().phase === "idle")
       void store.refresh();
-    // The native scheduler already observes desktop focus.
-    if (client.onHarnessReadiness) return;
-    const onFocus = () => void store.refresh();
+    if (client.onHarnessReadiness && !checkSignInOnFocus) return;
+    const onFocus = () => {
+      if (!client.onHarnessReadiness) {
+        void store.refresh();
+      } else if (
+        store
+          .getSnapshot()
+          .harnesses.some(({ status }) => status === "not_signed_in")
+      ) {
+        // A person may have just signed in from a terminal.
+        void store.refresh(false, true);
+      }
+    };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [client, readOnShow, store]);
+  }, [checkSignInOnFocus, client, readOnShow, store]);
   return {
     checks,
     refresh: store.refresh,

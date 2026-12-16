@@ -30,7 +30,7 @@ import "./agent-settings.css";
 /** Settings › Agents: the agents on this computer. */
 export function AgentsPage({ onOpen }: { onOpen: (id: string) => void }) {
   const { openPage } = useSettingsState();
-  const { checks, checkAgain } = useAgentChecks();
+  const { checks, checkAgain } = useAgentChecks({ checkSignInOnFocus: true });
   return (
     <SettingsPage
       {...sectionMeta("agents")}

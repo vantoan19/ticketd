@@ -237,7 +237,8 @@ function usageStore() {
   let snapshot: ReadonlyMap<string, UsageReading> = new Map();
   const readers = new Map<string, Reader>();
   const pendingCached = new Map<string, HarnessUsageUpdate>();
-  const pendingLive = new Set<string>();
+  let observation = 0;
+  const observedAt = new Map<string, number>();
   const listeners = new Set<() => void>();
 
   function publish(id: string, reader: Reader, state: UsageReading) {
@@ -257,8 +258,10 @@ function usageStore() {
       .then(async () => {
         if (expected !== reader.epoch) return;
         const answer = await agentUsageClient.read(id).catch(() => null);
-        if (expected === reader.epoch)
+        if (expected === reader.epoch) {
+          observedAt.set(id, ++observation);
           publish(id, reader, complete(reader.state, answer));
+        }
       })
       .finally(() => {
         if (reader.pending?.read === read) reader.pending = null;
@@ -276,6 +279,7 @@ function usageStore() {
       consumers++;
       if (consumers === 1) {
         let active = true;
+        const seen = observation;
         let stop: (() => void) | undefined;
         void agentUsageClient
           .listen((update) => {
@@ -289,7 +293,7 @@ function usageStore() {
         void agentUsageClient
           .cached()
           .then((updates) => {
-            if (active) store.hydrate(updates);
+            if (active) store.hydrate(updates, seen);
           })
           .catch(() => undefined);
         disconnect = () => {
@@ -345,22 +349,19 @@ function usageStore() {
           request(id);
         }
       }
-      if (configured) {
-        for (const id of current.keys()) pendingLive.delete(id);
-      }
     },
-    hydrate(updates: readonly HarnessUsageUpdate[]) {
+    hydrate(updates: readonly HarnessUsageUpdate[], seen: number) {
       for (const update of updates) {
         const id = usageKey(update.harness_id, update.account_id);
+        if ((observedAt.get(id) ?? 0) > seen) continue;
         const reader = readers.get(id);
-        if (!reader) {
-          if ((!configured || update.account_id) && !pendingLive.has(id))
+        if (!reader?.state.binding) {
+          if (reader || !configured || update.account_id)
             pendingCached.set(id, update);
           continue;
         }
         if (
-          !reader.state.binding ||
-          reader.state.phase !== "idle" ||
+          reader.state.phase === "reading" ||
           (update.generation ?? 0) !== reader.generation
         )
           continue;
@@ -379,13 +380,14 @@ function usageStore() {
       const reader = readers.get(id);
       if (!reader) {
         if (!configured || update.account_id) {
-          pendingLive.add(id);
+          observedAt.set(id, ++observation);
           pendingCached.set(id, update);
         }
         return;
       }
       const generation = update.generation ?? 0;
       if (generation < reader.generation) return;
+      observedAt.set(id, ++observation);
       if (!reader.state.binding || generation > reader.generation) {
         // A usage push can arrive before React binds the readiness update that enabled it.
         pendingCached.set(id, update);

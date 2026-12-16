@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { AgentUsageSummary } from "./AgentUsageSummary";
 import type { HarnessUsage, UsageReading } from "./agent-usage";
@@ -138,6 +138,14 @@ test("does not treat an unscoped exhausted window as a saved Chat problem", asyn
     />,
   );
   expect(container.textContent).toBe("");
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  try {
+    expect(container.textContent).toBe("Offline");
+  } finally {
+    online.mockRestore();
+    fireEvent(window, new Event("online"));
+  }
   rerender(
     <AgentUsageSummary
       agent={agent}

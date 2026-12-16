@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Download, Monitor } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { PathText } from "@/components/ui/path-text";
 import { StatusLabel } from "@/components/ui/status-label";
-import type { HarnessStatus } from "@/features/chats/client";
+import {
+  useChatClient,
+  type ChatClient,
+  type HarnessStatus,
+} from "@/features/chats/client";
 import {
   agentLine,
   isInstalled,
@@ -46,6 +50,62 @@ type Action =
       | { status: "failed"; message: string }
     ));
 
+function installationStore() {
+  let action: Action = { status: "idle" };
+  const listeners = new Set<() => void>();
+  function setAction(next: Action) {
+    action = next;
+    listeners.forEach((notify) => notify());
+  }
+  return {
+    getSnapshot: () => action,
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+        if (listeners.size === 0 && action.status !== "working")
+          action = { status: "idle" };
+      };
+    },
+    install(operation: Operation, checkAgain: () => void) {
+      if (action.status === "working") return;
+      setAction({ status: "working", operation, stage: "starting" });
+      void installCodex(operation, (stage) => {
+        if (action.status === "working" && action.stage !== "canceling")
+          setAction({ status: "working", operation, stage });
+      }).then(
+        (result) => {
+          setAction({ ...result, operation });
+          if (result.status === "installed") checkAgain();
+        },
+        () =>
+          setAction({
+            status: "failed",
+            operation,
+            message:
+              operation === "update"
+                ? "Couldn’t start the update. Try again."
+                : "Couldn’t start the install. Try again.",
+          }),
+      );
+    },
+    cancel() {
+      if (action.status !== "working" || action.stage === "canceling") return;
+      const previous = action;
+      const canceling = { ...previous, stage: "canceling" } as const;
+      setAction(canceling);
+      void cancelCodexInstallation().catch(() => {
+        if (action === canceling) setAction(previous);
+      });
+    },
+  };
+}
+
+const installations = new WeakMap<
+  ChatClient,
+  ReturnType<typeof installationStore>
+>();
+
 export function CodexInstallation({
   agent,
   checkAgain,
@@ -54,7 +114,14 @@ export function CodexInstallation({
   checkAgain: () => void;
 }) {
   const [info, setInfo] = useState<CodexInstallationInfo | null | undefined>();
-  const [action, setAction] = useState<Action>({ status: "idle" });
+  const client = useChatClient();
+  let store = installations.get(client);
+  if (!store) {
+    store = installationStore();
+    installations.set(client, store);
+  }
+  const action = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const installed = action.status === "installed";
   const [check, setCheck] = useState(0);
   const { path, version } = agent;
 
@@ -71,7 +138,7 @@ export function CodexInstallation({
     return () => {
       current = false;
     };
-  }, [path, version, check]);
+  }, [path, version, check, installed]);
 
   const supported = Boolean(info?.recommended_version);
   const compatible = Boolean(
@@ -99,43 +166,6 @@ export function CodexInstallation({
     checkAgain();
   }
 
-  function install(operation: Operation) {
-    setAction({ status: "working", operation, stage: "starting" });
-    void installCodex(operation, (stage) => {
-      setAction((current) =>
-        current.status !== "working" || current.stage === "canceling"
-          ? current
-          : { status: "working", operation, stage },
-      );
-    }).then(
-      (result) => {
-        setAction({ ...result, operation });
-        if (result.status === "installed") recheck();
-      },
-      () =>
-        setAction({
-          status: "failed",
-          operation,
-          message:
-            operation === "update"
-              ? "Couldn’t start the update. Try again."
-              : "Couldn’t start the install. Try again.",
-        }),
-    );
-  }
-
-  function cancel() {
-    if (action.status !== "working") return;
-    setAction({ ...action, stage: "canceling" });
-    void cancelCodexInstallation().catch(() => {
-      setAction((current) =>
-        current.status === "working" && current.stage === "canceling"
-          ? action
-          : current,
-      );
-    });
-  }
-
   const installing =
     action.status === "working" && action.operation === "install";
   const cancelButton = action.status === "working" && (
@@ -144,7 +174,7 @@ export function CodexInstallation({
       variant="paper"
       size="sm"
       busy={action.stage !== "downloading" && action.stage !== "verifying"}
-      onClick={cancel}
+      onClick={store.cancel}
     >
       {installing ? "Cancel installation" : "Cancel update"}
     </Button>
@@ -192,7 +222,7 @@ export function CodexInstallation({
                   <Button
                     type="button"
                     size="sm"
-                    onClick={() => install("install")}
+                    onClick={() => store.install("install", checkAgain)}
                   >
                     {action.status === "failed"
                       ? "Retry installation"
@@ -275,7 +305,7 @@ export function CodexInstallation({
             info={info}
             managed={managed}
             action={action}
-            update={() => install("update")}
+            update={() => store.install("update", checkAgain)}
             checkAgain={recheck}
           />
         ) : info !== undefined ? (

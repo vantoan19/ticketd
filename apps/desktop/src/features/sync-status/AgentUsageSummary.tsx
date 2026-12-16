@@ -46,7 +46,13 @@ export function ChatUsageProblem({
 }
 
 type Meter =
-  "picker" | "settings" | "inline" | "trigger" | "comparison" | "detail";
+  | "picker"
+  | "settings"
+  | "inline"
+  | "trigger"
+  | "comparison"
+  | "detail"
+  | "announcement";
 
 export function CodexAccountUsage({
   agent,
@@ -140,7 +146,7 @@ export function AgentUsageSummary({
       <>Not reported</>
     );
 
-  const selected = window ?? unknown;
+  const selected = window ?? (problemsOnly ? undefined : unknown);
   const readAt = reading?.observation?.read_at;
   if (!selected || readAt == null)
     return !online ? (
@@ -192,6 +198,12 @@ export function AgentUsageSummary({
       </div>
     );
   }
+  if (meter === "announcement")
+    return (
+      <>
+        {remaining}% left{issue}
+      </>
+    );
   if (meter === "comparison") {
     return (
       <span className="flex min-w-0 flex-col items-end text-right text-xs font-normal text-muted-foreground tabular-nums">

@@ -557,6 +557,36 @@ test("hydrates already-cached backend usage even when cached() resolves before h
   expect(read).not.toHaveBeenCalled();
 });
 
+test("rehydrates a retained reading on reconnect and prefers a live push during hydration", async () => {
+  const client = mockAgents();
+  const update = (percent: number) => ({
+    harness_id: "codex",
+    usage: { ...readUsage(percent), identity: "workspace-a" },
+  });
+  cached.mockResolvedValueOnce([update(20)]);
+  await openPopup("installed", client);
+  await screen.findByText("20% used");
+  cleanup();
+
+  cached.mockResolvedValueOnce([update(50)]);
+  await openPopup("installed", client);
+  await screen.findByText("50% used");
+  cleanup();
+
+  let finish!: (updates: HarnessUsageUpdate[]) => void;
+  cached.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await openPopup("installed", client);
+  act(() => emitUsageUpdate?.(update(90)));
+  await screen.findByText("90% used");
+  await act(async () => finish([update(60)]));
+  expect(screen.queryByText("60% used")).toBeNull();
+  expect(screen.getByText("90% used")).toBeTruthy();
+});
+
 test("keeps a live usage push when an older cached() snapshot resolves afterward before configuration", async () => {
   const client = mockAgents();
   let resolveHarnesses!: (

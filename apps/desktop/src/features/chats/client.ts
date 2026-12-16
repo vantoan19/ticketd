@@ -981,6 +981,7 @@ const settingSchema = z.object({
       label: z.string(),
       description: z.string().nullish(),
       is_default: z.boolean(),
+      resolved: z.string().nullish(),
       permission: z
         .enum(["read_only", "ask", "accept_edits", "full_access"])
         .nullish(),
@@ -1328,7 +1329,7 @@ export interface ChatClient {
   subscribeOverview(listener: (overview: ChatOverview) => void): Unsubscribe;
   listChats(scope: Retention): Promise<ChatSummary[]>;
   /** Reads shared installation and sign-in readiness, forcing a fresh check when requested. */
-  harnesses(force?: boolean): Promise<HarnessStatus[]>;
+  harnesses(force?: boolean, readinessOnly?: boolean): Promise<HarnessStatus[]>;
   onHarnessReadiness?(
     listener: (update: HarnessReadiness) => void,
   ): Unsubscribe;

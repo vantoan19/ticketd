@@ -81,6 +81,7 @@ export function UsageDialog({
   resolveReturnFocus?: () => HTMLElement | null;
 }) {
   const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
+  const [refreshRequested, setRefreshRequested] = useState(false);
   const profiles = useTrackedCodexAccounts([]);
   const rows = [
     {
@@ -107,7 +108,10 @@ export function UsageDialog({
       primaryIcon={<RefreshCw aria-hidden />}
       blockedReason={null}
       busy={checks.forcing}
-      onSubmit={() => void checkAgain()}
+      onSubmit={() => {
+        setRefreshRequested(true);
+        void checkAgain();
+      }}
       cancelLabel="Close"
       error={
         checks.phase === "failed" && (
@@ -130,6 +134,29 @@ export function UsageDialog({
         )
       }
     >
+      <div role="status" className="sr-only">
+        {refreshRequested &&
+          !checks.forcing &&
+          (checks.phase === "failed" ? (
+            "Usage refresh failed."
+          ) : (
+            <>
+              Usage refresh complete.{" "}
+              {(current ? [current] : rows).map(({ id, name, agent }) => (
+                <span key={id}>
+                  {name && `${name}, `}
+                  <CodexAccountUsage
+                    agent={agent}
+                    usage={usage}
+                    model={model}
+                    meter="announcement"
+                  />
+                  .{" "}
+                </span>
+              ))}
+            </>
+          ))}
+      </div>
       {current ? (
         <CodexAccountUsage
           agent={current.agent}

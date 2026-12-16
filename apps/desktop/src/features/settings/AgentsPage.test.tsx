@@ -365,6 +365,34 @@ test("checks run again when the window regains focus, and Check again runs them 
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(3));
 });
 
+test("Settings refocus rechecks a signed-out agent without forcing usage", async () => {
+  const client = spied();
+  client.onHarnessReadiness = () => () => {};
+  const statuses = await client.harnesses();
+  const ready = statuses.map((agent) =>
+    agent.id === "codex"
+      ? { ...agent, status: "ready" as const, usable: true }
+      : agent,
+  );
+  vi.mocked(client.harnesses)
+    .mockClear()
+    .mockImplementation(async (_force, readinessOnly) =>
+      readinessOnly ? ready : statuses,
+    );
+  render(<Settings client={client} />);
+  await waitFor(() =>
+    expect(row("Codex").textContent).toContain("Not signed in"),
+  );
+
+  fireEvent.focus(window);
+  await waitFor(() => expect(row("Codex").textContent).toContain("Ready"));
+  expect(client.harnesses).toHaveBeenNthCalledWith(2, false, true);
+
+  fireEvent.focus(window);
+  await settled();
+  expect(client.harnesses).toHaveBeenCalledTimes(2);
+});
+
 test("an agent that could not be checked says so and offers Check again on its row", async () => {
   const client = spied([
     { id: "claude-code", name: "Claude Code", status: "unknown" },
@@ -684,9 +712,19 @@ test("Codex installation can be canceled, retried after a failure, and checked a
   await screen.findByText("Downloading Codex…");
   const cancel = screen.getByRole("button", { name: "Cancel installation" });
   expect(document.activeElement).toBe(cancel);
-  fireEvent.click(cancel);
+  fireEvent.click(navItem("Appearance"));
+  fireEvent.click(navItem("Agents"));
+  fireEvent.click(await screen.findByRole("button", { name: /^Codex/ }));
+  await screen.findByText("Downloading Codex…");
+  const returnedCancel = screen.getByRole("button", {
+    name: "Cancel installation",
+  });
+  returnedCancel.focus();
+  fireEvent.click(returnedCancel);
   await screen.findByText("Installation canceled.");
-  expect(document.activeElement).toBe(install);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Install Codex" }),
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Install Codex" }));
   finish?.({ status: "failed", message: "Check your connection and retry." });
@@ -725,7 +763,8 @@ test("Settings offers and retries an update for the selected managed Codex", asy
   );
   const before = await client.harnesses();
   let updated = false;
-  vi.mocked(invoke).mockImplementation(async (cmd) => {
+  const finishUpdate = deferred<{ status: "installed" }>();
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
     if (cmd === "codex_installation") {
       return {
         recommended_version: "0.169.0",
@@ -736,7 +775,13 @@ test("Settings offers and retries an update for the selected managed Codex", asy
       };
     }
     if (cmd === "update_codex") {
-      if (updated) return { status: "installed" };
+      if (updated) {
+        const channel = (
+          args as { progress: { onmessage: (value: unknown) => void } }
+        ).progress;
+        channel.onmessage("downloading");
+        return finishUpdate.promise;
+      }
       return {
         status: "failed",
         message: "The package could not be verified.",
@@ -773,14 +818,23 @@ test("Settings offers and retries an update for the selected managed Codex", asy
   fireEvent.click(
     within(installation).getByRole("button", { name: "Retry update" }),
   );
+  await within(installation).findByRole("button", { name: "Cancel update" });
+  fireEvent.click(navItem("Appearance"));
+  fireEvent.click(navItem("Agents"));
+  fireEvent.click(await screen.findByRole("button", { name: /^Codex/ }));
+  const restored = await screen.findByRole("region", { name: "Installation" });
+  expect(within(restored).getByText(/Downloading Codex…/)).toBeTruthy();
+  const cancel = within(restored).getByRole<HTMLButtonElement>("button", {
+    name: "Cancel update",
+  });
+  expect(cancel.disabled).toBe(false);
+  await act(async () => finishUpdate.resolve({ status: "installed" }));
   expect(
-    await within(installation).findByText(
+    await within(restored).findByText(
       "Codex updated. The next launch will use the new version.",
     ),
   ).toBeTruthy();
-  expect(
-    await within(installation).findByText("codex-cli 0.169.0"),
-  ).toBeTruthy();
+  expect(await within(restored).findByText("codex-cli 0.169.0")).toBeTruthy();
 });
 
 test("Settings can recheck an unavailable update check for an external Codex", async () => {

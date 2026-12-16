@@ -250,10 +250,15 @@ export function createHostChatClient(
       subscribeTo("chat-overview", chatOverviewSchema, listener),
     listChats: async (scope) =>
       z.array(chatSummarySchema).parse(await call("chat_list", { scope })),
-    harnesses: async (force) =>
+    harnesses: async (force, readinessOnly) =>
       z
         .array(harnessStatusSchema)
-        .parse(await call("chat_harnesses", force ? { force } : undefined)),
+        .parse(
+          await call(
+            "chat_harnesses",
+            force ? { force } : readinessOnly ? { readinessOnly } : undefined,
+          ),
+        ),
     onHarnessReadiness: (listener) =>
       subscribeTo("chat-harness-readiness", harnessReadinessSchema, listener),
     trackCodexAccounts: async (accountIds) =>
@@ -275,7 +280,7 @@ export function createHostChatClient(
       await run("codex_remove_account", { accountId });
     },
     pendingCodexCleanup: async () =>
-      z.array(z.uuid()).parse(await run("codex_pending_cleanup")),
+      z.array(z.uuid()).parse(await call("codex_pending_cleanup")),
     codexAccountReady: async (accountId) =>
       z
         .boolean()

@@ -12,9 +12,17 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { ChatClientContext } from "@/features/chats/client";
+import { deferred } from "@/lib/workspace-reads/test-support";
+import {
+  agentUsageClient,
+  type HarnessUsageUpdate,
+} from "@/features/sync-status/agent-usage";
 import { CodexSystemLogin } from "./CodexSystemLogin";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("rechecks the system login after browser sign-in completes", async () => {
   const client = createMockChatClient();
@@ -148,6 +156,67 @@ it("publishes a named account after sign-in and returns focus when an addition i
     "Personal",
     "Work",
   ]);
+});
+
+it("keeps the Add account form busy and ignores an older catalog during post-sign-in refresh", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  type Accounts = Awaited<ReturnType<typeof client.codexAccounts>>;
+  const initial = deferred<Accounts>();
+  const added = deferred<Accounts>();
+  const list = vi
+    .spyOn(client, "codexAccounts")
+    .mockReturnValueOnce(initial.promise)
+    .mockReturnValue(added.promise);
+  vi.spyOn(client, "signInToCodex").mockResolvedValue("signed_in");
+  render(
+    <ChatClientContext value={client}>
+      <CodexSystemLogin agent={codex} checkAgain={vi.fn()} />
+    </ChatClientContext>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+  fireEvent.change(screen.getByLabelText("Account name"), {
+    target: { value: "Work" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Sign in" }).disabled,
+  ).toBe(true);
+  await act(async () => added.resolve([{ id: "work", name: "Work" }]));
+  await screen.findByText("Work");
+  await act(async () => initial.resolve([{ id: "old", name: "Old catalog" }]));
+  expect(screen.queryByText("Old catalog")).toBeNull();
+  expect(screen.getByText("Work")).toBeTruthy();
+});
+
+it("clears a catalog error after the automatic reload succeeds", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  vi.spyOn(client, "codexAccounts")
+    .mockRejectedValueOnce(new Error("Catalog unavailable"))
+    .mockResolvedValue([{ id: "work", name: "Work" }]);
+  const view = (available: boolean) => (
+    <ChatClientContext value={client}>
+      <CodexSystemLogin
+        agent={available ? codex : undefined}
+        checkAgain={vi.fn()}
+      />
+    </ChatClientContext>
+  );
+  const { rerender } = render(view(true));
+  await screen.findByText(/Couldn’t list Codex accounts/);
+  rerender(view(false));
+  rerender(view(true));
+  await screen.findByText("Work");
+  expect(screen.queryByText(/Couldn’t list Codex accounts/)).toBeNull();
 });
 
 it("keeps conflicting names out of browser sign-in and lets the user correct them", async () => {
@@ -350,6 +419,11 @@ it("opens System login readings from the remaining column and lets me refresh", 
     ],
   });
   const [agent] = await client.harnesses();
+  let push: (update: HarnessUsageUpdate) => void = () => {};
+  vi.spyOn(agentUsageClient, "listen").mockImplementation(async (receive) => {
+    push = receive;
+    return () => {};
+  });
   render(
     <ChatClientContext.Provider value={client}>
       <CodexSystemLogin agent={agent} checkAgain={vi.fn()} />
@@ -365,7 +439,27 @@ it("opens System login readings from the remaining column and lets me refresh", 
   const refresh = within(dialog).getByRole("button", { name: "Force refresh" });
   const read = vi
     .spyOn(client, "harnesses")
-    .mockRejectedValueOnce(new Error("Temporary failure"));
+    .mockRejectedValueOnce(new Error("Temporary failure"))
+    .mockImplementationOnce(async () => {
+      push({
+        harness_id: "codex",
+        usage: {
+          state: "reported",
+          account: null,
+          plan: null,
+          read_at: Math.floor(Date.now() / 1000),
+          windows: [
+            {
+              label: "Weekly",
+              scope: "account",
+              resets_at: null,
+              used_percent: 90,
+            },
+          ],
+        },
+      });
+      return agent ? [agent] : [];
+    });
   fireEvent.click(refresh);
   expect(await within(dialog).findByRole("alert")).toBeTruthy();
   expect(read).toHaveBeenCalledWith(true);
@@ -374,6 +468,11 @@ it("opens System login readings from the remaining column and lets me refresh", 
   );
   await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
   expect(read).toHaveBeenCalledTimes(2);
+  const status = within(dialog).getByRole("status");
+  expect(status.textContent).toContain(
+    "Usage refresh complete. System login, 10% left.",
+  );
+  expect(status.textContent).not.toContain("Last read");
 });
 
 it("announces the reading on a Settings usage control", async () => {

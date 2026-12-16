@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { Ellipsis, LogIn, Plus, Star, Trash2, UserRound } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -79,19 +86,30 @@ export function CodexSystemLogin({
   const systemActions = useRef<HTMLButtonElement>(null);
   const accountButtons = useRef(new Map<string, HTMLButtonElement>());
   const installed = Boolean(agent);
-  async function refreshAccounts() {
-    try {
-      const [profiles, defaultId] = await Promise.all([
-        client.codexAccounts(),
-        client.codexDefaultAccount(),
-      ]);
-      setAccounts(profiles);
-      setDefaultAccount(defaultId);
-      setListFailed(false);
-    } catch {
-      setListFailed(true);
-    }
-  }
+  const catalogRequest = useRef(0);
+  const refreshAccounts = useCallback(
+    (signal?: AbortSignal) => {
+      const started = ++catalogRequest.current;
+      const current = () =>
+        started === catalogRequest.current && !signal?.aborted;
+      return Promise.resolve()
+        .then(() =>
+          Promise.all([client.codexAccounts(), client.codexDefaultAccount()]),
+        )
+        .then(
+          ([profiles, defaultId]) => {
+            if (!current()) return;
+            setAccounts(profiles);
+            setDefaultAccount(defaultId);
+            setListFailed(false);
+          },
+          () => {
+            if (current()) setListFailed(true);
+          },
+        );
+    },
+    [client],
+  );
   useEffect(() => {
     if (!client.pendingCodexCleanup) return;
     let current = true;
@@ -109,25 +127,10 @@ export function CodexSystemLogin({
   }, [client]);
   useEffect(() => {
     if (!installed) return;
-    let current = true;
-    void Promise.all([
-      client.codexAccounts(),
-      client.codexDefaultAccount(),
-    ]).then(
-      ([profiles, defaultId]) => {
-        if (current) {
-          setAccounts(profiles);
-          setDefaultAccount(defaultId);
-        }
-      },
-      () => {
-        if (current) setListFailed(true);
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, installed]);
+    const controller = new AbortController();
+    void refreshAccounts(controller.signal);
+    return () => controller.abort();
+  }, [refreshAccounts, installed]);
 
   const defaultProfile =
     accounts.find((account) => account.id === defaultAccount) ?? null;
@@ -200,7 +203,7 @@ export function CodexSystemLogin({
     }
   }
 
-  if (!agent && phase === "idle") return null;
+  if (!agent && phase === "idle" && !adding) return null;
 
   const line = agent ? agentLine(agent) : undefined;
   const ready = agent?.status === "ready";
@@ -682,18 +685,15 @@ function AddCodexAccount({
     (rejection?.accounts === accounts && rejection.key === labelKey) ||
     labelKey === "system login" ||
     accounts.some((account) => normalize(account.name) === labelKey);
-  const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(
-    async () => {},
-  );
+  const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(refresh);
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
         if (!labelKey || conflict || busy) return;
         field.current?.focus();
-        void signIn(name.trim()).then(async (result) => {
+        void signIn(name.trim()).then((result) => {
           if (result === "signed_in") {
-            await refresh();
             onClose("Codex account added.");
           } else if (result === "name_in_use") {
             setRejection({ key: labelKey, accounts });

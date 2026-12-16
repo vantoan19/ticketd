@@ -8,11 +8,11 @@ export function useHarnessStatus(): ((id: string) => Status | undefined) & {
 } {
   const { checks } = useAgentChecks();
   const find = (id: string) => checks.harnesses.find((item) => item.id === id);
+  const missing = checks.complete ? "not_installed" : "unknown";
   const statusOf = (id: string) =>
     checks.phase === "failed"
       ? "unknown"
-      : (find(id)?.status ??
-        (checks.phase === "done" ? "not_installed" : undefined));
+      : (find(id)?.status ?? (checks.phase === "done" ? missing : undefined));
   return Object.assign(statusOf, {
     reason: (id: string) =>
       checks.phase === "failed" ? undefined : (find(id)?.message ?? undefined),
