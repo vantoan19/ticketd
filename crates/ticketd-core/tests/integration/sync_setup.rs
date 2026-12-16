@@ -51,6 +51,27 @@ fn titles(workspace: &Workspace) -> Vec<String> {
 }
 
 #[test]
+fn empty_peer_matches_a_real_download_before_the_first_sync() {
+    let desks = desks();
+    let folder = desks
+        .desk("Sender")
+        .sync_upload_workspace(&desks.remote, "Shared")
+        .unwrap()
+        .folder
+        .unwrap();
+    let downloaded = desks.joined("Downloaded", AttachmentDownload::Automatic);
+    let peer = desks.empty_peer("Seeded", &folder);
+    assert_eq!(
+        peer.sync_status().unwrap(),
+        downloaded.sync_status().unwrap()
+    );
+    assert_eq!(
+        peer.attachment_workspace_id().unwrap(),
+        downloaded.attachment_workspace_id().unwrap()
+    );
+}
+
+#[test]
 fn a_new_upload_has_a_distinct_name_from_existing_workspaces() {
     let desks = desks();
     let existing = [

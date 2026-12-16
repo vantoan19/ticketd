@@ -1,6 +1,5 @@
-//! Desktops as the app sets them up: signed in to one fake storage account
-//! and bound to a Workspace folder by an upload or a download, then run only
-//! through `Workspace::sync_now`. Shared by the sync test suites.
+//! Desktops signed in to one fake storage account. All sync runs go through
+//! `Workspace::sync_now`. Shared by the sync test suites.
 #![allow(dead_code, clippy::unwrap_used)] // Each suite uses some of it; setup that fails must fail the test.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,7 +9,7 @@ use std::collections::BTreeMap;
 use ticketd_core::{
     TicketPatch, Workspace,
     sync::{
-        AttachmentDownload, SyncStatus,
+        AttachmentDownload, SyncFolder, SyncStatus,
         remote::{FakeRemote, RemoteKey, RemoteKind, RemoteStorage},
     },
 };
@@ -78,6 +77,28 @@ impl Desks {
             .0
     }
 
+    /// Seed only a fresh peer. Tests of Workspace replacement use `joined`.
+    pub fn empty_peer(&self, name: &str, folder: &SyncFolder) -> Workspace {
+        let path = self.directory.path().join(name);
+        assert!(!path.exists());
+        drop(self.desk(name));
+        let mut db = rusqlite::Connection::open(&path).unwrap();
+        let tx = db.transaction().unwrap();
+        let identities = tx
+            .execute("UPDATE attachment_workspace SET id = ?1", [&folder.id])
+            .unwrap();
+        let bindings = tx
+            .execute(
+                "UPDATE sync_state SET folder = ?1, folder_name = ?2, first_sync = 'download'",
+                [&folder.id, &folder.name],
+            )
+            .unwrap();
+        assert_eq!((identities, bindings), (1, 1));
+        tx.commit().unwrap();
+        drop(db);
+        Workspace::open_existing(path).unwrap()
+    }
+
     /// A new handle on the Workspace file of `name`, as when the app is
     /// launched again (or runs in a second process). Sync begins its app
     /// session once for each path a process runs it on, so the handle is made
@@ -114,9 +135,8 @@ impl Desks {
     }
 }
 
-/// Several desktops syncing one storage folder: the first uploaded its
-/// Workspace, the others replaced theirs with it. Each has their own device
-/// code and has run once, as the app does at launch.
+/// Several desktops syncing one folder. Each has its own device code and has
+/// run once, as the app does at launch.
 pub struct Devices {
     pub desks: Desks,
     pub remote: FakeRemote,
@@ -152,10 +172,14 @@ impl Devices {
     pub fn new(names: &[&str]) -> Self {
         let desks = desks();
         let mut first = desks.desk(names[0]);
-        first.sync_upload_workspace(&desks.remote, "Test").unwrap();
+        let folder = first
+            .sync_upload_workspace(&desks.remote, "Test")
+            .unwrap()
+            .folder
+            .unwrap();
         let mut workspaces = vec![first];
         for name in &names[1..] {
-            workspaces.push(desks.joined(name, AttachmentDownload::Automatic));
+            workspaces.push(desks.empty_peer(name, &folder));
         }
         for index in 1..workspaces.len() {
             while workspaces[..index].iter().any(|other| {
