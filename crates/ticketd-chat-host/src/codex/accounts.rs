@@ -278,6 +278,24 @@ impl CodexAccounts {
                 "Enter an account name between 1 and 80 characters.",
             ));
         }
+        let label = |name: &str| {
+            name.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        let key = label(name);
+        if key == "system login"
+            || self
+                .list()?
+                .iter()
+                .any(|account| label(&account.name) == key)
+        {
+            return Err(io::Error::new(
+                ErrorKind::AlreadyExists,
+                "That name is already in use. Choose a different account name.",
+            ));
+        }
 
         std::fs::create_dir_all(&self.root)?;
         let id = Uuid::new_v4();

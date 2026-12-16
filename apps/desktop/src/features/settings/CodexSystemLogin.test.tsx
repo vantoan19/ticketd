@@ -150,6 +150,40 @@ it("publishes a named account after sign-in and returns focus when an addition i
   ]);
 });
 
+it("keeps conflicting names out of browser sign-in and lets the user correct them", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([
+    { id: "work", name: "Work" },
+  ]);
+  const signIn = vi
+    .spyOn(client, "signInToCodex")
+    .mockResolvedValue("canceled");
+  render(
+    <ChatClientContext value={client}>
+      <CodexSystemLogin agent={codex} checkAgain={vi.fn()} />
+    </ChatClientContext>,
+  );
+  await screen.findByText("Work");
+  const add = screen.getByRole("button", { name: "Add account" });
+  fireEvent.click(add);
+  const field = screen.getByLabelText("Account name");
+  const submit = screen.getByRole("button", { name: "Sign in" });
+  for (const name of [" System   login ", " work "]) {
+    fireEvent.change(field, { target: { value: name } });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.submit(field.closest("form")!);
+    expect(signIn).not.toHaveBeenCalled();
+  }
+  fireEvent.change(field, { target: { value: "Work 2" } });
+  fireEvent.click(submit);
+  await screen.findByText("Sign-in canceled.");
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(add);
+});
+
 it("retries cleanup for an account already removed from the catalog", async () => {
   const client = createMockChatClient();
   const codex = (await client.harnesses()).find(

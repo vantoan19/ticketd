@@ -61,6 +61,16 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         );
     }
     let profiles = accounts.list().unwrap();
+    for conflict in [" System   login ", " work "] {
+        let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+        let error = accounts
+            .add(&adapter, conflict, cancellation, |_| {
+                panic!("opened browser")
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
     assert_eq!(
         profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
         ["Personal", "Work"]

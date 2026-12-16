@@ -245,8 +245,10 @@ export function CodexSystemLogin({
           variant="outline"
           size="sm"
           disabled={!agent || busy}
+          aria-disabled={adding || undefined}
           aria-expanded={adding}
           onClick={() => {
+            if (adding) return;
             setAddedMessage("");
             setAdding(true);
           }}
@@ -355,6 +357,7 @@ export function CodexSystemLogin({
         ))}
         {adding && (
           <AddCodexAccount
+            accounts={accounts}
             refresh={refreshAccounts}
             onClose={(message) => {
               setAdding(false);
@@ -381,7 +384,11 @@ export function CodexSystemLogin({
           </Button>
         </p>
       )}
-      {addedMessage && <p role="status">{addedMessage}</p>}
+      {addedMessage && (
+        <p role="status" className="wrap-anywhere">
+          {addedMessage}
+        </p>
+      )}
       {cleanup.length > 0 && (
         <p role="status">
           Some files for removed Codex accounts remain. Close Codex sessions
@@ -592,9 +599,11 @@ function NamedCodexAccount({
 }
 
 function AddCodexAccount({
+  accounts,
   refresh,
   onClose,
 }: {
+  accounts: CodexAccount[];
   refresh: () => Promise<void>;
   onClose: (message: string) => void;
 }) {
@@ -604,6 +613,12 @@ function AddCodexAccount({
     field.current?.focus();
   }, []);
   const [name, setName] = useState("");
+  const normalize = (value: string) =>
+    value.trim().replace(/\s+/g, " ").toLowerCase();
+  const labelKey = normalize(name);
+  const conflict =
+    labelKey === "system login" ||
+    accounts.some((account) => normalize(account.name) === labelKey);
   const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(
     async () => {},
   );
@@ -611,7 +626,8 @@ function AddCodexAccount({
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (!name.trim() || busy) return;
+        if (!labelKey || conflict || busy) return;
+        field.current?.focus();
         void signIn(name.trim()).then(async (result) => {
           if (result === "signed_in") {
             await refresh();
@@ -630,10 +646,17 @@ function AddCodexAccount({
               id={label}
               value={name}
               maxLength={80}
-              disabled={busy}
+              readOnly={busy}
+              aria-invalid={conflict}
+              aria-describedby={conflict ? `${label}-error` : undefined}
               ref={field}
               onChange={(event) => setName(event.currentTarget.value)}
             />
+            {conflict && (
+              <span id={`${label}-error`} role="status">
+                That name is already in use. Choose a different account name.
+              </span>
+            )}
             {phase !== "idle" && phase !== "signed_in" && (
               <span role="status">{namedAccountFeedback[phase]}</span>
             )}
@@ -653,7 +676,11 @@ function AddCodexAccount({
             >
               Cancel
             </Button>
-            <Button type="submit" size="sm" disabled={busy || !name.trim()}>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={busy || !labelKey || conflict}
+            >
               Sign in
             </Button>
           </div>

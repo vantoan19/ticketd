@@ -487,6 +487,15 @@ test("Escape and the breadcrumb return from an opened agent", async () => {
   ).toBeTruthy();
 });
 
+test("Codex Settings shows the default account name literally", async () => {
+  const client = spied();
+  const account = { id: "work", name: "Studio `North`" };
+  client.codexAccounts = async () => [account];
+  client.codexDefaultAccount = async () => account.id;
+  render(<Settings client={client} initial="agent:codex" />);
+  await screen.findByText(`New Chats use ${account.name}`);
+});
+
 test("Codex Settings offers browser sign-in for the system account", async () => {
   render(<Settings client={spied()} initial="agent:codex" />);
   await screen.findByRole("heading", { level: 1, name: "Codex" });

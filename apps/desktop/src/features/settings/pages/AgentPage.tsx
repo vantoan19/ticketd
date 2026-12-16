@@ -148,14 +148,12 @@ function CodexPage({
         )
       }
       lede={
-        canStart
-          ? [
-              `New Chats use ${defaultName ?? "System login"}`,
-              defaultName ? null : start,
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          : undefined
+        canStart && (
+          <span className="wrap-anywhere">
+            New Chats use {defaultName ?? "System login"}
+            {!defaultName && start && ` · ${start}`}
+          </span>
+        )
       }
       headerAction={canStart && <OpenNewChat harnessId="codex" />}
     >

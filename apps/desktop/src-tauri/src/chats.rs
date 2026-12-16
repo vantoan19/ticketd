@@ -3636,7 +3636,9 @@ impl Chats {
                 })
             );
             if signed_out && sign_in_unknown {
-                return Err(failed("Could not verify sign-in.".to_owned()));
+                return Err(failed(status.message.unwrap_or_else(|| {
+                    "ticketd cannot check whether this account is signed in.".to_owned()
+                })));
             }
             lock(&self.checked).insert(chat_id.to_owned(), turn.id.clone());
             // No record changed, so the views are told to read the Chat again.

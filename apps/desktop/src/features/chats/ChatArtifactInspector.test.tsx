@@ -428,6 +428,58 @@ test("Maximize hides center stream with inert, shares live draft in floating com
   );
 });
 
+test("a maximized Artifact inspector offers skills from its Chat's named Codex account", async () => {
+  const user = userEvent.setup();
+  const base = inspectorChat();
+  const account = { id: "5f812f5e-72d6-4dd4-b09a-7c255ed67411", name: "Work" };
+  const { client } = setup({
+    ...base,
+    chat: {
+      ...base.chat,
+      harness: { id: "codex", name: "Codex" },
+      codex_account: account,
+    },
+  });
+  const skills = vi
+    .spyOn(client, "harnessSkills")
+    .mockImplementation(async (_harness, _folder, accountId) =>
+      accountId === account.id
+        ? [{ name: "work-skill", description: "Work account skill" }]
+        : [{ name: "system-skill", description: "System login skill" }],
+    );
+  await openChat("Inspector conversation");
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  const box = within(inspector).getByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(box, { target: { value: "$" } });
+  expect(box.value).toBe("$");
+  await waitFor(() =>
+    expect(skills).toHaveBeenCalledWith(
+      "codex",
+      base.chat.folder.path,
+      account.id,
+    ),
+  );
+
+  expect(
+    await within(inspector).findByRole("option", { name: /\$work-skill/ }),
+  ).toBeTruthy();
+  expect(
+    within(inspector).queryByRole("option", { name: /\$system-skill/ }),
+  ).toBeNull();
+});
+
 test("workspace breakpoints keep list open at 1200, auto-collapse with inline rail at 1040, and use Sheet drawer at 784 and 480", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());

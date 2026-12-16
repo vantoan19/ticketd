@@ -120,6 +120,7 @@ import {
   useCodexCommands,
   type AskedChange,
 } from "@/features/chats/composer-settings";
+import { codexSkillSearch } from "@/features/chats/composer-skills";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { linksOf } from "@/features/chats/composer-mentions";
 import { Composer } from "@/features/chats/Composer";
@@ -785,7 +786,7 @@ function Conversation({
     messageBox.current?.focus({ preventScroll: true });
   });
   const accountNotice = recoverAccount && (
-    <Alert flat tone="attention">
+    <Alert flat tone="attention" className="wrap-anywhere">
       <AlertTitle>
         {accountMissing
           ? `${accountName} was removed`
@@ -916,15 +917,7 @@ function Conversation({
       commands: reportedCommands.length ? reportedCommands : commands,
       skills:
         codex && !folder.missing
-          ? {
-              folder: folder.path,
-              load: () =>
-                client.harnessSkills(
-                  "codex",
-                  folder.path,
-                  chat.codex_account?.id,
-                ),
-            }
+          ? codexSkillSearch(client, folder.path, chat.codex_account?.id)
           : undefined,
       harness,
     }),
@@ -1834,7 +1827,7 @@ function Conversation({
                 const whisper: ReactNode[] = [];
                 if (chat.harness.id === "codex") {
                   whisper.push(
-                    <span key="account" className="chat-fine">
+                    <span key="account" className="chat-fine wrap-anywhere">
                       Account: {chat.codex_account?.name ?? "System login"}
                     </span>,
                   );

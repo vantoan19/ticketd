@@ -20,6 +20,7 @@ import {
 } from "@/features/chats/client";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import { shownOf, useCodexCommands } from "@/features/chats/composer-settings";
+import { codexSkillSearch } from "@/features/chats/composer-skills";
 import { draftOf, type SaveResult } from "@/features/chats/drafts";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
@@ -127,14 +128,16 @@ export function FloatingComposerPill({
       commands: chat.commands.length ? chat.commands : commands,
       ...(codex &&
         !chat.folder.missing && {
-          skills: {
-            folder: chat.folder.path,
-            load: () => client.harnessSkills("codex", chat.folder.path),
-          },
+          skills: codexSkillSearch(
+            client,
+            chat.folder.path,
+            chat.codex_account?.id,
+          ),
         }),
       harness: chat.harness.id,
     }),
     [
+      chat.codex_account?.id,
       chat.commands,
       chat.folder,
       chat.harness.id,

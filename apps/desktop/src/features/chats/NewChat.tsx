@@ -72,6 +72,7 @@ import { Composer } from "@/features/chats/Composer";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Token } from "@/features/chats/composer-mentions";
 import { useCodexCommands } from "@/features/chats/composer-settings";
+import { codexSkillSearch } from "@/features/chats/composer-skills";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
 import { arrivals, draftOf, type PendingCreate } from "@/features/chats/drafts";
@@ -650,15 +651,7 @@ export function NewChat({
       }),
       commands,
       skills: canListSkills
-        ? {
-            folder: displayFolder,
-            load: () =>
-              client.harnessSkills(
-                "codex",
-                displayFolder,
-                accountId ?? undefined,
-              ),
-          }
+        ? codexSkillSearch(client, displayFolder, accountId)
         : undefined,
       harness: harness?.name ?? "Harness",
     }),
@@ -1057,7 +1050,7 @@ export function NewChat({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="compact"
+                      size="compact-wrap"
                       disabled={saving}
                     >
                       <UserRound aria-hidden />
@@ -1126,7 +1119,9 @@ export function NewChat({
                         >
                           <div className="flex min-w-0 flex-col gap-1">
                             <span className="flex flex-wrap items-center gap-2">
-                              {account.name}
+                              <span className="min-w-0 wrap-anywhere">
+                                {account.name}
+                              </span>
                               {defaultAccount === account.id && (
                                 <span
                                   className="chat-fine"

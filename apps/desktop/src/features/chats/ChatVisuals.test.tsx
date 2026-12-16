@@ -770,13 +770,49 @@ test("New Codex Chat offers enabled skills and inserts a mention without sending
   ).toBeTruthy();
   fireEvent.keyDown(box(), { key: "Tab" });
   expect(box().value).toBe("Use $check-logs ");
-  expect(skills).toHaveBeenCalledWith("codex", null);
+  expect(skills).toHaveBeenCalledWith("codex", null, undefined);
   expect(skills).toHaveBeenCalledTimes(1);
   expect(await client.listChats("active")).toEqual([]);
   fireEvent.keyDown(box(), { key: "Enter" });
   await waitFor(() => {
     expect(client.created[0]?.message).toBe("Use $check-logs");
   });
+});
+
+test("a New Chat refreshes its open skill menu when the Codex account changes", async () => {
+  const work = { id: "5f812f5e-72d6-4dd4-b09a-7c255ed67411", name: "Work" };
+  const client = createMockChatClient({
+    harnesses: [{ id: "codex", name: "Codex", status: "ready" }],
+  });
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([work]);
+  vi.spyOn(client, "harnessSkills").mockImplementation(
+    async (_harness, _folder, accountId) =>
+      accountId === work.id
+        ? [{ name: "work-skill", description: "Work account skill" }]
+        : [{ name: "system-skill", description: "System login skill" }],
+  );
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <TestReads>
+          <ChatsView />
+        </TestReads>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+
+  fireEvent.change(box(), { target: { value: "$" } });
+  expect(
+    await screen.findByRole("option", { name: /\$system-skill/ }),
+  ).toBeTruthy();
+  fireEvent.keyDown(button("Account: System login"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Work" }));
+
+  await screen.findByRole("button", { name: "Account: Work" });
+  expect(
+    await screen.findByRole("option", { name: /\$work-skill/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /\$system-skill/ })).toBeNull();
 });
 
 test("a suggestion fills the box and links its record, never sends, and undoes as one step", async () => {
