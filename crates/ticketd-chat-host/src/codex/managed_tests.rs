@@ -8,6 +8,7 @@ use crate::{
 };
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use uuid::Uuid;
 
 #[tokio::test]
 async fn an_older_system_codex_never_starts_named_oauth_and_can_use_a_managed_fallback() {
@@ -135,6 +136,48 @@ async fn cancellation_closes_the_named_login_and_recovery_probe_processes() {
     assert_eq!(result, CodexSignIn::Canceled);
     assert!(dir.join("probe-closed").exists());
     assert_eq!(accounts.get(saved.id).unwrap(), Some(saved));
+}
+
+#[test]
+fn retry_cleanup_preserves_a_restored_profile_and_default() {
+    let root = tempfile::tempdir().unwrap();
+    let accounts = CodexAccounts::at(root.path().to_owned());
+    let id = Uuid::new_v4();
+    let marker = root.path().join(format!("removed-{id}"));
+    std::fs::write(&marker, []).unwrap();
+    let pending = accounts.pending_cleanup().unwrap();
+    assert_eq!(pending, [id]);
+    accounts.retry_cleanup(id).unwrap();
+    let profile = root.path().join(id.to_string());
+    std::fs::create_dir_all(profile.join("home")).unwrap();
+    std::fs::write(profile.join("name"), "Restored").unwrap();
+    std::fs::write(profile.join("home/session"), []).unwrap();
+    accounts.set_default(Some(id)).unwrap();
+    accounts.retry_cleanup(pending[0]).unwrap();
+    assert!(profile.join("home/session").exists());
+    assert_eq!(accounts.default_account().unwrap(), Some(id));
+    assert!(accounts.pending_cleanup().unwrap().is_empty());
+}
+
+#[test]
+fn retry_cleanup_finds_an_interrupted_add_only_after_the_catalog_is_released() {
+    let root = tempfile::tempdir().unwrap();
+    let accounts = CodexAccounts::at(root.path().to_owned());
+    let id = Uuid::new_v4();
+    let lease = std::fs::File::create(root.path().join("catalog.lock")).unwrap();
+    lease.try_lock().unwrap();
+    let profile = root.path().join(id.to_string());
+    std::fs::create_dir_all(profile.join("home")).unwrap();
+    std::fs::write(profile.join("home/fixture-signed-in"), []).unwrap();
+    assert!(accounts.list().unwrap().is_empty());
+    assert!(accounts.pending_cleanup().unwrap().is_empty());
+    assert!(accounts.retry_cleanup(id).is_err());
+    assert!(profile.exists());
+    drop(lease);
+    assert_eq!(accounts.pending_cleanup().unwrap(), [id]);
+    accounts.retry_cleanup(id).unwrap();
+    assert!(!profile.exists());
+    assert!(accounts.pending_cleanup().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -446,7 +489,9 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         assert_eq!(restarted.pending_cleanup().unwrap(), [work.id]);
         assert!(reopened.open(request(work, resume())).await.is_err());
         drop(locked);
+        accounts.retry_cleanup(work.id).unwrap();
     }
+    #[cfg(not(windows))]
     accounts.remove(work.id).unwrap();
     assert!(accounts.pending_cleanup().unwrap().is_empty());
     assert_eq!(accounts.default_account().unwrap(), None);

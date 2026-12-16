@@ -77,10 +77,8 @@ impl CodexAccounts {
     }
 
     pub fn get(&self, id: Uuid) -> io::Result<Option<CodexAccount>> {
-        match self.root.join(format!("removed-{id}")).symlink_metadata() {
-            Ok(_) => return Ok(None),
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        if entry_exists(&self.root.join(format!("removed-{id}")))? {
+            return Ok(None);
         }
         let path = self.root.join(id.to_string()).join("name");
         match std::fs::read_to_string(path) {
@@ -156,6 +154,15 @@ impl CodexAccounts {
     }
 
     pub fn remove(&self, id: Uuid) -> io::Result<()> {
+        self.remove_files(id, false)
+    }
+
+    /// A stale cleanup list never authorizes removing a published account.
+    pub fn retry_cleanup(&self, id: Uuid) -> io::Result<()> {
+        self.remove_files(id, true)
+    }
+
+    fn remove_files(&self, id: Uuid, cleanup_only: bool) -> io::Result<()> {
         if !self.root.try_exists()? {
             return Ok(());
         }
@@ -180,6 +187,10 @@ impl CodexAccounts {
                     ErrorKind::InvalidData,
                     "Invalid Codex cleanup marker",
                 ));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound && cleanup_only => {
+                discard_unpublished(&dir)?;
+                return Ok(());
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 if self.get(id)?.is_none() {
@@ -208,18 +219,32 @@ impl CodexAccounts {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
-        let mut ids = Vec::new();
+        // An unpublished directory may still belong to an active browser sign-in.
+        let catalog = match self.lock_catalog() {
+            Ok(lock) => Some(lock),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => None,
+            Err(error) => return Err(error),
+        };
+        let mut ids = HashSet::new();
         for entry in entries {
-            if let Some(id) = entry?
-                .file_name()
-                .to_str()
-                .and_then(|name| name.strip_prefix("removed-"))
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if let Some(id) = name
+                .strip_prefix("removed-")
                 .and_then(|id| Uuid::parse_str(id).ok())
             {
-                ids.push(id);
+                ids.insert(id);
+            } else if catalog.is_some()
+                && let Ok(id) = Uuid::parse_str(name)
+                && name == id.to_string()
+                && entry.file_type()?.is_dir()
+                && !entry_exists(&entry.path().join("name"))?
+            {
+                ids.insert(id);
             }
         }
-        Ok(ids)
+        Ok(ids.into_iter().collect())
     }
 
     pub(super) fn identity(&self, id: Uuid) -> io::Result<String> {
@@ -391,22 +416,11 @@ impl CodexAccounts {
         let _catalog = self.lock_catalog()?;
         let id = restore.map_or_else(Uuid::new_v4, |saved| saved.id);
         let dir = self.root.canonicalize()?.join(id.to_string());
-        if restore.is_some() {
-            if self.pending_cleanup()?.contains(&id) {
-                return Ok(CodexSignIn::Unavailable);
-            }
-            // A process killed before the atomic name rename leaves an unpublished home.
-            match safe_directory(&dir) {
-                Ok(()) => match dir.join("name").symlink_metadata() {
-                    Ok(_) => return Ok(CodexSignIn::Unavailable),
-                    Err(error) if error.kind() == ErrorKind::NotFound => {
-                        std::fs::remove_dir_all(&dir)?
-                    }
-                    Err(error) => return Err(error),
-                },
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
+        if restore.is_some()
+            && (entry_exists(&self.root.join(format!("removed-{id}")))?
+                || !discard_unpublished(&dir)?)
+        {
+            return Ok(CodexSignIn::Unavailable);
         }
         let names: HashSet<_> = self
             .list()?
@@ -479,6 +493,27 @@ impl CodexAccounts {
         }
         Ok(outcome)
     }
+}
+
+fn entry_exists(path: &Path) -> io::Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+// Only the atomic publication of "name" makes a profile live. Hold the catalog lock throughout.
+fn discard_unpublished(dir: &Path) -> io::Result<bool> {
+    if !entry_exists(dir)? {
+        return Ok(true);
+    }
+    safe_directory(dir)?;
+    if entry_exists(&dir.join("name"))? {
+        return Ok(false);
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(true)
 }
 
 fn safe_directory(path: &Path) -> io::Result<()> {

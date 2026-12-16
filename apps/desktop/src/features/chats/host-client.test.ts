@@ -108,12 +108,15 @@ describe("the desktop Chat client", () => {
     ).toBe("cleanup_failed");
   });
 
-  it("returns the accounts with pending credential cleanup", async () => {
+  it("retries pending credential cleanup without requesting removal", async () => {
     const account = "8a816453-4463-48ae-83da-3d2c52234f4a";
-    const { bridge } = stubBridge({ codex_pending_cleanup: [account] });
-    expect(await createHostChatClient(bridge).pendingCodexCleanup?.()).toEqual([
-      account,
-    ]);
+    const { bridge, invoke } = stubBridge({ codex_pending_cleanup: [account] });
+    const client = createHostChatClient(bridge);
+    expect(await client.pendingCodexCleanup?.()).toEqual([account]);
+    await client.retryCodexCleanup(account);
+    expect(invoke).toHaveBeenLastCalledWith("codex_retry_cleanup", {
+      accountId: account,
+    });
   });
 
   it("reads attachment previews through their scoped metadata and binary paths", async () => {

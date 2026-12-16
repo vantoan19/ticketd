@@ -180,7 +180,14 @@ pub fn codex_set_default_account(
 pub fn codex_pending_cleanup() -> Result<Vec<Uuid>, &'static str> {
     local_accounts()?
         .pending_cleanup()
-        .map_err(|_| "Could not check removed Codex accounts for local files.")
+        .map_err(|_| "Could not check for leftover Codex account files.")
+}
+
+#[tauri::command]
+pub fn codex_retry_cleanup(account_id: Uuid) -> Result<(), &'static str> {
+    local_accounts()?
+        .retry_cleanup(account_id)
+        .map_err(|_| "Could not clean up leftover Codex account files.")
 }
 
 #[tauri::command]

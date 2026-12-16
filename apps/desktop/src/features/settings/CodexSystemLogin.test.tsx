@@ -316,8 +316,9 @@ it("retries cleanup for an account already removed from the catalog", async () =
   );
   if (!codex) throw new Error("Expected a Codex fixture");
   const id = "617333f5-5f20-4e42-8cc3-075060ffeb96";
-  const remove = vi
-    .spyOn(client, "removeCodexAccount")
+  const remove = vi.spyOn(client, "removeCodexAccount");
+  const cleanup = vi
+    .spyOn(client, "retryCodexCleanup")
     .mockRejectedValueOnce(new Error("files locked"))
     .mockResolvedValueOnce();
   render(
@@ -331,10 +332,11 @@ it("retries cleanup for an account already removed from the catalog", async () =
   expect(screen.queryByRole("button", { name: "Actions for Work" })).toBeNull();
   fireEvent.click(retry);
   await waitFor(() => expect(retry.hasAttribute("disabled")).toBe(false));
-  expect(remove).toHaveBeenNthCalledWith(1, id);
+  expect(cleanup).toHaveBeenNthCalledWith(1, id);
   fireEvent.click(retry);
-  await screen.findByText("Removed Codex account files cleaned up.");
-  expect(remove).toHaveBeenNthCalledWith(2, id);
+  await screen.findByText("Codex account cleanup complete.");
+  expect(cleanup).toHaveBeenNthCalledWith(2, id);
+  expect(remove).not.toHaveBeenCalled();
 });
 
 it("changes the default, retries the named sign-in, and returns focus after removing it", async () => {

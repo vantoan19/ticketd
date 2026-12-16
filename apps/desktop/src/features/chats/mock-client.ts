@@ -1358,6 +1358,7 @@ export function createMockChatClient(
     codexDefaultAccount: async () => null,
     setCodexDefaultAccount: async () => {},
     removeCodexAccount: async () => {},
+    retryCodexCleanup: async () => {},
     codexAccountReady: async (accountId) =>
       (await client.codexAccounts()).some((account) => account.id === accountId)
         ? true

@@ -111,20 +111,18 @@ export function CodexSystemLogin({
     [client],
   );
   useEffect(() => {
-    if (!client.pendingCodexCleanup) return;
+    if (busy || !client.pendingCodexCleanup) return;
     let current = true;
     void client.pendingCodexCleanup().then(
       (ids) => current && setCleanup(ids),
       () =>
         current &&
-        setAddedMessage(
-          "Couldn’t check removed Codex accounts for local files.",
-        ),
+        setAddedMessage("Couldn’t check for leftover Codex account files."),
     );
     return () => {
       current = false;
     };
-  }, [client]);
+  }, [client, busy]);
   useEffect(() => {
     if (!installed) return;
     const controller = new AbortController();
@@ -190,7 +188,7 @@ export function CodexSystemLogin({
     const remaining: string[] = [];
     for (const id of cleanup) {
       try {
-        await client.removeCodexAccount(id);
+        await client.retryCodexCleanup(id);
       } catch {
         remaining.push(id);
       }
@@ -198,7 +196,7 @@ export function CodexSystemLogin({
     setCleanup(remaining);
     setRemoving(false);
     if (remaining.length === 0) {
-      setAddedMessage("Removed Codex account files cleaned up.");
+      setAddedMessage("Codex account cleanup complete.");
       addButton.current?.focus();
     }
   }
@@ -440,8 +438,8 @@ export function CodexSystemLogin({
       )}
       {cleanup.length > 0 && (
         <p role="status">
-          Some files for removed Codex accounts remain. Close Codex sessions
-          using those accounts, then retry cleanup.{" "}
+          Local files remain after a removal or interrupted sign-in. Close any
+          related Codex sessions, then retry cleanup.{" "}
           <Button
             type="button"
             variant="ghost"
