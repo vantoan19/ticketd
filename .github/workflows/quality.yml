@@ -301,7 +301,10 @@ jobs:
           gh api --paginate "$RUN_URL/jobs" --jq '.jobs[]' | jq -rs '
             def t: fromdateiso8601;
             def mins: (. / 60 * 10 | round / 10 | tostring) + " min";
-            (map(select(.name != "CI result")) | sort_by(.started_at)) as $jobs
+            # A cancelled job can have a start timestamp without ever getting a runner.
+            def unassigned: .conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0;
+            (map(select(.name != "CI result") | if unassigned then .started_at = .completed_at else . end)
+              | sort_by(.started_at)) as $jobs
             | ($jobs | map(.created_at | t) | min) as $start
             | "| Job | Result | Queued | Ran | Done after |",
               "| --- | --- | --- | --- | --- |",
