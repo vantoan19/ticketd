@@ -286,7 +286,13 @@ export function createHostChatClient(
         .boolean()
         .nullable()
         .parse(await call("codex_account_ready", { accountId })),
-    signInToCodex: async (attempt, onProgress, name, accountId) => {
+    signInToCodex: async (
+      attempt,
+      onProgress,
+      name,
+      accountId,
+      restoreChatId,
+    ) => {
       const progress = bridge.channel((message) => {
         const decoded = codexSignInProgressSchema.safeParse(message);
         if (decoded.success) onProgress(decoded.data);
@@ -297,6 +303,7 @@ export function createHostChatClient(
           progress,
           ...(name && { name }),
           ...(accountId && { accountId }),
+          ...(restoreChatId && { restoreChatId }),
         }),
       );
     },

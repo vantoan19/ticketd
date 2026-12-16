@@ -73,6 +73,30 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("targets restoration to the saved Chat and accepts an update-required sign-in response", async () => {
+    const account = "8a816453-4463-48ae-83da-3d2c52234f4a";
+    const { bridge, invoke } = stubBridge({ codex_sign_in: "update_required" });
+    const client = createHostChatClient(bridge);
+    expect(
+      await client.signInToCodex(
+        "attempt",
+        () => {},
+        undefined,
+        account,
+        "restored-chat",
+      ),
+    ).toBe("update_required");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "codex_sign_in",
+      expect.objectContaining({
+        accountId: account,
+        restoreChatId: "restored-chat",
+      }),
+    );
+    await client.signInToCodex("retry", () => {}, undefined, account);
+    expect(invoke.mock.calls.at(-1)?.[1]).not.toHaveProperty("restoreChatId");
+  });
+
   it("returns the accounts with pending credential cleanup", async () => {
     const account = "8a816453-4463-48ae-83da-3d2c52234f4a";
     const { bridge } = stubBridge({ codex_pending_cleanup: [account] });

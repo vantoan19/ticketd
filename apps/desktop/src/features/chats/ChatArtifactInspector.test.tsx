@@ -690,6 +690,9 @@ test("a maximized Artifact inspector shows account recovery and keeps the unsent
     true,
   );
   expect(inspector.getByText("Work was removed")).toBeTruthy();
+  expect(
+    inspector.queryByRole("button", { name: "Restore account" }),
+  ).toBeNull();
   expect(inspector.getByRole("button", { name: "New Chat" })).toBeTruthy();
   fireEvent.keyDown(floatingBox, { key: "Enter" });
   expect(send).not.toHaveBeenCalled();

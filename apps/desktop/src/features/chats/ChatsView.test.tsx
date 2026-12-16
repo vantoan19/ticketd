@@ -5840,6 +5840,91 @@ test("saved Chat keeps account recovery and the draft blocked while readiness is
   expect(composer()).toHaveProperty("value", "Keep this draft");
 });
 
+test("a restored Chat recovers its original Codex account and keeps the draft after a mismatch", async () => {
+  const work = {
+    id: "8a816453-4463-48ae-83da-3d2c52234f4a",
+    name: "Work",
+    can_restore: true,
+  };
+  let pushReadiness:
+    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  const pending = deferred<"different_account">();
+  const removed = {
+    harness_id: "codex",
+    account_id: work.id,
+    status: null,
+    removed: true,
+  };
+  const signIn = vi
+    .fn<ChatClient["signInToCodex"]>()
+    .mockImplementationOnce((_attempt, progress) => {
+      pushReadiness?.({ ...removed, removed: false });
+      progress("browser_opened");
+      return pending.promise;
+    })
+    .mockResolvedValueOnce("signed_in");
+  const checkAgain = vi.fn(async () => {
+    pushReadiness?.({
+      ...removed,
+      removed: false,
+      status: { id: "codex", name: "Codex", status: "ready", usable: true },
+    });
+  });
+  await open(
+    one({ id: "restored-chat", title: "Restored Chat", codex_account: work }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        onHarnessReadiness: (listener) => {
+          pushReadiness = listener;
+          return () => {};
+        },
+        trackCodexAccounts: async () => [removed],
+        checkAgain,
+        signInToCodex: signIn,
+      }),
+    },
+  );
+  type("Keep this draft");
+  const restore = await screen.findByRole("button", {
+    name: "Restore account",
+  });
+  expect(
+    screen.getByText(
+      /sign in with the original Codex account.*this Workspace/i,
+    ),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("alert")).getByRole("button", { name: "New Chat" }),
+  ).toBeTruthy();
+  fireEvent.click(restore);
+  expect(signIn).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(Function),
+    undefined,
+    work.id,
+    "restored-chat",
+  );
+  expect(screen.getByText("Finish signing in in your browser.")).toBeTruthy();
+  expect(button("Cancel sign-in")).toHaveProperty("disabled", false);
+  expect(button("Send")).toHaveProperty("disabled", true);
+  await act(async () => {
+    pushReadiness?.(removed);
+    pending.resolve("different_account");
+  });
+  expect(
+    screen.getByText(/That sign-in used a different account/),
+  ).toBeTruthy();
+  expect(checkAgain).not.toHaveBeenCalled();
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+  expect(button("Send")).toHaveProperty("disabled", true);
+  fireEvent.click(button("Restore account"));
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  expect(checkAgain).toHaveBeenCalledWith("restored-chat");
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+});
+
 test.each(["New Chat", "saved Chat"])(
   "%s matches model usage using the provider's resolved ID",
   async (view) => {

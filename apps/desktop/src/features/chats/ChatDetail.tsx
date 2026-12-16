@@ -789,26 +789,32 @@ function Conversation({
       ? trackedAccount?.removed
       : accountReady === null),
   );
+  const restoreChatId =
+    accountMissing && activeAccount?.can_restore ? id : undefined;
   const accountName = activeAccount?.name ?? "System login";
   const accountNotice = recoverAccount ? (
     <Alert presentation="callout" size="compact" data-chat-account-recovery="">
       <div className="chat-account-recovery-copy wrap-anywhere">
         <AlertTitle>
           <StatusDot tone="attention" size={7} />
-          {accountMissing
-            ? `${accountName} was removed`
-            : `${accountName} needs sign-in`}
+          {restoreChatId
+            ? `${accountName} is missing on this device`
+            : accountMissing
+              ? `${accountName} was removed`
+              : `${accountName} needs sign-in`}
         </AlertTitle>
         <AlertDescription>
           {recovery.phase !== "idle" && recovery.phase !== "signed_in"
             ? codexSignInFeedback[recovery.phase]
-            : accountMissing
-              ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
-              : `Sign in to ${accountName} to continue. Your draft stays here.`}
+            : restoreChatId
+              ? "Sign in with the original Codex account to restore access to this Chat in this Workspace. Your history and draft stay here."
+              : accountMissing
+                ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
+                : `Sign in to ${accountName} to continue. Your draft stays here.`}
         </AlertDescription>
       </div>
       <AlertActions>
-        {!accountMissing && (
+        {(!accountMissing || restoreChatId || recovery.busy) && (
           <Button
             type="button"
             size="sm"
@@ -816,14 +822,16 @@ function Conversation({
             disabled={recovery.busy && !recovery.canCancel}
             onClick={() => {
               if (recovery.canCancel) void recovery.cancel();
-              else void recovery.signIn(undefined, accountId);
+              else void recovery.signIn(undefined, accountId, restoreChatId);
             }}
           >
             {recovery.busy
               ? "Cancel sign-in"
-              : recovery.phase === "idle" || recovery.phase === "signed_in"
-                ? "Sign in again"
-                : "Retry sign-in"}
+              : restoreChatId
+                ? "Restore account"
+                : recovery.phase === "idle" || recovery.phase === "signed_in"
+                  ? "Sign in again"
+                  : "Retry sign-in"}
           </Button>
         )}
         {onNewChat && (

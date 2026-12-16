@@ -1032,7 +1032,9 @@ export const codexAccountSchema = z.object({
 export type CodexAccount = z.infer<typeof codexAccountSchema>;
 
 export const chatStateSchema = z.object({
-  codex_account: codexAccountSchema.optional(),
+  codex_account: codexAccountSchema
+    .extend({ can_restore: z.boolean().optional() })
+    .optional(),
   id: z.string(),
   title: z.string(),
   harness: z.object({
@@ -1318,6 +1320,7 @@ export const codexSignInOutcomeSchema = z.enum([
   "verification_failed",
   "timed_out",
   "unavailable",
+  "update_required",
 ]);
 export type CodexSignInOutcome = z.infer<typeof codexSignInOutcomeSchema>;
 export const codexSignInProgressSchema = z.enum(["started", "browser_opened"]);
@@ -1339,6 +1342,7 @@ export interface ChatClient {
     onProgress: (progress: CodexSignInProgress) => void,
     name?: string,
     accountId?: string,
+    restoreChatId?: string,
   ): Promise<CodexSignInOutcome>;
   codexAccounts(): Promise<CodexAccount[]>;
   codexDefaultAccount(): Promise<string | null>;

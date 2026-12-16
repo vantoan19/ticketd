@@ -27,6 +27,8 @@ export const codexSignInFeedback: Record<Exclude<Phase, "idle">, string> = {
   timed_out: "The sign-in attempt expired.",
   unavailable:
     "Codex sign-in is unavailable. Check the account and installation in Settings.",
+  update_required:
+    "Named accounts need Codex 0.169.0 or later. Update Codex and try again.",
 };
 
 export function useCodexSignIn(checkAgain: () => void | Promise<void>) {
@@ -41,7 +43,11 @@ export function useCodexSignIn(checkAgain: () => void | Promise<void>) {
     };
   }, [client]);
 
-  async function signIn(name?: string, accountId?: string) {
+  async function signIn(
+    name?: string,
+    accountId?: string,
+    restoreChatId?: string,
+  ) {
     if (current.current) return;
     const attempt = crypto.randomUUID();
     current.current = attempt;
@@ -65,6 +71,7 @@ export function useCodexSignIn(checkAgain: () => void | Promise<void>) {
         },
         name,
         accountId,
+        ...(restoreChatId === undefined ? [] : [restoreChatId]),
       );
       if (attempt !== current.current) return;
       if (outcome === "signed_in") {
