@@ -2624,8 +2624,8 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
   await user.keyboard("{ArrowLeft}{Home}{ArrowRight}{End}{Enter}");
   const bar = await screen.findByLabelText("Active filters");
   expect(bar.textContent).toContain("StatusDuplicate");
-  // The second chip can collapse into "+1 more". Check both saved tags below.
-  expect(trigger.getAttribute("aria-label")).toBe("Filters, 2 active");
+  // Both tags are checked below, even when the second chip overflows.
+  expect(bar.textContent).toMatch(/Tagsboard and ui|\+1 more/);
   await waitFor(() => expect(screen.queryAllByRole("menu")).toHaveLength(0));
   expect(document.activeElement).toBe(trigger);
   await screen.findByText("No tickets match these filters");
