@@ -147,13 +147,32 @@ impl Default for Readiness {
     }
 }
 
+enum ReadinessRefresh {
+    Due,
+    SignedOut,
+    All,
+    WithUsage,
+}
+
 impl Chats {
     pub async fn harnesses(self: &Arc<Self>) -> Outcome<Vec<HarnessStatus>> {
         self.harnesses_with(false).await
     }
 
     pub async fn harnesses_with(self: &Arc<Self>, force: bool) -> Outcome<Vec<HarnessStatus>> {
-        self.probe_harnesses(&self.host()?, force, false).await
+        let refresh = if force {
+            ReadinessRefresh::All
+        } else {
+            ReadinessRefresh::Due
+        };
+        self.probe_harnesses(&self.host()?, refresh).await
+    }
+
+    pub(crate) async fn recheck_signed_out_harnesses(
+        self: &Arc<Self>,
+    ) -> Outcome<Vec<HarnessStatus>> {
+        self.probe_harnesses(&self.host()?, ReadinessRefresh::SignedOut)
+            .await
     }
 
     pub async fn force_refresh_harnesses(self: &Arc<Self>) -> Outcome<Vec<HarnessStatus>> {
@@ -167,7 +186,7 @@ impl Chats {
             })
         };
         let statuses = batch
-            .get_or_try_init(|| self.probe_harnesses(&host, true, true))
+            .get_or_try_init(|| self.probe_harnesses(&host, ReadinessRefresh::WithUsage))
             .await
             .cloned();
         drop(batch);
@@ -178,14 +197,21 @@ impl Chats {
     async fn probe_harnesses(
         self: &Arc<Self>,
         host: &ChatHost,
-        force: bool,
-        refresh_usage: bool,
+        refresh: ReadinessRefresh,
     ) -> Outcome<Vec<HarnessStatus>> {
         self.check_codex_installation(host);
-        let force = force.then(|| self.readiness_force());
+        let refresh_usage = matches!(refresh, ReadinessRefresh::WithUsage);
+        let force = (!matches!(refresh, ReadinessRefresh::Due)).then(|| self.readiness_force());
         let mut probes = tokio::task::JoinSet::new();
         for (index, descriptor) in self.catalog().into_iter().enumerate() {
             let system = UsageTarget::system(descriptor.key.as_str());
+            let force = force.as_ref().filter(|_| {
+                !matches!(refresh, ReadinessRefresh::SignedOut)
+                    || lock(&self.readiness.entries)
+                        .get(&system)
+                        .and_then(|entry| entry.checked.as_ref())
+                        .is_some_and(|(status, _)| status.status == HarnessState::NotSignedIn)
+            });
             let profiles = if refresh_usage && system.harness_id == "codex" {
                 self.account_catalog(host)
                     .map_or_else(Vec::new, |(profiles, _)| profiles)
@@ -193,7 +219,7 @@ impl Chats {
                 Vec::new()
             };
             for account in std::iter::once(None).chain(profiles.into_iter().map(Some)) {
-                let (chats, host, force) = (self.clone(), host.clone(), force.clone());
+                let (chats, host, force) = (self.clone(), host.clone(), force.cloned());
                 let target = UsageTarget {
                     account_id: account,
                     ..system
@@ -519,29 +545,32 @@ impl Chats {
         self.wake_usage();
     }
 
-    pub(crate) fn observe_usage_login(
+    /// Observes the login and returns whether the usage event may reach the desktop.
+    pub(crate) fn accept_usage_update(
         &self,
         host: &ChatHost,
         update: &ticketd_chat_host::HarnessUsageUpdate,
-    ) {
+    ) -> bool {
         if update.harness_id != "codex" {
-            return;
+            return true;
         }
         self.check_codex_installation(host);
         let login = match update.usage.state {
             UsageState::SignedOut => HarnessState::NotSignedIn,
             UsageState::IdentityUnknown => HarnessState::SignInUnknown,
-            _ => return,
+            _ => return true,
         };
         let target = UsageTarget {
             harness_id: "codex",
             account_id: update.account_id,
         };
         let mut entries = lock(&self.readiness.entries);
+        if !host.usage_login_is_current(update) {
+            return false;
+        }
         if let Some(entry) = entries.get_mut(&target)
             && let Some((previous, _)) = &entry.checked
             && previous.status == HarnessState::Ready
-            && host.usage_login_is_current(update)
         {
             let mut status = previous.clone();
             self.reset_readiness(target, entry, false, false);
@@ -557,6 +586,7 @@ impl Chats {
             ));
             self.wake_usage();
         }
+        true
     }
 
     fn reset_readiness(&self, target: UsageTarget, entry: &mut Entry, paused: bool, removed: bool) {
