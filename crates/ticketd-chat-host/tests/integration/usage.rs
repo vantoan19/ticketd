@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
@@ -10,7 +11,7 @@ use std::time::Duration;
 
 use ticketd_chat_host::{
     ChatHost, Harness, HarnessAdapter, HarnessUsage, Inspection, OpenRequest, OpenedRuntime,
-    Problem, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageState,
+    Problem, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageState, UsageTarget,
 };
 use ticketd_core::harnesses::{CLAUDE_CODE, CODEX};
 use ticketd_core::{Workspace, WorkspaceSession};
@@ -30,6 +31,10 @@ impl HarnessAdapter for UsageAdapter {
 
     async fn inspect(&self) -> Inspection {
         panic!("usage does not inspect the harness")
+    }
+
+    fn installation_fingerprint(&self) -> Option<u64> {
+        Some(1)
     }
 
     async fn read_usage(&self) -> HarnessUsage {
@@ -132,6 +137,54 @@ async fn overlapping_usage_reads_share_a_probe_and_cache_within_ttl() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_skipped_probe_leaves_the_first_bound_usage_read_due() {
+    let (_dir, host, mut reads, _) = setup_host();
+    let target = UsageTarget::system("codex");
+    let executable = PathBuf::from("codex");
+    host.bind_usage_executable(target, executable.clone(), 1);
+    host.invalidate_target_usage(target);
+
+    assert_eq!(
+        host.read_usage("codex").await.unwrap().state,
+        UsageState::Unavailable
+    );
+    assert!(reads.try_recv().is_err());
+    host.bind_usage_executable(target, executable, 1);
+    assert_eq!(host.due_usage_targets(&[target], Instant::now()), [target]);
+
+    let mut read = Box::pin(host.read_usage("codex"));
+    assert_waiting(read.as_mut());
+    reply(reads.recv().await.unwrap(), reported(10));
+    assert_eq!(read.await.unwrap().read_at, Some(10));
+}
+
+#[tokio::test(start_paused = true)]
+async fn usage_snapshot_subscribes_only_to_readings_it_does_not_cover() {
+    let (_dir, host, mut reads, _) = setup_host();
+    let mut lagging = host.subscribe_usage();
+    for reading in 1..=64 {
+        let mut refresh = Box::pin(host.force_read_usage("codex"));
+        assert_waiting(refresh.as_mut());
+        reply(reads.recv().await.unwrap(), reported(reading));
+        refresh.await.unwrap();
+    }
+    assert!(matches!(
+        lagging.recv().await,
+        Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
+    ));
+    let (snapshot, mut following) = host.usage_snapshot_and_updates();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].usage.read_at, Some(64));
+    assert!(following.try_recv().is_err());
+
+    let mut refresh = Box::pin(host.force_read_usage("codex"));
+    assert_waiting(refresh.as_mut());
+    reply(reads.recv().await.unwrap(), reported(65));
+    assert_eq!(following.recv().await.unwrap().usage.read_at, Some(65));
+    refresh.await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

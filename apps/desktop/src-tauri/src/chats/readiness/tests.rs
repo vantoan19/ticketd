@@ -10,6 +10,32 @@ use super::*;
 
 type Inspect = (&'static str, oneshot::Sender<Inspection>);
 
+#[test]
+fn running_profiles_retry_a_failed_chat_read_and_ignore_deleted_chats() {
+    let current = Uuid::new_v4();
+    let new = Uuid::new_v4();
+    let mut live = LiveProfiles {
+        chats: HashSet::from(["current".to_owned()]),
+        profiles: HashSet::from([current]),
+    };
+    let running = HashSet::from(["current".to_owned(), "new".to_owned(), "deleted".to_owned()]);
+    live.refresh(running.clone(), |id| match id {
+        "current" => Ok(Some(current)),
+        "new" => Err(ticketd_core::Error::NoDataDirectory),
+        _ => Err(ticketd_core::Error::ChatNotFound(id.to_owned())),
+    });
+    assert_eq!(live.chats, HashSet::from(["current".to_owned()]));
+    assert_eq!(live.profiles, HashSet::from([current]));
+
+    live.refresh(running.clone(), |id| match id {
+        "current" => Ok(Some(current)),
+        "new" => Ok(Some(new)),
+        _ => Err(ticketd_core::Error::ChatNotFound(id.to_owned())),
+    });
+    assert_eq!(live.chats, running);
+    assert_eq!(live.profiles, HashSet::from([current, new]));
+}
+
 struct ControlledAdapter {
     descriptor: Harness,
     probes: mpsc::UnboundedSender<Inspect>,

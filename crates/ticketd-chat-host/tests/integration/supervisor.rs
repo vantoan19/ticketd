@@ -280,6 +280,30 @@ impl Fixture {
     }
 }
 
+#[tokio::test]
+async fn native_recovery_waits_for_a_turn_with_a_pending_approval() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.host
+        .resume(&f.chat.id, ResumeMode::NativeIfIdle)
+        .await
+        .unwrap();
+    f.emit(EventKind::TurnStarted {
+        turn: turn_1(),
+        origin: None,
+    })
+    .await;
+    let interaction = f.request_approval().await;
+
+    assert!(matches!(
+        f.host.resume(&f.chat.id, ResumeMode::NativeIfIdle).await,
+        Err(HostError::Working)
+    ));
+    let live = f.live().await;
+    assert_eq!(live.activity, Activity::WaitingForYou);
+    assert_eq!(live.interactions[0].interaction_id, interaction);
+    assert_eq!(f.fake.opens().len(), 1);
+}
+
 fn start_host(
     path: &std::path::Path,
     storage_up: &Arc<AtomicBool>,

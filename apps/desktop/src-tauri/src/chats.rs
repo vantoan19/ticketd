@@ -3607,12 +3607,14 @@ impl Chats {
         let sign_in_unknown = status.status == HarnessState::SignInUnknown;
         let live = self.live(chat_id);
         if matches!(live.problem, Some(ChatProblem::OpenFailed { .. })) {
-            if chat.codex_account.is_some() && live.activity == Activity::Working {
-                return Err(failed(
-                    "The current turn is still running. Check again after it finishes.",
-                ));
+            match host.resume(chat_id, ResumeMode::NativeIfIdle).await {
+                Err(HostError::Working) => {
+                    return Err(failed(
+                        "The current turn is still running. Check again after it finishes.",
+                    ));
+                }
+                result => result?,
             }
-            host.resume(chat_id, ResumeMode::Native).await?;
         }
         let mut tracker = Tracker::from_items(&items);
         if let Some(turn) = latest_turn {

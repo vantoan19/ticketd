@@ -55,6 +55,8 @@ pub struct HarnessUsageUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<uuid::Uuid>,
     pub generation: u64,
+    #[serde(skip)]
+    login_epoch: u64,
     pub usage: HarnessUsage,
     /// Last successful reading if the latest failure confirmed the same identity.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -64,6 +66,7 @@ pub struct HarnessUsageUpdate {
 #[derive(Clone)]
 struct CachedEntry {
     usage: HarnessUsage,
+    login_epoch: u64,
     next_auto_at: Instant,
     failure_streak: u32,
     previous: Option<(HarnessUsage, Instant)>,
@@ -75,6 +78,7 @@ impl CachedEntry {
             harness_id: target.harness_id,
             account_id: target.account_id,
             generation,
+            login_epoch: self.login_epoch,
             usage: self.usage.clone(),
             previous: self
                 .previous
@@ -103,6 +107,7 @@ struct QueuedProbe {
 #[derive(Default)]
 struct UsageSlot {
     generation: u64,
+    login_epoch: u64,
     cached: Option<CachedEntry>,
     active: Option<ActiveProbe>,
     queued: Option<QueuedProbe>,
@@ -126,7 +131,7 @@ impl UsageSlot {
                 .is_some_and(|queued| queued.generation == self.generation)
     }
 
-    fn record(&mut self, usage: HarnessUsage, now: Instant) {
+    fn record(&mut self, usage: HarnessUsage, login_epoch: u64, now: Instant) {
         let failure_streak = if usage.state == UsageState::Unavailable {
             self.cached
                 .as_ref()
@@ -160,6 +165,7 @@ impl UsageSlot {
             };
         self.cached = Some(CachedEntry {
             usage,
+            login_epoch,
             next_auto_at,
             failure_streak,
             previous,
@@ -237,9 +243,39 @@ impl UsageCache {
         self.slots().get(&key).map_or(0, |slot| slot.generation)
     }
 
+    pub(crate) fn confirm_login(&self, key: UsageTarget) {
+        let mut slots = self.slots();
+        let slot = slots.entry(key).or_default();
+        slot.login_epoch = slot.login_epoch.wrapping_add(1);
+    }
+
+    pub(crate) fn login_is_current(&self, update: &HarnessUsageUpdate) -> bool {
+        let key = UsageTarget {
+            harness_id: update.harness_id,
+            account_id: update.account_id,
+        };
+        self.slots().get(&key).is_some_and(|slot| {
+            slot.generation == update.generation && slot.login_epoch == update.login_epoch
+        })
+    }
+
     pub(crate) fn cached_all(&self) -> Vec<HarnessUsageUpdate> {
+        Self::snapshot(&self.slots())
+    }
+
+    pub(crate) fn snapshot_and_updates(
+        &self,
+    ) -> (
+        Vec<HarnessUsageUpdate>,
+        broadcast::Receiver<HarnessUsageUpdate>,
+    ) {
+        let slots = self.slots();
+        (Self::snapshot(&slots), self.updates.subscribe())
+    }
+
+    fn snapshot(slots: &HashMap<UsageTarget, UsageSlot>) -> Vec<HarnessUsageUpdate> {
         let now = Instant::now();
-        self.slots()
+        slots
             .iter()
             .filter_map(|(&harness_id, slot)| {
                 slot.cached
@@ -393,6 +429,10 @@ impl UsageCache {
         let mut slots = self.slots();
         let slot = slots.entry(key).or_default();
 
+        if matches!(slot.executable, Some(UsageExecutable::Invalidated)) {
+            return ReadPlan::Hit(HarnessUsage::empty(UsageState::Unavailable));
+        }
+
         if !force {
             if let Some(entry) = slot.cached.as_ref()
                 && now < entry.next_auto_at
@@ -466,9 +506,12 @@ impl UsageCache {
         mut result_tx: watch::Sender<Option<HarnessUsage>>,
     ) {
         loop {
-            let executable = {
+            let (executable, login_epoch) = {
                 let slots = self.slots();
-                slots.get(&key).and_then(|slot| slot.executable.clone())
+                slots
+                    .get(&key)
+                    .map(|slot| (slot.executable.clone(), slot.login_epoch))
+                    .unwrap_or_default()
             };
             let usage = match executable {
                 Some(UsageExecutable::Checked { path, fingerprint })
@@ -476,23 +519,25 @@ impl UsageCache {
                 {
                     let usage = adapter.read_usage_at(&path, key.account_id).await;
                     if adapter.installation_fingerprint() == Some(fingerprint) {
-                        usage
+                        Some(usage)
                     } else {
-                        HarnessUsage::empty(UsageState::Unavailable)
+                        None
                     }
                 }
-                Some(_) => HarnessUsage::empty(UsageState::Unavailable),
-                None => match key.account_id {
+                Some(_) => None,
+                None => Some(match key.account_id {
                     Some(id) => adapter.read_profile_usage(id).await,
                     None => adapter.read_usage().await,
-                },
+                }),
             };
             let now = Instant::now();
             let next = {
                 let mut slots = self.slots();
                 let slot = slots.entry(key).or_default();
-                let result = if generation == slot.generation {
-                    slot.record(usage.clone(), now);
+                let result = if generation == slot.generation
+                    && let Some(usage) = usage
+                {
+                    slot.record(usage.clone(), login_epoch, now);
                     if let Some(entry) = &slot.cached {
                         let _ = self.updates.send(entry.update(key, generation, now));
                     }

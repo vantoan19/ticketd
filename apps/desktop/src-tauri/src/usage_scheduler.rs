@@ -92,7 +92,9 @@ async fn run_readiness_scheduler(
                 match event {
                     Ok(update) => emit(update),
                     Err(RecvError::Lagged(_)) => {
-                        for update in chats.readiness_snapshot() {
+                        let (snapshot, following) = chats.readiness_snapshot_and_updates();
+                        updates = following;
+                        for update in snapshot {
                             emit(update);
                         }
                     }
@@ -176,10 +178,13 @@ where
                         emit(update);
                     }
                     Err(RecvError::Lagged(_)) => {
-                        for update in host.cached_usages() {
+                        let (snapshot, following) = host.usage_snapshot_and_updates();
+                        updates = following;
+                        for update in snapshot {
                             chats.observe_usage_login(&host, &update);
                             emit(update);
                         }
+                        chats.notify_usage_activity();
                     }
                     Err(RecvError::Closed) => return,
                 }
@@ -332,6 +337,50 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn readiness_lag_recovers_the_latest_status_and_only_forwards_later_changes() {
+        use ticketd_chat_host::conditions::HarnessState;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path).unwrap());
+        let (probes, _) = mpsc::unbounded_channel();
+        let chats = Chats::new(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            vec![Arc::new(ControlledUsageAdapter {
+                signed_in: Arc::new(AtomicBool::new(true)),
+                probes,
+            })],
+            Vec::new(),
+            None,
+        );
+        let updates = chats.subscribe_readiness();
+        for _ in 0..64 {
+            chats.invalidate_harness_readiness("codex");
+        }
+        chats.harnesses().await.unwrap();
+
+        let (events, mut observed) = mpsc::unbounded_channel();
+        let scheduler = tokio::spawn(run_readiness_scheduler(
+            chats.clone(),
+            || false,
+            updates,
+            move |update| {
+                if update.harness_id == "codex" {
+                    events
+                        .send(update.status.map(|status| status.status))
+                        .unwrap();
+                }
+            },
+        ));
+        assert_eq!(observed.recv().await, Some(Some(HarnessState::Ready)));
+        assert!(observed.try_recv().is_err());
+
+        chats.invalidate_harness_readiness("codex");
+        assert_eq!(observed.recv().await, Some(None));
+        assert!(observed.try_recv().is_err());
+        scheduler.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_system_usage_sign_out_revokes_readiness_immediately() {
         use ticketd_chat_host::conditions::HarnessState;
         let dir = tempfile::tempdir().unwrap();
@@ -379,6 +428,61 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|status| status.id == "codex" && !status.usable)
+        );
+        scheduler.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_usage_probe_that_started_before_a_new_login_check_cannot_revoke_readiness() {
+        use ticketd_chat_host::conditions::HarnessState;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path).unwrap());
+        let (probes, mut pending) = mpsc::unbounded_channel();
+        let chats = Chats::new(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            vec![Arc::new(ControlledUsageAdapter {
+                signed_in: Arc::new(AtomicBool::new(true)),
+                probes,
+            })],
+            Vec::new(),
+            None,
+        );
+        chats.harnesses().await.unwrap();
+        let (events, mut observed) = mpsc::unbounded_channel();
+        let scheduler = tokio::spawn(run_usage_scheduler(
+            chats.clone(),
+            || false,
+            move |update| {
+                events.send(update).unwrap();
+            },
+        ));
+        tokio::task::yield_now().await;
+        let read = tokio::spawn({
+            let chats = chats.clone();
+            async move { chats.read_usage("codex", false).await.unwrap() }
+        });
+        let older = pending.recv().await.unwrap();
+        let status = chats.harnesses_with(true).await.unwrap();
+        let checked = status
+            .into_iter()
+            .find(|status| status.id == "codex")
+            .unwrap();
+        assert_eq!(checked.status, HarnessState::Ready);
+
+        reply(older, HarnessUsage::empty(UsageState::SignedOut));
+        read.await.unwrap();
+        assert_eq!(
+            observed.recv().await.unwrap().generation,
+            checked.usage_generation
+        );
+        assert!(
+            chats
+                .harnesses()
+                .await
+                .unwrap()
+                .iter()
+                .any(|status| status.id == "codex" && status.status == HarnessState::Ready)
         );
         scheduler.abort();
     }

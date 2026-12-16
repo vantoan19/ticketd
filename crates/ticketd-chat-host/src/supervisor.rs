@@ -2366,6 +2366,12 @@ impl Supervisor {
     async fn resume_queue(&mut self) -> Result<(), HostError> {
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
+        if self.runtime.is_some()
+            && let Some(ChatProblem::OpenFailed { problem, .. }) = &self.problem
+            && problem.kind == crate::ProblemKind::LoginRequired
+        {
+            return Err(HostError::Harness(problem.clone()));
+        }
         if !self.deferred.is_empty() {
             return Err(HostError::Working);
         }
@@ -3318,6 +3324,10 @@ impl Supervisor {
             let _ = reply.send(Err(HostError::Busy));
             return;
         }
+        if mode == ResumeMode::NativeIfIdle && self.live().activity != Activity::Idle {
+            let _ = reply.send(Err(HostError::Working));
+            return;
+        }
         if let Err(error) = self.chat_for_resume() {
             let _ = reply.send(Err(error.into()));
             return;
@@ -3367,7 +3377,7 @@ impl Supervisor {
                 ChatSessionOrigin::FreshSession,
                 Some(history).filter(|history| !history.trim().is_empty()),
             ),
-            ResumeMode::Native => native_session(&chat),
+            ResumeMode::Native | ResumeMode::NativeIfIdle => native_session(&chat),
         };
         self.open(&chat, session, origin, preamble, Some(reply));
     }
@@ -7836,6 +7846,14 @@ mod tests {
                 ..
             })
         ));
+        assert!(matches!(
+            supervisor.resume_queue().await,
+            Err(HostError::Harness(Problem {
+                kind: crate::ProblemKind::LoginRequired,
+                ..
+            }))
+        ));
+        assert!(workspace.chat(&chat.id).unwrap().queue_paused);
     }
 
     #[tokio::test(start_paused = true)]

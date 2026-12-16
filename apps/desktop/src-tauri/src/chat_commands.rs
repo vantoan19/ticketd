@@ -612,9 +612,12 @@ pub async fn chat_list(
 pub async fn chat_harnesses(
     bridge: State<'_, ChatBridge>,
     force: Option<bool>,
+    readiness_only: Option<bool>,
 ) -> Outcome<Vec<HarnessStatus>> {
     if force.unwrap_or(false) {
         bridge.chats.force_refresh_harnesses().await
+    } else if readiness_only.unwrap_or(false) {
+        bridge.chats.harnesses_with(true).await
     } else {
         bridge.chats.harnesses().await
     }
