@@ -127,14 +127,17 @@ export const CustomSelect: Story = {
   tags: ["canonical", "manifest", "intent-select"],
   parameters: { controls: { include: ["disabled"] } },
   render: ({ disabled }) => (
-    <Select defaultValue="weekly" disabled={disabled}>
-      <SelectTrigger aria-label="Frequency" size="sm" variant="ghost">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="weekly">Weekly</SelectItem>
-        <SelectItem value="monthly">Monthly</SelectItem>
-      </SelectContent>
-    </Select>
+    <div className="flex w-72 max-w-full items-center justify-between gap-3 text-sm">
+      <span>Frequency</span>
+      <Select defaultValue="weekly" disabled={disabled}>
+        <SelectTrigger aria-label="Frequency" size="sm" variant="ghost">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="weekly">Weekly</SelectItem>
+          <SelectItem value="monthly">Monthly</SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
   ),
 };

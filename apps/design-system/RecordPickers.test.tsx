@@ -1,5 +1,11 @@
 import { composeStories } from "@storybook/react-vite";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { userEvent } from "storybook/test";
 import { afterEach, expect, it } from "vitest";
 import * as records from "@/features/tickets/RecordPicker.stories";
@@ -19,16 +25,27 @@ it(
   async () => {
     const { Recent } = composeStories(records);
     render(<Recent />);
+    const trigger = screen.getByRole("button", { name: "Link a record" });
+    await userEvent.click(trigger);
     const search = screen.getByLabelText(
       "Search records by title or reference",
     );
     await userEvent.type(search, "release");
     expect(await screen.findAllByRole("option")).toHaveLength(2);
     await userEvent.keyboard("{ArrowDown}{Enter}");
-    expect(screen.getByText("Selected Release notes")).toBeTruthy();
-    expect(screen.getAllByRole("option")).toHaveLength(1);
-    await userEvent.type(search, "z");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(screen.getByText("Release notes")).toBeTruthy();
+    await userEvent.click(trigger);
+    const reopened = screen.getByLabelText(
+      "Search records by title or reference",
+    );
+    await userEvent.type(reopened, "release");
+    expect(await screen.findAllByRole("option")).toHaveLength(1);
+    await userEvent.type(reopened, "z");
     expect(await screen.findByText(/No records match/)).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(screen.getByText("Release notes")).toBeTruthy();
   },
 );
 
@@ -37,7 +54,13 @@ it(
   { timeout: 30000 },
   async () => {
     const { Search } = composeStories(tickets);
-    render(<Search />);
+    render(
+      <TooltipProvider>
+        <Search />
+      </TooltipProvider>,
+    );
+    const trigger = screen.getByRole("button", { name: "Add tickets" });
+    await userEvent.click(trigger);
     const search = screen.getByLabelText(
       "Search tickets by title or reference",
     );
@@ -49,11 +72,28 @@ it(
     expect(rows).toHaveLength(2);
     expect(rows[0]?.textContent).toContain("Review release checklist");
     await userEvent.keyboard("{Enter}");
-    expect(screen.getByText("Selected T-DS12")).toBeTruthy();
+    expect(screen.getByText("1 selected")).toBeTruthy();
     await userEvent.keyboard("{Enter}");
-    expect(screen.queryByText("Selected T-DS12")).toBeNull();
+    expect(screen.queryByText("1 selected")).toBeNull();
     await userEvent.type(search, "z");
     expect(await screen.findByText(/No tickets match/)).toBeTruthy();
+    await userEvent.keyboard("{Backspace}");
+    await screen.findByRole("option", { name: /Review release checklist/ });
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(screen.queryByText(/T-DS12/)).toBeNull();
+    await userEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText("1 selected")).toBeNull();
+    await userEvent.type(within(dialog).getByRole("combobox"), "t-ds12");
+    await screen.findByRole("option", { name: /Review release checklist/ });
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Add tickets" }),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(screen.getByText(/T-DS12/)).toBeTruthy();
   },
 );
 

@@ -16,11 +16,14 @@ function ReportDetails({
 }) {
   return (
     <Sheet>
-      <SheetTrigger asChild>
-        <Button variant="outline" size="sm">
-          Open details
-        </Button>
-      </SheetTrigger>
+      <div className="flex w-96 max-w-full flex-wrap items-center justify-between gap-3 text-sm">
+        <span className="font-medium">Weekly release notes</span>
+        <SheetTrigger asChild>
+          <Button variant="outline" size="sm">
+            Open details
+          </Button>
+        </SheetTrigger>
+      </div>
       <SheetContent side={side}>
         <SheetHeader>
           <SheetTitle>Report details</SheetTitle>

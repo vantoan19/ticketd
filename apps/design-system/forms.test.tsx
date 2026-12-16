@@ -80,7 +80,12 @@ it(
     const { Multiple } = composeStories(lists);
     render(<Multiple />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("combobox", { name: "Report sections" }));
+    const trigger = screen.getByRole("button", { name: /Report sections/ });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    expect(
+      await screen.findByRole("combobox", { name: "Report sections" }),
+    ).toBe(document.activeElement);
     await user.keyboard("notes");
     await waitFor(() =>
       expect(
@@ -90,7 +95,10 @@ it(
       ).toBe("true"),
     );
     await user.keyboard("{Enter}");
-    expect(screen.getByRole("status").textContent).toBe("2 selected");
+    expect(trigger.textContent).toContain("2 selected");
+    expect(screen.getByRole("combobox")).toBe(document.activeElement);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   },
 );
 

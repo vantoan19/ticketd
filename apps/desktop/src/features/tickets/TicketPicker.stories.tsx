@@ -1,6 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { useLayoutEffect, useState } from "react";
+import { Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ticketFor } from "./open-ticket/parts/ticket-fixture";
 import { TicketPicker } from "./TicketPicker";
 
@@ -38,26 +41,56 @@ function installSearch() {
 
 function LinkTickets({ rows }: { rows: number }) {
   useLayoutEffect(installSearch, []);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [added, setAdded] = useState<string[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   return (
-    <div className="w-96 max-w-full">
-      <TicketPicker
-        rows={rows}
-        selected={selected}
-        onPick={({ reference }) =>
-          setSelected(
-            selected.includes(reference)
-              ? selected.filter((item) => item !== reference)
-              : [...selected, reference],
-          )
-        }
-      />
+    <section className="grid w-96 max-w-full gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">Desktop release</h3>
+        <Button
+          ref={trigger}
+          variant="outline"
+          size="sm"
+          onClick={() => setOpen(true)}
+        >
+          <Plus aria-hidden /> Add tickets
+        </Button>
+      </div>
       <output className="text-sm text-muted-foreground">
-        {selected.length
-          ? "Selected " + selected.join(", ")
-          : "Try release or T-DS12"}
+        {added.length ? added.join(", ") : "No tickets in this Plan"}
       </output>
-    </div>
+      <DialogShell
+        open={open}
+        onOpenChange={setOpen}
+        returnFocus={trigger}
+        title="Add tickets to Desktop release"
+        description="Try release or T-DS12. Press Enter to toggle a ticket."
+        primaryLabel="Add tickets"
+        blockedReason={selected.length ? null : "Choose tickets to add."}
+        footerNote={`${selected.length} selected`}
+        onCancel={() => setSelected([])}
+        onSubmit={() => {
+          setAdded([...added, ...selected]);
+          setSelected([]);
+          setOpen(false);
+        }}
+      >
+        <TicketPicker
+          accept={(ticket) => !added.includes(ticket.reference)}
+          rows={rows}
+          selected={selected}
+          onPick={({ reference }) =>
+            setSelected(
+              selected.includes(reference)
+                ? selected.filter((item) => item !== reference)
+                : [...selected, reference],
+            )
+          }
+        />
+      </DialogShell>
+    </section>
   );
 }
 
@@ -69,7 +102,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Use TicketPicker for ticket-only searches in a dialog or popover. Type **T-DS12** to see the exact ticket ahead of a title mentioning it. Use the arrow keys and Enter to toggle results. Keep checked references in the caller for multiple picks. For a single pick, omit selected and close on pick. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/TicketPicker.tsx)",
+          "Use TicketPicker for ticket-only searches in a dialog or popover. Choose Add tickets and type **T-DS12** to see the exact ticket ahead of a title mentioning it. Use the arrow keys and Enter to toggle results. Add tickets commits the selection. Escape keeps it for later and Cancel discards it. For a single pick, omit selected and close on pick. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/TicketPicker.tsx)",
       },
     },
   },

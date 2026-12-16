@@ -1,4 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
+import { FileText } from "lucide-react";
+import { Button } from "./button";
 import { Progress, ProgressKey } from "./progress";
 import { Skeleton } from "./skeleton";
 import { StatusLabel } from "./status-label";
@@ -96,15 +99,40 @@ export const StatusWords: Story = {
     </div>
   ),
 };
+function LoadingReport() {
+  const [loading, setLoading] = useState(true);
+  return (
+    <div className="grid w-72 max-w-full gap-3">
+      <div role="status" className="flex items-center gap-3 text-sm">
+        {loading ? (
+          <Skeleton shape="circle" className="size-8" />
+        ) : (
+          <span className="grid size-8 place-items-center text-muted-foreground">
+            <FileText className="size-4" aria-hidden />
+          </span>
+        )}
+        <div className="grid gap-1">
+          {loading ? "Loading reports…" : "Weekly release notes"}
+          {loading ? (
+            <Skeleton className="h-3 w-32" />
+          ) : (
+            <span className="text-xs text-muted-foreground">Design team</span>
+          )}
+        </div>
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        className="justify-self-start"
+        onClick={() => setLoading(!loading)}
+      >
+        {loading ? "Finish loading" : "Reload"}
+      </Button>
+    </div>
+  );
+}
+
 export const Loading: Story = {
   tags: ["canonical", "manifest", "intent-skeleton", "intent-loading"],
-  render: () => (
-    <div role="status" className="flex items-center gap-3 text-sm">
-      <Skeleton shape="circle" className="size-8" />
-      <div className="grid gap-1">
-        Loading reports…
-        <Skeleton className="h-3 w-32" />
-      </div>
-    </div>
-  ),
+  render: () => <LoadingReport />,
 };

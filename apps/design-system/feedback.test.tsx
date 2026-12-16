@@ -15,6 +15,16 @@ import * as history from "@/components/ui/timeline.stories";
 
 afterEach(cleanup);
 
+it("replaces the report skeleton with a loaded row", async () => {
+  const { Loading } = composeStories(progress);
+  render(<Loading />);
+  expect(screen.getByRole("status").textContent).toContain("Loading reports");
+  await userEvent.click(screen.getByRole("button", { name: "Finish loading" }));
+  expect(screen.getByRole("status").textContent).toContain(
+    "Weekly release notes",
+  );
+});
+
 it("keeps diagnostics behind Details and recovers the region after a retry", async () => {
   const { LoadFailure } = composeStories(failures);
   render(<LoadFailure />);
