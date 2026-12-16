@@ -1312,6 +1312,7 @@ export type DroppedChatFiles = {
 
 export const codexSignInOutcomeSchema = z.enum([
   "different_account",
+  "cleanup_failed",
   "name_in_use",
   "signed_in",
   "canceled",

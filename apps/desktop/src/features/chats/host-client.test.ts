@@ -101,6 +101,13 @@ describe("the desktop Chat client", () => {
     });
   });
 
+  it("reports when Codex could not clear a rejected sign-in", async () => {
+    const { bridge } = stubBridge({ codex_sign_in: "cleanup_failed" });
+    expect(
+      await createHostChatClient(bridge).signInToCodex("retry", () => {}),
+    ).toBe("cleanup_failed");
+  });
+
   it("returns the accounts with pending credential cleanup", async () => {
     const account = "8a816453-4463-48ae-83da-3d2c52234f4a";
     const { bridge } = stubBridge({ codex_pending_cleanup: [account] });

@@ -174,18 +174,7 @@ impl CodexAdapter {
         if discovery::parse_version(&reported).is_none_or(|found| found < minimum) {
             return (CodexSignIn::Unavailable, None);
         }
-        // Sign-in may emit sensitive provider information on stderr.
-        let Ok(io) = spawn_configured(
-            executable,
-            ARGUMENTS,
-            Serving::Nothing,
-            &ticketd_core::harnesses::CODEX,
-            None,
-            |command| {
-                configure_home(command, self.home.as_deref());
-                command.stderr(Stdio::null());
-            },
-        ) else {
+        let Ok(io) = self.account_server(executable) else {
             return (CodexSignIn::Unavailable, None);
         };
         let outcome = login::sign_in_over(io, Options::default(), cancel, open_browser).await;
@@ -216,7 +205,14 @@ impl CodexAdapter {
         executable: &Path,
         cancel: Option<&mut tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<Option<Value>, CodexSignIn> {
-        let io = spawn_configured(
+        let Ok(io) = self.account_server(executable) else {
+            return Ok(None);
+        };
+        runtime::probe_account(io, Options::default(), self.home.is_some(), cancel).await
+    }
+
+    fn account_server(&self, executable: &Path) -> std::io::Result<crate::stdio::Io> {
+        spawn_configured(
             executable,
             ARGUMENTS,
             Serving::Nothing,
@@ -224,17 +220,10 @@ impl CodexAdapter {
             None,
             |command| {
                 configure_home(command, self.home.as_deref());
-                if self.home.is_some() {
-                    command.stderr(Stdio::null());
-                }
+                // Account operations may emit sensitive provider information on stderr.
+                command.stderr(Stdio::null());
             },
-        );
-        match io {
-            Ok(io) => {
-                runtime::probe_account(io, Options::default(), self.home.is_some(), cancel).await
-            }
-            Err(_) => Ok(None),
-        }
+        )
     }
 
     /// Check that this local profile is still signed in to its confirmed account.

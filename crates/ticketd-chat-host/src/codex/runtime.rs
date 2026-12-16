@@ -619,6 +619,24 @@ pub(super) async fn probe_account(
     result
 }
 
+/// Only Codex can clear its own login. Recheck the identity before signing it out.
+pub(super) async fn discard_rejected_login(io: Io, options: Options, rejected: &str) -> bool {
+    let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
+    let cleared = timeout(crate::CHECK_TIMEOUT, async {
+        connection.initialize(true).await.ok()?;
+        if account_identity(&connection.read_account().await?).as_deref() != Some(rejected) {
+            return None;
+        }
+        let CallOutcome::Reply(_) = connection.request("account/logout", Value::Null).await else {
+            return None;
+        };
+        (login_state(&connection.read_account().await?) == LoginState::SignedOut).then_some(())
+    })
+    .await;
+    connection.close().await;
+    matches!(cleared, Ok(Some(())))
+}
+
 pub(super) fn account_identity(reply: &Value) -> Option<String> {
     if login_state(reply) != LoginState::SignedIn {
         return None;

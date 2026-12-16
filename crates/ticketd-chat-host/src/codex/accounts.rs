@@ -103,23 +103,39 @@ impl CodexAccounts {
     }
 
     pub fn default_account(&self) -> io::Result<Option<Uuid>> {
+        let Some(id) = self.stored_default()? else {
+            return Ok(None);
+        };
+        Ok(self.get(id)?.map(|account| account.id))
+    }
+
+    fn stored_default(&self) -> io::Result<Option<Uuid>> {
         match std::fs::read_to_string(self.root.join("default")) {
-            Ok(value) => match Uuid::parse_str(&value) {
-                Ok(id) => Ok(self.get(id)?.map(|account| account.id)),
-                Err(_) => Ok(None),
-            },
+            Ok(value) => Ok(Uuid::parse_str(&value).ok()),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
     }
 
     pub fn set_default(&self, id: Option<Uuid>) -> io::Result<()> {
+        std::fs::create_dir_all(&self.root)?;
+        let _catalog = self.lock_catalog()?;
         if let Some(id) = id
             && self.get(id)?.is_none()
         {
             return Err(io::Error::new(ErrorKind::NotFound, "Codex account removed"));
         }
-        std::fs::create_dir_all(&self.root)?;
+        self.write_default(id)
+    }
+
+    fn clear_default_if_matches(&self, id: Uuid) -> io::Result<()> {
+        if self.stored_default()? == Some(id) {
+            self.write_default(None)?;
+        }
+        Ok(())
+    }
+
+    fn write_default(&self, id: Option<Uuid>) -> io::Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
         if let Some(id) = id {
             write!(file, "{id}")?;
@@ -155,6 +171,7 @@ impl CodexAccounts {
             Ok(metadata) if metadata.is_dir() => {
                 // Earlier versions tried cleanup from a renamed directory.
                 safe_directory(&removed)?;
+                self.clear_default_if_matches(id)?;
                 return std::fs::remove_dir_all(removed);
             }
             Ok(metadata) if metadata.is_file() && removed.canonicalize()? == removed => {}
@@ -176,6 +193,7 @@ impl CodexAccounts {
             }
             Err(error) => return Err(error),
         }
+        self.clear_default_if_matches(id)?;
         match safe_directory(&dir) {
             Ok(()) => std::fs::remove_dir_all(dir)?,
             Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -259,6 +277,9 @@ impl CodexAccounts {
             _ = &mut cancel => return CodexSignIn::Canceled,
             guard = revision.write() => guard,
         };
+        let Ok(_catalog) = self.lock_catalog() else {
+            return CodexSignIn::Unavailable;
+        };
         if !self.get(id).is_ok_and(|account| account.is_some()) {
             return CodexSignIn::Unavailable;
         }
@@ -291,7 +312,12 @@ impl CodexAccounts {
             .sign_in_at(&executable, &mut cancel, open_browser)
             .await;
         if outcome == CodexSignIn::SignedIn && actual.as_ref() != Some(&expected) {
-            return CodexSignIn::DifferentAccount;
+            if let (Some(rejected), Ok(io)) = (actual, adapter.account_server(&executable))
+                && runtime::discard_rejected_login(io, runtime::Options::default(), &rejected).await
+            {
+                return CodexSignIn::DifferentAccount;
+            }
+            return CodexSignIn::CleanupFailed;
         }
         outcome
     }
@@ -439,6 +465,10 @@ impl CodexAccounts {
             file.write_all(local_name.as_bytes())?;
             file.sync_all()?;
             drop(file);
+            if restore.is_some() {
+                // Older versions left the removed profile's default on disk.
+                self.clear_default_if_matches(id)?;
+            }
             // Close the cancellation window at the commit point, after flushing the staged files.
             cancel.close();
             if cancel.try_recv().is_ok() {

@@ -279,7 +279,10 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
             .is_err()
     );
     assert!(marker.exists());
+    assert!(fresh.set_default(Some(existing.id)).is_err());
     drop(lease);
+    // A removed default left behind by an older version must not be reselected.
+    std::fs::write(root.join("default"), saved.id.to_string()).unwrap();
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
     assert_eq!(
         fresh
@@ -289,10 +292,12 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         CodexSignIn::SignedIn
     );
     assert!(!marker.exists());
+    assert_eq!(fresh.default_account().unwrap(), None);
+    fresh.set_default(Some(existing.id)).unwrap();
     let binding = fresh.binding(work.id).unwrap().unwrap();
     assert_eq!(binding.recovery, saved.recovery);
     assert_eq!(binding.name, "Work (restored)");
-    assert_eq!(fresh.get(existing.id).unwrap(), Some(existing));
+    assert_eq!(fresh.get(existing.id).unwrap(), Some(existing.clone()));
     assert!(restored.open(request(&other, resume())).await.is_err());
     assert!(restored.open(request(&saved, resume())).await.is_ok());
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
@@ -306,6 +311,8 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         CodexSignIn::Unavailable
     );
 
+    fresh.remove(saved.id).unwrap();
+    assert_eq!(fresh.default_account().unwrap(), Some(existing.id));
     accounts.set_default(Some(profiles[0].id)).unwrap();
     assert_eq!(accounts.default_account().unwrap(), Some(profiles[0].id));
     assert!(reopened.open(request(work, resume())).await.is_ok());
@@ -363,6 +370,7 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         DispatchOutcome::NotSent(crate::Refusal::CodexAccountUnavailable)
     ));
 
+    std::fs::remove_file(home.join("fixture-signed-in")).unwrap();
     std::fs::write(home.join("fixture-replacement"), []).unwrap();
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
     assert_eq!(
@@ -378,6 +386,22 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
             ..
         })
     ));
+    assert!(!home.join("fixture-signed-in").exists());
+    assert_eq!(
+        reopened.clone().account_ready(profiles[0].id).await,
+        Some(true)
+    );
+    std::fs::write(home.join("fixture-logout-failure"), []).unwrap();
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .sign_in_again(reopened.clone(), work.id, cancellation, |_| true)
+            .await,
+        CodexSignIn::CleanupFailed
+    );
+    assert!(home.join("fixture-signed-in").exists());
+    assert!(reopened.open(request(work, resume())).await.is_err());
+    std::fs::remove_file(home.join("fixture-logout-failure")).unwrap();
     std::fs::remove_file(home.join("fixture-replacement")).unwrap();
     std::fs::remove_file(home.join("fixture-signed-in")).unwrap();
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
@@ -426,6 +450,10 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
     accounts.remove(work.id).unwrap();
     assert!(accounts.pending_cleanup().unwrap().is_empty());
     assert_eq!(accounts.default_account().unwrap(), None);
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("accounts/default")).unwrap(),
+        ""
+    );
     assert!(matches!(
         recovered
             .submit(submission(SubmissionKind::Steer {
@@ -602,6 +630,12 @@ fn main() {
         let Some(id) = line.split("\"id\":").nth(1).and_then(|tail| tail.split([',','}']).next()) else { continue; };
         let result = if line.contains("initialize") {
             r#"{"userAgent":"fixture"}"#
+        } else if line.contains("account/logout") {
+            let home = home.as_ref().unwrap();
+            if !home.join("fixture-logout-failure").exists() {
+                std::fs::remove_file(home.join("fixture-signed-in")).unwrap();
+            }
+            "{}"
         } else if line.contains("account/login/start") {
             if profile.is_some() {
                 std::fs::write(home.as_ref().unwrap().join("fixture-signed-in"), []).unwrap();
@@ -676,6 +710,9 @@ while IFS= read -r line; do
   id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   [ -n "$id" ] || continue
   case "$line" in
+    *account/logout*)
+      [ -f "$CODEX_HOME/fixture-logout-failure" ] || rm "$CODEX_HOME/fixture-signed-in"
+      result='{}';;
     *account/login/start*)
       printf '{"id":%s,"result":{"type":"chatgpt","loginId":"synthetic","authUrl":"https://auth.openai.com/fixture"}}\n' "$id"
       printf '%s\n' '{"method":"account/login/completed","params":{"loginId":"synthetic","success":true}}'

@@ -1687,6 +1687,22 @@ async fn named_verification_and_usage_request_the_same_workspace_as_chat() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn rejected_login_cleanup_never_signs_out_a_changed_account() {
+    let (mut peer, io) = pipes();
+    let script = named_protocol(fixture!("usage"));
+    peer.load(&script.lines().take(6).collect::<Vec<_>>().join("\n"));
+    let (cleared, ()) = tokio::join!(
+        super::runtime::discard_rejected_login(io, options(), "previous-account"),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert!(!cleared);
+}
+
+#[tokio::test(start_paused = true)]
 async fn named_usage_drops_a_different_identity_without_reading_its_limits() {
     let (mut peer, io) = pipes();
     let script = fixture!("usage")
