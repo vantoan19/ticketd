@@ -233,7 +233,7 @@ test("scrolling near the beginning loads successive pages of older replies", asy
     ]),
   );
   const openChat = vi.spyOn(client, "openChat");
-  expect(approachTop(false)).toBe(1);
+  await waitFor(() => expect(approachTop(false)).toBe(1));
   expect(openChat).not.toHaveBeenCalled();
   expect(conversation().queryByText("An older reply")).toBeNull();
 
