@@ -10,6 +10,30 @@ import "./file-card.css";
 
 const defaultWidth = 176;
 
+export function ReportCardStill({ srcdoc }: { srcdoc: string }) {
+  return (
+    <iframe
+      className="file-card-still"
+      aria-hidden="true"
+      tabIndex={-1}
+      inert
+      sandbox=""
+      referrerPolicy="no-referrer"
+      srcDoc={srcdoc}
+    />
+  );
+}
+
+export function FileCardExcerpt({ text }: { text: string }) {
+  const excerpt = text.trim();
+  if (!excerpt) return null;
+  return (
+    <span className="file-card-still file-card-excerpt">
+      {excerpt.length > 400 ? `${excerpt.slice(0, 400).trimEnd()}…` : excerpt}
+    </span>
+  );
+}
+
 /**
  * One file or Document as a mat-framed card (10px sheet -> 4px mat -> 6px
  * preview frame), with one button that opens it. A 16:10 frame holds a labeled

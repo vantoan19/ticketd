@@ -7365,7 +7365,7 @@ test("preserves the conversation search side-by-side when a preview opens in the
     name: "notes.txt",
   });
   expect(screen.getByRole("searchbox", { name: "Find in Chat" })).toBeTruthy();
-  await screen.findByText("The file's own contents");
+  await within(preview).findByText("The file's own contents");
   preview.focus();
   const user = userEvent.setup();
   await user.keyboard("{Control>}f{/Control}");

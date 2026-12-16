@@ -607,7 +607,6 @@ test("RightChatSidebar offers right-click menus on changed files, folder and lin
                 onBackToDetails={() => {}}
                 onToggleMaximize={() => {}}
                 onCloseInspector={() => {}}
-                onReturnFileFocus={() => false}
               />
             </AllTicketsNavigation>
           </TicketNavigation>

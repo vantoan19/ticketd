@@ -3,6 +3,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -12,6 +13,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from "react";
 import {
@@ -90,6 +92,7 @@ export function TextStage({
   scrollerRef,
   keysRef,
   reachable,
+  dismissFind,
 }: StageSource<string> & {
   scope: Scope;
   /** Bumped by Retry: the text is read again. */
@@ -100,6 +103,7 @@ export function TextStage({
   keysRef: StageKeys;
   /** The text takes a Tab stop itself (where the stage is not already one). */
   reachable: boolean;
+  dismissFind?: Ref<() => boolean> | undefined;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -155,6 +159,7 @@ export function TextStage({
       scrollerRef={scrollerRef}
       keysRef={keysRef}
       reachable={reachable}
+      dismissFind={dismissFind}
     />
   );
 }
@@ -168,6 +173,7 @@ function TextLines({
   scrollerRef,
   keysRef,
   reachable,
+  dismissFind,
 }: {
   name: string;
   index: SearchIndex;
@@ -179,6 +185,7 @@ function TextLines({
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
   reachable: boolean;
+  dismissFind?: Ref<() => boolean> | undefined;
 }) {
   const { lines } = index.parsed;
   const wrap = usePreferences().attachmentWrap;
@@ -347,11 +354,14 @@ function TextLines({
     inputRef.current?.select();
   }, [finding]);
   function closeFind() {
+    if (!finding) return false;
     // The current match stays selected, so it can be copied.
     keep.current = active >= 0 ? matches[active]! : null;
     setFinding(false);
     scrollerRef.current?.focus({ preventScroll: true });
+    return true;
   }
+  useImperativeHandle(dismissFind, () => closeFind);
   useLayoutEffect(() => {
     const match = keep.current;
     if (finding || !match) return;

@@ -1955,36 +1955,61 @@ export function ChatDetail({
   const fileOpener = useRef<{
     chatId: string;
     element?: HTMLElement;
+    card?: HTMLElement;
     taskId?: string;
+    transcript?: { element: HTMLElement; top: number };
   } | null>(null);
   const restoreFileFocus = useCallback(() => {
-    const element =
-      fileOpener.current?.chatId === id
-        ? fileOpener.current.element
-        : undefined;
-    if (
-      !element?.isConnected ||
-      element.closest('[hidden], [inert], [aria-hidden="true"]')
-    ) {
-      requestAnimationFrame(() => {
-        layout.current
-          ?.querySelector<HTMLElement>("#chat-heading")
-          ?.focus({ preventScroll: true });
-      });
-      return false;
+    const origin =
+      fileOpener.current?.chatId === id ? fileOpener.current : null;
+    if (origin?.transcript?.element.isConnected) {
+      origin.transcript.element.scrollTop = origin.transcript.top;
     }
-    element.focus({ preventScroll: true });
-    return true;
+    function focusOpener() {
+      const element = origin?.element?.isConnected
+        ? origin.element
+        : origin?.card?.querySelector<HTMLElement>("button, a[href]");
+      if (
+        !element?.isConnected ||
+        element.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        return false;
+      }
+      element.focus({ preventScroll: true });
+      return document.activeElement === element;
+    }
+    if (focusOpener()) return true;
+    requestAnimationFrame(() => {
+      // The Sheet can still hide the transcript during the closing commit.
+      if (
+        fileOpener.current !== origin ||
+        document.activeElement?.closest(".chat-pane form.chat-composer") ||
+        focusOpener()
+      )
+        return;
+      layout.current
+        ?.querySelector<HTMLElement>("#chat-heading")
+        ?.focus({ preventScroll: true });
+    });
+    return false;
   }, [id]);
   const [openedByDetails, setOpenedByDetails] = useState(false);
   if (!inspecting && openedByDetails) {
     setOpenedByDetails(false);
   }
   const openPreview = useCallback<OpenChatFile>(
-    (file, opener) => {
+    (file, opener, messageFiles = []) => {
+      const scroller = opener?.closest<HTMLElement>(".chat-scroll");
+      const card = opener?.closest<HTMLElement>("[data-chat-file-opener]");
+      const transcript = scroller && {
+        element: scroller,
+        top: scroller.scrollTop,
+      };
       fileOpener.current = {
         chatId: id,
         ...(opener && { element: opener }),
+        ...(card && { card }),
+        ...(transcript && { transcript }),
         ...(file.kind === "background-task" &&
           opener?.dataset.chatTaskId === file.taskId && {
             taskId: file.taskId,
@@ -1993,7 +2018,7 @@ export function ChatDetail({
       if (!opener?.closest(".chat-inspector")) {
         setOpenedByDetails(Boolean(opener?.closest("[data-chat-sidebar]")));
       }
-      tabs.open(file);
+      tabs.open(file, messageFiles);
     },
     [id, tabs],
   );
@@ -2039,6 +2064,7 @@ export function ChatDetail({
           active instanceof HTMLElement &&
           active !== document.body &&
           active !== sidebarToggle.current &&
+          !active.matches('[data-slot="resizable-handle"]') &&
           !active.closest(".chat-inspector")
         ) {
           return;
@@ -2756,7 +2782,7 @@ export function ChatDetail({
           snapshot={snapshot}
           tabStore={tabs}
           besideTicket={besideTicket}
-          onPreview={(file, opener) => openPreview(file, opener)}
+          onPreview={openPreview}
           branches={branches}
           selected={from}
           select={(agent) => {
@@ -2788,7 +2814,6 @@ export function ChatDetail({
           onBackToDetails={backToDetails}
           onToggleMaximize={() => setInspectorMaximized((current) => !current)}
           onCloseInspector={() => closeInspector(true)}
-          onReturnFileFocus={restoreFileFocus}
         />
       )}
     </>
