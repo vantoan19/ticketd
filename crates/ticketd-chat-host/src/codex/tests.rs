@@ -1630,6 +1630,24 @@ async fn canceling_named_verification_closes_stdin_even_during_account_read() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cancel_after_identity_reply_still_wins_during_probe_shutdown() {
+    let (mut peer, io) = pipes();
+    let script = named_protocol(fixture!("usage"));
+    peer.load(&script.lines().take(6).collect::<Vec<_>>().join("\n"));
+    let (stop, mut cancel) = tokio::sync::oneshot::channel();
+    let (result, ()) = tokio::join!(
+        super::runtime::probe_account(io, options(), true, Some(&mut cancel)),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            stop.send(()).unwrap();
+            peer.exit(0);
+        }
+    );
+    assert_eq!(result, Err(super::CodexSignIn::Canceled));
+}
+
+#[tokio::test(start_paused = true)]
 async fn named_verification_and_usage_request_the_same_workspace_as_chat() {
     let script = named_protocol(fixture!("usage")).replace(
         r#""userId":"private-account-id""#,

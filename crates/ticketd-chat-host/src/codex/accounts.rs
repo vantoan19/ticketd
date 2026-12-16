@@ -128,10 +128,22 @@ impl CodexAccounts {
         Ok(())
     }
 
+    // Serialize publication and cleanup across desktop processes. A crash releases the lock.
+    fn lock_catalog(&self) -> io::Result<std::fs::File> {
+        let file = std::fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.root.join("catalog.lock"))?;
+        file.try_lock()?;
+        Ok(file)
+    }
+
     pub fn remove(&self, id: Uuid) -> io::Result<()> {
         if !self.root.try_exists()? {
             return Ok(());
         }
+        let _catalog = self.lock_catalog()?;
         let revision = self.revision(id)?;
         let mut revision = revision
             .try_write()
@@ -275,7 +287,9 @@ impl CodexAccounts {
             Some(LoginState::Unknown) | None => return CodexSignIn::VerificationFailed,
         }
         *revision = revision.wrapping_add(1);
-        let (outcome, actual) = adapter.sign_in_at(&executable, cancel, open_browser).await;
+        let (outcome, actual) = adapter
+            .sign_in_at(&executable, &mut cancel, open_browser)
+            .await;
         if outcome == CodexSignIn::SignedIn && actual.as_ref() != Some(&expected) {
             return CodexSignIn::DifferentAccount;
         }
@@ -317,9 +331,6 @@ impl CodexAccounts {
         if saved.recovery.is_none() {
             return Ok(CodexSignIn::VerificationFailed);
         }
-        if self.get(saved.id)?.is_some() || self.pending_cleanup()?.contains(&saved.id) {
-            return Ok(CodexSignIn::Unavailable);
-        }
         self.add_or_restore(adapter, &saved.name, Some(saved), cancel, open_browser)
             .await
     }
@@ -329,7 +340,7 @@ impl CodexAccounts {
         adapter: &CodexAdapter,
         name: &str,
         restore: Option<&CodexAccount>,
-        cancel: oneshot::Receiver<()>,
+        mut cancel: oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> io::Result<CodexSignIn> {
         let name = name.trim();
@@ -349,6 +360,27 @@ impl CodexAccounts {
         let key = label(name);
         if key.is_empty() || key == "system login" {
             return Ok(CodexSignIn::NameInUse);
+        }
+        std::fs::create_dir_all(&self.root)?;
+        let _catalog = self.lock_catalog()?;
+        let id = restore.map_or_else(Uuid::new_v4, |saved| saved.id);
+        let dir = self.root.canonicalize()?.join(id.to_string());
+        if restore.is_some() {
+            if self.pending_cleanup()?.contains(&id) {
+                return Ok(CodexSignIn::Unavailable);
+            }
+            // A process killed before the atomic name rename leaves an unpublished home.
+            match safe_directory(&dir) {
+                Ok(()) => match dir.join("name").symlink_metadata() {
+                    Ok(_) => return Ok(CodexSignIn::Unavailable),
+                    Err(error) if error.kind() == ErrorKind::NotFound => {
+                        std::fs::remove_dir_all(&dir)?
+                    }
+                    Err(error) => return Err(error),
+                },
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
         let names: HashSet<_> = self
             .list()?
@@ -377,9 +409,6 @@ impl CodexAccounts {
             }
         }
 
-        std::fs::create_dir_all(&self.root)?;
-        let id = restore.map_or_else(Uuid::new_v4, |saved| saved.id);
-        let dir = self.root.join(id.to_string());
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -396,7 +425,7 @@ impl CodexAccounts {
         let (outcome, identity) = adapter
             .clone()
             .with_home(self.home(id)?)
-            .sign_in_with_identity(cancel, open_browser)
+            .sign_in_with_identity(&mut cancel, open_browser)
             .await;
         if let Some(identity) = identity {
             if let Some(saved) = restore
@@ -410,6 +439,11 @@ impl CodexAccounts {
             file.write_all(local_name.as_bytes())?;
             file.sync_all()?;
             drop(file);
+            // Close the cancellation window at the commit point, after flushing the staged files.
+            cancel.close();
+            if cancel.try_recv().is_ok() {
+                return Ok(CodexSignIn::Canceled);
+            }
             std::fs::rename(dir.join("pending-name"), dir.join("name"))?;
             pending.published = true;
         }

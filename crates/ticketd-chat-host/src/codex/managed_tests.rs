@@ -33,14 +33,26 @@ async fn an_older_system_codex_never_starts_named_oauth_and_can_use_a_managed_fa
     );
     assert!(accounts.list().unwrap().is_empty());
     let managed = ManagedCodex::at(temp.path().join("managed"));
-    let (url, digest) = release_server(&fixture_codex(temp.path(), "0.169.0"));
+    let (url, digest) = release_server(&system);
     managed
-        .install(&Release::fixture(url, digest), |_| true)
+        .install(&Release::fixture_version(url, digest, "0.168.0"), |_| true)
+        .await
+        .unwrap();
+    let stale = managed.active().unwrap();
+    adapter.managed = Some(managed.clone());
+    adapter.accounts = Some(accounts.clone());
+    assert!(matches!(
+        adapter.named_executable().await,
+        Err(CodexSignIn::UpdateRequired)
+    ));
+
+    let (url, digest) = release_server(&fixture_codex(temp.path(), "0.169.0"));
+    adapter
+        .update(&Release::fixture(url, digest), |_| true)
         .await
         .unwrap();
     let active = managed.active().unwrap();
-    adapter.managed = Some(managed);
-    adapter.accounts = Some(accounts.clone());
+    assert_ne!(active, stale);
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
     assert_eq!(
         accounts
@@ -61,6 +73,20 @@ async fn an_older_system_codex_never_starts_named_oauth_and_can_use_a_managed_fa
         Some(active)
     );
     assert_eq!(adapter.account_ready(work.id).await, Some(true));
+}
+
+#[tokio::test]
+async fn an_incompatible_codex_reports_each_login_version_floor() {
+    let temp = tempfile::tempdir().unwrap();
+    let system = fixture_codex(temp.path(), "0.162.0");
+    let adapter = CodexAdapter::with_executable(&system);
+    let installations = adapter.installations().await;
+    assert!(matches!(installations.system,
+        Inspection::Incompatible { executable, requirement, .. }
+            if executable == system && requirement == "Codex 0.163.0 or newer (run `codex update`)"));
+    assert!(matches!(installations.named,
+        Inspection::Incompatible { executable, requirement, .. }
+            if executable == system && requirement == "Codex 0.169.0 or newer for named accounts"));
 }
 
 #[tokio::test]
@@ -231,6 +257,29 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         CodexSignIn::SignedIn
     );
     let existing = fresh.list().unwrap().pop().unwrap();
+    let root = temp.path().join("restored/accounts");
+    let interrupted = root.join(saved.id.to_string());
+    std::fs::create_dir_all(interrupted.join("home")).unwrap();
+    let marker = interrupted.join("home/previous-attempt");
+    std::fs::write(&marker, []).unwrap();
+    let lease = std::fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("catalog.lock"))
+        .unwrap();
+    lease.try_lock().unwrap();
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert!(
+        fresh
+            .restore(&restored, &saved, cancellation, |_| panic!(
+                "active sign-in"
+            ))
+            .await
+            .is_err()
+    );
+    assert!(marker.exists());
+    drop(lease);
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
     assert_eq!(
         fresh
@@ -239,6 +288,7 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
             .unwrap(),
         CodexSignIn::SignedIn
     );
+    assert!(!marker.exists());
     let binding = fresh.binding(work.id).unwrap().unwrap();
     assert_eq!(binding.recovery, saved.recovery);
     assert_eq!(binding.name, "Work (restored)");

@@ -105,9 +105,6 @@ impl CodexAdapter {
     ) -> Result<(), InstallError> {
         let managed = self.managed.as_ref().ok_or(InstallError::NoLocalFolder)?;
         let active = managed.active().ok_or(InstallError::UnmanagedUpdate)?;
-        if self.executable().await.as_ref() != Some(&active) {
-            return Err(InstallError::UnmanagedUpdate);
-        }
         let installed = version_output(&active, &[])
             .await
             .map_err(|_| InstallError::UpdateUnavailable)?;
@@ -134,15 +131,17 @@ impl CodexAdapter {
     /// Start Codex's own browser sign-in for the selected home.
     pub async fn sign_in(
         &self,
-        cancel: tokio::sync::oneshot::Receiver<()>,
+        mut cancel: tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> CodexSignIn {
-        self.sign_in_with_identity(cancel, open_browser).await.0
+        self.sign_in_with_identity(&mut cancel, open_browser)
+            .await
+            .0
     }
 
     async fn sign_in_with_identity(
         &self,
-        cancel: tokio::sync::oneshot::Receiver<()>,
+        cancel: &mut tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> (CodexSignIn, Option<String>) {
         let executable = if self.home.is_some() {
@@ -161,7 +160,7 @@ impl CodexAdapter {
     async fn sign_in_at(
         &self,
         executable: &Path,
-        mut cancel: tokio::sync::oneshot::Receiver<()>,
+        cancel: &mut tokio::sync::oneshot::Receiver<()>,
         open_browser: impl FnOnce(&str) -> bool,
     ) -> (CodexSignIn, Option<String>) {
         let Ok(reported) = version_output(executable, &[]).await else {
@@ -189,11 +188,11 @@ impl CodexAdapter {
         ) else {
             return (CodexSignIn::Unavailable, None);
         };
-        let outcome = login::sign_in_over(io, Options::default(), &mut cancel, open_browser).await;
+        let outcome = login::sign_in_over(io, Options::default(), cancel, open_browser).await;
         if self.home.is_none() || outcome != CodexSignIn::SignedIn {
             return (outcome, None);
         }
-        let reply = match self.probe_account(executable, Some(&mut cancel)).await {
+        let reply = match self.probe_account(executable, Some(cancel)).await {
             Ok(reply) => reply,
             Err(outcome) => return (outcome, None),
         };
@@ -314,6 +313,15 @@ impl CodexAdapter {
                     },
                 }
             }
+            Inspection::Incompatible {
+                executable,
+                version,
+                ..
+            } => Inspection::Incompatible {
+                executable: executable.clone(),
+                version: version.clone(),
+                requirement: NAMED_REQUIREMENT.to_owned(),
+            },
             _ => system.clone(),
         };
         crate::Installations { system, named }

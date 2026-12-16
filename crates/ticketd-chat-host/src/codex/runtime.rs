@@ -589,7 +589,7 @@ pub(super) async fn probe_account(
     io: Io,
     options: Options,
     named: bool,
-    cancel: Option<&mut tokio::sync::oneshot::Receiver<()>>,
+    mut cancel: Option<&mut tokio::sync::oneshot::Receiver<()>>,
 ) -> Result<Option<Value>, super::CodexSignIn> {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
@@ -603,7 +603,7 @@ pub(super) async fn probe_account(
     // check that never ends.
     let read = timeout(crate::CHECK_TIMEOUT, read);
     // Keep ownership through close even when verification is canceled.
-    let result = if let Some(cancel) = cancel {
+    let result = if let Some(cancel) = cancel.as_deref_mut() {
         tokio::select! {
             biased;
             _ = cancel => Err(super::CodexSignIn::Canceled),
@@ -613,6 +613,9 @@ pub(super) async fn probe_account(
         Ok(read.await.ok().flatten())
     };
     connection.close().await;
+    if result.is_ok() && cancel.is_some_and(|cancel| cancel.try_recv().is_ok()) {
+        return Err(super::CodexSignIn::Canceled);
+    }
     result
 }
 
