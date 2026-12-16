@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -347,14 +347,34 @@ impl CodexAccounts {
                 .to_lowercase()
         };
         let key = label(name);
-        if key.is_empty()
-            || key == "system login"
-            || self
-                .list()?
-                .iter()
-                .any(|account| label(&account.name) == key)
-        {
+        if key.is_empty() || key == "system login" {
             return Ok(CodexSignIn::NameInUse);
+        }
+        let names: HashSet<_> = self
+            .list()?
+            .iter()
+            .map(|account| label(&account.name))
+            .collect();
+        let mut local_name = name.to_owned();
+        if names.contains(&key) {
+            if restore.is_none() {
+                return Ok(CodexSignIn::NameInUse);
+            }
+            // The backup's label is fixed. Preserve the profile ID and disambiguate only on this device.
+            let mut index = 1;
+            loop {
+                let suffix = if index == 1 {
+                    " (restored)".to_owned()
+                } else {
+                    format!(" (restored {index})")
+                };
+                let prefix: String = name.chars().take(80 - suffix.len()).collect();
+                local_name = format!("{}{suffix}", prefix.trim_end());
+                if !names.contains(&label(&local_name)) {
+                    break;
+                }
+                index += 1;
+            }
         }
 
         std::fs::create_dir_all(&self.root)?;
@@ -387,7 +407,7 @@ impl CodexAccounts {
             std::fs::write(dir.join("identity"), identity)?;
             // A reader sees either a complete name or the still-unpublished profile.
             let mut file = std::fs::File::create_new(dir.join("pending-name"))?;
-            file.write_all(name.as_bytes())?;
+            file.write_all(local_name.as_bytes())?;
             file.sync_all()?;
             drop(file);
             std::fs::rename(dir.join("pending-name"), dir.join("name"))?;

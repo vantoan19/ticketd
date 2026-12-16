@@ -118,6 +118,9 @@ pub async fn codex_sign_in(
                 .await;
             check.removed = !matches!(result, Ok(CodexSignIn::SignedIn))
                 && !matches!(accounts.get(id), Ok(Some(_)));
+            if matches!(result, Ok(CodexSignIn::SignedIn)) {
+                crate::wake::CHANGED.notify();
+            }
             return result.map_err(|_| "Could not restore the original Codex account.".to_owned());
         }
         let _check = LoginCheck::pause(bridge.chats(), Some(id));

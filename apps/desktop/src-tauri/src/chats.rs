@@ -911,6 +911,14 @@ fn surroundings(
         .collect();
     let sub_agent_links = workspace.sub_agent_linked_tickets(&chat.id)?;
     Ok(Surroundings {
+        local_codex_name: chat.codex_account.as_ref().and_then(|account| {
+            Some(
+                ticketd_chat_host::CodexAccounts::local()?
+                    .get(account.id)
+                    .ok()??
+                    .name,
+            )
+        }),
         background_restart_notice,
         trashed_links,
         sub_agent_links,

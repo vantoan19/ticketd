@@ -819,6 +819,7 @@ pub struct FreshHistory {
 /// What the Chat's own record does not say and the workspace has to be asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Surroundings {
+    pub local_codex_name: Option<String>,
     pub folder_missing: bool,
     pub automation_ended_without_work: bool,
     /// The other Chats that use the same folder.
@@ -3094,7 +3095,10 @@ pub fn chat_state(
         id: chat.id.clone(),
         codex_account: chat.codex_account.as_ref().map(|account| CodexAccountView {
             id: account.id,
-            name: account.name.clone(),
+            name: around
+                .local_codex_name
+                .clone()
+                .unwrap_or_else(|| account.name.clone()),
             can_restore: account.recovery.is_some(),
         }),
         title: display_title(chat, around),
@@ -5643,6 +5647,28 @@ mod tests {
         assert!(!background_task_stoppable(&running, "antigravity"));
         assert!(!background_task_stoppable(&ended, "claude-code"));
         assert!(!background_task_stoppable(&running, "unknown"));
+    }
+
+    #[test]
+    fn a_restored_codex_chat_displays_the_local_name_and_keeps_its_verifier_private() {
+        let mut chat = chat(None);
+        let id = uuid::Uuid::new_v4();
+        chat.codex_account = Some(ticketd_core::CodexAccount {
+            id,
+            name: "Work".into(),
+            recovery: Some("private".into()),
+        });
+        let around = Surroundings {
+            local_codex_name: Some("Work (restored)".into()),
+            ..Surroundings::default()
+        };
+        let state = chat_state(&chat, &ChatLive::idle(), &Tracker::default(), &around);
+        assert_eq!(
+            serde_json::to_value(state.codex_account).unwrap(),
+            json!({
+                "id": id, "name": "Work (restored)", "can_restore": true
+            })
+        );
     }
 
     #[test]

@@ -221,6 +221,16 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         CodexSignIn::DifferentAccount
     );
     assert!(fresh.list().unwrap().is_empty());
+    // A different profile on the destination already owns the same display name.
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        fresh
+            .add(&restored, "Work", cancellation, |_| true)
+            .await
+            .unwrap(),
+        CodexSignIn::SignedIn
+    );
+    let existing = fresh.list().unwrap().pop().unwrap();
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
     assert_eq!(
         fresh
@@ -229,7 +239,10 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
             .unwrap(),
         CodexSignIn::SignedIn
     );
-    assert_eq!(fresh.binding(work.id).unwrap().as_ref(), Some(&saved));
+    let binding = fresh.binding(work.id).unwrap().unwrap();
+    assert_eq!(binding.recovery, saved.recovery);
+    assert_eq!(binding.name, "Work (restored)");
+    assert_eq!(fresh.get(existing.id).unwrap(), Some(existing));
     assert!(restored.open(request(&other, resume())).await.is_err());
     assert!(restored.open(request(&saved, resume())).await.is_ok());
     let (_cancel, cancellation) = tokio::sync::oneshot::channel();
