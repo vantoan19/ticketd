@@ -3,8 +3,8 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{State, ipc::Channel};
 use ticketd_chat_host::{
-    CodexAdapter, CodexInstallError, CodexInstallStage, CodexUpdate, HarnessAdapter, Inspection,
-    Installations, ManagedCodex,
+    CodexAdapter, CodexInstallError, CodexInstallStage, CodexUpdate, Inspection, Installations,
+    ManagedCodex,
 };
 use tokio::sync::watch;
 
@@ -31,7 +31,10 @@ pub struct CodexInstallation {
 }
 
 #[tauri::command]
-pub async fn codex_installation(installed_version: Option<String>) -> CodexInstallation {
+pub async fn codex_installation(
+    bridge: State<'_, ChatBridge>,
+    installed_version: Option<String>,
+) -> CodexInstallation {
     let managed = ManagedCodex::local();
     let recommended_version = managed
         .as_ref()
@@ -43,7 +46,7 @@ pub async fn codex_installation(installed_version: Option<String>) -> CodexInsta
         && let Some(Installations {
             system: Inspection::Installed { executable, .. },
             named: Inspection::Incompatible { version, .. },
-        }) = CodexAdapter::new().inspect_installation().await
+        }) = bridge.chats().codex_installation_info().await
         && managed_executable.as_ref() != Some(&executable)
     {
         named_fallback = true;

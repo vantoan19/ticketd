@@ -75,6 +75,7 @@ pub type Harness = &'static ticketd_core::harnesses::HarnessDescriptor;
 
 /// Shared executable checks. Some installations can run system Chats but
 /// cannot verify the identity of a named account.
+#[derive(Clone)]
 pub struct Installations {
     pub system: Inspection,
     pub named: Inspection,

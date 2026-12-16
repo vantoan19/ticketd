@@ -393,6 +393,37 @@ impl Chats {
         if target.harness_id != "codex" {
             return host.inspect(target.harness_id).await;
         }
+        match self.codex_installations(host, force).await {
+            Some(checks) => {
+                let mut installed = if target.account_id.is_some() {
+                    checks.named
+                } else {
+                    checks.system
+                };
+                if let Inspection::Installed {
+                    executable, login, ..
+                } = &mut installed
+                {
+                    *login = host.inspect_login(target, executable).await;
+                }
+                Ok(installed)
+            }
+            None if target.account_id.is_none() => host.inspect("codex").await,
+            None => Err(HostError::HarnessUnavailable("codex".to_owned())),
+        }
+    }
+
+    pub(crate) async fn codex_installation_info(&self) -> Option<ticketd_chat_host::Installations> {
+        let host = self.host().ok()?;
+        self.check_codex_installation(&host);
+        self.codex_installations(&host, None).await
+    }
+
+    async fn codex_installations(
+        &self,
+        host: &ChatHost,
+        force: Option<&Arc<()>>,
+    ) -> Option<ticketd_chat_host::Installations> {
         let probe = {
             let mut cached = lock(&self.readiness.installation);
             let existing = cached.as_ref().filter(|check| match force {
@@ -447,25 +478,7 @@ impl Chats {
                 }
             })
             .await;
-        match &observation.inspection {
-            Some(checks) => {
-                let mut installed = if target.account_id.is_some() {
-                    &checks.named
-                } else {
-                    &checks.system
-                }
-                .clone();
-                if let Inspection::Installed {
-                    executable, login, ..
-                } = &mut installed
-                {
-                    *login = host.inspect_login(target, executable).await;
-                }
-                Ok(installed)
-            }
-            None if target.account_id.is_none() => host.inspect("codex").await,
-            None => Err(HostError::HarnessUnavailable("codex".to_owned())),
-        }
+        observation.inspection.clone()
     }
 
     fn observe_installation(
