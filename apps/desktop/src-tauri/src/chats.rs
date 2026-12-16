@@ -3594,10 +3594,14 @@ impl Chats {
             .await?;
         if !status.usable || (chat.codex_account.is_some() && status.status != HarnessState::Ready)
         {
-            let message = chat.codex_account.as_ref().map_or_else(
-                || status.message.clone().unwrap_or_default(),
-                |account| format!("Sign in to {} to continue this Chat.", account.name),
-            );
+            let message = match (&chat.codex_account, status.status) {
+                (Some(account), HarnessState::NotSignedIn) => {
+                    format!("Sign in to {} to continue this Chat.", account.name)
+                }
+                _ => status.message.unwrap_or_else(|| {
+                    "ticketd cannot check whether this account is signed in.".to_owned()
+                }),
+            };
             return Err(failed(message));
         }
         let sign_in_unknown = status.status == HarnessState::SignInUnknown;

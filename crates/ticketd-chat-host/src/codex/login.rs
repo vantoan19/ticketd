@@ -15,6 +15,7 @@ const CANCEL_TIMEOUT: Duration = Duration::from_secs(3);
 #[serde(rename_all = "snake_case")]
 pub enum CodexSignIn {
     DifferentAccount,
+    NameInUse,
     SignedIn,
     Canceled,
     Failed,

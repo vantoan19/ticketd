@@ -19,6 +19,7 @@ export const codexSignInFeedback: Record<Exclude<Phase, "idle">, string> = {
   signed_in: "Couldn’t verify the Codex sign-in.",
   different_account:
     "That sign-in used a different account. Sign in with the original account.",
+  name_in_use: "That name is already in use. Choose a different account name.",
   canceled: "Sign-in canceled.",
   failed: "Codex couldn’t finish signing in.",
   browser_failed: "Couldn’t open the Codex sign-in page.",

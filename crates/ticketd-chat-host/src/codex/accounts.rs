@@ -279,22 +279,21 @@ impl CodexAccounts {
             ));
         }
         let label = |name: &str| {
-            name.split_whitespace()
+            name.replace(['\u{200b}', '\u{2060}', '\u{feff}'], "")
+                .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
                 .to_lowercase()
         };
         let key = label(name);
-        if key == "system login"
+        if key.is_empty()
+            || key == "system login"
             || self
                 .list()?
                 .iter()
                 .any(|account| label(&account.name) == key)
         {
-            return Err(io::Error::new(
-                ErrorKind::AlreadyExists,
-                "That name is already in use. Choose a different account name.",
-            ));
+            return Ok(CodexSignIn::NameInUse);
         }
 
         std::fs::create_dir_all(&self.root)?;

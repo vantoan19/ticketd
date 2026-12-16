@@ -160,6 +160,7 @@ it("keeps conflicting names out of browser sign-in and lets the user correct the
   ]);
   const signIn = vi
     .spyOn(client, "signInToCodex")
+    .mockResolvedValueOnce("name_in_use")
     .mockResolvedValue("canceled");
   render(
     <ChatClientContext value={client}>
@@ -171,16 +172,20 @@ it("keeps conflicting names out of browser sign-in and lets the user correct the
   fireEvent.click(add);
   const field = screen.getByLabelText("Account name");
   const submit = screen.getByRole("button", { name: "Sign in" });
-  for (const name of [" System   login ", " work "]) {
+  for (const name of [" System   login ", " work ", "Work\u200B"]) {
     fireEvent.change(field, { target: { value: name } });
     expect(field.getAttribute("aria-invalid")).toBe("true");
     fireEvent.submit(field.closest("form")!);
     expect(signIn).not.toHaveBeenCalled();
   }
+  fireEvent.change(field, { target: { value: "New elsewhere" } });
+  fireEvent.click(submit);
+  await screen.findByText(/That name is already in use/);
+  expect(field.getAttribute("aria-invalid")).toBe("true");
   fireEvent.change(field, { target: { value: "Work 2" } });
   fireEvent.click(submit);
   await screen.findByText("Sign-in canceled.");
-  expect(signIn).toHaveBeenCalledOnce();
+  expect(signIn).toHaveBeenCalledTimes(2);
   expect(document.activeElement).toBe(add);
 });
 

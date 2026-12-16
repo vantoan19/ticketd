@@ -502,11 +502,20 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
     .await
     .unwrap();
 
-    let check_again = {
+    let recheck = || {
         let chats = chats.clone();
         let work_chat = work_chat.clone();
         tokio::spawn(async move { chats.check_again(&work_chat).await })
     };
+    let inconclusive = recheck();
+    let (id, reply) = login_rx.recv().await.unwrap();
+    assert_eq!(id, Some(work));
+    reply.send(ticketd_chat_host::LoginState::Unknown).unwrap();
+    let error = inconclusive.await.unwrap().unwrap_err();
+    assert!(error.message.contains("cannot check"), "{error:?}");
+    assert!(usage_rx.try_recv().is_err());
+
+    let check_again = recheck();
     let (rechecked_id, reply) = login_rx.recv().await.unwrap();
     assert_eq!(rechecked_id, Some(work));
     reply.send(SignedIn).unwrap();

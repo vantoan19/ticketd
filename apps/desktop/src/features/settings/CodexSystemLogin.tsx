@@ -3,6 +3,7 @@ import { Ellipsis, LogIn, Plus, Star, Trash2, UserRound } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FieldError } from "@/components/ui/field";
 import { IconButton } from "@/components/ui/icon-button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
@@ -613,10 +614,16 @@ function AddCodexAccount({
     field.current?.focus();
   }, []);
   const [name, setName] = useState("");
+  const [rejectedName, setRejectedName] = useState<string>();
   const normalize = (value: string) =>
-    value.trim().replace(/\s+/g, " ").toLowerCase();
+    value
+      .replace(/[\u200b\u2060\ufeff]/g, "")
+      .replace(/\p{White_Space}+/gu, " ")
+      .trim()
+      .toLowerCase();
   const labelKey = normalize(name);
   const conflict =
+    labelKey === rejectedName ||
     labelKey === "system login" ||
     accounts.some((account) => normalize(account.name) === labelKey);
   const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(
@@ -632,6 +639,8 @@ function AddCodexAccount({
           if (result === "signed_in") {
             await refresh();
             onClose("Codex account added.");
+          } else if (result === "name_in_use") {
+            setRejectedName(labelKey);
           } else if (result === "canceled") {
             onClose("Sign-in canceled.");
           }
@@ -653,13 +662,15 @@ function AddCodexAccount({
               onChange={(event) => setName(event.currentTarget.value)}
             />
             {conflict && (
-              <span id={`${label}-error`} role="status">
-                That name is already in use. Choose a different account name.
-              </span>
+              <FieldError id={`${label}-error`}>
+                {feedback.name_in_use}
+              </FieldError>
             )}
-            {phase !== "idle" && phase !== "signed_in" && (
-              <span role="status">{namedAccountFeedback[phase]}</span>
-            )}
+            {phase !== "idle" &&
+              phase !== "signed_in" &&
+              phase !== "name_in_use" && (
+                <span role="status">{namedAccountFeedback[phase]}</span>
+              )}
           </>
         }
         trailing={

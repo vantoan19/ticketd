@@ -462,6 +462,7 @@ test("a maximized Artifact inspector offers skills from its Chat's named Codex a
     within(inspector).getByRole("button", { name: "Maximize inspector" }),
   );
   const box = within(inspector).getByRole<HTMLTextAreaElement>("textbox");
+  expect(within(inspector).getByText("Account: Work")).toBeTruthy();
   fireEvent.change(box, { target: { value: "$" } });
   expect(box.value).toBe("$");
   await waitFor(() =>

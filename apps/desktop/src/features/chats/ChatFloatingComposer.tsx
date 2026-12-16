@@ -310,6 +310,11 @@ export function FloatingComposerPill({
           ),
         })}
       />
+      {codex && (
+        <span className="chat-fine wrap-anywhere">
+          Account: {chat.codex_account?.name ?? "System login"}
+        </span>
+      )}
     </div>
   );
 }

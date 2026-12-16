@@ -376,10 +376,13 @@ export function ComposerField({
       current = false;
     };
   }, [searchKey, searches, searchingSkills]);
-  // A new trigger starts at its first option.
-  const [activeFor, setActiveFor] = useState(openKey);
-  if (activeFor !== openKey) {
-    setActiveFor(openKey);
+  // A new trigger or skill scope starts at its first option.
+  const selectionKey = skillSearch
+    ? JSON.stringify([openKey, skillSearch.key])
+    : openKey;
+  const [activeFor, setActiveFor] = useState(selectionKey);
+  if (activeFor !== selectionKey) {
+    setActiveFor(selectionKey);
     setActive(0);
   }
 
