@@ -333,16 +333,39 @@ impl CodexAccounts {
             Some(LoginState::Unknown) | None => return CodexSignIn::VerificationFailed,
         }
         *revision = revision.wrapping_add(1);
-        let (outcome, actual) = adapter
-            .sign_in_at(&executable, &mut cancel, open_browser)
+        let mut opened = false;
+        let (outcome, mut actual) = adapter
+            .sign_in_at(&executable, &mut cancel, |url| {
+                opened = open_browser(url);
+                opened
+            })
             .await;
-        if outcome == CodexSignIn::SignedIn && actual.as_ref() != Some(&expected) {
-            if let (Some(rejected), Ok(io)) = (actual, adapter.account_server(&executable))
-                && runtime::discard_rejected_login(io, runtime::Options::default(), &rejected).await
-            {
+        if opened && outcome != CodexSignIn::SignedIn {
+            // Codex may have committed a login before cancellation interrupted verification.
+            let Ok(Some(after)) = adapter.probe_account(&executable, None).await else {
+                return CodexSignIn::CleanupFailed;
+            };
+            if runtime::login_state(&after) == LoginState::SignedOut {
+                return outcome;
+            }
+            actual = runtime::account_identity(&after);
+            if actual.is_none() || actual == before.as_ref().and_then(runtime::account_identity) {
+                // An incomplete attempt cannot authorize signing out a pre-existing login.
+                return CodexSignIn::CleanupFailed;
+            }
+        }
+        if let Some(rejected) = actual
+            && rejected != expected
+        {
+            let Ok(io) = adapter.account_server(&executable) else {
+                return CodexSignIn::CleanupFailed;
+            };
+            if !runtime::discard_rejected_login(io, runtime::Options::default(), &rejected).await {
+                return CodexSignIn::CleanupFailed;
+            }
+            if outcome != CodexSignIn::Canceled {
                 return CodexSignIn::DifferentAccount;
             }
-            return CodexSignIn::CleanupFailed;
         }
         outcome
     }

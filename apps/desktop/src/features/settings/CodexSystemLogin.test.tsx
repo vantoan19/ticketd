@@ -126,9 +126,14 @@ it("publishes a named account after sign-in and returns focus when an addition i
   if (!codex) throw new Error("Expected a Codex fixture");
   const account = { id: "617333f5-5f20-4e42-8cc3-075060ffeb96", name: "Work" };
   const list = vi.spyOn(client, "codexAccounts").mockResolvedValue([]);
+  const pending = vi.fn<() => Promise<string[]>>().mockResolvedValue([]);
+  client.pendingCodexCleanup = pending;
   const signIn = vi
     .spyOn(client, "signInToCodex")
-    .mockImplementationOnce(async () => "canceled")
+    .mockImplementationOnce(async () => {
+      pending.mockResolvedValue(["c8ad40cd-1eed-4c2a-bb72-dd6b596f984a"]);
+      return "canceled";
+    })
     .mockImplementationOnce(async () => {
       list.mockResolvedValue([account]);
       return "signed_in";
@@ -145,6 +150,7 @@ it("publishes a named account after sign-in and returns focus when an addition i
   });
   fireEvent.click(screen.getByRole("button", { name: /^Sign in$/ }));
   await screen.findByText("Sign-in canceled.");
+  await screen.findByRole("button", { name: "Retry cleanup" });
   expect(document.activeElement).toBe(add);
   expect(screen.queryByText("Personal")).toBeNull();
 

@@ -130,11 +130,47 @@ async fn cancellation_closes_the_named_login_and_recovery_probe_processes() {
     std::fs::write(dir.join("block-probe"), []).unwrap();
     let (stop, cancel) = tokio::sync::oneshot::channel();
     let (result, ()) = tokio::join!(
-        accounts.sign_in_again(adapter, saved.id, cancel, |_| panic!("unexpected browser")),
+        accounts.sign_in_again(adapter.clone(), saved.id, cancel, |_| panic!(
+            "unexpected browser"
+        )),
         stop_probe(stop)
     );
     assert_eq!(result, CodexSignIn::Canceled);
     assert!(dir.join("probe-closed").exists());
+    let home = accounts.home(saved.id).unwrap();
+    std::fs::write(home.join("fixture-replacement"), []).unwrap();
+    std::fs::remove_file(dir.join("block-probe")).unwrap();
+    std::fs::remove_file(home.join("fixture-signed-in")).unwrap();
+    for (preexisting, logout_fails) in [(false, false), (true, false), (false, true)] {
+        for marker in ["probe-waiting", "probe-closed"] {
+            std::fs::remove_file(dir.join(marker)).unwrap();
+        }
+        if preexisting {
+            std::fs::write(home.join("fixture-signed-in"), []).unwrap();
+        }
+        if logout_fails {
+            std::fs::write(home.join("fixture-logout-failure"), []).unwrap();
+        }
+        let (stop, cancel) = tokio::sync::oneshot::channel();
+        let (result, ()) = tokio::join!(
+            accounts.sign_in_again(adapter.clone(), saved.id, cancel, |_| {
+                std::fs::write(dir.join("block-probe"), []).unwrap();
+                true
+            }),
+            async {
+                stop_probe(stop).await;
+                std::fs::remove_file(dir.join("block-probe")).unwrap();
+            }
+        );
+        assert!(dir.join("probe-closed").exists());
+        if preexisting || logout_fails {
+            assert_eq!(result, CodexSignIn::CleanupFailed);
+            std::fs::remove_file(home.join("fixture-signed-in")).unwrap();
+        } else {
+            assert_eq!(result, CodexSignIn::Canceled);
+            assert!(!home.join("fixture-signed-in").exists());
+        }
+    }
     assert_eq!(accounts.get(saved.id).unwrap(), Some(saved));
 }
 

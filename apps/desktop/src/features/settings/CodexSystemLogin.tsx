@@ -79,6 +79,7 @@ export function CodexSystemLogin({
   const [savingDefault, setSavingDefault] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [cleanup, setCleanup] = useState<string[]>([]);
+  const [finishedAdds, setFinishedAdds] = useState(0);
   const [listFailed, setListFailed] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addedMessage, setAddedMessage] = useState("");
@@ -122,7 +123,7 @@ export function CodexSystemLogin({
     return () => {
       current = false;
     };
-  }, [client, busy]);
+  }, [client, busy, finishedAdds]);
   useEffect(() => {
     if (!installed) return;
     const controller = new AbortController();
@@ -406,6 +407,7 @@ export function CodexSystemLogin({
           <AddCodexAccount
             accounts={accounts}
             refresh={refreshAccounts}
+            onSettled={() => setFinishedAdds((count) => count + 1)}
             onClose={(message) => {
               setAdding(false);
               setAddedMessage(message);
@@ -656,10 +658,12 @@ function NamedCodexAccount({
 function AddCodexAccount({
   accounts,
   refresh,
+  onSettled,
   onClose,
 }: {
   accounts: CodexAccount[];
   refresh: () => Promise<void>;
+  onSettled: () => void;
   onClose: (message: string) => void;
 }) {
   const label = useId();
@@ -691,6 +695,7 @@ function AddCodexAccount({
         if (!labelKey || conflict || busy) return;
         field.current?.focus();
         void signIn(name.trim()).then((result) => {
+          onSettled();
           if (result === "signed_in") {
             onClose("Codex account added.");
           } else if (result === "name_in_use") {
