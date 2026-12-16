@@ -106,18 +106,16 @@ function CheckedAgents({
   footer: ReactNode;
 }) {
   const usage = useAgentUsage(checks.harnesses, false);
-  if (checks.phase === "failed" && checks.harnesses.length === 0)
-    return (
-      <FailureState
-        size="inline"
-        failure={checks.failure}
-        onRetry={checkAgain}
-      />
-    );
   const first = checks.harnesses.length === 0;
   return (
-    <SettingsList className="agent-settings-list">
-      {first ? (
+    <SettingsList footerTone="recessed">
+      {first && checks.phase === "failed" ? (
+        <FailureState
+          size="inline"
+          failure={checks.failure}
+          onRetry={checkAgain}
+        />
+      ) : first ? (
         <div role="status" aria-label="Checking the agents">
           <SettingsRow leading={<SettingsRowTile>{null}</SettingsRowTile>}>
             <Skeleton className="h-2.5 w-30" />

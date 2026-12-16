@@ -84,11 +84,14 @@ export function CodexInstallation({
   const offerInstall =
     canInstall && action.status !== "working" && action.status !== "installed";
   const managed = Boolean(path && path === info?.managed_executable);
-  const source = !info
-    ? undefined
-    : managed
-      ? "Managed by ticketd"
-      : "System installation";
+  const source =
+    info === null
+      ? "Installation source unknown"
+      : !info
+        ? undefined
+        : managed
+          ? "Managed by ticketd"
+          : "System installation";
   const line = agentLine(agent);
 
   function recheck() {
@@ -133,9 +136,23 @@ export function CodexInstallation({
     });
   }
 
+  const installing =
+    action.status === "working" && action.operation === "install";
+  const cancelButton = action.status === "working" && (
+    <Button
+      type="button"
+      variant="paper"
+      size="sm"
+      busy={action.stage !== "downloading" && action.stage !== "verifying"}
+      onClick={cancel}
+    >
+      {installing ? "Cancel installation" : "Cancel update"}
+    </Button>
+  );
+
   return (
     <SettingsSection title="Installation" focusTarget>
-      <SettingsList className="agent-settings-list">
+      <SettingsList footerTone="recessed">
         <SettingsRow
           className="codex-installation-row"
           leading={
@@ -146,12 +163,11 @@ export function CodexInstallation({
           title={
             detected ? (
               <>
-                Codex
-                {version && (
-                  <>
-                    {" "}
-                    <span className="cli-code">{version}</span>
-                  </>
+                Codex{" "}
+                {version ? (
+                  <span className="cli-code">{version}</span>
+                ) : (
+                  "· Version unknown"
                 )}
               </>
             ) : agent.status === "not_installed" ? (
@@ -170,17 +186,19 @@ export function CodexInstallation({
                 : plainMessage(agent)
           }
           trailing={
-            offerInstall && (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => install("install")}
-              >
-                {action.status === "failed"
-                  ? "Retry installation"
-                  : "Install Codex"}
-              </Button>
-            )
+            installing
+              ? cancelButton
+              : offerInstall && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => install("install")}
+                  >
+                    {action.status === "failed"
+                      ? "Retry installation"
+                      : "Install Codex"}
+                  </Button>
+                )
           }
           detail={
             detected && (
@@ -204,23 +222,7 @@ export function CodexInstallation({
           </dl>
         )}
         {action.status === "working" ? (
-          <SettingsListFooter
-            actions={
-              <Button
-                type="button"
-                variant="paper"
-                size="sm"
-                disabled={
-                  action.stage !== "downloading" && action.stage !== "verifying"
-                }
-                onClick={cancel}
-              >
-                {action.operation === "update"
-                  ? "Cancel update"
-                  : "Cancel installation"}
-              </Button>
-            }
-          >
+          <SettingsListFooter actions={!installing && cancelButton}>
             <span role="status">
               {action.operation === "update"
                 ? action.stage === "starting"

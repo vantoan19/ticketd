@@ -2,10 +2,6 @@
   flex-wrap: nowrap;
 }
 
-.agent-settings-list > .settings-list-footer {
-  background: var(--recessed);
-}
-
 .codex-account-row,
 .codex-installation-row,
 .agent-overview-row {

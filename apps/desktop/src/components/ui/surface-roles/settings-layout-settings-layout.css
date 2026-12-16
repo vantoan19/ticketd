@@ -79,6 +79,9 @@
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);
 }
+.settings-list[data-footer="recessed"] > .settings-list-footer {
+  background: var(--recessed);
+}
 .settings-list-footer:not(:first-child) {
   box-shadow: inset 0 1px 0 var(--group-hairline);
 }

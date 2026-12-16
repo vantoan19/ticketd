@@ -264,7 +264,7 @@ export function CodexSystemLogin({
         </Button>
       }
     >
-      <SettingsList className="agent-settings-list">
+      <SettingsList footerTone="recessed">
         <SettingsRow
           className="codex-account-row"
           leading={

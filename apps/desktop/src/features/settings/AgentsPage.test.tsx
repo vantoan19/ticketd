@@ -266,6 +266,16 @@ test("Agents links to Agent skills", async () => {
   ).toBeTruthy();
 });
 
+test("Agent skills stays available when the first check fails", async () => {
+  const client = spied();
+  vi.mocked(client.harnesses).mockRejectedValue(new Error("Offline"));
+  render(<Settings client={client} />);
+  await screen.findByRole("alert");
+  const footer = screen.getByText(/To use ticketd from an agent’s terminal/);
+  fireEvent.click(within(footer).getByRole("button", { name: "Agent skills" }));
+  await screen.findByRole("heading", { level: 1, name: "Agent skills" });
+});
+
 test("Agents checks sign-in and shows each agent’s readiness", async () => {
   const client = spied();
   render(<Settings client={client} />);
@@ -612,6 +622,19 @@ test("Codex shows the system executable selected for new Chats", async () => {
   ).toBeNull();
 });
 
+test("Codex keeps the path and identifies missing installation facts", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "codex_installation") throw new Error("Unavailable");
+    return null;
+  });
+  const client = spied([{ ...BOARD[1], version: undefined }]);
+  render(<Settings client={client} initial="agent:codex" />);
+  const section = await screen.findByRole("region", { name: "Installation" });
+  await within(section).findByText("Installation source unknown");
+  expect(section.textContent).toContain("Version unknown");
+  expect(section.textContent).toContain("/opt/homebrew/bin/codex");
+});
+
 test("Codex installation can be canceled, retried after a failure, and checked after success", async () => {
   const managed =
     "C:/Local/ticketd/agents/codex/releases/fixture/bin/codex.exe";
@@ -656,10 +679,14 @@ test("Codex installation can be canceled, retried after a failure, and checked a
   expect(screen.getByText(/Recommended · Codex 0\.169\.0/)).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Accounts" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Open New Chat" })).toBeNull();
+  install.focus();
   fireEvent.click(install);
   await screen.findByText("Downloading Codex…");
-  fireEvent.click(screen.getByRole("button", { name: "Cancel installation" }));
+  const cancel = screen.getByRole("button", { name: "Cancel installation" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
   await screen.findByText("Installation canceled.");
+  expect(document.activeElement).toBe(install);
 
   fireEvent.click(screen.getByRole("button", { name: "Install Codex" }));
   finish?.({ status: "failed", message: "Check your connection and retry." });
@@ -667,7 +694,9 @@ test("Codex installation can be canceled, retried after a failure, and checked a
     "Check your connection and retry.",
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Retry installation" }));
+  const retry = screen.getByRole("button", { name: "Retry installation" });
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
   installed = true;
   vi.mocked(client.harnesses).mockResolvedValue(
     before.map((agent) =>
