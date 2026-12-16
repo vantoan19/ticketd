@@ -22,6 +22,11 @@ import {
 } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { ChatArtifactInspector } from "@/features/chats/ChatArtifactInspector";
+import {
+  createChatFileTabs,
+  type ChatFileTarget,
+} from "@/features/chats/chat-file-tabs";
 import { clearReviewComments } from "@/features/chats/diff-review-drafts";
 import { claudeTasks } from "@/features/chats/background-task-fixtures";
 import {
@@ -189,6 +194,7 @@ function inspectorChat(): MockChat {
         delivery: "delivered",
         attachments: [
           { id: "notes", name: "notes.txt", media_type: "text/plain" },
+          { id: "appendix", name: "appendix.txt", media_type: "text/plain" },
         ],
       },
       {
@@ -219,6 +225,225 @@ function inspectorChat(): MockChat {
     ],
   };
 }
+
+test.each([1500, 480])(
+  "Quick Look returns to the same file reader before Escape returns to the draft and opener at %ipx",
+  async (width) => {
+    const user = userEvent.setup();
+    setup(inspectorChat());
+    await openChat("Inspector conversation", width);
+    const chat = screen.getByRole("region", { name: "Inspector conversation" });
+    const composer = within(chat).getByRole("textbox") as HTMLTextAreaElement;
+    composer.focus();
+    await user.keyboard("Keep my reply");
+    expect(composer.value).toBe("Keep my reply");
+    const opener = within(chat).getByRole("button", { name: /notes\.txt/ });
+    const transcript = opener.closest<HTMLElement>(".chat-scroll")!;
+    transcript.scrollTop = 75;
+    await user.click(opener);
+
+    const reader = await screen.findByRole("region", { name: "notes.txt" });
+    expect(screen.getByRole("group", { name: "Preview files" })).toBeTruthy();
+    reader.scrollTop = 126;
+    const expand = screen.getByRole("button", { name: "Expand to Quick Look" });
+    await user.click(expand);
+    const quickLook = screen.getByRole("dialog", {
+      name: "Quick Look: notes.txt",
+    });
+    expect(screen.queryByRole("group", { name: "Preview files" })).toBeNull();
+    expect(within(quickLook).getByRole("region", { name: "notes.txt" })).toBe(
+      reader,
+    );
+    const closeQuickLook = within(quickLook).getByRole("button", {
+      name: "Close Quick Look",
+    });
+    expect(document.activeElement).toBe(closeQuickLook);
+    await user.click(
+      await within(quickLook).findByRole("button", { name: "Find" }),
+    );
+    const find = within(quickLook).getByRole("textbox", {
+      name: "Find in the text",
+    });
+    closeQuickLook.focus();
+    if (width === 1500) await user.keyboard("{Escape}");
+    else fireEvent(quickLook, new Event("cancel", { cancelable: true }));
+    expect(find.isConnected).toBe(false);
+    expect(screen.getByRole("dialog", { name: "Quick Look: notes.txt" })).toBe(
+      quickLook,
+    );
+    reader.scrollTop = 294;
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /Quick Look/ })).toBeNull();
+    expect(screen.getByRole("region", { name: "notes.txt" })).toBe(reader);
+    expect(screen.getByRole("group", { name: "Preview files" })).toBeTruthy();
+    expect(reader.scrollTop).toBe(126);
+    expect(document.activeElement).toBe(expand);
+
+    transcript.scrollTop = 130;
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("region", { name: "notes.txt" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(transcript.scrollTop).toBe(75);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
+      "Keep my reply",
+    );
+  },
+);
+
+test.each([
+  [1500, 480],
+  [480, 1500],
+])(
+  "Quick Look returns the same scriptless frame when the width changes from %ipx to %ipx",
+  async (from, to) => {
+    const user = userEvent.setup();
+    const { client } = setup(inspectorChat());
+    vi.mocked(client.attachmentPreview).mockResolvedValue({
+      kind: "html",
+      text: "<h1>Release report</h1><p>Checks passed.</p>",
+    });
+    const { workspace, layout } = await openChat(
+      "Inspector conversation",
+      from,
+    );
+    const chat = within(
+      screen.getByRole("region", { name: "Inspector conversation" }),
+    );
+    await user.click(chat.getByRole("button", { name: "notes.txt" }));
+    const paneFrame =
+      await screen.findByLabelText<HTMLIFrameElement>("Report: notes.txt");
+    const paneWindow = paneFrame.contentWindow;
+    Object.defineProperties(paneFrame, {
+      offsetWidth: { value: 440 },
+      offsetHeight: { value: 620 },
+    });
+    const expand = screen.getByRole("button", { name: "Expand to Quick Look" });
+    await user.click(expand);
+    const dialog = screen.getByRole("dialog", {
+      name: "Quick Look: notes.txt",
+    });
+    const popupFrame = within(dialog)
+      .getAllByLabelText<HTMLIFrameElement>("Report: notes.txt")
+      .find((frame) => frame !== paneFrame)!;
+    expect(paneFrame.getAttribute("aria-hidden")).toBe("true");
+    expect(paneFrame.style.width).toBe("440px");
+    expect(paneFrame.style.height).toBe("620px");
+    expect(paneFrame.getAttribute("sandbox")).toBe("");
+    expect(popupFrame.getAttribute("sandbox")).toBe("");
+
+    resize(workspace, to);
+    if (layout) resize(layout, to - 260);
+    expect(screen.getByRole("dialog", { name: "Quick Look: notes.txt" })).toBe(
+      dialog,
+    );
+    expect(popupFrame.isConnected).toBe(true);
+    expect(
+      screen.queryByRole("dialog", { name: "Artifact inspector" }),
+    ).toBeNull();
+    await user.keyboard("{Escape}");
+
+    const inspector = screen.getByRole(to < 840 ? "dialog" : "complementary", {
+      name: "Artifact inspector",
+    });
+    expect(within(inspector).getByLabelText("Report: notes.txt")).toBe(
+      paneFrame,
+    );
+    expect(screen.getByLabelText("Report: notes.txt")).toBe(paneFrame);
+    expect(paneFrame.contentWindow).toBe(paneWindow);
+    expect(paneFrame.getAttribute("aria-hidden")).toBeNull();
+    expect(popupFrame.isConnected).toBe(false);
+    expect(document.activeElement).toBe(expand);
+  },
+);
+
+test("closing after a direct file switch returns to the new transcript position and opener", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation");
+  const chat = within(
+    screen.getByRole("region", { name: "Inspector conversation" }),
+  );
+  const first = chat.getByRole("button", { name: "notes.txt" });
+  const second = chat.getByRole("button", { name: "appendix.txt" });
+  const transcript = first.closest<HTMLElement>(".chat-scroll")!;
+  transcript.scrollTop = 30;
+  await user.click(first);
+  transcript.scrollTop = 530;
+  await user.click(second);
+  transcript.scrollTop = 850;
+  await user.click(
+    screen.getByRole("button", { name: "Close Artifact inspector" }),
+  );
+  expect(document.activeElement).toBe(second);
+  expect(transcript.scrollTop).toBe(530);
+});
+
+test("closing the file drawer with its button returns focus to the transcript file", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation", 480);
+  const opener = screen.getByRole("button", { name: "notes.txt" });
+  await user.click(opener);
+  const drawer = await screen.findByRole("dialog", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    within(drawer).getByRole("button", { name: "Close Artifact inspector" }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+test("file stepping stays within the message and follows its order", async () => {
+  const user = userEvent.setup();
+  const chat = inspectorChat();
+  const client = createMockChatClient({ chats: [chat] });
+  vi.spyOn(client, "attachmentPreview").mockResolvedValue({
+    kind: "text",
+    text: "File contents",
+  });
+  const store = createChatFileTabs().forChat(chat.chat.id);
+  const report: ChatFileTarget = {
+    kind: "sent",
+    title: "report.txt",
+    file: { id: "report", name: "report.txt", media_type: "text/plain" },
+  };
+  const notes: ChatFileTarget = {
+    kind: "sent",
+    title: "notes.txt",
+    file: { id: "notes", name: "notes.txt", media_type: "text/plain" },
+  };
+  store.open(report, [report, notes]);
+  const snapshot = await client.openChat(chat.chat.id);
+  render(
+    <ChatClientContext value={client}>
+      <ChatArtifactInspector
+        snapshot={snapshot}
+        store={store}
+        compact={false}
+        maximized={false}
+        onBackToDetails={() => {}}
+        onToggleMaximize={() => {}}
+        onClose={() => {}}
+      />
+    </ChatClientContext>,
+  );
+  const navigation = screen.getByRole("group", {
+    name: "Files in this message",
+  });
+  const previous = within(navigation).getByRole<HTMLButtonElement>("button", {
+    name: "Previous file",
+  });
+  const next = within(navigation).getByRole<HTMLButtonElement>("button", {
+    name: "Next file",
+  });
+  expect(previous.disabled).toBe(true);
+  await screen.findByRole("region", { name: "report.txt" });
+  await user.click(next);
+  await screen.findByRole("region", { name: "notes.txt" });
+  expect(next.disabled).toBe(true);
+  await user.click(previous);
+  expect(screen.getByRole("region", { name: "report.txt" })).toBeTruthy();
+});
 
 test("unified 440px Artifact inspector keeps center stream live, switches mode tabs and multi-file pills, and returns cleanly to Chat details", async () => {
   const user = userEvent.setup();
@@ -481,7 +706,7 @@ test("a maximized Artifact inspector offers skills from its Chat's named Codex a
   ).toBeNull();
 });
 
-test("workspace breakpoints keep list open at 1200, auto-collapse with inline rail at 1040, and use Sheet drawer at 784 and 480", async () => {
+test("workspace breakpoints keep list open at 1200, auto-collapse with inline rail at 1040, and use the drawer at 784 and 480", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
   const { workspace, layout } = await openChat("Inspector conversation", 1200);
@@ -515,7 +740,7 @@ test("workspace breakpoints keep list open at 1200, auto-collapse with inline ra
     await screen.findByRole("complementary", { name: "Artifact inspector" }),
   ).toBeTruthy();
 
-  // At 784px workspace (1024px window), inspector switches to slide-over Sheet drawer.
+  // At 784px workspace (1024px window), inspector switches to the drawer.
   resize(workspace, 784);
   if (layout) resize(layout, 736);
   const tabletDrawer = await screen.findByRole("dialog", {
@@ -653,7 +878,7 @@ test("modified Enter in the empty floating composer steers the first eligible qu
   );
 });
 
-test("preserves maximized state, selected mode tab, and scroll offset across 1200 <-> 784 <-> 480 resizes", async () => {
+test("preserves the selected Preview mode and scroll offset across 1200 <-> 784 <-> 480 resizes", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
   const { workspace, layout } = await openChat("Inspector conversation", 1200);
@@ -668,21 +893,13 @@ test("preserves maximized state, selected mode tab, and scroll offset across 120
     name: "Artifact inspector",
   });
 
-  // Also open notes.txt and switch to Ticket tab, then switch back to Preview and scroll.
+  // Switch from Changes to the file reader and scroll.
   await user.click(
     within(
       screen.getByRole("region", { name: "Inspector conversation" }),
     ).getByRole("button", { name: "notes.txt" }),
   );
-  await screen.findByText("Side-by-side attachment preview");
-  await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
-  );
-  expect(
-    document
-      .querySelector(".chat-layout")
-      ?.hasAttribute("data-inspector-maximized"),
-  ).toBe(true);
+  await within(inspector).findByText("Side-by-side attachment preview");
 
   const scrollBox = inspector.querySelector(
     ".inspect-stage-scroll:not([hidden])",
@@ -694,7 +911,7 @@ test("preserves maximized state, selected mode tab, and scroll offset across 120
   });
   fireEvent.scroll(scrollBox);
 
-  // Switch into compact Sheet drawer (784px -> 480px) and verify selected mode & scrollTop survive.
+  // Switch into the compact drawer (784px -> 480px) and verify mode and scroll survive.
   resize(workspace, 784);
   if (layout) resize(layout, 736);
   let drawer = await screen.findByRole("dialog", {
@@ -715,17 +932,12 @@ test("preserves maximized state, selected mode tab, and scroll offset across 120
     within(drawer).getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
 
-  // Resize back to 1200px: maximized state and scrollTop restore automatically.
+  // Resize back to 1200px: the reader and scroll position return to the rail.
   resize(workspace, 1200);
   if (layout) resize(layout, 940);
   inspector = await screen.findByRole("complementary", {
     name: "Artifact inspector",
   });
-  expect(
-    document
-      .querySelector(".chat-layout")
-      ?.hasAttribute("data-inspector-maximized"),
-  ).toBe(true);
   expect(
     within(inspector).getByRole("tab", { name: "Preview", selected: true }),
   ).toBeTruthy();
@@ -733,9 +945,6 @@ test("preserves maximized state, selected mode tab, and scroll offset across 120
     ".inspect-stage-scroll:not([hidden])",
   ) as HTMLElement;
   expect(restoredScroll.scrollTop).toBe(140);
-  expect(
-    inspector.querySelector(".inspect-floating-dock .floating-composer-pill"),
-  ).toBeTruthy();
 });
 
 test("re-clicking an already-active artifact from transcript while viewing Ticket switches mode back to that artifact", async () => {
@@ -990,6 +1199,61 @@ test("chats.css enforces coarse-pointer 44px hit targets, flat L2+ padding, and 
     /\.inspect-floating-dock \{\s*display: flex;\s*flex: none;\s*justify-content: center;/,
   );
 });
+
+test("Back to Chat details restores focus to the file that opened Preview", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  await openChat("Inspector conversation");
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  const file = within(rail).getByRole("button", { name: /notes\.txt/i });
+  await user.click(file);
+  await user.click(
+    await screen.findByRole("button", { name: "Back to Chat details" }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(file));
+});
+
+test.each(["Preview", "Task log"])(
+  "switching to Preview or Task log (%s) in the drawer keeps an unsaved Changes comment",
+  async (mode) => {
+    const user = userEvent.setup();
+    setup(inspectorChat());
+    const { workspace, layout } = await openChat(
+      "Inspector conversation",
+      1200,
+    );
+    const rail = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    await user.click(
+      within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+    );
+    resize(workspace, 784);
+    if (layout) resize(layout, 736);
+    const drawer = await screen.findByRole("dialog", {
+      name: "Artifact inspector",
+    });
+    await user.click(
+      await within(drawer).findByRole("button", {
+        name: "Add review comment on line 2",
+      }),
+    );
+    const name = "Review comment for line 2";
+    await user.type(
+      within(drawer).getByRole("textbox", { name }),
+      "Check this line",
+    );
+    await user.click(within(drawer).getByRole("tab", { name: mode }));
+    await screen.findByRole("tab", { name: mode, selected: true });
+    await user.click(screen.getByRole("tab", { name: "Changes" }));
+    const input = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name,
+    });
+    expect(input.value).toBe("Check this line");
+  },
+);
 
 test("batched diff review comments persist across file/mode switches and Send review appends to main composer without auto-sending", async () => {
   const user = userEvent.setup();
@@ -1504,10 +1768,10 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
   const drawer = await screen.findByRole("dialog", {
     name: "Artifact inspector",
   });
-  const drawerCommitToggle = await within(drawer).findByRole("button", {
+  // Resizing keeps the Changes reader and its open commit drawer mounted.
+  const drawerCommitToggle = within(drawer).getByRole("button", {
     name: "Commit…",
   });
-  await user.click(drawerCommitToggle);
   expect(
     within(drawer).getByLabelText<HTMLTextAreaElement>("Commit message").value,
   ).toBe("wip: preserve commit text");

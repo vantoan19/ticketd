@@ -12,6 +12,7 @@ test("each Chat keeps its open files while the person moves between conversation
     open: [],
     active: null,
     selectionVersion: 0,
+    messageFiles: [],
   });
   const key = main.open(diff);
   main.open(diff);
@@ -19,11 +20,13 @@ test("each Chat keeps its open files while the person moves between conversation
     open: [{ key, ...diff }],
     active: key,
     selectionVersion: 2,
+    messageFiles: [],
   });
   expect(other.snapshot()).toEqual({
     open: [],
     active: null,
     selectionVersion: 0,
+    messageFiles: [],
   });
   expect(otherChanged).not.toHaveBeenCalled();
 
@@ -32,6 +35,7 @@ test("each Chat keeps its open files while the person moves between conversation
     open: [{ key, ...diff }],
     active: null,
     selectionVersion: 2,
+    messageFiles: [],
   });
   main.select(key);
   main.close(key);
@@ -39,6 +43,7 @@ test("each Chat keeps its open files while the person moves between conversation
     open: [],
     active: null,
     selectionVersion: 2,
+    messageFiles: [],
   });
   stop();
 });

@@ -3033,11 +3033,55 @@ button.web-source-pill {
 
 .chat-inspector {
   position: relative;
+  inset: auto;
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
+  width: auto;
+  max-width: none;
   min-width: 0;
+  max-height: none;
   min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.chat-inspector[data-chat-quick-look] {
+  position: fixed;
+  inset: 0;
+  width: min(1200px, calc(100vw - 48px));
+  height: calc(100dvh - 64px);
+  margin: auto;
+  overflow: hidden;
+}
+
+[data-file-preview-host][data-chat-sidebar="drawer"] {
+  display: contents;
+}
+
+.chat-inspector[data-chat-file-drawer]:not([data-chat-quick-look]) {
+  position: fixed;
+  top: var(--chat-drawer-top);
+  right: var(--chat-drawer-right);
+  width: min(440px, calc(var(--chat-drawer-width) - 40px));
+  height: var(--chat-drawer-height);
+  overflow: hidden;
+}
+
+.chat-inspector[data-chat-file-drawer]:not([data-chat-quick-look])::backdrop {
+  clip-path: var(--chat-drawer-backdrop);
+}
+
+.chat-inspector[data-chat-quick-look] .inspect-tabs[hidden] {
+  display: none;
+}
+
+@media (max-width: 879px) {
+  .chat-inspector[data-chat-quick-look] {
+    width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
+  }
 }
 
 .inspect-header {

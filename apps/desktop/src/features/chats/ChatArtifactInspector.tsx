@@ -10,6 +10,8 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   FileDiff,
   Image,
   Maximize2,
@@ -23,10 +25,13 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { StatusDot } from "@/components/ui/status-dot";
-import { Tooltip } from "@/components/ui/tooltip";
+import { Tooltip, TooltipLayer } from "@/components/ui/tooltip";
 import { isPersistent } from "@/features/chats/background-task-words";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
-import { ChatFileStage } from "@/features/chats/ChatFileStage";
+import {
+  ChatFileStage,
+  type QuickLookReadingPosition,
+} from "@/features/chats/ChatFileStage";
 import { ChatGitInspectorBar } from "@/features/chats/ChatGitInspectorBar";
 import {
   FloatingComposerPill,
@@ -40,6 +45,7 @@ import {
 import { draftOf } from "@/features/chats/drafts";
 import { conversationFiles, filterLinkedFiles } from "@/features/chats/files";
 import {
+  chatFileKey,
   focusChatFilePreview,
   modeOfTab,
   type ChatFileTabStore,
@@ -49,6 +55,7 @@ import {
 import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
 import { InspectingChatId } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { useBackLayer } from "@/lib/back-layers";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import "./diff-review.css";
@@ -164,6 +171,8 @@ export function ChatArtifactInspector({
   besideTicket,
   compact,
   maximized,
+  drawerHost,
+  openedFromDetails,
   allowFloatingComposer,
   canReview: canReviewProp,
   composerBridge,
@@ -182,6 +191,8 @@ export function ChatArtifactInspector({
   besideTicket?: BesideTicketProps | undefined;
   compact: boolean;
   maximized: boolean;
+  drawerHost?: HTMLDivElement | null;
+  openedFromDetails?: boolean;
   allowFloatingComposer?: boolean | undefined;
   canReview?: boolean | undefined;
   composerBridge?: InspectorComposerBridgeStore | undefined;
@@ -203,6 +214,7 @@ export function ChatArtifactInspector({
     open: openTabs,
     active,
     selectionVersion,
+    messageFiles,
   } = useSyncExternalStore(store.subscribe, store.snapshot);
   const activeTab = useMemo(
     () =>
@@ -424,7 +436,7 @@ export function ChatArtifactInspector({
 
   const stageRef = useRef<HTMLDivElement>(null);
   const lastFocusedTab = useRef<string | null>(null);
-  const [inspectorRoot, setInspectorRoot] = useState<HTMLDivElement | null>(
+  const [inspectorRoot, setInspectorRoot] = useState<HTMLDialogElement | null>(
     null,
   );
   const showFloatingComposer =
@@ -443,6 +455,118 @@ export function ChatArtifactInspector({
           : activeMode === "tasklog"
             ? (openTabs.find((tab) => modeOfTab(tab) === "tasklog") ?? null)
             : null;
+
+  const previewingFile = activeMode === "preview" && stageTab !== null;
+  const [quickLook, setQuickLook] = useState(false);
+  if (quickLook && !previewingFile) setQuickLook(false);
+  useBackLayer(quickLook, () => setQuickLook(false));
+  const previewControl = useRef<HTMLButtonElement>(null);
+  const modalOpen = useRef(false);
+  const wasQuickLook = useRef(false);
+  const modal = quickLook || Boolean(drawerHost);
+  const expanding = useRef(0);
+  const readerPosition = useRef<QuickLookReadingPosition>(null);
+  const returnPosition = useRef<{
+    key: string;
+    scroll: { element: HTMLElement; top: number; left: number }[];
+  } | null>(null);
+
+  async function expandFile() {
+    const stage = stageRef.current;
+    if (!stageTab || !stage) return;
+    const expansion = ++expanding.current;
+    const scrollers = stage.querySelectorAll<HTMLElement>(
+      ".attachment-preview-stage, .attachment-report-viewport",
+    );
+    const position = {
+      key: stageTab.key,
+      scroll: [stage, ...scrollers].map((element) => ({
+        element,
+        top: element.scrollTop,
+        left: element.scrollLeft,
+      })),
+    };
+    await readerPosition.current?.capture();
+    if (
+      expanding.current !== expansion ||
+      stageRef.current !== stage ||
+      !stage.isConnected
+    )
+      return;
+    returnPosition.current = position;
+    setQuickLook(true);
+  }
+
+  useLayoutEffect(() => {
+    if (!inspectorRoot || !drawerHost) return;
+    function positionDrawer(panel: HTMLElement, host: HTMLElement) {
+      const { top, right, bottom, left, width, height } =
+        host.getBoundingClientRect();
+      const zoom = host.offsetWidth ? width / host.offsetWidth || 1 : 1;
+      panel.style.setProperty("--chat-drawer-top", `${top / zoom}px`);
+      panel.style.setProperty(
+        "--chat-drawer-right",
+        `${(window.innerWidth - right) / zoom}px`,
+      );
+      panel.style.setProperty("--chat-drawer-width", `${width / zoom}px`);
+      panel.style.setProperty("--chat-drawer-height", `${height / zoom}px`);
+      panel.style.setProperty(
+        "--chat-drawer-backdrop",
+        `inset(${top}px ${window.innerWidth - right}px ${window.innerHeight - bottom}px ${left}px)`,
+      );
+    }
+    const measure = () => positionDrawer(inspectorRoot, drawerHost);
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
+    observer?.observe(drawerHost);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [drawerHost, inspectorRoot]);
+
+  useLayoutEffect(() => {
+    if (!inspectorRoot) return;
+    const toggledQuickLook = wasQuickLook.current !== quickLook;
+    wasQuickLook.current = quickLook;
+    if (modalOpen.current !== modal) {
+      modalOpen.current = modal;
+      const focused = document.activeElement;
+      // Moving a connected iframe to a portal would restart its document.
+      inspectorRoot.close();
+      if (modal) inspectorRoot.showModal();
+      else inspectorRoot.show();
+      if (
+        !toggledQuickLook &&
+        focused instanceof HTMLElement &&
+        inspectorRoot.contains(focused)
+      )
+        focused.focus({ preventScroll: true });
+    }
+    if (!toggledQuickLook) return;
+    if (!quickLook) {
+      const position = returnPosition.current;
+      returnPosition.current = null;
+      if (position && position.key === stageTab?.key) {
+        for (const { element, top, left } of position.scroll) {
+          element.scrollTop = top;
+          element.scrollLeft = left;
+        }
+        readerPosition.current?.restore?.();
+      }
+    }
+    previewControl.current?.focus({ preventScroll: true });
+  }, [inspectorRoot, modal, quickLook, stageTab?.key]);
+
+  const messageIndex = previewingFile
+    ? messageFiles.findIndex((target) => chatFileKey(target) === stageTab.key)
+    : -1;
+  const previousFile = messageIndex > 0 ? messageFiles[messageIndex - 1] : null;
+  const nextFile = messageIndex >= 0 ? messageFiles[messageIndex + 1] : null;
 
   const attachStage = useCallback(
     (element: HTMLDivElement | null) => {
@@ -472,6 +596,7 @@ export function ChatArtifactInspector({
     if (
       focused?.closest(".inspect-tabs") ||
       focused?.closest(".diff-file-switcher") ||
+      focused?.closest(".inspect-file-navigation") ||
       focused?.closest(".floating-composer-pill")
     ) {
       return;
@@ -543,20 +668,103 @@ export function ChatArtifactInspector({
   };
   const hasReviewBar = canReview && reviewComments.length > 0;
 
-  return (
-    <div className="chat-inspector" ref={setInspectorRoot}>
+  function escapeInspector() {
+    const escape = new CustomEvent("ticketd:inspector-escape", {
+      cancelable: true,
+    });
+    if (!inspectorRoot?.dispatchEvent(escape)) return;
+    if (quickLook) setQuickLook(false);
+    else if (openedFromDetails) onBackToDetails();
+    else onClose();
+  }
+
+  const inspector = (
+    <dialog
+      className="chat-inspector"
+      ref={setInspectorRoot}
+      open
+      role={modal ? "dialog" : "region"}
+      aria-label={
+        quickLook
+          ? `Quick Look: ${stageTab?.title}`
+          : drawerHost
+            ? "Artifact inspector"
+            : "Artifact inspector reader"
+      }
+      aria-modal={modal || undefined}
+      data-chat-file-drawer={drawerHost ? "" : undefined}
+      data-chat-quick-look={quickLook ? "" : undefined}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (modal) escapeInspector();
+      }}
+      onKeyDown={(event) => {
+        if (
+          modal &&
+          event.key === "Escape" &&
+          !event.defaultPrevented &&
+          !event.nativeEvent.isComposing
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (
+            event.target instanceof Element &&
+            event.target.closest(
+              'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+            )
+          )
+            return;
+          escapeInspector();
+        }
+      }}
+      onClick={(event) => {
+        if (!modal || event.target !== event.currentTarget) return;
+        const { left, top, right, bottom } =
+          event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX < left ||
+          event.clientX > right ||
+          event.clientY < top ||
+          event.clientY > bottom
+        ) {
+          if (quickLook) setQuickLook(false);
+          else onClose();
+        }
+      }}
+    >
       <div className="detail-header inspect-header">
-        <button
-          type="button"
-          className="inspect-back-crumb"
-          aria-label="Back to Chat details"
-          onClick={onBackToDetails}
-        >
-          <ArrowLeft size={14} aria-hidden />
-          <span>Chat details</span>
-        </button>
+        {quickLook ? (
+          <h2 className="min-w-0 truncate text-sm font-medium">
+            {stageTab?.title}
+          </h2>
+        ) : (
+          <button
+            type="button"
+            className="inspect-back-crumb"
+            aria-label="Back to Chat details"
+            onClick={onBackToDetails}
+          >
+            <ArrowLeft size={14} aria-hidden />
+            <span>Chat details</span>
+          </button>
+        )}
+        {!quickLook && previewingFile && (
+          <span className="min-w-0 flex-1 truncate px-2 text-sm font-medium">
+            {stageTab.title}
+          </span>
+        )}
         <div className="detail-actions">
-          {!compact && (
+          {previewingFile ? (
+            <IconButton
+              ref={previewControl}
+              label={quickLook ? "Close Quick Look" : "Expand to Quick Look"}
+              onClick={
+                quickLook ? () => setQuickLook(false) : () => void expandFile()
+              }
+            >
+              {quickLook ? <X aria-hidden /> : <Maximize2 aria-hidden />}
+            </IconButton>
+          ) : !compact ? (
             <IconButton
               label={maximized ? "Restore inspector" : "Maximize inspector"}
               aria-pressed={maximized}
@@ -568,10 +776,12 @@ export function ChatArtifactInspector({
                 <Maximize2 aria-hidden />
               )}
             </IconButton>
+          ) : null}
+          {!quickLook && (
+            <IconButton label="Close Artifact inspector" onClick={onClose}>
+              <X aria-hidden />
+            </IconButton>
           )}
-          <IconButton label="Close Artifact inspector" onClick={onClose}>
-            <X aria-hidden />
-          </IconButton>
         </div>
       </div>
       <Tabs.Root
@@ -580,7 +790,11 @@ export function ChatArtifactInspector({
         value={activeMode}
         onValueChange={(next) => switchMode(next as InspectMode)}
       >
-        <Tabs.List aria-label="Artifact inspector" className="inspect-tabs">
+        <Tabs.List
+          aria-label="Artifact inspector"
+          className="inspect-tabs"
+          hidden={quickLook}
+        >
           {availableModes.map((mode) => {
             const Icon = inspectorModeIcons[mode.id];
             const monitoring =
@@ -626,7 +840,7 @@ export function ChatArtifactInspector({
             }
           />
         )}
-        {activeMode === "preview" && (
+        {activeMode === "preview" && !quickLook && (
           <InspectorSwitcher
             label="Preview files"
             entries={previewCandidates}
@@ -690,6 +904,8 @@ export function ChatArtifactInspector({
                     tab={tab}
                     active={isStageActive}
                     canReview={canReview}
+                    quickLook={quickLook && isStageActive}
+                    readingPosition={isStageActive ? readerPosition : undefined}
                   />
                 </div>
               );
@@ -697,7 +913,32 @@ export function ChatArtifactInspector({
           )}
         </Tabs.Content>
       </Tabs.Root>
-      {showFloatingComposer && (
+      {messageIndex >= 0 && messageFiles.length > 1 && (
+        <div
+          className="inspect-file-navigation flex items-center gap-1 border-t border-(--group-hairline) px-2 py-1"
+          role="group"
+          aria-label="Files in this message"
+        >
+          <IconButton
+            label="Previous file"
+            disabled={!previousFile}
+            onClick={() => previousFile && store.open(previousFile)}
+          >
+            <ChevronLeft aria-hidden />
+          </IconButton>
+          <span aria-live="polite" className="text-muted-foreground">
+            {messageIndex + 1} of {messageFiles.length}
+          </span>
+          <IconButton
+            label="Next file"
+            disabled={!nextFile}
+            onClick={() => nextFile && store.open(nextFile)}
+          >
+            <ChevronRight aria-hidden />
+          </IconButton>
+        </div>
+      )}
+      {showFloatingComposer && !quickLook && (
         <div className="inspect-floating-dock">
           <OverlayBoundary element={inspectorRoot}>
             <FloatingComposerPill
@@ -708,7 +949,7 @@ export function ChatArtifactInspector({
           </OverlayBoundary>
         </div>
       )}
-      {(hasReviewBar || footer) && (
+      {!quickLook && (hasReviewBar || footer) && (
         <div className="inspect-footer">
           {hasReviewBar && (
             <ReviewBatchBar
@@ -720,6 +961,11 @@ export function ChatArtifactInspector({
           {footer}
         </div>
       )}
-    </div>
+    </dialog>
+  );
+  return (
+    <TooltipLayer container={modal ? inspectorRoot : null}>
+      {inspector}
+    </TooltipLayer>
   );
 }
