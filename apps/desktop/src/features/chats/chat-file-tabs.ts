@@ -21,6 +21,7 @@ export type ChatFileTarget = { title: string } & (
 export type OpenChatFile = (
   target: ChatFileTarget,
   opener?: HTMLElement,
+  messageFiles?: readonly ChatFileTarget[],
 ) => void;
 
 export function openFileLineTarget(
@@ -55,10 +56,20 @@ type Snapshot = {
   open: readonly ChatFileTab[];
   active: string | null;
   selectionVersion: number;
+  messageFiles: readonly ChatFileTarget[];
 };
-const EMPTY: Snapshot = { open: [], active: null, selectionVersion: 0 };
+const EMPTY: Snapshot = {
+  open: [],
+  active: null,
+  selectionVersion: 0,
+  messageFiles: [],
+};
 
-function keyFor(file: ChatFileTarget) {
+export function chatFileKey(file: ChatFileTarget) {
+  return encodeURIComponent(fileIdentity(file));
+}
+
+function fileIdentity(file: ChatFileTarget) {
   switch (file.kind) {
     case "attachment":
       return JSON.stringify([
@@ -86,11 +97,16 @@ function createTabStore() {
     state = next;
     for (const notify of listeners) notify();
   }
-  function reopen(open: readonly ChatFileTab[], active: string) {
+  function reopen(
+    open: readonly ChatFileTab[],
+    active: string,
+    messageFiles: readonly ChatFileTarget[],
+  ) {
     publish({
       open,
       active,
       selectionVersion: state.selectionVersion + 1,
+      messageFiles,
     });
     return active;
   }
@@ -102,8 +118,13 @@ function createTabStore() {
         listeners.delete(notify);
       };
     },
-    open(file: ChatFileTarget) {
-      const key = encodeURIComponent(keyFor(file));
+    open(file: ChatFileTarget, messageFiles = state.messageFiles) {
+      const key = chatFileKey(file);
+      const files = messageFiles.some(
+        (candidate) => chatFileKey(candidate) === key,
+      )
+        ? messageFiles
+        : EMPTY.messageFiles;
       const existing = state.open.find((tab) => tab.key === key);
       if (file.kind === "diff") {
         const jumpId = file.line !== undefined ? ++nextJump : undefined;
@@ -112,7 +133,7 @@ function createTabStore() {
           key,
           ...(jumpId !== undefined && { jumpId }),
         };
-        if (!existing) return reopen([...state.open, nextTab], key);
+        if (!existing) return reopen([...state.open, nextTab], key, files);
         const existingLine =
           existing.kind === "diff" ? existing.line : undefined;
         if (
@@ -120,7 +141,7 @@ function createTabStore() {
           existingLine === undefined &&
           state.active === key
         ) {
-          return reopen(state.open, key);
+          return reopen(state.open, key, files);
         }
         const open = state.open.map((tab) => {
           if (tab.key !== key || tab.kind !== "diff") return tab;
@@ -137,18 +158,22 @@ function createTabStore() {
             ...(jumpId !== undefined && { jumpId }),
           };
         });
-        return reopen(open, key);
+        return reopen(open, key, files);
       }
-      if (state.active === key) return reopen(state.open, key);
+      if (state.active === key) return reopen(state.open, key, files);
       const open = existing ? state.open : [...state.open, { ...file, key }];
-      return reopen(open, key);
+      return reopen(open, key, files);
     },
     select(key: string | null) {
       if (
         state.active !== key &&
         (key === null || state.open.some((tab) => tab.key === key))
       )
-        publish({ ...state, active: key });
+        publish({
+          ...state,
+          active: key,
+          ...(key === null && { messageFiles: [] }),
+        });
     },
     close(key: string) {
       const open = state.open.filter((tab) => tab.key !== key);
@@ -157,6 +182,8 @@ function createTabStore() {
           open,
           active: state.active === key ? null : state.active,
           selectionVersion: state.selectionVersion,
+          messageFiles:
+            state.active === key ? EMPTY.messageFiles : state.messageFiles,
         });
     },
   };

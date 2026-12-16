@@ -98,6 +98,7 @@ export function PreviewStage({
   pdfReadingPosition,
   onHtmlEscape,
   htmlStageCommands,
+  dismissTextFind,
   htmlPreviewActive = true,
   imageControls,
   narrowPicture = false,
@@ -118,6 +119,7 @@ export function PreviewStage({
   onNavigate?: (() => void) | undefined;
   onHtmlEscape?: (() => void) | undefined;
   htmlStageCommands?: React.Ref<HtmlStageCommands> | undefined;
+  dismissTextFind?: React.Ref<() => boolean> | undefined;
   /** Only the selected Chat tab owns a live HTML preview session. */
   htmlPreviewActive?: boolean;
   imageControls?: ReactNode;
@@ -457,6 +459,7 @@ export function PreviewStage({
       <TextStage
         workspace={preview.workspace}
         file={file}
+        dismissFind={dismissTextFind}
         scope={info.text}
         attempt={preview.attempt}
         onRetry={preview.retry}
