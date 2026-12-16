@@ -35,6 +35,7 @@ it(
     await userEvent.keyboard("{ArrowDown}{Enter}");
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     expect(screen.getByText("Release notes")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Linked records (1)");
     await userEvent.click(trigger);
     const reopened = screen.getByLabelText(
       "Search records by title or reference",
@@ -46,6 +47,12 @@ it(
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     expect(screen.getByText("Release notes")).toBeTruthy();
+    await userEvent.click(trigger);
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Mobile/ }),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(screen.getByRole("status").textContent).toBe("Linked records (2)");
   },
 );
 

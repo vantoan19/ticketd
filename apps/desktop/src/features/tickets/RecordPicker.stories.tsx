@@ -77,7 +77,9 @@ function RelatedRecords({ rows }: { rows: number }) {
         </Popover>
       </div>
       <output className="text-sm text-muted-foreground">
-        {chosen.length ? "Linked records" : "No linked records"}
+        {chosen.length
+          ? `Linked records (${chosen.length})`
+          : "No linked records"}
       </output>
       {chosen.length > 0 && (
         <ul className="grid gap-2 text-sm">
