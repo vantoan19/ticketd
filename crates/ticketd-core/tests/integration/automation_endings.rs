@@ -115,7 +115,7 @@ fn ends_as(state: AutomationRunStatus, cause: Cause) -> Option<Seen> {
 
 /// A Workspace whose one run is in `state`.
 struct Setup {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     workspace: Workspace,
     automation: String,
     run: String,
@@ -157,7 +157,7 @@ fn run_in(state: AutomationRunStatus) -> Setup {
         run,
         workspace,
         chat: None,
-        _dir: dir,
+        dir,
     };
     if state == AutomationRunStatus::Queued {
         return setup;
@@ -192,6 +192,19 @@ fn run_in(state: AutomationRunStatus) -> Setup {
     setup
 }
 
+// Each branch starts with the same committed runs but writes to its own database.
+#[allow(clippy::unwrap_used)]
+fn copy_workspace(source: &tempfile::TempDir) -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("endings.sqlite3");
+    rusqlite::Connection::open(source.path().join("endings.sqlite3"))
+        .unwrap()
+        .backup(rusqlite::MAIN_DB, &path, None)
+        .unwrap();
+    let workspace = Workspace::open_existing(path).unwrap();
+    (dir, workspace)
+}
+
 /// Applies `cause` to the run. What a refusal says is not under test here.
 fn apply(setup: &mut Setup, cause: Cause) {
     let Setup {
@@ -223,8 +236,16 @@ fn apply(setup: &mut Setup, cause: Cause) {
 #[test]
 fn each_cause_ends_a_run_only_from_the_statuses_it_may() {
     for state in STATES {
+        let original = run_in(state);
         for cause in CAUSES {
-            let mut setup = run_in(state);
+            let (dir, workspace) = copy_workspace(&original.dir);
+            let mut setup = Setup {
+                dir,
+                workspace,
+                automation: original.automation.clone(),
+                run: original.run.clone(),
+                chat: original.chat.clone(),
+            };
             let before = seen(&setup.workspace.automation_run(&setup.run).unwrap());
             assert_eq!(before.status, state, "the setup reaches {state:?}");
 
@@ -243,7 +264,7 @@ fn each_cause_ends_a_run_only_from_the_statuses_it_may() {
 #[test]
 fn only_a_finished_owned_chat_without_agent_work_disables_the_composer() {
     let Setup {
-        _dir,
+        dir: _dir,
         mut workspace,
         run,
         chat,
@@ -315,7 +336,7 @@ const MANY: usize = 50;
 /// A Workspace with an Automation that has `MANY` runs: the first half Running, each
 /// on its agent step with a Chat, the rest Queued.
 struct Many {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     workspace: Workspace,
     automation: String,
     running: Vec<String>,
@@ -324,7 +345,7 @@ struct Many {
 #[allow(clippy::unwrap_used)] // Setup that fails fails the test.
 fn many_runs() -> Many {
     let Setup {
-        _dir,
+        dir,
         mut workspace,
         automation,
         ..
@@ -342,7 +363,7 @@ fn many_runs() -> Many {
         assert!(matches!(begun, RunAction::RunAgent(_)), "{begun:?}");
     }
     Many {
-        _dir,
+        dir,
         workspace,
         automation,
         running: running.into_iter().map(|run| run.id).collect(),
@@ -369,14 +390,14 @@ fn records(workspace: &Workspace) -> (Vec<String>, usize, u32) {
 #[test]
 fn ending_many_runs_at_once_leaves_the_records_ending_them_one_by_one_does() {
     let mut together = many_runs();
-    let mut one_by_one = many_runs();
+    let (_dir, mut one_by_one) = copy_workspace(&together.dir);
 
     let ended = together
         .workspace
         .end_running_automation_runs(&[], LOST)
         .unwrap();
-    for id in &one_by_one.running {
-        assert!(one_by_one.workspace.fail_automation_run(id, LOST).unwrap());
+    for id in &together.running {
+        assert!(one_by_one.fail_automation_run(id, LOST).unwrap());
     }
 
     assert_eq!(ended, MANY / 2);
@@ -390,7 +411,7 @@ fn ending_many_runs_at_once_leaves_the_records_ending_them_one_by_one_does() {
             .count(),
         MANY / 2
     );
-    assert_eq!((runs, inbox, counted), records(&one_by_one.workspace));
+    assert_eq!((runs, inbox, counted), records(&one_by_one));
 }
 
 #[test]

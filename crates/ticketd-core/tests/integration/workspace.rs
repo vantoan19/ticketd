@@ -5014,20 +5014,16 @@ fn dependency_graph_reports_hub_omissions_and_can_recenter() {
 #[test]
 fn dependency_graph_reports_omitted_edges_in_dense_graph() {
     let dir = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(dir.path().join("dense.sqlite")).unwrap();
+    let path = dir.path().join("dense.sqlite");
+    let mut workspace = Workspace::open(&path).unwrap();
     let tickets: Vec<_> = (0..26)
         .map(|_| workspace.create_ticket("Node").unwrap())
         .collect();
-    for i in 0..tickets.len() {
-        for j in i + 1..tickets.len() {
-            workspace
-                .add_dependency(&tickets[i].reference, &tickets[j].reference, None)
-                .unwrap();
-        }
-    }
+    crate::support::connect_all_tickets(&path, tickets.len());
     let graph = workspace.dependency_graph(&tickets[0].reference).unwrap();
     assert_eq!(graph.nodes.len(), 26);
     assert_eq!(graph.edges.len(), graph.max_edges);
+    assert!(!graph.omitted_neighbors);
     assert!(graph.omitted_edges);
     assert!(graph.truncated);
 }
