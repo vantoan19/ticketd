@@ -611,6 +611,13 @@
 .chat-dock-slot {
   flex: none;
 }
+/* With motion off, use natural height. A second resize during the observer
+   callback would defer transcript layout until the next frame. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="instant"]) .chat-dock-slot {
+    height: var(--chat-dock-height, auto);
+  }
+}
 /* While it glides the slot is clipped from the top: the bottom of the card,
    where its buttons are, shows from the first frame (LIVE2-3). The clip
    leaves 1px at the sides and bottom, so the card's ring is never cut
