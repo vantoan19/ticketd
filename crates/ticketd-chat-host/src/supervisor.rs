@@ -636,6 +636,9 @@ pub(crate) struct Supervisor {
     /// Wake to retry reading the queue without saving an input or recording an attempt again.
     queue_read_retry_at: Option<Instant>,
     queue_reader: Option<JoinHandle<()>>,
+    /// How long queue dispatch waits for one Workspace read. A slow disk delays a
+    /// message instead of keeping it; reads that stay quick keep Stop quick.
+    queue_read_limit: Duration,
     /// The runtime is being closed on purpose; its connection ending is not a loss.
     closing: bool,
     permissions: permissions::PermissionSettings,
@@ -786,6 +789,7 @@ impl Supervisor {
             saved_reply: None,
             queue_read_retry_at: None,
             queue_reader: None,
+            queue_read_limit: QUEUE_READ_TIMEOUT,
             closing: false,
             permissions: permissions::PermissionSettings::new(chat.effective_settings.clone()),
             lifecycle,
@@ -3009,7 +3013,16 @@ impl Supervisor {
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
         let turn = self.active.as_ref().map(|turn| turn.turn_id.clone());
         let saving_at_start = self.saving();
-        let result = self.read_workspace_within(QUEUE_READ_TIMEOUT, read).await;
+        let started = Instant::now();
+        let result = self
+            .read_workspace_within(self.queue_read_limit, read)
+            .await;
+        self.queue_read_limit = if result.is_some() {
+            started.elapsed() * 2
+        } else {
+            self.queue_read_limit * 2
+        }
+        .clamp(QUEUE_READ_TIMEOUT, CLOSE_TIMEOUT);
         if result.is_some()
             && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
             && turn.as_ref() == self.active.as_ref().map(|turn| &turn.turn_id)

@@ -1000,6 +1000,34 @@ async fn send_waits_through_brief_workspace_commit_contention() {
     assert_eq!(saved.text, "during brief commit");
 }
 
+/// Every checkout takes `delay`, as on a slow disk or under a virus scanner.
+fn slow_checkout(f: &mut Fixture, delay: Duration) {
+    let session = WorkspaceSession::for_file(&f.path).unwrap();
+    f.host = chat_host_with_memory(
+        Arc::new(move || {
+            std::thread::sleep(delay);
+            session.workspace()
+        }),
+        vec![Arc::new(f.fake.clone())],
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_reaches_the_harness_when_every_checkout_is_slower_than_the_queue_read_limit() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    slow_checkout(&mut f, Duration::from_millis(300));
+    f.host
+        .send(&f.chat.id, None, "first", SendMode::Auto)
+        .await
+        .unwrap();
+    // About 2 s here; the bound only has to hold on a busy machine.
+    tokio::time::timeout(Duration::from_secs(20), f.fake.wait_for_submissions(1))
+        .await
+        .expect("a slow Workspace delays the message; it does not keep it");
+    assert_eq!(f.submits()[0].text, "first");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
     let mut f = Fixture::new(FakeAdapter::codex());
