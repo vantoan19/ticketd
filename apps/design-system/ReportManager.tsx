@@ -30,8 +30,7 @@ export function ReportManager({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = operation.kind === "create" ? "create" : operation.report.id;
   const draft =
-    drafts[draftKey] ??
-    (operation.kind === "create" ? "" : operation.report.title);
+    drafts[draftKey] ?? items.find((item) => item.id === draftKey)?.title ?? "";
 
   function clearDraft() {
     const next = { ...drafts };
@@ -62,7 +61,7 @@ export function ReportManager({
         : null;
 
   function begin(action: Operation) {
-    show();
+    if (!show()) return;
     setOperation(action);
     setFailed(false);
     setResult("");

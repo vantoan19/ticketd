@@ -16,7 +16,7 @@ import * as dialogs from "@/components/ui/dialog-shell.stories";
 const { Create } = composeStories(records);
 const { Recover } = composeStories(editing);
 const { Placement } = composeStories(popovers);
-const { Review } = composeStories(dialogs);
+const { Review, Confirmation } = composeStories(dialogs);
 
 beforeEach(() => {
   // Radix reads a live animation name. jsdom otherwise removes the dialog immediately.
@@ -77,6 +77,37 @@ it("keeps a successful creation valid through exit and clears only the submitted
   await screen.findByRole("button", { name: "Edit May notes" });
   fireEvent.click(edit);
   expect(screen.getByDisplayValue("Unsaved edit")).toBeDefined();
+});
+
+it("ignores reactivation during save and reopens with the committed report title", async () => {
+  render(<Create />);
+  const edit = screen.getByRole("button", { name: "Edit Weekly review" });
+  fireEvent.click(edit);
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByRole("textbox"), {
+    target: { value: "May notes" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  fireEvent.click(edit);
+  finish(dialog);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit May notes" }),
+  );
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "May notes");
+});
+
+it("does not reopen a completed removal when its trigger fires during exit", async () => {
+  render(<Confirmation />);
+  const remove = screen.getByRole("button", { name: "Delete draft" });
+  fireEvent.click(remove);
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Move to Trash" }),
+  );
+  fireEvent.click(remove);
+  finish(dialog);
+  await screen.findByRole("button", { name: "Restore draft" });
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it.each(["Cancel", "Retry"])(

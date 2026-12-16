@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 // Keep the closing form intact until Radix releases it. Escape only dismisses
-// the overlay. A new invocation can interrupt the previous exit animation.
+// the overlay. The opener can regain focus before a submitted action commits.
 export function useExampleDialog() {
   const [open, setOpen] = useState(false);
   const pending = useRef<(() => void) | null>(null);
@@ -11,8 +11,9 @@ export function useExampleDialog() {
     finish?.();
   }
   function show() {
-    onExitComplete();
+    if (pending.current) return false;
     setOpen(true);
+    return true;
   }
   function close(finish: () => void) {
     pending.current = finish;

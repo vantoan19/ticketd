@@ -306,7 +306,7 @@ test("the rail and the record column never mix: a Plan update and Plan file stay
   await openOverview();
   const inRail = within(rail());
   await inRail.findByRole("heading", { name: /Ticket files/ });
-  await inRail.findByRole("button", { name: "Release checklist" });
+  await inRail.findByRole("button", { name: "Release checklist, PDF" });
   expect(within(column()).getByText(/Wave one merged/)).toBeTruthy();
   expect(inRail.queryByText(/Wave one merged/)).toBeNull();
   expect(inRail.queryByText(/Plan deck/)).toBeNull();

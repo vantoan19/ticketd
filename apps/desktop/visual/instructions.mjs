@@ -1143,7 +1143,7 @@ async function planHeaders(page, capture) {
   assert.equal(await named(page, "radiogroup", "Plan view").count(), 0);
   await button(header, "List").waitFor();
   await button(header, "Add tickets").waitFor();
-  await button(header, "Start a chat with this plan").waitFor();
+  await button(header, "Start chat with this plan").waitFor();
   pixels((await box(header)).height, 48, "Plan header height");
   await sameLine(
     header,

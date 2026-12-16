@@ -1137,7 +1137,7 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   ).toEqual(["T-KQ15 Drop indicator", "T-KQ14 Draggable ghost"]);
   const next = within(flow).getByRole("region", { name: "After one step" });
   const selected = within(next).getByRole("button", {
-    name: /T-KQ1 Stable columns/,
+    name: "T-KQ1 In progress Stable columns",
   });
   fireEvent.click(selected);
   expect(flow.querySelectorAll("[data-hot]")).toHaveLength(3);
@@ -2624,7 +2624,8 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
   await user.keyboard("{ArrowLeft}{Home}{ArrowRight}{End}{Enter}");
   const bar = await screen.findByLabelText("Active filters");
   expect(bar.textContent).toContain("StatusDuplicate");
-  expect(bar.textContent).toContain("Tagsboard and ui");
+  // The second chip can collapse into "+1 more". Check both saved tags below.
+  expect(trigger.getAttribute("aria-label")).toBe("Filters, 2 active");
   await waitFor(() => expect(screen.queryAllByRole("menu")).toHaveLength(0));
   expect(document.activeElement).toBe(trigger);
   await screen.findByText("No tickets match these filters");
