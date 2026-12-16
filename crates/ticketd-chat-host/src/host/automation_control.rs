@@ -603,7 +603,10 @@ impl ChatHost {
     ) -> Result<T, HostError> {
         let open = self.inner.persistence.workspace_opener(generation);
         let apply = Arc::new(apply);
-        let deadline = Instant::now() + CLOSE_TIMEOUT;
+        // A reply that cannot commit is refused and the person sends it again. Stop
+        // has already closed the agent, so giving up would leave a run that says it
+        // is going with no agent: it waits while this Workspace is still served.
+        let deadline = caller.as_ref().map(|_| Instant::now() + CLOSE_TIMEOUT);
         let mut previous_lock = None;
         loop {
             self.check_route_workspace(generation)?;
@@ -630,7 +633,9 @@ impl ChatHost {
                 {
                     return Err(HostError::Quitting);
                 }
-                if Instant::now() >= deadline || worker_lease.swap(true, Ordering::AcqRel) {
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline)
+                    || worker_lease.swap(true, Ordering::AcqRel)
+                {
                     return Err(HostError::Working);
                 }
                 // A checkout canceled before the write cannot keep takeover
@@ -638,7 +643,11 @@ impl ChatHost {
                 let apply = apply.upgrade().ok_or(HostError::Quitting)?;
                 apply(&mut workspace)
             });
-            let result = match timeout_at(deadline, &mut write).await {
+            let result = match deadline {
+                Some(deadline) => timeout_at(deadline, &mut write).await,
+                None => Ok((&mut write).await),
+            };
+            let result = match result {
                 Ok(result) => result,
                 Err(_) if !lease.swap(true, Ordering::AcqRel) => {
                     write.abort();
@@ -650,13 +659,15 @@ impl ChatHost {
             .map_err(|_| HostError::Quitting)?;
             match result {
                 Err(HostError::Core(error)) if error.kind() == FailureKind::WorkspaceLocked => {
-                    if Instant::now() + TAKEOVER_RETRY > deadline {
+                    if deadline.is_some_and(|deadline| Instant::now() + TAKEOVER_RETRY > deadline) {
                         return Err(error.into());
                     }
                     previous_lock = Some(error.into());
                     sleep(TAKEOVER_RETRY).await;
                 }
-                Err(HostError::Working) if Instant::now() >= deadline => {
+                Err(HostError::Working)
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) =>
+                {
                     return Err(previous_lock.unwrap_or(HostError::Working));
                 }
                 other => return other,

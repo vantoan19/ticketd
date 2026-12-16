@@ -2845,6 +2845,66 @@ async fn stop_reaches_the_harness_while_a_reply_waits_to_take_over() {
     assert_eq!(f.runs()[0].status, AutomationRunStatus::TakenOver);
 }
 
+/// Stop closes the agent at once, so it cannot give up on recording the Stop:
+/// a run that said it was going with no agent would later end for the wrong reason.
+#[tokio::test(start_paused = true)]
+async fn a_stop_waits_for_a_locked_workspace_after_it_closed_the_agent() {
+    for stop_the_run in [false, true] {
+        let f = Fixture::new();
+        f.agent_working().await;
+        let chat = f.chat();
+        let run_id = f.runs()[0].id.clone();
+        eventually(|| f.core().chat_latest_turn(&chat).unwrap().is_some()).await;
+
+        let writer = hold_workspace_writer(&f);
+        let stop = tokio::spawn({
+            let (host, runner) = (f.host.clone(), f.runner.clone());
+            let chat = chat.clone();
+            async move {
+                if stop_the_run {
+                    runner
+                        .stop_run(&run_id)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                } else {
+                    host.stop(&chat).await.map_err(|e| e.to_string())
+                }
+            }
+        });
+        eventually(|| {
+            f.fake
+                .written()
+                .iter()
+                .any(|written| matches!(written, Written::Close(_)))
+        })
+        .await;
+        // Longer than a reply waits, and the Workspace is still locked.
+        tokio::time::advance(ticketd_chat_host::CLOSE_TIMEOUT * 2).await;
+        settle().await;
+        assert!(
+            !stop.is_finished(),
+            "stop_the_run={stop_the_run}: Stop gave up on the locked Workspace after closing the agent: {:?}",
+            stop.await
+        );
+        assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
+
+        writer.execute_batch("COMMIT").unwrap();
+        stop.await.unwrap().unwrap();
+        let run = f.runs().remove(0);
+        if stop_the_run {
+            assert_eq!(run.status, AutomationRunStatus::NeedsAttention);
+            assert_eq!(run.reason.as_deref(), Some("You stopped this run."));
+        } else {
+            assert_eq!(run.status, AutomationRunStatus::TakenOver);
+            assert_eq!(
+                f.first_turn_ending(),
+                Some(TurnEnding::StoppedByTicketd(StopReason::TakenOver))
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn delayed_chat_takeover_cannot_change_a_replaced_workspace() {
     for stop in [false, true] {
