@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AttachmentActionRows } from "@/features/attachments/AttachmentActionRows";
+import { LinkChipRows } from "@/features/chats/chat-menus";
 import { ChatActionRows } from "@/features/chats/ChatActionsMenu";
 import type { ChatActions } from "@/features/chats/use-chat-actions";
 import { DocumentActionRows } from "@/features/documents/DocumentActionRows";
@@ -254,6 +255,69 @@ describe("shared action parity: the ⋯ menu and the right-click menu list the s
     fireEvent.contextMenu(screen.getByRole("button", { name: "plan" }));
     const row = screen.getByRole("menuitem", { name: "Reactivate" });
     expect(row.getAttribute("data-variant")).not.toBe("destructive");
+  });
+
+  it("omits single-row middle groups across partial Document, Project, File and Chat chip menus", () => {
+    const check = (rows: ReactNode, expectedSeparators: number) => {
+      render(
+        <ContextMenuTarget label="Test actions" menu={() => rows}>
+          <button type="button">target</button>
+        </ContextMenuTarget>,
+      );
+      fireEvent.contextMenu(screen.getByRole("button", { name: "target" }));
+      const menu = screen.getByRole("menu", { name: "Test actions" });
+      expect(within(menu).queryAllByRole("separator")).toHaveLength(
+        expectedSeparators,
+      );
+      cleanup();
+    };
+    check(
+      <ProjectActionRows
+        actions={{
+          open: { run: noop, key: true },
+          showInFinder: { run: noop },
+          copyId: noop,
+          archive: { archived: true, run: noop },
+        }}
+      />,
+      1,
+    );
+    check(
+      <DocumentActionRows
+        actions={{
+          onOpenGraph: noop,
+          onHistory: noop,
+          onCreateTicket: noop,
+          onCopyLink: noop,
+          onExport: noop,
+          trash: { trashed: false, toggle: noop },
+        }}
+      />,
+      2,
+    );
+    check(
+      <AttachmentActionRows
+        actions={{
+          onOpen: noop,
+          rename: noop,
+          copyLink: noop,
+          removeRemote: noop,
+        }}
+      />,
+      2,
+    );
+    check(
+      <LinkChipRows
+        openLabel="Open beside Chat"
+        reference={undefined}
+        markdown="[Doc](ticketd://document/d1)"
+        actions={{ copy: vi.fn(), reveal: vi.fn() }}
+        onOpen={noop}
+        onOpenInAll={undefined}
+        onRemove={noop}
+      />,
+      1,
+    );
   });
 });
 

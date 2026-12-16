@@ -11,7 +11,7 @@ import {
   Pencil,
   SquarePen,
 } from "lucide-react";
-import { useMenuParts } from "@/components/ui/menu-parts";
+import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import { fileManagerName } from "@/lib/platform";
 
 /**
@@ -42,16 +42,14 @@ export type ProjectActions = {
  */
 export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
   const { Item, Separator, Shortcut } = useMenuParts();
-  const groups = [
-    actions.open || actions.showInFinder,
-    actions.newTicket || actions.newChat,
-    actions.edit || actions.extra || actions.instructions || actions.copyId,
-    actions.archive,
-  ];
-  const between = (index: number) =>
-    groups.slice(0, index).some(Boolean) && groups[index] ? (
-      <Separator />
-    ) : null;
+  const sep = menuGroupSeparators([
+    [actions.open, actions.showInFinder].filter(Boolean).length,
+    [actions.newTicket, actions.newChat].filter(Boolean).length,
+    [actions.edit, actions.extra, actions.instructions, actions.copyId].filter(
+      Boolean,
+    ).length,
+    actions.archive ? 1 : 0,
+  ]);
   return (
     <>
       {actions.open && (
@@ -73,7 +71,7 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
           Show in {fileManagerName()}
         </Item>
       )}
-      {between(1)}
+      {sep[1] && <Separator />}
       {actions.newTicket && (
         <Item
           disabled={Boolean(actions.newTicket.reason)}
@@ -92,7 +90,7 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
           New Chat
         </Item>
       )}
-      {between(2)}
+      {sep[2] && <Separator />}
       {actions.edit && (
         <Item onSelect={actions.edit}>
           <Pencil aria-hidden />
@@ -112,7 +110,7 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
           Copy project ID
         </Item>
       )}
-      {between(3)}
+      {sep[3] && <Separator />}
       {actions.archive && (
         <Item
           variant={actions.archive.archived ? "default" : "destructive"}

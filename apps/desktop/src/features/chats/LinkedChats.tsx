@@ -3,6 +3,7 @@ import {
   Bot,
   ChevronRight,
   LoaderCircle,
+  MessageSquare,
   Plus,
 } from "lucide-react";
 import { ContextMenuItem } from "@/components/ui/context-menu";
@@ -99,7 +100,7 @@ export function LinkedChats({
       )}
       {chatAbout && (
         <ContextMenuItem onSelect={chatAbout}>
-          <Plus aria-hidden />
+          <MessageSquare aria-hidden />
           Chat about this ticket
         </ContextMenuItem>
       )}
@@ -234,7 +235,7 @@ export function LinkedChats({
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={chatAbout}>
-                  <Plus aria-hidden />
+                  <MessageSquare aria-hidden />
                   Chat about this ticket
                 </DropdownMenuItem>
               </>

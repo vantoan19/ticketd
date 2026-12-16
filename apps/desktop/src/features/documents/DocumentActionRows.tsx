@@ -10,7 +10,7 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
-import { useMenuParts } from "@/components/ui/menu-parts";
+import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import { shortcutLabel } from "@/lib/shortcuts";
 
 /**
@@ -39,14 +39,13 @@ export type DocumentActions = {
  */
 export function DocumentActionRows({ actions }: { actions: DocumentActions }) {
   const { Item, Separator, Shortcut } = useMenuParts();
-  const openGroup = actions.onOpen || actions.onOpenGraph || actions.onHistory;
-  const actGroup = actions.pin || actions.onCreateTicket;
-  const copyGroup = actions.onCopyLink || actions.onExport;
-  const groups = [openGroup, actGroup, copyGroup, actions.trash];
-  const between = (index: number) =>
-    groups.slice(0, index).some(Boolean) && groups[index] ? (
-      <Separator />
-    ) : null;
+  const sep = menuGroupSeparators([
+    [actions.onOpen, actions.onOpenGraph, actions.onHistory].filter(Boolean)
+      .length,
+    [actions.pin, actions.onCreateTicket].filter(Boolean).length,
+    [actions.onCopyLink, actions.onExport].filter(Boolean).length,
+    actions.trash ? 1 : 0,
+  ]);
   return (
     <>
       {actions.onOpen && (
@@ -68,7 +67,7 @@ export function DocumentActionRows({ actions }: { actions: DocumentActions }) {
           History…
         </Item>
       )}
-      {between(1)}
+      {sep[1] && <Separator />}
       {actions.pin && (
         <Item onSelect={actions.pin.toggle}>
           {actions.pin.pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />}
@@ -85,7 +84,7 @@ export function DocumentActionRows({ actions }: { actions: DocumentActions }) {
           Create ticket from this
         </Item>
       )}
-      {between(2)}
+      {sep[2] && <Separator />}
       {actions.onCopyLink && (
         <Item onSelect={actions.onCopyLink}>
           <Link2 aria-hidden />
@@ -101,7 +100,7 @@ export function DocumentActionRows({ actions }: { actions: DocumentActions }) {
           Export Markdown with files…
         </Item>
       )}
-      {between(3)}
+      {sep[3] && <Separator />}
       {actions.trash && (
         <Item
           variant={actions.trash.trashed ? "default" : "destructive"}

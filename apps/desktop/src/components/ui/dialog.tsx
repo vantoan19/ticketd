@@ -25,7 +25,9 @@ function captureInvocation(): HTMLElement | null {
   if (menu) {
     const trigger = menu.id
       ? [...document.querySelectorAll<HTMLElement>("[aria-controls]")].find(
-          (candidate) => candidate.getAttribute("aria-controls") === menu.id,
+          (candidate) =>
+            candidate.getAttribute("aria-controls") === menu.id &&
+            !candidate.closest("[role=menu]"),
         )
       : undefined;
     element = trigger ?? focusableRecordTarget(openRecordTarget()) ?? element;

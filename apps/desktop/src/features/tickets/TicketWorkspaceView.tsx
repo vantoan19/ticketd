@@ -452,16 +452,22 @@ export function TicketWorkspaceView({
   // fits only two tickets the list steps aside. Back, Close and the pane's own
   // return close it.
   const [besideTicket, setBesideTicket] = useState<string | null>(null);
+  if (besideTicket !== null && (!selected || besideTicket === selected))
+    setBesideTicket(null);
   const canOpenBeside =
     (mode === "split" || mode === "expanded") &&
     !narrow &&
     !inboxMode &&
     !hidden &&
     !chatBeside;
-  const besideOpen = besideTicket !== null && canOpenBeside && !!selected;
+  const besideOpen =
+    besideTicket !== null &&
+    besideTicket !== selected &&
+    canOpenBeside &&
+    !!selected;
   useBackLayer(besideOpen, () => setBesideTicket(null));
   const besideLayout = besideOpen
-    ? expanded || !roomForThree
+    ? expanded || board || !roomForThree
       ? "two"
       : "three"
     : null;
@@ -549,6 +555,7 @@ export function TicketWorkspaceView({
     board &&
     !narrow &&
     !expanded &&
+    !besideOpen &&
     (selected !== null || (detailLeaving && leaving.from === "split"));
   // A pane that stays for its exit is out of the panel library's layout, so it
   // is placed over the others at the width it had. That width is the one it had

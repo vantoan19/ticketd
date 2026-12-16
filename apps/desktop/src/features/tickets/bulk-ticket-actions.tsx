@@ -152,6 +152,11 @@ export function BulkActions({
   const groupedNames = new Set(
     vocabulary?.tags.filter((tag) => tag.group_id).map((tag) => tag.name),
   );
+  const freeTagsByName = new Map(
+    vocabulary?.tags
+      .filter((tag) => !tag.group_id)
+      .map((tag) => [tag.name, tag] as const) ?? [],
+  );
   const otherTags = [
     ...new Set([
       ...(vocabulary?.tags.filter((tag) => !tag.group_id).map((t) => t.name) ??
@@ -390,6 +395,7 @@ export function BulkActions({
               {otherTags.map((name) => {
                 const n = withTag(name);
                 const all = n === count;
+                const tag = freeTagsByName.get(name);
                 return (
                   <CheckboxItem
                     key={name}
@@ -408,7 +414,12 @@ export function BulkActions({
                           )
                     }
                   >
-                    <TagChoiceIcon />
+                    <TagChoiceIcon
+                      {...(tag && {
+                        color: tag.color,
+                        ...(tag.icon !== undefined && { icon: tag.icon }),
+                      })}
+                    />
                     {name}
                     {n > 0 && !all && (
                       <Meta>

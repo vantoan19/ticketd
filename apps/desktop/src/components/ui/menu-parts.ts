@@ -116,3 +116,35 @@ export const MenuPartsProvider = PartsContext.Provider;
 export function useMenuParts() {
   return React.use(PartsContext);
 }
+
+/**
+ * Decides where hairlines sit between menu groups (`separators[i]` is true
+ * when a hairline goes before group `i`). Hairlines divide non-empty groups
+ * while ensuring a single-row group only sits at the top or bottom: any
+ * 1-row middle group pairs with an adjacent middle singleton or merges into
+ * the preceding group.
+ */
+export function menuGroupSeparators(counts: readonly number[]): boolean[] {
+  const separators = counts.map(() => false);
+  const runs = counts
+    .map((count, index) => ({ count, start: index }))
+    .filter((group) => group.count > 0);
+  if (runs.length <= 1) return separators;
+  let i = 1;
+  while (i < runs.length - 1) {
+    if (runs[i]!.count === 1) {
+      if (i + 1 < runs.length - 1 && runs[i + 1]!.count === 1) {
+        runs[i]!.count += runs[i + 1]!.count;
+        runs.splice(i + 1, 1);
+        i += 1;
+      } else {
+        runs[i - 1]!.count += runs[i]!.count;
+        runs.splice(i, 1);
+      }
+    } else {
+      i += 1;
+    }
+  }
+  for (let r = 1; r < runs.length; r++) separators[runs[r]!.start] = true;
+  return separators;
+}

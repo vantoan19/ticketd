@@ -9,7 +9,7 @@ import {
   Trash2,
   Unlink,
 } from "lucide-react";
-import { useMenuParts } from "@/components/ui/menu-parts";
+import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 
 /**
  * What a file's menu can do. A row shows only when its handler is given: a
@@ -42,12 +42,34 @@ export function AttachmentActionRows({
   actions: AttachmentActions;
 }) {
   const { Item, Separator, Shortcut } = useMenuParts();
-  const change =
-    actions.rename || actions.replace || actions.restore || actions.download;
-  const copy = actions.copyLink || actions.exportFile;
-  const danger = actions.detach || actions.removeRemote || actions.purge;
+  const openCount = actions.onOpen ? 1 : 0;
+  const changeCount = [
+    actions.rename,
+    actions.replace,
+    actions.download,
+    actions.restore,
+  ].filter(Boolean).length;
+  const copyCount = [actions.copyLink, actions.exportFile].filter(
+    Boolean,
+  ).length;
+  const dangerCount = [
+    actions.detach,
+    actions.removeRemote,
+    actions.purge,
+  ].filter(Boolean).length;
   // A short menu (Open, Rename…, Restore) reads as one group.
-  const openApart = Boolean(actions.replace || copy);
+  const openApart = Boolean(actions.replace || copyCount > 0);
+  const sep = openApart
+    ? menuGroupSeparators([openCount, changeCount, copyCount, dangerCount])
+    : [
+        false,
+        false,
+        ...menuGroupSeparators([
+          openCount + changeCount,
+          copyCount,
+          dangerCount,
+        ]).slice(1),
+      ];
   return (
     <>
       {actions.onOpen && (
@@ -57,7 +79,7 @@ export function AttachmentActionRows({
           <Shortcut>↵</Shortcut>
         </Item>
       )}
-      {actions.onOpen && change && openApart && <Separator />}
+      {sep[1] && <Separator />}
       {actions.rename && (
         <Item onSelect={actions.rename}>
           <Pencil aria-hidden />
@@ -82,7 +104,7 @@ export function AttachmentActionRows({
           Restore
         </Item>
       )}
-      {(actions.onOpen || change) && copy && <Separator />}
+      {sep[2] && <Separator />}
       {actions.copyLink && (
         <Item onSelect={actions.copyLink}>
           <Link2 aria-hidden />
@@ -103,7 +125,7 @@ export function AttachmentActionRows({
           Export file
         </Item>
       )}
-      {(actions.onOpen || change || copy) && danger && <Separator />}
+      {sep[3] && <Separator />}
       {actions.detach && (
         <Item
           variant="destructive"

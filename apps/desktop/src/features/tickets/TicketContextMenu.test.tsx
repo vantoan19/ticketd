@@ -253,11 +253,12 @@ test("Smart Bulk: Tags lists the workspace's free tags with counts once the voca
   const user = userEvent.setup();
   saved["T-KQ1"] = ticket(1, { tags: ["bug", "docs"] });
   saved["T-KQ3"] = ticket(3, { status: "In review", tags: ["docs"] });
-  const free = (name: string) => ({
+  const free = (name: string, color = "neutral") => ({
     id: name,
     name,
     group_id: null,
-    color: "neutral",
+    color,
+    icon: null,
     description: null,
     usage_count: 1,
     document_usage_count: 0,
@@ -268,7 +269,7 @@ test("Smart Bulk: Tags lists the workspace's free tags with counts once the voca
     command === "ticket_tag_vocabulary"
       ? {
           groups: [],
-          tags: [free("bug"), free("docs"), free("feature")],
+          tags: [free("bug", "teal"), free("docs"), free("feature")],
           read_only: false,
         }
       : fallback(command, args),
@@ -280,6 +281,7 @@ test("Smart Bulk: Tags lists the workspace's free tags with counts once the voca
   expect(docs.getAttribute("aria-checked")).toBe("true");
   const bug = await screen.findByRole("menuitemcheckbox", { name: /^bug/ });
   expect(bug.textContent).toContain("1 of 2");
+  expect(bug.querySelector('[data-tag-color="teal"]')).toBeTruthy();
   expect(
     await screen.findByRole("menuitemcheckbox", { name: /^feature/ }),
   ).toBeTruthy();

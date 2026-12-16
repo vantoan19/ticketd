@@ -19,7 +19,7 @@ import {
   Unlink,
   X,
 } from "lucide-react";
-import { useMenuParts } from "@/components/ui/menu-parts";
+import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import type { ChatMenuActions } from "@/features/chats/chat-menu-actions";
 import { fileManagerName } from "@/lib/platform";
 
@@ -276,8 +276,11 @@ export function LinkChipRows({
   onRemove: (() => void) | undefined;
 }) {
   const { Item, Separator, Shortcut } = useMenuParts();
-  const open = onOpen || onOpenInAll;
-  const copy = reference || markdown;
+  const sep = menuGroupSeparators([
+    [onOpen, onOpenInAll].filter(Boolean).length,
+    [reference, markdown].filter(Boolean).length,
+    onRemove ? 1 : 0,
+  ]);
   return (
     <>
       {onOpen && (
@@ -293,7 +296,7 @@ export function LinkChipRows({
           Open in All tickets
         </Item>
       )}
-      {open && copy && <Separator />}
+      {sep[1] && <Separator />}
       {reference && (
         <Item onSelect={() => void actions.copy("Reference", reference)}>
           <Copy aria-hidden />
@@ -308,7 +311,7 @@ export function LinkChipRows({
       )}
       {onRemove && (
         <>
-          {(open || copy) && <Separator />}
+          {sep[2] && <Separator />}
           <Item variant="destructive" onSelect={onRemove}>
             <Unlink aria-hidden />
             Remove link
