@@ -8493,6 +8493,14 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
     assert_eq!(opened[1].session, SessionStart::New);
     assert_eq!(f.submits().len(), 1);
 
+    // Opening the new session can finish before the fallback notice commits.
+    eventually(|| {
+        !f.host.live()[&f.chat.id].saving
+            && f.items().iter().any(
+                |item| matches!(item, ChatItem::Notice(notice) if notice.text.contains("could not resume")),
+            )
+    })
+    .await;
     f.send("next input").await;
     let submits = f.submits();
     let texts = submits
