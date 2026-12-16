@@ -1,4 +1,5 @@
 import { RefreshCw } from "lucide-react";
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,20 +25,24 @@ import { sectionMeta } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { AgentUsageSummary } from "@/features/sync-status/AgentUsageSummary";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
+import "./agent-settings.css";
 
 /** Settings › Agents: the agents on this computer. */
 export function AgentsPage({ onOpen }: { onOpen: (id: string) => void }) {
   const { openPage } = useSettingsState();
   const { checks, checkAgain } = useAgentChecks();
   return (
-    <SettingsPage {...sectionMeta("agents")}>
+    <SettingsPage
+      {...sectionMeta("agents")}
+      lede="See which agents can run Chats on this computer."
+    >
       <SettingsSection
         title="On this computer"
         actions={
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="quiet"
             disabled={checks.forcing}
             onClick={checkAgain}
           >
@@ -45,20 +50,20 @@ export function AgentsPage({ onOpen }: { onOpen: (id: string) => void }) {
             {checks.forcing ? "Refreshing…" : "Force refresh"}
           </Button>
         }
-        caption={
-          <>
-            To let them use ticketd in their own terminal, see{" "}
-            <SettingsLink onClick={() => openPage("agent-skills")}>
-              Agent skills
-            </SettingsLink>
-            .
-          </>
-        }
       >
         <CheckedAgents
           checks={checks}
           checkAgain={checkAgain}
           onOpen={onOpen}
+          footer={
+            <>
+              To use ticketd from an agent’s terminal, see{" "}
+              <SettingsLink onClick={() => openPage("agent-skills")}>
+                Agent skills
+              </SettingsLink>
+              .
+            </>
+          }
         />
       </SettingsSection>
     </SettingsPage>
@@ -93,10 +98,12 @@ function CheckedAgents({
   checks,
   checkAgain,
   onOpen,
+  footer,
 }: {
   checks: AgentChecks;
   checkAgain: () => void;
   onOpen: (id: string) => void;
+  footer: ReactNode;
 }) {
   const usage = useAgentUsage(checks.harnesses, false);
   if (checks.phase === "failed" && checks.harnesses.length === 0)
@@ -109,7 +116,7 @@ function CheckedAgents({
     );
   const first = checks.harnesses.length === 0;
   return (
-    <SettingsList>
+    <SettingsList className="agent-settings-list">
       {first ? (
         <div role="status" aria-label="Checking the agents">
           <SettingsRow leading={<SettingsRowTile>{null}</SettingsRowTile>}>
@@ -124,11 +131,14 @@ function CheckedAgents({
               key={agent.id}
               agent={agent}
               usage={
-                <AgentUsageSummary
-                  agent={agent}
-                  reading={usage.reading(agent)}
-                  now={usage.now}
-                />
+                agent.usable &&
+                agent.supports_usage && (
+                  <AgentUsageSummary
+                    agent={agent}
+                    reading={usage.reading(agent)}
+                    now={usage.now}
+                  />
+                )
               }
               onOpen={onOpen}
               onCheckAgain={checkAgain}
@@ -136,10 +146,7 @@ function CheckedAgents({
           ))}
         </div>
       )}
-      <SettingsListFooter>
-        Each agent keeps its own sign-in. ticketd never sees your passwords or
-        keys.
-      </SettingsListFooter>
+      <SettingsListFooter>{footer}</SettingsListFooter>
     </SettingsList>
   );
 }
@@ -153,15 +160,18 @@ function AgentRow({
   agent: HarnessStatus;
   onOpen: (id: string) => void;
   onCheckAgain: () => void;
-  usage: React.ReactNode;
+  usage: ReactNode;
 }) {
   const line = agentLine(agent);
   const description =
     agent.id === "codex" && agent.status === "not_signed_in"
       ? "Open Codex settings to sign in."
-      : line.description;
+      : agent.id === "codex" && agent.status === "ready"
+        ? "System login"
+        : line.description;
   return (
     <SettingsRow
+      className="agent-overview-row"
       role="listitem"
       leading={
         <AgentTile
@@ -171,18 +181,17 @@ function AgentRow({
           dim={agent.status === "not_installed"}
         />
       }
-      title={agent.name}
-      description={
+      title={
         <>
-          {description}
-          {agent.usable && (
-            <>
-              <br />
-              {usage}
-            </>
+          {agent.name}
+          {agent.id === "codex" && usage && (
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              System login
+            </span>
           )}
         </>
       }
+      description={usage || description}
       onOpen={() => onOpen(agent.id)}
       openLabel={`Open ${agent.name}`}
       trailing={

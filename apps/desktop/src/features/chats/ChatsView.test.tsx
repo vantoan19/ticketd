@@ -5533,6 +5533,9 @@ test("New Chat picks a named Codex account while System login is signed out", as
     description: /Default.*Not signed in/,
   });
   expect(system.getAttribute("aria-checked")).toBe("true");
+  expect(within(system).getByText("Default").getAttribute("data-slot")).toBe(
+    "badge",
+  );
   expect(
     await screen.findByRole("menuitemradio", { name: "Personal" }),
   ).toBeTruthy();
@@ -5542,6 +5545,7 @@ test("New Chat picks a named Codex account while System login is signed out", as
     name: "Account: Work",
   });
   await waitFor(() => expect(document.activeElement).toBe(workPicker));
+  expect(button("Force refresh")).toBeTruthy();
   type("Use the Work profile", "Describe a task or ask a question");
   act(() => {
     pushReadiness?.({
@@ -5650,6 +5654,7 @@ test("New Chat offers the default account and leaves an existing Chat's account 
 });
 
 test("a saved Chat recovers its original account and refocuses its draft", async () => {
+  const user = userEvent.setup();
   const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
   let ready = false;
   const signIn = vi.fn(async () => {
@@ -5674,7 +5679,15 @@ test("a saved Chat recovers its original account and refocuses its draft", async
   fireEvent.change(draft, { target: { value: "Keep my next question" } });
   expect(await screen.findByText("Work needs sign-in")).toBeTruthy();
   expect(screen.getAllByText("Prior response").length).toBeGreaterThan(0);
-  fireEvent.click(button("Sign in again"));
+  const notice = within(screen.getByRole("alert"));
+  const signInAgain = notice.getByRole("button", { name: "Sign in again" });
+  signInAgain.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(
+    notice.getByRole("button", { name: "New Chat" }),
+  );
+  await user.tab({ shift: true });
+  await user.keyboard("{Enter}");
   await waitFor(() => expect(document.activeElement).toBe(draft));
   expect((draft as HTMLTextAreaElement).value).toBe("Keep my next question");
   expect(signIn).toHaveBeenCalledWith(

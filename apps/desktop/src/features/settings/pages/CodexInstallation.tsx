@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
-import { Monitor } from "lucide-react";
+import { Download, Monitor } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { PathText } from "@/components/ui/path-text";
 import { StatusLabel } from "@/components/ui/status-label";
 import type { HarnessStatus } from "@/features/chats/client";
-import { agentLine, plainMessage } from "@/features/settings/agents";
+import {
+  agentLine,
+  isInstalled,
+  plainMessage,
+} from "@/features/settings/agents";
 import {
   SettingsList,
   SettingsListFooter,
@@ -70,14 +74,18 @@ export function CodexInstallation({
   }, [path, version, check]);
 
   const supported = Boolean(info?.recommended_version);
-  const compatible = Boolean(agent.path && agent.status !== "incompatible");
+  const compatible = Boolean(
+    path && isInstalled(agent) && agent.status !== "unknown",
+  );
   const detected = Boolean(agent.path || agent.version);
   const canInstall =
     supported &&
     (agent.status === "not_installed" || agent.status === "incompatible");
+  const offerInstall =
+    canInstall && action.status !== "working" && action.status !== "installed";
   const managed = Boolean(path && path === info?.managed_executable);
   const source = !info
-    ? "Installation source unknown"
+    ? undefined
     : managed
       ? "Managed by ticketd"
       : "System installation";
@@ -127,26 +135,53 @@ export function CodexInstallation({
 
   return (
     <SettingsSection title="Installation" focusTarget>
-      <SettingsList>
+      <SettingsList className="agent-settings-list">
         <SettingsRow
+          className="codex-installation-row"
           leading={
             <SettingsRowTile>
-              <Monitor />
+              {canInstall ? <Download /> : <Monitor />}
             </SettingsRowTile>
           }
           title={
             detected ? (
               <>
-                Codex{" "}
-                <span className="cli-code">
-                  {agent.version ?? "Version unknown"}
-                </span>
+                Codex
+                {version && (
+                  <>
+                    {" "}
+                    <span className="cli-code">{version}</span>
+                  </>
+                )}
               </>
+            ) : agent.status === "not_installed" ? (
+              "Codex isn’t installed"
             ) : (
               line.label
             )
           }
-          description={detected ? source : plainMessage(agent)}
+          description={
+            canInstall
+              ? detected
+                ? "Install a separate copy for ticketd. Your system copy stays in place."
+                : "Install the recommended version for this computer."
+              : detected
+                ? (source ?? plainMessage(agent))
+                : plainMessage(agent)
+          }
+          trailing={
+            offerInstall && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => install("install")}
+              >
+                {action.status === "failed"
+                  ? "Retry installation"
+                  : "Install Codex"}
+              </Button>
+            )
+          }
           detail={
             detected && (
               <StatusLabel
@@ -159,7 +194,7 @@ export function CodexInstallation({
           }
         />
         {agent.path && (
-          <dl className="cli-details">
+          <dl className="cli-details codex-installation-path">
             <dt>Path</dt>
             <dd>
               <span className="cli-path">
@@ -173,7 +208,7 @@ export function CodexInstallation({
             actions={
               <Button
                 type="button"
-                variant="outline"
+                variant="paper"
                 size="sm"
                 disabled={
                   action.stage !== "downloading" && action.stage !== "verifying"
@@ -207,7 +242,7 @@ export function CodexInstallation({
             actions={
               <Button
                 type="button"
-                variant="outline"
+                variant="paper"
                 size="sm"
                 onClick={checkAgain}
               >
@@ -220,15 +255,8 @@ export function CodexInstallation({
         ) : canInstall ? (
           <SettingsListFooter
             actions={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => install("install")}
-              >
-                {action.status === "failed"
-                  ? "Retry installation"
-                  : "Install Codex"}
+              <Button type="button" variant="paper" size="sm" onClick={recheck}>
+                Check again
               </Button>
             }
           >
@@ -237,10 +265,7 @@ export function CodexInstallation({
             ) : action.status === "canceled" ? (
               <span role="status">Installation canceled.</span>
             ) : (
-              <>
-                Install the recommended OpenAI release,{" "}
-                {info?.recommended_version}.
-              </>
+              <>Recommended · Codex {info?.recommended_version}</>
             )}
           </SettingsListFooter>
         ) : detected || agent.status === "unknown" ? (
@@ -287,7 +312,7 @@ function CodexUpdateFooter({
         info !== undefined && (
           <Button
             type="button"
-            variant="outline"
+            variant="paper"
             size="sm"
             onClick={canUpdate ? update : checkAgain}
           >

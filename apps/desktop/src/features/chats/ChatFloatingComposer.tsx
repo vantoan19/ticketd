@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { UserRound } from "lucide-react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ContextCount } from "@/features/chats/ChatContext";
 import { Composer } from "@/features/chats/Composer";
@@ -311,8 +312,11 @@ export function FloatingComposerPill({
         })}
       />
       {codex && (
-        <span className="chat-fine wrap-anywhere">
-          Account: {chat.codex_account?.name ?? "System login"}
+        <span className="chat-fine inline-flex min-w-0 items-center gap-2 px-1">
+          <UserRound size={14} aria-hidden className="shrink-0" />
+          <span className="wrap-anywhere">
+            Account: {chat.codex_account?.name ?? "System login"}
+          </span>
         </span>
       )}
     </div>

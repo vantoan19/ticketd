@@ -34,8 +34,10 @@ import {
   Maximize2,
   UserRound,
   Minimize2,
+  RefreshCw,
   X,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -163,7 +165,7 @@ export function NewChat({
   crumb?: ReactNode;
 }) {
   const client = useChatClient();
-  const systemUsageId = useId();
+  const accountUsageId = useId();
   const [accountsOpen, setAccountsOpen] = useState(false);
   const beside = useContext(BesideTicket) !== null;
   const draft = draftOf(client, NEW_CHAT);
@@ -1064,7 +1066,7 @@ export function NewChat({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="start"
-                    className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
+                    className="w-76 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
                   >
                     <DropdownMenuLabel>Codex account</DropdownMenuLabel>
                     <DropdownMenuRadioGroup
@@ -1074,76 +1076,61 @@ export function NewChat({
                         setAccountPick(id === "system" ? null : id);
                       }}
                     >
-                      <DropdownMenuRadioItem
-                        value="system"
-                        textValue="System login"
-                        aria-label="System login"
-                        aria-describedby={
-                          defaultAccount === null
-                            ? `${systemUsageId}-default ${systemUsageId}-system`
-                            : `${systemUsageId}-system`
-                        }
-                      >
-                        <div className="flex min-w-0 flex-col gap-1">
-                          <span className="flex flex-wrap items-center gap-2">
-                            System login
-                            {defaultAccount === null && (
-                              <span
-                                className="chat-fine"
-                                id={`${systemUsageId}-default`}
-                              >
-                                Default
-                              </span>
-                            )}
-                          </span>
-                          <span id={`${systemUsageId}-system`}>
-                            <CodexAccountUsage
-                              agent={harness}
-                              usage={usage}
-                              model={pick.model ?? null}
-                            />
-                          </span>
-                        </div>
-                      </DropdownMenuRadioItem>
-                      {accounts.map((account) => (
-                        <DropdownMenuRadioItem
-                          key={account.id}
-                          value={account.id}
-                          textValue={account.name}
-                          aria-label={account.name}
-                          aria-describedby={
-                            defaultAccount === account.id
-                              ? `${systemUsageId}-${account.id}-default ${systemUsageId}-${account.id}`
-                              : `${systemUsageId}-${account.id}`
-                          }
-                        >
-                          <div className="flex min-w-0 flex-col gap-1">
-                            <span className="flex flex-wrap items-center gap-2">
-                              <span className="min-w-0 wrap-anywhere">
-                                {account.name}
-                              </span>
-                              {defaultAccount === account.id && (
-                                <span
-                                  className="chat-fine"
-                                  id={`${systemUsageId}-${account.id}-default`}
-                                >
-                                  Default
+                      {[null, ...accounts].map((account) => {
+                        const key = account?.id ?? "system";
+                        const name = account?.name ?? "System login";
+                        const isDefault =
+                          defaultAccount === (account?.id ?? null);
+                        const usageId = `${accountUsageId}-${key}`;
+                        return (
+                          <DropdownMenuRadioItem
+                            key={key}
+                            value={key}
+                            textValue={name}
+                            aria-label={name}
+                            aria-describedby={
+                              isDefault
+                                ? `${usageId}-default ${usageId}`
+                                : usageId
+                            }
+                          >
+                            <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="min-w-0 wrap-anywhere">
+                                  {name}
                                 </span>
-                              )}
-                            </span>
-                            <span id={`${systemUsageId}-${account.id}`}>
-                              <CodexAccountUsage
-                                agent={namedAccountAgent(
-                                  account.id,
-                                  profileReadiness,
+                                {isDefault && (
+                                  <Badge
+                                    variant="filled"
+                                    size="sm"
+                                    id={`${usageId}-default`}
+                                  >
+                                    Default
+                                  </Badge>
                                 )}
-                                usage={usage}
-                                model={pick.model ?? null}
-                              />
-                            </span>
-                          </div>
-                        </DropdownMenuRadioItem>
-                      ))}
+                              </span>
+                              <span
+                                className="chat-fine contents wrap-anywhere"
+                                id={usageId}
+                              >
+                                <CodexAccountUsage
+                                  picker
+                                  agent={
+                                    account
+                                      ? namedAccountAgent(
+                                          account.id,
+                                          profileReadiness,
+                                        )
+                                      : harness
+                                  }
+                                  usage={usage}
+                                  model={pick.model ?? null}
+                                />
+                              </span>
+                            </div>
+                          </DropdownMenuRadioItem>
+                        );
+                      })}
                     </DropdownMenuRadioGroup>
                     {goToSettings && (
                       <>
@@ -1218,7 +1205,10 @@ export function NewChat({
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
             {found.length > 0 && (
-              <div className="chat-fine flex flex-wrap items-center gap-2">
+              <div
+                className="chat-fine flex items-center gap-2 aria-hidden:invisible"
+                aria-hidden={accountsOpen}
+              >
                 {accountId && (
                   <>
                     <CodexAccountUsage
@@ -1246,15 +1236,22 @@ export function NewChat({
                     model={pick.model ?? null}
                   />
                 )}
-                <Button
+                <IconButton
                   type="button"
-                  variant="ghost"
-                  size="compact"
+                  label={checks.forcing ? "Refreshing…" : "Force refresh"}
+                  size="icon-compact"
                   disabled={checks.forcing}
                   onClick={checkAgain}
                 >
-                  {checks.forcing ? "Refreshing…" : "Force refresh"}
-                </Button>
+                  {checks.forcing ? (
+                    <LoaderCircle
+                      aria-hidden
+                      className="motion-safe:animate-spin"
+                    />
+                  ) : (
+                    <RefreshCw aria-hidden />
+                  )}
+                </IconButton>
               </div>
             )}
             {typed.trim() === "" && !saving && !harnessProblem && (

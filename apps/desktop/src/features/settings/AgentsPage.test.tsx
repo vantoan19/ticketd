@@ -256,7 +256,7 @@ test("Agents links to Agent skills", async () => {
   expect(screen.queryByText("Experimental")).toBeNull();
   fireEvent.click(
     within(
-      screen.getByText(/To let them use ticketd in their own terminal/),
+      screen.getByText(/To use ticketd from an agent’s terminal/),
     ).getByRole("button", {
       name: "Agent skills",
     }),
@@ -290,11 +290,6 @@ test("Agents checks sign-in and shows each agent’s readiness", async () => {
   expect(
     within(row("Claude Code")).queryByRole("button", { name: /Copy command/ }),
   ).toBeNull();
-  expect(
-    screen.getByText(
-      "Each agent keeps its own sign-in. ticketd never sees your passwords or keys.",
-    ),
-  ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open Claude Code" })).toBeTruthy();
 });
 
@@ -487,13 +482,28 @@ test("Escape and the breadcrumb return from an opened agent", async () => {
   ).toBeTruthy();
 });
 
-test("Codex Settings shows the default account name literally", async () => {
+test("Codex Settings names the default account and describes its own model and effort", async () => {
   const client = spied();
   const account = { id: "work", name: "Studio `North`" };
   client.codexAccounts = async () => [account];
   client.codexDefaultAccount = async () => account.id;
+  const systemOptions = await client.harnessOptions("codex");
+  vi.mocked(client.harnessOptions).mockImplementation(async (_, id) =>
+    id === account.id
+      ? {
+          ...systemOptions,
+          models: systemOptions.models.map((model) => ({
+            ...model,
+            label: "GPT-6.2-Sol",
+          })),
+        }
+      : systemOptions,
+  );
   render(<Settings client={client} initial="agent:codex" />);
-  await screen.findByText(`New Chats use ${account.name}`);
+  await screen.findByText(
+    `New Chats use ${account.name} · GPT-6.2-Sol · Medium effort`,
+  );
+  expect(screen.queryByText(/New Chats use System login/)).toBeNull();
 });
 
 test("Codex Settings offers browser sign-in for the system account", async () => {
@@ -641,7 +651,12 @@ test("Codex installation can be canceled, retried after a failure, and checked a
     return null;
   });
   render(<Settings client={client} initial="agent:codex" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Install Codex" }));
+  const install = await screen.findByRole("button", { name: "Install Codex" });
+  expect(screen.getByText("Codex isn’t installed")).toBeTruthy();
+  expect(screen.getByText(/Recommended · Codex 0\.169\.0/)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Accounts" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open New Chat" })).toBeNull();
+  fireEvent.click(install);
   await screen.findByText("Downloading Codex…");
   fireEvent.click(screen.getByRole("button", { name: "Cancel installation" }));
   await screen.findByText("Installation canceled.");

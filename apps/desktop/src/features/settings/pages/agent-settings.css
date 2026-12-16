@@ -1,0 +1,78 @@
+.settings-page-column > .settings-page-header:has(.codex-chat-start) {
+  flex-wrap: nowrap;
+}
+
+.agent-settings-list > .settings-list-footer {
+  background: var(--recessed);
+}
+
+.codex-account-row,
+.codex-installation-row,
+.agent-overview-row {
+  column-gap: 16px;
+}
+
+.codex-account-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.codex-account-row > .settings-list-row-main {
+  min-width: 7rem;
+}
+
+.codex-account-row > .settings-list-row-trailing {
+  margin-inline-start: auto;
+}
+
+.cli-details.codex-installation-path {
+  grid-template-columns: 98px minmax(0, 1fr);
+}
+
+@media (min-width: 768px) {
+  .settings-page-header:has(.codex-chat-start) > [data-slot="icon-tile"] {
+    align-self: center;
+  }
+}
+
+@media (max-width: 767px) {
+  .settings-page-header:has(.codex-chat-start) {
+    column-gap: 10px;
+  }
+
+  .settings-page-lede:has(.codex-chat-start) {
+    text-wrap: wrap;
+  }
+
+  .codex-account-row > [data-slot="icon-tile"] {
+    display: none;
+  }
+
+  .codex-account-row,
+  .codex-installation-row {
+    padding-inline: 12px;
+  }
+
+  .cli-details.codex-installation-path {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .codex-installation-path > dt {
+    padding: 12px 12px 2px;
+  }
+
+  .codex-installation-path > dd {
+    padding: 0 12px 12px;
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 419px) {
+  .settings-page-column > .settings-page-header:has(.codex-chat-start) {
+    flex-wrap: wrap;
+  }
+
+  .settings-page-header:has(.codex-chat-start) > .settings-page-heading {
+    flex: 1 1 70%;
+  }
+}

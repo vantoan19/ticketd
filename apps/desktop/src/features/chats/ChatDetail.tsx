@@ -26,6 +26,7 @@ import {
   PanelRight,
   Search,
   Trash2,
+  UserRound,
   X,
 } from "lucide-react";
 import { cn } from "cn";
@@ -786,28 +787,23 @@ function Conversation({
     messageBox.current?.focus({ preventScroll: true });
   });
   const accountNotice = recoverAccount && (
-    <Alert flat tone="attention" className="wrap-anywhere">
-      <AlertTitle>
-        {accountMissing
-          ? `${accountName} was removed`
-          : `${accountName} needs sign-in`}
-      </AlertTitle>
-      <AlertDescription>
-        {recovery.phase !== "idle" && recovery.phase !== "signed_in"
-          ? codexSignInFeedback[recovery.phase]
-          : accountMissing
-            ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
-            : `Sign in to ${accountName} to continue. Your draft stays here.`}
-      </AlertDescription>
-      <AlertActions
-        leading={
-          onNewChat && (
-            <Button type="button" size="sm" variant="ghost" onClick={onNewChat}>
-              New Chat
-            </Button>
-          )
-        }
-      >
+    <Alert presentation="callout" size="compact" data-chat-account-recovery="">
+      <div className="chat-account-recovery-copy wrap-anywhere">
+        <AlertTitle>
+          <StatusDot tone="attention" size={7} />
+          {accountMissing
+            ? `${accountName} was removed`
+            : `${accountName} needs sign-in`}
+        </AlertTitle>
+        <AlertDescription>
+          {recovery.phase !== "idle" && recovery.phase !== "signed_in"
+            ? codexSignInFeedback[recovery.phase]
+            : accountMissing
+              ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
+              : `Sign in to ${accountName} to continue. Your draft stays here.`}
+        </AlertDescription>
+      </div>
+      <AlertActions>
         {!accountMissing && (
           <Button
             type="button"
@@ -824,6 +820,16 @@ function Conversation({
               : recovery.phase === "idle" || recovery.phase === "signed_in"
                 ? "Sign in again"
                 : "Retry sign-in"}
+          </Button>
+        )}
+        {onNewChat && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost-foreground"
+            onClick={onNewChat}
+          >
+            New Chat
           </Button>
         )}
       </AlertActions>
@@ -1630,7 +1636,6 @@ function Conversation({
                     folderPicker={folderPicker}
                   />
                 )}
-                {accountNotice}
                 <ActivityDock
                   chat={chat}
                   showQueue={false}
@@ -1671,6 +1676,7 @@ function Conversation({
                   }
                   onLeave={() => messageBox.current?.focus()}
                 />
+                {accountNotice}
               </DockSlot>
               <Composer
                 retryRef={retrySend}
@@ -1827,8 +1833,14 @@ function Conversation({
                 const whisper: ReactNode[] = [];
                 if (chat.harness.id === "codex") {
                   whisper.push(
-                    <span key="account" className="chat-fine wrap-anywhere">
-                      Account: {chat.codex_account?.name ?? "System login"}
+                    <span
+                      key="account"
+                      className="chat-fine inline-flex min-w-0 items-center gap-2 px-1"
+                    >
+                      <UserRound size={14} aria-hidden className="shrink-0" />
+                      <span className="wrap-anywhere">
+                        Account: {chat.codex_account?.name ?? "System login"}
+                      </span>
                     </span>,
                   );
                 }

@@ -53,6 +53,10 @@ test("shows the tightest applicable window and expires it at its reset", async (
     />,
   );
   expect(screen.getByText(/Weekly · 25% used · 75% remaining/)).toBeTruthy();
+  expect(screen.getByText(/^Read just now/)).toBeTruthy();
+  expect(
+    screen.getByText(/Weekly/).closest("[data-slot=status-label]"),
+  ).toBeNull();
   expect(screen.queryByText(/reported limit reached/i)).toBeNull();
 
   rerender(
@@ -67,6 +71,9 @@ test("shows the tightest applicable window and expires it at its reset", async (
     screen.getByText(/Special \(special-v1\) · 100% used · 0% remaining/),
   ).toBeTruthy();
   expect(screen.getByText(/last read/i)).toBeTruthy();
+  expect(
+    screen.getByText(/Special/).closest("[data-slot=status-label]"),
+  ).toBeTruthy();
 
   rerender(
     <AgentUsageSummary
@@ -88,6 +95,27 @@ test("shows the tightest applicable window and expires it at its reset", async (
     />,
   );
   expect(screen.getByText("No current usage reading")).toBeTruthy();
+});
+
+test("keeps the selected limit, age and reset together beside the remaining quota in the picker", async () => {
+  const { container } = render(
+    <AgentUsageSummary
+      agent={await readyAgent()}
+      reading={reading}
+      model="special-v1"
+      now={(whenRead + 185) * 1000}
+      picker
+    />,
+  );
+  expect(
+    screen.getByText("0% left").closest("[data-slot=status-label]"),
+  ).toBeTruthy();
+  expect(container.textContent).toContain("0% left Special");
+  expect(
+    screen.getByText(
+      /Special \(special-v1\) · 100% used · Last read 3 min ago · Resets/,
+    ),
+  ).toBeTruthy();
 });
 
 test("does not treat an unscoped exhausted window as a saved Chat problem", async () => {

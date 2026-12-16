@@ -47,15 +47,21 @@ export function CodexAccountUsage({
   agent,
   usage,
   model,
+  picker = false,
 }: {
   agent: HarnessStatus | undefined;
   usage: ReturnType<typeof useAgentUsage>;
   model?: string | null | undefined;
+  picker?: boolean;
 }) {
   if (!agent) return <>Sign-in not checked</>;
   if (agent.status !== "ready") {
     const line = agentLine(agent);
-    return <StatusLabel tone={line.tone}>{line.label}</StatusLabel>;
+    return (
+      <StatusLabel tone={line.tone} size="caption">
+        {line.label}
+      </StatusLabel>
+    );
   }
   return (
     <AgentUsageSummary
@@ -63,6 +69,7 @@ export function CodexAccountUsage({
       reading={usage.reading(agent)}
       now={usage.now}
       model={model}
+      picker={picker}
     />
   );
 }
@@ -73,12 +80,14 @@ export function AgentUsageSummary({
   now,
   model,
   problemsOnly = false,
+  picker = false,
 }: {
   agent: HarnessStatus;
   reading: UsageReading | undefined;
   now: number;
   model?: string | null | undefined;
   problemsOnly?: boolean;
+  picker?: boolean;
 }) {
   const online = useUsageOnline();
   if (!agent.usable) {
@@ -148,21 +157,55 @@ export function AgentUsageSummary({
     scope === "account"
       ? selected.label
       : `${selected.label}${scope ? ` (${scope.model ?? "model limit"})` : " (scope unknown)"}`;
+  const stale = now - readAt * 1000 >= USAGE_FRESH_MS;
+  const resetText = reset
+    ? `Resets ${reset.today && !picker ? "at " : ""}${reset.localTime}`
+    : "Reset time unavailable";
+  const issue = !online ? " · Offline" : failure && " · Couldn’t refresh usage";
+  if (picker) {
+    const left = `${remaining}% left`;
+    return (
+      <>
+        <span className="ml-auto">
+          {selected.used_percent >= 80 ? (
+            <StatusLabel tone="attention" size="caption">
+              {left}
+            </StatusLabel>
+          ) : (
+            left
+          )}
+        </span>{" "}
+        <span className="basis-full wrap-anywhere">
+          {subject} · {used}% used · {stale && "Last read "}
+          {age} · {resetText}
+          {issue}
+        </span>
+      </>
+    );
+  }
+  const capacity = (
+    <span className="min-w-0 wrap-anywhere">
+      {selected.used_percent === 100 && "Reported limit reached · "}
+      {subject} · {used}% used · {remaining}% remaining
+    </span>
+  );
   return (
-    <StatusLabel
-      tone={selected.used_percent >= 80 ? "attention" : "neutral"}
-      size="caption"
-      className="min-w-0 items-start whitespace-normal [&>[data-slot=status-dot]]:mt-1"
-    >
+    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+      {selected.used_percent >= 80 ? (
+        <StatusLabel
+          tone="attention"
+          size="caption"
+          className="min-w-0 items-start whitespace-normal [&>[data-slot=status-dot]]:mt-1"
+        >
+          {capacity}
+        </StatusLabel>
+      ) : (
+        capacity
+      )}{" "}
       <span className="min-w-0 wrap-anywhere">
-        {selected.used_percent === 100 && "Reported limit reached · "}
-        {subject} · {used}% used · {remaining}% remaining ·{" "}
-        {now - readAt * 1000 >= USAGE_FRESH_MS ? "Last read" : "Read"} {age}
-        {reset
-          ? ` · Resets ${reset.today ? "at " : ""}${reset.localTime}`
-          : " · Reset time unavailable"}
-        {!online ? " · Offline" : failure && " · Couldn’t refresh usage"}
+        {stale ? "Last read" : "Read"} {age} · {resetText}
+        {issue}
       </span>
-    </StatusLabel>
+    </span>
   );
 }

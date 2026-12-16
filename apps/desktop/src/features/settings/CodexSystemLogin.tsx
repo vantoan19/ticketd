@@ -43,8 +43,6 @@ import {
 } from "./layout/SettingsList";
 import { SettingsSection } from "./layout/SettingsSection";
 
-const accountRowLayout =
-  "flex-wrap [&>.settings-list-row-main]:min-w-28 [&>.settings-list-row-trailing]:ml-auto";
 const namedAccountFeedback = {
   ...feedback,
   verification_failed:
@@ -59,7 +57,7 @@ export function CodexSystemLogin({
 }: {
   agent: HarnessStatus | undefined;
   checkAgain: () => void | Promise<void>;
-  onDefaultChange?: (name: string | null) => void;
+  onDefaultChange?: (account: CodexAccount | null | undefined) => void;
   usage?: React.ReactNode;
 }) {
   const client = useChatClient();
@@ -129,11 +127,14 @@ export function CodexSystemLogin({
     };
   }, [client, installed]);
 
-  const defaultName =
-    accounts.find((account) => account.id === defaultAccount)?.name ?? null;
+  const defaultProfile =
+    accounts.find((account) => account.id === defaultAccount) ?? null;
   useEffect(
-    () => onDefaultChange?.(defaultName),
-    [defaultName, onDefaultChange],
+    () =>
+      onDefaultChange?.(
+        defaultAccount === undefined ? undefined : defaultProfile,
+      ),
+    [defaultAccount, defaultProfile, onDefaultChange],
   );
 
   async function chooseDefault(account: CodexAccount | null) {
@@ -204,7 +205,11 @@ export function CodexSystemLogin({
   const retry = !busy && phase !== "idle" && (phase !== "signed_in" || !ready);
   const message =
     phase === "idle" || (phase === "signed_in" && ready)
-      ? "Uses your Codex login on this computer."
+      ? ready && usage
+        ? null
+        : agent?.status === "not_signed_in"
+          ? "Continue in your browser to use Codex."
+          : "Uses your Codex login on this computer."
       : feedback[phase];
   const button = busy
     ? phase === "checking"
@@ -259,9 +264,9 @@ export function CodexSystemLogin({
         </Button>
       }
     >
-      <SettingsList>
+      <SettingsList className="agent-settings-list">
         <SettingsRow
-          className={accountRowLayout}
+          className="codex-account-row"
           leading={
             <SettingsRowTile>
               <UserRound />
@@ -273,17 +278,7 @@ export function CodexSystemLogin({
               isDefault={defaultAccount === null}
             />
           }
-          description={
-            <>
-              <span role="status">{message}</span>
-              {ready && usage && (
-                <>
-                  <br />
-                  {usage}
-                </>
-              )}
-            </>
-          }
+          description={message ? <span role="status">{message}</span> : usage}
           detail={
             <StatusLabel
               size="caption"
@@ -301,7 +296,11 @@ export function CodexSystemLogin({
               {!systemMenu && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant={
+                    button === "Sign in" && !defaultAccount
+                      ? "default"
+                      : "outline"
+                  }
                   size="sm"
                   disabled={busy && !canCancel}
                   onClick={(event) => {
@@ -419,7 +418,11 @@ function AccountTitle({
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <span className="min-w-0 wrap-anywhere">{name}</span>
-      {isDefault && <Badge size="sm">Default</Badge>}
+      {isDefault && (
+        <Badge variant="filled" size="sm">
+          Default
+        </Badge>
+      )}
     </span>
   );
 }
@@ -496,7 +499,7 @@ function NamedCodexAccount({
   }
   return (
     <SettingsRow
-      className={accountRowLayout}
+      className="codex-account-row"
       leading={
         <SettingsRowTile>
           <UserRound aria-hidden />
