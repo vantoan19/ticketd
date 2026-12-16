@@ -4,6 +4,7 @@ import { z } from "zod";
 const installationSchema = z.object({
   recommended_version: z.string().nullable(),
   managed_executable: z.string().nullable(),
+  named_fallback: z.boolean().default(false),
   update: z.discriminatedUnion("status", [
     z.object({ status: z.literal("available"), version: z.string() }),
     z.object({ status: z.literal("current") }),

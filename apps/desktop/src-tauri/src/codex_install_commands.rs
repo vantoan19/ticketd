@@ -3,7 +3,8 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{State, ipc::Channel};
 use ticketd_chat_host::{
-    CodexAdapter, CodexInstallError, CodexInstallStage, CodexUpdate, ManagedCodex,
+    CodexAdapter, CodexInstallError, CodexInstallStage, CodexUpdate, HarnessAdapter, Inspection,
+    Installations, ManagedCodex,
 };
 use tokio::sync::watch;
 
@@ -25,20 +26,36 @@ impl Drop for InstallGuard {
 pub struct CodexInstallation {
     recommended_version: Option<&'static str>,
     managed_executable: Option<String>,
+    named_fallback: bool,
     update: CodexUpdate,
 }
 
 #[tauri::command]
-pub fn codex_installation(installed_version: Option<String>) -> CodexInstallation {
+pub async fn codex_installation(installed_version: Option<String>) -> CodexInstallation {
     let managed = ManagedCodex::local();
+    let recommended_version = managed
+        .as_ref()
+        .and_then(|_| ManagedCodex::recommended_version());
+    let managed_executable = managed.and_then(|managed| managed.active());
+    let mut named_fallback = false;
+    let mut update = ManagedCodex::check_update(installed_version.as_deref());
+    if installed_version.is_some()
+        && let Some(Installations {
+            system: Inspection::Installed { executable, .. },
+            named: Inspection::Incompatible { version, .. },
+        }) = CodexAdapter::new().inspect_installation().await
+        && managed_executable.as_ref() != Some(&executable)
+    {
+        named_fallback = true;
+        if managed_executable.is_some() {
+            update = ManagedCodex::check_update(version.as_deref());
+        }
+    }
     CodexInstallation {
-        recommended_version: managed
-            .as_ref()
-            .and_then(|_| ManagedCodex::recommended_version()),
-        managed_executable: managed
-            .and_then(|managed| managed.active())
-            .map(|path| path.display().to_string()),
-        update: ManagedCodex::check_update(installed_version.as_deref()),
+        recommended_version,
+        managed_executable: managed_executable.map(|path| path.display().to_string()),
+        named_fallback,
+        update,
     }
 }
 

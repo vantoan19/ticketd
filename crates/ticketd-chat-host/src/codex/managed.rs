@@ -112,13 +112,11 @@ pub enum InstallError {
     NoLocalFolder,
     #[error("The installation was canceled.")]
     Canceled,
-    #[error(
-        "The selected Codex installation is managed outside ticketd. Check the installation and try again."
-    )]
+    #[error("No ticketd-managed Codex installation is available to update.")]
     UnmanagedUpdate,
-    #[error("No compatible update is available for the selected Codex installation.")]
+    #[error("No compatible update is available for the managed Codex installation.")]
     NoUpdate,
-    #[error("Couldn’t check the installed Codex version. Check the installation and try again.")]
+    #[error("Couldn’t check the managed Codex version. Check the installation and try again.")]
     UpdateUnavailable,
     #[error("The download didn’t match the official release checksum. Download it again.")]
     Digest,

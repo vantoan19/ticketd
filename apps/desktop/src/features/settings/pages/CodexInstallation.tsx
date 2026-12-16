@@ -41,7 +41,7 @@ type Operation = "install" | "update";
 
 type Action =
   | { status: "idle" }
-  | ({ operation: Operation } & (
+  | ({ operation: Operation; namedFallback: boolean } & (
       | { status: "canceled" | "installed" }
       | {
           status: "working";
@@ -67,21 +67,26 @@ function installationStore() {
           action = { status: "idle" };
       };
     },
-    install(operation: Operation, checkAgain: () => void) {
+    install(
+      operation: Operation,
+      checkAgain: () => void,
+      namedFallback: boolean,
+    ) {
       if (action.status === "working") return;
-      setAction({ status: "working", operation, stage: "starting" });
+      const target = { operation, namedFallback };
+      setAction({ status: "working", ...target, stage: "starting" });
       void installCodex(operation, (stage) => {
         if (action.status === "working" && action.stage !== "canceling")
-          setAction({ status: "working", operation, stage });
+          setAction({ status: "working", ...target, stage });
       }).then(
         (result) => {
-          setAction({ ...result, operation });
+          setAction({ ...result, ...target });
           if (result.status === "installed") checkAgain();
         },
         () =>
           setAction({
             status: "failed",
-            operation,
+            ...target,
             message:
               operation === "update"
                 ? "Couldn’t start the update. Try again."
@@ -145,9 +150,12 @@ export function CodexInstallation({
     path && isInstalled(agent) && agent.status !== "unknown",
   );
   const detected = Boolean(agent.path || agent.version);
+  const namedFallback = Boolean(info?.named_fallback);
   const canInstall =
     supported &&
-    (agent.status === "not_installed" || agent.status === "incompatible");
+    (agent.status === "not_installed" ||
+      agent.status === "incompatible" ||
+      (namedFallback && !info?.managed_executable));
   const offerInstall =
     canInstall && action.status !== "working" && action.status !== "installed";
   const managed = Boolean(path && path === info?.managed_executable);
@@ -207,13 +215,17 @@ export function CodexInstallation({
             )
           }
           description={
-            canInstall
-              ? detected
-                ? "Install a separate copy for ticketd. Your system copy stays in place."
-                : "Install the recommended version for this computer."
-              : detected
-                ? (source ?? plainMessage(agent))
-                : plainMessage(agent)
+            namedFallback
+              ? canInstall
+                ? "System installation. Install a managed copy to use named accounts."
+                : "System installation. Update the managed copy to use named accounts."
+              : canInstall
+                ? detected
+                  ? "Install a separate copy for ticketd. Your system copy stays in place."
+                  : "Install the recommended version for this computer."
+                : detected
+                  ? (source ?? plainMessage(agent))
+                  : plainMessage(agent)
           }
           trailing={
             installing
@@ -222,11 +234,15 @@ export function CodexInstallation({
                   <Button
                     type="button"
                     size="sm"
-                    onClick={() => store.install("install", checkAgain)}
+                    onClick={() =>
+                      store.install("install", checkAgain, namedFallback)
+                    }
                   >
                     {action.status === "failed"
                       ? "Retry installation"
-                      : "Install Codex"}
+                      : namedFallback
+                        ? "Install Codex for named accounts"
+                        : "Install Codex"}
                   </Button>
                 )
           }
@@ -261,6 +277,12 @@ export function CodexInstallation({
                     ? "Canceling update…"
                     : `${PROGRESS[action.stage]} Your current turn can finish.`
                 : PROGRESS[action.stage]}
+            </span>
+          </SettingsListFooter>
+        ) : action.status === "installed" && action.namedFallback ? (
+          <SettingsListFooter>
+            <span role="status">
+              Managed Codex is ready for named accounts.
             </span>
           </SettingsListFooter>
         ) : action.status === "installed" && action.operation === "update" ? (
@@ -304,8 +326,9 @@ export function CodexInstallation({
           <CodexUpdateFooter
             info={info}
             managed={managed}
+            namedFallback={namedFallback}
             action={action}
-            update={() => store.install("update", checkAgain)}
+            update={() => store.install("update", checkAgain, namedFallback)}
             checkAgain={recheck}
           />
         ) : info !== undefined ? (
@@ -323,12 +346,14 @@ export function CodexInstallation({
 function CodexUpdateFooter({
   info,
   managed,
+  namedFallback,
   action,
   update,
   checkAgain,
 }: {
   info: CodexInstallationInfo | null | undefined;
   managed: boolean;
+  namedFallback: boolean;
   action: Action;
   update: () => void;
   checkAgain: () => void;
@@ -337,7 +362,8 @@ function CodexUpdateFooter({
   const failed = action.status === "failed" && action.operation === "update";
   const canceled =
     action.status === "canceled" && action.operation === "update";
-  const canUpdate = managed && release?.status === "available";
+  const canUpdate =
+    (managed || namedFallback) && release?.status === "available";
   return (
     <SettingsListFooter
       actions={
@@ -351,7 +377,9 @@ function CodexUpdateFooter({
             {canUpdate
               ? failed || canceled
                 ? "Retry update"
-                : "Update Codex"
+                : namedFallback
+                  ? "Update Codex for named accounts"
+                  : "Update Codex"
               : "Check again"}
           </Button>
         )
@@ -368,7 +396,7 @@ function CodexUpdateFooter({
       ) : release?.status === "available" ? (
         <>
           Version {release.version} is available.
-          {!managed && " Use your usual installer to update Codex."}
+          {!canUpdate && " Use your usual installer to update Codex."}
         </>
       ) : release?.status === "current" ? (
         "No compatible updates available."
