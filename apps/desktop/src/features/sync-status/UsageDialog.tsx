@@ -82,7 +82,7 @@ export function UsageDialog({
 }) {
   const { checks, refresh } = useAgentChecks({ readOnShow: false });
   const [announcement, setAnnouncement] = useState<
-    Usage | "pending" | "failed" | null
+    Awaited<ReturnType<typeof readUsageSnapshot>> | "pending" | "failed" | null
   >(null);
   const busy = checks.forcing || announcement === "pending";
   const profiles = useTrackedCodexAccounts([]);
@@ -150,18 +150,49 @@ export function UsageDialog({
           ) : (
             <>
               Usage refresh complete.{" "}
-              {(current ? [current] : rows).map(({ id, name, agent }) => (
-                <span key={id}>
-                  {name && `${name}, `}
-                  <CodexAccountUsage
-                    agent={agent}
-                    usage={announcement}
-                    model={model}
-                    meter="announcement"
-                  />
-                  .{" "}
-                </span>
-              ))}
+              {(current ? [current] : rows).map(({ id, name, agent }) => {
+                const accountId = id === "system" ? undefined : id;
+                const harnessId = agent?.id ?? "codex";
+                const latest = accountId
+                  ? agent
+                  : (checks.harnesses.find(({ id }) => id === harnessId) ??
+                    agent);
+                const reading =
+                  accountId && profiles.get(accountId)?.removed
+                    ? undefined
+                    : announcement.reading(
+                        harnessId,
+                        accountId,
+                        Math.max(
+                          agent?.usage_generation ?? 0,
+                          latest?.usage_generation ?? 0,
+                        ),
+                      );
+                return (
+                  <span key={id}>
+                    {name && `${name}, `}
+                    {reading ? (
+                      <AgentUsageSummary
+                        reading={reading}
+                        now={announcement.now}
+                        model={model}
+                        meter="announcement"
+                      />
+                    ) : (
+                      <CodexAccountUsage
+                        agent={latest}
+                        usage={{
+                          now: announcement.now,
+                          reading: () => undefined,
+                        }}
+                        model={model}
+                        meter="announcement"
+                      />
+                    )}
+                    .{" "}
+                  </span>
+                );
+              })}
             </>
           ))}
       </div>

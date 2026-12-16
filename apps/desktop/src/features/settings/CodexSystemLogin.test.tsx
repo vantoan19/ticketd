@@ -11,12 +11,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createMockChatClient } from "@/features/chats/mock-client";
-import { ChatClientContext } from "@/features/chats/client";
+import { ChatClientContext, type ChatClient } from "@/features/chats/client";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import {
   agentUsageClient,
   type HarnessUsageUpdate,
 } from "@/features/sync-status/agent-usage";
+import { UsageDialog } from "@/features/sync-status/UsageDialog";
 import { CodexSystemLogin } from "./CodexSystemLogin";
 
 afterEach(() => {
@@ -494,4 +495,77 @@ it("announces the reading on a Settings usage control", async () => {
       description: /usage|not reported|% left/i,
     }),
   ).toBeTruthy();
+});
+
+it("announces fresh named usage ahead of readiness and skips an older account generation", async () => {
+  const early = { id: "4d01a561-e1b2-4599-b6cb-e0afe93e260d", name: "Early" };
+  const unchecked = {
+    id: "965d1d41-d384-4841-bc7a-25ed040c9aef",
+    name: "Unchecked",
+  };
+  const changed = {
+    id: "797d9fd8-e928-47dc-a116-3a0052be8e53",
+    name: "Changed",
+  };
+  const client = createMockChatClient();
+  let pushReadiness:
+    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  client.onHarnessReadiness = (listener) => {
+    pushReadiness = listener;
+    return () => {};
+  };
+  const cached = deferred<HarnessUsageUpdate[]>();
+  vi.spyOn(agentUsageClient, "cached").mockReturnValue(cached.promise);
+  render(
+    <ChatClientContext.Provider value={client}>
+      <UsageDialog
+        system={undefined}
+        accounts={[early, unchecked, changed]}
+        usage={{ now: Date.now(), reading: () => undefined }}
+        view="all"
+        onView={() => {}}
+      />
+    </ChatClientContext.Provider>,
+  );
+  const signedOut = (account_id: string, usage_generation: number) => ({
+    harness_id: "codex",
+    account_id,
+    status: {
+      id: "codex",
+      name: "Codex",
+      status: "not_signed_in" as const,
+      usable: false,
+      usage_generation,
+    },
+  });
+  act(() => pushReadiness?.(signedOut(early.id, 4)));
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
+  act(() => pushReadiness?.(signedOut(changed.id, 6)));
+  await act(async () =>
+    cached.resolve(
+      [early, unchecked, changed].map(({ id }) => ({
+        harness_id: "codex",
+        account_id: id,
+        generation: 5,
+        usage: {
+          state: "reported",
+          account: null,
+          plan: null,
+          read_at: Math.floor(Date.now() / 1000),
+          windows: [
+            {
+              label: "Weekly",
+              scope: "account",
+              resets_at: null,
+              used_percent: 90,
+            },
+          ],
+        },
+      })),
+    ),
+  );
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain("Early, 10% left.");
+  expect(status.textContent).toContain("Unchecked, 10% left.");
+  expect(status.textContent).toContain("Changed, Not signed in.");
 });

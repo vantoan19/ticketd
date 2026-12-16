@@ -93,17 +93,24 @@ export function AgentUsageSummary({
   problemsOnly = false,
   onDetails,
   meter,
-}: {
-  agent: HarnessStatus;
+}: (
+  | {
+      agent: HarnessStatus;
+      meter?: Meter | undefined;
+    }
+  | {
+      agent?: undefined;
+      meter: "announcement";
+    }
+) & {
   reading: UsageReading | undefined;
   now: number;
   model?: string | null | undefined;
   problemsOnly?: boolean;
   onDetails?: (button: HTMLButtonElement) => void;
-  meter?: Meter | undefined;
 }) {
   const online = useUsageOnline();
-  if (!agent.usable) {
+  if (agent && !agent.usable) {
     const line = agentLine(agent);
     return problemsOnly && agent.problem ? (
       <StatusLabel tone={line.tone}>{line.label}</StatusLabel>
@@ -135,8 +142,8 @@ export function AgentUsageSummary({
   if (problemsOnly && online && !failure && window?.used_percent !== 100)
     return null;
   if (
-    !agent.supports_usage ||
-    agent.status === "not_subscription" ||
+    (agent && !agent.supports_usage) ||
+    agent?.status === "not_subscription" ||
     reading?.answer?.state === "not_reported"
   )
     return problemsOnly ? (

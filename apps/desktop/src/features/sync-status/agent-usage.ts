@@ -228,17 +228,20 @@ export async function readUsageSnapshot() {
   const updates = await agentUsageClient.cached();
   return {
     now: Date.now(),
-    reading(agent: HarnessStatus) {
-      const binding = bindingOf(agent);
+    reading(
+      harnessId: string,
+      accountId: string | undefined,
+      generation: number,
+    ) {
       const update = updates.find(
-        ({ harness_id, account_id, generation }) =>
-          harness_id === agent.id &&
-          account_id === agent.account_id &&
-          (generation ?? 0) === (agent.usage_generation ?? 0),
+        (entry) =>
+          entry.harness_id === harnessId &&
+          entry.account_id === accountId &&
+          (entry.generation ?? 0) >= generation,
       );
-      if (!binding || !update) return undefined;
+      if (!update) return undefined;
       return complete(
-        { ...idle(binding), observation: update.previous ?? null },
+        { ...idle(null), observation: update.previous ?? null },
         update.usage,
       );
     },
