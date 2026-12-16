@@ -13,7 +13,7 @@
 #
 # --partition k/n runs shard k of n (1-based) of rust or ui, so CI can split a suite across
 # runners. Rust needs cargo-nextest for it (`cargo install cargo-nextest --locked`): the shard is
-# nextest's `--partition hash:k/n`, and doc-tests, which nextest cannot run, run in shard 1.
+# round-robin on Windows and hashed elsewhere. Doc-tests run in shard 1 outside nextest.
 # Without nextest, `rust` still runs every test with `cargo test`. The ui shard is vitest's
 # `--shard k/n` in each workspace. In CI and local three-way splits, shard 1 runs the whole Claude bridge.
 # In CI (CI is set) nextest uses the `ci` profile of .config/nextest.toml.
@@ -135,7 +135,14 @@ if runs slow rust && [[ -f Cargo.toml ]]; then
   if cargo nextest --version > /dev/null 2>&1; then
     args=(--workspace --locked)
     if [[ -n "${CI:-}" ]]; then args+=(--profile ci --no-tests fail); fi
-    if [[ -n "$partition" ]]; then args+=(--partition "hash:$shard/$shards"); fi
+    if [[ -n "$partition" ]]; then
+      # Spread adjacent expensive fixtures across Windows runners, including in local Git Bash.
+      strategy=hash
+      case "${RUNNER_OS:-$OSTYPE}" in
+        Windows | msys* | cygwin*) strategy=count ;;
+      esac
+      args+=(--partition "$strategy:$shard/$shards")
+    fi
     cargo nextest run "${args[@]}"
     # nextest does not run doc-tests. Run them once, in the first shard, unless --no-doc is set.
     if [[ "$no_doc" == false && ( -z "$partition" || "$shard" == 1 ) ]]; then

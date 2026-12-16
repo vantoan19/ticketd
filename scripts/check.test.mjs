@@ -43,6 +43,7 @@ echo "cargo $*" >> "${log}"`,
     env: {
       ...inherited,
       CI: "",
+      RUNNER_OS: "Linux",
       ...env,
       PATH: `${dir}${path.delimiter}${process.env.PATH}`,
     },
@@ -105,6 +106,21 @@ test("rust uses the ci nextest profile when CI is set", () => {
   assert.deepEqual(calls, [
     "cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:3/3",
   ]);
+});
+
+test("Windows distributes neighboring Rust tests across shards without changing CI safeguards", () => {
+  for (const shard of [1, 2, 3]) {
+    const { status, calls } = run(
+      ["rust", "--partition", `${shard}/3`, "--no-doc"],
+      {
+        env: { CI: "true", RUNNER_OS: "Windows" },
+      },
+    );
+    assert.equal(status, 0);
+    assert.deepEqual(calls, [
+      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition count:${shard}/3`,
+    ]);
+  }
 });
 
 test("rust without nextest still runs every test, and says how to get nextest", () => {
