@@ -27,6 +27,8 @@
 /* Keep wide controls scrollable within Docs without changing table semantics. */
 .sbdocs-content div:has(> .docblock-argstable) {
   overflow-x: auto;
+  /* Storybook focuses a 1px input at the start of each switch. Reveal its label too. */
+  scroll-padding-inline-end: min(8rem, 50%);
 }
 
 .docblock-argstable
