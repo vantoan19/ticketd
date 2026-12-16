@@ -95,6 +95,18 @@ runs:
           apps/*/node_modules
         key: ${{ steps.node-key.outputs.key }}
 
+    - name: Use Ubuntu repositories for system packages
+      if: runner.os == 'Linux' && (inputs.chromium == 'true' || inputs.desktop == 'true')
+      shell: bash
+      run: |
+        # An outage on an unrelated vendor feed can fail apt-get update before tests start.
+        if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+          printf '%s\n' \
+            'Dir::Etc::sourcelist "sources.list.d/ubuntu.sources";' \
+            'Dir::Etc::sourceparts "-";' \
+            | sudo tee /etc/apt/apt.conf.d/80-ci-ubuntu > /dev/null
+        fi
+
     - name: Install Playwright Chromium and its system dependencies
       if: inputs.chromium == 'true'
       shell: bash
