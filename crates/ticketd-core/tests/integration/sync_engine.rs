@@ -21,7 +21,7 @@ const NAMES: [&str; 3] = ["Desk A", "Desk B", "Desk C"];
 
 /// Three desktops, as the app runs them.
 fn devices() -> Devices {
-    Devices::new(&NAMES)
+    Devices::desktop(&NAMES)
 }
 
 trait DevicesExt {
@@ -2185,7 +2185,8 @@ fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_
             "<!-- ticketd:mood -->\n---\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\n---\nhappy\n",
         ),
     ] {
-        let mut devices = devices();
+        // Relaunching through a hard link requires the single-file fixture.
+        let mut devices = Devices::new(&NAMES);
         let reference = devices.shared_ticket("Login");
         let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
         let (_, synced) = devices.remote_text(RemoteKind::Ticket, &id);

@@ -19,19 +19,33 @@ pub const BYTES: &[u8] = b"the bytes of the attached file";
 pub struct Desks {
     pub directory: tempfile::TempDir,
     pub remote: FakeRemote,
+    wal: bool,
 }
 
 pub fn desks() -> Desks {
     Desks {
         directory: tempfile::tempdir().unwrap(),
         remote: FakeRemote::new(),
+        wal: false,
     }
 }
 
 impl Desks {
     /// A Workspace signed in to the storage under a desktop name.
     pub fn desk(&self, name: &str) -> Workspace {
-        let mut workspace = Workspace::open(self.directory.path().join(name)).unwrap();
+        let path = self.directory.path().join(name);
+        let mut workspace = Workspace::open(&path).unwrap();
+        if self.wal {
+            // Opening a fresh Workspace installs a rollback-journal template first.
+            drop(workspace);
+            let db = rusqlite::Connection::open(&path).unwrap();
+            let mode: String = db
+                .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode, "wal");
+            drop(db);
+            workspace = Workspace::open_existing(path).unwrap();
+        }
         workspace
             .set_sync_settings(name, 60, AttachmentDownload::Automatic)
             .unwrap();
@@ -95,6 +109,13 @@ impl Desks {
             .unwrap();
         assert_eq!((identities, bindings), (1, 1));
         tx.commit().unwrap();
+        if self.wal {
+            // Synchronous is per connection. Check a fresh writer's default after it used WAL.
+            let synchronous: i64 = db
+                .pragma_query_value(None, "synchronous", |row| row.get(0))
+                .unwrap();
+            assert_eq!(synchronous, 2, "sync tests require FULL durability");
+        }
         drop(db);
         Workspace::open_existing(path).unwrap()
     }
@@ -104,6 +125,10 @@ impl Desks {
     /// session once for each path a process runs it on, so the handle is made
     /// under a hard link of the file that no run has used.
     pub fn launched_again(&self, name: &str) -> Workspace {
+        assert!(
+            !self.wal,
+            "hard links would give one database two WAL paths"
+        );
         static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
         let launch = LAUNCHES.fetch_add(1, Ordering::SeqCst);
         let alias = self
@@ -138,12 +163,13 @@ impl Desks {
 /// Several desktops syncing one folder. Each has its own device code and has
 /// run once, as the app does at launch.
 pub struct Devices {
-    pub desks: Desks,
     pub remote: FakeRemote,
     /// The Workspace folder of the storage they all sync with.
     pub folder: String,
     pub names: Vec<String>,
     pub workspaces: Vec<Workspace>,
+    // Drop the database handles before their temporary directory.
+    pub desks: Desks,
 }
 
 /// What one run of a desktop did, as far as its status and the storage show.
@@ -170,7 +196,21 @@ fn review_fields(workspace: &Workspace) -> usize {
 
 impl Devices {
     pub fn new(names: &[&str]) -> Self {
-        let desks = desks();
+        Self::on(desks(), names)
+    }
+
+    /// Use the desktop's on-disk journal for peers that stay at a single path.
+    pub fn desktop(names: &[&str]) -> Self {
+        Self::on(
+            Desks {
+                wal: true,
+                ..desks()
+            },
+            names,
+        )
+    }
+
+    fn on(desks: Desks, names: &[&str]) -> Self {
         let mut first = desks.desk(names[0]);
         let folder = first
             .sync_upload_workspace(&desks.remote, "Test")

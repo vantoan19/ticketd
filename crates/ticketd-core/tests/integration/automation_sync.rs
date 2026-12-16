@@ -20,7 +20,7 @@ const NAMES: [&str; 2] = ["Desk A", "Desk B"];
 
 /// Two desktops, as the app runs them.
 fn devices() -> Devices {
-    Devices::new(&NAMES)
+    Devices::desktop(&NAMES)
 }
 
 trait DevicesExt {
