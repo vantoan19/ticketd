@@ -112,6 +112,7 @@ function CheckedAgents({
       {first && checks.phase === "failed" ? (
         <FailureState
           size="inline"
+          className="px-4 py-2"
           failure={checks.failure}
           onRetry={checkAgain}
         />
