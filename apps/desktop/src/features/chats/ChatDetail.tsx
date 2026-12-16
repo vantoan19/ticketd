@@ -118,6 +118,7 @@ import {
   labelOf,
   settingLine,
   shownOf,
+  resolvedModel,
   useCodexCommands,
   type AskedChange,
 } from "@/features/chats/composer-settings";
@@ -549,6 +550,7 @@ function createInspectorComposerBridge() {
     | "questionPending"
     | "denied"
     | "stopping"
+    | "accountNotice"
   >;
   let handlers: BridgeHandlers | null = null;
   let current: InspectorComposerBridge | null = null;
@@ -587,6 +589,7 @@ function createInspectorComposerBridge() {
         current.questionPending === state.questionPending &&
         current.denied === state.denied &&
         current.stopping === state.stopping &&
+        current.accountNotice === state.accountNotice &&
         Boolean(current.onStop) === hasStop
       ) {
         return;
@@ -765,7 +768,13 @@ function Conversation({
   const needsCodexSignIn = Boolean(
     accountId && problem?.kind === "not_signed_in",
   );
+  const recovery = useCodexSignIn(async () => {
+    await client.checkAgain(id);
+    setAccountReady(true);
+    messageBox.current?.focus({ preventScroll: true });
+  });
   const recoverAccount =
+    recovery.busy ||
     needsCodexSignIn ||
     Boolean(
       accountId &&
@@ -781,12 +790,7 @@ function Conversation({
       : accountReady === null),
   );
   const accountName = activeAccount?.name ?? "System login";
-  const recovery = useCodexSignIn(async () => {
-    await client.checkAgain(id);
-    setAccountReady(true);
-    messageBox.current?.focus({ preventScroll: true });
-  });
-  const accountNotice = recoverAccount && (
+  const accountNotice = recoverAccount ? (
     <Alert presentation="callout" size="compact" data-chat-account-recovery="">
       <div className="chat-account-recovery-copy wrap-anywhere">
         <AlertTitle>
@@ -834,7 +838,7 @@ function Conversation({
         )}
       </AlertActions>
     </Alert>
-  );
+  ) : null;
   const cancelPicking = () => {
     if (pickInFlight.current) return;
     restorePickFocus.current = true;
@@ -1400,6 +1404,7 @@ function Conversation({
         questionPending: Boolean(questionDraft?.pending),
         denied: denied && pending.length === 0,
         stopping: chat.stopping || unconfirmedStart,
+        accountNotice: inspectorMaximized ? accountNotice : null,
       },
     );
   });
@@ -1623,7 +1628,10 @@ function Conversation({
                   <ChatUsageProblem
                     harnessId={chat.harness.id}
                     accountId={accountId}
-                    model={chat.settings?.model?.current ?? null}
+                    model={resolvedModel(
+                      chat.settings?.model?.options,
+                      chat.settings?.model?.current,
+                    )}
                   />
                 )}
                 {problem && !needsCodexSignIn && (
@@ -1676,7 +1684,7 @@ function Conversation({
                   }
                   onLeave={() => messageBox.current?.focus()}
                 />
-                {accountNotice}
+                {!inspectorMaximized && accountNotice}
               </DockSlot>
               <Composer
                 retryRef={retrySend}
@@ -1788,7 +1796,14 @@ function Conversation({
                     hasAttachments,
                     hasImages,
                   );
-                  return recoverAccount || (answering && questionDraft?.pending)
+                  if (recoverAccount)
+                    return {
+                      ...controls,
+                      enabled: false,
+                      queues: false,
+                      steers: false,
+                    };
+                  return answering && questionDraft?.pending
                     ? { ...controls, enabled: false }
                     : controls;
                 }}

@@ -74,7 +74,10 @@ import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { Composer } from "@/features/chats/Composer";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Token } from "@/features/chats/composer-mentions";
-import { useCodexCommands } from "@/features/chats/composer-settings";
+import {
+  resolvedModel,
+  useCodexCommands,
+} from "@/features/chats/composer-settings";
 import { codexSkillSearch } from "@/features/chats/composer-skills";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
@@ -445,6 +448,7 @@ export function NewChat({
     accounts: CodexAccount[];
     defaultAccount: string | null;
   }>();
+  const [accountCatalogRequest, setAccountCatalogRequest] = useState(0);
   const accounts = accountCatalog?.accounts ?? [];
   const defaultAccount = accountCatalog?.defaultAccount;
   const hasCodex = found.some((item) => item.id === "codex");
@@ -465,19 +469,6 @@ export function NewChat({
       found[0]);
   const pickedHarness = selectedHarness || harness?.id;
   const codex = pickedHarness === "codex";
-  const pickerHarnesses: typeof found =
-    codex && !harness
-      ? [
-          ...found,
-          {
-            id: "codex",
-            name: "Codex",
-            status: "unknown",
-            usable: false,
-            word: { word: "Checking", dot: false },
-          },
-        ]
-      : found;
   const goToSettings = useContext(SettingsNavigation);
   const [accountPick, setAccountPick] = useState<string | null>();
   const accountId = codex
@@ -514,6 +505,21 @@ export function NewChat({
               (harness?.usable || systemSignInNeeded)),
         )
       : (harness?.usable ?? false));
+  const pickerHarnesses: typeof found =
+    codex && !harness
+      ? [
+          ...found,
+          {
+            id: "codex",
+            name: "Codex",
+            status: "unknown",
+            usable: false,
+            word: { word: "Checking", dot: false },
+          },
+        ]
+      : selectedAgent
+        ? found.map((agent) => (agent.id === "codex" ? selectedAgent : agent))
+        : found;
   const harnessProblem = accountId
     ? selectedAgent?.status === "not_signed_in"
       ? null
@@ -545,7 +551,7 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [client, hasCodex, seenFocus]);
+  }, [client, hasCodex, seenFocus, accountCatalogRequest]);
   // What each usable harness offers, asked once per harness version by the host.
   const [options, setOptions] = useState<Record<string, HarnessOptions>>({});
   const usableHarness = ready ? harness?.id : undefined;
@@ -600,6 +606,7 @@ export function NewChat({
         restored ?? picks[pickedHarness] ?? rememberedPick(pickedHarness),
       )
     : NO_PICK;
+  const usageModel = resolvedModel(offered?.models, pick.model);
   const choosePick = (next: Pick) => {
     if (!pickedHarness) return;
     setHarnessId(pickedHarness);
@@ -835,8 +842,12 @@ export function NewChat({
                     pick={pick}
                     onPick={choosePick}
                     notice={(id, selectHarness) => {
-                      const other = found.find((item) => item.id === id);
-                      const fallback = found.find((item) => item.usable);
+                      const other = pickerHarnesses.find(
+                        (item) => item.id === id,
+                      );
+                      const fallback = pickerHarnesses.find(
+                        (item) => item.usable,
+                      );
                       return (
                         other?.problem && (
                           <ProblemNotice
@@ -1057,7 +1068,11 @@ export function NewChat({
               {codex && (
                 <DropdownMenu
                   open={accountsOpen}
-                  onOpenChange={setAccountsOpen}
+                  onOpenChange={(open) => {
+                    setAccountsOpen(open);
+                    if (open)
+                      setAccountCatalogRequest((previous) => previous + 1);
+                  }}
                 >
                   <DropdownMenuTrigger asChild>
                     <Button
@@ -1089,7 +1104,7 @@ export function NewChat({
                             <CodexAccountUsage
                               agent={accountAgent}
                               usage={usage}
-                              model={pick.model ?? null}
+                              model={usageModel}
                               meter="trigger"
                             />
                           </span>
@@ -1159,7 +1174,7 @@ export function NewChat({
                                       : harness
                                   }
                                   usage={usage}
-                                  model={pick.model ?? null}
+                                  model={usageModel}
                                 />
                               </span>
                             </div>
@@ -1191,7 +1206,7 @@ export function NewChat({
                   system={harness}
                   accounts={accounts}
                   usage={usage}
-                  model={pick.model ?? null}
+                  model={usageModel}
                   view={usageView}
                   onView={setUsageView}
                   returnFocus={accountButton}
@@ -1267,7 +1282,7 @@ export function NewChat({
                   agent={accountAgent}
                   reading={usage.reading(accountAgent)}
                   now={usage.now}
-                  model={pick.model ?? null}
+                  model={usageModel}
                   onDetails={(button) => {
                     detailsOpener.current = button;
                     setUsageView(accountId ?? "system");
@@ -1287,7 +1302,7 @@ export function NewChat({
                       <CodexAccountUsage
                         agent={selectedAgent}
                         usage={usage}
-                        model={pick.model ?? null}
+                        model={usageModel}
                       />
                       {selectedAgent?.status === "not_signed_in" &&
                         goToSettings && (
@@ -1305,7 +1320,7 @@ export function NewChat({
                     <UsageButton
                       agent={harness}
                       usage={usage}
-                      model={pick.model ?? null}
+                      model={usageModel}
                     />
                   )}
                   <IconButton

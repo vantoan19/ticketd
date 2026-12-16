@@ -653,6 +653,49 @@ test("Maximize hides center stream with inert, shares live draft in floating com
   );
 });
 
+test("a maximized Artifact inspector shows account recovery and keeps the unsent draft", async () => {
+  const user = userEvent.setup();
+  const base = inspectorChat();
+  const account = { id: "5f812f5e-72d6-4dd4-b09a-7c255ed67411", name: "Work" };
+  const { client } = setup({
+    ...base,
+    chat: {
+      ...base.chat,
+      harness: { id: "codex", name: "Codex" },
+      codex_account: account,
+    },
+  });
+  vi.spyOn(client, "codexAccountReady").mockResolvedValue(null);
+  const send = vi.spyOn(client, "send");
+  await openChat("Inspector conversation");
+  const composer = screen.getByRole("textbox");
+  fireEvent.change(composer, { target: { value: "Keep my draft" } });
+  await screen.findByText("Work was removed");
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = within(
+    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  );
+  await user.click(
+    inspector.getByRole("button", { name: "Maximize inspector" }),
+  );
+  const floatingBox = inspector.getByRole("textbox");
+  expect(inspector.getByRole("button", { name: "Send" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(inspector.getByText("Work was removed")).toBeTruthy();
+  expect(inspector.getByRole("button", { name: "New Chat" })).toBeTruthy();
+  fireEvent.keyDown(floatingBox, { key: "Enter" });
+  expect(send).not.toHaveBeenCalled();
+  expect(floatingBox).toHaveProperty("value", "Keep my draft");
+});
+
 test("a maximized Artifact inspector offers skills from its Chat's named Codex account", async () => {
   const user = userEvent.setup();
   const base = inspectorChat();

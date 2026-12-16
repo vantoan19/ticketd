@@ -155,11 +155,12 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
       ? !profile?.removed
       : checks.phase === "idle" || checks.phase === "loading");
   const [timedOut, setTimedOut] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setTimedOut(true), CHECK_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [waiting]);
+  }, [waiting, attempt]);
   const status =
     !accountId && checks.phase === "failed"
       ? null
@@ -215,6 +216,7 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
           disabled={checks.forcing}
           onClick={() => {
             setTimedOut(false);
+            setAttempt((previous) => previous + 1);
             void checkAgain();
           }}
         >

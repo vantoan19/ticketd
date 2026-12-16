@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { UserRound } from "lucide-react";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -61,6 +62,7 @@ export type InspectorComposerBridge = {
   questionPending?: boolean | undefined;
   denied: boolean;
   stopping: boolean;
+  accountNotice: ReactNode;
 };
 
 export type InspectorComposerBridgeStore = {
@@ -229,6 +231,7 @@ export function FloatingComposerPill({
 
   return (
     <div className="floating-composer-pill">
+      {bridge?.accountNotice}
       {localFailure && (
         <div className="floating-composer-error">
           <FailureAlert
@@ -257,6 +260,8 @@ export function FloatingComposerPill({
             currentAttachments,
             hasImages,
           );
+          if (bridge?.accountNotice)
+            return { ...next, enabled: false, queues: false, steers: false };
           return answering && questionPending
             ? { ...next, enabled: false }
             : next;
@@ -283,7 +288,7 @@ export function FloatingComposerPill({
         }
         onSteerHead={() => {
           const head = steerableQueued(chat);
-          if (!head || !turnRuns(chat)) return;
+          if (bridge?.accountNotice || !head || !turnRuns(chat)) return;
           void runWithFailure("send the queued message", () =>
             client.sendQueuedNow(chat.id, head.id),
           ).catch(() => {});

@@ -73,6 +73,14 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("returns the accounts with pending credential cleanup", async () => {
+    const account = "8a816453-4463-48ae-83da-3d2c52234f4a";
+    const { bridge } = stubBridge({ codex_pending_cleanup: [account] });
+    expect(await createHostChatClient(bridge).pendingCodexCleanup?.()).toEqual([
+      account,
+    ]);
+  });
+
   it("reads attachment previews through their scoped metadata and binary paths", async () => {
     const bytes = new Uint8Array([37, 80, 68, 70, 45, 255]);
     const pdf = stubBridge({
