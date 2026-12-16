@@ -2,7 +2,7 @@ import {
   CloudDownload,
   Download,
   Eye,
-  Link,
+  Link2,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -85,7 +85,7 @@ export function AttachmentActionRows({
       {(actions.onOpen || change) && copy && <Separator />}
       {actions.copyLink && (
         <Item onSelect={actions.copyLink}>
-          <Link aria-hidden />
+          <Link2 aria-hidden />
           Copy link
         </Item>
       )}

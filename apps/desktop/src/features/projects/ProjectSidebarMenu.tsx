@@ -1,5 +1,9 @@
 import { useContext, useRef, useState, type ReactElement } from "react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import {
+  focusableRecordTarget,
+  openRecordTarget,
+} from "@/lib/context-menu-policy";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import { allowRemoval } from "@/lib/removal-guard";
@@ -44,7 +48,9 @@ export function ProjectSidebarMenu({
   const openSettings = useContext(SettingsNavigation);
   const lifecycle = useProjectLifecycle(onChange, onCommitted);
   const lastArchive = useRef(0);
+  const anchor = useRef<HTMLElement | null>(null);
   const [editing, setEditing] = useState(false);
+  const [editMounted, setEditMounted] = useState(false);
   const archived = Boolean(project.archived);
   const checkout = project.path || project.paths[0];
   const reveal = () =>
@@ -95,7 +101,11 @@ export function ProjectSidebarMenu({
                       folder: checkout ?? null,
                     },
                   }),
-                edit: () => setEditing(true),
+                edit: () => {
+                  anchor.current = openRecordTarget();
+                  setEditMounted(true);
+                  setEditing(true);
+                },
                 ...(openSettings && {
                   instructions: () =>
                     openSettings("instructions", { projectId: project.id }),
@@ -126,11 +136,13 @@ export function ProjectSidebarMenu({
       >
         {children}
       </ContextMenuTarget>
-      {editing && (
+      {editMounted && (
         <ProjectFormDialog
-          open
+          open={editing}
           project={project}
-          onOpenChange={(next) => !next && setEditing(false)}
+          onOpenChange={setEditing}
+          onExitComplete={() => setEditMounted(false)}
+          resolveReturnFocus={() => focusableRecordTarget(anchor.current)}
           onSaved={() => void onChange()}
         />
       )}

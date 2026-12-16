@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
@@ -282,11 +288,33 @@ test("Smart Bulk: Tags lists the workspace's free tags with counts once the voca
     { add_tags: ["bug"] },
     "Added tag “bug” to 2 tickets",
   );
-  fireEvent.click(docs);
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.contextMenu(row(1));
+  await user.click(await screen.findByRole("menuitem", { name: "Tags" }));
+  fireEvent.click(
+    await screen.findByRole("menuitemcheckbox", { name: /^docs/ }),
+  );
   expect(bulk.applyOrganization).toHaveBeenCalledWith(
     { remove_tags: ["docs"] },
     "Removed tag “docs” from 2 tickets",
   );
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("Smart Bulk: empty Tags submenu omits the leading separator before All tags…", async () => {
+  const user = userEvent.setup();
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: never) =>
+    command === "ticket_tag_vocabulary"
+      ? { groups: [], tags: [], read_only: false }
+      : fallback(command, args),
+  );
+  renderList({ bulk: bulkEdit(["T-KQ1", "T-KQ2"]) });
+  fireEvent.contextMenu(row(1));
+  await user.click(await screen.findByRole("menuitem", { name: "Tags" }));
+  const allTags = await screen.findByRole("menuitem", { name: "All tags…" });
+  const submenu = allTags.closest("[role=menu]") as HTMLElement;
+  expect(within(submenu).queryByRole("separator")).toBeNull();
 });
 
 test("Smart Bulk: Plan submenu counts Remove from Plan across partial and empty selections", async () => {

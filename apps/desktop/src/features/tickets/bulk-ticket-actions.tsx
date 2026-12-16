@@ -394,8 +394,8 @@ export function BulkActions({
                   <CheckboxItem
                     key={name}
                     checked={all}
+                    keepOpen={false}
                     disabled={bulk.pending}
-                    onSelect={(event) => event.preventDefault()}
                     onCheckedChange={() =>
                       all
                         ? organize(
@@ -420,7 +420,9 @@ export function BulkActions({
               })}
             </>
           )}
-          <Separator />
+          {((vocabulary?.groups.length ?? 0) > 0 || otherTags.length > 0) && (
+            <Separator />
+          )}
           <Item disabled={bulk.pending} onSelect={onAllTags}>
             <Search aria-hidden="true" />
             All tags…

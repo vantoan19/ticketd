@@ -162,6 +162,7 @@ export function ChatMoreMenu({
       <DropdownMenuContent
         data-chat-actions-panel={!rowAction ? "" : undefined}
         align="end"
+        indicators={!rowAction}
         onCloseAutoFocus={(event) => {
           if (findAfterClose.current) {
             findAfterClose.current = false;

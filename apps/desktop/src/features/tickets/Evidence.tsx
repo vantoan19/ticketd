@@ -345,7 +345,8 @@ export function Evidence({
         link={link}
         trashed={trashed}
         onCopyLink={(value) => copyText("link", value)}
-        evidenceRows={(item) => evidenceMenuItems(item, identity)}
+        onEdit={(item) => startEditing(item, identity)}
+        onDelete={(item) => void remove(item.id)}
       />
     );
   }
@@ -381,7 +382,7 @@ export function Evidence({
             <MoreHorizontal />
           </IconButton>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" indicators={!trashed && multiple}>
           {pullRequestMenuRows(link, identity)}
         </DropdownMenuContent>
       </DropdownMenu>
@@ -757,12 +758,14 @@ function PullRequestEvidenceMenuRows({
   link,
   trashed,
   onCopyLink,
-  evidenceRows,
+  onEdit,
+  onDelete,
 }: {
   link: LinkedPullRequest;
   trashed: boolean;
   onCopyLink: (value: string) => void;
-  evidenceRows: (item: EvidenceRecord) => React.ReactNode;
+  onEdit: (item: EvidenceRecord) => void;
+  onDelete: (item: EvidenceRecord) => void;
 }) {
   const { Item, Separator, Sub, SubTrigger, SubContent, Label } =
     useMenuParts();
@@ -779,12 +782,19 @@ function PullRequestEvidenceMenuRows({
   }
   const itemActions = (item: EvidenceRecord) => (
     <>
+      <Item onSelect={() => onEdit(item)}>
+        <Pencil aria-hidden="true" />
+        Edit…
+      </Item>
       <Item onSelect={() => onCopyLink(item.value)}>
         <Link2 aria-hidden="true" />
         Copy link
       </Item>
       <Separator />
-      {evidenceRows(item)}
+      <Item variant="destructive" onSelect={() => onDelete(item)}>
+        <Trash2 aria-hidden="true" />
+        Delete
+      </Item>
     </>
   );
   if (!multiple) return itemActions(first);

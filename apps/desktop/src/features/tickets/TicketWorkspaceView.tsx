@@ -453,10 +453,18 @@ export function TicketWorkspaceView({
   // return close it.
   const [besideTicket, setBesideTicket] = useState<string | null>(null);
   const canOpenBeside =
-    mode === "split" && !narrow && !inboxMode && !hidden && !chatBeside;
+    (mode === "split" || mode === "expanded") &&
+    !narrow &&
+    !inboxMode &&
+    !hidden &&
+    !chatBeside;
   const besideOpen = besideTicket !== null && canOpenBeside && !!selected;
   useBackLayer(besideOpen, () => setBesideTicket(null));
-  const besideLayout = besideOpen ? (roomForThree ? "three" : "two") : null;
+  const besideLayout = besideOpen
+    ? expanded || !roomForThree
+      ? "two"
+      : "three"
+    : null;
   const besidePosition =
     workspace.layout === "board" || overviewPlan
       ? null
@@ -562,9 +570,11 @@ export function TicketWorkspaceView({
       const target = event.target;
       const inDetail =
         target instanceof HTMLElement && Boolean(target.closest("#detail"));
+      const inBeside =
+        target instanceof HTMLElement && Boolean(target.closest("#beside"));
       const escapeAnywhere =
         event.key === "Escape" &&
-        (listless || expanded || peek) &&
+        (listless || expanded || peek || besideOpen) &&
         target instanceof HTMLElement &&
         (target === document.body ||
           Boolean(workspaceRef.current?.contains(target)));
@@ -581,7 +591,8 @@ export function TicketWorkspaceView({
         // input guard makes each one instant). A held Escape closes once.
         (event.repeat && event.key === "Escape") ||
         !(target instanceof HTMLElement) ||
-        (!inDetail && !escapeAnywhere) ||
+        (!inDetail &&
+          !(event.key === "Escape" && (inBeside || escapeAnywhere))) ||
         target.isContentEditable ||
         target.closest(
           'input, textarea, select, [role=combobox], [role=menu]:not([data-state="closed"], [data-state="closed"] *), [role=dialog]:not([data-state="closed"], [data-state="closed"] *), [role=alertdialog]:not([data-state="closed"], [data-state="closed"] *), [data-slot=popover-content]:not([data-state="closed"], [data-state="closed"] *)',
@@ -598,7 +609,8 @@ export function TicketWorkspaceView({
       )
         return;
       event.preventDefault();
-      if (event.key === "Escape" && chatBeside) closeBeside();
+      if (event.key === "Escape" && besideOpen) setBesideTicket(null);
+      else if (event.key === "Escape" && chatBeside) closeBeside();
       else if (event.key === "Escape") {
         focusPane.current = { reference: selected };
         setSelected(null);

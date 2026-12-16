@@ -52,6 +52,7 @@ export type MenuParts = {
       checked: boolean;
       onCheckedChange?: (checked: boolean) => void;
       onSelect?: (event: Event) => void;
+      keepOpen?: boolean;
       disabled?: boolean;
     }
   >;

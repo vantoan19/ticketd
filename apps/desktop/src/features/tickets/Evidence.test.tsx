@@ -513,7 +513,8 @@ test("right-clicking a linked PR row opens its shared actions menu", async () =>
     within(menu)
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
-  ).toEqual(["Copy link", "Edit…", "Delete"]);
+  ).toEqual(["Edit…", "Copy link", "Delete"]);
+  expect(within(menu).getAllByRole("separator")).toHaveLength(1);
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
   await waitFor(() => expect(screen.queryByText("acme/app #12")).toBeNull());
   view.unmount();

@@ -5,10 +5,12 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,6 +21,7 @@ import { ChatActionRows } from "@/features/chats/ChatActionsMenu";
 import type { ChatActions } from "@/features/chats/use-chat-actions";
 import { DocumentActionRows } from "@/features/documents/DocumentActionRows";
 import { PlanActionRows } from "@/features/plans/PlanActionRows";
+import { PlanRowMenu } from "@/features/plans/PlanRowMenu";
 import { ProjectActionRows } from "@/features/projects/ProjectActionRows";
 import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
 import type { Project } from "@/lib/api/client";
@@ -391,5 +394,33 @@ describe("right-click and Shift+F10", () => {
     const row = screen.getByRole("menuitem", { name: /Show in/ });
     expect(row.getAttribute("aria-disabled")).toBe("true");
     expect(row.textContent).toContain("No checkout is registered.");
+  });
+
+  it("returns focus to the right-clicked Plan card after closing Rename", async () => {
+    render(
+      <TestReads>
+        <ul>
+          <PlanRowMenu
+            plan={{ id: "p1", name: "Plan Alpha", archived: false }}
+            ring="card"
+            onOpen={noop}
+          >
+            <li>
+              <button type="button">Plan Alpha</button>
+            </li>
+          </PlanRowMenu>
+        </ul>
+      </TestReads>,
+    );
+    const trigger = screen.getByRole("button", { name: "Plan Alpha" });
+    fireEvent.contextMenu(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename Plan" });
+    expect(within(dialog).getByLabelText("Plan name")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Rename Plan" })).toBeNull(),
+    );
+    expect(document.activeElement).toBe(trigger);
   });
 });

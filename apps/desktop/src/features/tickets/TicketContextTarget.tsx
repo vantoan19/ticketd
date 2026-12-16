@@ -1,8 +1,12 @@
-import { useState, type ReactElement } from "react";
+import { useRef, useState, type ReactElement } from "react";
 import {
   ContextMenuTarget,
   type ContextRing,
 } from "@/components/ui/context-menu-target";
+import {
+  focusableRecordTarget,
+  openRecordTarget,
+} from "@/lib/context-menu-policy";
 import type { Project, Ticket } from "@/lib/api/client";
 import { BulkActions } from "./bulk-ticket-actions";
 import { BulkTagDialog } from "./BulkTagDialog";
@@ -55,7 +59,17 @@ export function TicketContextTarget({
   children: ReactElement;
 }) {
   const changed = useTicketChanged();
+  const opener = useRef<HTMLElement | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const openDialog = (next: Dialog) => {
+    opener.current = focusableRecordTarget(openRecordTarget());
+    setDialog(next);
+    setDialogOpen(true);
+  };
+  const handleDialogOpenChange = (next: boolean) => {
+    if (!next) setDialogOpen(false);
+  };
   const checked = bulk?.selection.includes(ticket.reference) ?? false;
   const smartBulk = Boolean(bulk && checked && bulk.selection.length >= 2);
   // Decided when the menu opens: a bulk change clears the selection, and the
@@ -84,7 +98,7 @@ export function TicketContextTarget({
               listed={listed}
               projects={projects}
               plans={plans}
-              onAllTags={() => setDialog({ kind: "tags" })}
+              onAllTags={() => openDialog({ kind: "tags" })}
             />
           ) : (
             <TicketActions
@@ -93,8 +107,10 @@ export function TicketContextTarget({
               plans={plans}
               onOpen={onOpen}
               {...(onChooseStatus && { onChooseStatus })}
-              onDuplicate={() => setDialog({ kind: "duplicate" })}
-              onPublish={(provider) => setDialog({ kind: "publish", provider })}
+              onDuplicate={() => openDialog({ kind: "duplicate" })}
+              onPublish={(provider) =>
+                openDialog({ kind: "publish", provider })
+              }
             />
           )
         }
@@ -103,26 +119,33 @@ export function TicketContextTarget({
       </ContextMenuTarget>
       {dialog?.kind === "publish" && (
         <PublishDialog
+          open={dialogOpen}
           ticket={ticket}
           provider={dialog.provider}
           refresh={changed}
-          onOpenChange={(next) => !next && setDialog(null)}
+          onOpenChange={handleDialogOpenChange}
+          onExitComplete={() => setDialog(null)}
+          returnFocus={opener}
         />
       )}
       {dialog?.kind === "duplicate" && (
         <Duplicates
           ticket={ticket}
           refresh={changed}
-          open
-          onOpenChange={(next) => !next && setDialog(null)}
+          open={dialogOpen}
+          onOpenChange={handleDialogOpenChange}
+          onExitComplete={() => setDialog(null)}
+          returnFocus={opener}
           title={`Mark ${ticket.reference} as a duplicate`}
           description={`${ticket.reference} keeps its description and history and becomes Duplicate. Review what points at it.`}
         />
       )}
       {dialog?.kind === "tags" && bulk && (
         <BulkTagDialog
-          open
-          onOpenChange={(next) => !next && setDialog(null)}
+          open={dialogOpen}
+          onOpenChange={handleDialogOpenChange}
+          onExitComplete={() => setDialog(null)}
+          returnFocus={opener}
           count={bulk.selection.length}
           mode="add"
           onApply={(_mode, tag) =>

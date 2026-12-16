@@ -7,6 +7,7 @@ import {
   Inbox,
   CirclePlay,
   ListTodo,
+  MessageSquarePlus,
   MessagesSquare,
   Workflow,
   Trash2,
@@ -686,7 +687,7 @@ export function WorkspaceSidebar({
                   onOpen={() => setView("chats")}
                   action={{
                     label: "New Chat",
-                    icon: <SquarePen aria-hidden="true" />,
+                    icon: <MessageSquarePlus aria-hidden="true" />,
                     run: () => chat.requestChat({ kind: "new" }),
                   }}
                 >

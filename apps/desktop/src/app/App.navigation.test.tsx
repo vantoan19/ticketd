@@ -1493,6 +1493,44 @@ test("Open beside in a window that fits two tickets steps the list aside", async
   ).toBe("two");
 });
 
+test("Open beside works from an expanded ticket and Escape closes only the beside pane", async () => {
+  viewportState.workspaceWidth = 1400;
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+  ];
+  await renderBulk({
+    find_tickets: () => tickets,
+    count_tickets: counted({ todo: 2 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const workspace = document.querySelector(".ticket-workspace");
+  expect(workspace?.classList.contains("expanded")).toBe(true);
+  const chip = screen.getByRole("button", { name: /^T-KQ2/ });
+  fireEvent.contextMenu(chip);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
+  expect(workspace?.getAttribute("data-ticket-beside")).toBe("two");
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(workspace?.classList.contains("expanded")).toBe(true);
+});
+
 test("closing after Next restores focus to the current ticket rather than the original row", async () => {
   const tickets = [bulkTicket(1), bulkTicket(2)];
   await renderBulk({

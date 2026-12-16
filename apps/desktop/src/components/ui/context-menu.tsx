@@ -218,14 +218,18 @@ function ContextMenuItem({
   );
 }
 
-/** A choice that toggles (tags) and keeps the menu open. */
+/** A choice that toggles (tags) and keeps the menu open unless `keepOpen` is false. */
 function ContextMenuCheckboxItem({
   className,
   children,
   checked,
   onSelect,
+  keepOpen = true,
   ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.CheckboxItem>) {
+}: React.ComponentProps<typeof ContextMenuPrimitive.CheckboxItem> & {
+  /** Set false where checking the row should also close the menu. */
+  keepOpen?: boolean;
+}) {
   return (
     <ContextMenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
@@ -233,7 +237,7 @@ function ContextMenuCheckboxItem({
       checked={checked}
       onSelect={(event) => {
         onSelect?.(event);
-        event.preventDefault();
+        if (keepOpen) event.preventDefault();
       }}
       {...props}
     >

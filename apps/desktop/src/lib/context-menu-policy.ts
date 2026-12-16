@@ -175,6 +175,26 @@ export function openSelectionMenu(event: MouseEvent, text: string) {
 /** The `data-` attribute ContextMenuTarget puts on its record element. */
 export const RECORD_ATTRIBUTE = "data-context-menu-target";
 
+/** The currently open ContextMenuTarget record element, if any. */
+export function openRecordTarget(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(
+    `[${RECORD_ATTRIBUTE}][data-state="open"]`,
+  );
+}
+
+/** Focusable element representing a ContextMenuTarget record (the record itself or its primary trigger). */
+export function focusableRecordTarget(
+  record: HTMLElement | null,
+): HTMLElement | null {
+  if (!record?.isConnected) return null;
+  if (record.tabIndex >= 0) return record;
+  return (
+    record.querySelector<HTMLElement>(
+      'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+    ) ?? record
+  );
+}
+
 /**
  * The window-level guard (install once in the shell, bubble phase): runs after
  * every handler, so a ContextMenuTarget that opened its menu has already

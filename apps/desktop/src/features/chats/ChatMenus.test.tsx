@@ -17,6 +17,7 @@ import {
   AllTicketsNavigation,
   TicketNavigation,
 } from "@/features/tickets/navigation";
+import { ChatMoreMenu } from "./ChatActionsMenu";
 import { ChatQueueSection } from "./ActivityDock";
 import { FolderGroup } from "./ChatContext";
 import { ChatFileTabs } from "./ChatFileTabs";
@@ -661,4 +662,39 @@ test("RightChatSidebar offers right-click menus on changed files, folder and lin
     expect(shown.at(-1)?.message).toBe("Removed the link to T-UB622"),
   );
   expect(typeof shown.at(-1)?.undo).toBe("function");
+});
+
+test("ChatMoreMenu in header mode reserves the indicator column across Find in Chat and Transcript detail", () => {
+  const noop = () => {};
+  render(
+    withStatus(
+      <ChatMoreMenu
+        open
+        label="Chat actions"
+        onFind={noop}
+        actions={{
+          chat: {
+            id: "c1",
+            title: "Header chat",
+            retention: "active",
+            muted: false,
+            pinned: false,
+            unseen: false,
+          },
+          markRead: noop,
+          mute: noop,
+          pin: noop,
+          rename: noop,
+          link: noop,
+          archive: noop,
+          trash: noop,
+          closeFocus: noop,
+          dialog: null,
+        }}
+      />,
+    ),
+  );
+  const findItem = screen.getByRole("menuitem", { name: /Find in Chat/ });
+  expect(findItem.className).toContain("pr-7.5");
+  expect(screen.getByRole("menuitemradio", { name: "Summary" })).toBeTruthy();
 });
