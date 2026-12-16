@@ -1,76 +1,22 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { FileCard } from "@/features/attachments/FileCard";
+import { useEffect, useState } from "react";
+import {
+  FileCard,
+  FileCardExcerpt,
+  ReportCardStill,
+} from "@/features/attachments/FileCard";
+import { prepareReport } from "@/features/attachments/html-report";
+import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
 import { extensionLabel, fileType } from "@/features/attachments/file-words";
-import { useNearStill } from "@/features/attachments/attachment-still";
+import {
+  drawPdfStill,
+  scheduleStillRead,
+  useNearStill,
+} from "@/features/attachments/attachment-still";
 import type { Attachment } from "@/lib/api/attachments";
 import { chatImageSource, useChatClient, type ChatAttachment } from "./client";
-import type { ChatFileTarget, OpenChatFile } from "./chat-file-tabs";
+import type { OpenChatFile } from "./chat-file-tabs";
 import "./rich-blocks.css";
-
-function ImageButton({
-  name,
-  file,
-  onOpen,
-  children,
-}: {
-  name: string;
-  file: ChatFileTarget;
-  onOpen: OpenChatFile;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={`Open image ${name}`}
-      className="markdown-image"
-      onClick={(event) => onOpen(file, event.currentTarget)}
-    >
-      {children}
-    </button>
-  );
-}
-
-export function ChatWorkspaceImage({
-  image,
-  onOpen,
-}: {
-  image: Attachment;
-  onOpen: OpenChatFile;
-}) {
-  const { ref, still } = useNearStill(image, true, "picture");
-  const picture = still?.kind === "image" ? still : null;
-  const title = image.display_name;
-  return (
-    <span ref={ref} className="max-w-full">
-      <ImageButton
-        name={title}
-        onOpen={onOpen}
-        file={{
-          kind: "attachment",
-          title,
-          target: { id: image.id, initial: image },
-        }}
-      >
-        {picture && (
-          <img
-            src={picture.url}
-            hidden={!picture.loaded}
-            alt={title}
-            onLoad={picture.onLoad}
-            onError={picture.onError}
-          />
-        )}
-        {!picture?.loaded && (
-          <span className="inline-flex items-center gap-1.5">
-            <FileIcon family="image" />
-            {title}
-          </span>
-        )}
-      </ImageButton>
-    </span>
-  );
-}
 
 function ChatWorkspaceImageCard({
   image,
@@ -132,10 +78,6 @@ function ChatWorkspaceImageCard({
   );
 }
 
-/**
- * Renders workspace image attachments: preserves a single-column tile when there
- * is one image, and pairs 2+ consecutive images inside a 2-up `.rich-media-grid`.
- */
 export function ChatWorkspaceImages({
   images,
   onOpen,
@@ -143,28 +85,18 @@ export function ChatWorkspaceImages({
   images: Attachment[];
   onOpen: OpenChatFile;
 }) {
-  if (images.length < 2) {
-    return (
-      <div className="flex max-w-full flex-col items-end gap-2">
-        {images.map((image) => (
-          <ChatWorkspaceImage key={image.id} image={image} onOpen={onOpen} />
-        ))}
-      </div>
-    );
-  }
-  return (
-    <div className="rich-media-group">
-      <ul className="rich-media-grid" aria-label="Sent images">
-        {images.map((image) => (
-          <ChatWorkspaceImageCard
-            key={image.id}
-            image={image}
-            onOpen={onOpen}
-          />
-        ))}
-      </ul>
-    </div>
+  const grid = images.length > 1;
+  const list = (
+    <ul
+      className={grid ? "rich-media-grid" : "w-full max-w-44"}
+      aria-label="Sent images"
+    >
+      {images.map((image) => (
+        <ChatWorkspaceImageCard key={image.id} image={image} onOpen={onOpen} />
+      ))}
+    </ul>
   );
+  return grid ? <div className="rich-media-group">{list}</div> : list;
 }
 
 function isSentProof(file: ChatAttachment): boolean {
@@ -176,83 +108,152 @@ function isSentProof(file: ChatAttachment): boolean {
   );
 }
 
-function ChatSentProofCard({
+type SentStill =
+  | { kind: "image" | "pdf"; url: string }
+  | { kind: "html" | "text"; text: string };
+
+function ChatSentAttachment({
   chatId,
   file,
   onOpen,
+  proof = false,
 }: {
   chatId: string;
   file: ChatAttachment;
   onOpen: OpenChatFile;
+  proof?: boolean;
 }) {
   const client = useChatClient();
-  const [picture, setPicture] = useState<string>();
-  const [broken, setBroken] = useState(false);
-  const { id, name, media_type } = file;
-  const raster = /^image\/(?:png|jpeg|gif|webp|bmp)$/.test(media_type);
-
+  const [ref, near] = useNearViewport<HTMLLIElement>();
+  const type = fileType(file.name, file.media_type);
+  const canPreview =
+    isSentProof(file) ||
+    file.media_type.startsWith("text/") ||
+    (type.family === "file" &&
+      file.media_type === "application/octet-stream") ||
+    ["text", "code", "table"].includes(type.family);
+  const [still, setStill] = useState<SentStill | null>(null);
+  const [broken, setBroken] = useState<string>();
   useEffect(() => {
-    if (!raster) return;
+    if (!near || !canPreview) return;
     let active = true;
-    void client.attachmentPreview(chatId, id).then(
-      (preview) => {
-        if (!active || preview.kind !== "image") return;
-        const image = chatImageSource.safeParse(preview.src);
-        if (image.success) setPicture(image.data);
+    void scheduleStillRead(
+      async () => {
+        const preview = await client.attachmentPreview(chatId, file.id);
+        if (!active) return;
+        switch (preview.kind) {
+          case "image": {
+            const source = chatImageSource.safeParse(preview.src);
+            if (source.success) setStill({ kind: "image", url: source.data });
+            break;
+          }
+          case "svg":
+            setStill({
+              kind: "image",
+              url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(preview.text)}`,
+            });
+            break;
+          case "pdf": {
+            const page = await drawPdfStill(preview.bytes);
+            if (active) setStill({ kind: "pdf", url: page.url });
+            break;
+          }
+          case "html": {
+            const report = prepareReport(preview.text);
+            if (!report.unusable)
+              setStill({ kind: "html", text: report.srcdoc });
+            break;
+          }
+          case "text":
+            setStill({
+              kind: "text",
+              text: preview.text.trimStart().slice(0, 401),
+            });
+            break;
+          case "unsupported":
+            break;
+        }
       },
-      () => {},
-    );
+      () => !active,
+    ).catch(() => {});
     return () => {
       active = false;
     };
-  }, [client, chatId, id, raster]);
+  }, [client, chatId, file.id, near, canPreview]);
 
+  const { name } = file;
   const target = { kind: "sent", title: name, file } as const;
-  const type = fileType(name, media_type);
-  const isPdf = type.family === "pdf" || media_type === "application/pdf";
-  const ext = extensionLabel(name);
-  const badge = isPdf ? "PDF" : ext === "FILE" ? "IMG" : ext;
-  const ariaLabel =
-    type.family === "image" ? `Open image ${name}` : `Open ${name}`;
+  const pdf = type.family === "pdf" || file.media_type === "application/pdf";
+  const extension = extensionLabel(name);
+  const badge = pdf
+    ? "PDF"
+    : extension === "FILE" && isSentProof(file)
+      ? "IMG"
+      : extension;
+  const picture =
+    still && "url" in still && still.url !== broken ? still : null;
+  const image = picture && (
+    <img
+      className={
+        proof
+          ? picture.kind === "pdf"
+            ? "rich-media-pdf-still"
+            : "rich-media-thumb"
+          : "file-card-still"
+      }
+      data-paper={picture.kind === "pdf" ? "" : undefined}
+      src={picture.url}
+      alt=""
+      onError={() => setBroken(picture.url)}
+    />
+  );
 
   return (
-    <li>
-      <button
-        type="button"
-        className="rich-media-card"
-        aria-label={ariaLabel}
-        onClick={(event) => onOpen(target, event.currentTarget)}
-      >
-        <div className="media-thumb-stage">
-          {picture && !broken ? (
-            <img
-              className="rich-media-thumb"
-              src={picture}
-              alt={name}
-              loading="lazy"
-              onError={() => setBroken(true)}
-            />
-          ) : (
-            <div className="rich-media-tile">
-              <FileIcon family={type.family} />
-            </div>
-          )}
-        </div>
-        <div className="rich-media-meta">
-          <div className="rich-media-meta-row">
-            <span className="rich-media-title">{name}</span>
-            <span className="rich-media-badge">{badge}</span>
+    <li ref={ref} className="max-w-full min-w-0">
+      {proof ? (
+        <button
+          type="button"
+          className="rich-media-card"
+          aria-label={pdf ? `Open ${name}` : `Open image ${name}`}
+          onClick={(event) => onOpen(target, event.currentTarget)}
+        >
+          <div className="media-thumb-stage">
+            {image ?? (
+              <div className="rich-media-tile">
+                <FileIcon family={type.family} />
+              </div>
+            )}
           </div>
-        </div>
-      </button>
+          <div className="rich-media-meta">
+            <div className="rich-media-meta-row">
+              <span className="rich-media-title">{name}</span>
+              <span className="rich-media-badge">{badge}</span>
+            </div>
+          </div>
+        </button>
+      ) : (
+        <FileCard
+          name={name}
+          caption={pdf ? "PDF" : type.word}
+          glyph={<FileIcon family={type.family} />}
+          label={badge}
+          still={
+            still?.kind === "html" ? (
+              <ReportCardStill srcdoc={still.text} />
+            ) : still?.kind === "text" ? (
+              <FileCardExcerpt text={still.text} />
+            ) : (
+              image
+            )
+          }
+          onOpen={(event) => onOpen(target, event.currentTarget)}
+        />
+      )}
     </li>
   );
 }
 
-/**
- * Renders sent attachments: groups 2+ image/PDF proof items into `.rich-media-grid`
- * while keeping single files or non-media attachments as standard `FileCard`s.
- */
+/** Group visual proofs when they make up the whole sent file list. */
 export function ChatSentAttachments({
   chatId,
   files,
@@ -262,114 +263,26 @@ export function ChatSentAttachments({
   files: ChatAttachment[];
   onOpen: OpenChatFile;
 }) {
-  const proofs = files.filter(isSentProof);
-  const others = files.filter((file) => !isSentProof(file));
-
-  if (proofs.length < 2) {
-    return (
-      <ul
-        className="flex max-w-full flex-wrap justify-end gap-1"
-        aria-label="Sent attachments"
-      >
-        {files.map((file) => (
-          <ChatSentAttachment
-            key={file.id}
-            file={file}
-            chatId={chatId}
-            onOpen={onOpen}
-          />
-        ))}
-      </ul>
-    );
-  }
-
-  return (
-    <div className="rich-media-group">
-      <ul
-        className="rich-media-grid"
-        aria-label={
-          others.length === 0 ? "Sent attachments" : "Sent visual proofs"
-        }
-      >
-        {proofs.map((file) => (
-          <ChatSentProofCard
-            key={file.id}
-            chatId={chatId}
-            file={file}
-            onOpen={onOpen}
-          />
-        ))}
-      </ul>
-      {others.length > 0 && (
-        <ul
-          className="mt-1 flex max-w-full flex-wrap justify-end gap-1"
-          aria-label="Sent attachments"
-        >
-          {others.map((file) => (
-            <ChatSentAttachment
-              key={file.id}
-              file={file}
-              chatId={chatId}
-              onOpen={onOpen}
-            />
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-export function ChatSentAttachment({
-  chatId,
-  file,
-  onOpen,
-}: {
-  chatId: string;
-  file: ChatAttachment;
-  onOpen: OpenChatFile;
-}) {
-  const client = useChatClient();
-  const [picture, setPicture] = useState<string>();
-  const [broken, setBroken] = useState(false);
-  const { id, name, media_type } = file;
-  const raster = /^image\/(?:png|jpeg|gif|webp|bmp)$/.test(media_type);
-  useEffect(() => {
-    if (!raster) return;
-    let active = true;
-    void client.attachmentPreview(chatId, id).then(
-      (preview) => {
-        if (!active || preview.kind !== "image") return;
-        const image = chatImageSource.safeParse(preview.src);
-        if (image.success) setPicture(image.data);
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [client, chatId, id, raster]);
-  const target = { kind: "sent", title: name, file } as const;
-  const type = fileType(name, media_type);
-  return (
-    <li className="max-w-full min-w-0">
-      {picture && !broken ? (
-        <ImageButton name={name} file={target} onOpen={onOpen}>
-          <img
-            src={picture}
-            alt={name}
-            loading="lazy"
-            onError={() => setBroken(true)}
-          />
-        </ImageButton>
-      ) : (
-        <FileCard
-          name={name}
-          caption={type.word}
-          glyph={<FileIcon family={type.family} />}
-          label={extensionLabel(name)}
-          onOpen={(event) => onOpen(target, event.currentTarget)}
+  const proofs = files.length >= 2 && files.every(isSentProof);
+  const list = (
+    <ul
+      className={
+        proofs
+          ? "rich-media-grid"
+          : "flex max-w-full flex-wrap justify-end gap-2"
+      }
+      aria-label="Sent attachments"
+    >
+      {files.map((file) => (
+        <ChatSentAttachment
+          key={`${chatId}/${file.id}`}
+          chatId={chatId}
+          file={file}
+          onOpen={onOpen}
+          proof={proofs}
         />
-      )}
-    </li>
+      ))}
+    </ul>
   );
+  return proofs ? <div className="rich-media-group">{list}</div> : list;
 }

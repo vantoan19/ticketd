@@ -70,7 +70,11 @@ import {
 } from "./ChatTranscriptMedia";
 import { ChatGitCommitCards } from "./ChatGitCommitCard";
 import { draftOf } from "./drafts";
-import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
+import {
+  openFileLineTarget,
+  type ChatFileTarget,
+  type OpenChatFile,
+} from "./chat-file-tabs";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -389,6 +393,21 @@ function UserMessage({
   const { opening, waiting, harness, interruptsTools } =
     useContext(UserMessageContext);
   const { chatId, preview } = useContext(ChatFilesContext);
+  const messageFiles: ChatFileTarget[] = [
+    ...(item.images ?? []).map(
+      (image) =>
+        ({
+          kind: "attachment",
+          title: image.display_name,
+          target: { id: image.id, initial: image },
+        }) as const,
+    ),
+    ...(item.attachments ?? []).map(
+      (file) => ({ kind: "sent", title: file.name, file }) as const,
+    ),
+  ];
+  const openFile: OpenChatFile = (target, opener) =>
+    preview?.(target, opener, messageFiles);
   const caption =
     opening && item.delivery === "sending"
       ? ""
@@ -419,7 +438,7 @@ function UserMessage({
         {item.images &&
           item.images.length > 0 &&
           (preview ? (
-            <ChatWorkspaceImages images={item.images} onOpen={preview} />
+            <ChatWorkspaceImages images={item.images} onOpen={openFile} />
           ) : (
             <ImageTiles images={item.images} />
           ))}
@@ -446,7 +465,7 @@ function UserMessage({
             <ChatSentAttachments
               chatId={chatId}
               files={item.attachments}
-              onOpen={preview}
+              onOpen={openFile}
             />
           ) : (
             <ul

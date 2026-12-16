@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import { prepareReport } from "./html-report";
-import { purged } from "./file-words";
+import { fileType, purged } from "./file-words";
 import { openPdf } from "./pdf-document";
 import { cardWorkspace, readCardPreview } from "./card-preview";
 import { useNearViewport } from "./use-near-viewport";
@@ -48,7 +48,8 @@ type PictureStill = {
 export type Still =
   | PictureStill
   | { kind: "html"; srcdoc: string }
-  | { kind: "pdf"; url: string; pages: number };
+  | { kind: "pdf"; url: string; pages: number }
+  | { kind: "text"; text: string };
 
 // The native media protocol accepts two simultaneous reads. Keep the slot until
 // the passive image answers, including when the image is outside browser lazy-loading range.
@@ -75,7 +76,10 @@ function pump() {
   }
 }
 
-function schedule<T>(task: () => Promise<T>, cancelled: () => boolean) {
+export function scheduleStillRead<T>(
+  task: () => Promise<T>,
+  cancelled: () => boolean,
+) {
   return new Promise<T | undefined>((resolve, reject) => {
     waiting.push(() => {
       if (cancelled()) {
@@ -102,7 +106,7 @@ async function reportStill(
 ) {
   const key = `${workspace}/${id}/${locator}`;
   if (kept.has(key)) return kept.get(key) ?? null;
-  const source = await schedule(
+  const source = await scheduleStillRead(
     () => attachments.html(workspace, id),
     cancelled,
   );
@@ -112,6 +116,22 @@ async function reportStill(
   kept.set(key, srcdoc);
   if (kept.size > KEPT) kept.delete(kept.keys().next().value!);
   return srcdoc;
+}
+
+export async function drawPdfStill(bytes: Uint8Array) {
+  const document = await openPdf(bytes);
+  try {
+    const first = document.pages[0]!;
+    const scale = Math.min(
+      PAPER_WIDTH / first.width,
+      PAPER_MAX_HEIGHT / first.height,
+    );
+    const canvas = window.document.createElement("canvas");
+    await document.render(0, canvas, scale).done;
+    return { url: canvas.toDataURL("image/png"), pages: document.pages.length };
+  } finally {
+    document.destroy();
+  }
 }
 
 /** The first page of a stored PDF, drawn once as a small image. */
@@ -124,26 +144,10 @@ async function pdfStill(
   const key = `${workspace}/${id}/${locator}`;
   const had = keptPages.get(key);
   if (had) return had;
-  const still = await schedule(async () => {
-    const document = await openPdf(await attachments.pdf(workspace, id));
-    try {
-      void attachments
-        .recordPdfPages(workspace, id, document.pages.length)
-        .catch(() => {});
-      const first = document.pages[0]!;
-      const scale = Math.min(
-        PAPER_WIDTH / first.width,
-        PAPER_MAX_HEIGHT / first.height,
-      );
-      const canvas = window.document.createElement("canvas");
-      await document.render(0, canvas, scale).done;
-      return {
-        url: canvas.toDataURL("image/png"),
-        pages: document.pages.length,
-      };
-    } finally {
-      document.destroy();
-    }
+  const still = await scheduleStillRead(async () => {
+    const page = await drawPdfStill(await attachments.pdf(workspace, id));
+    void attachments.recordPdfPages(workspace, id, page.pages).catch(() => {});
+    return page;
   }, cancelled);
   // A failure is not kept: it may be only that the file was not here yet, and the
   // card asks again when it is. (`useStill` leaves the tile on a failure.)
@@ -165,7 +169,7 @@ function loadPicture(
   let attempt = 0;
 
   async function run() {
-    const loaded = await schedule(
+    const loaded = await scheduleStillRead(
       async () => {
         if (!approvedUrl) {
           const workspace = await cardWorkspace();
@@ -238,19 +242,31 @@ function loadPicture(
  * viewport and the file is here. Leave the family tile on a permanent failure.
  */
 export function useStill(
-  file: Attachment,
+  file: Attachment | undefined,
   wanted: boolean,
-  formats: "all" | "picture" | "picture-or-pdf" = "all",
+  formats: "all" | "all-with-text" | "picture" | "picture-or-pdf" = "all",
 ): Still | null {
-  const candidate = stillKind(file);
+  const candidate = file ? stillKind(file) : null;
+  const canReadExcerpt =
+    formats === "all-with-text" &&
+    file &&
+    file.kind === "local_snapshot" &&
+    !file.quarantined &&
+    !purged(file) &&
+    !HTML.test(file.original_filename) &&
+    !PDF.test(file.original_filename) &&
+    ["text", "code", "table", "file"].includes(
+      fileType(file.original_filename).family,
+    );
   const kind =
-    candidate === "image" ||
+    (candidate === "image" ||
     formats === "all" ||
+    formats === "all-with-text" ||
     (candidate === "pdf" && formats === "picture-or-pdf")
       ? candidate
-      : null;
-  const id = wanted && kind ? file.id : null;
-  const locator = file.locator;
+      : null) ?? (canReadExcerpt ? "text" : null);
+  const id = wanted && kind ? file?.id : null;
+  const locator = file?.locator ?? "";
   const [still, setStill] = useState<Still | null>(null);
   const [request, setRequest] = useState({ id, kind, locator });
   if (
@@ -273,6 +289,13 @@ export function useStill(
         if (current && page) setStill({ kind, ...page });
         return;
       }
+      if (kind === "text") {
+        if (!current) return;
+        const info = await readCardPreview(workspace, id, locator);
+        if (current && info.status === "unsupported" && info.text_excerpt)
+          setStill({ kind, text: info.text_excerpt.text });
+        return;
+      }
       const srcdoc = await reportStill(workspace, id, locator, () => !current);
       if (current && srcdoc) setStill({ kind, srcdoc });
     })().catch(() => {});
@@ -285,7 +308,7 @@ export function useStill(
 
 /** Share the thumbnail's viewport gate with consumers of its still metadata. */
 export function useNearStill(
-  file: Attachment,
+  file: Attachment | undefined,
   available: boolean,
   formats: "picture" | "picture-or-pdf",
 ) {
