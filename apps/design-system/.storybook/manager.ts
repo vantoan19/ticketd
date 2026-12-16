@@ -1,16 +1,4 @@
-import {
-  Bot,
-  BookOpen,
-  Home,
-  LayoutList,
-  MousePointer2,
-  Circle,
-  RotateCcw,
-  Columns2,
-  TextCursorInput,
-  Type,
-  type LucideIcon,
-} from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { Button } from "storybook/internal/components";
 import {
   resolveTheme,
@@ -21,16 +9,7 @@ import { addons, types } from "storybook/manager-api";
 import { createElement } from "react";
 import { GLOBALS_UPDATED, SET_GLOBALS } from "storybook/internal/core-events";
 import { catalogThemes } from "./themes";
-
-const icons: Record<string, LucideIcon> = {
-  "overview--docs": Home,
-  "foundations-color-and-type--docs": Type,
-  "components-button": MousePointer2,
-  "interaction-patterns-edit": TextCursorInput,
-  "product-examples-tickets": LayoutList,
-  "scenario-patterns-compare": Columns2,
-  "developing-with-ai--docs": Bot,
-};
+import { sidebarIcon } from "./sidebar-icons";
 
 addons.setConfig({
   theme: catalogThemes.light,
@@ -39,12 +18,12 @@ addons.setConfig({
     renderLabel(item, _api, context) {
       if (context?.location === "bottom-bar" || item.type === "root")
         return item.name;
-      const Icon = icons[item.id] ?? (item.type === "docs" ? BookOpen : Circle);
+      const Icon = sidebarIcon(item.id, item.type);
       return createElement(
         "span",
         { className: "catalog-label" },
         createElement(Icon, {
-          size: Icon === Circle ? 8 : 14,
+          size: 14,
           "aria-hidden": true,
         }),
         item.name,
