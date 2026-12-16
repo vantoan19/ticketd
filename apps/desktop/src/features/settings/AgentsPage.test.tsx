@@ -722,12 +722,47 @@ test.each([
           ? "Install Codex for named accounts"
           : "Update Codex for named accounts",
     });
+    expect(
+      installation.queryByRole("button", {
+        name: operation === "install" ? /Update Codex/ : /Install Codex/,
+      }),
+    ).toBeNull();
     fireEvent.click(button);
     await installation.findByText("Managed Codex is ready for named accounts.");
     expect(installation.getByText("0.168.0")).toBeTruthy();
     expect(installation.getByText("Compatible")).toBeTruthy();
   },
 );
+
+test("Settings never offers a managed Codex update without a managed executable", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) =>
+    cmd === "codex_installation"
+      ? {
+          recommended_version: null,
+          managed_executable: null,
+          named_fallback: true,
+          update: { status: "available", version: "0.169.0" },
+        }
+      : null,
+  );
+  render(
+    <Settings
+      client={spied([{ ...BOARD[1], version: "0.168.0" }])}
+      initial="agent:codex"
+    />,
+  );
+  const installation = within(
+    await screen.findByRole("region", { name: "Installation" }),
+  );
+  await installation.findByText(/Version 0\.169\.0 is available/);
+  expect(installation.getByText("System installation")).toBeTruthy();
+  expect(
+    installation.queryByRole("button", { name: /Update Codex/ }),
+  ).toBeNull();
+  expect(
+    installation.getByRole("button", { name: "Check again" }),
+  ).toBeTruthy();
+});
 
 test("Codex keeps the path and identifies missing installation facts", async () => {
   vi.mocked(invoke).mockImplementation(async (cmd) => {

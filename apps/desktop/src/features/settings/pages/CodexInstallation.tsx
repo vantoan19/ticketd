@@ -215,7 +215,7 @@ export function CodexInstallation({
             )
           }
           description={
-            namedFallback
+            namedFallback && (canInstall || info?.managed_executable)
               ? canInstall
                 ? "System installation. Install a managed copy to use named accounts."
                 : "System installation. Update the managed copy to use named accounts."
@@ -366,7 +366,9 @@ function CodexUpdateFooter({
   const canceled =
     action.status === "canceled" && action.operation === "update";
   const canUpdate =
-    (managed || namedFallback) && release?.status === "available";
+    Boolean(info?.managed_executable) &&
+    (managed || namedFallback) &&
+    release?.status === "available";
   return (
     <SettingsListFooter
       actions={

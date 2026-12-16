@@ -413,12 +413,10 @@ impl Chats {
         }
     }
 
-    pub(crate) async fn codex_installation_info(
-        &self,
-    ) -> Outcome<Option<ticketd_chat_host::Installations>> {
-        let host = self.host()?;
+    pub(crate) async fn codex_installation_info(&self) -> Option<ticketd_chat_host::Installations> {
+        let host = self.host().ok()?;
         self.check_codex_installation(&host);
-        Ok(self.codex_installations(&host, None).await)
+        self.codex_installations(&host, None).await
     }
 
     async fn codex_installations(

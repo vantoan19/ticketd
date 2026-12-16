@@ -46,7 +46,7 @@ pub async fn codex_installation(
         && let Some(Installations {
             system: Inspection::Installed { executable, .. },
             named: Inspection::Incompatible { version, .. },
-        }) = bridge.chats().codex_installation_info().await?
+        }) = bridge.chats().codex_installation_info().await
         && managed_executable.as_ref() != Some(&executable)
     {
         named_fallback = true;
