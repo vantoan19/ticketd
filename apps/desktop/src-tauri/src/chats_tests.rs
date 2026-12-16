@@ -1321,6 +1321,22 @@ async fn reopening_attaches_to_the_running_chat_and_closing_a_view_stops_nothing
 
 #[tokio::test]
 async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
+    async fn emit_page(f: &Fixture, feed: &Mutex<Vec<Value>>, prefix: &str) {
+        // Bound the backlog on slow disks. Wait for each burst to be saved, not a timer per event.
+        for number in 0..205 {
+            let step = format!("{prefix}-{number}");
+            let event = command_tool(&step, "npm test", ToolStatus::Succeeded);
+            assert!(f.fake.emit(event).await);
+            if number % 5 == 4 {
+                let id = format!(":{step}");
+                wait_until(&format!("{step} reaches the view"), || {
+                    saw_saved_step(&feed.lock().unwrap(), &id, "done")
+                })
+                .await;
+            }
+        }
+    }
+
     let f = Fixture::new().await;
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
@@ -1332,18 +1348,7 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     })
     .await;
 
-    for number in 0..205 {
-        let step = format!("cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 {
-            let id = format!(":{step}");
-            wait_until("the first page of Steps reaches the view", || {
-                saw_saved_step(&seen.lock().unwrap(), &id, "done")
-            })
-            .await;
-        }
-    }
+    emit_page(&f, &seen, "cmd").await;
     f.emit(command_tool("launch", "spawn", ToolStatus::Running))
         .await;
     wait_until(
@@ -1382,18 +1387,7 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
 
     // A busy Chat can grow by more than a page after the snapshot. Load earlier
     // must still reach back from that snapshot's first item.
-    for number in 0..205 {
-        let step = format!("new-cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 || number == 204 {
-            let id = format!(":{step}");
-            wait_until("the new page of Steps reaches the view", || {
-                saw_saved_step(&recent_feed.lock().unwrap(), &id, "done")
-            })
-            .await;
-        }
-    }
+    emit_page(&f, &recent_feed, "new-cmd").await;
     let (opened, seen) = f
         .open_with_history(&id, recent.snapshot.history_start, true)
         .await;
