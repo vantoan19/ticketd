@@ -13,7 +13,7 @@ import { motionTestbed } from "@/test/motion-testbed";
 // the slot follows a box that is moving its height, and a box that is called
 // back mid-exit returns to its own height.
 
-const { advance } = motionTestbed();
+const { advance, reduceMotion } = motionTestbed();
 
 const css = readFileSync(
   join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
@@ -49,6 +49,21 @@ function resize(height: number) {
   contentHeight = height;
   act(() => tick());
 }
+
+test("instant account recovery lets the tray size itself without resizing the transcript twice", () => {
+  contentHeight = 0;
+  const { container, rerender } = render(<DockSlot>{null}</DockSlot>);
+  const slot = container.querySelector<HTMLElement>(".chat-dock-slot")!;
+  expect(slot.style.height).toBe("0px");
+  reduceMotion();
+  rerender(
+    <DockSlot>
+      <p>Restore account</p>
+    </DockSlot>,
+  );
+  expect(slot.style.height).toBe("");
+  expect(slot.hasAttribute("data-gliding")).toBe(false);
+});
 
 test("a change nothing is animating glides on the slot's spring", () => {
   contentHeight = 100;

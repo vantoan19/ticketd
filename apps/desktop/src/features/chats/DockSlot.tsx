@@ -26,7 +26,10 @@ export function DockSlot({
 }) {
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
+  // With motion off, a measured height would resize the transcript inside its own observer cycle.
+  const instant = spring("smooth").duration === 0;
   useLayoutEffect(() => {
+    if (instant) return;
     const slot = outer.current;
     const content = inner.current;
     if (!slot || !content || typeof ResizeObserver === "undefined") return;
@@ -55,8 +58,11 @@ export function DockSlot({
     return () => {
       observer.disconnect();
       clearTimeout(timer);
+      slot.style.height = "";
+      delete slot.dataset.following;
+      delete slot.dataset.gliding;
     };
-  }, []);
+  }, [instant]);
   return (
     <div ref={outer} className={`chat-dock-slot ${className}`.trim()}>
       <div ref={inner} className="chat-dock-slot-content">
