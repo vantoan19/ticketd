@@ -234,15 +234,18 @@ export function CodexInstallation({
                   <Button
                     type="button"
                     size="sm"
+                    aria-label={
+                      namedFallback && action.status !== "failed"
+                        ? "Install Codex for named accounts"
+                        : undefined
+                    }
                     onClick={() =>
                       store.install("install", checkAgain, namedFallback)
                     }
                   >
                     {action.status === "failed"
                       ? "Retry installation"
-                      : namedFallback
-                        ? "Install Codex for named accounts"
-                        : "Install Codex"}
+                      : "Install Codex"}
                   </Button>
                 )
           }
@@ -372,14 +375,17 @@ function CodexUpdateFooter({
             type="button"
             variant="paper"
             size="sm"
+            aria-label={
+              canUpdate && namedFallback && !failed && !canceled
+                ? "Update Codex for named accounts"
+                : undefined
+            }
             onClick={canUpdate ? update : checkAgain}
           >
             {canUpdate
               ? failed || canceled
                 ? "Retry update"
-                : namedFallback
-                  ? "Update Codex for named accounts"
-                  : "Update Codex"
+                : "Update Codex"
               : "Check again"}
           </Button>
         )
