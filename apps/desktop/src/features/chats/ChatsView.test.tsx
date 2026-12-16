@@ -5626,6 +5626,16 @@ test("New Chat reports named account readiness independently of System login", a
   expect(
     await within(personalRow).findByText("No current usage reading"),
   ).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: "View usage" }));
+  const usage = await screen.findByRole("dialog", { name: "Codex usage" });
+  fireEvent.click(within(usage).getByRole("button", { name: /Personal/ }));
+  const details = await screen.findByRole("dialog", { name: "Personal usage" });
+  expect(
+    within(details).getByRole("button", { name: "Force refresh" }),
+  ).toBeTruthy();
+  await userEvent.setup().keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(button("Account: System login")).toBeTruthy();
 });
 
 test("New Chat offers the default account and leaves an existing Chat's account alone", async () => {

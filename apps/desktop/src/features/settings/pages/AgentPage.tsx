@@ -21,7 +21,7 @@ import {
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { useAgentChecks } from "@/features/settings/agent-checks";
-import { AgentUsageSummary } from "@/features/sync-status/AgentUsageSummary";
+import { UsageButton } from "@/features/sync-status/UsageDialog";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import {
   agentLine,
@@ -65,22 +65,9 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
   }, [settled, agent, info, onBack]);
   const name = agent?.name ?? info?.name ?? id;
   const markId = agent?.mark_id ?? info?.mark_id;
-  const summary = agent && (
-    <AgentUsageSummary
-      agent={agent}
-      reading={usage.reading(agent)}
-      now={usage.now}
-    />
-  );
+  const summary = agent && <UsageButton agent={agent} usage={usage} />;
   if (id === "codex") {
-    return (
-      <CodexPage
-        agent={agent}
-        onBack={onBack}
-        checkAgain={checkAgain}
-        usage={summary}
-      />
-    );
+    return <CodexPage agent={agent} onBack={onBack} checkAgain={checkAgain} />;
   }
   return (
     <SettingsDrillIn
@@ -115,12 +102,10 @@ function CodexPage({
   agent,
   onBack,
   checkAgain,
-  usage,
 }: {
   agent: HarnessStatus | undefined;
   onBack: () => void;
   checkAgain: () => void;
-  usage: React.ReactNode;
 }) {
   const [defaultAccount, setDefaultAccount] = useState<CodexAccount | null>();
   const ready = Boolean(agent?.usable);
@@ -166,7 +151,6 @@ function CodexPage({
           agent={agent?.path ? agent : undefined}
           checkAgain={checkAgain}
           onDefaultChange={setDefaultAccount}
-          usage={agent?.supports_usage ? usage : undefined}
         />
       )}
       {agent ? (

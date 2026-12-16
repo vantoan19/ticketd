@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { StatusLabel } from "@/components/ui/status-label";
 import type { HarnessStatus } from "@/features/chats/client";
 import {
@@ -43,16 +45,19 @@ export function ChatUsageProblem({
   ) : null;
 }
 
+type Meter =
+  "picker" | "settings" | "inline" | "trigger" | "comparison" | "detail";
+
 export function CodexAccountUsage({
   agent,
   usage,
   model,
-  picker = false,
+  meter,
 }: {
   agent: HarnessStatus | undefined;
   usage: ReturnType<typeof useAgentUsage>;
   model?: string | null | undefined;
-  picker?: boolean;
+  meter?: Meter | undefined;
 }) {
   if (!agent) return <>Sign-in not checked</>;
   if (agent.status !== "ready") {
@@ -69,7 +74,7 @@ export function CodexAccountUsage({
       reading={usage.reading(agent)}
       now={usage.now}
       model={model}
-      picker={picker}
+      meter={meter}
     />
   );
 }
@@ -80,14 +85,16 @@ export function AgentUsageSummary({
   now,
   model,
   problemsOnly = false,
-  picker = false,
+  onDetails,
+  meter,
 }: {
   agent: HarnessStatus;
   reading: UsageReading | undefined;
   now: number;
   model?: string | null | undefined;
   problemsOnly?: boolean;
-  picker?: boolean;
+  onDetails?: () => void;
+  meter?: Meter | undefined;
 }) {
   const online = useUsageOnline();
   if (!agent.usable) {
@@ -116,6 +123,7 @@ export function AgentUsageSummary({
       reading.answer.state === "unavailable" ||
       reading.answer.state === "identity_unknown");
 
+  if (onDetails && (signedOut || !window || !reading?.observation)) return null;
   if (signedOut) return <StatusLabel tone="attention">Signed out</StatusLabel>;
   if (problemsOnly && online && !failure && window?.used_percent !== 100)
     return null;
@@ -159,28 +167,135 @@ export function AgentUsageSummary({
       : `${selected.label}${scope ? ` (${scope.model ?? "model limit"})` : " (scope unknown)"}`;
   const stale = now - readAt * 1000 >= USAGE_FRESH_MS;
   const resetText = reset
-    ? `Resets ${reset.today && !picker ? "at " : ""}${reset.localTime}`
+    ? `Resets ${reset.today && meter !== "picker" ? "at " : ""}${reset.localTime}`
     : "Reset time unavailable";
   const issue = !online ? " · Offline" : failure && " · Couldn’t refresh usage";
-  if (picker) {
-    const left = `${remaining}% left`;
+  const knownScope = scope === "account" || Boolean(scope?.model);
+  const reached = knownScope && selected.used_percent === 100;
+  const low = knownScope && selected.used_percent >= 80;
+  if (onDetails) {
+    if (!reached && !stale && scope === "account" && !issue) return null;
     return (
-      <>
-        <span className="ml-auto">
-          {selected.used_percent >= 80 ? (
-            <StatusLabel tone="attention" size="caption">
-              {left}
-            </StatusLabel>
-          ) : (
-            left
-          )}
-        </span>{" "}
-        <span className="basis-full wrap-anywhere">
-          {subject} · {used}% used · {stale && "Last read "}
+      <div className="chat-fine flex min-w-0 flex-wrap items-center gap-2">
+        <span className="wrap-anywhere">
+          {subject} · {stale ? `Last read ${age}` : resetText}
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          onClick={onDetails}
+        >
+          Details
+        </Button>
+      </div>
+    );
+  }
+  if (meter === "comparison") {
+    return (
+      <span className="flex min-w-0 flex-col items-end text-right text-xs font-normal text-muted-foreground tabular-nums">
+        {low ? (
+          <StatusLabel tone="attention" size="caption">
+            {reached ? "Limit reached" : `${remaining}% left`}
+          </StatusLabel>
+        ) : (
+          <span>{remaining}% left</span>
+        )}
+        <span className="wrap-anywhere">
+          {subject} · {stale && "Last read "}
           {age} · {resetText}
           {issue}
         </span>
-      </>
+      </span>
+    );
+  }
+  if (meter === "detail") {
+    return (
+      <div className="flex flex-col gap-3 text-sm tabular-nums">
+        <div className="flex items-baseline justify-between gap-2">
+          <strong className="text-2xl">{remaining}% left</strong>
+          <span className="text-muted-foreground">{used}% used</span>
+        </div>
+        <Progress
+          variant="rounded"
+          size="full"
+          tone={low ? "attention" : "default"}
+          value={100 - selected.used_percent}
+          aria-label="Remaining"
+        />
+        <dl className="grid grid-cols-2 gap-2 text-muted-foreground [&>dd]:text-right [&>dd]:text-foreground">
+          <dt>Window</dt>
+          <dd className="wrap-anywhere">{selected.label}</dd>
+          <dt>Applies to</dt>
+          <dd className="wrap-anywhere">
+            {scope === "account"
+              ? "Entire account"
+              : (scope?.model ?? (scope ? "Model limit" : "Unknown scope"))}
+          </dd>
+          <dt>Resets</dt>
+          <dd>{reset?.localTime ?? "Unavailable"}</dd>
+          <dt>Last read</dt>
+          <dd>{age}</dd>
+        </dl>
+        {(stale || issue) && (
+          <span>
+            {stale ? "Stale reading" : "Last known reading"}
+            {issue}
+          </span>
+        )}
+        {low && (
+          <StatusLabel tone="attention">
+            {selected.used_percent === 100
+              ? "Reported limit reached"
+              : "Usage is at or above 80%"}
+          </StatusLabel>
+        )}
+      </div>
+    );
+  }
+  if (meter) {
+    const compact = meter === "trigger" || meter === "inline";
+    const exception = !online
+      ? "Offline"
+      : failure
+        ? "Refresh failed"
+        : stale
+          ? "Stale"
+          : null;
+    const scopeLabel =
+      scope === "account" ? "" : knownScope ? " · Model" : " · Scope unknown";
+    const label =
+      (reached
+        ? "Limit reached"
+        : `${remaining}%${compact || scopeLabel || exception ? " left" : ""}`) +
+      scopeLabel;
+    return (
+      <span className="ml-auto inline-flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs font-normal text-muted-foreground tabular-nums">
+        {!reached && !exception && scope === "account" && (
+          <Progress
+            aria-label="Remaining"
+            variant="rounded"
+            tone={low ? "attention" : "default"}
+            value={100 - selected.used_percent}
+          />
+        )}
+        {low && (reached || scope !== "account" || exception) ? (
+          <StatusLabel size="caption" tone="attention">
+            {label}
+          </StatusLabel>
+        ) : (
+          <span className="min-w-9 text-right text-foreground">{label}</span>
+        )}
+        {exception && <span>{exception}</span>}
+        {reached && meter === "inline" && reset && <span>{resetText}</span>}
+        {meter === "settings" && (
+          <span className="account-reset">{reset?.localTime ?? "—"}</span>
+        )}
+        <span className="sr-only">
+          {remaining}% left {subject} · {used}% used · {stale && "Last read "}
+          {age} · {resetText}
+        </span>
+      </span>
     );
   }
   const capacity = (

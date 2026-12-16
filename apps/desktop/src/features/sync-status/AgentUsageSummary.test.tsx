@@ -97,20 +97,20 @@ test("shows the tightest applicable window and expires it at its reset", async (
   expect(screen.getByText("No current usage reading")).toBeTruthy();
 });
 
-test("keeps the selected limit, age and reset together beside the remaining quota in the picker", async () => {
+test("labels an exhausted model and keeps stale details available to the picker", async () => {
   const { container } = render(
     <AgentUsageSummary
       agent={await readyAgent()}
       reading={reading}
       model="special-v1"
       now={(whenRead + 185) * 1000}
-      picker
+      meter="picker"
     />,
   );
   expect(
-    screen.getByText("0% left").closest("[data-slot=status-label]"),
+    screen.getByText(/Limit reached/).closest("[data-slot=status-label]"),
   ).toBeTruthy();
-  expect(container.textContent).toContain("0% left Special");
+  expect(container.textContent).toContain("Stale");
   expect(
     screen.getByText(
       /Special \(special-v1\) · 100% used · Last read 3 min ago · Resets/,
@@ -148,4 +148,47 @@ test("does not treat an unscoped exhausted window as a saved Chat problem", asyn
   expect(
     screen.getByText(/matching display name \(scope unknown\)/i),
   ).toBeTruthy();
+});
+
+test("measures remaining capacity and keeps the full reading accessible in the picker", async () => {
+  render(
+    <AgentUsageSummary
+      agent={await readyAgent()}
+      reading={reading}
+      model="other-v1"
+      now={whenRead * 1000}
+      meter="picker"
+    />,
+  );
+  expect(
+    screen
+      .getByRole("progressbar", { name: "Remaining" })
+      .getAttribute("aria-valuenow"),
+  ).toBe("75");
+  expect(screen.getByText("75%")).toBeTruthy();
+  expect(screen.getByText(/Weekly · 25% used/)).toBeTruthy();
+});
+
+test("a model-specific limit is labelled separately from account capacity", async () => {
+  const scoped = {
+    ...reported,
+    windows: [
+      {
+        label: "5 hours",
+        scope: { model: "special-v1" },
+        used_percent: 88,
+        resets_at: whenRead + 240,
+      },
+    ],
+  };
+  render(
+    <AgentUsageSummary
+      agent={await readyAgent()}
+      reading={{ ...reading, answer: scoped, observation: scoped }}
+      now={whenRead * 1000}
+      meter="settings"
+    />,
+  );
+  expect(screen.getByText("12% left · Model")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
 });

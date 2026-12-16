@@ -27,6 +27,7 @@ import {
   codexSignInFeedback as feedback,
   useCodexSignIn,
 } from "@/features/chats/use-codex-sign-in";
+import { UsageDialog } from "@/features/sync-status/UsageDialog";
 import { CodexAccountUsage } from "@/features/sync-status/AgentUsageSummary";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import {
@@ -53,19 +54,19 @@ export function CodexSystemLogin({
   agent,
   checkAgain,
   onDefaultChange,
-  usage,
 }: {
   agent: HarnessStatus | undefined;
   checkAgain: () => void | Promise<void>;
   onDefaultChange?: (account: CodexAccount | null | undefined) => void;
-  usage?: React.ReactNode;
 }) {
   const client = useChatClient();
   const { phase, busy, canCancel, signIn, cancel } = useCodexSignIn(checkAgain);
   const [accounts, setAccounts] = useState<CodexAccount[]>([]);
   const profiles = useTrackedCodexAccounts(accounts.map(({ id }) => id));
   const { checks } = useAgentChecks({ readOnShow: false });
-  const namedUsage = useAgentUsage(checks.harnesses, false);
+  const usage = useAgentUsage(checks.harnesses, false);
+  const [usageView, setUsageView] = useState<string | null>(null);
+  const usageButton = useRef<HTMLButtonElement>(null);
   const [defaultAccount, setDefaultAccount] = useState<string | null>();
   const [savingDefault, setSavingDefault] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -205,7 +206,7 @@ export function CodexSystemLogin({
   const retry = !busy && phase !== "idle" && (phase !== "signed_in" || !ready);
   const message =
     phase === "idle" || (phase === "signed_in" && ready)
-      ? ready && usage
+      ? ready && agent.supports_usage
         ? null
         : agent?.status === "not_signed_in"
           ? "Continue in your browser to use Codex."
@@ -240,6 +241,28 @@ export function CodexSystemLogin({
     );
   };
   const systemMenu = button === "Sign in again";
+  const showMeters =
+    agent?.supports_usage ||
+    accounts.some(({ id }) => profiles.get(id)?.status?.supports_usage);
+  function meter(account?: CodexAccount) {
+    const status = account ? namedAccountAgent(account.id, profiles) : agent;
+    if (!status?.supports_usage || status.status !== "ready") return null;
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="compact-wrap"
+        className="max-w-full"
+        aria-label={`View usage for ${account?.name ?? "System login"}`}
+        onClick={(event) => {
+          usageButton.current = event.currentTarget;
+          setUsageView(account?.id ?? "system");
+        }}
+      >
+        <CodexAccountUsage agent={status} usage={usage} meter="settings" />
+      </Button>
+    );
+  }
 
   return (
     <SettingsSection
@@ -264,7 +287,24 @@ export function CodexSystemLogin({
         </Button>
       }
     >
-      <SettingsList footerTone="recessed">
+      {usageView && (
+        <UsageDialog
+          system={agent}
+          accounts={accounts}
+          usage={usage}
+          view={usageView}
+          onView={setUsageView}
+          returnFocus={usageButton}
+        />
+      )}
+      <SettingsList footerTone="recessed" className="codex-accounts">
+        {showMeters && (
+          <div className="account-columns flex items-center gap-2 bg-muted text-xs text-muted-foreground">
+            <span className="mr-auto">Account</span>
+            <span>Remaining</span>
+            <span className="account-reset">Resets</span>
+          </div>
+        )}
         <SettingsRow
           className="codex-account-row"
           leading={
@@ -278,18 +318,24 @@ export function CodexSystemLogin({
               isDefault={defaultAccount === null}
             />
           }
-          description={message ? <span role="status">{message}</span> : usage}
+          description={
+            message ? <span role="status">{message}</span> : "Signed in"
+          }
           detail={
-            <StatusLabel
-              size="caption"
-              tone={busy ? "neutral" : (line?.tone ?? "neutral")}
-            >
-              {busy
-                ? "Signing in"
-                : ready
-                  ? "Signed in"
-                  : (line?.label ?? "Sign-in not checked")}
-            </StatusLabel>
+            ready && !message ? (
+              meter()
+            ) : (
+              <StatusLabel
+                size="caption"
+                tone={busy ? "neutral" : (line?.tone ?? "neutral")}
+              >
+                {busy
+                  ? "Signing in"
+                  : ready
+                    ? "Signed in"
+                    : (line?.label ?? "Sign-in not checked")}
+              </StatusLabel>
+            )
           }
           trailing={
             <div className="flex items-center gap-2">
@@ -337,12 +383,7 @@ export function CodexSystemLogin({
           <NamedCodexAccount
             key={account.id}
             account={account}
-            usage={
-              <CodexAccountUsage
-                agent={namedAccountAgent(account.id, profiles)}
-                usage={namedUsage}
-              />
-            }
+            usage={meter(account)}
             readiness={profiles.get(account.id)?.status ?? undefined}
             isDefault={defaultAccount === account.id}
             defaultAction={defaultAction(account)}
@@ -510,20 +551,24 @@ function NamedCodexAccount({
         phase !== "idle" && phase !== "signed_in" ? (
           <span role="status">{namedAccountFeedback[phase]}</span>
         ) : ready ? (
-          usage
+          "Signed in"
         ) : undefined
       }
       detail={
-        <StatusLabel
-          size="caption"
-          tone={busy ? "neutral" : (line?.tone ?? "neutral")}
-        >
-          {busy
-            ? "Signing in"
-            : ready
-              ? "Signed in"
-              : (line?.label ?? "Sign-in not checked")}
-        </StatusLabel>
+        ready && !busy ? (
+          usage
+        ) : (
+          <StatusLabel
+            size="caption"
+            tone={busy ? "neutral" : (line?.tone ?? "neutral")}
+          >
+            {busy
+              ? "Signing in"
+              : ready
+                ? "Signed in"
+                : (line?.label ?? "Sign-in not checked")}
+          </StatusLabel>
+        )
       }
       trailing={
         <div className="flex items-center gap-2">

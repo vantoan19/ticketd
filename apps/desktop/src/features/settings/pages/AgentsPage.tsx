@@ -23,7 +23,7 @@ import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";
-import { AgentUsageSummary } from "@/features/sync-status/AgentUsageSummary";
+import { UsageButton } from "@/features/sync-status/UsageDialog";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import "./agent-settings.css";
 
@@ -132,11 +132,7 @@ function CheckedAgents({
               usage={
                 agent.usable &&
                 agent.supports_usage && (
-                  <AgentUsageSummary
-                    agent={agent}
-                    reading={usage.reading(agent)}
-                    now={usage.now}
-                  />
+                  <UsageButton agent={agent} usage={usage} />
                 )
               }
               onOpen={onOpen}
@@ -180,17 +176,9 @@ function AgentRow({
           dim={agent.status === "not_installed"}
         />
       }
-      title={
-        <>
-          {agent.name}
-          {agent.id === "codex" && usage && (
-            <span className="ml-2 text-xs font-normal text-muted-foreground">
-              System login
-            </span>
-          )}
-        </>
-      }
-      description={usage || description}
+      title={agent.name}
+      description={description}
+      detail={usage}
       onOpen={() => onOpen(agent.id)}
       openLabel={`Open ${agent.name}`}
       trailing={

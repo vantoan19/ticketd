@@ -1,0 +1,149 @@
+import { useState, type RefObject } from "react";
+import { ChevronRight, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import type { CodexAccount, HarnessStatus } from "@/features/chats/client";
+import {
+  namedAccountAgent,
+  useAgentChecks,
+  useTrackedCodexAccounts,
+} from "@/features/settings/agent-checks";
+import { AgentUsageSummary, CodexAccountUsage } from "./AgentUsageSummary";
+import type { useAgentUsage } from "./agent-usage";
+
+type Usage = ReturnType<typeof useAgentUsage>;
+
+export function UsageButton({
+  agent,
+  usage,
+  model,
+}: {
+  agent: HarnessStatus;
+  usage: Usage;
+  model?: string | null | undefined;
+}) {
+  const [view, setView] = useState<string | null>(null);
+  return (
+    <>
+      <Button
+        type="button"
+        size="compact-wrap"
+        variant="ghost"
+        aria-label={`View usage for ${agent.name}`}
+        onClick={() => setView("system")}
+      >
+        <AgentUsageSummary
+          agent={agent}
+          now={usage.now}
+          reading={usage.reading(agent)}
+          model={model}
+          meter="inline"
+        />
+      </Button>
+      {view && (
+        <UsageDialog
+          view={view}
+          onView={setView}
+          system={agent}
+          usage={usage}
+          model={model}
+        />
+      )}
+    </>
+  );
+}
+
+export function UsageDialog({
+  system,
+  accounts,
+  usage,
+  view,
+  onView,
+  model,
+  returnFocus,
+}: {
+  system: HarnessStatus | undefined;
+  accounts?: readonly CodexAccount[];
+  usage: Usage;
+  view: string;
+  onView: (view: string | null) => void;
+  model?: string | null | undefined;
+  returnFocus?: RefObject<HTMLElement | null>;
+}) {
+  const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
+  const profiles = useTrackedCodexAccounts([]);
+  const rows = [
+    {
+      id: "system",
+      name: system?.id === "codex" || accounts ? "System login" : system?.name,
+      agent: system,
+    },
+    ...(accounts ?? []).map(({ id, name }) => ({
+      id,
+      name,
+      agent: namedAccountAgent(id, profiles),
+    })),
+  ];
+  const current = rows.find((row) => row.id === view);
+  return (
+    <DialogShell
+      size="sm"
+      open
+      onOpenChange={(open) => {
+        if (!open) onView(null);
+      }}
+      title={current ? `${current.name} usage` : "Codex usage"}
+      primaryLabel={checks.forcing ? "Refreshing…" : "Force refresh"}
+      primaryIcon={<RefreshCw aria-hidden />}
+      blockedReason={null}
+      busy={checks.forcing}
+      onSubmit={() => void checkAgain()}
+      cancelLabel="Close"
+      {...(returnFocus && { returnFocus })}
+      footerLeading={
+        current &&
+        rows.length > 1 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => onView("all")}
+          >
+            All accounts
+          </Button>
+        )
+      }
+    >
+      {current ? (
+        <CodexAccountUsage
+          agent={current.agent}
+          usage={usage}
+          model={model}
+          meter="detail"
+        />
+      ) : (
+        <div className="flex flex-col gap-1">
+          {rows.map(({ id, name, agent }) => (
+            <Button
+              type="button"
+              key={id}
+              variant="ghost"
+              size="compact-wrap"
+              className="w-full justify-start text-left"
+              onClick={() => onView(id)}
+            >
+              <span className="mr-auto min-w-0 wrap-anywhere">{name}</span>
+              <CodexAccountUsage
+                agent={agent}
+                usage={usage}
+                model={model}
+                meter="comparison"
+              />
+              <ChevronRight aria-hidden />
+            </Button>
+          ))}
+        </div>
+      )}
+    </DialogShell>
+  );
+}

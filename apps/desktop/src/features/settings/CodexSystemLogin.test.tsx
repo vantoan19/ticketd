@@ -342,3 +342,27 @@ it("changes the default, retries the named sign-in, and returns focus after remo
     screen.getByRole("button", { name: "Add account" }),
   );
 });
+
+it("opens System login readings from the remaining column and lets me refresh", async () => {
+  const client = createMockChatClient({
+    harnesses: [
+      { id: "codex", name: "Codex", status: "ready", supports_usage: true },
+    ],
+  });
+  const [agent] = await client.harnesses();
+  render(
+    <ChatClientContext.Provider value={client}>
+      <CodexSystemLogin agent={agent} checkAgain={vi.fn()} />
+    </ChatClientContext.Provider>,
+  );
+  expect(screen.getByText("Remaining")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "View usage for System login" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "System login usage",
+  });
+  expect(
+    within(dialog).getByRole("button", { name: "Force refresh" }),
+  ).toBeTruthy();
+});

@@ -72,3 +72,47 @@
     flex: 1 1 70%;
   }
 }
+
+.codex-accounts {
+  container-type: inline-size;
+}
+
+.account-columns {
+  padding: 8px 74px 8px 16px;
+}
+
+.account-reset {
+  width: 5.75rem;
+  text-align: right;
+}
+
+.codex-account-row > .settings-list-row-detail {
+  max-width: 16rem;
+}
+
+.codex-account-row > .settings-list-row-detail [data-slot="progress"] {
+  width: 5.25rem;
+}
+
+@container (max-width: 32rem) {
+  .account-reset,
+  .codex-account-row > [data-slot="icon-tile"] {
+    display: none;
+  }
+  .codex-account-row {
+    column-gap: 6px;
+    padding-inline: 12px;
+  }
+  .codex-account-row > .settings-list-row-main {
+    min-width: 5rem;
+  }
+  .account-columns {
+    padding-inline: 12px 72px;
+  }
+  .codex-account-row > .settings-list-row-detail {
+    max-width: 9.5rem;
+  }
+  .codex-account-row > .settings-list-row-detail [data-slot="progress"] {
+    width: 3rem;
+  }
+}

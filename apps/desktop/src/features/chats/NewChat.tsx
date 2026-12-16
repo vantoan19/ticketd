@@ -12,6 +12,7 @@ import {
   AgentUsageSummary,
   CodexAccountUsage,
 } from "@/features/sync-status/AgentUsageSummary";
+import { UsageDialog, UsageButton } from "@/features/sync-status/UsageDialog";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
@@ -166,6 +167,8 @@ export function NewChat({
 }) {
   const client = useChatClient();
   const accountUsageId = useId();
+  const accountButton = useRef<HTMLButtonElement>(null);
+  const [usageView, setUsageView] = useState<string | null>(null);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const beside = useContext(BesideTicket) !== null;
   const draft = draftOf(client, NEW_CHAT);
@@ -485,11 +488,18 @@ export function NewChat({
     : null;
   const selectedAccount = accounts.find((account) => account.id === accountId);
   const profileReadiness = useTrackedCodexAccounts(
-    accountsOpen ? accounts.map(({ id }) => id) : accountId ? [accountId] : [],
+    accountsOpen || usageView
+      ? accounts.map(({ id }) => id)
+      : accountId
+        ? [accountId]
+        : [],
   );
   const selectedAgent = accountId
     ? namedAccountAgent(accountId, profileReadiness)
     : undefined;
+  const accountName =
+    selectedAccount?.name ?? (accountId ? "Unavailable" : "System login");
+  const accountAgent = accountId ? selectedAgent : harness;
   const systemSignInNeeded = harness?.status === "not_signed_in";
   const ready =
     Boolean(harness) &&
@@ -1053,22 +1063,46 @@ export function NewChat({
                       type="button"
                       variant="ghost"
                       size="compact-wrap"
+                      ref={accountButton}
+                      aria-label={`Account: ${accountName}`}
+                      aria-describedby={
+                        !accountsOpen &&
+                        accountAgent?.status === "ready" &&
+                        accountAgent.supports_usage
+                          ? accountUsageId
+                          : undefined
+                      }
                       disabled={saving}
                     >
                       <UserRound aria-hidden />
-                      <span>
-                        Account:{" "}
-                        {selectedAccount?.name ??
-                          (accountId ? "Unavailable" : "System login")}
+                      <span className="min-w-0 wrap-anywhere">
+                        Account: {accountName}
                       </span>
+                      {accountAgent?.status === "ready" &&
+                        accountAgent.supports_usage &&
+                        !accountsOpen && (
+                          <span
+                            id={accountUsageId}
+                            className="inline-flex min-w-0"
+                          >
+                            <CodexAccountUsage
+                              agent={accountAgent}
+                              usage={usage}
+                              model={pick.model ?? null}
+                              meter="trigger"
+                            />
+                          </span>
+                        )}
                       <ChevronDown aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="start"
-                    className="w-76 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
+                    className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
                   >
-                    <DropdownMenuLabel>Codex account</DropdownMenuLabel>
+                    <DropdownMenuLabel className="flex justify-between">
+                      Codex account <span>Remaining</span>
+                    </DropdownMenuLabel>
                     <DropdownMenuRadioGroup
                       value={accountId ?? "system"}
                       onValueChange={(id) => {
@@ -1114,7 +1148,7 @@ export function NewChat({
                                 id={usageId}
                               >
                                 <CodexAccountUsage
-                                  picker
+                                  meter="picker"
                                   agent={
                                     account
                                       ? namedAccountAgent(
@@ -1132,18 +1166,30 @@ export function NewChat({
                         );
                       })}
                     </DropdownMenuRadioGroup>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setUsageView("all")}>
+                      View usage
+                    </DropdownMenuItem>
                     {goToSettings && (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onSelect={() => goToSettings(agentPageId("codex"))}
-                        >
-                          Manage accounts
-                        </DropdownMenuItem>
-                      </>
+                      <DropdownMenuItem
+                        onSelect={() => goToSettings(agentPageId("codex"))}
+                      >
+                        Manage accounts
+                      </DropdownMenuItem>
                     )}
                   </DropdownMenuContent>
                 </DropdownMenu>
+              )}
+              {codex && usageView && (
+                <UsageDialog
+                  system={harness}
+                  accounts={accounts}
+                  usage={usage}
+                  model={pick.model ?? null}
+                  view={usageView}
+                  onView={setUsageView}
+                  returnFocus={accountButton}
+                />
               )}
               {currentLinks.map((record) => (
                 <RecordChip
@@ -1202,58 +1248,70 @@ export function NewChat({
                 </Button>
               </p>
             )}
+            {codex &&
+              !accountsOpen &&
+              accountAgent?.status === "ready" &&
+              accountAgent.supports_usage && (
+                <AgentUsageSummary
+                  agent={accountAgent}
+                  reading={usage.reading(accountAgent)}
+                  now={usage.now}
+                  model={pick.model ?? null}
+                  onDetails={() => setUsageView(accountId ?? "system")}
+                />
+              )}
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
-            {found.length > 0 && (
-              <div
-                className="chat-fine flex items-center gap-2 aria-hidden:invisible"
-                aria-hidden={accountsOpen}
-              >
-                {accountId && (
-                  <>
-                    <CodexAccountUsage
-                      agent={selectedAgent}
+            {found.length > 0 &&
+              (!codex || accountAgent?.status !== "ready") && (
+                <div
+                  className="chat-fine flex items-center gap-2 aria-hidden:invisible"
+                  aria-hidden={accountsOpen}
+                >
+                  {accountId && (
+                    <>
+                      <CodexAccountUsage
+                        agent={selectedAgent}
+                        usage={usage}
+                        model={pick.model ?? null}
+                      />
+                      {selectedAgent?.status === "not_signed_in" &&
+                        goToSettings && (
+                          <Button
+                            variant="ghost"
+                            size="compact"
+                            onClick={() => goToSettings(agentPageId("codex"))}
+                          >
+                            Open Accounts
+                          </Button>
+                        )}
+                    </>
+                  )}
+                  {harness && !codex && harness.usable && (
+                    <UsageButton
+                      agent={harness}
                       usage={usage}
                       model={pick.model ?? null}
                     />
-                    {selectedAgent?.status === "not_signed_in" &&
-                      goToSettings && (
-                        <Button
-                          variant="ghost"
-                          size="compact"
-                          onClick={() => goToSettings(agentPageId("codex"))}
-                        >
-                          Open Accounts
-                        </Button>
-                      )}
-                  </>
-                )}
-                {harness && (!codex || !accountId) && (
-                  <AgentUsageSummary
-                    agent={harness}
-                    reading={usage.reading(harness)}
-                    now={usage.now}
-                    model={pick.model ?? null}
-                  />
-                )}
-                <IconButton
-                  type="button"
-                  label={checks.forcing ? "Refreshing…" : "Force refresh"}
-                  size="icon-compact"
-                  disabled={checks.forcing}
-                  onClick={checkAgain}
-                >
-                  {checks.forcing ? (
-                    <LoaderCircle
-                      aria-hidden
-                      className="motion-safe:animate-spin"
-                    />
-                  ) : (
-                    <RefreshCw aria-hidden />
                   )}
-                </IconButton>
-              </div>
-            )}
+                  <IconButton
+                    type="button"
+                    label={checks.forcing ? "Refreshing…" : "Force refresh"}
+                    size="icon-compact"
+                    disabled={checks.forcing}
+                    onClick={checkAgain}
+                  >
+                    {checks.forcing ? (
+                      <LoaderCircle
+                        aria-hidden
+                        className="motion-safe:animate-spin"
+                      />
+                    ) : (
+                      <RefreshCw aria-hidden />
+                    )}
+                  </IconButton>
+                </div>
+              )}
             {typed.trim() === "" && !saving && !harnessProblem && (
               <Suggestions
                 folder={folder}
