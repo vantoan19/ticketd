@@ -190,6 +190,8 @@ fn unpack_fixture(path: &Path) {
         .unwrap();
 }
 
+// Clippy exempts #[test] functions from the panic lint, not their helpers.
+#[allow(clippy::panic)]
 fn find_event<'a>(events: &'a [RecordedEvent], message: &str) -> &'a RecordedEvent {
     events
         .iter()
