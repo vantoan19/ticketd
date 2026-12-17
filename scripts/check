@@ -12,11 +12,11 @@
 # fast result arrives first and the slow parts run side by side.
 #
 # --partition k/n runs shard k of n (1-based) of rust or ui, so CI can split a suite across
-# runners. Rust needs cargo-nextest for it (`cargo install cargo-nextest --locked`): the shard is
-# nextest's `--partition hash:k/n`, and doc-tests, which nextest cannot run, run in shard 1.
+# runners. Rust needs cargo-nextest for it (`cargo install cargo-nextest --locked`). In multi-shard
+# CI, the last shard runs non-integration tests. Doc-tests run in shard 1 outside nextest.
 # Without nextest, `rust` still runs every test with `cargo test`. The ui shard is vitest's
-# `--shard k/n` in each workspace. In CI (CI is set) nextest uses the `ci` profile of
-# .config/nextest.toml.
+# `--shard k/n` in each workspace. In CI and local three-way splits, shard 1 runs the whole Claude bridge.
+# In CI (CI is set) nextest uses the `ci` profile of .config/nextest.toml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -134,8 +134,33 @@ fi
 if runs slow rust && [[ -f Cargo.toml ]]; then
   if cargo nextest --version > /dev/null 2>&1; then
     args=(--workspace --locked)
-    if [[ -n "${CI:-}" ]]; then args+=(--profile ci); fi
-    if [[ -n "$partition" ]]; then args+=(--partition "hash:$shard/$shards"); fi
+    if [[ -n "${CI:-}" ]]; then args+=(--profile ci --no-tests fail); fi
+    if [[ -n "$partition" ]]; then
+      # Spread adjacent expensive fixtures across Windows runners, including in local Git Bash.
+      strategy=hash
+      runner_os="${RUNNER_OS:-$OSTYPE}"
+      case "$runner_os" in
+        Windows | msys* | cygwin*) strategy=count ;;
+      esac
+      if [[ -z "${CI:-}" || "$shards" == 1 ]]; then
+        args+=(--partition "$strategy:$partition")
+      elif [[ "$shards" == 2 && ( "$runner_os" == macOS || "$runner_os" == darwin* ) ]]; then
+        # Balance macOS by running the slow Chat host integration binary on the build shard.
+        first_filter='kind(test) and not binary_id(=ticketd-chat-host::integration)'
+        if ((shard == 1)); then
+          args+=(--test '*' -E "$first_filter")
+        else
+          args+=(-E "not ($first_filter)")
+        fi
+      elif ((shard == shards)); then
+        # Keep Cargo's default targets, including the schema example, on the production build shard.
+        args+=(-E 'not kind(test)')
+      else
+        # Let Cargo skip the desktop build while keeping workspace feature resolution.
+        args+=(--test '*')
+        if ((shards > 2)); then args+=(--partition "$strategy:$shard/$((shards - 1))"); fi
+      fi
+    fi
     cargo nextest run "${args[@]}"
     # nextest does not run doc-tests. Run them once, in the first shard, unless --no-doc is set.
     if [[ "$no_doc" == false && ( -z "$partition" || "$shard" == 1 ) ]]; then
@@ -153,12 +178,21 @@ if runs slow rust && [[ -f Cargo.toml ]]; then
 fi
 
 if runs slow ui && [[ -f package.json ]]; then
-  if [[ -n "$partition" ]]; then
-    # A shard of a small workspace can be empty, so only the sharded run passes with no tests.
-    # The flag is not in the test scripts: vitest rejects it twice, and an unsharded run with
-    # zero tests should fail.
-    npm run test --workspaces -- --shard "$shard/$shards" --passWithNoTests
-  else
+  reporters=(--reporter default --reporter ../../scripts/require-vitest-pass.mjs)
+  if [[ -z "$partition" && -z "${CI:-}" ]]; then
     npm test
+  elif [[ -z "$partition" ]]; then
+    npm run test --workspaces -- "${reporters[@]}"
+  elif [[ -z "${CI:-}" && "$shards" != 3 ]]; then
+    # Custom local shard counts can exceed the number of files in a workspace.
+    npm run test --workspaces -- --shard "$partition" --passWithNoTests
+  else
+    # The bridge has one test file. Run it once so every selected suite must run tests.
+    status=0
+    npm run test --workspace apps/desktop --workspace apps/docs --workspace apps/design-system -- --shard "$partition" "${reporters[@]}" || status=$?
+    if [[ "$shard" == 1 ]]; then
+      npm test --workspace apps/chat-bridge-claude -- "${reporters[@]}" || status=$?
+    fi
+    exit "$status"
   fi
 fi

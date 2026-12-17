@@ -192,6 +192,11 @@ impl Fixture {
             .collect()
     }
 
+    fn journal_settled(&self) -> bool {
+        ticketd_core::ChatJournalCutoff::capture(&self.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+    }
+
     /// How the Chat's first turn ended, as the supervisor stored it.
     fn first_ending(&self) -> Option<TurnEnding> {
         TurnEnding::of(&self.turns()[0])
@@ -1091,14 +1096,10 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     )
     .unwrap();
 
-    let startup_settled = || {
-        ChatJournalCutoff::capture(&f.path)
-            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
-    };
     f.send("first Chat").await;
     // The second Send should start before the deliberate sidecar lock, once the
     // first Chat's startup writes have settled.
-    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && startup_settled())
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && f.journal_settled())
         .await;
     f.host
         .send(&second.id, None, "second Chat", SendMode::Auto)
@@ -1107,7 +1108,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     eventually(|| {
         f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
             && f.core().chat(&second.id).unwrap().active_turn.is_some()
-            && startup_settled()
+            && f.journal_settled()
     })
     .await;
     let (_, mut view) = f.host.attach(&second.id).await.unwrap();
@@ -1291,13 +1292,14 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     let mut f = Fixture::new(FakeAdapter::codex());
     f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
     f.send("first").await;
-    f.queue("keep queued").await;
     eventually(|| {
         f.turns()
             .first()
             .is_some_and(|turn| turn.state == ChatTurnState::Active)
+            && f.journal_settled()
     })
     .await;
+    f.queue("keep queued").await;
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let before = ticketd_core::ChatJournalCutoff::capture(&f.path)
@@ -8515,6 +8517,14 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
     assert_eq!(opened[1].session, SessionStart::New);
     assert_eq!(f.submits().len(), 1);
 
+    // Opening the new session can finish before the fallback notice commits.
+    eventually(|| {
+        !f.host.live()[&f.chat.id].saving
+            && f.items().iter().any(
+                |item| matches!(item, ChatItem::Notice(notice) if notice.text.contains("could not resume")),
+            )
+    })
+    .await;
     f.send("next input").await;
     let submits = f.submits();
     let texts = submits

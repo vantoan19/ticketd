@@ -240,6 +240,33 @@ impl Fixture {
         settle().await;
     }
 
+    // Fill the history window in one Workspace transaction. Events under test still use the adapter.
+    fn append_completed_steps(&self, chat_id: &str, count: usize) {
+        let mut workspace = self.core();
+        let turn = workspace.chat_latest_turn(chat_id).unwrap().unwrap();
+        let steps = (0..count)
+            .map(|number| ChatObservation::Tool {
+                tool_id: format!("{}:history-{number}", turn.id),
+                turn_id: Some(turn.id.clone()),
+                owner: ChatOwner::Main,
+                name: "commandExecution".to_owned(),
+                input: r#"{"type":"commandExecution","command":"ls"}"#.to_owned(),
+                state: ChatToolState::Completed,
+                output: None,
+            })
+            .collect();
+        workspace.record_chat_observations(chat_id, steps).unwrap();
+        let recent = workspace.chat_snapshot(chat_id, count).unwrap();
+        assert!(recent.earlier);
+        assert_eq!(recent.items.len(), count);
+        assert!(
+            recent
+                .items
+                .iter()
+                .all(|item| matches!(item, ChatItem::Tool(_)))
+        );
+    }
+
     fn submitted(&self) -> Vec<String> {
         self.fake
             .written()
@@ -1346,6 +1373,22 @@ async fn reopening_attaches_to_the_running_chat_and_closing_a_view_stops_nothing
 
 #[tokio::test]
 async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
+    async fn emit_page(f: &Fixture, feed: &Mutex<Vec<Value>>) {
+        // Bound the backlog on slow disks. Wait for each burst to be saved, not a timer per event.
+        for number in 0..205 {
+            let step = format!("cmd-{number}");
+            let event = command_tool(&step, "npm test", ToolStatus::Succeeded);
+            assert!(f.fake.emit(event).await);
+            if number % 5 == 4 {
+                let id = format!(":{step}");
+                wait_until(&format!("{step} reaches the view"), || {
+                    saw_saved_step(&feed.lock().unwrap(), &id, "done")
+                })
+                .await;
+            }
+        }
+    }
+
     let f = Fixture::new().await;
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
@@ -1357,18 +1400,7 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     })
     .await;
 
-    for number in 0..205 {
-        let step = format!("cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 {
-            let id = format!(":{step}");
-            wait_until("the first page of Steps reaches the view", || {
-                saw_saved_step(&seen.lock().unwrap(), &id, "done")
-            })
-            .await;
-        }
-    }
+    emit_page(&f, &seen).await;
     f.emit(command_tool("launch", "spawn", ToolStatus::Running))
         .await;
     wait_until(
@@ -1407,18 +1439,26 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
 
     // A busy Chat can grow by more than a page after the snapshot. Load earlier
     // must still reach back from that snapshot's first item.
-    for number in 0..205 {
-        let step = format!("new-cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 || number == 204 {
-            let id = format!(":{step}");
-            wait_until("the new page of Steps reaches the view", || {
-                saw_saved_step(&recent_feed.lock().unwrap(), &id, "done")
-            })
-            .await;
+    f.append_completed_steps(&id, 204);
+    f.emit(command_tool(
+        "new-cmd-204",
+        "npm test",
+        ToolStatus::Succeeded,
+    ))
+    .await;
+    wait_until("the new page reaches the view", || {
+        saw_saved_step(&recent_feed.lock().unwrap(), ":new-cmd-204", "done")
+    })
+    .await;
+    {
+        let updates = recent_feed.lock().unwrap();
+        for number in 0..204 {
+            let id = format!(":history-{number}");
+            assert!(saw_saved_step(&updates, &id, "done"), "missing Step {id}");
         }
     }
+    let (latest, _) = f.open(&id).await;
+    assert!(latest.snapshot.history_start.unwrap() > recent.snapshot.history_start.unwrap());
     let (opened, seen) = f
         .open_with_history(&id, recent.snapshot.history_start, true)
         .await;
@@ -4833,13 +4873,8 @@ async fn a_long_turn_still_says_how_many_files_it_changed_on_the_list() {
     use ticketd_chat_host::{FileChange, FileChangeKind};
     let f = Fixture::new().await;
     let id = f.chat().await;
-    // More records than the list row reads, before the turn's files report.
-    for number in 0..(SUMMARY_ITEMS + 5) {
-        let item = format!("cmd-{number}");
-        f.emit(command_tool(&item, "ls", ToolStatus::Running)).await;
-        f.emit(command_tool(&item, "ls", ToolStatus::Succeeded))
-            .await;
-    }
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
     f.emit(EventKind::FilesChanged {
         turn: turn(),
         files: vec![FileChange {
@@ -4870,13 +4905,8 @@ async fn checking_again_clears_a_failed_turn_older_than_the_history_window() {
     let id = f.chat().await;
     f.emit(failed_turn("turn-1", failure(ProblemKind::LoginRequired)))
         .await;
-    // More records than the list row reads, after the turn ended.
-    for number in 0..(SUMMARY_ITEMS + 5) {
-        let item = format!("cmd-{number}");
-        f.emit(command_tool(&item, "ls", ToolStatus::Running)).await;
-        f.emit(command_tool(&item, "ls", ToolStatus::Succeeded))
-            .await;
-    }
+    f.wait_for_turn(&id, ChatTurnState::Failed).await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
     let row = |f: &Fixture| f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(row(&f).problem, Some(ChatProblemKind::NotSignedIn));
 
@@ -6513,22 +6543,23 @@ async fn an_unrelated_sub_agents_approval_is_not_added_to_a_ticket_another_one_w
 async fn a_request_still_waiting_keeps_its_asker_after_the_history_window_moved_past_it() {
     let f = Fixture::new().await;
     let ticket = f.core().create_ticket("Rate limiter").unwrap();
-    f.linked_chat(&ticket.id).await;
+    let id = f.linked_chat(&ticket.id).await;
     f.start_sub_agent(
         "sa-tests",
         json!({ "description": "Check limiter test coverage" }),
     )
     .await;
     f.sub_agent_asks("sa-tests", "approval-1").await;
-    // More Steps than the list reads, after the request.
-    for step in 0..crate::chats::SUMMARY_ITEMS + 5 {
-        f.emit(command_tool(
-            &format!("cmd-{step}"),
-            "npm test",
-            ToolStatus::Succeeded,
-        ))
-        .await;
-    }
+    let core = f.core();
+    wait_until("the approval reaches the Workspace", || {
+        core.chat_snapshot(&id, SUMMARY_ITEMS)
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Interaction(_)))
+    })
+    .await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
 
     let row = f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(row.status.word, "Approval needed");

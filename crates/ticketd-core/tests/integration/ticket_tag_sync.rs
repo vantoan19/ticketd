@@ -27,7 +27,7 @@ fn reconcile_historical_choice(displaced: bool) {
     };
 
     for reenter in [false, true] {
-        let mut devices = Devices::new(&["Studio", "Laptop", "Layout Editor"]);
+        let mut devices = Devices::with_rollback_journal(&["Studio", "Laptop", "Layout Editor"]);
         let studio = &mut devices.workspaces[0];
         let group = studio
             .create_ticket_tag_group("Type", &["bug".into(), "design".into()])
@@ -385,7 +385,7 @@ fn rewriting_a_flat_ticket_with_the_same_competing_value_keeps_group_review() {
 
 #[test]
 fn another_workspace_receives_group_order_membership_and_appearance() {
-    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let mut devices = Devices::with_rollback_journal(&["Studio", "Laptop"]);
     let studio = &mut devices.workspaces[0];
     let area = studio
         .create_ticket_tag_group("Area", &["editor".into()])
@@ -536,7 +536,7 @@ fn a_reviewed_move_waits_for_its_ticket_file_then_undo_restores_both_assignments
         sync::{SyncRecovery, remote::RemoteError},
     };
 
-    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let mut devices = Devices::with_rollback_journal(&["Studio", "Laptop"]);
     let studio = &mut devices.workspaces[0];
     let kind = studio
         .create_ticket_tag_group("Type", &["design".into()])
@@ -1199,7 +1199,7 @@ fn a_new_desktop_gets_the_assignment_after_its_tag_moves_between_groups() {
         },
     };
 
-    let mut devices = Devices::new(&["Studio"]);
+    let mut devices = Devices::with_rollback_journal(&["Studio"]);
     let studio = &mut devices.workspaces[0];
     let kind = studio
         .create_ticket_tag_group("Type", &["bug".into()])
@@ -1522,7 +1522,7 @@ fn a_saved_group_value_stays_in_review_against_a_clear_of_a_pending_value() {
         sync::{SyncChoice, SyncResolution, remote::RemoteKind},
     };
 
-    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let mut devices = Devices::with_rollback_journal(&["Studio", "Laptop"]);
     let kind = devices.workspaces[0]
         .create_ticket_tag_group("Type", &["feature".into()])
         .unwrap();
@@ -1620,7 +1620,7 @@ fn sync_tag_move_after_delayed_layout(design_assignment: DesignAssignment) {
         sync::{SyncChoice, SyncResolution, remote::RemoteKind},
     };
 
-    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    let mut devices = Devices::with_rollback_journal(&["Studio", "Laptop"]);
     let studio = &mut devices.workspaces[0];
     let kind = studio
         .create_ticket_tag_group("Type", &["design".into()])
