@@ -1555,6 +1555,13 @@ async fn pinning_reaches_the_chat_list_and_reordering_controls_the_next_message(
         .await
         .unwrap();
     f.end_turn().await;
+    // The queue goes on only after the Workspace has saved the end of the Turn. That
+    // save is background work that takes real time, and the paused clock can pass the
+    // 1 ms of `settle` between its steps, so wait for the result instead.
+    wait_until("the next queued message reaches the Harness", || {
+        f.submitted().len() >= 2
+    })
+    .await;
     assert_eq!(f.submitted(), ["first", "second in queue"]);
 }
 
