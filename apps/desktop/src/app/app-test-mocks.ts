@@ -8,6 +8,8 @@ import type { Ticket } from "@/lib/api/client";
 export const viewportState = {
   narrowViewport: false,
   ticketListWidth: null as number | null,
+  /** The Tickets workspace's width, for a test that needs one between the two breakpoints. */
+  workspaceWidth: null as number | null,
   tokenCalls: 0,
 };
 

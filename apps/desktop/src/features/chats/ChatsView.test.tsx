@@ -31,7 +31,7 @@ import { ChatProvider } from "@/features/chats/ChatProvider";
 import { notificationClient } from "@/lib/api/notifications";
 import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
-import { addQuote, clearQuotes } from "@/features/chats/quotes";
+import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { rememberHarness } from "@/features/chats/harness-pick";
 import {
@@ -3133,9 +3133,7 @@ test.each(["Chat actions", "Actions for Limiter"])(
       one({ id: "kept", title: "Limiter", activity: "working" }),
     );
     openMenu(opener);
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Rename Chat…" }),
-    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
 
     const dialog = within(
       await screen.findByRole("dialog", { name: "Rename Chat" }),
@@ -3176,9 +3174,7 @@ test("saving the displayed Chat title still sends a rename", async () => {
   const client = await open(one({ id: "kept", title: "Limiter" }));
   const rename = vi.spyOn(client, "rename");
   openMenu("Chat actions");
-  fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Rename Chat…" }),
-  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
 
   const dialog = await screen.findByRole("dialog", { name: "Rename Chat" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save name" }));
@@ -3338,6 +3334,50 @@ test("the header says the full title in a tooltip only while the title is cut", 
   const tip = await screen.findByRole("tooltip");
   expect(tip.textContent).toBe(title);
 });
+
+test.each(["right-click", "Shift+F10"])(
+  "%s on a Chat row opens its shared actions without switching Chats",
+  async (how) => {
+    await open([
+      { chat: chatState({ id: "c1", title: "Alert on-call" }) },
+      {
+        chat: chatState({ id: "c2", title: "Limiter", unseen: true }),
+        items: [reply("r1", "All **done**")],
+      },
+    ]);
+    const rows = within(screen.getByRole("list", { name: "Chats" }));
+    const alert = rows.getByRole("button", { name: /^Alert on-call/ });
+    const before = rows.queryAllByRole("button", { current: "true" }).length;
+    const limiter = rows.getByRole("button", { name: /^Limiter/ });
+    if (how === "right-click") fireEvent.contextMenu(limiter);
+    else {
+      limiter.focus();
+      fireEvent.keyDown(limiter, { key: "F10", shiftKey: true });
+    }
+    const menu = await screen.findByRole("menu", {
+      name: "Actions for Limiter",
+    });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Open↵",
+      "Mark as read",
+      "Mute notifications",
+      "Pin Chat",
+      "Rename…",
+      "Link a record…",
+      "Archive",
+      "Move to Trash",
+    ]);
+    expect(limiter.getAttribute("data-ctx-target")).toBe("row");
+    expect(rows.queryAllByRole("button", { current: "true" }).length).toBe(
+      before,
+    );
+    expect(alert).toBeTruthy();
+  },
+);
 
 test("a row's actions mark it unread or read and mute it, and say a refusal", async () => {
   const client = await open([
@@ -3864,6 +3904,76 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   expect(copy.textContent?.trim()).toBe("Copy");
   const unit = copy.closest(".chat-turn-unit")!;
   expect(unit.lastElementChild?.contains(copy)).toBe(true);
+});
+
+test("right-clicking a response offers Copy response, Save as Document and Add to chat; Add to chat has no key without a selection", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn(reply("r2", "The limiter is in.")),
+    ]),
+  );
+  clearQuotes("c1");
+  const response = document.querySelector<HTMLElement>(".chat-ai")!;
+  expect(response.dataset.chatSource).toBe("Chat response");
+  fireEvent.contextMenu(response);
+  const menu = screen.getByRole("menu", { name: "Response actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual(["Copy response", "Save as Document", "Add to chat"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Add to chat" }));
+  expect(quoteDraft("c1").map((quote) => quote.text)).toEqual([
+    "The limiter is in.",
+  ]);
+  clearQuotes("c1");
+});
+
+test("right-clicking a selection in a response opens the selection menu, not the response menu", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn(reply("r2", "The limiter is in.")),
+    ]),
+  );
+  const response = document.querySelector<HTMLElement>(".chat-ai")!;
+  const range = document.createRange();
+  range.selectNodeContents(response.querySelector("p")!);
+  document.getSelection()?.removeAllRanges();
+  document.getSelection()?.addRange(range);
+  fireEvent.contextMenu(response.querySelector("p")!);
+  const menu = await screen.findByRole("menu", { name: "Selection actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual([
+    expect.stringMatching(/^Copy/),
+    "Copy as Markdown quote",
+    expect.stringMatching(/^Add to chat/),
+    "Create ticket from selection…",
+  ]);
+  expect(screen.queryByRole("menu", { name: "Response actions" })).toBeNull();
+});
+
+test("right-clicking a code block leads with Copy code", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn(reply("r2", "Run:\n\n```sh\nnpm test\n```")),
+    ]),
+  );
+  fireEvent.contextMenu(document.querySelector(".markdown-code-block pre")!);
+  const menu = screen.getByRole("menu", { name: "Response actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual(["Copy code", "Copy response", "Save as Document", "Add to chat"]);
 });
 
 test("a turn still running offers no reply actions", async () => {

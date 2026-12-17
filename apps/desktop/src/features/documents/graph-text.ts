@@ -1,5 +1,6 @@
 import { MarkerType, type Edge } from "@xyflow/react";
 import type { ContextGraph } from "@/lib/api/client";
+import { graphMarkdownLink } from "@/lib/record-link";
 import { plainText } from "@/lib/plain-text";
 
 type GraphNode = ContextGraph["nodes"][number];
@@ -411,6 +412,25 @@ export function fitViewport(
     zoom: scale,
     x: place(bounds.x, bounds.width, room.width, padding.left),
     y: place(bounds.y, bounds.height, room.height, padding.top),
+  };
+}
+
+/**
+ * What a node's Copy rows copy: a ticket's reference, and a Markdown link to
+ * the item (a Document or Plan has no reference, only the link).
+ */
+export function nodeCopies(node: GraphNode): {
+  reference: string | undefined;
+  markdownLink: string;
+} {
+  const { ref, title } = cardParts(node);
+  return {
+    reference: ref || undefined,
+    markdownLink: graphMarkdownLink(
+      node.kind,
+      node.kind === "ticket" && ref ? ref : node.id,
+      ref || title,
+    ),
   };
 }
 

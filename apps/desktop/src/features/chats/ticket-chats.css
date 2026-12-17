@@ -354,6 +354,12 @@ blockquote.chat-quote {
 .add-to-chat-bar[data-open] {
   visibility: hidden;
 }
+/* While any right-click menu is open, the floating Add to chat bar steps aside
+   so two overlays never stack; it returns when the menu closes. */
+body[data-ctx-open] .add-to-chat-bar {
+  opacity: 0;
+  pointer-events: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .add-to-chat-bar {
     transition: none;

@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { m, type MotionStyle } from "motion/react";
@@ -66,7 +67,10 @@ import {
   type RowScope,
 } from "./ticket-row";
 import { compactAgo, formatDateTime } from "@/lib/format";
-import type { StatusCounts, Ticket } from "@/lib/api/client";
+import type { Project, StatusCounts, Ticket } from "@/lib/api/client";
+import { TicketContextTarget } from "./TicketContextTarget";
+import type { PlanChoice } from "./ticket-actions-support";
+import type { BulkEdit } from "./useBulkEdit";
 import "./ticket-list.css";
 import { Badge } from "@/components/ui/badge";
 import { Count } from "@/components/ui/count";
@@ -136,6 +140,38 @@ function hasSharedContext(tickets: Ticket[], scope: RowScope): boolean {
   );
 }
 
+/** A row's right-click menu, when the list has one. */
+function RowMenu({
+  menu,
+  ticket,
+  open,
+  listed,
+  onOpen,
+  children,
+}: {
+  menu: Parameters<typeof TicketList>[0]["menu"];
+  ticket: Ticket;
+  open: boolean;
+  listed: Ticket[];
+  onOpen: () => void;
+  children: ReactElement;
+}) {
+  if (!menu) return children;
+  return (
+    <TicketContextTarget
+      ticket={ticket}
+      projects={menu.projects}
+      plans={menu.plans}
+      {...(menu.bulk && { bulk: menu.bulk })}
+      listed={listed}
+      open={open}
+      onOpen={onOpen}
+    >
+      {children}
+    </TicketContextTarget>
+  );
+}
+
 export function TicketList({
   tickets,
   selected,
@@ -143,6 +179,7 @@ export function TicketList({
   bulkSelection,
   onToggle,
   onSelectMany,
+  menu,
   selectable,
   selectionDisabled = false,
   scope,
@@ -186,6 +223,15 @@ export function TicketList({
    * from the last one toggled, or Mod+A for every listed ticket.
    */
   onSelectMany?: (references: string[]) => void;
+  /**
+   * Gives each row its right-click menu. `bulk` is the list's bulk edit: with
+   * two or more rows checked, a checked row opens the bulk menu.
+   */
+  menu?: {
+    projects: Project[];
+    plans: PlanChoice[];
+    bulk?: BulkEdit;
+  };
   selectable: boolean;
   selectionDisabled?: boolean;
   scope: RowScope;
@@ -585,113 +631,130 @@ export function TicketList({
                       />
                     </label>
                   )}
-                  <button
-                    ref={(node) => {
-                      if (node) rows.current.set(ticket.id, node);
-                      else rows.current.delete(ticket.id);
-                    }}
-                    type="button"
-                    className="ticket-row"
-                    data-ticket-reference={ticket.reference}
-                    data-rows={simple ? "simple" : "detailed"}
-                    data-status={ticket.status}
-                    aria-pressed={ticket.reference === selected}
-                    aria-describedby={
-                      prAttention
-                        ? descriptionId
-                        : navigator
-                          ? `ticket-caption-${ticket.id}`
-                          : hasAgentSignal && workWarning
-                            ? warningId
-                            : undefined
-                    }
-                    tabIndex={ticket.id === tabStop ? 0 : -1}
-                    onClick={(event) => {
-                      if (event.detail <= 1) onOpen(ticket.reference);
-                    }}
-                    onFocus={(event) => {
-                      event.currentTarget.scrollIntoView?.({
-                        block: "nearest",
-                      });
-                    }}
-                    onKeyDown={(event) => {
-                      const plain =
-                        !event.metaKey && !event.ctrlKey && !event.altKey;
-                      if (
-                        canSelect &&
-                        onSelectMany &&
-                        event.shiftKey &&
-                        (event.key === "ArrowDown" || event.key === "ArrowUp")
-                      ) {
-                        // Shift+↑/↓ extends the selection as focus moves.
-                        event.preventDefault();
-                        const next =
-                          ordered[index + (event.key === "ArrowDown" ? 1 : -1)];
-                        if (!next) return;
-                        anchor.current ??= ticket.reference;
-                        onSelectMany(range(next));
-                        focusRow(next);
-                      } else if (
-                        canSelect &&
-                        onSelectMany &&
-                        (event.metaKey || event.ctrlKey) &&
-                        !event.altKey &&
-                        event.key.toLowerCase() === "a"
-                      ) {
-                        // Mod+A selects every listed ticket.
-                        event.preventDefault();
-                        onSelectMany(ordered.map((item) => item.reference));
-                      } else if (
-                        event.key === "ArrowDown" ||
-                        event.key === "ArrowUp" ||
-                        (plain && (event.key === "j" || event.key === "k"))
-                      ) {
-                        event.preventDefault();
-                        const down =
-                          event.key === "ArrowDown" || event.key === "j";
-                        const next = ordered[index + (down ? 1 : -1)];
-                        focusRow(next);
-                        if (selected && next) onOpen(next.reference);
-                      } else if (event.key === "Home" || event.key === "End") {
-                        event.preventDefault();
-                        focusRow(
-                          event.key === "Home" ? ordered[0] : ordered.at(-1),
-                        );
-                      } else if (event.key === "Enter") {
-                        event.preventDefault();
-                        onOpen(ticket.reference);
-                      } else if (
-                        event.key === " " &&
-                        selectable &&
-                        !selectionDisabled
-                      ) {
-                        // Space selects for bulk actions; Enter opens.
-                        event.preventDefault();
-                        anchor.current = ticket.reference;
-                        onToggle(ticket.reference);
-                      }
-                    }}
-                    onKeyUp={(event) => {
-                      // Stop the native Space-click that would open the ticket.
-                      if (event.key === " " && selectable && !selectionDisabled)
-                        event.preventDefault();
-                    }}
-                    aria-keyshortcuts={
-                      selectable
-                        ? "Space Enter Shift+ArrowDown Shift+ArrowUp Meta+A Control+A"
-                        : undefined
-                    }
+                  <RowMenu
+                    menu={menu}
+                    ticket={ticket}
+                    open={ticket.reference === selected}
+                    listed={sticky.tickets}
+                    onOpen={() => onOpen(ticket.reference)}
                   >
-                    <RowFace
-                      {...details}
-                      grouped={Boolean(grouping && !singleStatus)}
-                    />
-                    {prAttention && (
-                      <span hidden id={descriptionId}>
-                        {prAttention.description}
-                      </span>
-                    )}
-                  </button>
+                    <button
+                      ref={(node) => {
+                        if (node) rows.current.set(ticket.id, node);
+                        else rows.current.delete(ticket.id);
+                      }}
+                      type="button"
+                      className="ticket-row"
+                      data-ticket-reference={ticket.reference}
+                      data-rows={simple ? "simple" : "detailed"}
+                      data-status={ticket.status}
+                      aria-pressed={ticket.reference === selected}
+                      aria-describedby={
+                        prAttention
+                          ? descriptionId
+                          : navigator
+                            ? `ticket-caption-${ticket.id}`
+                            : hasAgentSignal && workWarning
+                              ? warningId
+                              : undefined
+                      }
+                      tabIndex={ticket.id === tabStop ? 0 : -1}
+                      onClick={(event) => {
+                        if (event.detail <= 1) onOpen(ticket.reference);
+                      }}
+                      onFocus={(event) => {
+                        event.currentTarget.scrollIntoView?.({
+                          block: "nearest",
+                        });
+                      }}
+                      onKeyDown={(event) => {
+                        const plain =
+                          !event.metaKey && !event.ctrlKey && !event.altKey;
+                        if (
+                          canSelect &&
+                          onSelectMany &&
+                          event.shiftKey &&
+                          (event.key === "ArrowDown" || event.key === "ArrowUp")
+                        ) {
+                          // Shift+↑/↓ extends the selection as focus moves.
+                          event.preventDefault();
+                          const next =
+                            ordered[
+                              index + (event.key === "ArrowDown" ? 1 : -1)
+                            ];
+                          if (!next) return;
+                          anchor.current ??= ticket.reference;
+                          onSelectMany(range(next));
+                          focusRow(next);
+                        } else if (
+                          canSelect &&
+                          onSelectMany &&
+                          (event.metaKey || event.ctrlKey) &&
+                          !event.altKey &&
+                          event.key.toLowerCase() === "a"
+                        ) {
+                          // Mod+A selects every listed ticket.
+                          event.preventDefault();
+                          onSelectMany(ordered.map((item) => item.reference));
+                        } else if (
+                          event.key === "ArrowDown" ||
+                          event.key === "ArrowUp" ||
+                          (plain && (event.key === "j" || event.key === "k"))
+                        ) {
+                          event.preventDefault();
+                          const down =
+                            event.key === "ArrowDown" || event.key === "j";
+                          const next = ordered[index + (down ? 1 : -1)];
+                          focusRow(next);
+                          if (selected && next) onOpen(next.reference);
+                        } else if (
+                          event.key === "Home" ||
+                          event.key === "End"
+                        ) {
+                          event.preventDefault();
+                          focusRow(
+                            event.key === "Home" ? ordered[0] : ordered.at(-1),
+                          );
+                        } else if (event.key === "Enter") {
+                          event.preventDefault();
+                          onOpen(ticket.reference);
+                        } else if (
+                          event.key === " " &&
+                          selectable &&
+                          !selectionDisabled
+                        ) {
+                          // Space selects for bulk actions; Enter opens.
+                          event.preventDefault();
+                          anchor.current = ticket.reference;
+                          onToggle(ticket.reference);
+                        }
+                      }}
+                      onKeyUp={(event) => {
+                        // Stop the native Space-click that would open the ticket.
+                        if (
+                          event.key === " " &&
+                          selectable &&
+                          !selectionDisabled
+                        )
+                          event.preventDefault();
+                      }}
+                      aria-keyshortcuts={
+                        selectable
+                          ? "Space Enter Shift+ArrowDown Shift+ArrowUp Meta+A Control+A"
+                          : undefined
+                      }
+                    >
+                      <RowFace
+                        {...details}
+                        grouped={Boolean(grouping && !singleStatus)}
+                      />
+                      {prAttention && (
+                        <span hidden id={descriptionId}>
+                          {prAttention.description}
+                        </span>
+                      )}
+                    </button>
+                  </RowMenu>
                   {navigator && (
                     <RowDetails
                       {...details}

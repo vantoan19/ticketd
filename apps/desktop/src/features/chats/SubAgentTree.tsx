@@ -1,4 +1,5 @@
 import {
+  useContext,
   useId,
   type Dispatch,
   type KeyboardEvent,
@@ -6,6 +7,7 @@ import {
 } from "react";
 import { Bot, Check, LoaderCircle } from "lucide-react";
 import { RadioGroup } from "radix-ui";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { StatusDot } from "@/components/ui/status-dot";
 import {
   branchHasLiveWork,
@@ -15,16 +17,23 @@ import {
   type OwnerLeaves,
 } from "@/features/chats/activity-tree";
 import type { OpenChatFile } from "@/features/chats/chat-file-tabs";
+import { SubAgentRows } from "@/features/chats/chat-menus";
+import {
+  useChatMenuActions,
+  type ChatMenuActions,
+} from "@/features/chats/chat-menu-actions";
 import type {
   BackgroundTask,
   ChatState,
   SubAgent,
+  TranscriptItem,
 } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { TaskLeaf } from "@/features/chats/TaskLeaf";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 import { useNow } from "@/features/chats/use-now";
+import { TicketNavigation } from "@/features/tickets/navigation";
 
 const outcome: Record<SubAgent["status"], string> = {
   running: "Working",
@@ -53,6 +62,10 @@ type TreeControls = {
   harness: string;
   openFile: OpenChatFile;
   select: (id: string | null) => void;
+  actions: ChatMenuActions;
+  /** What a sub-agent last answered, for Copy final response. */
+  finalResponse: (id: string) => string | undefined;
+  openTicket: ((reference: string) => void) | null;
   toggleTasks: (owner: string) => void;
 };
 
@@ -148,44 +161,62 @@ function Branch({
   const review = approval || needsApproval;
   return (
     <li>
-      <button
-        type="button"
-        className="rail-row"
-        data-rail-settled={(!liveWork && !approval) || undefined}
-        aria-current={controls.selected === agent.id || undefined}
-        aria-label={`${agent.title}, ${detail}`}
-        data-sub-agent={`tree:${agent.id}`}
-        data-chat-tree-select="agent"
-        onClick={() => controls.select(agent.id)}
-      >
-        <span className="rail-row-icon" aria-hidden="true">
-          {review ? (
-            <StatusDot tone="attention" size={6} />
-          ) : agent.status === "running" ? (
-            <LoaderCircle className="chat-spin" aria-hidden />
-          ) : agent.status === "completed" ? (
-            <Check aria-hidden />
-          ) : (
-            <Bot aria-hidden />
-          )}
-        </span>
-        <span className="rail-row-label truncate">{agent.title}</span>
-        {review ? (
-          <span className="rail-row-review">Review</span>
-        ) : agent.status === "failed" ||
-          agent.status === "stopped" ||
-          agent.status === "lost" ? (
-          <span className="rail-row-meta" data-outcome="">
-            {outcome[agent.status]}
-          </span>
-        ) : clock ? (
-          <span className="rail-row-meta" data-clock="">
-            {clock}
-          </span>
-        ) : (
-          <span className="rail-row-meta">{outcome[agent.status]}</span>
+      <ContextMenuTarget
+        label={`${agent.title} actions`}
+        ring="row"
+        selected={controls.selected === agent.id}
+        menu={() => (
+          <SubAgentRows
+            running={agent.status === "running"}
+            needsApproval={approval}
+            linkedTickets={agent.linked_tickets}
+            onOpenTicket={controls.openTicket ?? undefined}
+            finalResponse={controls.finalResponse(agent.id)}
+            actions={controls.actions}
+            onShow={() => controls.select(agent.id)}
+            onApproval={() => controls.select(agent.id)}
+          />
         )}
-      </button>
+      >
+        <button
+          type="button"
+          className="rail-row"
+          data-rail-settled={(!liveWork && !approval) || undefined}
+          aria-current={controls.selected === agent.id || undefined}
+          aria-label={`${agent.title}, ${detail}`}
+          data-sub-agent={`tree:${agent.id}`}
+          data-chat-tree-select="agent"
+          onClick={() => controls.select(agent.id)}
+        >
+          <span className="rail-row-icon" aria-hidden="true">
+            {review ? (
+              <StatusDot tone="attention" size={6} />
+            ) : agent.status === "running" ? (
+              <LoaderCircle className="chat-spin" aria-hidden />
+            ) : agent.status === "completed" ? (
+              <Check aria-hidden />
+            ) : (
+              <Bot aria-hidden />
+            )}
+          </span>
+          <span className="rail-row-label truncate">{agent.title}</span>
+          {review ? (
+            <span className="rail-row-review">Review</span>
+          ) : agent.status === "failed" ||
+            agent.status === "stopped" ||
+            agent.status === "lost" ? (
+            <span className="rail-row-meta" data-outcome="">
+              {outcome[agent.status]}
+            </span>
+          ) : clock ? (
+            <span className="rail-row-meta" data-clock="">
+              {clock}
+            </span>
+          ) : (
+            <span className="rail-row-meta">{outcome[agent.status]}</span>
+          )}
+        </button>
+      </ContextMenuTarget>
       {hasContent && (
         <ul
           id={listId}
@@ -238,6 +269,7 @@ export function SubAgentTree({
   openFile,
   state,
   setState,
+  items = [],
 }: {
   chat: ChatState;
   branches: AgentBranch[];
@@ -246,7 +278,11 @@ export function SubAgentTree({
   openFile: OpenChatFile;
   state: AgentTreeState;
   setState: Dispatch<SetStateAction<AgentTreeState>>;
+  /** The Chat's transcript, where each sub-agent's responses are. */
+  items?: readonly TranscriptItem[];
 }) {
+  const actions = useChatMenuActions();
+  const openTicket = useContext(TicketNavigation);
   const { showEarlier, filter, earlierTasks } = state;
   const groups = tasksByOwner(
     chat.background_tasks,
@@ -266,6 +302,19 @@ export function SubAgentTree({
     harness: chat.harness.name,
     openFile,
     select,
+    actions,
+    finalResponse: (id) => {
+      for (const item of [...items].reverse())
+        if (
+          item.owner === id &&
+          item.kind === "response" &&
+          item.state === "complete" &&
+          item.text.trim() !== ""
+        )
+          return item.text;
+      return undefined;
+    },
+    openTicket,
     toggleTasks: (owner) =>
       setState((current) => {
         const next = new Set(current.earlierTasks);

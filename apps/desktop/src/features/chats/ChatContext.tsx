@@ -20,6 +20,7 @@ import {
   Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
@@ -33,7 +34,11 @@ import {
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { fileManagerName } from "@/lib/platform";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import { FolderRows } from "@/features/chats/chat-menus";
+import { useChatMenuActions } from "@/features/chats/chat-menu-actions";
 import { PathText } from "@/components/ui/path-text";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import {
@@ -76,6 +81,8 @@ function FolderLead({ chat }: { chat: ChatState }) {
 
 export function FolderGroup({ chat }: { chat: ChatState }) {
   const { copied, copy } = useCopy();
+  const menu = useChatMenuActions();
+  const navigateSettings = useContext(SettingsNavigation);
   const { status: gitStatus } = useChatGitStatus(chat);
   const { folder } = chat;
   const branch =
@@ -92,51 +99,66 @@ export function FolderGroup({ chat }: { chat: ChatState }) {
     Boolean(gitStatus?.is_git_repo) &&
     ((gitStatus?.ahead ?? 0) > 0 || (gitStatus?.dirty_count ?? 0) > 0);
   return (
-    <section aria-label="Folder">
-      <span className="chat-pop-section-title">Folder &amp; Git</span>
-      <div className="chat-pop-title">
-        <span className="chat-pop-line">
-          <FolderLead chat={chat} />
-          <span className="chat-pop-truncate">{folderLabel(folder)}</span>
-        </span>
-        <IconButton
-          size="icon-compact"
-          label={copied ? "Copied" : "Copy path"}
-          onClick={() => void copy("Path", folder.path)}
-        >
-          {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-        </IconButton>
-      </div>
-      {/* A folder ticketd keeps says so; its scratch path means nothing to
+    <ContextMenuTarget
+      label={`${folderLabel(folder)} folder actions`}
+      menu={() => (
+        <FolderRows
+          path={folder.path}
+          branch={branch?.name ?? undefined}
+          missing={folder.missing}
+          actions={menu}
+          onManage={
+            navigateSettings ? () => navigateSettings("files") : undefined
+          }
+        />
+      )}
+    >
+      <section aria-label="Folder">
+        <span className="chat-pop-section-title">Folder &amp; Git</span>
+        <div className="chat-pop-title">
+          <span className="chat-pop-line">
+            <FolderLead chat={chat} />
+            <span className="chat-pop-truncate">{folderLabel(folder)}</span>
+          </span>
+          <IconButton
+            size="icon-compact"
+            label={copied ? "Copied" : "Copy path"}
+            onClick={() => void copy("Path", folder.path)}
+          >
+            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+          </IconButton>
+        </div>
+        {/* A folder ticketd keeps says so; its scratch path means nothing to
           read, and Copy still gives it (LIVE2-6). */}
-      {!folder.managed && <PathText path={folder.path} layout="folder" />}
-      {branch &&
-        (branch.name ? (
-          <p className="chat-pop-branch">
-            <GitBranch aria-hidden />
-            {branch.kind === "detached" && <span>Detached at</span>}
-            {/* Right-to-left puts the ellipsis at the start: the end of a
+        {!folder.managed && <PathText path={folder.path} layout="folder" />}
+        {branch &&
+          (branch.name ? (
+            <p className="chat-pop-branch">
+              <GitBranch aria-hidden />
+              {branch.kind === "detached" && <span>Detached at</span>}
+              {/* Right-to-left puts the ellipsis at the start: the end of a
                 branch name tells branches apart. */}
-            <span className="chat-pop-branch-name">
-              <bdo dir="ltr">{branch.name}</bdo>
-            </span>
-            {showGitStats && gitStatus && (
-              <span className="chat-git-branch-stats">
-                {gitStatus.ahead > 0 && (
-                  <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
-                )}
-                {gitStatus.dirty_count > 0 && (
-                  <span className="chat-git-dirty">{`${gitStatus.dirty_count} changed`}</span>
-                )}
+              <span className="chat-pop-branch-name">
+                <bdo dir="ltr">{branch.name}</bdo>
               </span>
-            )}
-          </p>
-        ) : (
-          <small>Couldn’t read the branch</small>
-        ))}
-      {folder.missing && <small>Not found on this computer</small>}
-      {folder.managed && <small>Kept by ticketd for this Chat</small>}
-    </section>
+              {showGitStats && gitStatus && (
+                <span className="chat-git-branch-stats">
+                  {gitStatus.ahead > 0 && (
+                    <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
+                  )}
+                  {gitStatus.dirty_count > 0 && (
+                    <span className="chat-git-dirty">{`${gitStatus.dirty_count} changed`}</span>
+                  )}
+                </span>
+              )}
+            </p>
+          ) : (
+            <small>Couldn’t read the branch</small>
+          ))}
+        {folder.missing && <small>Not found on this computer</small>}
+        {folder.managed && <small>Kept by ticketd for this Chat</small>}
+      </section>
+    </ContextMenuTarget>
   );
 }
 
@@ -467,6 +489,7 @@ function LinkedRecordsGroup({
   onNavigate?: (() => void) | undefined;
 }) {
   const client = useChatClient();
+  const statusLine = useStatusLine();
   const links = chat.links;
   const settle = (name: string, action: () => Promise<void>): void =>
     void action().then(
@@ -474,6 +497,16 @@ function LinkedRecordsGroup({
       (reason: unknown) =>
         onFailure?.(chatFailure(reason, name, () => settle(name, action))),
     );
+  const remove = (record: (typeof links)[number]) =>
+    settle(`remove the link to ${record.title}`, async () => {
+      const link = { kind: record.kind, id: record.id };
+      await client.removeLink(chat.id, link);
+      // Undo links it again; the host's own relinking rules apply to it as to any link.
+      statusLine.show({
+        message: `Removed the link to ${record.kind === "ticket" ? record.reference : record.title}`,
+        undo: () => client.addLink(chat.id, link),
+      });
+    });
   return (
     <div role="group" aria-label="Linked records" className="chat-pop-linked">
       <div className="chat-pop-linked-head">
@@ -498,14 +531,7 @@ function LinkedRecordsGroup({
                 backLabel={`Back to ${chat.title}`}
                 chatTitle={chat.title}
                 onNavigate={onNavigate}
-                onRemove={() =>
-                  settle(`remove the link to ${record.title}`, () =>
-                    client.removeLink(chat.id, {
-                      kind: record.kind,
-                      id: record.id,
-                    }),
-                  )
-                }
+                onRemove={() => remove(record)}
               />
             </li>
           ))}

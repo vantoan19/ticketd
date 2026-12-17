@@ -1,4 +1,13 @@
-import { Bot, ChevronRight, LoaderCircle, Plus } from "lucide-react";
+import {
+  ArrowUpRight,
+  Bot,
+  ChevronRight,
+  LoaderCircle,
+  MessageSquare,
+  Plus,
+} from "lucide-react";
+import { ContextMenuItem } from "@/components/ui/context-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import {
@@ -72,136 +81,169 @@ export function LinkedChats({
       Chat about this ticket
     </Button>
   );
-  const menu = chats.length > 0 && (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Chats: ${chats.length}${top ? `, ${statusLabel(top.status)}` : ""}`}
+  const rows = () => (
+    <>
+      {top && (
+        <ContextMenuItem
+          onSelect={() =>
+            requestChat({
+              kind: "open",
+              chatId: top.id,
+              retention: top.retention,
+              from: ticket.reference,
+            })
+          }
         >
-          <span className="linked-chats-line">
-            <span>{chatCount(chats.length)}</span>
-            {top && (
+          <ArrowUpRight aria-hidden />
+          Open {chats.length > 1 ? "latest " : ""}Chat
+        </ContextMenuItem>
+      )}
+      {chatAbout && (
+        <ContextMenuItem onSelect={chatAbout}>
+          <MessageSquare aria-hidden />
+          Chat about this ticket
+        </ContextMenuItem>
+      )}
+    </>
+  );
+  const menu = chats.length > 0 && (
+    <ContextMenuTarget label="Chats actions" ring="chip" menu={rows}>
+      <span className="inline-flex min-w-0">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Chats: ${chats.length}${top ? `, ${statusLabel(top.status)}` : ""}`}
+            >
+              <span className="linked-chats-line">
+                <span>{chatCount(chats.length)}</span>
+                {top && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <ChatStatus
+                      status={{
+                        ...top.status,
+                        word: statusLabel(top.status),
+                        detail: null,
+                      }}
+                      activity={top.activity}
+                    />
+                  </>
+                )}
+              </span>
+              <ChevronRight aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" collisionPadding={8}>
+            {chats.map((chat) => {
+              const sub = chat.sub_agent;
+              if (sub) {
+                const info = subAgentEntryStatus(chat);
+                return (
+                  <DropdownMenuItem
+                    key={`${chat.id}:${sub.id}`}
+                    aria-label={`${sub.title}, Sub-agent in ${chat.title}, ${info.label}`}
+                    onSelect={() =>
+                      requestChat({
+                        kind: "open",
+                        chatId: chat.id,
+                        retention: chat.retention,
+                        from: ticket.reference,
+                        subAgent: sub.id,
+                      })
+                    }
+                  >
+                    <Bot className="linked-chats-mark" aria-hidden />
+                    <span
+                      className="linked-chats-item linked-chats-subagent-item"
+                      data-attention={info.attention ? "" : undefined}
+                    >
+                      <span className="linked-chats-item-main">
+                        <span className="linked-chats-item-title">
+                          {sub.title}
+                        </span>
+                        <span className="linked-chats-item-sub">
+                          in {chat.title}
+                        </span>
+                      </span>
+                      <span
+                        className="linked-chats-subagent-status"
+                        data-attention={info.attention ? "" : undefined}
+                        data-failed={info.failed ? "" : undefined}
+                      >
+                        {info.needsYou ? (
+                          <StatusLabel tone="attention" size="caption">
+                            {info.label}
+                          </StatusLabel>
+                        ) : (
+                          <>
+                            {info.spinning && (
+                              <LoaderCircle
+                                size={12}
+                                className="chat-spin"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{info.label}</span>
+                          </>
+                        )}
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+                );
+              }
+              return (
+                <DropdownMenuItem
+                  key={chat.id}
+                  aria-label={`${chat.title}, ${chat.harness_name}, ${statusLabel(chat.status)}`}
+                  onSelect={() =>
+                    requestChat({
+                      kind: "open",
+                      chatId: chat.id,
+                      retention: chat.retention,
+                      from: ticket.reference,
+                    })
+                  }
+                >
+                  <HarnessMark
+                    harness={chat.harness_id}
+                    name={chat.harness_name}
+                    className="linked-chats-mark"
+                    decorative
+                  />
+                  <span
+                    className="linked-chats-item"
+                    data-attention={emphasised(chat.status) ? "" : undefined}
+                  >
+                    <span className="linked-chats-item-title">
+                      {chat.title}
+                    </span>
+                    <ChatStatus
+                      status={{
+                        ...chat.status,
+                        word: statusLabel(chat.status),
+                        detail: null,
+                      }}
+                      activity={chat.activity}
+                    />
+                  </span>
+                </DropdownMenuItem>
+              );
+            })}
+            {chatAbout && (
               <>
-                <span aria-hidden="true">·</span>
-                <ChatStatus
-                  status={{
-                    ...top.status,
-                    word: statusLabel(top.status),
-                    detail: null,
-                  }}
-                  activity={top.activity}
-                />
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={chatAbout}>
+                  <MessageSquare aria-hidden />
+                  Chat about this ticket
+                </DropdownMenuItem>
               </>
             )}
-          </span>
-          <ChevronRight aria-hidden />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" collisionPadding={8}>
-        {chats.map((chat) => {
-          const sub = chat.sub_agent;
-          if (sub) {
-            const info = subAgentEntryStatus(chat);
-            return (
-              <DropdownMenuItem
-                key={`${chat.id}:${sub.id}`}
-                aria-label={`${sub.title}, Sub-agent in ${chat.title}, ${info.label}`}
-                onSelect={() =>
-                  requestChat({
-                    kind: "open",
-                    chatId: chat.id,
-                    retention: chat.retention,
-                    from: ticket.reference,
-                    subAgent: sub.id,
-                  })
-                }
-              >
-                <Bot className="linked-chats-mark" aria-hidden />
-                <span
-                  className="linked-chats-item linked-chats-subagent-item"
-                  data-attention={info.attention ? "" : undefined}
-                >
-                  <span className="linked-chats-item-main">
-                    <span className="linked-chats-item-title">{sub.title}</span>
-                    <span className="linked-chats-item-sub">
-                      in {chat.title}
-                    </span>
-                  </span>
-                  <span
-                    className="linked-chats-subagent-status"
-                    data-attention={info.attention ? "" : undefined}
-                    data-failed={info.failed ? "" : undefined}
-                  >
-                    {info.needsYou ? (
-                      <StatusLabel tone="attention" size="caption">
-                        {info.label}
-                      </StatusLabel>
-                    ) : (
-                      <>
-                        {info.spinning && (
-                          <LoaderCircle
-                            size={12}
-                            className="chat-spin"
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span>{info.label}</span>
-                      </>
-                    )}
-                  </span>
-                </span>
-              </DropdownMenuItem>
-            );
-          }
-          return (
-            <DropdownMenuItem
-              key={chat.id}
-              aria-label={`${chat.title}, ${chat.harness_name}, ${statusLabel(chat.status)}`}
-              onSelect={() =>
-                requestChat({
-                  kind: "open",
-                  chatId: chat.id,
-                  retention: chat.retention,
-                  from: ticket.reference,
-                })
-              }
-            >
-              <HarnessMark
-                harness={chat.harness_id}
-                name={chat.harness_name}
-                className="linked-chats-mark"
-                decorative
-              />
-              <span
-                className="linked-chats-item"
-                data-attention={emphasised(chat.status) ? "" : undefined}
-              >
-                <span className="linked-chats-item-title">{chat.title}</span>
-                <ChatStatus
-                  status={{
-                    ...chat.status,
-                    word: statusLabel(chat.status),
-                    detail: null,
-                  }}
-                  activity={chat.activity}
-                />
-              </span>
-            </DropdownMenuItem>
-          );
-        })}
-        {chatAbout && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={chatAbout}>
-              <Plus aria-hidden />
-              Chat about this ticket
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
+    </ContextMenuTarget>
   );
   const state = !list ? (
     <span className="linked-chats-note" role="status">

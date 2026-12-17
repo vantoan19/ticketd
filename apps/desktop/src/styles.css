@@ -198,6 +198,8 @@
   /* Outlines and empty tracks of controls (switch, progress): 3:1 on the page. */
   --control-boundary: #8f8f8f;
   --ring: #0072f5;
+  /* The tint under the Context Ring: the record a right-click menu acts on (context-menu.css). */
+  --ctx-target: #0072f512;
   --input-focus: #005fcc;
   --interactive: #0072f5;
   --link-foreground: #005fcc;
@@ -514,6 +516,7 @@
   --seg-done: #f5f5f5;
   --seg-review: #a3a3a3;
   --seg-progress: #595959;
+  --ctx-target: #0072f52e;
   --shadow-panel: 0 0 0 1px #ffffff1f;
   --shadow-card:
     0 0 0 1px #ffffff1c, inset 0 1px 0 #ffffff12, 0 2px 6px -2px #00000066;
@@ -3182,7 +3185,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: pretty;
 }
-.split-handle {
+.split-handle,
+.ticket-workspace [data-slot="resizable-handle"] {
   cursor: col-resize;
 }
 .split-handle:focus-visible {
@@ -3193,20 +3197,31 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .return-to-list {
   display: none;
 }
+/* A ticket opened beside another names where Back goes: closing the pane. */
+.ticket-detail[data-beside-pane] .return-to-list {
+  display: inline-flex;
+}
 .expand-ticket {
   display: inline-flex;
 }
 /* !important here and in the narrow block: the panel library sets flex and
-   size inline on #list and #detail, so only !important wins. */
-.ticket-workspace:is(.expanded, [data-chat-beside]):not(
-    [data-pane-leaving="list"]
-  )
+   size inline on #list and #detail, so only !important wins. Open beside where
+   the window fits only two panes (data-ticket-beside="two") does the same: the
+   list steps aside and the two tickets share the width. */
+.ticket-workspace:is(
+    .expanded,
+    [data-chat-beside],
+    [data-ticket-beside="two"]
+  ):not([data-pane-leaving="list"])
   :is(#list, [data-view-id="list"]),
-.ticket-workspace:is(.expanded, [data-chat-beside]) .split-handle {
+.ticket-workspace:is(.expanded, [data-chat-beside]) .split-handle,
+.ticket-workspace[data-ticket-beside="two"] [data-slot="resizable-handle"] {
   display: none !important;
 }
-.ticket-workspace:is(.expanded, [data-chat-beside])
-  :is(#detail, [data-view-id="detail"]) {
+.ticket-workspace:is(.expanded, [data-chat-beside], [data-ticket-beside="two"])
+  :is(#detail, [data-view-id="detail"]),
+.ticket-workspace[data-ticket-beside="two"]
+  :is(#beside, [data-view-id="beside"]) {
   flex: 1 1 0 !important;
 }
 /* One content gutter for the management pages (Projects, Plans, Documents):

@@ -89,7 +89,11 @@ import {
   quotedMessage,
   useQuotes,
 } from "@/features/chats/quotes";
-import { chatStartPrompt, type ChatStart } from "@/features/chats/ticket-chat";
+import {
+  chatStartPrompt,
+  chatStartRecord,
+  type ChatStart,
+} from "@/features/chats/ticket-chat";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { BesideTicket } from "@/features/tickets/navigation";
 import { suggestionFill } from "@/features/chats/suggestion-fill";
@@ -179,7 +183,7 @@ export function NewChat({
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
   // the offered prompt one click away.
   const [prompt] = useState(() => {
-    if (!start) return null;
+    if (!start || "project" in start) return null;
     const next = chatStartPrompt(start);
     const kept = !draft.canPrefill();
     if (!kept) draft.setText(next.text, next.tokens, true);
@@ -264,9 +268,7 @@ export function NewChat({
     setFolderMissing(false);
   };
   const [links, setLinks] = useState<LinkedRecord[]>(() =>
-    start
-      ? ["ticket" in start ? start.ticket : start.plan]
-      : (pendingCreate?.links ?? []),
+    start ? [chatStartRecord(start)] : (pendingCreate?.links ?? []),
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [probe, setProbe] = useState(0);

@@ -36,6 +36,10 @@ import { workspaceClient } from "@/lib/api/workspace";
 import { writeClipboard } from "@/lib/clipboard";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { RecordLink } from "@/components/ui/record-link";
+import {
+  ExternalLinkMenu,
+  RecordChipMenu,
+} from "@/components/ui/record-link-menu";
 import { SyntaxCode } from "./SyntaxCode";
 import { codeLanguageLabel } from "./code-language";
 import { boldOnly } from "./bold-only";
@@ -735,7 +739,13 @@ function DocumentLink({
   if (href?.startsWith("ticketd://plan/")) {
     const id = href.slice("ticketd://plan/".length);
     return openPlan ? (
-      <RecordLink onClick={() => openPlan(id)}>{children}</RecordLink>
+      <RecordChipMenu
+        label="Plan link actions"
+        markdown={`[${nodeText(children)}](${href})`}
+        onOpen={() => openPlan(id)}
+      >
+        <RecordLink onClick={() => openPlan(id)}>{children}</RecordLink>
+      </RecordChipMenu>
     ) : (
       <>{children}</>
     );
@@ -743,10 +753,16 @@ function DocumentLink({
   if (href?.startsWith("ticketd://document/")) {
     const id = href.slice("ticketd://document/".length);
     return openDocument ? (
-      <RecordLink onClick={() => openDocument(id)}>
-        {children}
-        <TrashedMark id={id} revision={revision} />
-      </RecordLink>
+      <RecordChipMenu
+        label="Document link actions"
+        markdown={`[${nodeText(children)}](${href})`}
+        onOpen={() => openDocument(id)}
+      >
+        <RecordLink onClick={() => openDocument(id)}>
+          {children}
+          <TrashedMark id={id} revision={revision} />
+        </RecordLink>
+      </RecordChipMenu>
     ) : (
       <>{children}</>
     );
@@ -773,6 +789,15 @@ function DocumentLink({
   );
 }
 
+/** The plain text of rendered link children, for a Markdown link copied from them. */
+function nodeText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join("");
+  if (isValidElement<{ children?: ReactNode }>(node))
+    return nodeText(node.props.children);
+  return "";
+}
+
 /** The host a link points at, for "Couldn't open example.com". */
 function linkHost(href: string): string {
   try {
@@ -797,30 +822,41 @@ function ExternalLink({
   // A failure is an outcome, not part of the text: it goes to the pane's
   // status line instead of being inserted after the link (detA MK, P8).
   const statusLine = useStatusLine();
-  return (
+  const open = () => {
+    if (!href.startsWith("https://")) return;
+    workspaceClient.openLink(href).catch(() =>
+      statusLine.show({
+        tone: "error",
+        message: `Couldn't open ${linkHost(href)}`,
+        action: {
+          label: "Copy link",
+          run: async () => {
+            const failure = await writeClipboard(href);
+            if (failure !== null) throw new Error(failure);
+          },
+        },
+      }),
+    );
+  };
+  const link = (
     <a
       href={href}
       rel="noreferrer"
       onClick={(event) => {
         event.preventDefault();
-        if (!href.startsWith("https://")) return;
-        workspaceClient.openLink(href).catch(() =>
-          statusLine.show({
-            tone: "error",
-            message: `Couldn't open ${linkHost(href)}`,
-            action: {
-              label: "Copy link",
-              run: async () => {
-                const failure = await writeClipboard(href);
-                if (failure !== null) throw new Error(failure);
-              },
-            },
-          }),
-        );
+        open();
       }}
     >
       {children}
     </a>
+  );
+  // A link that cannot open (not https) has no menu either.
+  return href.startsWith("https://") ? (
+    <ExternalLinkMenu href={href} onOpen={open}>
+      {link}
+    </ExternalLinkMenu>
+  ) : (
+    link
   );
 }
 

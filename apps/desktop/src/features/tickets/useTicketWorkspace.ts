@@ -1050,31 +1050,31 @@ export function useTicketWorkspace(
     changed,
   });
   const total = counts ? counts.total : tickets.length;
-  const selectedIndex = tickets.findIndex(
-    (item) => item.reference === selected,
-  );
-  /** The selected ticket's place in the whole result. */
-  const selectedStatus = tickets[selectedIndex]?.status;
-  let position: TicketListPosition | null = null;
-  if (selectedStatus) {
-    const group = tickets.filter(({ status }) => status === selectedStatus);
-    const knownStatus = ticketStatuses.find(
-      (status) => status === selectedStatus,
-    );
+  /** A ticket's place in the whole result; null when it is not among the loaded rows. */
+  function positionFor(reference: string | null): TicketListPosition | null {
+    const index = tickets.findIndex((item) => item.reference === reference);
+    const status = tickets[index]?.status;
+    if (!status) return null;
+    const group = tickets.filter((item) => item.status === status);
+    const knownStatus = ticketStatuses.find((known) => known === status);
     const groupCount =
       counts && knownStatus ? counts[statusCountKey[knownStatus]] : 0;
-    position = {
-      index: selectedIndex + 1,
+    return {
+      index: index + 1,
       total,
       statusGroup: {
-        status: selectedStatus,
-        index: group.findIndex(({ reference }) => reference === selected) + 1,
+        status,
+        index: group.findIndex((item) => item.reference === reference) + 1,
         // Counts include later pages. A just-saved status can move the row
         // before those counts refresh, so the loaded group is the minimum.
         total: Math.max(group.length, groupCount),
       },
     };
   }
+  const selectedIndex = tickets.findIndex(
+    (item) => item.reference === selected,
+  );
+  const position = positionFor(selected);
   function openAdjacent(direction: 1 | -1) {
     if (selectedIndex < 0) return;
     const next = tickets[selectedIndex + direction];
@@ -1399,6 +1399,7 @@ export function useTicketWorkspace(
     total,
     grouped: !trash && !query,
     position,
+    positionFor,
     openAdjacent,
     readReviewQueue,
     selected,
