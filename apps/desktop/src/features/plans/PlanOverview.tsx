@@ -22,6 +22,7 @@ import { PlanTicketsRail } from "./PlanTicketsRail";
 import type { ReportPlanActivity } from "./plan-last-look";
 import type { PlanOverviewWork } from "./plan-overview-work";
 import { PlanRecordColumn } from "./record/PlanRecordColumn";
+import { usePlanFeed, usePlanRecord } from "./record/use-plan-record";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
 import "./plan-overview.css";
 import "./plan-overview-split.css";
@@ -75,6 +76,17 @@ export function PlanOverview({
   const shown = useVisible() && activityVisible;
   const planShown = !narrow || pane === "plan";
   const ticketsShown = beside || !narrow || pane === "tickets";
+  // Start the record and Activity feed in the same tick as the Plan view so
+  // the column has no multi-round waterfall while `show_plan` settles.
+  const { record: preloadedRecord } = usePlanRecord(plan.id, !beside);
+  const feedNeeded =
+    !beside &&
+    !(
+      preloadedRecord !== null &&
+      preloadedRecord.update_count === 0 &&
+      preloadedRecord.event_count === 0
+    );
+  usePlanFeed(plan.id, false, feedNeeded);
   // The scroller that is remembered: the record column, or the navigator beside a ticket.
   const scrollRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

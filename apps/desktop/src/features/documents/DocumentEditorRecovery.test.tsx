@@ -9,7 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentEditor } from "./DocumentEditor";
 import { documents } from "./api";
 import { TickingChanges } from "@/test/ticking-changes";
@@ -69,6 +69,9 @@ vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
     />
   ),
 }));
+beforeEach(() => {
+  vi.mocked(documents.version).mockRejectedValue(new Error("unconfigured"));
+});
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();

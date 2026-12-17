@@ -99,6 +99,7 @@ const emptyRow = {
 beforeEach(() => {
   vi.mocked(documents.links).mockResolvedValue([[], []]);
   vi.mocked(documents.row).mockResolvedValue(emptyRow);
+  vi.mocked(documents.version).mockRejectedValue(new Error("unconfigured"));
 });
 afterEach(() => {
   vi.useRealTimers();
