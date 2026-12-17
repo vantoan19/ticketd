@@ -280,6 +280,30 @@ impl Fixture {
     }
 }
 
+#[tokio::test]
+async fn native_recovery_waits_for_a_turn_with_a_pending_approval() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.host
+        .resume(&f.chat.id, ResumeMode::NativeIfIdle)
+        .await
+        .unwrap();
+    f.emit(EventKind::TurnStarted {
+        turn: turn_1(),
+        origin: None,
+    })
+    .await;
+    let interaction = f.request_approval().await;
+
+    assert!(matches!(
+        f.host.resume(&f.chat.id, ResumeMode::NativeIfIdle).await,
+        Err(HostError::Working)
+    ));
+    let live = f.live().await;
+    assert_eq!(live.activity, Activity::WaitingForYou);
+    assert_eq!(live.interactions[0].interaction_id, interaction);
+    assert_eq!(f.fake.opens().len(), 1);
+}
+
 fn start_host(
     path: &std::path::Path,
     storage_up: &Arc<AtomicBool>,
@@ -9610,6 +9634,23 @@ mod background {
 
         f.emit(end("sh", BackgroundTaskOutcome::Completed)).await;
         assert_eq!(status(&f).await.rank, Rank::Done);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn native_recovery_leaves_a_background_terminal_running() {
+        let f = running(&[("terminal", BackgroundTaskKind::Command)]).await;
+        assert_eq!(f.live().await.activity, Activity::Idle);
+        assert!(matches!(
+            f.host.resume(&f.chat.id, ResumeMode::NativeIfIdle).await,
+            Err(HostError::Working)
+        ));
+        assert_eq!(f.live().await.background_tasks, 1);
+        assert!(stops(&f).is_empty());
+        assert!(!closed(&f));
+
+        f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
+        assert_eq!(stops(&f), ["terminal"]);
+        assert!(closed(&f));
     }
 
     #[tokio::test(start_paused = true)]

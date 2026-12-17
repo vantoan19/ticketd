@@ -103,6 +103,16 @@ async fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
     .expect(description);
 }
 
+pub(super) async fn wait_for_turn(workspace: &Workspace, chat_id: &str, state: ChatTurnState) {
+    wait_until("the expected Turn state reaches the Workspace", || {
+        workspace
+            .chat_latest_turn(chat_id)
+            .unwrap()
+            .is_some_and(|turn| turn.state == state)
+    })
+    .await;
+}
+
 impl Fixture {
     async fn new() -> Self {
         Self::with_adapter(FakeAdapter::codex()).await
@@ -168,20 +178,14 @@ impl Fixture {
     }
 
     async fn wait_for_turn(&self, chat_id: &str, state: ChatTurnState) {
-        let workspace = self.core();
-        wait_until("the expected Turn state reaches the Workspace", || {
-            workspace
-                .chat_latest_turn(chat_id)
-                .unwrap()
-                .is_some_and(|turn| turn.state == state)
-        })
-        .await;
+        wait_for_turn(&self.core(), chat_id, state).await;
     }
 
     fn input(&self, message: &str) -> NewChatInput {
         NewChatInput {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(self.dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,
@@ -322,6 +326,27 @@ async fn options_are_asked_once_per_version_and_say_why_when_there_are_none() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn harness_readiness_is_reused_until_fifteen_minutes_after_completion() {
+    let f = Fixture::new().await;
+    let current = || async {
+        f.chats
+            .harnesses()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|status| status.id == "codex")
+            .unwrap()
+            .status
+    };
+    assert_eq!(current().await, HarnessState::Ready);
+    f.fake.set_inspection(Inspection::NotInstalled);
+    tokio::time::advance(Duration::from_secs(14 * 60 + 59)).await;
+    assert_eq!(current().await, HarnessState::Ready);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(current().await, HarnessState::NotInstalled);
+}
+
+#[tokio::test(start_paused = true)]
 async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
     let f = Fixture::new().await;
     let installed = |login| Inspection::Installed {
@@ -335,7 +360,7 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     f.fake.set_options(codex_options());
     let initial = f.chats.options("codex").await.unwrap();
@@ -369,9 +394,9 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
 
     // Becoming unusable clears the cache so returning to usable re-asks immediately.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.chats.options("codex").await.unwrap();
     assert_eq!(f.fake.options_asked(), 3);
 }
@@ -390,7 +415,7 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     // Start a probe before sign-out and hold it open across invalidation.
     f.fake.set_options(codex_options());
@@ -403,9 +428,9 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
 
     // Sign out and sign back in at the same CLI version, with updated models.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     let mut refreshed_options = codex_options();
     refreshed_options
@@ -3775,6 +3800,74 @@ async fn an_attachment_only_first_message_is_saved_and_replayed_once() {
         .unwrap();
     assert_eq!(std::fs::read(exported).unwrap(), b"exact bytes");
     assert_eq!(f.submitted().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_committed_named_create_replays_without_a_live_profile() {
+    let f = Fixture::new().await;
+    let mut input = f.input("first");
+    let account = ticketd_core::CodexAccount {
+        recovery: None,
+        id: uuid::Uuid::new_v4(),
+        name: "Work".to_owned(),
+    };
+    input.codex_account_id = Some(account.id);
+    let mut workspace = f.core();
+    let chat = workspace
+        .create_chat_for_first_message(
+            &format!("{}:chat", input.command_id),
+            NewChat {
+                title: Some(input.message.clone()),
+                harness: input.harness_id.clone(),
+                execution_folder: input.folder.clone().unwrap(),
+                folder_managed: false,
+                links: vec![],
+            },
+            ChatStartPicks {
+                codex_account: Some(&account),
+                ..ChatStartPicks::default()
+            },
+            &input.message,
+            &[],
+        )
+        .unwrap();
+    workspace
+        .save_chat_input(
+            Some(&format!("{}:first", input.command_id)),
+            &chat.id,
+            &input.message,
+        )
+        .unwrap();
+    drop(workspace);
+
+    assert_eq!(
+        f.chats.create(input.clone()).await.unwrap().chat_id,
+        chat.id
+    );
+    assert!(f.fake.opens().is_empty());
+    for id in [None, Some(uuid::Uuid::new_v4())] {
+        let conflict = f
+            .chats
+            .create(NewChatInput {
+                codex_account_id: id,
+                ..input.clone()
+            })
+            .await
+            .unwrap_err();
+        assert!(conflict.message.contains("different"), "{conflict:?}");
+    }
+    let uncommitted = f
+        .chats
+        .create(NewChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            ..input
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        uncommitted.message.contains("unavailable"),
+        "{uncommitted:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -8341,6 +8434,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
         .create(NewChatInput {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,

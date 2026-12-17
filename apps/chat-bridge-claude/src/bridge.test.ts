@@ -346,7 +346,18 @@ describe("usage", () => {
       rate_limits: {
         five_hour: { utilization: 64, resets_at: "2026-11-29T09:00:00Z" },
         seven_day: { utilization: 31.5, resets_at: null },
-        model_scoped: [{ display_name: "Fable", utilization: 12 }],
+        model_scoped: [
+          {
+            display_name: "Fable",
+            model_id: "claude-fable-5",
+            utilization: 12,
+          },
+          {
+            display_name: "Fable",
+            model_id: "claude-fable-6",
+            utilization: 45,
+          },
+        ],
       },
       session: { total_cost_usd: 0 },
       behaviors: { private: "unused" },
@@ -373,9 +384,30 @@ describe("usage", () => {
         account: "sample@example.com",
         plan: "Max",
         windows: [
-          { label: "Session", used_percent: 64, resets_at: 1795942800 },
-          { label: "Weekly", used_percent: 31.5, resets_at: null },
-          { label: "Fable weekly", used_percent: 12, resets_at: null },
+          {
+            label: "Session",
+            used_percent: 64,
+            resets_at: 1795942800,
+            scope: "account",
+          },
+          {
+            label: "Weekly",
+            used_percent: 31.5,
+            resets_at: null,
+            scope: "account",
+          },
+          {
+            label: "Fable weekly",
+            used_percent: 12,
+            resets_at: null,
+            scope: { model: "claude-fable-5" },
+          },
+          {
+            label: "Fable weekly",
+            used_percent: 45,
+            resets_at: null,
+            scope: { model: "claude-fable-6" },
+          },
         ],
       },
     ]);
@@ -518,7 +550,12 @@ describe("usage", () => {
         account: "sample@example.com",
         plan: "Max",
         windows: [
-          { label: "Session", used_percent: 42, resets_at: 1795942800 },
+          {
+            label: "Session",
+            used_percent: 42,
+            resets_at: 1795942800,
+            scope: "account",
+          },
         ],
       },
     ]);

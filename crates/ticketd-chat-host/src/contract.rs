@@ -73,6 +73,14 @@ pub type Harness = &'static ticketd_core::harnesses::HarnessDescriptor;
 // Inspection and capabilities
 // ---------------------------------------------------------------------------
 
+/// Shared executable checks. Some installations can run system Chats but
+/// cannot verify the identity of a named account.
+#[derive(Clone)]
+pub struct Installations {
+    pub system: Inspection,
+    pub named: Inspection,
+}
+
 /// What an installation probe observed. A failed probe is not an incompatibility verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inspection {
@@ -139,6 +147,7 @@ pub enum UsageState {
     NotReported,
     Unavailable,
     SignedOut,
+    IdentityUnknown,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -147,6 +156,25 @@ pub struct UsageWindow {
     pub used_percent: f64,
     /// Unix seconds, when the harness supplies a reset.
     pub resets_at: Option<u64>,
+    /// Scope backed by provider identifiers. An absent scope makes no applicability claim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<UsageScope>,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageScope {
+    Account,
+    Model(Option<String>),
+}
+
+pub(crate) fn device_usage_identity(value: impl std::hash::Hash) -> String {
+    use std::hash::{BuildHasher, RandomState};
+    static IDENTITIES: std::sync::OnceLock<RandomState> = std::sync::OnceLock::new();
+    format!(
+        "{:016x}",
+        IDENTITIES.get_or_init(RandomState::new).hash_one(value)
+    )
 }
 
 /// Effective support for one operation, with the behavior it has and why we believe it.
@@ -188,6 +216,7 @@ pub struct OpenRequest {
     /// The Chat the runtime serves, given to the harness process as
     /// `ticketd_core::CHAT_ID_VARIABLE` so the ticketd CLI it runs credits that Chat.
     pub chat_id: String,
+    pub codex_account: Option<ticketd_core::CodexAccount>,
     pub working_directory: PathBuf,
     pub session: SessionStart,
     /// Set for the Chat of an Automation run. `None` leaves the model, permissions and
@@ -435,6 +464,8 @@ pub enum Refusal {
     AttachmentUnavailable,
     /// The runtime was closed, replaced or lost before the write.
     RuntimeClosed,
+    /// The named Codex account must be checked before accepting new input.
+    CodexAccountUnavailable,
     /// The Automation has lost ownership at the write boundary.
     AutomationPromptNotAllowed,
     /// The Host could not read Automation ownership at the write boundary.
@@ -458,6 +489,9 @@ impl Refusal {
                 "the Chat could not prepare an attachment file for the harness"
             }
             Self::RuntimeClosed => "the harness session had closed",
+            Self::CodexAccountUnavailable => {
+                "the original Codex account must be checked in Settings"
+            }
             Self::AutomationPromptNotAllowed => "the Automation no longer had confirmed ownership",
             Self::AutomationPromptOwnershipUnavailable => {
                 "ticketd could not check whether the Automation still owned this Chat"
@@ -1452,6 +1486,47 @@ pub trait HarnessAdapter: Send + Sync {
 
     /// Probes the installation, login and capabilities without starting a session.
     async fn inspect(&self) -> Inspection;
+
+    /// Device-local named profiles available for tracking, and the configured default.
+    fn usage_profiles(&self) -> std::io::Result<(Vec<uuid::Uuid>, Option<uuid::Uuid>)> {
+        Ok((Vec::new(), None))
+    }
+
+    /// Installation facts shared by a harness with multiple local accounts.
+    async fn inspect_installation(&self) -> Option<Installations> {
+        None
+    }
+
+    /// Cheap device-local change detection across competing executable candidates.
+    fn installation_fingerprint(&self) -> Option<u64> {
+        None
+    }
+
+    /// Checks one login against the shared installation.
+    async fn inspect_login(
+        &self,
+        _executable: &std::path::Path,
+        _account_id: Option<uuid::Uuid>,
+    ) -> LoginState {
+        LoginState::Unknown
+    }
+
+    /// Reads usage for a verified named account without opening a Chat.
+    async fn read_profile_usage(&self, _account_id: uuid::Uuid) -> HarnessUsage {
+        HarnessUsage::empty(UsageState::NotReported)
+    }
+
+    async fn read_usage_at(
+        &self,
+        executable: &std::path::Path,
+        account_id: Option<uuid::Uuid>,
+    ) -> HarnessUsage {
+        let _ = executable;
+        match account_id {
+            Some(id) => self.read_profile_usage(id).await,
+            None => self.read_usage().await,
+        }
+    }
 
     /// Reads the harness's account and usage without opening a Chat.
     async fn read_usage(&self) -> HarnessUsage {

@@ -2352,6 +2352,12 @@ body:has([data-slot="dialog-overlay"])
   height: 100%;
   background: var(--foreground);
 }
+.ui-progress[data-size="full"] {
+  width: 100%;
+}
+.ui-progress[data-tone="attention"] > .ui-progress-indicator {
+  background: var(--icon-caution);
+}
 .ui-progress[data-variant="rounded"] > .ui-progress-indicator {
   border-radius: var(--radius-pill);
 }

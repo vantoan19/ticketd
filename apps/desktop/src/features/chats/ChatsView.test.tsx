@@ -33,6 +33,7 @@ import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { rememberHarness } from "@/features/chats/harness-pick";
 import {
   createHostChatClient,
   type HostBridge,
@@ -43,6 +44,7 @@ import {
   ProjectNavigation,
 } from "@/features/documents/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { agentUsageClient } from "@/features/sync-status/agent-usage";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -232,7 +234,7 @@ test("scrolling near the beginning loads successive pages of older replies", asy
     ]),
   );
   const openChat = vi.spyOn(client, "openChat");
-  expect(approachTop(false)).toBe(1);
+  await waitFor(() => expect(approachTop(false)).toBe(1));
   expect(openChat).not.toHaveBeenCalled();
   expect(conversation().queryByText("An older reply")).toBeNull();
 
@@ -3633,6 +3635,35 @@ test("Antigravity's native quota diagnostic is shown once with both failure stat
   expect(pane?.textContent?.split(diagnostic.trim())).toHaveLength(2);
 });
 
+test("a quota refusal keeps the draft and lets a saved Chat recheck", async () => {
+  const client = await open(one({ id: "c1", title: "Quota refusal" }));
+  const checkAgain = vi
+    .spyOn(client, "checkAgain")
+    .mockResolvedValue(undefined);
+  const send = vi.spyOn(client, "send").mockImplementationOnce(async () => {
+    client.patch("c1", {
+      problem: {
+        kind: "usage_limit",
+        past: true,
+        message: "The account refused the message",
+      },
+    });
+    throw new ChatError("failed", "The account refused the message");
+  });
+  type("Keep this message ready to send.");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  const recheck = await screen.findByRole("button", { name: "Check again" });
+  expect((composer() as HTMLTextAreaElement).value).toBe(
+    "Keep this message ready to send.",
+  );
+  fireEvent.click(recheck);
+  await waitFor(() => expect(checkAgain).toHaveBeenCalledWith("c1"));
+  expect((composer() as HTMLTextAreaElement).value).toBe(
+    "Keep this message ready to send.",
+  );
+});
+
 test.each([
   { id: "antigravity", name: "Antigravity" },
   { id: "codex", name: "Codex" },
@@ -4589,11 +4620,11 @@ test("a response is saved as a Document only when asked", async () => {
   expect(client.savedDocuments).toEqual([]);
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   // CH-33: said once in the pane's status line, never left above the composer.
-  expect(
-    await screen.findByText("Saved “Login rate limiter” to Documents"),
-  ).toBeTruthy();
+  const confirmation = await screen.findByText(
+    "Saved “Login rate limiter” to Documents",
+  );
   expect(client.savedDocuments).toEqual(["Login rate limiter"]);
-  expect(document.querySelector(".chat-dock .chat-fine")).toBeNull();
+  expect(confirmation.closest(".chat-dock")).toBeNull();
 });
 
 /** With no links there is no chip row: the Chat actions menu links one. */
@@ -4695,9 +4726,49 @@ test("Check again shows only while the harness isn't ready, and a failed recheck
   expect(within(popover).queryByText("Not signed in")).toBeNull();
 });
 
+test("Chat context shows its named login when System login is signed out", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  await open(
+    one({ id: "c1", title: "Work Chat", codex_account: work }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        harnesses: async () => [
+          {
+            id: "codex",
+            name: "Codex",
+            status: "not_signed_in",
+            usable: false,
+          },
+        ],
+        trackCodexAccounts: async (ids) =>
+          ids.map((id) => ({
+            account_id: id,
+            harness_id: "codex",
+            status: {
+              id: "codex",
+              name: "Codex",
+              status: "ready",
+              usable: true,
+            },
+          })),
+      }),
+    },
+  );
+  fireEvent.click(button(/^Folder web-app/));
+  const context = await screen.findByRole("dialog", { name: "Chat context" });
+  expect(await within(context).findByText("Signed in")).toBeTruthy();
+  expect(within(context).queryByText("Not signed in")).toBeNull();
+});
+
 test("a check that never answers reads as Couldn't check after a while", async () => {
-  const client = await open(one({ id: "c1", title: "Limiter" }));
-  client.harnesses = () => new Promise(() => {});
+  await open(one({ id: "c1", title: "Limiter" }), undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      harnesses: () => new Promise(() => {}),
+    }),
+  });
   vi.useFakeTimers();
   try {
     fireEvent.click(button(/^Folder web-app/));
@@ -4711,6 +4782,30 @@ test("a check that never answers reads as Couldn't check after a while", async (
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("each named account check times out if readiness stays unknown", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  await open(
+    one({ id: "c1", title: "Work Chat", codex_account: work }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        trackCodexAccounts: async () => [],
+      }),
+    },
+  );
+  vi.useFakeTimers();
+  fireEvent.click(button(/^Folder web-app/));
+  const popover = within(screen.getByRole("dialog", { name: "Chat context" }));
+  act(() => vi.advanceTimersByTime(8_000));
+  fireEvent.click(popover.getByRole("button", { name: "Check again" }));
+  await act(async () => {});
+  expect(popover.getByText("Checking…")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(8_000));
+  expect(popover.getByText("Couldn't check")).toBeTruthy();
+  expect(popover.getByRole("button", { name: "Check again" })).toBeTruthy();
 });
 
 test("the header's Chat context names the guide it got and orders its action after the folder", async () => {
@@ -5273,7 +5368,7 @@ test.each([false, true])(
 );
 
 test("New Chat says how the harness is signed in before the first message is sent", async () => {
-  const client = await open([]);
+  const client = createMockChatClient();
   client.setHarnesses([
     {
       id: "codex",
@@ -5284,6 +5379,7 @@ test("New Chat says how the harness is signed in before the first message is sen
       command: "codex login",
     },
   ]);
+  await open([], undefined, { wrapClient: () => client });
   fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
   type("Draft the reset email", "Describe a task or ask a question");
 
@@ -5537,6 +5633,515 @@ test("New Chat picks harness, model and effort in one composer picker and starts
     }),
   );
 });
+
+test("New Chat picks a named Codex account while System login is signed out", async () => {
+  localStorage.clear();
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  let pushReadiness:
+    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  const client = await open([], undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      codexAccounts: async () => [work, personal],
+      onHarnessReadiness: (listener) => {
+        pushReadiness = listener;
+        return () => {};
+      },
+    }),
+  });
+  rememberHarness("codex");
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([work, personal]);
+  client.setHarnesses([
+    { id: "codex", name: "Codex", status: "not_signed_in" },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  const picker = await screen.findByRole("button", {
+    name: "Account: System login",
+  });
+  fireEvent.keyDown(picker, { key: "ArrowDown" });
+  const system = await screen.findByRole("menuitemradio", {
+    name: "System login",
+    description: /Default.*Not signed in/,
+  });
+  expect(system.getAttribute("aria-checked")).toBe("true");
+  expect(within(system).getByText("Default").getAttribute("data-slot")).toBe(
+    "badge",
+  );
+  expect(
+    await screen.findByRole("menuitemradio", { name: "Personal" }),
+  ).toBeTruthy();
+  const keyboard = userEvent.setup();
+  await keyboard.keyboard("w{Enter}");
+  const workPicker = await screen.findByRole("button", {
+    name: "Account: Work",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(workPicker));
+  expect(button("Force refresh")).toBeTruthy();
+  type("Use the Work profile", "Describe a task or ask a question");
+  act(() => {
+    pushReadiness?.({
+      harness_id: "claude-code",
+      status: {
+        id: "claude-code",
+        name: "Claude Code",
+        status: "ready",
+        usable: true,
+      },
+    });
+    pushReadiness?.({ harness_id: "codex", status: null });
+  });
+  expect(screen.getByRole("button", { name: "Account: Work" })).toBeTruthy();
+  expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Start Chat"));
+  expect(client.created).toHaveLength(0);
+  act(() =>
+    pushReadiness?.({
+      harness_id: "codex",
+      status: {
+        id: "codex",
+        name: "Codex",
+        status: "not_signed_in",
+        usable: false,
+      },
+    }),
+  );
+  fireEvent.click(button("Start Chat"));
+  await waitFor(() =>
+    expect(client.created.at(-1)?.codex_account_id).toBe(work.id),
+  );
+  expect(await screen.findByText("Account: Work")).toBeTruthy();
+});
+
+test("New Chat reports named account readiness independently of System login", async () => {
+  localStorage.clear();
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  const client = await open([], undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      codexAccounts: async () => [work, personal],
+      trackCodexAccounts: async (ids) =>
+        ids.map((id) => ({
+          account_id: id,
+          harness_id: "codex",
+          status: {
+            id: "codex",
+            name: "Codex",
+            supports_usage: true,
+            status: id === work.id ? "not_signed_in" : "ready",
+            usable: id !== work.id,
+          },
+        })),
+    }),
+  });
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Account: System login" }),
+    { key: "ArrowDown" },
+  );
+  const workRow = await screen.findByRole("menuitemradio", { name: "Work" });
+  const personalRow = await screen.findByRole("menuitemradio", {
+    name: "Personal",
+  });
+  expect(await within(workRow).findByText("Not signed in")).toBeTruthy();
+  expect(
+    screen.getByRole("menuitemradio", {
+      name: "Work",
+      description: "Not signed in",
+    }),
+  ).toBe(workRow);
+  expect(
+    await within(personalRow).findByText("No current usage reading"),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: "View usage" }));
+  const usage = await screen.findByRole("dialog", { name: "Codex usage" });
+  fireEvent.click(within(usage).getByRole("button", { name: /Personal/ }));
+  const details = await screen.findByRole("dialog", { name: "Personal usage" });
+  expect(
+    within(details).getByRole("button", { name: "Force refresh" }),
+  ).toBeTruthy();
+  await userEvent.setup().keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(button("Account: System login")).toBeTruthy();
+});
+
+test("New Chat offers the default account and leaves an existing Chat's account alone", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([work, personal]);
+  let currentDefault = work.id;
+  vi.spyOn(client, "codexDefaultAccount").mockImplementation(
+    async () => currentDefault,
+  );
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await screen.findByRole("button", { name: "Account: Work" });
+  type("Use Work", "Describe a task or ask a question");
+  fireEvent.click(button("Start Chat"));
+  await screen.findByText("Account: Work");
+  currentDefault = personal.id;
+  fireEvent.click(screen.getByRole("button", { name: "New Chat" }));
+  await screen.findByRole("button", { name: "Account: Personal" });
+  expect(client.created.at(-1)?.codex_account_id).toBe(work.id);
+});
+
+test("reopening the New Chat account picker refreshes its list and keeps an explicit selection", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const personal = {
+    id: "1b108625-037a-4124-9c68-20d3eb109bd0",
+    name: "Personal",
+  };
+  const client = await open([]);
+  const catalog = vi.spyOn(client, "codexAccounts").mockResolvedValue([work]);
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Account: System login" }),
+    { key: "ArrowDown" },
+  );
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Work" }));
+
+  catalog.mockRejectedValue(new Error("Catalog unavailable"));
+  fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
+  await screen.findByText(/couldn.t list Codex accounts/i);
+  await userEvent.setup().keyboard("{Escape}");
+
+  catalog.mockResolvedValue([work, personal]);
+  fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
+  expect(
+    await screen.findByRole("menuitemradio", { name: "Personal" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("menuitemradio", { name: "Work", checked: true }),
+  ).toBeTruthy();
+  expect(screen.queryByText(/couldn.t list Codex accounts/i)).toBeNull();
+
+  await userEvent.setup().keyboard("{Escape}");
+  vi.spyOn(client, "pickFolder").mockRejectedValueOnce(
+    new Error("Folder unavailable"),
+  );
+  fireEvent.keyDown(button("Scratch folder"), { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Choose a folder…" }),
+  );
+  await screen.findByText(/couldn.t choose the folder/i);
+
+  catalog.mockResolvedValue([work]);
+  fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menuitemradio", { name: "Personal" }),
+    ).toBeNull(),
+  );
+  expect(screen.getByText(/couldn.t choose the folder/i)).toBeTruthy();
+});
+
+test("a ready named account offers Codex models when System login is signed out", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  await open([], undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      codexAccounts: async () => [work],
+      codexDefaultAccount: async () => work.id,
+      harnesses: async () => [
+        { id: "codex", name: "Codex", status: "not_signed_in", usable: false },
+      ],
+      trackCodexAccounts: async (ids) =>
+        ids.map((account_id) => ({
+          harness_id: "codex",
+          account_id,
+          status: { id: "codex", name: "Codex", status: "ready", usable: true },
+        })),
+    }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Codex, model GPT-5.5 Codex, effort Medium",
+    }),
+  );
+  expect(
+    await screen.findByRole("radio", { name: /^GPT-5.5 Codex/ }),
+  ).toBeTruthy();
+});
+
+test("a saved Chat recovers its original account and refocuses its draft", async () => {
+  const user = userEvent.setup();
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  let ready = false;
+  const signIn = vi.fn(async () => {
+    ready = true;
+    return "signed_in" as const;
+  });
+  await open(
+    one(
+      { id: "recovery", title: "Review the login flow", codex_account: work },
+      [reply("read", "Prior response")],
+    ),
+    "Review the login flow",
+    {
+      wrapClient: (client) => ({
+        ...client,
+        codexAccountReady: async () => ready,
+        signInToCodex: signIn,
+      }),
+    },
+  );
+  const draft = await screen.findByRole("textbox", { name: /message/i });
+  fireEvent.change(draft, { target: { value: "Keep my next question" } });
+  expect(await screen.findByText("Work needs sign-in")).toBeTruthy();
+  expect(screen.getAllByText("Prior response").length).toBeGreaterThan(0);
+  const notice = within(screen.getByRole("alert"));
+  const signInAgain = notice.getByRole("button", { name: "Sign in again" });
+  signInAgain.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(
+    notice.getByRole("button", { name: "New Chat" }),
+  );
+  await user.tab({ shift: true });
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  expect((draft as HTMLTextAreaElement).value).toBe("Keep my next question");
+  expect(signIn).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(Function),
+    undefined,
+    work.id,
+  );
+  expect(screen.queryByText("Work needs sign-in")).toBeNull();
+});
+
+test("saved Chat keeps account recovery and the draft blocked while readiness is invalidated for sign-in", async () => {
+  const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
+  const outcome = deferred<"canceled">();
+  let pushReadiness:
+    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  const signedOut = {
+    id: "codex",
+    name: "Codex",
+    status: "not_signed_in",
+    usable: false,
+  } as const;
+  const cancel = vi.fn(async () => outcome.resolve("canceled"));
+  await open(
+    one({ id: "c1", title: "Work Chat", codex_account: work }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        onHarnessReadiness: (listener) => {
+          pushReadiness = listener;
+          return () => {};
+        },
+        trackCodexAccounts: async (ids) =>
+          ids.map((account_id) => ({
+            harness_id: "codex",
+            account_id,
+            status: signedOut,
+          })),
+        signInToCodex: (_attempt, progress) => {
+          pushReadiness?.({
+            harness_id: "codex",
+            account_id: work.id,
+            status: null,
+          });
+          progress("browser_opened");
+          return outcome.promise;
+        },
+        cancelCodexSignIn: cancel,
+      }),
+    },
+  );
+  type("Keep this draft");
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+  expect(screen.getByText("Finish signing in in your browser.")).toBeTruthy();
+  expect(button("Send")).toHaveProperty("disabled", true);
+  fireEvent.click(button("Cancel sign-in"));
+  await waitFor(() => expect(cancel).toHaveBeenCalled());
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+});
+
+test("a restored Chat recovers its original Codex account and keeps the draft after a mismatch", async () => {
+  const work = {
+    id: "8a816453-4463-48ae-83da-3d2c52234f4a",
+    name: "Work",
+    can_restore: true,
+  };
+  let pushReadiness:
+    Parameters<NonNullable<ChatClient["onHarnessReadiness"]>>[0] | undefined;
+  const pending = deferred<"different_account">();
+  const removed = {
+    harness_id: "codex",
+    account_id: work.id,
+    status: null,
+    removed: true,
+  };
+  const signIn = vi
+    .fn<ChatClient["signInToCodex"]>()
+    .mockImplementationOnce((_attempt, progress) => {
+      pushReadiness?.({ ...removed, removed: false });
+      progress("browser_opened");
+      return pending.promise;
+    })
+    .mockResolvedValueOnce("signed_in");
+  const checkAgain = vi.fn(async () => {
+    pushReadiness?.({
+      ...removed,
+      removed: false,
+      status: { id: "codex", name: "Codex", status: "ready", usable: true },
+    });
+  });
+  await open(
+    one({ id: "restored-chat", title: "Restored Chat", codex_account: work }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        onHarnessReadiness: (listener) => {
+          pushReadiness = listener;
+          return () => {};
+        },
+        trackCodexAccounts: async () => [removed],
+        checkAgain,
+        signInToCodex: signIn,
+      }),
+    },
+  );
+  type("Keep this draft");
+  const restore = await screen.findByRole("button", {
+    name: "Restore account",
+  });
+  expect(
+    screen.getByText(
+      /sign in with the original Codex account.*this Workspace/i,
+    ),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("alert")).getByRole("button", { name: "New Chat" }),
+  ).toBeTruthy();
+  fireEvent.click(restore);
+  expect(signIn).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(Function),
+    undefined,
+    work.id,
+    "restored-chat",
+  );
+  expect(screen.getByText("Finish signing in in your browser.")).toBeTruthy();
+  expect(button("Cancel sign-in")).toHaveProperty("disabled", false);
+  expect(button("Send")).toHaveProperty("disabled", true);
+  await act(async () => {
+    pushReadiness?.(removed);
+    pending.resolve("different_account");
+  });
+  expect(
+    screen.getByText(/That sign-in used a different account/),
+  ).toBeTruthy();
+  expect(checkAgain).not.toHaveBeenCalled();
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+  expect(button("Send")).toHaveProperty("disabled", true);
+  fireEvent.click(button("Restore account"));
+  await waitFor(() => expect(button("Send")).toHaveProperty("disabled", false));
+  expect(checkAgain).toHaveBeenCalledWith("restored-chat");
+  expect(composer()).toHaveProperty("value", "Keep this draft");
+});
+
+test.each(["New Chat", "saved Chat"])(
+  "%s matches model usage using the provider's resolved ID",
+  async (view) => {
+    const harness = { id: "claude-code", name: "Claude Code" };
+    const sonnet = {
+      id: "sonnet",
+      label: "Sonnet 5",
+      resolved: "claude-sonnet-5",
+      is_default: true,
+      allowed: true,
+    };
+    vi.spyOn(agentUsageClient, "cached").mockResolvedValue([
+      {
+        harness_id: harness.id,
+        usage: {
+          state: "reported",
+          identity: "system-account",
+          account: null,
+          plan: null,
+          read_at: Math.floor(Date.now() / 1000),
+          windows: [
+            {
+              label: "Weekly",
+              scope: "account",
+              used_percent: 25,
+              resets_at: null,
+            },
+            {
+              label: "Sonnet",
+              scope: { model: sonnet.resolved },
+              used_percent: 100,
+              resets_at: null,
+            },
+          ],
+        },
+      },
+    ]);
+    const saved = one({
+      id: "model-limit",
+      title: "Review the changes",
+      harness,
+      settings: {
+        model: {
+          current: sonnet.id,
+          options: [sonnet],
+          changeable: true,
+          applies_from: "next_turn",
+        },
+      },
+    });
+    await open(view === "saved Chat" ? saved : [], undefined, {
+      wrapClient: (client) => ({
+        ...client,
+        harnesses: async () => [
+          { ...harness, status: "ready", usable: true, supports_usage: true },
+        ],
+        harnessOptions: async () => ({
+          harness_id: harness.id,
+          models: [{ ...sonnet, efforts: [] }],
+        }),
+      }),
+    });
+    if (view === "New Chat") {
+      fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+      await screen.findByRole("button", {
+        name: "Claude Code, model Sonnet 5",
+      });
+      fireEvent.click(button("View usage for Claude Code"));
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "Claude Code usage" }),
+      );
+      expect(await dialog.findByText("Reported limit reached")).toBeTruthy();
+      expect(dialog.getByText("claude-sonnet-5")).toBeTruthy();
+    } else {
+      expect(
+        await screen.findByText(
+          /Reported limit reached · Sonnet \(claude-sonnet-5\)/,
+        ),
+      ).toBeTruthy();
+    }
+  },
+);
 
 test("New Chat shows why the Antigravity model check failed beside Default", async () => {
   localStorage.clear();

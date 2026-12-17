@@ -989,6 +989,7 @@ export function ChatsView({
           },
         })}
         onInspectingChange={setInspecting}
+        onNewChat={startNew}
         {...paneProps}
         {...(open.from && {
           crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,

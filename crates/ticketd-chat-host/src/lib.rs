@@ -44,7 +44,10 @@ mod wire;
 mod write_credit;
 
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
-pub use codex::CodexAdapter;
+pub use codex::{
+    CodexAccounts, CodexAdapter, CodexSignIn, CodexUpdate, InstallError as CodexInstallError,
+    InstallStage as CodexInstallStage, ManagedCodex,
+};
 pub use contract::*;
 pub use host::*;
 #[cfg(all(debug_assertions, unix))]
@@ -56,4 +59,6 @@ pub use subscription::{
 pub use tool_steps::*;
 pub use turn_ending::{StopReason, TurnEnding};
 pub use unattended::TurnEnd;
-pub use usage_cache::{HarnessUsageUpdate, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX};
+pub use usage_cache::{
+    HarnessUsageUpdate, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageTarget,
+};

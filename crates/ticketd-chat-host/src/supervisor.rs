@@ -196,6 +196,7 @@ enum Done {
         outcome: DispatchOutcome,
     },
     SubAgentDispatched {
+        generation: RuntimeGeneration,
         sub_agent: NativeSubAgentId,
         submission: SubmissionId,
         outcome: DispatchOutcome,
@@ -1326,6 +1327,19 @@ impl Supervisor {
         self.problem = Some(problem);
     }
 
+    fn require_codex_reopen(&mut self) {
+        self.pause(ChatProblem::OpenFailed {
+            problem: Problem {
+                kind: crate::ProblemKind::LoginRequired,
+                message: "Check the original Codex account in Settings, then reopen this Chat."
+                    .to_owned(),
+                detail: None,
+                resets_at: None,
+            },
+            native_resume: true,
+        });
+    }
+
     /// Pauses the queue and drops what was to go ahead of it: input stays queued
     /// until the person resumes or sends it.
     fn hold_queue(&mut self) {
@@ -1493,8 +1507,10 @@ impl Supervisor {
                     tokio::spawn(async move {
                         let sub_agent = request.sub_agent.clone();
                         let submission = request.submission.clone();
+                        let generation = request.generation;
                         let outcome = handle.send_sub_agent(request).await;
                         let _ = done.send(Done::SubAgentDispatched {
+                            generation,
                             sub_agent,
                             submission,
                             outcome,
@@ -2350,6 +2366,12 @@ impl Supervisor {
     async fn resume_queue(&mut self) -> Result<(), HostError> {
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
+        if self.runtime.is_some()
+            && let Some(ChatProblem::OpenFailed { problem, .. }) = &self.problem
+            && problem.kind == crate::ProblemKind::LoginRequired
+        {
+            return Err(HostError::Harness(problem.clone()));
+        }
         if !self.deferred.is_empty() {
             return Err(HostError::Working);
         }
@@ -3302,6 +3324,13 @@ impl Supervisor {
             let _ = reply.send(Err(HostError::Busy));
             return;
         }
+        if mode == ResumeMode::NativeIfIdle {
+            let live = self.live();
+            if live.activity != Activity::Idle || live.background_tasks > 0 {
+                let _ = reply.send(Err(HostError::Working));
+                return;
+            }
+        }
         if let Err(error) = self.chat_for_resume() {
             let _ = reply.send(Err(error.into()));
             return;
@@ -3351,7 +3380,7 @@ impl Supervisor {
                 ChatSessionOrigin::FreshSession,
                 Some(history).filter(|history| !history.trim().is_empty()),
             ),
-            ResumeMode::Native => native_session(&chat),
+            ResumeMode::Native | ResumeMode::NativeIfIdle => native_session(&chat),
         };
         self.open(&chat, session, origin, preamble, Some(reply));
     }
@@ -3589,6 +3618,7 @@ impl Supervisor {
         let mut request = OpenRequest {
             generation,
             chat_id: chat.id.clone(),
+            codex_account: chat.codex_account.clone(),
             working_directory: folder,
             // The person's picks for this session, new or resumed; what the Chat ran
             // with before is in `recorded_settings`.
@@ -4630,11 +4660,22 @@ impl Supervisor {
             Done::OpenCleanupComplete => {}
             Done::Dispatched { outcome } => self.on_dispatched(outcome),
             Done::SubAgentDispatched {
+                generation,
                 sub_agent,
                 submission,
                 outcome,
                 reply,
             } => {
+                if matches!(
+                    outcome,
+                    DispatchOutcome::NotSent(Refusal::CodexAccountUnavailable)
+                ) && self
+                    .runtime
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.generation == generation)
+                {
+                    self.require_codex_reopen();
+                }
                 if matches!(
                     outcome,
                     DispatchOutcome::NotSent(_) | DispatchOutcome::Rejected { .. }
@@ -5021,6 +5062,13 @@ impl Supervisor {
             }
             (outcome, _) => outcome,
         };
+        let codex_unavailable = matches!(
+            outcome,
+            DispatchOutcome::NotSent(Refusal::CodexAccountUnavailable)
+        );
+        if current && codex_unavailable {
+            self.require_codex_reopen();
+        }
         if is_wake(&attempt_id) {
             self.on_wake_dispatched(attempt_id, current, outcome);
             return;
@@ -5049,7 +5097,11 @@ impl Supervisor {
                         },
                     });
                 }
-                self.not_accepted(dispatch, current && !admission_refused, detail);
+                self.not_accepted(
+                    dispatch,
+                    current && !admission_refused && !codex_unavailable,
+                    detail,
+                );
             }
             DispatchOutcome::Rejected { reason } => {
                 self.record(vec![ChatObservation::SubmissionRejected {
@@ -7772,6 +7824,39 @@ mod tests {
         assert!(supervisor.unreported.is_empty());
         // Claude Code's own wake is waited for instead.
         assert!(supervisor.wake_until.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_revoked_codex_profile_keeps_queued_input_and_requires_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let (mut supervisor, chat) = supervisor(path.clone());
+        let _generation = open(&mut supervisor, &chat).await;
+        let input = supervisor
+            .send(None, "keep this", SendMode::Auto, &[], None)
+            .unwrap();
+        supervisor.pump().await;
+        assert!(supervisor.dispatching.is_some());
+        supervisor.on_dispatched(DispatchOutcome::NotSent(Refusal::CodexAccountUnavailable));
+        supervisor.wait_for_save().await.unwrap();
+        let workspace = Workspace::open(&path).unwrap();
+        assert!(workspace.chat(&chat.id).unwrap().queue_paused);
+        assert_eq!(workspace.chat_queue(&chat.id).unwrap()[0].id, input.id);
+        assert!(matches!(
+            supervisor.problem,
+            Some(ChatProblem::OpenFailed {
+                native_resume: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            supervisor.resume_queue().await,
+            Err(HostError::Harness(Problem {
+                kind: crate::ProblemKind::LoginRequired,
+                ..
+            }))
+        ));
+        assert!(workspace.chat(&chat.id).unwrap().queue_paused);
     }
 
     #[tokio::test(start_paused = true)]

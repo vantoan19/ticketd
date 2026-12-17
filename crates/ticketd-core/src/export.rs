@@ -506,6 +506,11 @@ const OMITTED_COLUMNS: &[(&str, &str, &str)] = &[
         "marked_unread",
         "what this device's person has read",
     ),
+    (
+        "chats",
+        "codex_account",
+        "the Codex profile ID and label belong to this device",
+    ),
     ("chats", "pinned", "this device's Chat list preference"),
     (
         "chats",

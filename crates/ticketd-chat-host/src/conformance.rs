@@ -95,6 +95,7 @@ pub(crate) fn open_request() -> OpenRequest {
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),

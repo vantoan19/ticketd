@@ -347,6 +347,18 @@ export function SyncStatusPopup({
             {groups.map((group) => (
               <section key={group.id} aria-label={group.label}>
                 <h3>{group.label}</h3>
+                {group.action && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="compact"
+                    onClick={group.action.onClick}
+                    disabled={group.action.disabled}
+                  >
+                    <RefreshCw aria-hidden="true" />
+                    {group.action.label}
+                  </Button>
+                )}
                 {group.rows.map((row) => {
                   const detailId = `${cardId}-${row.id}-detail`;
                   const action = row.action;
