@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { byOffset, pagedRead } from "./catalog";
+import { byOffset, pagedRead, skip, type Skip } from "./catalog";
 import { fakeChangeSignal } from "./fake-signal";
 import { deferred, settle, wrap } from "./test-support";
 import { usePagedRead } from "./use-paged-read";
@@ -259,5 +259,47 @@ describe("paging", () => {
     await waitFor(() => expect(result.current.value).toHaveLength(5));
     expect(call).toHaveBeenLastCalledWith(null, 4);
     expect(result.current.more).toBe(false);
+  });
+
+  it("keeps previous pages with loading status, more false, and current false when arguments change", async () => {
+    const nextList = deferred<Page>();
+    const call = vi
+      .fn<(args: string, offset: number) => Promise<Page>>()
+      .mockResolvedValueOnce({ items: ["a-1", "a-2"], next: 2 })
+      .mockReturnValueOnce(nextList.promise);
+    const spec = pagedRead({
+      key: "keep-prev-paged",
+      call,
+      next: (page: Page) => page.next,
+      join: (all: readonly Page[]) => all.flatMap((page) => page.items),
+      failure: "load items",
+      more: "load more items",
+    });
+    const { result, rerender } = renderHook(
+      ({ scope }: { scope: string | Skip }) =>
+        usePagedRead(spec, scope, { keepPreviousData: true }),
+      { wrapper: wrap(), initialProps: { scope: "first" as string | Skip } },
+    );
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.value).toEqual(["a-1", "a-2"]);
+    expect(result.current.more).toBe(true);
+    expect(result.current.current).toBe(true);
+
+    rerender({ scope: "second" });
+    await waitFor(() => expect(call).toHaveBeenCalledWith("second", 0));
+    expect(result.current.value).toEqual(["a-1", "a-2"]);
+    expect(result.current.status).toBe("loading");
+    expect(result.current.more).toBe(false);
+    expect(result.current.current).toBe(false);
+
+    await act(async () => nextList.resolve({ items: ["b-1"], next: null }));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.value).toEqual(["b-1"]);
+    expect(result.current.more).toBe(false);
+    expect(result.current.current).toBe(true);
+
+    rerender({ scope: skip });
+    expect(result.current.status).toBe("idle");
+    expect(result.current.value).toBeUndefined();
   });
 });

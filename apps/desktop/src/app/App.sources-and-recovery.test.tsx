@@ -295,9 +295,15 @@ test("setting up the source from a project pre-fills discovery and resumes backf
   await renderReviewApp({
     list_projects: () => [{ ...project, archived }],
     list_sources: [githubSource],
-    get_github_integration: () => ({
-      ...available,
+    get_github_repositories: () => ({
+      id: available.id,
       repositories: saved ? [configured] : [],
+      project_sites_without_rules: available.project_sites_without_rules,
+      has_tracked_tickets: available.has_tracked_tickets,
+    }),
+    get_github_readiness: () => ({
+      hosts: available.hosts,
+      migration_notices: available.migration_notices,
     }),
     project_source_candidates: [
       {

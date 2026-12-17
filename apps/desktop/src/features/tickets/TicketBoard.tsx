@@ -61,6 +61,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useNow } from "@/lib/use-now";
+import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
 import { ticketStatuses } from "@/lib/statuses";
 import type { Project, Ticket } from "@/lib/api/client";
@@ -156,6 +157,11 @@ export function TicketBoard({
     [workspace.board.columns],
   );
   const pullRequestAttention = usePullRequestAttention(boardTickets);
+  const waitingColumns = useWaitingDelay(
+    workspace.board.columns.some(
+      (column) => column.loading && column.total === null,
+    ),
+  );
   const tagDisplay = useTicketTagDisplay(
     workspace.board.columns.some((column) =>
       column.tickets.some((ticket) => ticket.tags.length > 0),
@@ -744,10 +750,11 @@ export function TicketBoard({
                           </div>
                         )}
                         {cards}
-                        {loading && total === null && (
+                        {loading && total === null && waitingColumns && (
                           <p
                             className="board-column-note"
                             data-loading=""
+                            data-immediate=""
                             role="status"
                           >
                             Loading tickets…

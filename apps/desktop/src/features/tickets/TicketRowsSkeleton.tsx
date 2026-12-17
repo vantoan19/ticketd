@@ -1,15 +1,13 @@
-import { useState } from "react";
 import { m } from "motion/react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Presence } from "@/components/ui/motion";
 import { arrival, rowTokens } from "@/components/ui/row-motion";
-import { loadingDelay } from "@/lib/motion-tokens";
 import "./ticket-list.css";
 
 /**
- * Row-shaped placeholders retain the chosen ledger density. After the loading
- * delay they fade up from a soft blur, a short step apart (DESIGN.md
- * section 12); the sheen on each placeholder is the Skeleton's own.
+ * Row-shaped placeholders retain the chosen ledger density. Mounted after the
+ * shared 300 ms waiting delay, they fade up from a soft blur, a short step
+ * apart (DESIGN.md section 12); the sheen on each placeholder is the Skeleton's own.
  */
 export function TicketRowsSkeleton({
   count = 6,
@@ -18,7 +16,6 @@ export function TicketRowsSkeleton({
   count?: number;
   detailed?: boolean;
 }) {
-  const [delay] = useState(loadingDelay);
   const tokens = rowTokens();
   return (
     <div role="status" aria-label="Loading tickets">
@@ -31,7 +28,7 @@ export function TicketRowsSkeleton({
           {Array.from({ length: count }, (_, index) => {
             return (
               // Placeholders never carry data-arrive: they are not page rows.
-              <m.li key={index} {...arrival(index, { after: delay }, tokens)}>
+              <m.li key={index} {...arrival(index, { after: 0 }, tokens)}>
                 <span className="ticket-select" />
                 <span
                   className="ticket-row"

@@ -3899,7 +3899,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   transition-property: background-color, color, border-color, fill, stroke;
 }
 /* !important is the point: reduced motion must beat every component's own
-   transition and animation timing. */
+   transition and animation timing. Loading delay stays 300ms so fast reads
+   never flash placeholders. */
 @media (prefers-reduced-motion: reduce) {
   :root,
   [data-theme-preview] {
@@ -3911,7 +3912,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
     --dur-lift: 0ms;
     --dur-settle: 0ms;
     --dur-arrival: 0ms;
-    --dur-loading-delay: 0ms;
     --dur-spin: 0ms;
     --dur-instant: 0ms;
     --dur-enter: 0ms;

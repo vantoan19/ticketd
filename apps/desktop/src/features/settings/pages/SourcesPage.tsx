@@ -55,7 +55,9 @@ export function SourcesPage({
     loading,
     catalogFailure,
     githubFailure,
+    githubReadinessFailure,
     readCatalog,
+    checkGithubReadiness,
   } = useSources();
   // A source just added opens once the catalog lists it.
   const [opening, setOpening] = useState<string | null>(null);
@@ -104,6 +106,13 @@ export function SourcesPage({
           size="compact"
           failure={failure}
           {...(readCatalog && { onRetry: readCatalog })}
+        />
+      )}
+      {githubReadinessFailure && (
+        <FailureAlert
+          size="compact"
+          failure={githubReadinessFailure}
+          {...(checkGithubReadiness && { onRetry: checkGithubReadiness })}
         />
       )}
       {loading ? (

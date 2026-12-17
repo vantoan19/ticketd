@@ -355,6 +355,70 @@ test("a Run agent step says when its agent's harness cannot run on this computer
   }
 });
 
+test("a Run agent step keeps its harness warning and offers Retry when a re-check fails", async () => {
+  chat.setHarnesses([
+    { id: "claude-code", name: "Claude Code", status: "not_installed" },
+    { id: "codex", name: "Codex", status: "ready" },
+  ]);
+  const originalHarnesses = chat.harnesses;
+  try {
+    const steps = await openFirst([
+      automation({
+        trigger: { kind: "tag_added", tag: "bug" },
+        steps: [runAgent("s1", "agent-1", "C:\\code\\web-app")],
+      }),
+    ]);
+    fireEvent.click(
+      within(steps).getByRole("button", { name: /^Run agent: Triage, / }),
+    );
+    const panel = await screen.findByRole("complementary", {
+      name: "Run agent",
+    });
+    expect(
+      await within(panel).findByText(
+        "Claude Code is not installed on this computer, so this step cannot run here.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Close panel" }));
+
+    chat.harnesses = () => Promise.reject(new Error("probe failed"));
+    fireEvent.click(
+      within(steps).getByRole("button", { name: /^Run agent: Triage, / }),
+    );
+    const reopened = await screen.findByRole("complementary", {
+      name: "Run agent",
+    });
+    const alert = await within(reopened).findByRole("alert");
+    expect(alert.textContent).toContain("Couldn't check again");
+    expect(
+      within(reopened).getByText(
+        "Claude Code is not installed on this computer, so this step cannot run here.",
+      ),
+    ).toBeTruthy();
+
+    chat.harnesses = originalHarnesses;
+    chat.setHarnesses([
+      { id: "claude-code", name: "Claude Code", status: "ready" },
+      { id: "codex", name: "Codex", status: "ready" },
+    ]);
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(
+        within(reopened).queryByText(
+          "Claude Code is not installed on this computer, so this step cannot run here.",
+        ),
+      ).toBeNull(),
+    );
+    expect(within(reopened).queryByText("Couldn't check again")).toBeNull();
+  } finally {
+    chat.harnesses = originalHarnesses;
+    chat.setHarnesses([
+      { id: "claude-code", name: "Claude Code", status: "ready" },
+      { id: "codex", name: "Codex", status: "ready" },
+    ]);
+  }
+});
+
 test("the + on a line is in the Tab order between the two cards it joins, and the path ends with a +", async () => {
   const steps = await openFirst([
     automation({

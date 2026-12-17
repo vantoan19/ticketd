@@ -21,6 +21,7 @@ import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import { failureText } from "@/lib/api/describe-failure";
 import { modifierKeyLabel } from "@/lib/platform";
+import { useWaitingDelay } from "@/lib/waiting";
 import "@/features/settings/pages/quick-capture-page.css";
 
 const DEFAULT_SHORTCUT = "Alt+Shift+T";
@@ -74,6 +75,7 @@ export function QuickCapturePage({
   const [recording, setRecording] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const waitingShortcut = useWaitingDelay(!loaded && !loadError);
 
   const loadAll = useCallback(async () => {
     setLoadError(null);
@@ -231,9 +233,11 @@ export function QuickCapturePage({
                     Press keys…
                   </span>
                 ) : !loaded ? (
-                  <span className="quick-capture-shortcut-hint">
-                    {loadError ? "Unavailable" : "Loading…"}
-                  </span>
+                  loadError || waitingShortcut ? (
+                    <span className="quick-capture-shortcut-hint">
+                      {loadError ? "Unavailable" : "Loading…"}
+                    </span>
+                  ) : null
                 ) : tokens.length > 0 ? (
                   <span className="ui-kbd-group">
                     {tokens.map((token) => (

@@ -134,7 +134,10 @@ export function githubSourceRow(
     )
   )
     status = "Unavailable";
-  else if (relevant.some(({ state }) => state === "connected"))
+  else if (
+    relevant.some(({ state }) => state === "connected") ||
+    (repositories.length > 0 && hosts.length === 0)
+  )
     status = "Connected";
   const latest = lastGithubRefresh(repositories);
   return {

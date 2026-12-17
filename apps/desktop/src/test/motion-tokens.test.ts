@@ -42,12 +42,17 @@ it.each(["glide", "smooth", "travel"])(
   },
 );
 
-it("reduced motion zeroes every duration, offset and blur token", () => {
-  expect(motionTokens.filter((n) => reducedTokens[n] === undefined)).toEqual(
-    [],
-  );
+it("reduced motion zeroes every duration, offset and blur token except loading delay", () => {
+  const kept = ["--dur-loading-delay"];
+  expect(
+    motionTokens.filter(
+      (n) => !kept.includes(n) && reducedTokens[n] === undefined,
+    ),
+  ).toEqual([]);
+  for (const name of kept) expect(reducedTokens[name], name).toBeUndefined();
   for (const name of motionTokens)
-    expect(reducedTokens[name], name).toMatch(/^0(ms|px)?$/);
+    if (!kept.includes(name))
+      expect(reducedTokens[name], name).toMatch(/^0(ms|px)?$/);
 });
 
 it("a held key zeroes the same tokens, except those that are not motion", () => {
@@ -61,7 +66,8 @@ it("a held key zeroes the same tokens, except those that are not motion", () => 
 });
 
 // The CSS primitives name no time of their own: every motion token they use is
-// one reduced motion zeroes, and one a held key zeroes unless it is kept.
+// one reduced motion zeroes (except the 300ms loading delay), and one a held
+// key zeroes unless it is kept.
 const KEPT = ["--dur-loading-delay", "--dur-spin"];
 const primitiveCss = ["components/ui/motion.css", "components/ui/patterns.css"];
 
@@ -81,7 +87,8 @@ it.each(primitiveCss)("%s takes its timing only from the tokens", (file) => {
   expect(timing, "a literal time").not.toMatch(/(?<![\w-])[1-9][\d.]*m?s\b/);
   for (const [, name = ""] of timing.matchAll(/var\((--[\w-]+)/g)) {
     if (!MOTION.test(name)) continue;
-    expect(reducedTokens[name], `${name} under reduced motion`).toBeDefined();
+    if (name !== "--dur-loading-delay")
+      expect(reducedTokens[name], `${name} under reduced motion`).toBeDefined();
     if (!KEPT.includes(name))
       expect(instantTokens[name], `${name} while a key repeats`).toBeDefined();
   }
