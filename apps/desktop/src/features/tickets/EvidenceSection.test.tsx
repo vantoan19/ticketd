@@ -72,7 +72,7 @@ test("copies any evidence value and keeps Edit and Delete in the row menu", asyn
     screen.getByRole("button", { name: "Actions for Fix" }),
     { button: 0, ctrlKey: false },
   );
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Edit…" }));
   expect(
     await screen.findByRole("dialog", { name: "Edit evidence" }),
   ).toBeTruthy();

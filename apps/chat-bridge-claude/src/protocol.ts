@@ -253,6 +253,7 @@ export type UsageWindow = {
   label: string;
   used_percent: number;
   resets_at: number | null;
+  scope?: "account" | { model: string | null };
 };
 
 export type UsageReport = {

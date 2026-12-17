@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,10 @@ import {
   AvailabilityMark,
   GraphNodeCard,
   GraphFlowLane,
+  GraphNodeMenuRows,
 } from "@/components/ui/graph-kit";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { graphMarkdownLink } from "@/lib/record-link";
 import { Appear, DrawnPath } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -39,6 +43,27 @@ const emptyFlow: FlowWork = {
   undrawn: 0,
   tickets: {},
 };
+
+/**
+ * A Flow card with its right-click menu. It takes the ref and handlers its
+ * Tooltip hands it and passes them to the card, so the Tooltip and the menu
+ * share one button.
+ */
+function FlowCard({
+  menu,
+  ...props
+}: ComponentProps<typeof GraphNodeCard> & { menu: () => ReactNode }) {
+  return (
+    <ContextMenuTarget
+      label={`${props.reference ?? "Ticket"} actions`}
+      ring="card"
+      selected={!!props.selected}
+      menu={menu}
+    >
+      <GraphNodeCard {...props} />
+    </ContextMenuTarget>
+  );
+}
 
 function flowReason(ticket: FlowWork["tickets"][string] | undefined) {
   if (ticket?.waits_on.length) {
@@ -334,8 +359,25 @@ export function PlanFlow({
                     content={`${ticket.reference}: ${ticket.title}. ${ticket.reason}. Enter to open.`}
                     shortcut={shortcutLabel("flow-open")}
                   >
-                    <GraphNodeCard
+                    <FlowCard
                       variant="flow"
+                      menu={() => (
+                        <GraphNodeMenuRows
+                          open={{
+                            key: "↵",
+                            onSelect: () => {
+                              selectCard(ticket.reference);
+                              onOpen(ticket.reference);
+                            },
+                          }}
+                          reference={ticket.reference}
+                          markdownLink={graphMarkdownLink(
+                            "ticket",
+                            ticket.reference,
+                            ticket.reference,
+                          )}
+                        />
+                      )}
                       aria-pressed={shownSelected === ticket.reference}
                       ref={(node) => {
                         if (node) cards.current.set(ticket.reference, node);

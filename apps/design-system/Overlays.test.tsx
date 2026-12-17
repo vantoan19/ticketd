@@ -2,6 +2,7 @@ import { composeStories } from "@storybook/react-vite";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "storybook/test";
 import { afterEach, expect, it } from "vitest";
+import * as contextMenus from "@/components/ui/context-menu.stories";
 import * as menus from "@/components/ui/dropdown-menu.stories";
 import * as confirm from "@/components/ui/confirm-popover.stories";
 import * as popovers from "@/components/ui/popover.stories";
@@ -124,3 +125,25 @@ it.each([
     expect(screen.queryByRole("alert")).toBeNull();
   },
 );
+
+it("opens the report menu by keyboard and the linked ticket menu by right-click", async () => {
+  const user = userEvent.setup();
+  const { LinkedTicket } = composeStories(contextMenus);
+  render(<LinkedTicket />);
+  screen.getByRole("button", { name: "Weekly review" }).focus();
+  await user.keyboard("{Shift>}{F10}{/Shift}");
+  const open = await screen.findByRole("menuitem", { name: "Open report" });
+  await waitFor(() => expect(document.activeElement).toBe(open));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await user.pointer({
+    target: screen.getByRole("button", { name: "T-DS12" }),
+    keys: "[MouseRight]",
+  });
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Open beside" }),
+  );
+  expect(
+    await screen.findByText("Opened T-DS12 beside Weekly review"),
+  ).toBeDefined();
+});

@@ -7,6 +7,7 @@ import { Count } from "@/components/ui/count";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
+  GraphNodeMenuRows,
   GraphPanel,
   GraphPanelActions,
   GraphPanelHead,
@@ -39,6 +40,7 @@ import {
   labelledConnections,
   MAP_LIMIT,
   nodeAriaLabel,
+  nodeCopies,
   openLabel,
   passageBetween,
   opensAsMap,
@@ -581,6 +583,28 @@ export function ContextGraph({
                   )
                 }
                 footnote={!isolated && status}
+                nodeMenu={(id) => {
+                  const node = nodeById.get(id);
+                  if (!node) return null;
+                  const shown = expandedIds.includes(id);
+                  return (
+                    <GraphNodeMenuRows
+                      open={{ onSelect: () => onOpen(node) }}
+                      {...(id !== graph?.center && {
+                        onCenter: () => focus(id),
+                        connections: {
+                          onSelect: () => setExpandedIds((ids) => [...ids, id]),
+                          ...((shown || room === 0) && {
+                            reason: shown
+                              ? "Its connections are shown."
+                              : "View limit reached; center on an item to explore further.",
+                          }),
+                        },
+                      })}
+                      {...nodeCopies(node)}
+                    />
+                  );
+                }}
               />
             )
           ) : (

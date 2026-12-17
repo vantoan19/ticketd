@@ -80,6 +80,7 @@ const icons = new Map<string, LucideIcon>([
   ["components-overlays", Layers],
   ["components-overlays-command", Command],
   ["components-overlays-confirmpopover", MessageSquareWarning],
+  ["components-overlays-contextmenu", MousePointer2],
   ["components-overlays-dialogshell", PanelTop],
   ["components-overlays-dropdownmenu", ListCollapse],
   ["components-overlays-floatingpromptcard", MessageSquareMore],

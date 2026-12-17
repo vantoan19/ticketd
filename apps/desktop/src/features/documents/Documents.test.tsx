@@ -851,3 +851,23 @@ it("unpins an open Document even when its navigator filter excludes it", async (
   expect(documents.pin).toHaveBeenCalledWith("red", false);
   await screen.findByRole("button", { name: "Pin Document" });
 });
+
+it("keeps document list <ul> children limited to <li> items when row menus mount", async () => {
+  vi.mocked(documents.recent).mockResolvedValue([
+    { id: "d1", heading: "Context" },
+  ]);
+  vi.mocked(documents.pins).mockResolvedValue([]);
+  vi.mocked(documents.row).mockResolvedValue({
+    id: "d1",
+    heading: "Context",
+    plans: [],
+    tickets: [],
+    tags: [],
+  });
+  renderDocuments();
+  await screen.findByRole("button", { name: "Context" });
+  const list = screen.getByRole("button", { name: "Context" }).closest("ul")!;
+  expect([...list.children].every((child) => child.tagName === "LI")).toBe(
+    true,
+  );
+});

@@ -653,6 +653,123 @@ test("Maximize hides center stream with inert, shares live draft in floating com
   );
 });
 
+test.each([false, true])(
+  "a maximized Artifact inspector keeps the unsent draft during recovery (can restore: %s)",
+  async (canRestore) => {
+    const user = userEvent.setup();
+    const base = inspectorChat();
+    const account = {
+      id: "5f812f5e-72d6-4dd4-b09a-7c255ed67411",
+      name: "Work",
+      ...(canRestore && { can_restore: true }),
+    };
+    const { client } = setup({
+      ...base,
+      chat: {
+        ...base.chat,
+        harness: { id: "codex", name: "Codex" },
+        codex_account: account,
+      },
+    });
+    vi.spyOn(client, "codexAccountReady").mockResolvedValue(null);
+    vi.spyOn(client, "signInToCodex").mockResolvedValue("signed_in");
+    const send = vi.spyOn(client, "send");
+    await openChat("Inspector conversation");
+    const composer = screen.getByRole("textbox");
+    fireEvent.change(composer, { target: { value: "Keep my draft" } });
+    const accountStatus = canRestore
+      ? "Work is missing on this device"
+      : "Work was removed";
+    await screen.findByText(accountStatus);
+
+    const rail = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    await user.click(
+      within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+    );
+    const inspector = within(
+      await screen.findByRole("complementary", { name: "Artifact inspector" }),
+    );
+    await user.click(
+      inspector.getByRole("button", { name: "Maximize inspector" }),
+    );
+    const floatingBox = inspector.getByRole("textbox");
+    expect(inspector.getByRole("button", { name: "Send" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(inspector.getByText(accountStatus)).toBeTruthy();
+    expect(inspector.getByRole("button", { name: "New Chat" })).toBeTruthy();
+    fireEvent.keyDown(floatingBox, { key: "Enter" });
+    expect(send).not.toHaveBeenCalled();
+    const restore = inspector.queryByRole("button", {
+      name: "Restore account",
+    });
+    if (canRestore) {
+      restore!.focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(document.activeElement).toBe(floatingBox));
+    } else {
+      expect(restore).toBeNull();
+    }
+    expect(floatingBox).toHaveProperty("value", "Keep my draft");
+  },
+);
+
+test("a maximized Artifact inspector offers skills from its Chat's named Codex account", async () => {
+  const user = userEvent.setup();
+  const base = inspectorChat();
+  const account = { id: "5f812f5e-72d6-4dd4-b09a-7c255ed67411", name: "Work" };
+  const { client } = setup({
+    ...base,
+    chat: {
+      ...base.chat,
+      harness: { id: "codex", name: "Codex" },
+      codex_account: account,
+    },
+  });
+  const skills = vi
+    .spyOn(client, "harnessSkills")
+    .mockImplementation(async (_harness, _folder, accountId) =>
+      accountId === account.id
+        ? [{ name: "work-skill", description: "Work account skill" }]
+        : [{ name: "system-skill", description: "System login skill" }],
+    );
+  await openChat("Inspector conversation");
+
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  await user.click(
+    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+  );
+  const box = within(inspector).getByRole<HTMLTextAreaElement>("textbox");
+  expect(within(inspector).getByText("Account: Work")).toBeTruthy();
+  fireEvent.change(box, { target: { value: "$" } });
+  expect(box.value).toBe("$");
+  await waitFor(() =>
+    expect(skills).toHaveBeenCalledWith(
+      "codex",
+      base.chat.folder.path,
+      account.id,
+    ),
+  );
+
+  expect(
+    await within(inspector).findByRole("option", { name: /\$work-skill/ }),
+  ).toBeTruthy();
+  expect(
+    within(inspector).queryByRole("option", { name: /\$system-skill/ }),
+  ).toBeNull();
+});
+
 test("workspace breakpoints keep list open at 1200, auto-collapse with inline rail at 1040, and use the drawer at 784 and 480", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());

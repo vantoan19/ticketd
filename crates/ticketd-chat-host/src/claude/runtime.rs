@@ -1227,6 +1227,18 @@ fn usage_report(event: &Value) -> HarnessUsage {
                     resets_at: window["resets_at"]
                         .as_u64()
                         .filter(|reset| *reset <= 253402300799),
+                    scope: if window["scope"] == "account" {
+                        Some(crate::UsageScope::Account)
+                    } else {
+                        window["scope"].get("model").map(|model| {
+                            crate::UsageScope::Model(
+                                model
+                                    .as_str()
+                                    .filter(|id| !id.is_empty())
+                                    .map(str::to_owned),
+                            )
+                        })
+                    },
                 })
             })
             .collect(),
@@ -1246,10 +1258,11 @@ fn usage_report(event: &Value) -> HarnessUsage {
                 .map(|time| time.as_secs()),
         )
     };
+    let account = event["account"].as_str();
     HarnessUsage {
         state,
-        identity: None,
-        account: event["account"].as_str().map(str::to_owned),
+        identity: account.map(crate::device_usage_identity),
+        account: account.map(str::to_owned),
         plan: event["plan"].as_str().map(str::to_owned),
         read_at,
         windows,

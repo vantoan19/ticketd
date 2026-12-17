@@ -15,6 +15,7 @@ import {
 } from "@/features/chats/use-chats";
 import { discardChatDrafts } from "@/features/chats/drafts";
 import { SelectionAddToChat } from "@/features/chats/SelectionAddToChat";
+import { SelectionContextMenu } from "@/features/chats/SelectionContextMenu";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 import { usePreferences } from "@/lib/preferences";
 import "@/features/chats/chats.css";
@@ -136,6 +137,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     <ChatFeatureContext value={feature}>
       {children}
       <SelectionAddToChat />
+      <SelectionContextMenu />
       <DialogShell
         open={quitting !== null}
         onOpenChange={(open) => {

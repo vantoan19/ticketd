@@ -587,8 +587,11 @@ export function AttachmentPreview({
   browse: openingBrowse,
   source,
   showDetailsOnOpen,
+  start,
 }: {
   target: PreviewTarget;
+  /** Opens already renaming or choosing a replacement (a card's menu asked for it). */
+  start?: "rename" | "replace";
   showDetailsOnOpen?: boolean;
   onClose: () => void;
   /**
@@ -644,9 +647,9 @@ export function AttachmentPreview({
   const presence = useDialogPresence(onClose);
   const [picker, setPicker] = useState<
     "open" | "committing" | "closing" | null
-  >(null);
+  >(start === "replace" ? "open" : null);
   const [fullWindow, setFullWindow] = useState(false);
-  const [renaming, setRenaming] = useState(false);
+  const [renaming, setRenaming] = useState(start === "rename");
   const [commands, setCommands] = useState<AttachmentPreviewCommands | null>(
     null,
   );
@@ -952,7 +955,19 @@ export function AttachmentPreview({
     committed: boolean;
   } | null>(null);
   const openSettings = useContext(SettingsNavigation);
-  useEffect(() => () => replacementRequest.current?.controller.abort(), []);
+  useEffect(() => {
+    if (
+      start === "replace" &&
+      (!replacementRequest.current ||
+        replacementRequest.current.controller.signal.aborted)
+    ) {
+      replacementRequest.current = {
+        controller: new AbortController(),
+        committed: false,
+      };
+    }
+    return () => replacementRequest.current?.controller.abort();
+  }, [start]);
   function close() {
     replacementRequest.current?.controller.abort();
     presence.close();

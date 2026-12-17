@@ -10,7 +10,21 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
-import { ChevronRight, MoreHorizontal, Plus, Unlink, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Copy,
+  MoreHorizontal,
+  Plus,
+  Unlink,
+  X,
+} from "lucide-react";
+import {
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+} from "@/components/ui/context-menu";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
@@ -154,6 +168,62 @@ function BlockingSubticketActions({
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** What a linked ticket's right-click menu says removing it is called. */
+const removeLabel = (kind: string) =>
+  kind === "subticket"
+    ? "Remove subticket"
+    : kind === "blocked_by"
+      ? "Remove blocker"
+      : `Remove from ${linkLabel(kind as LinkKind)}`;
+
+/** A linked ticket's menu: Open, Copy reference, then the removal (its Undo is on the status line). */
+function LinkedRowRows({
+  row,
+  blocker,
+  removable,
+  onOpen,
+  onRemove,
+}: {
+  row: LinkRow;
+  blocker: LinkRow | undefined;
+  removable: boolean;
+  onOpen: () => void;
+  onRemove: (row: LinkRow) => void;
+}) {
+  const copy = useCopyText();
+  return (
+    <>
+      <ContextMenuItem onSelect={onOpen}>
+        <ArrowUpRight aria-hidden />
+        Open
+        <ContextMenuShortcut>↵</ContextMenuShortcut>
+      </ContextMenuItem>
+      <ContextMenuItem onSelect={() => copy("reference", row.reference)}>
+        <Copy aria-hidden />
+        Copy reference
+      </ContextMenuItem>
+      {removable && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem variant="destructive" onSelect={() => onRemove(row)}>
+            <Unlink aria-hidden />
+            {removeLabel(row.kind)}
+          </ContextMenuItem>
+          {blocker && (
+            <ContextMenuItem
+              variant="destructive"
+              onSelect={() => onRemove(blocker)}
+            >
+              <Unlink aria-hidden />
+              Remove blocker
+            </ContextMenuItem>
+          )}
+        </>
+      )}
+    </>
   );
 }
 
@@ -390,6 +460,18 @@ export function LinkedWork({
         statusLabel={statusText(row)}
         caption={caption}
         onOpen={() => select(row.reference)}
+        menu={{
+          label: `${row.reference} actions`,
+          rows: () => (
+            <LinkedRowRows
+              row={row}
+              blocker={blocker}
+              removable={!readOnly && !isDuplicateKind(row.kind) && !pending}
+              onOpen={() => select(row.reference)}
+              onRemove={(link) => void work.remove(link)}
+            />
+          ),
+        }}
         action={
           readOnly ? undefined : isDuplicateKind(row.kind) ? (
             externalSource(work.ticket)?.status_locked ? undefined : (

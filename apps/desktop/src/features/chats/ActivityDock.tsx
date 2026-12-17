@@ -31,7 +31,9 @@ import {
 import { Presence } from "@/components/ui/motion";
 import { Rise, Space } from "@/features/chats/arrivals";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Count } from "@/components/ui/count";
+import { QueuedRows } from "@/features/chats/chat-menus";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Time } from "@/components/ui/time";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -661,102 +663,124 @@ function QueueCard({
     move?.run(by);
   };
   const [sending, setSending] = useState(false);
+  const sendNow = () => {
+    setSending(true);
+    // On success the card leaves the queue; on failure it stays.
+    onSendNow().catch(() => setSending(false));
+  };
   return (
     // Its own space closes with its fade, so the cards below glide up.
     <Space as="li" className="chat-queue-card">
-      <Rise
-        ref={row}
-        className="flex min-h-8 w-full items-center"
-        role="group"
-        aria-labelledby={textId}
-        tabIndex={0}
+      <ContextMenuTarget
+        label="Queued message actions"
+        disabled={sending}
+        menu={() => (
+          <QueuedRows
+            canSendNow={canSendNow}
+            sendLabel={steerEffect === undefined ? "Send now" : "Steer now"}
+            canEdit={!adopted}
+            canRemove={canRemove}
+            move={move && { up: move.up, down: move.down, run: reorder }}
+            onSendNow={sendNow}
+            onEdit={onEdit}
+            onRemove={onRemove}
+          />
+        )}
       >
-        <span className="chat-queue-main">
-          <span id={textId} className="chat-queue-text">
-            {[
-              queued.text,
-              ...(queued.attachments?.map((file) => file.name) ?? []),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+        <Rise
+          ref={row}
+          className="flex min-h-8 w-full items-center"
+          role="group"
+          aria-labelledby={textId}
+          tabIndex={0}
+        >
+          <span className="chat-queue-main">
+            <span id={textId} className="chat-queue-text">
+              {[
+                queued.text,
+                ...(queued.attachments?.map((file) => file.name) ?? []),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            {queued.editing && <span className="chat-queue-note">Editing</span>}
+            {!queued.editing && queued.refused_steer && (
+              <span className="chat-queue-note">
+                Couldn't steer; queued · {queued.refused_steer}
+              </span>
+            )}
           </span>
-          {queued.editing && <span className="chat-queue-note">Editing</span>}
-          {!queued.editing && queued.refused_steer && (
-            <span className="chat-queue-note">
-              Couldn't steer; queued · {queued.refused_steer}
+          {sending ? (
+            <span className="chat-queue-sending">Sending…</span>
+          ) : (
+            <span className="chat-queue-actions">
+              {move && (
+                <>
+                  <IconButton
+                    type="button"
+                    label="Move queued message up"
+                    size="icon-row-action"
+                    aria-describedby={textId}
+                    disabled={!move.up}
+                    onClick={() => reorder(-1)}
+                  >
+                    <ArrowUp aria-hidden />
+                  </IconButton>
+                  <IconButton
+                    type="button"
+                    label="Move queued message down"
+                    size="icon-row-action"
+                    aria-describedby={textId}
+                    disabled={!move.down}
+                    onClick={() => reorder(1)}
+                  >
+                    <ArrowDown aria-hidden />
+                  </IconButton>
+                </>
+              )}
+              {canSendNow && (
+                <IconButton
+                  type="button"
+                  label={steerEffect === undefined ? "Send now" : "Steer"}
+                  size="icon-row-action"
+                  {...(steerEffect && {
+                    tooltipLabel: `Steer now: ${steerEffect}`,
+                  })}
+                  aria-describedby={textId}
+                  onClick={() => {
+                    setSending(true);
+                    // On success the card leaves the queue; on failure it stays.
+                    onSendNow().catch(() => setSending(false));
+                  }}
+                >
+                  <CornerUpRight aria-hidden />
+                </IconButton>
+              )}
+              {!adopted && (
+                <IconButton
+                  type="button"
+                  label="Edit in the message box"
+                  size="icon-row-action"
+                  aria-describedby={textId}
+                  onClick={onEdit}
+                >
+                  <Pencil aria-hidden />
+                </IconButton>
+              )}
+              <IconButton
+                type="button"
+                label="Remove from queue"
+                size="icon-row-action"
+                disabled={!canRemove}
+                aria-describedby={textId}
+                onClick={onRemove}
+              >
+                <X aria-hidden />
+              </IconButton>
             </span>
           )}
-        </span>
-        {sending ? (
-          <span className="chat-queue-sending">Sending…</span>
-        ) : (
-          <span className="chat-queue-actions">
-            {move && (
-              <>
-                <IconButton
-                  type="button"
-                  label="Move queued message up"
-                  size="icon-row-action"
-                  aria-describedby={textId}
-                  disabled={!move.up}
-                  onClick={() => reorder(-1)}
-                >
-                  <ArrowUp aria-hidden />
-                </IconButton>
-                <IconButton
-                  type="button"
-                  label="Move queued message down"
-                  size="icon-row-action"
-                  aria-describedby={textId}
-                  disabled={!move.down}
-                  onClick={() => reorder(1)}
-                >
-                  <ArrowDown aria-hidden />
-                </IconButton>
-              </>
-            )}
-            {canSendNow && (
-              <IconButton
-                type="button"
-                label={steerEffect === undefined ? "Send now" : "Steer"}
-                size="icon-row-action"
-                {...(steerEffect && {
-                  tooltipLabel: `Steer now: ${steerEffect}`,
-                })}
-                aria-describedby={textId}
-                onClick={() => {
-                  setSending(true);
-                  // On success the card leaves the queue; on failure it stays.
-                  onSendNow().catch(() => setSending(false));
-                }}
-              >
-                <CornerUpRight aria-hidden />
-              </IconButton>
-            )}
-            {!adopted && (
-              <IconButton
-                type="button"
-                label="Edit in the message box"
-                size="icon-row-action"
-                aria-describedby={textId}
-                onClick={onEdit}
-              >
-                <Pencil aria-hidden />
-              </IconButton>
-            )}
-            <IconButton
-              type="button"
-              label="Remove from queue"
-              size="icon-row-action"
-              disabled={!canRemove}
-              aria-describedby={textId}
-              onClick={onRemove}
-            >
-              <X aria-hidden />
-            </IconButton>
-          </span>
-        )}
-      </Rise>
+        </Rise>
+      </ContextMenuTarget>
     </Space>
   );
 }

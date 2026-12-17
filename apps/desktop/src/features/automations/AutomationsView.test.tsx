@@ -17,7 +17,10 @@ import type {
   ListedRun,
 } from "@/features/automations/client";
 import { RunNavigation } from "@/features/automations/navigation";
-import { ChatClientContext } from "@/features/chats/client";
+import {
+  ChatClientContext,
+  type HarnessReadiness,
+} from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { selectAutomationView } from "@/test/automation-navigation";
@@ -1189,4 +1192,29 @@ test("a form opened again shows what the last check found while it asks again, a
     "Could not check",
   );
   expect(screen.queryByText(/cannot run on this computer/)).toBeNull();
+});
+
+test("a partial readiness push after a failed check leaves unreported agents unknown", async () => {
+  const client = createMockChatClient();
+  const claude = (await client.harnesses()).find(
+    ({ id }) => id === "claude-code",
+  );
+  if (!claude) throw new Error("Expected a Claude Code fixture");
+  client.harnesses = () => Promise.reject(new Error("Probe failed"));
+  let push: (update: HarnessReadiness) => void = () => {};
+  client.onHarnessReadiness = (receive) => {
+    push = receive;
+    return () => {};
+  };
+  await open(client, [
+    { id: "a1", ...DEFAULTS, name: "Triage" } as unknown as AutomationAgent,
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: /Triage/ }));
+  const codex = () => screen.getByRole("radio", { name: /Codex/ });
+  await waitFor(() => expect(codex().textContent).toContain("Could not check"));
+  act(() => push({ harness_id: claude.id, status: claude }));
+  expect(
+    screen.getByRole("radio", { name: /Claude Code/ }).textContent,
+  ).toContain("Ready");
+  expect(codex().textContent).toContain("Could not check");
 });

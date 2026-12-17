@@ -110,6 +110,15 @@ function createTabStore() {
     });
     return active;
   }
+  function messageFilesFor(active: string | null) {
+    if (!active) return EMPTY.messageFiles;
+    if (active === state.active) return state.messageFiles;
+    return state.messageFiles.some(
+      (candidate) => chatFileKey(candidate) === active,
+    )
+      ? state.messageFiles
+      : EMPTY.messageFiles;
+  }
   return {
     snapshot: () => state,
     subscribe(notify: () => void) {
@@ -185,6 +194,39 @@ function createTabStore() {
           messageFiles:
             state.active === key ? EMPTY.messageFiles : state.messageFiles,
         });
+    },
+    /** Keeps only `key` (every file tab when `key` is null: the Main Chat tab's menu). */
+    closeOthers(key: string | null) {
+      const open = state.open.filter((tab) => tab.key === key);
+      if (open.length === state.open.length) return;
+      const active =
+        state.active && open.some((tab) => tab.key === state.active)
+          ? state.active
+          : (open[0]?.key ?? null);
+      publish({
+        open,
+        active,
+        selectionVersion: state.selectionVersion,
+        messageFiles: messageFilesFor(active),
+      });
+    },
+    /** Closes the tabs after `key` (every file tab when `key` is null). */
+    closeToRight(key: string | null) {
+      const at =
+        key === null ? -1 : state.open.findIndex((tab) => tab.key === key);
+      if (key !== null && at === -1) return;
+      const open = state.open.slice(0, at + 1);
+      if (open.length === state.open.length) return;
+      const active =
+        state.active && open.some((tab) => tab.key === state.active)
+          ? state.active
+          : key;
+      publish({
+        open,
+        active,
+        selectionVersion: state.selectionVersion,
+        messageFiles: messageFilesFor(active),
+      });
     },
   };
 }

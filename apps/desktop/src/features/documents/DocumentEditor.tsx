@@ -18,9 +18,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Download,
   FileText,
-  History,
   Info,
   Layers,
   Maximize2,
@@ -28,13 +26,9 @@ import {
   CircleDashed,
   Link2,
   MoreHorizontal,
-  Network,
   Pin,
   RotateCcw,
-  SquarePen,
   Tag,
-  Trash2,
-  Undo2,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -114,6 +108,8 @@ import { DocumentNavigation, PlanNavigation } from "./navigation";
 import { z } from "zod";
 import { StatusDot } from "@/components/ui/status-dot";
 import { NeedsReviewNotice } from "@/features/sync-review/NeedsReviewNotice";
+import { DocumentActionRows } from "./DocumentActionRows";
+import { useCopyDocumentLink } from "./use-copy-document-link";
 import { RecordHistory } from "@/features/sync-review/RecordHistory";
 import { useConflicts } from "@/features/sync-review/use-conflicts";
 import {
@@ -1213,6 +1209,7 @@ function RecoveredDocumentEditor({
     setWriting(edit);
   };
   const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const copyLink = useCopyDocumentLink();
   const markdownExport = useMarkdownExport(
     reader
       ? {
@@ -1996,57 +1993,28 @@ function RecoveredDocumentEditor({
                         <Link2 aria-hidden="true" />
                         Link a Document…
                       </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={locked}
-                        onSelect={() => {
-                          // One step creates: the title starts as the Document's heading.
-                          if (!ticketTitle.trim()) setTicketTitle(heading);
-                          setPanel("ticket");
-                        }}
-                      >
-                        <SquarePen aria-hidden="true" />
-                        Create ticket from this
-                      </DropdownMenuItem>
-                      {onOpenGraph && (
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            navigate(() => onOpenGraph(reader.id))
-                          }
-                        >
-                          <Network aria-hidden="true" />
-                          Open in graph
-                        </DropdownMenuItem>
-                      )}
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
-                        <History aria-hidden="true" />
-                        History…
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={markdownExport.busy}
-                        onSelect={() => void markdownExport.run()}
-                      >
-                        <Download aria-hidden="true" />
-                        Export Markdown with files…
-                      </DropdownMenuItem>
-                      {!instructionLocked && (
-                        <>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            {...(!trashed && {
-                              variant: "destructive" as const,
-                            })}
-                            onSelect={toggleTrash}
-                          >
-                            {trashed ? (
-                              <Undo2 aria-hidden="true" />
-                            ) : (
-                              <Trash2 aria-hidden="true" />
-                            )}
-                            {trashed ? "Restore" : "Move to Trash"}
-                          </DropdownMenuItem>
-                        </>
-                      )}
+                      <DocumentActionRows
+                        actions={{
+                          ...(onOpenGraph && {
+                            onOpenGraph: () =>
+                              navigate(() => onOpenGraph(reader.id)),
+                          }),
+                          onHistory: () => setHistoryOpen(true),
+                          createTicketDisabled: locked,
+                          onCreateTicket: () => {
+                            // One step creates: the title starts as the Document's heading.
+                            if (!ticketTitle.trim()) setTicketTitle(heading);
+                            setPanel("ticket");
+                          },
+                          onCopyLink: () => copyLink(reader.id, heading),
+                          onExport: () => void markdownExport.run(),
+                          exportBusy: markdownExport.busy,
+                          ...(!instructionLocked && {
+                            trash: { trashed, toggle: toggleTrash },
+                          }),
+                        }}
+                      />
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </span>
@@ -2351,7 +2319,11 @@ function RecoveredDocumentEditor({
           {...(modalCapture && { ref: initialEditorFocus, tabIndex: -1 })}
           {...(reader &&
             !writing &&
-            chatSource(heading, { kind: "document", id: reader.id }))}
+            chatSource(
+              heading,
+              { kind: "document", id: reader.id },
+              { link: documentLinkMarkdown(reader.id, heading) },
+            ))}
         >
           {capture || writing ? (
             <LazyMarkdownEditor

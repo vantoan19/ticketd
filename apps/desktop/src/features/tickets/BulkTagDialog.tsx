@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { Tag } from "lucide-react";
 import { ChoiceList } from "@/components/ui/choice-list";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -13,12 +13,16 @@ import { client } from "@/lib/api/client";
 export function BulkTagDialog({
   open,
   onOpenChange,
+  onExitComplete,
+  returnFocus,
   count,
   mode,
   onApply,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onExitComplete?: () => void;
+  returnFocus?: RefObject<HTMLElement | null>;
   count: number;
   mode: "add" | "remove";
   onApply: (mode: "add" | "remove", tag: string) => void;
@@ -71,6 +75,8 @@ export function BulkTagDialog({
     <DialogShell
       open={open}
       onOpenChange={onOpenChange}
+      {...(onExitComplete && { onExitComplete })}
+      {...(returnFocus && { returnFocus })}
       size="sm"
       title={verb}
       description={`Applies to ${tickets}.`}

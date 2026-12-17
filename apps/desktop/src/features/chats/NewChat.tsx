@@ -4,8 +4,22 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
+  namedAccountAgent,
+  useAgentChecks,
+  useTrackedCodexAccounts,
+} from "@/features/settings/agent-checks";
+import {
+  AgentUsageSummary,
+  CodexAccountUsage,
+} from "@/features/sync-status/AgentUsageSummary";
+import { UsageDialog, UsageButton } from "@/features/sync-status/UsageDialog";
+import { useAgentUsage } from "@/features/sync-status/agent-usage";
+import { agentPageId } from "@/features/settings/settings-sections";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import {
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -19,13 +33,21 @@ import {
   GitBranch,
   LoaderCircle,
   Maximize2,
+  UserRound,
   Minimize2,
+  RefreshCw,
   X,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -34,8 +56,8 @@ import { Tooltip } from "@/components/ui/tooltip";
 import {
   ChatError,
   useChatClient,
+  type CodexAccount,
   type HarnessOptions,
-  type HarnessStatus,
   type LinkedRecord,
   type NewWorktree,
   type WorktreeBranchChoices,
@@ -52,7 +74,11 @@ import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { Composer } from "@/features/chats/Composer";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Token } from "@/features/chats/composer-mentions";
-import { useCodexCommands } from "@/features/chats/composer-settings";
+import {
+  resolvedModel,
+  useCodexCommands,
+} from "@/features/chats/composer-settings";
+import { codexSkillSearch } from "@/features/chats/composer-skills";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
 import { arrivals, draftOf, type PendingCreate } from "@/features/chats/drafts";
@@ -63,7 +89,11 @@ import {
   quotedMessage,
   useQuotes,
 } from "@/features/chats/quotes";
-import { chatStartPrompt, type ChatStart } from "@/features/chats/ticket-chat";
+import {
+  chatStartPrompt,
+  chatStartRecord,
+  type ChatStart,
+} from "@/features/chats/ticket-chat";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { BesideTicket } from "@/features/tickets/navigation";
 import { suggestionFill } from "@/features/chats/suggestion-fill";
@@ -143,12 +173,17 @@ export function NewChat({
   crumb?: ReactNode;
 }) {
   const client = useChatClient();
+  const accountUsageId = useId();
+  const detailsOpener = useRef<HTMLButtonElement | null>(null);
+  const accountButton = useRef<HTMLButtonElement>(null);
+  const [usageView, setUsageView] = useState<string | null>(null);
+  const [accountsOpen, setAccountsOpen] = useState(false);
   const beside = useContext(BesideTicket) !== null;
   const draft = draftOf(client, NEW_CHAT);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
   // the offered prompt one click away.
   const [prompt] = useState(() => {
-    if (!start) return null;
+    if (!start || "project" in start) return null;
     const next = chatStartPrompt(start);
     const kept = !draft.canPrefill();
     if (!kept) draft.setText(next.text, next.tokens, true);
@@ -165,8 +200,12 @@ export function NewChat({
   const [folderMissing, setFolderMissing] = useState(false);
   const [recent] = useState(recentFolders);
   const { quotes, remove: removeQuote } = useQuotes(NEW_CHAT);
-  /** null until the first probe answers: seconds, while each harness is asked. */
-  const [harnesses, setHarnesses] = useState<HarnessStatus[] | null>(null);
+  const { checks, refresh, checkAgain } = useAgentChecks();
+  const usage = useAgentUsage(checks.harnesses, false);
+  const harnesses =
+    checks.harnesses.length || checks.phase === "done"
+      ? checks.harnesses
+      : null;
   const [harnessId, setHarnessId] = useState("");
   const [initialFolder] = useState(() => ({
     path: start
@@ -229,9 +268,7 @@ export function NewChat({
     setFolderMissing(false);
   };
   const [links, setLinks] = useState<LinkedRecord[]>(() =>
-    start
-      ? ["ticket" in start ? start.ticket : start.plan]
-      : (pendingCreate?.links ?? []),
+    start ? [chatStartRecord(start)] : (pendingCreate?.links ?? []),
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   const [probe, setProbe] = useState(0);
@@ -253,7 +290,6 @@ export function NewChat({
   // have been installed or signed in to since the pane was first shown.
   if (focusRequest !== seenFocus) {
     setSeenFocus(focusRequest);
-    setProbe((count) => count + 1);
   }
   const firstFocus = useRef(focusRequest);
   useEffect(() => {
@@ -305,21 +341,11 @@ export function NewChat({
     return true;
   };
   useEffect(() => {
-    let current = true;
-    client.harnesses().then(
-      (found) => current && setHarnesses(found),
-      (reason: unknown) =>
-        current &&
-        setFailure(
-          chatFailure(reason, "list the agents", () =>
-            setProbe((count) => count + 1),
-          ),
-        ),
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, probe]);
+    void refresh();
+  }, [refresh, seenFocus]);
+  const recheckHarnesses = () => {
+    void checkAgain().then(() => setProbe((count) => count + 1));
+  };
   const workspaceChange = useWorkspaceChange();
   const [worktreeFolders, setWorktreeFolders] = useState<WorktreeFolder[]>([]);
   const [folderMenuOpenings, setFolderMenuOpenings] = useState(0);
@@ -420,22 +446,127 @@ export function NewChat({
     };
   }, [client, folder, initialFolder]);
   const found = harnesses ?? [];
+  const [accountCatalog, setAccountCatalog] = useState<{
+    accounts: CodexAccount[];
+    defaultAccount: string | null;
+  }>();
+  const [accountCatalogRequest, setAccountCatalogRequest] = useState(0);
+  const [catalogFailure, setCatalogFailure] =
+    useState<ChatFailureNotice | null>(null);
+  const accounts = accountCatalog?.accounts ?? [];
+  const defaultAccount = accountCatalog?.defaultAccount;
+  const hasCodex = found.some((item) => item.id === "codex");
   // An automatic probe keeps the pending request's harness until a choice is made.
   const selectedHarness = harnessId || pendingCreate?.request.harness_id;
   const remembered = rememberedHarness();
-  const harness =
-    found.find((item) => item.id === selectedHarness) ??
-    found.find((item) => item.id === remembered && item.usable) ??
-    found.find((item) => item.usable) ??
-    found[0];
-  const ready = harness?.usable ?? false;
+  const harness = selectedHarness
+    ? found.find((item) => item.id === selectedHarness)
+    : (found.find(
+        (item) =>
+          item.id === remembered &&
+          (item.usable ||
+            (item.id === "codex" &&
+              item.status === "not_signed_in" &&
+              defaultAccount)),
+      ) ??
+      found.find((item) => item.usable) ??
+      found[0]);
+  const pickedHarness = selectedHarness || harness?.id;
+  const codex = pickedHarness === "codex";
+  const goToSettings = useContext(SettingsNavigation);
+  const [accountPick, setAccountPick] = useState<string | null>();
+  const accountId = codex
+    ? accountPick === undefined
+      ? pendingCreate
+        ? pendingCreate.request.codex_account_id
+        : defaultAccount
+      : accountPick
+    : null;
+  const selectedAccount = accounts.find((account) => account.id === accountId);
+  const profileReadiness = useTrackedCodexAccounts(
+    accountsOpen || usageView
+      ? accounts.map(({ id }) => id)
+      : accountId
+        ? [accountId]
+        : [],
+  );
+  const selectedAgent = accountId
+    ? namedAccountAgent(accountId, profileReadiness)
+    : undefined;
+  const accountName =
+    selectedAccount?.name ?? (accountId ? "Unavailable" : "System login");
+  const accountAgent = accountId ? selectedAgent : harness;
+  const systemSignInNeeded = harness?.status === "not_signed_in";
+  const ready =
+    Boolean(harness) &&
+    (!codex || Boolean(accountCatalog) || accountPick === null) &&
+    (accountId
+      ? Boolean(
+          selectedAccount &&
+          (selectedAgent
+            ? selectedAgent.status === "ready" && selectedAgent.usable
+            : !client.trackCodexAccounts &&
+              (harness?.usable || systemSignInNeeded)),
+        )
+      : (harness?.usable ?? false));
+  const pickerHarnesses: typeof found =
+    codex && !harness
+      ? [
+          ...found,
+          {
+            id: "codex",
+            name: "Codex",
+            status: "unknown",
+            usable: false,
+            word: { word: "Checking", dot: false },
+          },
+        ]
+      : selectedAgent
+        ? found.map((agent) => (agent.id === "codex" ? selectedAgent : agent))
+        : found;
+  const harnessProblem = accountId
+    ? selectedAgent?.status === "not_signed_in"
+      ? null
+      : (selectedAgent?.problem ??
+        (systemSignInNeeded ? null : harness?.problem))
+    : harness?.problem;
+  useEffect(() => {
+    if (!hasCodex) return;
+    let current = true;
+    void Promise.all([
+      client.codexAccounts(),
+      client.codexDefaultAccount(),
+    ]).then(
+      ([profiles, defaultAccount]) => {
+        if (current) {
+          setCatalogFailure(null);
+          setAccountCatalog({
+            accounts: profiles,
+            defaultAccount: profiles.some(
+              (profile) => profile.id === defaultAccount,
+            )
+              ? defaultAccount
+              : null,
+          });
+        }
+      },
+      (reason: unknown) => {
+        if (current)
+          setCatalogFailure(chatFailure(reason, "list Codex accounts"));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, hasCodex, seenFocus, accountCatalogRequest]);
   // What each usable harness offers, asked once per harness version by the host.
   const [options, setOptions] = useState<Record<string, HarnessOptions>>({});
-  const harnessKey = harness?.usable ? harness.id : null;
+  const usableHarness = ready ? harness?.id : undefined;
+  const harnessKey = accountId ?? pickedHarness;
   useEffect(() => {
-    if (!harnessKey) return;
+    if (!harnessKey || !usableHarness) return;
     let current = true;
-    client.harnessOptions(harnessKey).then(
+    client.harnessOptions(usableHarness, accountId ?? undefined).then(
       (found) =>
         current && setOptions((known) => ({ ...known, [harnessKey]: found })),
       (reason: unknown) =>
@@ -443,7 +574,7 @@ export function NewChat({
         setOptions((known) => ({
           ...known,
           [harnessKey]: {
-            harness_id: harnessKey,
+            harness_id: usableHarness,
             models: [],
             unavailable: describeFailure(reason, "list models").sentence,
           },
@@ -452,8 +583,17 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [client, harnessKey, probe]);
-  const offered = harness ? options[harness.id] : undefined;
+  }, [
+    client,
+    harnessKey,
+    usableHarness,
+    accountId,
+    harness?.path,
+    harness?.version,
+    seenFocus,
+    probe,
+  ]);
+  const offered = harnessKey ? options[harnessKey] : undefined;
   // The last pick for this harness while the harness still offers it, else
   // its listed defaults: what the picker shows is what the first turn runs on.
   const [picks, setPicks] = useState<Record<string, Pick>>({});
@@ -466,23 +606,25 @@ export function NewChat({
       },
   );
   const restored =
-    restoredPick?.harnessId === harness?.id ? restoredPick?.pick : undefined;
-  const pick = harness
+    restoredPick?.harnessId === pickedHarness ? restoredPick?.pick : undefined;
+  const pick = pickedHarness
     ? startPick(
         offered,
-        restored ?? picks[harness.id] ?? rememberedPick(harness.id),
+        restored ?? picks[pickedHarness] ?? rememberedPick(pickedHarness),
       )
     : NO_PICK;
+  const usageModel = resolvedModel(offered?.models, pick.model);
   const choosePick = (next: Pick) => {
-    if (!harness) return;
+    if (!pickedHarness) return;
+    setHarnessId(pickedHarness);
+    if (codex && accountId !== undefined) setAccountPick(accountId);
     setRestoredPick(null);
-    setPicks((known) => ({ ...known, [harness.id]: next }));
-    rememberPick(harness.id, next);
+    setPicks((known) => ({ ...known, [pickedHarness]: next }));
+    rememberPick(pickedHarness, next);
   };
   const folderName = selectedWorktree?.branch
     ? worktreeName(selectedWorktree.branch)
     : displayFolder?.split(/[\\/]/).filter(Boolean).at(-1);
-  const codex = harness?.id === "codex";
   const canListSkills = codex && ready;
   const { commands, openers } = useCodexCommands(
     codex,
@@ -536,10 +678,7 @@ export function NewChat({
       }),
       commands,
       skills: canListSkills
-        ? {
-            folder: displayFolder,
-            load: () => client.harnessSkills("codex", displayFolder),
-          }
+        ? codexSkillSearch(client, displayFolder, accountId)
         : undefined,
       harness: harness?.name ?? "Harness",
     }),
@@ -547,6 +686,7 @@ export function NewChat({
       client,
       currentLinks,
       displayFolder,
+      accountId,
       folderName,
       harness?.name,
       commands,
@@ -613,7 +753,10 @@ export function NewChat({
   };
   const shownFailure = startingWorktree
     ? null
-    : (pendingCreate?.failure ?? failure?.failure);
+    : (pendingCreate?.failure ??
+      failure?.failure ??
+      catalogFailure?.failure ??
+      (checks.phase === "failed" ? checks.failure : undefined));
   return (
     <section className="ticket-detail chat-pane" aria-labelledby="chat-heading">
       <div className="detail-header" data-chat-header="">
@@ -676,6 +819,11 @@ export function NewChat({
                 draft={draft}
                 onText={(text) => {
                   if (before && text !== before.prompt) setBefore(null);
+                  if (text.trim() && pickedHarness && !selectedHarness) {
+                    setHarnessId(pickedHarness);
+                    if (codex && accountId !== undefined)
+                      setAccountPick(accountId);
+                  }
                 }}
                 mentions={mentions}
                 above={
@@ -691,8 +839,8 @@ export function NewChat({
                 })}
                 leading={
                   <NewChatControls
-                    harnesses={found}
-                    harnessId={harness?.id ?? null}
+                    harnesses={pickerHarnesses}
+                    harnessId={pickedHarness ?? null}
                     onHarness={(id) => {
                       if (id !== harness?.id) setRestoredPick(null);
                       setHarnessId(id);
@@ -702,8 +850,12 @@ export function NewChat({
                     pick={pick}
                     onPick={choosePick}
                     notice={(id, selectHarness) => {
-                      const other = found.find((item) => item.id === id);
-                      const fallback = found.find((item) => item.usable);
+                      const other = pickerHarnesses.find(
+                        (item) => item.id === id,
+                      );
+                      const fallback = pickerHarnesses.find(
+                        (item) => item.usable,
+                      );
                       return (
                         other?.problem && (
                           <ProblemNotice
@@ -723,7 +875,7 @@ export function NewChat({
                                 </Button>
                               )
                             }
-                            onAction={() => setProbe((count) => count + 1)}
+                            onAction={recheckHarnesses}
                           />
                         )
                       );
@@ -753,7 +905,7 @@ export function NewChat({
                   )
                 }
                 onSend={async (typed, mentioned, attachments) => {
-                  if (!harness) return;
+                  if (!ready || !harness) return;
                   const message = quotedMessage(quotes, typed);
                   const target = {
                     folder: selectedWorktree?.path ?? folder,
@@ -770,6 +922,7 @@ export function NewChat({
                   };
                   const requestInput = {
                     harness_id: harness.id,
+                    ...(accountId && { codex_account_id: accountId }),
                     // Mentioned and quoted records link with the first message (21.4).
                     links: firstMessageLinks(mentioned),
                     message,
@@ -920,6 +1073,158 @@ export function NewChat({
                     />
                   )}
               </div>
+              {codex && (
+                <DropdownMenu
+                  open={accountsOpen}
+                  onOpenChange={(open) => {
+                    setAccountsOpen(open);
+                    if (open)
+                      setAccountCatalogRequest((previous) => previous + 1);
+                  }}
+                >
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact-wrap"
+                      ref={accountButton}
+                      aria-label={`Account: ${accountName}`}
+                      aria-describedby={
+                        !accountsOpen &&
+                        accountAgent?.status === "ready" &&
+                        accountAgent.supports_usage
+                          ? accountUsageId
+                          : undefined
+                      }
+                      disabled={saving}
+                    >
+                      <UserRound aria-hidden />
+                      <span className="min-w-0 wrap-anywhere">
+                        Account: {accountName}
+                      </span>
+                      {accountAgent?.status === "ready" &&
+                        accountAgent.supports_usage &&
+                        !accountsOpen && (
+                          <span
+                            id={accountUsageId}
+                            className="inline-flex min-w-0"
+                          >
+                            <CodexAccountUsage
+                              agent={accountAgent}
+                              usage={usage}
+                              model={usageModel}
+                              meter="trigger"
+                            />
+                          </span>
+                        )}
+                      <ChevronDown aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
+                  >
+                    <DropdownMenuLabel className="flex justify-between">
+                      Codex account <span>Remaining</span>
+                    </DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={accountId ?? "system"}
+                      onValueChange={(id) => {
+                        setHarnessId("codex");
+                        setAccountPick(id === "system" ? null : id);
+                      }}
+                    >
+                      {[null, ...accounts].map((account) => {
+                        const key = account?.id ?? "system";
+                        const name = account?.name ?? "System login";
+                        const isDefault =
+                          defaultAccount === (account?.id ?? null);
+                        const usageId = `${accountUsageId}-${key}`;
+                        return (
+                          <DropdownMenuRadioItem
+                            key={key}
+                            value={key}
+                            textValue={name}
+                            aria-label={name}
+                            aria-describedby={
+                              isDefault
+                                ? `${usageId}-default ${usageId}`
+                                : usageId
+                            }
+                          >
+                            <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="min-w-0 wrap-anywhere">
+                                  {name}
+                                </span>
+                                {isDefault && (
+                                  <Badge
+                                    variant="filled"
+                                    size="sm"
+                                    id={`${usageId}-default`}
+                                  >
+                                    Default
+                                  </Badge>
+                                )}
+                              </span>
+                              <span
+                                className="chat-fine contents wrap-anywhere"
+                                id={usageId}
+                              >
+                                <CodexAccountUsage
+                                  meter="picker"
+                                  agent={
+                                    account
+                                      ? namedAccountAgent(
+                                          account.id,
+                                          profileReadiness,
+                                        )
+                                      : harness
+                                  }
+                                  usage={usage}
+                                  model={usageModel}
+                                />
+                              </span>
+                            </div>
+                          </DropdownMenuRadioItem>
+                        );
+                      })}
+                    </DropdownMenuRadioGroup>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        detailsOpener.current = null;
+                        setUsageView("all");
+                      }}
+                    >
+                      View usage
+                    </DropdownMenuItem>
+                    {goToSettings && (
+                      <DropdownMenuItem
+                        onSelect={() => goToSettings(agentPageId("codex"))}
+                      >
+                        Manage accounts
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+              {codex && usageView && (
+                <UsageDialog
+                  system={harness}
+                  accounts={accounts}
+                  usage={usage}
+                  model={usageModel}
+                  view={usageView}
+                  onView={setUsageView}
+                  returnFocus={accountButton}
+                  resolveReturnFocus={() =>
+                    detailsOpener.current?.isConnected
+                      ? detailsOpener.current
+                      : null
+                  }
+                />
+              )}
               {currentLinks.map((record) => (
                 <RecordChip
                   key={`${record.kind}:${record.id}`}
@@ -977,9 +1282,74 @@ export function NewChat({
                 </Button>
               </p>
             )}
+            {codex &&
+              !accountsOpen &&
+              accountAgent?.status === "ready" &&
+              accountAgent.supports_usage && (
+                <AgentUsageSummary
+                  agent={accountAgent}
+                  reading={usage.reading(accountAgent)}
+                  now={usage.now}
+                  model={usageModel}
+                  onDetails={(button) => {
+                    detailsOpener.current = button;
+                    setUsageView(accountId ?? "system");
+                  }}
+                />
+              )}
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
-            {typed.trim() === "" && !saving && !harness?.problem && (
+            {found.length > 0 &&
+              (!codex || accountAgent?.status !== "ready") && (
+                <div
+                  className="chat-fine flex items-center gap-2 aria-hidden:invisible"
+                  aria-hidden={accountsOpen}
+                >
+                  {accountId && (
+                    <>
+                      <CodexAccountUsage
+                        agent={selectedAgent}
+                        usage={usage}
+                        model={usageModel}
+                      />
+                      {selectedAgent?.status === "not_signed_in" &&
+                        goToSettings && (
+                          <Button
+                            variant="ghost"
+                            size="compact"
+                            onClick={() => goToSettings(agentPageId("codex"))}
+                          >
+                            Open Accounts
+                          </Button>
+                        )}
+                    </>
+                  )}
+                  {harness && !codex && harness.usable && (
+                    <UsageButton
+                      agent={harness}
+                      usage={usage}
+                      model={usageModel}
+                    />
+                  )}
+                  <IconButton
+                    type="button"
+                    label={checks.forcing ? "Refreshing…" : "Force refresh"}
+                    size="icon-compact"
+                    disabled={checks.forcing}
+                    onClick={checkAgain}
+                  >
+                    {checks.forcing ? (
+                      <LoaderCircle
+                        aria-hidden
+                        className="motion-safe:animate-spin"
+                      />
+                    ) : (
+                      <RefreshCw aria-hidden />
+                    )}
+                  </IconButton>
+                </div>
+              )}
+            {typed.trim() === "" && !saving && !harnessProblem && (
               <Suggestions
                 folder={folder}
                 linked={links.flatMap((record) =>
@@ -996,11 +1366,11 @@ export function NewChat({
               </p>
             )}
             {/* While the picker is open it shows this notice itself. */}
-            {harness?.problem && !pickerOpen && (
+            {harness && harnessProblem && !pickerOpen && (
               <ProblemNotice
-                problem={harness.problem}
+                problem={harnessProblem}
                 harness={harness.name}
-                onAction={() => setProbe((count) => count + 1)}
+                onAction={recheckHarnesses}
               />
             )}
             <p
@@ -1039,7 +1409,11 @@ export function NewChat({
                 }
                 {...(pendingCreate?.failure
                   ? { onRetry: retryCreate }
-                  : failure?.retry && { onRetry: failure.retry })}
+                  : failure?.retry
+                    ? { onRetry: failure.retry }
+                    : !failure &&
+                      !catalogFailure &&
+                      checks.phase === "failed" && { onRetry: checkAgain })}
               />
             )}
           </div>

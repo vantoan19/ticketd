@@ -947,10 +947,14 @@ function RecoveredTicketEditor({
                     <div
                       ref={documentRef}
                       className={`markdown-preview description-document${bodyConflict ? " conflict-draft" : ""}`}
-                      {...chatSource(`${ticket.reference} · Description`, {
-                        kind: "ticket",
-                        id: ticket.id,
-                      })}
+                      {...chatSource(
+                        `${ticket.reference} · Description`,
+                        { kind: "ticket", id: ticket.id },
+                        {
+                          link: `[${ticket.reference}](ticketd://ticket/${ticket.reference})`,
+                          project: ticket.project_id,
+                        },
+                      )}
                     >
                       <TicketDescription
                         ticketId={ticket.id}

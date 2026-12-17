@@ -8,21 +8,15 @@ import {
   Bell,
   ChevronDown,
   ChevronUp,
-  Copy,
   Download,
   Eye,
+  EyeOff,
   FileText,
   History,
   Link2,
   Maximize2,
-  MessageSquare,
   Minimize2,
   MoreHorizontal,
-  Network,
-  Terminal,
-  Trash2,
-  Undo2,
-  Upload,
   X,
 } from "lucide-react";
 import { StatusIcon } from "./StatusIcon";
@@ -37,7 +31,6 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { useCopy } from "@/components/ui/use-copy";
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -56,7 +49,6 @@ import {
   shortcutLabel,
 } from "@/lib/shortcuts";
 import {
-  publicationReason,
   usePublishTarget,
   usePublicationPreview,
 } from "./use-publication-preview";
@@ -72,14 +64,18 @@ import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { type Project, type Ticket } from "@/lib/api/client";
 import type { TicketListPosition } from "./useTicketWorkspace";
 import { useTicketTrash } from "./use-ticket-trash";
+import {
+  ChatAboutRow,
+  CopyForAgentRow,
+  CopyReferenceRow,
+  OpenInGraphRow,
+  PublishRow,
+  TrashRow,
+} from "./ticket-actions";
+import { contextCommand } from "./ticket-actions-support";
 import { useTicketChanged } from "./open-ticket";
 import "./ticket-detail.css";
 import "./ticket-header.css";
-
-/** The shell command an agent runs to read this ticket's context. */
-function contextCommand(reference: string): string {
-  return `ticketd context ${reference} --relationships --activities --evidence`;
-}
 
 /**
  * The reference, list position, actions menu, and pane controls of a ticket.
@@ -101,13 +97,17 @@ export function TicketHeader({
   position = null,
   outsideResults = false,
   onAdjacent,
+  positionOnly = false,
   projects = [],
   returnLabel = "All tickets",
   backTo = returnLabel,
   scrolled = false,
   narrow = false,
   compact = narrow,
+  headingId = "detail-heading",
 }: {
+  /** DOM ID for this detail pane's heading so Open beside has its own aria-labelledby target. */
+  headingId?: string;
   /** Embedded inside the Chat Artifact inspector: omit the duplicate close button. */
   embedded?: boolean;
   /** The name of the list the ticket was opened from, for the return crumb. */
@@ -128,6 +128,8 @@ export function TicketHeader({
   outsideResults?: boolean;
   /** Opens the ticket before (-1) or after (1) this one in the list. */
   onAdjacent?: (direction: 1 | -1) => void;
+  /** Show the list position without Previous and Next (a ticket opened beside another). */
+  positionOnly?: boolean;
   selected: string | null;
   ticket: Ticket | undefined;
   expanded: boolean;
@@ -164,6 +166,9 @@ export function TicketHeader({
         actionsTrigger.current ?? undefined,
       );
   };
+  // H reminds only from the Inbox (see runHeaderShortcut): elsewhere the menu
+  // row has no key, so a key beside it is never a promise the page breaks.
+  const remindKey = returnLabel === "Inbox" && Boolean(openCommand);
   const runHeaderShortcut = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target;
     const pane = actionsTrigger.current?.closest(".ticket-detail");
@@ -185,11 +190,7 @@ export function TicketHeader({
     if (matchesShortcut(event, "ticket-follow") && !follow.blocked) {
       event.preventDefault();
       void follow.toggle();
-    } else if (
-      returnLabel === "Inbox" &&
-      matchesShortcut(event, "ticket-reminder") &&
-      openCommand
-    ) {
+    } else if (remindKey && matchesShortcut(event, "ticket-reminder")) {
       event.preventDefault();
       openReminder();
     }
@@ -237,8 +238,8 @@ export function TicketHeader({
         ? (button(previousLabel) ?? button(nextLabel))
         : (button(nextLabel) ?? button(previousLabel));
     if (next) next.focus();
-    else document.getElementById("detail-heading")?.focus();
-  }, [selected, ticket, position, previousLabel, nextLabel]);
+    else document.getElementById(headingId)?.focus();
+  }, [selected, ticket, position, previousLabel, nextLabel, headingId]);
   const statusLine = useStatusLine();
   const changed = useTicketChanged();
   const trash = useTicketTrash(changed);
@@ -276,6 +277,7 @@ export function TicketHeader({
     : outsideResults
       ? "Not in the current results"
       : "No position in the current list";
+  const showPosition = Boolean(onAdjacent) || positionOnly;
   const sourceURL = ticket?.source?.url;
   const agentCommand = contextCommand(ticket?.reference ?? "");
   const owner = ticket ? externalSource(ticket) : null;
@@ -321,7 +323,7 @@ export function TicketHeader({
             )}
             <div className="ticket-header-reference">
               <h2
-                id="detail-heading"
+                id={headingId}
                 tabIndex={-1}
                 className={selected ? "detail-reference" : "sr-only"}
               >
@@ -374,7 +376,7 @@ export function TicketHeader({
           <>
             {ticket && (
               <div className="ticket-personal-actions">
-                {onAdjacent && (
+                {showPosition && (
                   <div
                     ref={listPosition}
                     className="list-position"
@@ -402,39 +404,45 @@ export function TicketHeader({
                         )}
                       </span>
                     </Tooltip>
-                    <IconButton
-                      label={previousLabel}
-                      shortcut="K"
-                      aria-keyshortcuts="K"
-                      disabled={!position || position.index <= 1}
-                      onClick={() => {
-                        adjacentFocus.current = {
-                          direction: -1,
-                          from: selected,
-                        };
-                        onAdjacent(-1);
-                      }}
-                    >
-                      <ChevronUp />
-                    </IconButton>
-                    <IconButton
-                      label={nextLabel}
-                      shortcut="J"
-                      aria-keyshortcuts="J"
-                      disabled={!position || position.index >= position.total}
-                      onClick={() => {
-                        adjacentFocus.current = {
-                          direction: 1,
-                          from: selected,
-                        };
-                        onAdjacent(1);
-                      }}
-                    >
-                      <ChevronDown />
-                    </IconButton>
+                    {onAdjacent && (
+                      <>
+                        <IconButton
+                          label={previousLabel}
+                          shortcut="K"
+                          aria-keyshortcuts="K"
+                          disabled={!position || position.index <= 1}
+                          onClick={() => {
+                            adjacentFocus.current = {
+                              direction: -1,
+                              from: selected,
+                            };
+                            onAdjacent(-1);
+                          }}
+                        >
+                          <ChevronUp />
+                        </IconButton>
+                        <IconButton
+                          label={nextLabel}
+                          shortcut="J"
+                          aria-keyshortcuts="J"
+                          disabled={
+                            !position || position.index >= position.total
+                          }
+                          onClick={() => {
+                            adjacentFocus.current = {
+                              direction: 1,
+                              from: selected,
+                            };
+                            onAdjacent(1);
+                          }}
+                        >
+                          <ChevronDown />
+                        </IconButton>
+                      </>
+                    )}
                   </div>
                 )}
-                {onAdjacent && !compact && (
+                {showPosition && !compact && (
                   <span className="ticket-header-divider" aria-hidden="true" />
                 )}
                 <DropdownMenu>
@@ -460,28 +468,18 @@ export function TicketHeader({
                         </Tooltip>
                       </DropdownMenuLabel>
                     )}
-                    {narrow && onAdjacent && (
+                    {narrow && showPosition && (
                       <DropdownMenuLabel aria-label={positionReason}>
                         {positionText}
                         {positionReason && <> · {positionReason}</>}
                       </DropdownMenuLabel>
                     )}
                     <DropdownMenuGroup>
-                      <DropdownMenuItem
-                        aria-label="Copy reference"
-                        aria-keyshortcuts={ariaKeyShortcuts(
-                          "ticket-copy-reference",
-                        )}
+                      <CopyReferenceRow
                         onSelect={() =>
                           void copyFromMenu("Reference", ticket.reference)
                         }
-                      >
-                        <Copy aria-hidden="true" />
-                        Copy reference
-                        <DropdownMenuShortcut>
-                          {shortcutLabel("ticket-copy-reference")}
-                        </DropdownMenuShortcut>
-                      </DropdownMenuItem>
+                      />
                       {sourceURL && (
                         <DropdownMenuItem
                           onSelect={() => void copyFromMenu("Link", sourceURL)}
@@ -501,22 +499,12 @@ export function TicketHeader({
                         <FileText aria-hidden="true" />
                         Copy as Markdown
                       </DropdownMenuItem>
-                      <DropdownMenuItem
-                        className="items-start"
-                        aria-label="Copy for an agent"
-                        aria-description={agentCommand}
+                      <CopyForAgentRow
+                        command={agentCommand}
                         onSelect={() =>
                           void copyFromMenu("Context command", agentCommand)
                         }
-                      >
-                        <Terminal aria-hidden="true" />
-                        <span className="flex min-w-0 flex-col">
-                          Copy for an agent
-                          <span className="wrap-anywhere font-mono text-xs/4 text-muted-foreground">
-                            {agentCommand}
-                          </span>
-                        </span>
-                      </DropdownMenuItem>
+                      />
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     {(!ticket.trashed || Boolean(chatAbout)) && (
@@ -524,21 +512,25 @@ export function TicketHeader({
                         <DropdownMenuGroup>
                           {!ticket.trashed && (
                             <>
-                              <DropdownMenuCheckboxItem
+                              <DropdownMenuItem
                                 className="items-start"
-                                aria-label="Follow"
+                                aria-label={
+                                  follow.following ? "Unfollow" : "Follow"
+                                }
                                 aria-keyshortcuts={ariaKeyShortcuts(
                                   "ticket-follow",
                                 )}
                                 aria-description="Updates and approvals reach your Inbox"
-                                checked={follow.following}
                                 disabled={follow.blocked}
-                                keepOpen={false}
-                                onCheckedChange={() => void follow.toggle()}
+                                onSelect={() => void follow.toggle()}
                               >
-                                <Eye aria-hidden="true" />
+                                {follow.following ? (
+                                  <EyeOff aria-hidden="true" />
+                                ) : (
+                                  <Eye aria-hidden="true" />
+                                )}
                                 <span className="flex min-w-0 flex-col">
-                                  Follow
+                                  {follow.following ? "Unfollow" : "Follow"}
                                   <span className="text-xs/4 text-muted-foreground">
                                     Updates and approvals reach your Inbox
                                   </span>
@@ -546,41 +538,34 @@ export function TicketHeader({
                                 <DropdownMenuShortcut>
                                   {shortcutLabel("ticket-follow")}
                                 </DropdownMenuShortcut>
-                              </DropdownMenuCheckboxItem>
+                              </DropdownMenuItem>
                               <DropdownMenuItem
                                 aria-label="Remind me…"
-                                aria-keyshortcuts={ariaKeyShortcuts(
-                                  "ticket-reminder",
-                                )}
+                                aria-keyshortcuts={
+                                  remindKey
+                                    ? ariaKeyShortcuts("ticket-reminder")
+                                    : undefined
+                                }
                                 onSelect={openReminder}
                               >
-                                <Bell
-                                  aria-hidden="true"
-                                  className="text-icon-caution"
-                                />
+                                <Bell aria-hidden="true" />
                                 Remind me…
-                                <DropdownMenuShortcut>
-                                  {shortcutLabel("ticket-reminder")}
-                                </DropdownMenuShortcut>
+                                {remindKey && (
+                                  <DropdownMenuShortcut>
+                                    {shortcutLabel("ticket-reminder")}
+                                  </DropdownMenuShortcut>
+                                )}
                               </DropdownMenuItem>
                             </>
                           )}
-                          {chatAbout && (
-                            <DropdownMenuItem onSelect={chatAbout}>
-                              <MessageSquare aria-hidden="true" />
-                              Chat about this ticket
-                            </DropdownMenuItem>
-                          )}
+                          {chatAbout && <ChatAboutRow onSelect={chatAbout} />}
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator />
                       </>
                     )}
                     <DropdownMenuGroup>
                       {!ticket.trashed && onOpenGraph && (
-                        <DropdownMenuItem onSelect={onOpenGraph}>
-                          <Network aria-hidden="true" />
-                          Open in graph
-                        </DropdownMenuItem>
+                        <OpenInGraphRow onSelect={onOpenGraph} />
                       )}
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
                         <History aria-hidden="true" />
@@ -596,24 +581,11 @@ export function TicketHeader({
                       {/* Only once a source that publishes is set up: without one
                     there is nothing to publish to, so nothing is offered. */}
                       {!ticket.source && target && (
-                        <DropdownMenuItem
-                          disabled={
-                            !preview ||
-                            (preview.eligibility.kind !== "eligible" &&
-                              preview.eligibility.reason !==
-                                "internal_attachments")
-                          }
+                        <PublishRow
+                          providerName={preview?.provider_name ?? target.name}
+                          preview={preview}
                           onSelect={() => setPublishing(true)}
-                          {...(preview &&
-                            preview.eligibility.kind !== "eligible" &&
-                            preview.eligibility.reason !==
-                              "internal_attachments" && {
-                              reason: publicationReason(preview),
-                            })}
-                        >
-                          <Upload aria-hidden="true" />
-                          Publish to {preview?.provider_name ?? target?.name}…
-                        </DropdownMenuItem>
+                        />
                       )}
                       {!ticket.trashed && (
                         <DropdownMenuItem
@@ -626,26 +598,15 @@ export function TicketHeader({
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
-                      {ticket.trashed ? (
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            void trash.setTrashed(ticket.reference, false)
-                          }
-                        >
-                          <Undo2 aria-hidden="true" />
-                          Restore
-                        </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() =>
-                            void trash.setTrashed(ticket.reference, true)
-                          }
-                        >
-                          <Trash2 aria-hidden="true" />
-                          Move to Trash
-                        </DropdownMenuItem>
-                      )}
+                      <TrashRow
+                        trashed={ticket.trashed}
+                        onSelect={() =>
+                          void trash.setTrashed(
+                            ticket.reference,
+                            !ticket.trashed,
+                          )
+                        }
+                      />
                     </DropdownMenuGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>

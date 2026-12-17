@@ -1,4 +1,9 @@
 import type { ReactElement } from "react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import {
+  AttachmentActionRows,
+  type AttachmentActions,
+} from "@/features/attachments/AttachmentActionRows";
 import { AttachmentCard } from "@/features/attachments/AttachmentCard";
 import type { Attachment } from "@/lib/api/attachments";
 import { useAvailability } from "@/features/sync-review/availability";
@@ -13,6 +18,8 @@ export function useAttachmentItems(
   files: Attachment[],
   onOpen: (file: Attachment) => void,
   cardWidth: number,
+  /** The file's menu, opened by right-click or Shift+F10 on its card. */
+  actionsOf?: (file: Attachment) => AttachmentActions,
 ): ReactElement[] {
   const availability = useAvailability(
     files
@@ -29,7 +36,7 @@ export function useAttachmentItems(
     ]
       .filter(Boolean)
       .join(" · ");
-    return (
+    const card = (
       <li key={file.id} className="file-card-item">
         <AttachmentCard
           file={file}
@@ -40,6 +47,18 @@ export function useAttachmentItems(
           width={cardWidth}
         />
       </li>
+    );
+    return actionsOf ? (
+      <ContextMenuTarget
+        key={file.id}
+        label={`Actions for ${file.display_name}`}
+        ring="card"
+        menu={() => <AttachmentActionRows actions={actionsOf(file)} />}
+      >
+        {card}
+      </ContextMenuTarget>
+    ) : (
+      card
     );
   });
 }

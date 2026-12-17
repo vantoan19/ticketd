@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { ExternalLinkMenu } from "@/components/ui/record-link-menu";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
   DropdownMenu,
@@ -272,22 +273,29 @@ export function PlanEvidence({
           <span className="evidence-kind-icon text-muted-foreground">
             <GitPullRequest aria-hidden="true" />
           </span>
-          <Tooltip content={first.name} overflowOnly>
-            <Button
-              data-pull-request-title
-              type="button"
-              variant="ghost-foreground"
-              size="inline"
-              className="min-h-7 w-fit min-w-0 max-w-full justify-start"
-              aria-label={`Open ${first.name} on GitHub`}
-              onClick={() =>
-                void workspaceClient.openLink(url).catch(openFailed)
-              }
-            >
-              <span className="truncate">{first.name}</span>
-              <ArrowUpRight data-icon="inline-end" />
-            </Button>
-          </Tooltip>
+          <ExternalLinkMenu
+            href={url}
+            onOpen={() => void workspaceClient.openLink(url).catch(openFailed)}
+          >
+            <span className="inline-flex min-w-0 max-w-full">
+              <Tooltip content={first.name} overflowOnly>
+                <Button
+                  data-pull-request-title
+                  type="button"
+                  variant="ghost-foreground"
+                  size="inline"
+                  className="min-h-7 w-fit min-w-0 max-w-full justify-start"
+                  aria-label={`Open ${first.name} on GitHub`}
+                  onClick={() =>
+                    void workspaceClient.openLink(url).catch(openFailed)
+                  }
+                >
+                  <span className="truncate">{first.name}</span>
+                  <ArrowUpRight data-icon="inline-end" />
+                </Button>
+              </Tooltip>
+            </span>
+          </ExternalLinkMenu>
           <Tooltip content={identity} overflowOnly>
             <span className="pull-request-identity font-mono text-xs text-muted-foreground">
               #{link.key.number}
