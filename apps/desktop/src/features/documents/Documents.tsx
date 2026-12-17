@@ -119,6 +119,8 @@ export type DocumentCommands = {
   pinned: boolean;
 };
 
+const EMPTY_DOCUMENTS: DocumentSummary[] = [];
+
 export function Documents({
   capture,
   active,
@@ -416,8 +418,73 @@ export function Documents({
     : query;
 
   const work = workRead.value ?? null;
-  const pins = pinsRead.value ?? [];
-  const groupPins = pins;
+  const pins = pinsRead.value ?? EMPTY_DOCUMENTS;
+  const pinsLoaded = pinsRead.value !== undefined;
+  // Own pin toggles rewrite `pinsRead` immediately so the row's Pin button
+  // reflects its new state right away, while Pinned/Recent section grouping
+  // stays put until focus and pointer leave the list body.
+  const [pinGroupState, setPinGroupState] = useState<{
+    filter: LibraryTagFilter | undefined;
+    browsing: boolean;
+    loaded: boolean;
+    pins: DocumentSummary[];
+    syncNow: boolean;
+  }>({
+    filter,
+    browsing,
+    loaded: pinsLoaded,
+    pins,
+    syncNow: false,
+  });
+  if (
+    pinGroupState.filter !== filter ||
+    pinGroupState.browsing !== browsing ||
+    (!pinGroupState.loaded && pinsLoaded) ||
+    !holdLiveChanges
+  ) {
+    if (
+      pinGroupState.filter !== filter ||
+      pinGroupState.browsing !== browsing ||
+      pinGroupState.loaded !== pinsLoaded ||
+      pinGroupState.pins !== pins ||
+      pinGroupState.syncNow
+    ) {
+      setPinGroupState({
+        filter,
+        browsing,
+        loaded: pinsLoaded,
+        pins,
+        syncNow: false,
+      });
+    }
+  } else if (pinGroupState.syncNow && pinGroupState.pins !== pins) {
+    setPinGroupState({
+      filter,
+      browsing,
+      loaded: pinsLoaded,
+      pins,
+      syncNow: false,
+    });
+  } else if (
+    pinGroupState.syncNow &&
+    !pinsRead.loadingMore &&
+    pinsRead.failedMore
+  ) {
+    setPinGroupState({ ...pinGroupState, syncNow: false });
+  }
+  const groupPins = pinGroupState.pins;
+  const showMorePins = () => {
+    setPinGroupState((prev) => ({ ...prev, syncNow: true }));
+    void pinsRead.showMore();
+  };
+  const retryPins = () => {
+    setPinGroupState((prev) => ({ ...prev, syncNow: true }));
+    void pinsWait.retry().finally(() => {
+      setPinGroupState((prev) =>
+        prev.syncNow ? { ...prev, syncNow: false } : prev,
+      );
+    });
+  };
   const recent = recentRead.value ?? [];
   const all = allRead.value ?? [];
   const trash = trashRead.value ?? [];
@@ -1109,7 +1176,7 @@ export function Documents({
           <FailureAlert
             size="compact"
             failure={pinsWait.failure}
-            onRetry={() => void pinsWait.retry()}
+            onRetry={retryPins}
           />
         )}
         {list(groupPins)}
@@ -1117,7 +1184,7 @@ export function Documents({
           <Pager
             noun="pinned Documents"
             loading={pinsRead.loadingMore}
-            onMore={() => void pinsRead.showMore()}
+            onMore={showMorePins}
           />
         )}
       </section>
@@ -1264,7 +1331,7 @@ export function Documents({
           key={index}
           size="compact"
           failure={wait.failure}
-          onRetry={() => void wait.retry()}
+          onRetry={() => (wait === pinsWait ? retryPins() : void wait.retry())}
         />
       ))}
       <p className="px-4 py-2 text-xs text-muted-foreground" role="status">
@@ -1307,7 +1374,7 @@ export function Documents({
         <Pager
           noun="pinned Documents"
           loading={pinsRead.loadingMore}
-          onMore={() => void pinsRead.showMore()}
+          onMore={showMorePins}
         />
       )}
       {tagPageMore && (
