@@ -10,7 +10,7 @@ use std::{
     io::Cursor,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -940,6 +940,18 @@ fn bind(
     touch(connection)
 }
 
+struct SyncRunStats {
+    records: usize,
+    synced: u64,
+    uploaded: usize,
+    list_ms: u64,
+    register_ms: u64,
+    attachment_records_ms: u64,
+    expire_revisions_ms: u64,
+    sync_records_ms: u64,
+    attachment_downloads_ms: u64,
+}
+
 impl Workspace {
     pub fn sync_settings(&self) -> Result<SyncSettings, Error> {
         let state = state(&self.connection)?;
@@ -1704,12 +1716,17 @@ impl Workspace {
         if Running::session_begun(file) {
             return Ok(());
         }
+        let started = Instant::now();
         self.connection
             .execute("UPDATE sync_state SET run_due = 1", [])?;
         self.connection
             .execute("UPDATE sync_files SET version = NULL WHERE newer", [])?;
         self.reset_interrupted_downloads()?;
         Running::begin_session(file);
+        tracing::info!(
+            elapsed_ms = crate::elapsed_ms(started),
+            "Workspace sync session initialized"
+        );
         Ok(())
     }
 
@@ -1768,7 +1785,63 @@ impl Workspace {
     ) -> Result<(), Error> {
         let state = state(&self.connection)?;
         let folder = state.folder.clone().ok_or_else(not_connected)?;
-        let listing = remote.list(&folder)?;
+        let first_sync_direction = match state.first_sync {
+            Some(SyncDirection::Upload) => Some("upload"),
+            Some(SyncDirection::Download) => Some("download"),
+            None => None,
+        };
+        let run_due = state.run_due;
+        let started = Instant::now();
+        tracing::info!(
+            first_sync = first_sync_direction.is_some(),
+            first_sync_direction,
+            run_due,
+            "Workspace sync run started"
+        );
+        match self.run_connected(&state, &folder, remote, observe) {
+            Ok(stats) => {
+                tracing::info!(
+                    first_sync = first_sync_direction.is_some(),
+                    first_sync_direction,
+                    run_due,
+                    records = stats.records,
+                    synced = stats.synced,
+                    uploaded = stats.uploaded,
+                    list_ms = stats.list_ms,
+                    register_ms = stats.register_ms,
+                    attachment_records_ms = stats.attachment_records_ms,
+                    expire_revisions_ms = stats.expire_revisions_ms,
+                    sync_records_ms = stats.sync_records_ms,
+                    attachment_downloads_ms = stats.attachment_downloads_ms,
+                    elapsed_ms = crate::elapsed_ms(started),
+                    "Workspace sync run finished"
+                );
+                Ok(())
+            }
+            Err(error) => {
+                tracing::warn!(
+                    first_sync = first_sync_direction.is_some(),
+                    first_sync_direction,
+                    run_due,
+                    elapsed_ms = crate::elapsed_ms(started),
+                    error_kind = error.kind().code(),
+                    "Workspace sync run failed"
+                );
+                Err(error)
+            }
+        }
+    }
+
+    fn run_connected(
+        &mut self,
+        state: &State,
+        folder: &str,
+        remote: &dyn RemoteStorage,
+        observe: &mut dyn FnMut(Option<SyncUploadProgress>),
+    ) -> Result<SyncRunStats, Error> {
+        let list_started = Instant::now();
+        let listing = remote.list(folder)?;
+        let list_ms = crate::elapsed_ms(list_started);
         let records = listing
             .iter()
             .filter(|file| !matches!(file.key.kind, RemoteKind::Attachment | RemoteKind::Devices))
@@ -1787,6 +1860,7 @@ impl Workspace {
         if first_download {
             update_first_download_total(&self.connection, records)?;
         }
+        let register_started = Instant::now();
         let version = |id: &str| {
             let listed = listing
                 .iter()
@@ -1794,15 +1868,20 @@ impl Workspace {
             listed.map(|file| fits(id, file)).transpose()
         };
         let (registry, manifest) = (version(REGISTRY)?, version(MANIFEST)?);
-        let (device_id, device_name) =
-            self.register(remote, &folder, registry.as_deref(), &state)?;
+        let (device_id, device_name) = self.register(remote, folder, registry.as_deref(), state)?;
+        let register_ms = crate::elapsed_ms(register_started);
         // Bytes go up before any record that names them.
-        self.sync_attachment_records(remote, &folder, manifest.as_deref())?;
+        let attach_records_started = Instant::now();
+        self.sync_attachment_records(remote, folder, manifest.as_deref())?;
         if first_download {
             update_first_download_total(&self.connection, records)?;
         }
+        let attachment_records_ms = crate::elapsed_ms(attach_records_started);
+        let expire_started = Instant::now();
         self.expire_attachment_revisions(None, None)?;
-        let uploaded = self.sync_listed(remote, &folder, &device_name, listing, observe)?;
+        let expire_revisions_ms = crate::elapsed_ms(expire_started);
+        let records_started = Instant::now();
+        let uploaded = self.sync_listed(remote, folder, &device_name, listing, observe)?;
         if uploaded > 0 {
             let now: String = self
                 .connection
@@ -1810,7 +1889,7 @@ impl Workspace {
             let known = self.shared_version(REGISTRY)?;
             self.shared_file::<Registry>(
                 remote,
-                &folder,
+                folder,
                 REGISTRY,
                 known.as_deref(),
                 &mut |registry| match registry.devices.get_mut(&device_id) {
@@ -1822,11 +1901,24 @@ impl Workspace {
                 },
             )?;
         }
+        let sync_records_ms = crate::elapsed_ms(records_started);
         // Last, so that a download that fails takes nothing else with it.
+        let attach_downloads_started = Instant::now();
         if state.attachment_download == AttachmentDownload::Automatic {
-            self.download_attachments(remote, &folder)?;
+            self.download_attachments(remote, folder)?;
         }
-        Ok(())
+        let attachment_downloads_ms = crate::elapsed_ms(attach_downloads_started);
+        Ok(SyncRunStats {
+            records,
+            synced,
+            uploaded,
+            list_ms,
+            register_ms,
+            attachment_records_ms,
+            expire_revisions_ms,
+            sync_records_ms,
+            attachment_downloads_ms,
+        })
     }
 
     /// Make sure the registry lists this device under a code no other device

@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, Url};
 use tauri_plugin_updater::{Error, Update, Updater, UpdaterExt};
 
@@ -284,9 +284,15 @@ impl<T> Session<T> {
         Phase::Ready { update: info }
     }
 
-    fn check_failed(&mut self, app: &AppHandle, error_kind: &'static str, error: &str) {
+    fn check_failed(
+        &mut self,
+        app: &AppHandle,
+        error_kind: &'static str,
+        error: &str,
+        elapsed_ms: u64,
+    ) {
         if self.check_error != Some(error_kind) {
-            tracing::warn!(error_kind, error, "update check failed");
+            tracing::warn!(error_kind, error, elapsed_ms, "update check failed");
             self.check_error = Some(error_kind);
         }
         self.finish(app, Phase::CheckFailed);
@@ -512,12 +518,64 @@ fn allows_download(url: &Url) -> bool {
     url.scheme() == "https"
 }
 
+async fn run_download_phase<F, Fut>(
+    version: &str,
+    download: F,
+) -> (tauri_plugin_updater::Result<Vec<u8>>, u64)
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = tauri_plugin_updater::Result<Vec<u8>>>,
+{
+    let started = Instant::now();
+    tracing::info!(version, "update download started");
+    let result = download().await;
+    (result, crate::elapsed_ms(started))
+}
+
+fn record_download_result(
+    download_error: &mut Option<&'static str>,
+    version: &str,
+    result: tauri_plugin_updater::Result<Vec<u8>>,
+    elapsed_ms: u64,
+) -> Result<Vec<u8>, (&'static str, &'static str)> {
+    match result {
+        Ok(bytes) => {
+            tracing::info!(
+                version,
+                bytes = bytes.len(),
+                elapsed_ms,
+                "update downloaded and verified"
+            );
+            *download_error = None;
+            Ok(bytes)
+        }
+        Err(error) => {
+            let (error_kind, message) = download_failure(&error);
+            if *download_error != Some(error_kind) {
+                tracing::warn!(
+                    version,
+                    error_kind,
+                    error = message,
+                    elapsed_ms,
+                    "update download failed"
+                );
+                *download_error = Some(error_kind);
+            } else {
+                tracing::info!(version, error_kind, elapsed_ms, "update download failed");
+            }
+            Err((error_kind, message))
+        }
+    }
+}
+
 async fn check(app: AppHandle, sequence: u64) {
+    let check_started = Instant::now();
     tracing::info!("update check started");
     let result = match updater(&app) {
         Ok(updater) => updater.check().await,
         Err(error) => Err(error),
     };
+    let check_elapsed_ms = crate::elapsed_ms(check_started);
     let updates = app.state::<Updates>();
     let (offer, info) = {
         let mut session = updates.lock();
@@ -531,7 +589,10 @@ async fn check(app: AppHandle, sequence: u64) {
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_secs();
-                tracing::info!("update check found no newer release");
+                tracing::info!(
+                    elapsed_ms = check_elapsed_ms,
+                    "update check found no newer release"
+                );
                 session.check_error = None;
                 session.download_error = None;
                 session.finish(&app, Phase::UpToDate { checked_at });
@@ -539,7 +600,7 @@ async fn check(app: AppHandle, sequence: u64) {
             }
             Err(error) => {
                 let (error_kind, error) = check_failure(&error);
-                session.check_failed(&app, error_kind, error);
+                session.check_failed(&app, error_kind, error, check_elapsed_ms);
                 return;
             }
         };
@@ -549,7 +610,11 @@ async fn check(app: AppHandle, sequence: u64) {
             version: offer.version.clone(),
             upgrades_workspace: upgrades_workspace(&offer.raw_json, ticketd_core::FORMAT_VERSION),
         };
-        tracing::info!(version = %info.version, "update check found newer release");
+        tracing::info!(
+            version = %info.version,
+            elapsed_ms = check_elapsed_ms,
+            "update check found newer release"
+        );
         if session.ready.as_ref().is_some_and(|ready| {
             !semver::Version::parse(&offer.version)
                 .ok()
@@ -561,7 +626,11 @@ async fn check(app: AppHandle, sequence: u64) {
             return;
         }
         if !can_install() {
-            tracing::info!(version = %info.version, "update requires manual installation");
+            tracing::info!(
+                version = %info.version,
+                elapsed_ms = check_elapsed_ms,
+                "update requires manual installation"
+            );
             session.finish(&app, Phase::ManualInstall { update: info });
             return;
         }
@@ -576,59 +645,63 @@ async fn check(app: AppHandle, sequence: u64) {
     };
 
     let progress = Mutex::new(DownloadProgress::new(DOWNLOAD_PROGRESS_INTERVAL));
-    let result = if allows_download(&offer.download_url) {
-        offer
-            .download(
-                |chunk_length, content_length| {
-                    let next = progress
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .on_chunk(chunk_length, content_length, std::time::Instant::now());
-                    if let Some(percent) = next {
-                        let mut session = updates.lock();
-                        if session.report_download_progress(sequence, percent) {
-                            session.publish(&app);
+    let (result, elapsed_ms) = run_download_phase(&info.version, || async {
+        if allows_download(&offer.download_url) {
+            offer
+                .download(
+                    |chunk_length, content_length| {
+                        let next = progress
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .on_chunk(chunk_length, content_length, std::time::Instant::now());
+                        if let Some(percent) = next {
+                            let mut session = updates.lock();
+                            if session.report_download_progress(sequence, percent) {
+                                session.publish(&app);
+                            }
                         }
-                    }
-                },
-                || {
-                    let next = progress
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .finish();
-                    if let Some(percent) = next {
-                        let mut session = updates.lock();
-                        if session.report_download_progress(sequence, percent) {
-                            session.publish(&app);
+                    },
+                    || {
+                        let next = progress
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .finish();
+                        if let Some(percent) = next {
+                            let mut session = updates.lock();
+                            if session.report_download_progress(sequence, percent) {
+                                session.publish(&app);
+                            }
                         }
-                    }
-                },
-            )
-            .await
-    } else {
-        Err(Error::InsecureTransportProtocol)
-    };
+                    },
+                )
+                .await
+        } else {
+            Err(Error::InsecureTransportProtocol)
+        }
+    })
+    .await;
     let mut session = updates.lock();
     if session.sequence != sequence {
+        tracing::info!(
+            version = %info.version,
+            elapsed_ms,
+            succeeded = result.is_ok(),
+            "update download superseded"
+        );
         return;
     }
-    let phase = match result {
-        Ok(bytes) => {
-            tracing::info!(version = %info.version, bytes = bytes.len(), "update downloaded and verified");
-            session.complete_download_ready(offer, bytes, info)
-        }
-        Err(error) => {
-            let (error_kind, error) = download_failure(&error);
-            if session.download_error != Some(error_kind) {
-                tracing::warn!(version = %info.version, error_kind, error, "update download failed");
-                session.download_error = Some(error_kind);
-            }
-            Phase::DownloadFailed {
-                update: info,
-                error,
-                verification_failed: error_kind == "signature",
-            }
-        }
+    let phase = match record_download_result(
+        &mut session.download_error,
+        &info.version,
+        result,
+        elapsed_ms,
+    ) {
+        Ok(bytes) => session.complete_download_ready(offer, bytes, info),
+        Err((error_kind, error)) => Phase::DownloadFailed {
+            update: info,
+            error,
+            verification_failed: error_kind == "signature",
+        },
     };
     session.finish(&app, phase);
 }
@@ -700,16 +773,25 @@ pub async fn updates_restart_details(app: AppHandle, version: String) -> Result<
         .map_err(|error| error.to_string())
 }
 
+fn request_restart_with(version: &str, elapsed_ms: u64, request: impl FnOnce()) {
+    tracing::info!(version, elapsed_ms, "update restart requested");
+    request();
+}
+
 #[tauri::command]
 pub async fn updates_install(app: AppHandle, version: String) -> Result<(), String> {
+    let started = Instant::now();
     let install_app = app.clone();
+    let install_version = version.clone();
     let result =
-        tauri::async_runtime::spawn_blocking(move || install(&install_app, Some(&version)))
+        tauri::async_runtime::spawn_blocking(move || install(&install_app, Some(&install_version)))
             .await
             .map_err(|error| error.to_string())?;
     result?;
     #[cfg(not(target_os = "windows"))]
-    app.request_restart();
+    request_restart_with(&version, crate::elapsed_ms(started), || {
+        app.request_restart();
+    });
     Ok(())
 }
 
@@ -744,6 +826,24 @@ pub fn install_in_progress(app: &AppHandle) -> bool {
         .is_some_and(|updates| updates.lock().installing)
 }
 
+fn run_installer_handoff(
+    version: &str,
+    restart: bool,
+    handoff: impl FnOnce() -> tauri_plugin_updater::Result<()>,
+) -> tauri_plugin_updater::Result<()> {
+    let started = Instant::now();
+    tracing::info!(version, restart, "update installer handoff started");
+    let result = handoff();
+    tracing::info!(
+        version,
+        restart,
+        elapsed_ms = crate::elapsed_ms(started),
+        succeeded = result.is_ok(),
+        "update installer handoff finished"
+    );
+    result
+}
+
 fn install(app: &AppHandle, requested_version: Option<&str>) -> Result<(), String> {
     let updates = app.state::<Updates>();
     run_install_with(
@@ -754,6 +854,7 @@ fn install(app: &AppHandle, requested_version: Option<&str>) -> Result<(), Strin
         || crate::chat_commands::shutdown(app),
         || crate::chat_commands::cancel_shutdown(app),
         |ready, restart| {
+            let started = Instant::now();
             #[cfg(windows)]
             let result = install_windows(ready, restart);
             #[cfg(not(windows))]
@@ -767,6 +868,7 @@ fn install(app: &AppHandle, requested_version: Option<&str>) -> Result<(), Strin
                     version = %ready.info.version,
                     error_kind,
                     error = summary,
+                    elapsed_ms = crate::elapsed_ms(started),
                     "update install failed"
                 );
                 match error {
@@ -850,10 +952,15 @@ fn run_install_with<T>(
     }
 
     let version = ready.info.version.as_str();
+    let install_started = Instant::now();
     tracing::info!(version, "update install started");
     match run_installer(&ready, restart) {
         Ok(()) => {
-            tracing::info!(version, "update installed");
+            tracing::info!(
+                version,
+                elapsed_ms = crate::elapsed_ms(install_started),
+                "update installed"
+            );
             Ok(true)
         }
         Err(message) => {
@@ -916,11 +1023,13 @@ fn install_failure(error: &Error) -> (&'static str, &'static str) {
 fn install_windows(ready: &ReadyUpdate, restart: bool) -> tauri_plugin_updater::Result<()> {
     // The plugin exits directly after handing off to MSI. Restart now already
     // drained Chats in `install` before publishing `Phase::Installing`.
-    ready
-        .offer
-        .clone()
-        .restart_after_install(restart)
-        .install(&ready.bytes)
+    run_installer_handoff(&ready.info.version, restart, || {
+        ready
+            .offer
+            .clone()
+            .restart_after_install(restart)
+            .install(&ready.bytes)
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -940,26 +1049,30 @@ fn can_install() -> bool {
 
 #[cfg(target_os = "linux")]
 fn install_package(ready: &ReadyUpdate) -> tauri_plugin_updater::Result<()> {
-    // The plugin's Linux installer falls back to sudo (including after an
-    // admin prompt is cancelled). Only the system admin prompt is used here.
-    ready.offer.verify(&ready.bytes)?;
-    let directory = tempfile::tempdir()?;
-    let package = directory.path().join("ticketd.deb");
-    std::fs::write(&package, &ready.bytes)?;
-    let status = std::process::Command::new(PKEXEC)
-        .args([DPKG, "-i"])
-        .arg(&package)
-        .status()?;
-    match status.code() {
-        Some(0) => Ok(()),
-        Some(126 | 127) => Err(Error::AuthenticationFailed),
-        _ => Err(Error::DebInstallFailed),
-    }
+    run_installer_handoff(&ready.info.version, false, || {
+        // The plugin's Linux installer falls back to sudo (including after an
+        // admin prompt is cancelled). Only the system admin prompt is used here.
+        ready.offer.verify(&ready.bytes)?;
+        let directory = tempfile::tempdir()?;
+        let package = directory.path().join("ticketd.deb");
+        std::fs::write(&package, &ready.bytes)?;
+        let status = std::process::Command::new(PKEXEC)
+            .args([DPKG, "-i"])
+            .arg(&package)
+            .status()?;
+        match status.code() {
+            Some(0) => Ok(()),
+            Some(126 | 127) => Err(Error::AuthenticationFailed),
+            _ => Err(Error::DebInstallFailed),
+        }
+    })
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 fn install_package(ready: &ReadyUpdate) -> tauri_plugin_updater::Result<()> {
-    ready.offer.install(&ready.bytes)
+    run_installer_handoff(&ready.info.version, false, || {
+        ready.offer.install(&ready.bytes)
+    })
 }
 
 #[cfg(test)]
@@ -1073,6 +1186,163 @@ mod tests {
             check_error: None,
             download_error: None,
         })
+    }
+
+    #[test]
+    fn download_and_installer_handoff_log_phase_timings_without_urls_or_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = ticketd_diagnostics::DesktopLogs::open(dir.path(), Default::default());
+        let ok_info = sample_info("0.3.0", false);
+        let ok_session = test_session(
+            Phase::Ready {
+                update: ok_info.clone(),
+            },
+            Some(ReadyUpdate {
+                offer: (),
+                bytes: vec![1, 2, 3],
+                info: ok_info,
+            }),
+        );
+        let fail_info = sample_info("0.3.1", false);
+        let fail_session = test_session(
+            Phase::Ready {
+                update: fail_info.clone(),
+            },
+            Some(ReadyUpdate {
+                offer: (),
+                bytes: vec![1, 2, 3],
+                info: fail_info,
+            }),
+        );
+
+        logs.with_default(|| {
+            let mut download_error = None;
+            let (ok_bytes, elapsed_ms) =
+                tauri::async_runtime::block_on(run_download_phase("0.3.0", || async {
+                    Ok(vec![1u8; 64])
+                }));
+            assert_eq!(
+                record_download_result(&mut download_error, "0.3.0", ok_bytes, elapsed_ms)
+                    .map(|bytes| bytes.len()),
+                Ok(64)
+            );
+
+            let (err_bytes, err_ms) =
+                tauri::async_runtime::block_on(run_download_phase("0.3.1", || async {
+                    Err(Error::InsecureTransportProtocol)
+                }));
+            assert!(
+                record_download_result(&mut download_error, "0.3.1", err_bytes, err_ms).is_err()
+            );
+
+            let ok = run_install_with(
+                &ok_session,
+                Some("0.3.0"),
+                "macos",
+                |_| {},
+                || {},
+                || {},
+                |ready, restart| {
+                    run_installer_handoff(&ready.info.version, restart, || Ok(()))
+                        .map_err(|error| error.to_string())
+                },
+            );
+            assert_eq!(ok, Ok(true));
+            request_restart_with("0.3.0", 15, || {});
+
+            let failed = run_install_with(
+                &fail_session,
+                Some("0.3.1"),
+                "macos",
+                |_| {},
+                || {},
+                || {},
+                |ready, restart| {
+                    let started = Instant::now();
+                    run_installer_handoff(&ready.info.version, restart, || {
+                        Err(Error::AuthenticationFailed)
+                    })
+                    .map_err(|error| {
+                        let (error_kind, summary) = install_failure(&error);
+                        tracing::warn!(
+                            version = %ready.info.version,
+                            error_kind,
+                            error = summary,
+                            elapsed_ms = crate::elapsed_ms(started),
+                            "update install failed"
+                        );
+                        error.to_string()
+                    })
+                },
+            );
+            assert!(failed.is_err());
+        });
+
+        let mut lines = Vec::new();
+        for entry in std::fs::read_dir(dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    lines.push(serde_json::from_str::<serde_json::Value>(line).unwrap());
+                }
+            }
+        }
+        for line in &lines {
+            assert!(!line.to_string().contains("https://"));
+        }
+
+        assert!(
+            lines
+                .iter()
+                .any(|l| { l["message"] == "update download started" && l["version"] == "0.3.0" })
+        );
+        let downloaded = lines
+            .iter()
+            .find(|l| l["message"] == "update downloaded and verified")
+            .expect("downloaded event");
+        assert_eq!(downloaded["bytes"], 64);
+        assert!(downloaded["elapsed_ms"].is_u64());
+
+        let download_failed = lines
+            .iter()
+            .find(|l| l["message"] == "update download failed")
+            .expect("download failed event");
+        assert_eq!(download_failed["error_kind"], "insecure_url");
+        assert!(download_failed["elapsed_ms"].is_u64());
+
+        let handoff_started = lines
+            .iter()
+            .find(|l| l["message"] == "update installer handoff started" && l["version"] == "0.3.0")
+            .expect("handoff started");
+        assert_eq!(handoff_started["restart"], true);
+
+        let handoff_finished = lines
+            .iter()
+            .find(|l| {
+                l["message"] == "update installer handoff finished" && l["version"] == "0.3.0"
+            })
+            .expect("handoff finished");
+        assert_eq!(handoff_finished["succeeded"], true);
+        assert!(handoff_finished["elapsed_ms"].is_u64());
+
+        let installed = lines
+            .iter()
+            .find(|l| l["message"] == "update installed" && l["version"] == "0.3.0")
+            .expect("installed event");
+        assert!(installed["elapsed_ms"].is_u64());
+
+        let restart = lines
+            .iter()
+            .find(|l| l["message"] == "update restart requested" && l["version"] == "0.3.0")
+            .expect("restart requested");
+        assert_eq!(restart["elapsed_ms"], 15);
+
+        let install_failed = lines
+            .iter()
+            .find(|l| l["message"] == "update install failed" && l["version"] == "0.3.1")
+            .expect("install failed");
+        assert_eq!(install_failed["error_kind"], "authentication");
+        assert!(install_failed["elapsed_ms"].is_u64());
     }
 
     #[test]
