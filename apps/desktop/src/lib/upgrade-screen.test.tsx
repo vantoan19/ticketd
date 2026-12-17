@@ -103,6 +103,36 @@ test("an upgrade that finishes within 300 ms never shows the screen", async () =
   expect(screen.getByText("App content")).toBeTruthy();
 });
 
+test("preparing backup shows Preparing backup with a spinner inside step 1 instead of 0%, then shows percent", async () => {
+  await start();
+  await send({ revision: 2, state: "needs_upgrade" }, 300);
+  expect(screen.getByText("Preparing backup…")).toBeTruthy();
+  expect(screen.queryByText("0%")).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+
+  await send({ revision: 3, state: "preparing_backup" });
+  expect(screen.getByRole("status").textContent).toContain(
+    "Upgrading your workspace",
+  );
+  expect(screen.getByText("Preparing backup…")).toBeTruthy();
+  expect(screen.queryByText("0%")).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  const first = screen.getByText("Back up your workspace").closest("li");
+  expect(first?.getAttribute("aria-current")).toBe("step");
+  expect(first?.querySelector(".chat-spin")).toBeTruthy();
+  const second = screen.getByText("Upgrade your workspace").closest("li");
+  expect(second?.getAttribute("data-state")).toBeNull();
+
+  await send({ revision: 4, state: "backing_up", percent: 25 });
+  expect(screen.queryByText("Preparing backup…")).toBeNull();
+  expect(
+    screen
+      .getByRole("progressbar", { name: "Backup progress" })
+      .getAttribute("aria-valuenow"),
+  ).toBe("25");
+  expect(screen.getByText("25%")).toBeTruthy();
+});
+
 test("backing up shows step 1 with its percent, and replaces the app", async () => {
   await start();
   await send({ revision: 2, state: "backing_up", percent: 42 }, 300);
@@ -223,6 +253,30 @@ test("a failed backup names the workspace file and the full disk", async () => {
   expect(screen.getByText("up.db")).toBeTruthy();
   expect(screen.queryByText("ticketd can't open this workspace")).toBeNull();
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+test("a failed backup from a locked upload names the blocking upload/process and offers Retry", async () => {
+  startupFails = true;
+  await start();
+  await send({
+    revision: 2,
+    state: "failed",
+    failure: {
+      code: "workspace_locked",
+      message:
+        "backup or restore failed: cannot create a pre-migration backup for up.db: another ticketd upload or process is holding the attachment upload lock",
+    },
+    backup_path: null,
+  });
+  expect(screen.getByText("Couldn't back up your workspace")).toBeTruthy();
+  expect(
+    screen.getByText(/Another ticketd upload or process is holding the lock/),
+  ).toBeTruthy();
+  expect(screen.getByText("up.db")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByText(/attachment upload lock/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(screen.getByText(/attachment upload lock/)).toBeTruthy();
 });
 
 test("a startup failure with no upgrade involved still shows the recovery screen", async () => {

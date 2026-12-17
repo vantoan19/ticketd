@@ -96,7 +96,7 @@ impl Error {
                 kind if kind.is_workspace() => kind,
                 _ => FailureKind::Failed,
             },
-            Self::RestoreLock { .. } => FailureKind::WorkspaceLocked,
+            Self::RestoreLock { .. } | Self::UploadLock { .. } => FailureKind::WorkspaceLocked,
             Self::InstalledWorkspaceUnavailable { .. } => {
                 FailureKind::InstalledWorkspaceUnavailable
             }
@@ -318,6 +318,16 @@ mod tests {
         assert_eq!(
             Error::Backup("timed out".into()).kind(),
             FailureKind::Failed
+        );
+        // Contention on `.uploads.lock` during pre-migration backup reports `workspace_locked`.
+        let upload_locked = failed(Error::UploadLock {
+            source: std::io::ErrorKind::WouldBlock.into(),
+        });
+        assert_eq!(upload_locked.kind(), FailureKind::WorkspaceLocked);
+        assert_eq!(upload_locked.kind().code(), "workspace_locked");
+        assert!(
+            upload_locked.to_string().to_lowercase().contains("upload"),
+            "{upload_locked}"
         );
     }
 
