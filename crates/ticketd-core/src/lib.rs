@@ -381,10 +381,7 @@ pub enum Error {
     Backup(String),
     /// The copy saved before a format migration could not be made, so nothing was migrated.
     /// Shared (`Arc`) so a session can keep the failure for callers queued behind it.
-    #[error(
-        "backup or restore failed: cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry",
-        workspace.display()
-    )]
+    #[error("{}", pre_migration_backup_message(.workspace, .source))]
     PreMigrationBackup {
         workspace: std::path::PathBuf,
         #[source]
@@ -401,6 +398,13 @@ pub enum Error {
         "backup or restore failed: workspace is in use; close other ticketd operations and retry: {source}"
     )]
     RestoreLock {
+        #[source]
+        source: std::io::Error,
+    },
+    #[error(
+        "another ticketd upload or process is holding the attachment upload lock; wait for it to finish and retry: {source}"
+    )]
+    UploadLock {
         #[source]
         source: std::io::Error,
     },
@@ -829,6 +833,20 @@ fn external_status_message(
     }
 }
 
+fn pre_migration_backup_message(workspace: &Path, source: &Error) -> String {
+    if matches!(source, Error::UploadLock { .. } | Error::RestoreLock { .. }) {
+        format!(
+            "backup or restore failed: cannot create a pre-migration backup for {}: {source}",
+            workspace.display()
+        )
+    } else {
+        format!(
+            "backup or restore failed: cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry",
+            workspace.display()
+        )
+    }
+}
+
 /// How long an open waits for exclusive use while others merely have the
 /// Workspace open: they may keep it open for as long as they run.
 const OPEN_WORKSPACES_WAIT: Duration = Duration::from_secs(10);
@@ -836,6 +854,9 @@ const OPEN_WORKSPACES_WAIT: Duration = Duration::from_secs(10);
 /// at work and will finish (the lock is freed if its process dies), and a
 /// migration on a busy machine has taken longer than ten seconds.
 const MIGRATION_WAIT: Duration = Duration::from_secs(600);
+/// Provisional bound on waiting for `.uploads.lock` before starting a pre-migration
+/// backup, so a hung upload does not stall startup indefinitely.
+pub(crate) const UPLOAD_LOCK_WAIT: Duration = Duration::from_secs(30);
 
 pub(crate) fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
@@ -935,6 +956,8 @@ fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
 pub enum UpgradeState {
     /// The format is older than this version's, so a backup and an upgrade will run.
     NeedsUpgrade,
+    /// Waiting for attachment uploads to finish and counting files before copying begins.
+    PreparingBackup,
     /// Saving the backup made before the upgrade; `percent` is whole numbers, 0 to 100.
     BackingUp {
         percent: u8,
@@ -966,6 +989,7 @@ impl Workspace {
             path.as_ref(),
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             true,
             None,
             &MigrationGuard::from_environment(),
@@ -981,6 +1005,7 @@ impl Workspace {
             path.as_ref(),
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             true,
             Some(observer),
             &MigrationGuard::from_environment(),
@@ -1001,6 +1026,7 @@ impl Workspace {
             path,
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             false,
             None,
             migration_guard,
@@ -1026,8 +1052,30 @@ impl Workspace {
             path.as_ref(),
             open_workspaces,
             migration,
+            UPLOAD_LOCK_WAIT,
             true,
             None,
+            &MigrationGuard::from_environment(),
+        )
+    }
+
+    /// [`Workspace::open_observed`] with custom lock waits, so tests can observe
+    /// bounded pre-backup lock contention without waiting 30 seconds.
+    #[cfg(feature = "test-lock-waits")]
+    pub fn open_observed_with_lock_waits(
+        path: impl AsRef<Path>,
+        open_workspaces: Duration,
+        migration: Duration,
+        upload_lock: Duration,
+        observer: &dyn Fn(UpgradeState),
+    ) -> Result<Self, Error> {
+        Self::open_within(
+            path.as_ref(),
+            open_workspaces,
+            migration,
+            upload_lock,
+            true,
+            Some(observer),
             &MigrationGuard::from_environment(),
         )
     }
@@ -1036,6 +1084,7 @@ impl Workspace {
         path: &Path,
         open_workspaces_wait: Duration,
         migration_wait: Duration,
+        upload_lock_wait: Duration,
         create: bool,
         observer: Option<&dyn Fn(UpgradeState)>,
         migration_guard: &MigrationGuard,
@@ -1257,8 +1306,8 @@ impl Workspace {
                 }
                 let backup = if version > 0 {
                     Some(
-                        Self::migration_backup(&connection, path, &|percent| {
-                            tell(UpgradeState::BackingUp { percent });
+                        Self::migration_backup(&connection, path, upload_lock_wait, &|state| {
+                            tell(state)
                         })
                         .map_err(|source| Error::PreMigrationBackup {
                             workspace: path.to_path_buf(),
