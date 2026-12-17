@@ -321,7 +321,7 @@ mod tests {
     use crate::{
         InstructionTopic, LibraryTagFilter, WriteRequest, WriteResult,
         document_links::query_plan_tests::{
-            QueryPlanReport, inspect_query_plans, seed_query_plan_fixture,
+            PLANS_PK_SEARCH, QueryPlanReport, inspect_query_plans, seed_query_plan_fixture,
         },
     };
 
@@ -374,7 +374,7 @@ mod tests {
                 .iter()
                 .any(|row| row.id == fixture.finished_doc_id)
         );
-        assert_classified_page_plan("finished_documents_page", &finished_plan);
+        assert_classified_page_plan("finished_documents_page", &finished_plan, 3, true);
 
         let (unlinked_rows, unlinked_plan) = inspect_query_plans(&fixture.workspace, |ws| {
             ws.unlinked_documents_page(50, 0, false)
@@ -382,7 +382,7 @@ mod tests {
         .unwrap();
         assert_eq!(unlinked_rows.len(), 1);
         assert_eq!(unlinked_rows[0].id, fixture.unlinked_doc_id);
-        assert_classified_page_plan("unlinked_documents_page", &unlinked_plan);
+        assert_classified_page_plan("unlinked_documents_page", &unlinked_plan, 2, false);
 
         let (by_title_rows, by_title_plan) = inspect_query_plans(&fixture.workspace, |ws| {
             ws.documents_by_title_page(50, 0, false)
@@ -408,28 +408,23 @@ mod tests {
             "tickets_recent",
             "SCAN context_mentions",
             "SCAN ticket_documents",
+            "SCAN m USING",
+            "SCAN td",
         ] {
             report.assert_detail_absent_in_both_phases(forbidden);
         }
         report.assert_no_ticket_scan(label, |_| true);
-        report.assert_matching_statements(
+        report.assert_target_first_branches(
             &format!("{label} CLASSIFIED"),
             |sql| sql.contains("open_ticket"),
-            &[
-                "ticket_documents_by_document",
-                "sqlite_autoindex_tickets_1",
-                "sqlite_autoindex_plans_1",
-            ],
-            &[],
-            &[],
+            3,
         );
-        report.assert_matching_statements_use_any_detail(
-            &format!("{label} CLASSIFIED covering context_mentions"),
+        report.assert_matching_statements(
+            &format!("{label} CLASSIFIED plans"),
             |sql| sql.contains("open_ticket"),
-            &[
-                "COVERING INDEX context_mentions_target",
-                "COVERING INDEX context_mentions_reverse_full",
-            ],
+            &[PLANS_PK_SEARCH],
+            &[],
+            &[],
         );
         report.assert_target_first_document_tickets_plan(&format!("{label} hydration"), |sql| {
             sql.contains("FROM documents d WHERE d.id IN (SELECT value FROM json_each")
@@ -439,13 +434,23 @@ mod tests {
         });
     }
 
-    fn assert_classified_page_plan(label: &str, report: &QueryPlanReport) {
-        report.assert_target_first_document_tickets_plan(label, |sql| sql.contains("open_ticket"));
+    fn assert_classified_page_plan(
+        label: &str,
+        report: &QueryPlanReport,
+        min_branches: usize,
+        require_plan_lookup: bool,
+    ) {
+        report.assert_target_first_branches(label, |sql| sql.contains("open_ticket"), min_branches);
+        let required: &[&str] = if require_plan_lookup {
+            &[PLANS_PK_SEARCH]
+        } else {
+            &[]
+        };
         report.assert_matching_statements(
             label,
             |sql| sql.contains("open_ticket"),
-            &["sqlite_autoindex_plans_1"],
-            &[],
+            required,
+            &["SCAN td", "SCAN m USING"],
             &[],
         );
     }

@@ -11,26 +11,63 @@ use ticketd_core::{
     Plan, Project, Status, Ticket, TicketPatch, Workspace, WriteRequest, WriteResult,
 };
 
-/// Timestamps have millisecond resolution; pausing keeps creation and update order strict.
+/// Timestamps have millisecond resolution on Linux/macOS and ~15.6 ms ticks on Windows
+/// (`GetSystemTimeAsFileTime`); sleep past a Windows tick and verify SQLite's `'now'` clock
+/// advances when strict Document order is required.
 fn tick() {
-    sleep(Duration::from_millis(5));
+    sleep(Duration::from_millis(20));
+}
+
+#[derive(Default)]
+struct DocClock {
+    last_updated_at: Option<String>,
+}
+
+impl DocClock {
+    fn ensure_strict_order(&mut self, workspace: &mut Workspace, mut doc: Document) -> Document {
+        if let Some(prev) = self.last_updated_at.as_deref() {
+            let mut attempts = 0usize;
+            while doc.updated_at.as_str() <= prev {
+                assert!(
+                    attempts < 200,
+                    "SQLite clock did not advance past `{prev}` (still `{}`)",
+                    doc.updated_at
+                );
+                tick();
+                doc = workspace
+                    .change_document(
+                        &doc.id,
+                        DocumentPatch {
+                            body: Some(doc.body.clone()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                attempts += 1;
+            }
+        }
+        self.last_updated_at = Some(doc.updated_at.clone());
+        doc
+    }
 }
 
 fn create_doc(
     workspace: &mut Workspace,
+    clock: &mut DocClock,
     title: Option<&str>,
     summary: Option<&str>,
     body: &str,
 ) -> Document {
     tick();
-    workspace
+    let doc = workspace
         .create_document_with_summary(title, summary, body)
-        .unwrap()
+        .unwrap();
+    clock.ensure_strict_order(workspace, doc)
 }
 
-fn patch_doc(workspace: &mut Workspace, id: &str, body: &str) -> Document {
+fn patch_doc(workspace: &mut Workspace, clock: &mut DocClock, id: &str, body: &str) -> Document {
     tick();
-    workspace
+    let doc = workspace
         .change_document(
             id,
             DocumentPatch {
@@ -38,7 +75,8 @@ fn patch_doc(workspace: &mut Workspace, id: &str, body: &str) -> Document {
                 ..Default::default()
             },
         )
-        .unwrap()
+        .unwrap();
+    clock.ensure_strict_order(workspace, doc)
 }
 
 fn open_doc(workspace: &mut Workspace, id: &str) -> Document {
@@ -276,93 +314,110 @@ impl ParityFixture {
         let plan_beta = workspace.create_plan("Beta Plan").unwrap();
         let plan_archived = workspace.create_plan("Shipped Plan").unwrap();
 
-        // Create Documents in deterministic timestamp order using `tick()`.
+        // Create Documents in deterministic SQLite timestamp order using `DocClock`.
+        let mut clock = DocClock::default();
         let doc_plan_alpha_only = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Alpha notes"),
             None,
             "Alpha plan notes.",
         );
         let mut doc_plan_beta_spec = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Beta spec"),
             Some("Primary checkout specification"),
             "Checkout specification details.",
         );
         let doc_plan_beta_non_spec = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Beta non-spec"),
             None,
             "Shared across plans.",
         );
         let doc_plan_beta_newer = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Beta addendum"),
             None,
             "Newer addendum for beta.",
         );
+        assert!(doc_plan_beta_newer.updated_at > doc_plan_beta_non_spec.updated_at);
         let mut doc_archived_spec_open_ticket = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Legacy spec with open ticket"),
             None,
             "Old plan spec picked up by active work.",
         );
         let doc_archived_only = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Shipped plan doc"),
             None,
             "Belongs only to archived plan and done ticket.",
         );
         let mut doc_finished_done = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Done ticket doc"),
             None,
             "Closed by done ticket.",
         );
         let doc_finished_canceled = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Canceled ticket doc"),
             None,
             "Mentioned only by canceled ticket.",
         );
         let mut doc_explicit_open = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Explicit open doc"),
             None,
             "Attached explicitly to in-progress ticket.",
         );
         let mut doc_mention_open = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Mention open doc"),
             None,
             "Initial placeholder.",
         );
         let doc_overlap = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Overlapping doc"),
             None,
             "Linked by both mention and explicit.",
         );
         let doc_only_trashed_ticket = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Trashed ticket only"),
             None,
             "Only linked to a trashed ticket.",
         );
         let mut doc_unlinked_target = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Unlinked target"),
             None,
             "Initial unlinked target.",
         );
         let mut doc_unlinked_mentioner = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Unlinked doc mentioner"),
             None,
             "Initial mentioner.",
         );
         let mut doc_trashed = create_doc(
             &mut workspace,
+            &mut clock,
             Some("Trashed pinned doc"),
             None,
             "Body with trashed file.",
@@ -380,6 +435,7 @@ impl ParityFixture {
         else {
             panic!("expected workspace topic document");
         };
+        let doc_ws_topic = clock.ensure_strict_order(&mut workspace, doc_ws_topic);
         tick();
         let doc_proj_active_instr = workspace
             .create_project_topic_instructions(
@@ -389,6 +445,8 @@ impl ParityFixture {
                 InstructionMode::Append,
             )
             .unwrap();
+        let doc_proj_active_instr =
+            clock.ensure_strict_order(&mut workspace, doc_proj_active_instr);
         tick();
         let doc_proj_archived_instr = workspace
             .create_project_topic_instructions(
@@ -398,6 +456,8 @@ impl ParityFixture {
                 InstructionMode::Append,
             )
             .unwrap();
+        let doc_proj_archived_instr =
+            clock.ensure_strict_order(&mut workspace, doc_proj_archived_instr);
 
         // Create Tickets T-KQ1 .. T-KQ7; T-KQ8 will be the forward numeric reference target.
         let mut t_plan_alpha = workspace.create_ticket("Alpha plan ticket").unwrap(); // T-KQ1
@@ -410,11 +470,12 @@ impl ParityFixture {
 
         let forward_ref = "T-KQ8";
 
-        // Update Document bodies & attachments (separated by `tick()` for strict timestamp ordering).
+        // Update Document bodies & attachments (verified by `DocClock` for strict timestamp order).
         let file_trashed_doc = import_file(&mut workspace, "trashed-shot.png", b"trashed");
         let trashed_uri = workspace.attachment_uri(&file_trashed_doc.id).unwrap();
         doc_trashed = patch_doc(
             &mut workspace,
+            &mut clock,
             &doc_trashed.id,
             &format!("Body with [Trashed file]({trashed_uri})."),
         );
@@ -423,6 +484,7 @@ impl ParityFixture {
         let finished_uri = workspace.attachment_uri(&file_finished_doc.id).unwrap();
         doc_finished_done = patch_doc(
             &mut workspace,
+            &mut clock,
             &doc_finished_done.id,
             &format!("Closed by done ticket.\n\n[Finished file]({finished_uri})"),
         );
@@ -434,6 +496,7 @@ impl ParityFixture {
             .unwrap();
         doc_archived_spec_open_ticket = patch_doc(
             &mut workspace,
+            &mut clock,
             &doc_archived_spec_open_ticket.id,
             &format!(
                 "Old plan spec picked up by active work.\n\n[Legacy file]({archived_spec_uri})"
@@ -446,6 +509,7 @@ impl ParityFixture {
             .unwrap();
         doc_explicit_open = patch_doc(
             &mut workspace,
+            &mut clock,
             &doc_explicit_open.id,
             &format!(
                 "Attached explicitly to in-progress ticket.\n\n[Explicit file]({explicit_uri})"
@@ -456,6 +520,7 @@ impl ParityFixture {
         let mention_uri = workspace.attachment_uri(&file_open_mention_doc.id).unwrap();
         doc_mention_open = patch_doc(
             &mut workspace,
+            &mut clock,
             &doc_mention_open.id,
             &format!("Wait for {forward_ref} before shipping.\n\n[Mention file]({mention_uri})"),
         );
@@ -464,17 +529,21 @@ impl ParityFixture {
         let spec_uri = workspace.attachment_uri(&file_plan_spec.id).unwrap();
         doc_plan_beta_spec = patch_doc(
             &mut workspace,
+            &mut clock,
             &doc_plan_beta_spec.id,
             &format!("Checkout specification details.\n\n[Spec diagram]({spec_uri})"),
         );
+        assert!(doc_plan_beta_spec.updated_at > doc_plan_beta_newer.updated_at);
 
         doc_unlinked_target = patch_doc(
             &mut workspace,
+            &mut clock,
             &doc_unlinked_target.id,
             &format!("Plain reference to {}.", t_in_progress.reference),
         );
         doc_unlinked_mentioner = patch_doc(
             &mut workspace,
+            &mut clock,
             &doc_unlinked_mentioner.id,
             &format!(
                 "Doc to doc: [Unlinked target](ticketd://document/{}) and [Overlap](ticketd://document/{}) and [Trashed](ticketd://document/{}).",
@@ -493,9 +562,10 @@ impl ParityFixture {
                 None,
             )
             .unwrap();
-        let doc_act_unkept = workspace
+        let doc = workspace
             .show_document(&act_unkept.supporting_document_id.unwrap())
             .unwrap();
+        let doc_act_unkept = clock.ensure_strict_order(&mut workspace, doc);
 
         tick();
         let act_kept = workspace
@@ -507,9 +577,10 @@ impl ParityFixture {
                 None,
             )
             .unwrap();
-        let doc_act_kept = workspace
+        let doc = workspace
             .keep_document(&act_kept.supporting_document_id.unwrap())
             .unwrap();
+        let doc_act_kept = clock.ensure_strict_order(&mut workspace, doc);
 
         tick();
         let plan_upd_unkept = workspace
@@ -521,9 +592,10 @@ impl ParityFixture {
                 None,
             )
             .unwrap();
-        let doc_plan_upd_unkept = workspace
+        let doc = workspace
             .show_document(&plan_upd_unkept.supporting_document_id.unwrap())
             .unwrap();
+        let doc_plan_upd_unkept = clock.ensure_strict_order(&mut workspace, doc);
 
         tick();
         let plan_upd_kept = workspace
@@ -535,9 +607,10 @@ impl ParityFixture {
                 None,
             )
             .unwrap();
-        let doc_plan_upd_kept = workspace
+        let doc = workspace
             .keep_document(&plan_upd_kept.supporting_document_id.unwrap())
             .unwrap();
+        let doc_plan_upd_kept = clock.ensure_strict_order(&mut workspace, doc);
 
         // Re-open `doc_plan_alpha_only` so recent order tests `o.sequence DESC` diverging from `updated_at`.
         let doc_plan_alpha_only = open_doc(&mut workspace, &doc_plan_alpha_only.id);

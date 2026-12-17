@@ -676,11 +676,21 @@ pub(crate) mod query_plan_tests {
 
     use rusqlite::{
         Connection,
-        backup::Backup,
+        backup::{Backup, StepResult},
         trace::{TraceEvent, TraceEventCodes},
     };
 
     use crate::{Error, Workspace};
+
+    pub(crate) const TICKET_DOCUMENTS_TARGET_SEARCH: &str =
+        "SEARCH td USING COVERING INDEX ticket_documents_by_document (document_id=?)";
+    pub(crate) const CONTEXT_MENTIONS_TARGET_SEARCHES: &[&str] = &[
+        "SEARCH m USING COVERING INDEX context_mentions_target (target_id=?)",
+        "SEARCH m USING COVERING INDEX context_mentions_reverse_full (target_id=?)",
+    ];
+    pub(crate) const TICKETS_PK_SEARCH: &str =
+        "SEARCH t USING INDEX sqlite_autoindex_tickets_1 (id=?)";
+    pub(crate) const PLANS_PK_SEARCH: &str = "SEARCH p USING INDEX sqlite_autoindex_plans_1 (id=?)";
 
     thread_local! {
         static TRACED_SELECTS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
@@ -765,7 +775,12 @@ pub(crate) mod query_plan_tests {
         let mut copy = Connection::open_in_memory()?;
         {
             let backup = Backup::new(source, &mut copy)?;
-            backup.step(-1)?;
+            let step = backup.step(-1)?;
+            if step != StepResult::Done {
+                return Err(Error::Backup(format!(
+                    "expected completed SQLite backup before ANALYZE, got {step:?}"
+                )));
+            }
         }
         crate::session::configure(&copy)?;
         copy.execute_batch("ANALYZE;")?;
@@ -1003,10 +1018,8 @@ pub(crate) mod query_plan_tests {
                         if pair[0] == "SCAN m" {
                             m_joins += 1;
                             assert!(
-                                pair[1].contains(
-                                    "SEARCH t USING INDEX sqlite_autoindex_tickets_1 (id=?)"
-                                ),
-                                "expected `{label}` ({phase:?}) `SCAN m` to join `tickets` via `sqlite_autoindex_tickets_1`, got `{}`:\nSQL: {}\n{}",
+                                pair[1].contains(TICKETS_PK_SEARCH),
+                                "expected `{label}` ({phase:?}) `SCAN m` to join `tickets` via `{TICKETS_PK_SEARCH}`, got `{}`:\nSQL: {}\n{}",
                                 pair[1],
                                 statement.sql,
                                 details.join("\n")
@@ -1015,7 +1028,7 @@ pub(crate) mod query_plan_tests {
                     }
                     assert!(
                         m_joins > 0,
-                        "expected `{label}` ({phase:?}) to contain at least one `SCAN m` -> `sqlite_autoindex_tickets_1` lookup:\nSQL: {}\n{}",
+                        "expected `{label}` ({phase:?}) to contain at least one `SCAN m` -> `{TICKETS_PK_SEARCH}` lookup:\nSQL: {}\n{}",
                         statement.sql,
                         details.join("\n")
                     );
@@ -1024,9 +1037,10 @@ pub(crate) mod query_plan_tests {
         }
 
         /// Assert that every statement matching `sql_predicate` resolves Document-linked tickets
-        /// via the covering link indexes (`context_mentions_target` / `context_mentions_reverse_full`
-        /// and `ticket_documents_by_document`) plus keyed `tickets` lookups (`sqlite_autoindex_tickets_1`),
-        /// without `numeric_mentions` or broad `tickets` scans in either phase.
+        /// via indexed target-equality searches on the covering link indexes
+        /// (`context_mentions_target` / `context_mentions_reverse_full` and
+        /// `ticket_documents_by_document`) plus keyed `tickets` lookups (`sqlite_autoindex_tickets_1`),
+        /// without `numeric_mentions` or broad scans in either phase.
         pub(crate) fn assert_target_first_document_tickets_plan(
             &self,
             label: &str,
@@ -1035,7 +1049,7 @@ pub(crate) mod query_plan_tests {
             self.assert_matching_statements(
                 label,
                 &sql_predicate,
-                &["ticket_documents_by_document", "sqlite_autoindex_tickets_1"],
+                &[TICKET_DOCUMENTS_TARGET_SEARCH, TICKETS_PK_SEARCH],
                 &[
                     "numeric_mentions",
                     "tickets_reference",
@@ -1043,6 +1057,8 @@ pub(crate) mod query_plan_tests {
                     "tickets_recent",
                     "SCAN context_mentions",
                     "SCAN ticket_documents",
+                    "SCAN m USING",
+                    "SCAN td",
                 ],
                 &["numeric_mentions"],
             );
@@ -1051,16 +1067,14 @@ pub(crate) mod query_plan_tests {
             self.assert_matching_statements_use_any_detail(
                 label,
                 &sql_predicate,
-                &[
-                    "COVERING INDEX context_mentions_target",
-                    "COVERING INDEX context_mentions_reverse_full",
-                ],
+                CONTEXT_MENTIONS_TARGET_SEARCHES,
             );
         }
 
         /// Assert that every statement matching `sql_predicate` resolves at least `min_branches`
         /// target-first document-link branches (e.g., each `UNION ALL` branch in `search_documents`)
-        /// using covering link indexes and primary-key `tickets` lookups in both analyze phases.
+        /// using indexed target-equality searches on the covering link indexes and primary-key
+        /// `tickets` lookups in both analyze phases.
         pub(crate) fn assert_target_first_branches(
             &self,
             label: &str,
@@ -1073,20 +1087,14 @@ pub(crate) mod query_plan_tests {
                     let details = statement.details(phase);
                     let checks: [(&str, &[&str]); 3] = [
                         (
-                            "`ticket_documents_by_document`",
-                            &["ticket_documents_by_document"],
+                            "`ticket_documents_by_document` target search",
+                            &[TICKET_DOCUMENTS_TARGET_SEARCH],
                         ),
                         (
-                            "covering `context_mentions` lookup",
-                            &[
-                                "COVERING INDEX context_mentions_target",
-                                "COVERING INDEX context_mentions_reverse_full",
-                            ],
+                            "covering `context_mentions` target search",
+                            CONTEXT_MENTIONS_TARGET_SEARCHES,
                         ),
-                        (
-                            "`sqlite_autoindex_tickets_1`",
-                            &["sqlite_autoindex_tickets_1"],
-                        ),
+                        ("`sqlite_autoindex_tickets_1` search", &[TICKETS_PK_SEARCH]),
                     ];
                     for (desc, needles) in checks {
                         let count = details
@@ -1327,7 +1335,11 @@ pub(crate) mod query_plan_tests {
 
         use crate::{Error, Workspace};
 
-        use super::{PlanPhase, inspect_query_plans, seed_query_plan_fixture};
+        use super::{
+            CONTEXT_MENTIONS_TARGET_SEARCHES, PlanPhase, QueryPlanReport,
+            TICKET_DOCUMENTS_TARGET_SEARCH, TICKETS_PK_SEARCH, TracedStatementPlan, analyzed_copy,
+            inspect_query_plans, seed_query_plan_fixture,
+        };
 
         fn workspace_has_sqlite_stat1(workspace: &Workspace) -> bool {
             workspace
@@ -1360,17 +1372,19 @@ pub(crate) mod query_plan_tests {
             work_plan.assert_matching_statements(
                 "current_work classified",
                 |sql| sql.contains("open_ticket"),
-                &["sqlite_autoindex_tickets_1"],
-                &["NONEXISTENT_PLAN_TOKEN"],
+                &[TICKET_DOCUMENTS_TARGET_SEARCH, TICKETS_PK_SEARCH],
+                &["SCAN td", "SCAN m USING", "NONEXISTENT_PLAN_TOKEN"],
                 &["numeric_mentions", "NONEXISTENT_SQL_TOKEN"],
             );
             work_plan.assert_matching_statements(
                 "current_work hydration",
                 |sql| sql.contains("FROM documents d") && sql.contains("json_group_array"),
-                &["sqlite_autoindex_tickets_1", "ticket_documents_by_document"],
+                &[TICKET_DOCUMENTS_TARGET_SEARCH, TICKETS_PK_SEARCH],
                 &[
                     "numeric_mentions",
                     "tickets_reference",
+                    "SCAN td",
+                    "SCAN m USING",
                     "NONEXISTENT_PLAN_TOKEN",
                 ],
                 &["numeric_mentions", "NONEXISTENT_SQL_TOKEN"],
@@ -1384,16 +1398,15 @@ pub(crate) mod query_plan_tests {
             recent_plan.assert_detail_absent_in_both_phases("tickets_reference");
             recent_plan.assert_detail_absent_in_both_phases("tickets_trashed_status");
             recent_plan.assert_detail_absent_in_both_phases("tickets_recent");
+            recent_plan.assert_detail_absent_in_both_phases("SCAN td");
+            recent_plan.assert_detail_absent_in_both_phases("SCAN m USING");
             recent_plan.assert_no_ticket_scan("recent_documents", |_| true);
-            recent_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
-            recent_plan.assert_detail_present_in_both_phases("ticket_documents_by_document");
+            recent_plan.assert_detail_present_in_both_phases(TICKETS_PK_SEARCH);
+            recent_plan.assert_detail_present_in_both_phases(TICKET_DOCUMENTS_TARGET_SEARCH);
             recent_plan.assert_matching_statements_use_any_detail(
                 "recent_documents covering context_mentions",
                 |_| true,
-                &[
-                    "COVERING INDEX context_mentions_target",
-                    "COVERING INDEX context_mentions_reverse_full",
-                ],
+                CONTEXT_MENTIONS_TARGET_SEARCHES,
             );
 
             let (backlinks, backlinks_plan) = inspect_query_plans(workspace, |ws| {
@@ -1403,14 +1416,11 @@ pub(crate) mod query_plan_tests {
             assert_eq!(backlinks.len(), 2);
             backlinks_plan.assert_sql_absent("numeric_mentions");
             backlinks_plan.assert_sql_absent("ticket_documents");
-            backlinks_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
+            backlinks_plan.assert_detail_present_in_both_phases(TICKETS_PK_SEARCH);
             backlinks_plan.assert_matching_statements_use_any_detail(
                 "document_backlinks covering context_mentions",
                 |sql| sql.contains("ORDER BY t.number, m.passage"),
-                &[
-                    "COVERING INDEX context_mentions_target",
-                    "COVERING INDEX context_mentions_reverse_full",
-                ],
+                CONTEXT_MENTIONS_TARGET_SEARCHES,
             );
 
             let (attachments, attachments_plan) =
@@ -1425,7 +1435,7 @@ pub(crate) mod query_plan_tests {
             );
             attachments_plan.assert_sql_absent("numeric_mentions");
             attachments_plan.assert_sql_absent("open_ticket_documents");
-            attachments_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
+            attachments_plan.assert_detail_present_in_both_phases(TICKETS_PK_SEARCH);
 
             // Negative assertions must actually reject mismatches rather than passing vacuously.
             assert!(
@@ -1464,6 +1474,42 @@ pub(crate) mod query_plan_tests {
                         "current_work hydration missing alternatives",
                         |sql| sql.contains("FROM documents d") && sql.contains("json_group_array"),
                         &["NONEXISTENT_A", "NONEXISTENT_B"],
+                    );
+                }))
+                .is_err()
+            );
+            let bad_scan_report = QueryPlanReport {
+                statements: vec![TracedStatementPlan {
+                    sql: "SELECT 1 FROM documents d".into(),
+                    before_analyze: vec![
+                        "SCAN d".into(),
+                        "SCAN td USING COVERING INDEX ticket_documents_by_document".into(),
+                        "SCAN m USING COVERING INDEX context_mentions_target".into(),
+                        "SCAN m".into(),
+                        TICKETS_PK_SEARCH.into(),
+                    ],
+                    after_analyze: vec![
+                        "SCAN d".into(),
+                        "SCAN td USING COVERING INDEX ticket_documents_by_document".into(),
+                        "SCAN m USING COVERING INDEX context_mentions_target".into(),
+                        "SCAN m".into(),
+                        TICKETS_PK_SEARCH.into(),
+                    ],
+                }],
+            };
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    bad_scan_report
+                        .assert_target_first_document_tickets_plan("aliased index scan", |_| true);
+                }))
+                .is_err()
+            );
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    bad_scan_report.assert_target_first_branches(
+                        "aliased index scan branches",
+                        |_| true,
+                        1,
                     );
                 }))
                 .is_err()
@@ -1536,7 +1582,7 @@ pub(crate) mod query_plan_tests {
             backlinks_plan.assert_matching_statements(
                 "document_backlinks",
                 |sql| sql.contains("ORDER BY t.number, m.passage"),
-                &["sqlite_autoindex_tickets_1"],
+                &[TICKETS_PK_SEARCH],
                 &[
                     "SCAN m",
                     "SCAN context_mentions",
@@ -1552,10 +1598,7 @@ pub(crate) mod query_plan_tests {
             backlinks_plan.assert_matching_statements_use_any_detail(
                 "document_backlinks covering context_mentions",
                 |sql| sql.contains("ORDER BY t.number, m.passage"),
-                &[
-                    "COVERING INDEX context_mentions_target",
-                    "COVERING INDEX context_mentions_reverse_full",
-                ],
+                CONTEXT_MENTIONS_TARGET_SEARCHES,
             );
 
             let (ticket_links, ticket_links_plan) = inspect_query_plans(&fixture.workspace, |ws| {
@@ -1586,6 +1629,31 @@ pub(crate) mod query_plan_tests {
                 |sql| sql.contains("ORDER BY m.source_id, m.target_id, m.passage"),
                 &["numeric_mentions_number", "tickets_reference"],
             );
+        }
+
+        #[test]
+        fn analyzed_copy_requires_completed_backup_before_analyze() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("locked.sqlite3");
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);")
+                .unwrap();
+
+            // Hold an uncommitted write lock on `conn`; `Backup::step(-1)` returns Busy/Locked.
+            conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO items (name) VALUES ('pending');")
+                .unwrap();
+            let err = analyzed_copy(&conn).unwrap_err();
+            assert!(
+                matches!(err, Error::Backup(_)),
+                "expected Error::Backup on incomplete backup, got {err:?}"
+            );
+
+            conn.execute_batch("COMMIT;").unwrap();
+            let copy = analyzed_copy(&conn).unwrap();
+            let copied_count: i64 = copy
+                .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(copied_count, 1);
         }
     }
 }
