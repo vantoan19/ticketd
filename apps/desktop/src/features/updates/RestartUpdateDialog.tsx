@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { RotateCw } from "lucide-react";
+import { LoaderCircle, RotateCw } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { plural } from "@/lib/format";
+import { isWindowsPlatform } from "@/lib/platform";
 import { updateClient, type RunningWork, type UpdateInfo } from "./client";
+import { useUpdates } from "./update-state";
 
 function RunningNotice({ chats, runs }: RunningWork) {
   if (chats + runs === 0) return null;
@@ -44,6 +46,13 @@ export function RestartUpdateDialog({
   > | null>(null);
   const [installing, setInstalling] = useState(false);
   const submitted = useRef(false);
+  const updates = useUpdates();
+  const windows = isWindowsPlatform();
+  const installPhase = !installing
+    ? null
+    : updates && updates.snapshot.status !== "installing"
+      ? "closing_chats"
+      : "installing";
   useEffect(() => {
     let active = true;
     void updateClient.restartDetails(update.version).then(
@@ -83,21 +92,37 @@ export function RestartUpdateDialog({
         if (!open && !installing) onClose();
       }}
       title={`Restart to update to ticketd ${update.version}?`}
-      description="ticketd closes and opens again. Your workspace, drafts and settings stay as they are."
+      description={
+        windows
+          ? "ticketd closes, runs the installer, and reopens by itself. Your workspace, drafts and settings stay as they are."
+          : "ticketd closes and opens again. Your workspace, drafts and settings stay as they are."
+      }
       size="sm"
-      primaryLabel={installing ? "Installing…" : "Restart now"}
-      primaryIcon={<RotateCw />}
+      primaryLabel={
+        installPhase === "closing_chats"
+          ? "Closing Chats…"
+          : installPhase === "installing"
+            ? "Installing…"
+            : "Restart now"
+      }
+      primaryIcon={
+        installing ? <LoaderCircle className="animate-spin" /> : <RotateCw />
+      }
       cancelLabel="Not now"
       initialFocus="cancel"
       showClose={false}
       blockedReason={
-        installing
-          ? "Installing the update…"
-          : work
-            ? null
-            : failure
-              ? "Close and try again."
-              : "Checking for running work…"
+        installPhase === "closing_chats"
+          ? "Stopping running Chats before installing…"
+          : installPhase === "installing"
+            ? windows
+              ? "ticketd will close, install, and reopen by itself…"
+              : "Installing the update…"
+            : work
+              ? null
+              : failure
+                ? "Close and try again."
+                : "Checking for running work…"
       }
       busy={installing}
       onSubmit={() => void install()}
