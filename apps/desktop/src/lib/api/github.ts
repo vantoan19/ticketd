@@ -35,13 +35,16 @@ const projectSiteSchema = z.object({
   login: z.string().nullable(),
 });
 
-const integrationSchema = z.object({
+const savedRepositoriesSchema = z.object({
   id: z.literal("github"),
-  hosts: z.array(hostSchema),
   repositories: z.array(repositorySchema),
-  migration_notices: z.array(migrationNoticeSchema),
   project_sites_without_rules: z.array(projectSiteSchema).optional(),
   has_tracked_tickets: z.boolean().optional(),
+});
+
+const readinessSnapshotSchema = z.object({
+  hosts: z.array(hostSchema),
+  migration_notices: z.array(migrationNoticeSchema),
 });
 
 export type GithubHost = z.infer<typeof hostSchema>;
@@ -49,11 +52,44 @@ export type GithubRepositoryRule = z.infer<typeof repositoryRuleSchema>;
 export type GithubRepository = z.infer<typeof repositorySchema>;
 export type GithubProjectSite = z.infer<typeof projectSiteSchema>;
 export type GithubMigrationNotice = z.infer<typeof migrationNoticeSchema>;
-export type GithubIntegration = z.infer<typeof integrationSchema>;
+export type GithubSavedRepositories = z.infer<typeof savedRepositoriesSchema>;
+export type GithubReadinessSnapshot = z.infer<typeof readinessSnapshotSchema>;
+export type GithubIntegration = GithubSavedRepositories &
+  GithubReadinessSnapshot;
 
-export async function getGithubIntegration() {
-  return integrationSchema.parse(
-    await structured(invoke("get_github_integration")),
+export function combineGithubIntegration(
+  saved: GithubSavedRepositories | null,
+  readiness: Pick<GithubReadinessSnapshot, "hosts" | "migration_notices">,
+  localFailed = false,
+): GithubIntegration | null {
+  if (saved)
+    return {
+      ...saved,
+      hosts: readiness.hosts,
+      migration_notices: readiness.migration_notices,
+    };
+  if (
+    localFailed &&
+    (readiness.hosts.length > 0 || readiness.migration_notices.length > 0)
+  )
+    return {
+      id: "github",
+      hosts: readiness.hosts,
+      repositories: [],
+      migration_notices: readiness.migration_notices,
+    };
+  return null;
+}
+
+export async function getGithubRepositories() {
+  return savedRepositoriesSchema.parse(
+    await structured(invoke("get_github_repositories")),
+  );
+}
+
+export async function getGithubReadiness(force = false) {
+  return readinessSnapshotSchema.parse(
+    await structured(invoke("get_github_readiness", { force })),
   );
 }
 

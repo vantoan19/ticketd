@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    ChatJournalCutoff, Error, SettledChatJournalCutoff, Workspace,
+    ChatJournalCutoff, Error, SettledChatJournalCutoff, UpgradeState, Workspace,
     backup_archive::{ExternalFiles, Meter, linked_store, pack, pack_external},
     backup_review::{BackupCheck, Ladder, check_backup},
 };
@@ -239,16 +239,18 @@ impl Workspace {
         }
     }
 
-    /// `report` takes the percent of the backup's work done. That work is reading the database
-    /// once, then each retained file twice: hashed as it is linked, and checked again after.
+    /// `report` receives `PreparingBackup` before acquiring the upload lock and counting
+    /// retained files, then `BackingUp { percent }` from 0 to 100 as bytes are copied and checked.
     pub(crate) fn migration_backup(
         connection: &Connection,
         workspace: &Path,
-        report: &dyn Fn(u8),
+        upload_lock_wait: Duration,
+        report: &dyn Fn(UpgradeState),
     ) -> Result<PathBuf, Error> {
+        report(UpgradeState::PreparingBackup);
         let root = crate::backup_archive::attachment_root(workspace);
         std::fs::create_dir_all(&root)?;
-        let _uploads = crate::attachments::lock_uploads(&root)?;
+        let _uploads = crate::attachments::lock_uploads_within(&root, upload_lock_wait)?;
         remove_stale_link_folders(workspace);
         let mut name = workspace.as_os_str().to_os_string();
         // The version that migrated the file names the update in the list of restore points.
@@ -263,9 +265,10 @@ impl Workspace {
             .iter()
             .map(|(_, file)| std::fs::metadata(file).map_or(0, |metadata| metadata.len()))
             .sum::<u64>();
+        let backing_up = |percent| report(UpgradeState::BackingUp { percent });
         let meter = Meter::new(
             pages * database_page_size(connection)? + 2 * retained,
-            report,
+            &backing_up,
         );
         let stage = format!(
             "{}{PRE_MIGRATION_MARKER}stage-",
@@ -644,7 +647,13 @@ mod tests {
         std::fs::write(dir.path().join(&lookalike), b"backup").unwrap();
         make(&format!("{lookalike}.files"));
 
-        Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
+        Workspace::migration_backup(
+            &workspace.connection,
+            &path,
+            crate::UPLOAD_LOCK_WAIT,
+            &|_| {},
+        )
+        .unwrap();
 
         let exists = |name: &str| dir.path().join(name).exists();
         assert!(!exists(&format!("{own}.files")) && !exists(&own) && !exists(&orphan));
@@ -673,7 +682,13 @@ mod tests {
         let text = import("r1", "note.txt", b"original text");
         let binary = import("r2", "data.bin", b"original bin");
 
-        let backup = Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
+        let backup = Workspace::migration_backup(
+            &workspace.connection,
+            &path,
+            crate::UPLOAD_LOCK_WAIT,
+            &|_| {},
+        )
+        .unwrap();
 
         // An editor that saves in place changes the file it was given.
         std::fs::write(&text, b"edited text!").unwrap();
@@ -727,5 +742,35 @@ mod tests {
             .filter(|name| name.ends_with(".files"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn migration_backup_reports_preparing_backup_then_bounds_upload_lock_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&path).unwrap();
+        let root = crate::backup_archive::attachment_root(&path);
+        std::fs::create_dir_all(&root).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(".uploads.lock"))
+            .unwrap();
+        fs2::FileExt::lock_exclusive(&lock).unwrap();
+
+        let seen = std::cell::RefCell::new(Vec::new());
+        let result = Workspace::migration_backup(
+            &workspace.connection,
+            &path,
+            Duration::from_millis(30),
+            &|state| seen.borrow_mut().push(state),
+        );
+        assert_eq!(seen.into_inner(), vec![UpgradeState::PreparingBackup]);
+        assert!(
+            matches!(result, Err(Error::UploadLock { .. })),
+            "{result:?}"
+        );
     }
 }

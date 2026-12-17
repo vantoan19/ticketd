@@ -1,21 +1,30 @@
 import type { HarnessStatus } from "@/features/chats/client";
 import { useAgentChecks } from "@/features/settings/agent-checks";
+import type { FailureDescription } from "@/lib/api/describe-failure";
 
 type Status = HarnessStatus["status"];
 
 export function useHarnessStatus(): ((id: string) => Status | undefined) & {
   reason: (id: string) => string | undefined;
+  failure: FailureDescription | null;
+  kept: boolean;
+  retry: () => Promise<void>;
 } {
-  const { checks } = useAgentChecks();
+  const { checks, checkAgain } = useAgentChecks();
   const find = (id: string) => checks.harnesses.find((item) => item.id === id);
   const missing = checks.complete ? "not_installed" : "unknown";
   const statusOf = (id: string) =>
-    checks.phase === "failed"
-      ? "unknown"
-      : (find(id)?.status ?? (checks.phase === "done" ? missing : undefined));
+    find(id)?.status ??
+    (checks.phase === "done"
+      ? missing
+      : checks.phase === "failed"
+        ? "unknown"
+        : undefined);
   return Object.assign(statusOf, {
-    reason: (id: string) =>
-      checks.phase === "failed" ? undefined : (find(id)?.message ?? undefined),
+    reason: (id: string) => find(id)?.message ?? undefined,
+    failure: checks.phase === "failed" ? checks.failure : null,
+    kept: checks.harnesses.length > 0,
+    retry: checkAgain,
   });
 }
 

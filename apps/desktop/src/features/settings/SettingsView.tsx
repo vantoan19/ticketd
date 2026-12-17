@@ -106,7 +106,15 @@ export function SettingsView({
     setRestores((count) => count + 1);
     await onRestore();
   };
-  const { entries: sources, github, githubFailure, readCatalog } = useSources();
+  const {
+    entries: sources,
+    github,
+    githubFailure,
+    githubReadinessFailure,
+    readCatalog,
+    refreshGithubReadiness,
+    checkGithubReadiness,
+  } = useSources();
   const chosen = resolveSettingsPage(chosenName);
   // Choosing another page fades the open one out, then the next arrives.
   const { shown: selected, leaving } = useFadeThrough(chosen);
@@ -231,11 +239,14 @@ export function SettingsView({
         hidden={selected !== "source-control"}
         integration={github}
         failure={githubFailure}
+        readinessFailure={githubReadinessFailure}
         target={sourceControlTarget}
-        onCheck={() => readCatalog?.()}
+        onCheck={() => checkGithubReadiness?.()}
+        onRetryLocal={() => readCatalog?.()}
         onChanged={() => {
           if (onSourcesChanged) void onSourcesChanged();
           else readCatalog?.();
+          void refreshGithubReadiness?.(false);
         }}
       />
       {selected === "ticket-sources" && (
@@ -259,7 +270,9 @@ export function SettingsView({
         hidden={selected !== "source-github"}
         integration={github}
         failure={githubFailure}
-        onCheck={() => readCatalog?.()}
+        readinessFailure={githubReadinessFailure}
+        onCheck={() => checkGithubReadiness?.()}
+        onRetryLocal={() => readCatalog?.()}
         onBack={() => onSelect?.("ticket-sources")}
         onOpenSourceControl={(githubHost) =>
           onSelect?.("source-control", { githubHost })
@@ -276,6 +289,7 @@ export function SettingsView({
         onChanged={() => {
           if (onSourcesChanged) void onSourcesChanged();
           else readCatalog?.();
+          void refreshGithubReadiness?.(false);
         }}
       />
       {sources

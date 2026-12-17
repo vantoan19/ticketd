@@ -658,8 +658,11 @@ function AppContent() {
     githubIntegration,
     sourceCatalogFailure,
     githubCatalogFailure,
+    githubReadinessFailure,
     sourceCatalogLoading,
     readSourceEntries,
+    refreshGithubReadiness,
+    checkGithubReadiness,
     sourceConnectionsChanged,
     sourceRefresh,
     refreshSources,
@@ -1175,8 +1178,11 @@ function AppContent() {
                     github: githubIntegration,
                     catalogFailure: sourceCatalogFailure,
                     githubFailure: githubCatalogFailure,
+                    githubReadinessFailure,
                     catalogLoading: sourceCatalogLoading,
                     readCatalog: readSourceEntries,
+                    refreshGithubReadiness,
+                    checkGithubReadiness,
                     intervalSecs: sourceHealth.interval_secs ?? null,
                     openSettings: (connection) => {
                       openView("settings");
