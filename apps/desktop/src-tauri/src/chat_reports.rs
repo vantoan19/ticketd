@@ -248,6 +248,9 @@ pub struct SettingOptionView {
     pub label: String,
     pub description: Option<String>,
     pub is_default: bool,
+    /// The provider's model ID for a model alias.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<String>,
     /// For a permission option: `read_only`, `ask`, `accept_edits` or `full_access`.
     pub permission: Option<&'static str>,
     /// It can be chosen: the harness's own policy allows it.
@@ -324,6 +327,7 @@ fn option_view(option: &ticketd_chat_host::SettingOption) -> SettingOptionView {
         label: option.label.clone(),
         description: option.description.clone(),
         is_default: option.is_default,
+        resolved: option.resolved.clone(),
         permission: option.permission.map(permission_name),
         allowed: option.allowed,
     }

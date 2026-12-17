@@ -7,7 +7,10 @@ import {
 } from "react";
 import { File, FileDiff, Image, LoaderCircle, Terminal, X } from "lucide-react";
 import { Tabs } from "radix-ui";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
+import { FileTabRows } from "./chat-menus";
+import { absolutePath, useChatMenuActions } from "./chat-menu-actions";
 import { ChatFileStage } from "./ChatFileStage";
 import { BackgroundTasksContext } from "./background-task-context";
 import { isPersistent, KIND_ICONS } from "./background-task-words";
@@ -34,6 +37,7 @@ const tabClass =
 export function ChatFileTabs({
   chatId,
   conversation,
+  folder,
   store,
   onReturn,
   visible = true,
@@ -42,6 +46,8 @@ export function ChatFileTabs({
 }: {
   chatId: string;
   conversation: string;
+  /** The Chat's folder, which a relative tab path is read against. */
+  folder?: string;
   store: ChatFileTabStore;
   onReturn: () => void;
   visible?: boolean;
@@ -66,6 +72,7 @@ export function ChatFileTabs({
     }
     prior.current = active;
   }, [active]);
+  const menu = useChatMenuActions();
   function close(key: string) {
     store.close(key);
     if (open.length === 1) onReturn();
@@ -82,22 +89,49 @@ export function ChatFileTabs({
     >
       {!!open.length && (
         <Tabs.List aria-label="Chat file previews" className="chat-file-tabs">
-          <Tabs.Trigger
-            className={`${tabClass} relative`}
-            data-underline={active === null ? "" : undefined}
-            ref={conversationTab}
-            value={CONVERSATION}
-            onClick={() => store.select(null)}
+          <ContextMenuTarget
+            label={`${conversation} tab actions`}
+            ring="chip"
+            selected={active === null}
+            menu={() => (
+              <FileTabRows
+                main
+                actions={menu}
+                onClose={() => {}}
+                canCloseOthers
+                canCloseRight
+                onCloseOthers={() => {
+                  store.closeOthers(null);
+                  onReturn();
+                }}
+                onCloseRight={() => {
+                  store.closeToRight(null);
+                  onReturn();
+                }}
+              />
+            )}
           >
-            <span className="max-w-40 truncate">{conversation}</span>
-          </Tabs.Trigger>
-          {open.map((tab) => {
+            <Tabs.Trigger
+              className={`${tabClass} relative`}
+              data-underline={active === null ? "" : undefined}
+              ref={conversationTab}
+              value={CONVERSATION}
+              onClick={() => store.select(null)}
+            >
+              <span className="max-w-40 truncate">{conversation}</span>
+            </Tabs.Trigger>
+          </ContextMenuTarget>
+          {open.map((tab, index) => {
             const task =
               tab.kind === "background-task"
                 ? tasks.find((one) => one.id === tab.taskId)
                 : undefined;
             const Icon = task ? KIND_ICONS[task.kind] : icons[tab.kind];
             const spinning = task?.state === "running" && !isPersistent(task);
+            const path =
+              tab.kind === "diff" || tab.kind === "image"
+                ? absolutePath(folder, tab.path)
+                : undefined;
             return (
               <div
                 key={tab.key}
@@ -105,28 +139,46 @@ export function ChatFileTabs({
                 data-underline={active === tab.key ? "" : undefined}
                 data-active={active === tab.key ? "" : undefined}
               >
-                <Tabs.Trigger
-                  value={tab.key}
-                  onClick={() => store.select(tab.key)}
-                  className={tabClass}
-                  aria-keyshortcuts="Delete"
-                  onKeyDown={(event) => {
-                    if (event.key === "Delete") {
-                      event.preventDefault();
-                      close(tab.key);
-                    }
-                  }}
-                >
-                  {spinning ? (
-                    <LoaderCircle
-                      className="chat-spin size-3 shrink-0"
-                      aria-hidden
+                <ContextMenuTarget
+                  label={`${tab.title} tab actions`}
+                  ring="chip"
+                  selected={active === tab.key}
+                  menu={() => (
+                    <FileTabRows
+                      main={false}
+                      path={path}
+                      actions={menu}
+                      canCloseOthers={open.length > 1}
+                      canCloseRight={index < open.length - 1}
+                      onClose={() => close(tab.key)}
+                      onCloseOthers={() => store.closeOthers(tab.key)}
+                      onCloseRight={() => store.closeToRight(tab.key)}
                     />
-                  ) : (
-                    <Icon className="size-4 shrink-0" aria-hidden />
                   )}
-                  <span className="truncate">{tab.title}</span>
-                </Tabs.Trigger>
+                >
+                  <Tabs.Trigger
+                    value={tab.key}
+                    onClick={() => store.select(tab.key)}
+                    className={tabClass}
+                    aria-keyshortcuts="Delete"
+                    onKeyDown={(event) => {
+                      if (event.key === "Delete") {
+                        event.preventDefault();
+                        close(tab.key);
+                      }
+                    }}
+                  >
+                    {spinning ? (
+                      <LoaderCircle
+                        className="chat-spin size-3 shrink-0"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Icon className="size-4 shrink-0" aria-hidden />
+                    )}
+                    <span className="truncate">{tab.title}</span>
+                  </Tabs.Trigger>
+                </ContextMenuTarget>
                 <IconButton
                   label={`Close ${tab.title}`}
                   size="icon-card"

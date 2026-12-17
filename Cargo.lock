@@ -5430,10 +5430,14 @@ version = "0.2.0"
 dependencies = [
  "agent-client-protocol-schema",
  "async-trait",
+ "directories",
+ "flate2",
  "rusqlite",
  "rustix",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "ticketd-core",
@@ -5443,6 +5447,7 @@ dependencies = [
  "tokio",
  "tracing",
  "ts-rs",
+ "ureq",
  "uuid",
 ]
 

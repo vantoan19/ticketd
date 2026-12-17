@@ -225,6 +225,9 @@ pub(super) const LADDER: [(i64, Step); LAST_NUMBERED_VERSION as usize] = [
         crate::attachment_revisions::retention::migrate(tx)
     }),
     (134, |tx, _| crate::attachment_revisions::merge::migrate(tx)),
+    (135, |tx, _| {
+        add_column_if_missing(tx, "chats", "codex_account", "TEXT")
+    }),
 ];
 
 const TICKETS: &str = "CREATE TABLE tickets (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, title TEXT NOT NULL, status TEXT NOT NULL);";

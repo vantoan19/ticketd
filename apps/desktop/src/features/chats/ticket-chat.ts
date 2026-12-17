@@ -11,7 +11,20 @@ type PlanStart = {
   folder: null;
   intent?: "discuss";
 };
-export type ChatStart = TicketStart | PlanStart;
+/** "New Chat" from a Project: the Project linked and its checkout chosen, no prompt. */
+type ProjectStart = {
+  project: Extract<LinkedRecord, { kind: "project" }>;
+  folder: string | null;
+};
+export type ChatStart = TicketStart | PlanStart | ProjectStart;
+/** A start that carries an unsent prompt (a ticket or Plan, not a bare Project). */
+export type PromptedChatStart = Exclude<ChatStart, ProjectStart>;
+/** The record a start links the new Chat to. */
+export function chatStartRecord(start: ChatStart): LinkedRecord {
+  if ("ticket" in start) return start.ticket;
+  if ("plan" in start) return start.plan;
+  return start.project;
+}
 
 /**
  * A request, from outside the Chats screen, to show a Chat there: an existing
@@ -60,7 +73,7 @@ function ticketPrompt(ticket: TicketRecord): {
 }
 
 /** Draft text and any record mentions offered by the originating view. */
-export function chatStartPrompt(start: ChatStart): {
+export function chatStartPrompt(start: PromptedChatStart): {
   label: string;
   text: string;
   tokens: Token[];

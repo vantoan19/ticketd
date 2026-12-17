@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render as rtlRender,
@@ -224,7 +225,12 @@ it("says what Restore did and keeps focus in the Trash list", async () => {
     />,
   );
   await openTrash();
-  fireEvent.click(await screen.findByRole("button", { name: "Restore Alpha" }));
+  // Let the menu restore focus before activating the row, as a keyboard user would.
+  const display = screen.getByRole("button", { name: "Display" });
+  await waitFor(() => expect(document.activeElement).toBe(display));
+  const restore = await screen.findByRole("button", { name: "Restore Alpha" });
+  act(() => restore.focus());
+  fireEvent.click(restore);
   await waitFor(() =>
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Restore Beta" }),

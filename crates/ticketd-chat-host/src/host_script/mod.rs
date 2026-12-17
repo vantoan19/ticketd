@@ -464,6 +464,7 @@ impl Builder {
                 },
             )
             .expect("a Chat");
+        let workspace = WorkspaceFixture::new(dir, &path);
         let shared = Arc::new(Shared {
             harness: self.harness,
             workspace: path.clone(),
@@ -475,18 +476,8 @@ impl Builder {
             opens: Mutex::new(Vec::new()),
             failures: Mutex::new(Vec::new()),
         });
-        let opener: WorkspaceOpener = {
-            let path = path.clone();
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace())
-        };
-        let adapter = ScriptedAdapter {
-            runtime,
-            shared: Arc::clone(&shared),
-        };
-        let host = ChatHost::new(opener, vec![Arc::new(adapter) as Arc<dyn HarnessAdapter>])
-            .expect("a Chat host");
+        let host = workspace.start_host(runtime, &shared);
         HostScript {
-            _dir: dir,
             path,
             host,
             chat,
@@ -508,9 +499,47 @@ fn assert_clock_is_paused() {
     );
 }
 
+struct WorkspaceFixture {
+    session: Arc<WorkspaceSession>,
+    _dir: TempDir,
+}
+
+impl WorkspaceFixture {
+    fn new(dir: TempDir, path: &std::path::Path) -> Self {
+        Self {
+            session: WorkspaceSession::for_file(path).expect("a temporary Workspace session"),
+            _dir: dir,
+        }
+    }
+
+    fn start_host(self, runtime: Runtime, shared: &Arc<Shared>) -> ChatHost {
+        let opener: WorkspaceOpener = Arc::new(move || self.open());
+        let adapter = ScriptedAdapter {
+            runtime,
+            shared: Arc::clone(shared),
+        };
+        // Keep the fixture alive until startup releases its Workspace guard, even on replay errors.
+        ChatHost::new(Arc::clone(&opener), vec![Arc::new(adapter)]).expect("a Chat host")
+    }
+
+    // Borrow the whole fixture so the opener keeps the directory and the session alive.
+    fn open(&self) -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error> {
+        self.session.workspace()
+    }
+}
+
+impl Drop for WorkspaceFixture {
+    fn drop(&mut self) {
+        // The watcher can briefly retain the session and keep SQLite files open on Windows.
+        let closed = self.session.exclusive(|_| Ok(()));
+        if !std::thread::panicking() {
+            closed.expect("release the scripted Workspace before removing its directory");
+        }
+    }
+}
+
 /// A Chat host over a scripted harness. See the module documentation.
 pub(crate) struct HostScript {
-    _dir: TempDir,
     path: PathBuf,
     host: ChatHost,
     chat: Chat,
@@ -520,7 +549,7 @@ pub(crate) struct HostScript {
     /// the test can play the fixture meanwhile, and are checked at the next `settle`.
     calls: Vec<(&'static str, JoinHandle<Result<(), HostError>>)>,
     /// Before a `restart_ticketd`: the hosts that ran then, with the folders they wrote to.
-    earlier: Vec<(TempDir, ChatHost)>,
+    earlier: Vec<ChatHost>,
 }
 
 impl HostScript {
@@ -659,6 +688,7 @@ impl HostScript {
                 connection.execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()])
             })
             .expect("a copy of the Workspace as it was");
+        let workspace = WorkspaceFixture::new(copy, &path);
         let remaining: Vec<Vec<Fixture>> = self
             .shared
             .processes
@@ -677,19 +707,9 @@ impl HostScript {
             opens: Mutex::new(Vec::new()),
             failures: Mutex::new(Vec::new()),
         });
-        let opener: WorkspaceOpener = {
-            let path = path.clone();
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace())
-        };
-        let adapter = ScriptedAdapter {
-            runtime: self.shared.harness.runtime(),
-            shared: Arc::clone(&shared),
-        };
-        let host = ChatHost::new(opener, vec![Arc::new(adapter) as Arc<dyn HarnessAdapter>])
-            .expect("a Chat host");
+        let host = workspace.start_host(self.shared.harness.runtime(), &shared);
         let before = std::mem::replace(&mut self.host, host);
-        self.earlier
-            .push((std::mem::replace(&mut self._dir, copy), before));
+        self.earlier.push(before);
         self.path = path;
         self.shared = shared;
         self.settle().await;

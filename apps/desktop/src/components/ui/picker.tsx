@@ -81,7 +81,7 @@ export function Picker<T extends string>({
         aria-label={`${label}: ${current}`}
       >
         {leading ??
-          (!inSentence && (
+          (!stacked && !inSentence && (
             <span className="text-muted-foreground">{label}</span>
           ))}
         <SelectValue>

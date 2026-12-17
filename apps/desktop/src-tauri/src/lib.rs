@@ -18,6 +18,8 @@ mod chat_ticketd;
 mod chat_view;
 mod chats;
 mod cli_status;
+mod codex_install_commands;
+mod codex_sign_in_commands;
 #[cfg(test)]
 mod desktop_bindings;
 mod diagnostics_commands;
@@ -568,6 +570,7 @@ pub fn run() -> Result<(), tauri::Error> {
             }
         })
         .plugin(tauri_plugin_opener::init())
+        .manage(codex_sign_in_commands::CodexSignInState::default())
         // Tauri classifies registered schemes as local IPC origins. Media is never a document.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("attachment-media-navigation")

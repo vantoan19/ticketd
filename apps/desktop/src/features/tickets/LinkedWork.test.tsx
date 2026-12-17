@@ -230,10 +230,10 @@ test("Linked prioritizes open groups and keeps finished work folded", async () =
       })
       .map((group) => group.textContent),
   ).toEqual([
-    "Blocked by 1 open1",
-    "Subtickets all done1",
-    "Blocks 1 open1",
-    "Related all finished1",
+    "Blocked by 1 open 1",
+    "Subtickets all done 1",
+    "Blocks 1 open 1",
+    "Related all finished 1",
   ]);
   expect(
     within(linked).getByRole("button", {

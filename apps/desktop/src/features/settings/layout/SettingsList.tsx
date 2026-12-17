@@ -8,10 +8,15 @@ import { IconTile } from "@/components/ui/icon-tile";
 export function SettingsList({
   children,
   className,
+  footerTone,
   ...props
-}: React.ComponentProps<"div">) {
+}: React.ComponentProps<"div"> & { footerTone?: "recessed" }) {
   return (
-    <div className={cn("settings-list", className)} {...props}>
+    <div
+      className={cn("settings-list", className)}
+      data-footer={footerTone}
+      {...props}
+    >
       {children}
     </div>
   );

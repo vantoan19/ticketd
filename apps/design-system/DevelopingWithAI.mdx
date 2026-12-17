@@ -1,0 +1,54 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+import { PrimaryStoryLink } from "./Catalog";
+import { ChangeReview } from "./ChangeReview";
+
+<Meta title="Developing with AI" />
+
+# Developing with AI
+
+## Find an approved example
+
+Search Overview by task, synonym or component name. From the repository root
+after `npm ci`, use the same search with MCP disabled and no server running.
+
+```sh
+npm run --silent find --workspace @ticketd/design-system -- save changes
+```
+
+Open <PrimaryStoryLink />. Compare the returned source in your checkout with
+the Docs page and the [design map](https://github.com/vantoan19/ticketd/blob/main/DESIGN.md).
+Omit the query to list approved examples. Try `ChoiceList`, `searchable multi-select picker`
+or `agent approval`. If no result fits, check the design rules and report the gap.
+
+## Review a change
+
+Pass changed repository paths to find the stories and tests that import them.
+For example, to review the impact of a change to DialogShell, run
+
+```sh
+npm run --silent find --workspace @ticketd/design-system -- --affected apps/desktop/src/components/ui/dialog-shell.tsx
+```
+
+Open `target/catalog-review.json` below. The file stays in this browser.
+Each run replaces the report. Repeat the command with `--check "outcome and command"`
+for each check you ran and `--exception "rule, reason, scope and duration"`
+for each approved exception. These fields record your observations. The command
+does not run tests or grant approvals.
+
+<ChangeReview />
+
+The report follows static local imports, including re-exports. Inspect runtime
+connections separately. Use the same revision and local changes for review.
+Open the affected stories, compare themes and widths, verify interactions in the
+desktop app with synthetic data and record results in ticketd. Variants marked
+**review only** appear here to check for regressions. Use approved search for
+recommendations.
+
+## Optional local MCP
+
+Set `STORYBOOK_MCP=1` before `npm run design-system`. Connect your agent to
+`http://127.0.0.1:6006/mcp`. Call `docs-list` with `withStoryIds: true`, then
+`docs-show-story` with the `storyId` returned by local lookup. Keep the local
+result when the server is unavailable or disagrees. See the
+[ticketd-ui workflow](https://github.com/vantoan19/ticketd/blob/main/skills/ticketd-ui/SKILL.md)
+for implementation, checks and handoff.

@@ -190,6 +190,11 @@ impl Fixture {
             .collect()
     }
 
+    fn journal_settled(&self) -> bool {
+        ticketd_core::ChatJournalCutoff::capture(&self.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+    }
+
     /// How the Chat's first turn ended, as the supervisor stored it.
     fn first_ending(&self) -> Option<TurnEnding> {
         TurnEnding::of(&self.turns()[0])
@@ -289,6 +294,30 @@ impl Fixture {
         .await
         .unwrap_or_else(|_| panic!("the live Chat should report the requested approval"))
     }
+}
+
+#[tokio::test]
+async fn native_recovery_waits_for_a_turn_with_a_pending_approval() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.host
+        .resume(&f.chat.id, ResumeMode::NativeIfIdle)
+        .await
+        .unwrap();
+    f.emit(EventKind::TurnStarted {
+        turn: turn_1(),
+        origin: None,
+    })
+    .await;
+    let interaction = f.request_approval().await;
+
+    assert!(matches!(
+        f.host.resume(&f.chat.id, ResumeMode::NativeIfIdle).await,
+        Err(HostError::Working)
+    ));
+    let live = f.live().await;
+    assert_eq!(live.activity, Activity::WaitingForYou);
+    assert_eq!(live.interactions[0].interaction_id, interaction);
+    assert_eq!(f.fake.opens().len(), 1);
 }
 
 fn start_host(
@@ -1135,14 +1164,10 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     )
     .unwrap();
 
-    let startup_settled = || {
-        ChatJournalCutoff::capture(&f.path)
-            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
-    };
     f.send("first Chat").await;
     // The second Send should start before the deliberate sidecar lock, once the
     // first Chat's startup writes have settled.
-    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && startup_settled())
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && f.journal_settled())
         .await;
     f.host
         .send(&second.id, None, "second Chat", SendMode::Auto)
@@ -1151,7 +1176,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     eventually(|| {
         f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
             && f.core().chat(&second.id).unwrap().active_turn.is_some()
-            && startup_settled()
+            && f.journal_settled()
     })
     .await;
     let (_, mut view) = f.host.attach(&second.id).await.unwrap();
@@ -1335,13 +1360,14 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     let mut f = Fixture::new(FakeAdapter::codex());
     f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
     f.send("first").await;
-    f.queue("keep queued").await;
     eventually(|| {
         f.turns()
             .first()
             .is_some_and(|turn| turn.state == ChatTurnState::Active)
+            && f.journal_settled()
     })
     .await;
+    f.queue("keep queued").await;
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let before = ticketd_core::ChatJournalCutoff::capture(&f.path)
@@ -8645,6 +8671,14 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
     assert_eq!(opened[1].session, SessionStart::New);
     assert_eq!(f.submits().len(), 1);
 
+    // Opening the new session can finish before the fallback notice commits.
+    eventually(|| {
+        !f.host.live()[&f.chat.id].saving
+            && f.items().iter().any(
+                |item| matches!(item, ChatItem::Notice(notice) if notice.text.contains("could not resume")),
+            )
+    })
+    .await;
     f.send("next input").await;
     let submits = f.submits();
     let texts = submits
@@ -9986,6 +10020,23 @@ mod background {
 
         f.emit(end("sh", BackgroundTaskOutcome::Completed)).await;
         assert_eq!(status(&f).await.rank, Rank::Done);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn native_recovery_leaves_a_background_terminal_running() {
+        let f = running(&[("terminal", BackgroundTaskKind::Command)]).await;
+        assert_eq!(f.live().await.activity, Activity::Idle);
+        assert!(matches!(
+            f.host.resume(&f.chat.id, ResumeMode::NativeIfIdle).await,
+            Err(HostError::Working)
+        ));
+        assert_eq!(f.live().await.background_tasks, 1);
+        assert!(stops(&f).is_empty());
+        assert!(!closed(&f));
+
+        f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
+        assert_eq!(stops(&f), ["terminal"]);
+        assert!(closed(&f));
     }
 
     #[tokio::test(start_paused = true)]

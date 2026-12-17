@@ -167,7 +167,7 @@ fn build_kind() -> &'static str {
 
 async fn harness_versions(bridge: &State<'_, ChatBridge>) -> Vec<HarnessVersion> {
     // Chat may be off, or a Harness missing; each is reported as it is found.
-    chat_harnesses(bridge.clone())
+    chat_harnesses(bridge.clone(), None, None)
         .await
         .map(|statuses| {
             statuses

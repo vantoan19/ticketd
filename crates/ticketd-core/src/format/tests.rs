@@ -171,7 +171,7 @@ fn failed_named_upgrade_rolls_back_the_epoch_schema_and_the_ledger() {
 #[test]
 fn the_numbered_ladder_has_no_gaps_and_stays_frozen() {
     let versions: Vec<i64> = SCHEMA.steps.iter().map(|(version, _)| *version).collect();
-    let expected: Vec<i64> = (1..=134).collect();
+    let expected: Vec<i64> = (1..=135).collect();
     assert_eq!(versions, expected);
 }
 

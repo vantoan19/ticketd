@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLabel } from "@/components/ui/status-label";
 import {
   useChatClient,
+  type CodexAccount,
   type HarnessOptions,
   type HarnessStatus,
 } from "@/features/chats/client";
@@ -20,13 +21,17 @@ import {
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { useAgentChecks } from "@/features/settings/agent-checks";
+import { UsageButton } from "@/features/sync-status/UsageDialog";
+import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import {
   agentLine,
   isInstalled,
   plainMessage,
   signInCommand,
 } from "@/features/settings/agents";
+import { CodexInstallation } from "@/features/settings/pages/CodexInstallation";
 import { CopyCommand } from "@/features/settings/CopyCommand";
+import { CodexSystemLogin } from "@/features/settings/CodexSystemLogin";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -39,6 +44,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
+import "./agent-settings.css";
 
 /**
  * Settings › Agents › one agent, opened in place: how it signs in, which
@@ -48,16 +54,24 @@ import { workspaceClient } from "@/lib/api/workspace";
 export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
   // The Agents page already checked; this reads that answer, and rechecks when
   // the window regains focus (a person signs in in a terminal and comes back).
-  const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
+  const { checks, checkAgain } = useAgentChecks({
+    readOnShow: false,
+    checkSignInOnFocus: true,
+  });
+  const usage = useAgentUsage(checks.harnesses, false);
   const info = useHarnessCatalog().find((entry) => entry.id === id);
   const agent = checks.harnesses.find((entry) => entry.id === id);
   const settled = checks.phase === "done" || checks.phase === "failed";
   // An agent that is not there (an old link) has no page.
   useEffect(() => {
-    if (settled && !agent) onBack();
-  }, [settled, agent, onBack]);
+    if (settled && !agent && !info) onBack();
+  }, [settled, agent, info, onBack]);
   const name = agent?.name ?? info?.name ?? id;
   const markId = agent?.mark_id ?? info?.mark_id;
+  const summary = agent && <UsageButton agent={agent} usage={usage} />;
+  if (id === "codex") {
+    return <CodexPage agent={agent} onBack={onBack} checkAgain={checkAgain} />;
+  }
   return (
     <SettingsDrillIn
       parent="agents"
@@ -70,7 +84,7 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
       lede="Runs your Chats with its own sign-in and settings."
     >
       {agent ? (
-        <AgentFacts agent={agent} checkAgain={checkAgain} />
+        <AgentFacts agent={agent} checkAgain={checkAgain} usage={summary} />
       ) : (
         <div role="status" aria-label={`Checking ${name}`}>
           <SettingsSection title="Sign-in">
@@ -87,50 +101,84 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
   );
 }
 
+function CodexPage({
+  agent,
+  onBack,
+  checkAgain,
+}: {
+  agent: HarnessStatus | undefined;
+  onBack: () => void;
+  checkAgain: () => void;
+}) {
+  const [defaultAccount, setDefaultAccount] = useState<CodexAccount | null>();
+  const ready = Boolean(agent?.usable);
+  const canStart =
+    ready || Boolean(defaultAccount && agent?.status === "not_signed_in");
+  const line = agent ? agentLine(agent) : null;
+  return (
+    <SettingsDrillIn
+      parent="agents"
+      onBack={onBack}
+      label="Codex"
+      icon={Bot}
+      iconContent={
+        <HarnessMark
+          harness="codex"
+          markId={agent?.mark_id}
+          name="Codex"
+          decorative
+        />
+      }
+      titleAccessory={
+        line && (
+          <StatusLabel tone={line.tone} size="caption">
+            {line.label}
+          </StatusLabel>
+        )
+      }
+      lede={
+        canStart &&
+        agent &&
+        defaultAccount !== undefined && (
+          <CodexChatStart
+            key={defaultAccount?.id ?? "system"}
+            agent={agent}
+            account={defaultAccount}
+          />
+        )
+      }
+      headerAction={canStart && <OpenNewChat harnessId="codex" />}
+    >
+      {(!agent || isInstalled(agent)) && (
+        <CodexSystemLogin
+          agent={agent?.path ? agent : undefined}
+          checkAgain={checkAgain}
+          onDefaultChange={setDefaultAccount}
+        />
+      )}
+      {agent ? (
+        <CodexInstallation agent={agent} checkAgain={checkAgain} />
+      ) : (
+        <p role="status">Checking Codex…</p>
+      )}
+    </SettingsDrillIn>
+  );
+}
+
 function AgentFacts({
   agent,
   checkAgain,
+  usage,
 }: {
   agent: HarnessStatus;
-  checkAgain: () => void;
+  checkAgain: () => void | Promise<void>;
+  usage: React.ReactNode;
 }) {
-  const line = agentLine(agent);
-  const command = signInCommand(agent);
   const installed = isInstalled(agent);
   return (
     <>
       {installed && (
-        <SettingsSection title="Sign-in">
-          <SettingsList>
-            <SettingsRow
-              leading={
-                <SettingsRowTile>
-                  <UserRound />
-                </SettingsRowTile>
-              }
-              title={
-                <StatusLabel tone={line.tone}>
-                  {agent.status === "ready" ? "Signed in" : line.label}
-                </StatusLabel>
-              }
-              description={signInText(agent, command)}
-              trailing={
-                agent.status === "not_signed_in" && agent.command ? (
-                  <CopyCommand command={agent.command} agent={agent.name} />
-                ) : agent.status === "unknown" ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={checkAgain}
-                  >
-                    Check again
-                  </Button>
-                ) : undefined
-              }
-            />
-          </SettingsList>
-        </SettingsSection>
+        <AgentSignIn agent={agent} checkAgain={checkAgain} usage={usage} />
       )}
       <SettingsSection title="Program">
         {installed ? (
@@ -158,6 +206,62 @@ function AgentFacts({
       </SettingsSection>
       {agent.usable && <NewChatStart agent={agent} />}
     </>
+  );
+}
+
+function AgentSignIn({
+  agent,
+  checkAgain,
+  usage,
+}: {
+  agent: HarnessStatus;
+  checkAgain: () => void;
+  usage: React.ReactNode;
+}) {
+  const line = agentLine(agent);
+  const command = signInCommand(agent);
+  return (
+    <SettingsSection title="Sign-in">
+      <SettingsList>
+        <SettingsRow
+          leading={
+            <SettingsRowTile>
+              <UserRound />
+            </SettingsRowTile>
+          }
+          title={
+            <StatusLabel tone={line.tone}>
+              {agent.status === "ready" ? "Signed in" : line.label}
+            </StatusLabel>
+          }
+          description={
+            <>
+              {signInText(agent, command)}
+              {agent.usable && (
+                <>
+                  <br />
+                  {usage}
+                </>
+              )}
+            </>
+          }
+          trailing={
+            agent.status === "not_signed_in" && agent.command ? (
+              <CopyCommand command={agent.command} agent={agent.name} />
+            ) : agent.status === "unknown" ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={checkAgain}
+              >
+                Check again
+              </Button>
+            ) : undefined
+          }
+        />
+      </SettingsList>
+    </SettingsSection>
   );
 }
 
@@ -255,48 +359,77 @@ function NotFound({ agent }: { agent: HarnessStatus }) {
  * What New Chat last used for this agent, as a fact with the way to change it:
  * a remembered pick, named as New Chat names it. It is not a second picker.
  */
-function NewChatStart({ agent }: { agent: HarnessStatus }) {
+function useNewChatStart(
+  { id, path, version }: HarnessStatus,
+  accountId?: string,
+) {
   const client = useChatClient();
-  const { requestChat } = useChatFeature();
   const [options, setOptions] = useState<HarnessOptions | null | undefined>(
     undefined,
   );
   useEffect(() => {
     let current = true;
-    client.harnessOptions(agent.id).then(
+    client.harnessOptions(id, accountId).then(
       (offered) => current && setOptions(offered),
       () => current && setOptions(null),
     );
     return () => {
       current = false;
     };
-  }, [client, agent.id]);
-  const line = options ? startLine(options) : null;
+  }, [client, id, accountId, path, version]);
+  return options;
+}
+
+function CodexChatStart({
+  agent,
+  account,
+}: {
+  agent: HarnessStatus;
+  account: CodexAccount | null;
+}) {
+  const options = useNewChatStart(agent, account?.id);
+  const start = options && startLine(options);
+  return (
+    <span className="codex-chat-start wrap-anywhere">
+      New Chats use {account?.name ?? "System login"}
+      {start && ` · ${start}`}
+    </span>
+  );
+}
+
+function OpenNewChat({ harnessId }: { harnessId: string }) {
+  const { requestChat } = useChatFeature();
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        rememberHarness(harnessId);
+        requestChat({ kind: "new" });
+      }}
+    >
+      Open New Chat
+    </Button>
+  );
+}
+
+function NewChatStart({ agent }: { agent: HarnessStatus }) {
+  const options = useNewChatStart(agent);
+  const line = options ? startLine(options) : options;
   return (
     <SettingsSection title="New Chat starts with">
       <SettingsList>
         <SettingsRow
           title={
-            options === undefined ? (
+            line === undefined ? (
               <Skeleton className="h-2.5 w-50" />
             ) : (
               (line ?? `${agent.name}’s own settings`)
             )
           }
           description={`What you last chose for ${agent.name}. Change it in New Chat.`}
-          trailing={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                rememberHarness(agent.id);
-                requestChat({ kind: "new" });
-              }}
-            >
-              Open New Chat
-            </Button>
-          }
+          trailing={<OpenNewChat harnessId={agent.id} />}
         />
       </SettingsList>
     </SettingsSection>
@@ -307,9 +440,20 @@ function NewChatStart({ agent }: { agent: HarnessStatus }) {
 function startLine(options: HarnessOptions) {
   const pick = startPick(options, rememberedPick(options.harness_id));
   const model = modelOf(options, pick);
+  const effort = model?.efforts.find(
+    (effort) => effort.id === pick.effort,
+  )?.label;
+  const modelName = model?.runs_as ?? model?.label;
+  if (options.harness_id === "codex")
+    return [
+      modelName?.replace(/^Default(?: \(recommended\))?$/i, ""),
+      effort && `${effort} effort`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const parts = [
-    model?.runs_as ?? model?.label,
-    model?.efforts.find((effort) => effort.id === pick.effort)?.label,
+    modelName,
+    effort,
     options.permission?.options.find((item) => item.id === pick.permission)
       ?.label,
   ].filter((part): part is string => Boolean(part));

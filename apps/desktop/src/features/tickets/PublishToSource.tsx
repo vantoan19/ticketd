@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { FailureDetails, FailureAlert } from "@/components/ui/failure-alert";
 import {
   describeFailure,
@@ -214,13 +214,19 @@ export function PublishDialog({
   ticket,
   provider: defaultConnection,
   initialDestination,
+  open = true,
   onOpenChange,
+  onExitComplete,
+  returnFocus,
   refresh,
 }: {
   ticket: Ticket;
   provider: string;
   initialDestination?: string;
+  open?: boolean;
   onOpenChange: (open: boolean) => void;
+  onExitComplete?: () => void;
+  returnFocus?: RefObject<HTMLElement | null>;
   refresh: () => Promise<void>;
 }) {
   const { entries } = useSources();
@@ -364,10 +370,12 @@ export function PublishDialog({
   const recovering = phase.kind === "unresolved" || phase.kind === "confirmed";
   return (
     <DialogShell
-      open
+      open={open}
       onOpenChange={(next) => {
         if (!next) onOpenChange(false);
       }}
+      {...(onExitComplete && { onExitComplete })}
+      {...(returnFocus && { returnFocus })}
       size="lg"
       busy={publishing}
       title={

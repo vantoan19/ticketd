@@ -2,11 +2,16 @@
 
 ## Decision
 
-Freeze the numbered migration ladder at format 134 and introduce format 135
+Freeze the numbered migration ladder at format 135 and introduce format 136
 as the compatibility boundary for named migrations. A build that knows only
 the numbered ladder refuses the newer version. Builds that know the new
 format check the applied migration IDs when they open a Workspace or inspect
 a backup. An unknown ID means the user needs a build that recognizes it.
+
+An early build of this change numbered the epoch 135, the number main then gave
+to the Codex account column. The epoch step therefore creates the ledger and each
+column only if missing, and adds the Codex account column if missing, so a
+Workspace that build left at 135 ends complete at 136.
 
 Declare a migration in the module that owns the affected records, using a
 permanent ID and any prerequisite IDs. The runner gives prerequisites priority

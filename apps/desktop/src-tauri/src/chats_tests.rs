@@ -104,6 +104,16 @@ async fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
     .expect(description);
 }
 
+pub(super) async fn wait_for_turn(workspace: &Workspace, chat_id: &str, state: ChatTurnState) {
+    wait_until("the expected Turn state reaches the Workspace", || {
+        workspace
+            .chat_latest_turn(chat_id)
+            .unwrap()
+            .is_some_and(|turn| turn.state == state)
+    })
+    .await;
+}
+
 impl Fixture {
     async fn new() -> Self {
         Self::with_adapter(FakeAdapter::codex()).await
@@ -168,20 +178,14 @@ impl Fixture {
     }
 
     async fn wait_for_turn(&self, chat_id: &str, state: ChatTurnState) {
-        let workspace = self.core();
-        wait_until("the expected Turn state reaches the Workspace", || {
-            workspace
-                .chat_latest_turn(chat_id)
-                .unwrap()
-                .is_some_and(|turn| turn.state == state)
-        })
-        .await;
+        wait_for_turn(&self.core(), chat_id, state).await;
     }
 
     fn input(&self, message: &str) -> NewChatInput {
         NewChatInput {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(self.dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,
@@ -234,6 +238,33 @@ impl Fixture {
     async fn emit(&self, kind: EventKind) {
         assert!(self.fake.emit(kind).await);
         settle().await;
+    }
+
+    // Fill the history window in one Workspace transaction. Events under test still use the adapter.
+    fn append_completed_steps(&self, chat_id: &str, count: usize) {
+        let mut workspace = self.core();
+        let turn = workspace.chat_latest_turn(chat_id).unwrap().unwrap();
+        let steps = (0..count)
+            .map(|number| ChatObservation::Tool {
+                tool_id: format!("{}:history-{number}", turn.id),
+                turn_id: Some(turn.id.clone()),
+                owner: ChatOwner::Main,
+                name: "commandExecution".to_owned(),
+                input: r#"{"type":"commandExecution","command":"ls"}"#.to_owned(),
+                state: ChatToolState::Completed,
+                output: None,
+            })
+            .collect();
+        workspace.record_chat_observations(chat_id, steps).unwrap();
+        let recent = workspace.chat_snapshot(chat_id, count).unwrap();
+        assert!(recent.earlier);
+        assert_eq!(recent.items.len(), count);
+        assert!(
+            recent
+                .items
+                .iter()
+                .all(|item| matches!(item, ChatItem::Tool(_)))
+        );
     }
 
     fn submitted(&self) -> Vec<String> {
@@ -322,6 +353,27 @@ async fn options_are_asked_once_per_version_and_say_why_when_there_are_none() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn harness_readiness_is_reused_until_fifteen_minutes_after_completion() {
+    let f = Fixture::new().await;
+    let current = || async {
+        f.chats
+            .harnesses()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|status| status.id == "codex")
+            .unwrap()
+            .status
+    };
+    assert_eq!(current().await, HarnessState::Ready);
+    f.fake.set_inspection(Inspection::NotInstalled);
+    tokio::time::advance(Duration::from_secs(14 * 60 + 59)).await;
+    assert_eq!(current().await, HarnessState::Ready);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(current().await, HarnessState::NotInstalled);
+}
+
+#[tokio::test(start_paused = true)]
 async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
     let f = Fixture::new().await;
     let installed = |login| Inspection::Installed {
@@ -335,7 +387,7 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     f.fake.set_options(codex_options());
     let initial = f.chats.options("codex").await.unwrap();
@@ -369,9 +421,9 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
 
     // Becoming unusable clears the cache so returning to usable re-asks immediately.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.chats.options("codex").await.unwrap();
     assert_eq!(f.fake.options_asked(), 3);
 }
@@ -390,7 +442,7 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     // Start a probe before sign-out and hold it open across invalidation.
     f.fake.set_options(codex_options());
@@ -403,9 +455,9 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
 
     // Sign out and sign back in at the same CLI version, with updated models.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     let mut refreshed_options = codex_options();
     refreshed_options
@@ -1321,6 +1373,22 @@ async fn reopening_attaches_to_the_running_chat_and_closing_a_view_stops_nothing
 
 #[tokio::test]
 async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
+    async fn emit_page(f: &Fixture, feed: &Mutex<Vec<Value>>) {
+        // Bound the backlog on slow disks. Wait for each burst to be saved, not a timer per event.
+        for number in 0..205 {
+            let step = format!("cmd-{number}");
+            let event = command_tool(&step, "npm test", ToolStatus::Succeeded);
+            assert!(f.fake.emit(event).await);
+            if number % 5 == 4 {
+                let id = format!(":{step}");
+                wait_until(&format!("{step} reaches the view"), || {
+                    saw_saved_step(&feed.lock().unwrap(), &id, "done")
+                })
+                .await;
+            }
+        }
+    }
+
     let f = Fixture::new().await;
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
@@ -1332,18 +1400,7 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     })
     .await;
 
-    for number in 0..205 {
-        let step = format!("cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 {
-            let id = format!(":{step}");
-            wait_until("the first page of Steps reaches the view", || {
-                saw_saved_step(&seen.lock().unwrap(), &id, "done")
-            })
-            .await;
-        }
-    }
+    emit_page(&f, &seen).await;
     f.emit(command_tool("launch", "spawn", ToolStatus::Running))
         .await;
     wait_until(
@@ -1382,18 +1439,26 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
 
     // A busy Chat can grow by more than a page after the snapshot. Load earlier
     // must still reach back from that snapshot's first item.
-    for number in 0..205 {
-        let step = format!("new-cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 || number == 204 {
-            let id = format!(":{step}");
-            wait_until("the new page of Steps reaches the view", || {
-                saw_saved_step(&recent_feed.lock().unwrap(), &id, "done")
-            })
-            .await;
+    f.append_completed_steps(&id, 204);
+    f.emit(command_tool(
+        "new-cmd-204",
+        "npm test",
+        ToolStatus::Succeeded,
+    ))
+    .await;
+    wait_until("the new page reaches the view", || {
+        saw_saved_step(&recent_feed.lock().unwrap(), ":new-cmd-204", "done")
+    })
+    .await;
+    {
+        let updates = recent_feed.lock().unwrap();
+        for number in 0..204 {
+            let id = format!(":history-{number}");
+            assert!(saw_saved_step(&updates, &id, "done"), "missing Step {id}");
         }
     }
+    let (latest, _) = f.open(&id).await;
+    assert!(latest.snapshot.history_start.unwrap() > recent.snapshot.history_start.unwrap());
     let (opened, seen) = f
         .open_with_history(&id, recent.snapshot.history_start, true)
         .await;
@@ -3824,6 +3889,74 @@ async fn an_attachment_only_first_message_is_saved_and_replayed_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_committed_named_create_replays_without_a_live_profile() {
+    let f = Fixture::new().await;
+    let mut input = f.input("first");
+    let account = ticketd_core::CodexAccount {
+        recovery: None,
+        id: uuid::Uuid::new_v4(),
+        name: "Work".to_owned(),
+    };
+    input.codex_account_id = Some(account.id);
+    let mut workspace = f.core();
+    let chat = workspace
+        .create_chat_for_first_message(
+            &format!("{}:chat", input.command_id),
+            NewChat {
+                title: Some(input.message.clone()),
+                harness: input.harness_id.clone(),
+                execution_folder: input.folder.clone().unwrap(),
+                folder_managed: false,
+                links: vec![],
+            },
+            ChatStartPicks {
+                codex_account: Some(&account),
+                ..ChatStartPicks::default()
+            },
+            &input.message,
+            &[],
+        )
+        .unwrap();
+    workspace
+        .save_chat_input(
+            Some(&format!("{}:first", input.command_id)),
+            &chat.id,
+            &input.message,
+        )
+        .unwrap();
+    drop(workspace);
+
+    assert_eq!(
+        f.chats.create(input.clone()).await.unwrap().chat_id,
+        chat.id
+    );
+    assert!(f.fake.opens().is_empty());
+    for id in [None, Some(uuid::Uuid::new_v4())] {
+        let conflict = f
+            .chats
+            .create(NewChatInput {
+                codex_account_id: id,
+                ..input.clone()
+            })
+            .await
+            .unwrap_err();
+        assert!(conflict.message.contains("different"), "{conflict:?}");
+    }
+    let uncommitted = f
+        .chats
+        .create(NewChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            ..input
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        uncommitted.message.contains("unavailable"),
+        "{uncommitted:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_legacy_first_message_receipt_still_validates_requested_start_settings() {
     let f = Fixture::new().await;
     f.fake.set_options(codex_options());
@@ -4802,13 +4935,8 @@ async fn a_long_turn_still_says_how_many_files_it_changed_on_the_list() {
     use ticketd_chat_host::{FileChange, FileChangeKind};
     let f = Fixture::new().await;
     let id = f.chat().await;
-    // More records than the list row reads, before the turn's files report.
-    for number in 0..(SUMMARY_ITEMS + 5) {
-        let item = format!("cmd-{number}");
-        f.emit(command_tool(&item, "ls", ToolStatus::Running)).await;
-        f.emit(command_tool(&item, "ls", ToolStatus::Succeeded))
-            .await;
-    }
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
     f.emit(EventKind::FilesChanged {
         turn: turn(),
         files: vec![FileChange {
@@ -4839,13 +4967,8 @@ async fn checking_again_clears_a_failed_turn_older_than_the_history_window() {
     let id = f.chat().await;
     f.emit(failed_turn("turn-1", failure(ProblemKind::LoginRequired)))
         .await;
-    // More records than the list row reads, after the turn ended.
-    for number in 0..(SUMMARY_ITEMS + 5) {
-        let item = format!("cmd-{number}");
-        f.emit(command_tool(&item, "ls", ToolStatus::Running)).await;
-        f.emit(command_tool(&item, "ls", ToolStatus::Succeeded))
-            .await;
-    }
+    f.wait_for_turn(&id, ChatTurnState::Failed).await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
     let row = |f: &Fixture| f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(row(&f).problem, Some(ChatProblemKind::NotSignedIn));
 
@@ -6483,22 +6606,23 @@ async fn an_unrelated_sub_agents_approval_is_not_added_to_a_ticket_another_one_w
 async fn a_request_still_waiting_keeps_its_asker_after_the_history_window_moved_past_it() {
     let f = Fixture::new().await;
     let ticket = f.core().create_ticket("Rate limiter").unwrap();
-    f.linked_chat(&ticket.id).await;
+    let id = f.linked_chat(&ticket.id).await;
     f.start_sub_agent(
         "sa-tests",
         json!({ "description": "Check limiter test coverage" }),
     )
     .await;
     f.sub_agent_asks("sa-tests", "approval-1").await;
-    // More Steps than the list reads, after the request.
-    for step in 0..crate::chats::SUMMARY_ITEMS + 5 {
-        f.emit(command_tool(
-            &format!("cmd-{step}"),
-            "npm test",
-            ToolStatus::Succeeded,
-        ))
-        .await;
-    }
+    let core = f.core();
+    wait_until("the approval reaches the Workspace", || {
+        core.chat_snapshot(&id, SUMMARY_ITEMS)
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Interaction(_)))
+    })
+    .await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
 
     let row = f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(row.status.word, "Approval needed");
@@ -8424,6 +8548,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
         .create(NewChatInput {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,

@@ -378,6 +378,11 @@ fn migrating_from_format_122_initializes_project_instructions_defaults() {
     drop(connection);
 
     let workspace = Workspace::open(&path).unwrap();
+    let migrated: i64 = Connection::open(&path)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(migrated, FORMAT_VERSION);
     let instructions = workspace.instructions().unwrap();
     assert_eq!(instructions.active_guide_id.as_deref(), Some("guide-1"));
     assert_eq!(instructions.topics.len(), 1);
@@ -443,7 +448,7 @@ fn a_format_134_backup_restores_into_the_named_format() {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 135);
+    assert_eq!(version, FORMAT_VERSION);
     let hold_order_applied: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM workspace_migrations WHERE id = 'source.order-rate-limit-holds')",
@@ -539,4 +544,85 @@ fn a_failed_epoch_transition_keeps_a_pre_migration_safety_copy() {
         )
         .unwrap();
     assert_eq!(title, "Keep through failure");
+}
+
+/// Opens `path` and checks it ends at the current format with every column and the ledger
+/// that format adds, whichever format it started from.
+#[allow(clippy::unwrap_used)]
+fn assert_upgrades_to_the_current_format(path: &Path) {
+    drop(Workspace::open(path).unwrap());
+    let connection = Connection::open(path).unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, FORMAT_VERSION);
+    assert_eq!(FORMAT_VERSION, 136);
+    for (table, column) in [
+        ("chats", "codex_account"),
+        ("source_connection_status", "retry_attempt_at"),
+        ("github_repository_status", "retry_attempt_at"),
+        ("github_tracked_status", "retry_attempt_at"),
+    ] {
+        let present: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                [table, column],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(present, "{table}.{column} is missing");
+    }
+    let ledger: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM workspace_migrations WHERE id = 'source.order-rate-limit-holds'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ledger, 1);
+    let integrity: String = connection
+        .pragma_query_value(None, "integrity_check", |row| row.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+}
+
+#[test]
+fn a_format_134_workspace_upgrades_to_the_current_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("format-134.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 134).unwrap();
+    assert_upgrades_to_the_current_format(&path);
+}
+
+#[test]
+fn a_format_135_workspace_from_main_upgrades_to_the_current_format() {
+    // Main's 135 added chats.codex_account and had no migration ledger.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main-135.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 135).unwrap();
+    let connection = Connection::open(&path).unwrap();
+    let ledger: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'workspace_migrations')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!ledger);
+    drop(connection);
+    assert_upgrades_to_the_current_format(&path);
+}
+
+#[test]
+fn a_format_135_workspace_from_an_early_build_of_this_change_upgrades_to_the_current_format() {
+    // That build numbered its epoch 135: ledger and retry columns, no chats.codex_account.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("early-135.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, FORMAT_VERSION).unwrap();
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch("ALTER TABLE chats DROP COLUMN codex_account; PRAGMA user_version = 135;")
+        .unwrap();
+    drop(connection);
+    assert_upgrades_to_the_current_format(&path);
 }

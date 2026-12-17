@@ -60,11 +60,11 @@ const COPY = {
   "tickets-search-filtered": {
     title: "No tickets match “{query}”",
     sentence:
-      "Searched titles, descriptions and updates in {name}, with {filters} on.",
+      "Searched titles, descriptions and updates in {name} with {filters} applied.",
   },
   "tickets-filters": {
     title: "No tickets match these filters",
-    sentence: "Nothing in {name} matches the {filters} on.",
+    sentence: "No results in {name} with {filters} applied.",
   },
   "tickets-failed": {
     title: "Couldn't load tickets",

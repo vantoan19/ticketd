@@ -2,6 +2,10 @@
 
 export type SettingOptionView = { id: string, label: string, description: string | null, is_default: boolean,
 /**
+ * The provider's model ID for a model alias.
+ */
+resolved: string | null,
+/**
  * For a permission option: `read_only`, `ask`, `accept_edits` or `full_access`.
  */
 permission: string | null,

@@ -16,13 +16,41 @@ const KNOWN: Record<string, number> = {
   "styles.css": 11,
 };
 
-function filesUnder(dir: string): string[] {
+const catalogDir = join(srcDir, "../../design-system");
+function filesUnder(dir: string, extension = ".css"): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return filesUnder(path);
-    return path.endsWith(".css") ? [path] : [];
+    if (entry.isDirectory()) {
+      if (
+        dir.startsWith(catalogDir) &&
+        [
+          "node_modules",
+          "coverage",
+          "dist",
+          "storybook-static",
+          "target",
+        ].includes(entry.name)
+      )
+        return [];
+      return filesUnder(path, extension);
+    }
+    return path.endsWith(extension) &&
+      (extension === ".css" || !path.includes(".test."))
+      ? [path]
+      : [];
   });
 }
+
+const stylesheets = [...filesUnder(srcDir), ...filesUnder(catalogDir)];
+
+it("checks the Catalog preview and rejects literal styles", () => {
+  expect(stylesheets).toContain(join(catalogDir, ".storybook", "preview.css"));
+  expect(
+    findings(
+      ".preview { color: #fff; border-radius: 5px; background: var(--surface) !important; }",
+    ),
+  ).toHaveLength(3);
+});
 
 /** Raw colors, literal radii and !important, outside token definitions. */
 function findings(css: string): string[] {
@@ -52,7 +80,7 @@ function findings(css: string): string[] {
 it("stylesheets take colors and radii from the design tokens", () => {
   const counts: Record<string, number> = {};
   const added: string[] = [];
-  for (const file of filesUnder(srcDir)) {
+  for (const file of stylesheets) {
     const key = relative(srcDir, file).replaceAll("\\", "/");
     const list = findings(readFileSync(file, "utf8"));
     if (list.length > 0) counts[key] = list.length;
@@ -74,7 +102,7 @@ it("no custom property is defined in terms of itself", () => {
   // A self-reference is invalid at computed-value time, so every use of the
   // token silently computes to its initial value (border-radius: 0).
   const cyclic: string[] = [];
-  for (const file of filesUnder(srcDir)) {
+  for (const file of stylesheets) {
     const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     for (const m of css.matchAll(/(--[\w-]+)\s*:\s*([^;{}]*)/g)) {
       const [, name = "", value = ""] = m;
@@ -107,7 +135,7 @@ it("feature stylesheets do not restyle a shared part's colour, type or fill", ()
   // docs/agents/ui.md step 1: a change to colour, type, size or shape of a
   // shared part is a variant on the part, not a selector in a feature file.
   const restyled: string[] = [];
-  for (const file of filesUnder(srcDir)) {
+  for (const file of stylesheets) {
     const key = relative(srcDir, file).replaceAll("\\", "/");
     if (key === "styles.css") continue;
     const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -167,7 +195,7 @@ function motionFindings(source: string): string[] {
 
 it("every stylesheet motion duration and delay comes from a motion token", () => {
   const offenders: string[] = [];
-  for (const file of filesUnder(srcDir))
+  for (const file of stylesheets)
     for (const finding of motionFindings(readFileSync(file, "utf8")))
       offenders.push(`${relative(srcDir, file)}: ${finding}`);
   expect(offenders).toEqual([]);
@@ -246,15 +274,11 @@ it("rejects raw times in arbitrary animation utilities and inline shorthands", (
 });
 
 it("component motion utilities use duration tokens", () => {
-  function componentsUnder(dir: string): string[] {
-    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) return componentsUnder(path);
-      return path.endsWith(".tsx") && !path.includes(".test.") ? [path] : [];
-    });
-  }
   const offenders: string[] = [];
-  for (const file of componentsUnder(srcDir))
+  for (const file of [
+    ...filesUnder(srcDir, ".tsx"),
+    ...filesUnder(catalogDir, ".tsx"),
+  ])
     for (const finding of componentMotionFindings(readFileSync(file, "utf8")))
       offenders.push(`${relative(srcDir, file)}: ${finding}`);
   expect(offenders).toEqual([]);

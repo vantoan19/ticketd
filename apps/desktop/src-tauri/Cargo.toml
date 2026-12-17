@@ -13,6 +13,12 @@ name = "ticketd_desktop_lib"
 # Desktop-only app; staticlib and cdylib are only needed for Tauri mobile targets.
 crate-type = ["rlib"]
 
+# The launcher only calls the library. Each platform still links it in the workspace build.
+[[bin]]
+name = "ticketd-desktop"
+path = "src/main.rs"
+test = false
+
 [lints]
 workspace = true
 

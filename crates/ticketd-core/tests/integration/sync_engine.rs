@@ -328,7 +328,7 @@ fn sync_status_transitions_invalidate_stale_review_decisions() {
 
 #[test]
 fn delayed_recorded_statuses_leave_the_current_review_decision_valid() {
-    let mut devices = Devices::new(&["Host", "Reader"]);
+    let mut devices = Devices::with_rollback_journal(&["Host", "Reader"]);
     let ticket = devices.workspaces[0]
         .create_ticket("Status history")
         .unwrap();
@@ -1237,7 +1237,7 @@ fn an_upload_that_replaced_an_unseen_change_from_another_device_merges_it_back()
 
 #[test]
 fn a_displaced_paged_ticket_waits_for_its_missing_page_across_launches() {
-    let mut devices = Devices::new(&["Writer", "Other"]);
+    let mut devices = Devices::with_rollback_journal(&["Writer", "Other"]);
     devices.remote.set_capabilities(RemoteCapabilities {
         conditional_writes: false,
         ..devices.remote.capabilities()
@@ -2185,7 +2185,8 @@ fn a_file_from_a_newer_ticketd_is_skipped_and_never_overwritten_until_it_can_be_
             "<!-- ticketd:mood -->\n---\nid: 7f33311b-1b2b-4f9a-bf08-6d61634da325\n---\nhappy\n",
         ),
     ] {
-        let mut devices = devices();
+        // Relaunching through a hard link requires the single-file fixture.
+        let mut devices = Devices::with_rollback_journal(&NAMES);
         let reference = devices.shared_ticket("Login");
         let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
         let (_, synced) = devices.remote_text(RemoteKind::Ticket, &id);

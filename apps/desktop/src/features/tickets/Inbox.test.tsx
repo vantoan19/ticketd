@@ -806,3 +806,56 @@ test("returning to the Inbox reselects an entry that sits beyond the first page"
   // Its page is revealed so the row it selects is on screen.
   expect(screen.getAllByRole("listitem")).toHaveLength(60);
 });
+
+test("right-clicking a row opens its menu: Open, mark as read, Copy reference", async () => {
+  const select = vi.fn();
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+  render(<Inbox revision={0} select={select} onBrowse={vi.fn()} />);
+  const row = await screen.findByRole("button", { name: /T-KQ1.*First/ });
+  fireEvent.contextMenu(row);
+  const menu = await screen.findByRole("menu", { name: "T-KQ1 actions" });
+  expect(within(menu).getByRole("menuitem", { name: /^Open/ })).toBeTruthy();
+  // Only reminders snooze.
+  expect(within(menu).queryByRole("menuitem", { name: /Snooze/ })).toBeNull();
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: /^Copy reference/ }),
+  );
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("T-KQ1"));
+  fireEvent.contextMenu(row);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /^Mark as read/ }),
+  );
+  await waitFor(() => expect(store[0]?.read).toBe(true));
+  fireEvent.contextMenu(row);
+  expect(
+    await screen.findByRole("menuitem", { name: /^Mark as unread/ }),
+  ).toBeTruthy();
+});
+
+test("a reminder's menu snoozes with times shown as values", async () => {
+  store = [
+    entry({
+      id: 7,
+      reference: "T-KQ7",
+      title: "Remember",
+      kind: "reminder",
+      from_value: "",
+      to_value: "2020-01-01T00:00:00Z",
+    }),
+  ];
+  render(<Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />);
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ7.*Remember/ }),
+  );
+  const trigger = await screen.findByRole("menuitem", { name: /^Snooze/ });
+  fireEvent.keyDown(trigger, { key: "ArrowRight" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^In 1 hour/ }));
+  await waitFor(() =>
+    expect(calls.some((c) => c.command === "set_reminder")).toBe(true),
+  );
+  expect(store[0]!.read).toBe(false);
+});

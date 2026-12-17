@@ -7,6 +7,10 @@ import { Button } from "@/components/ui/button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { useFocusReturn } from "@/components/ui/use-focus-return";
+import {
+  focusableRecordTarget,
+  openRecordTarget,
+} from "@/lib/context-menu-policy";
 import { spring } from "@/lib/motion-tokens";
 
 // The opener, which focus returns to when the dialog closes.
@@ -18,11 +22,15 @@ function captureInvocation(): HTMLElement | null {
       ? document.activeElement
       : null;
   const menu = element?.closest("[role=menu]");
-  if (menu?.id) {
-    element =
-      [...document.querySelectorAll<HTMLElement>("[aria-controls]")].find(
-        (trigger) => trigger.getAttribute("aria-controls") === menu.id,
-      ) ?? element;
+  if (menu) {
+    const trigger = menu.id
+      ? [...document.querySelectorAll<HTMLElement>("[aria-controls]")].find(
+          (candidate) =>
+            candidate.getAttribute("aria-controls") === menu.id &&
+            !candidate.closest("[role=menu]"),
+        )
+      : undefined;
+    element = trigger ?? focusableRecordTarget(openRecordTarget()) ?? element;
   }
   return element;
 }

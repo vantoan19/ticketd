@@ -8,7 +8,7 @@ export type NewChatInput = {
  * A UUID the interface makes once per New Chat attempt and repeats on a retry, so
  * a retry finds the Chat and the message the first try saved.
  */
-command_id: string, harness_id: string,
+command_id: string, harness_id: string, codex_account_id?: string | null,
 /**
  * `None` asks for a managed folder.
  */

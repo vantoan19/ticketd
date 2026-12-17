@@ -30,9 +30,9 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
 )
 .legacy_export_order(29)]);
 
-pub(crate) const LAST_NUMBERED_VERSION: i64 = 134;
+pub(crate) const LAST_NUMBERED_VERSION: i64 = 135;
 /// Compatibility epoch for Workspaces that record named migrations.
-pub const FORMAT_VERSION: i64 = 135;
+pub const FORMAT_VERSION: i64 = 136;
 
 /// One change to what a Workspace stores. The second argument is the format version
 /// the run started from, `0` for a new Workspace.
@@ -146,6 +146,9 @@ fn run_migrations(
     if target == FORMAT_VERSION {
         if from < FORMAT_VERSION {
             transaction.execute_batch(named::CREATE_LEDGER)?;
+            // An earlier build of this branch numbered its epoch 135, before main's step 135
+            // added this column; a Workspace it moved there skips that step.
+            add_column_if_missing(&transaction, "chats", "codex_account", "TEXT")?;
         }
         named::apply(&transaction, ordered, selected)?;
         transaction.pragma_update(None, "user_version", FORMAT_VERSION)?;

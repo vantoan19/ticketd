@@ -20,13 +20,13 @@ import {
   Trash2,
   Unlink,
 } from "lucide-react";
-import { FilterChip } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Count } from "@/components/ui/count";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { FilterChip } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Count } from "@/components/ui/count";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -89,6 +89,7 @@ import {
   type AttachmentListEntry,
   type AttachmentStack,
 } from "./attachment-list-entries";
+import { useFileActions } from "./use-file-actions";
 import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
@@ -166,6 +167,7 @@ function Library({
   onOpenPlan: ((id: string) => void) | undefined;
   places: PlaceStore | undefined;
 }) {
+  const { copyLink, exportFile } = useFileActions();
   const statusLine = useStatusLine();
   const openSettings = useContext(SettingsNavigation);
   const [start] = useState(
@@ -297,7 +299,7 @@ function Library({
         ? [selection.stackId, selection.anchor, selection.openingRow]
         : [selection.openingRow, selection.anchor, selection.stackId];
     setSelection(null);
-  }, [selection]);
+  }, [selection, setSelection]);
   useLayoutEffect(() => {
     if (selection || !returnTo.current) return;
     const target = returnTo.current;
@@ -334,7 +336,7 @@ function Library({
       searchInput()?.focus();
     }
     setSearching(true);
-  }, [listShown, searching, searchInput]);
+  }, [listShown, searching, searchInput, setSelection]);
   const commands = useMemo<AttachmentCommands>(
     () => ({
       search: openSearch,
@@ -343,7 +345,7 @@ function Library({
       more: previewCommands?.more ?? null,
       back: selection ? closePreview : null,
     }),
-    [previewCommands, selection, closePreview, openSearch],
+    [previewCommands, selection, closePreview, openSearch, setPicker],
   );
   useEffect(() => {
     onCommandsChange?.(commands);
@@ -998,7 +1000,12 @@ function Library({
         roving={roving.item(occurrenceId ?? file.id)}
         onOpen={() => selectFile(file, false, from)}
         onRename={() => selectFile(file, true, from)}
-        menu={fileActions(file, false)}
+        onDownload={() => download(file)}
+        onRestore={() => restore(file)}
+        onCopyLink={() => copyLink(file)}
+        onExport={() => exportFile(file)}
+        onRemoveRemote={() => setRemoving(file)}
+        onPurge={() => setPurging(file)}
         query={searching ? query : ""}
       />
     );

@@ -9,88 +9,24 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
-import {
-  useChatClient,
-  type ChatSummary,
-  type LinkRef,
-} from "@/features/chats/client";
+import { useChatClient, type ChatSummary } from "@/features/chats/client";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { statusLabel } from "@/features/chats/model";
 import { addQuote, NEW_CHAT } from "@/features/chats/quotes";
 import { useChatFeature } from "@/features/chats/use-chats";
-import { BAR_HEIGHT, barPlacement } from "@/features/chats/selection-bar";
+import { BAR_HEIGHT } from "@/features/chats/selection-bar";
+import {
+  ADD_TO_CHAT_REQUEST,
+  readSelection,
+  type Selected,
+} from "@/features/chats/selection-source";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
-
-type Selected = {
-  text: string;
-  source: string;
-  record: LinkRef | null;
-  element: HTMLElement;
-  /** Where the bar sits (barPlacement): above the first line, or below. */
-  left: number;
-  top: number;
-  side: "top" | "bottom";
-};
 
 const SETTLE_MS = 250;
 /** How long the ⌘L hint stays when nothing is selected. */
 const HINT_MS = 2500;
 const MAX_CHATS = 4;
-
-function parseRecord(value: string | undefined): LinkRef | null {
-  const [kind, id] = (value ?? "").split(":");
-  if (!id || (kind !== "ticket" && kind !== "document" && kind !== "project"))
-    return null;
-  return { kind, id };
-}
-
-const elementOf = (node: Node) =>
-  node instanceof Element ? node : node.parentElement;
-
-/**
- * The selection, when it lies inside one quotable source and nowhere editable.
- * A triple-click selects a block up to offset 0 of the block after it, which can
- * lie outside the source: what is selected is still only the source's text, so
- * the range is cut at the source's end.
- */
-function readSelection(): Selected | null {
-  const selection = document.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0)
-    return null;
-  const text = selection.toString().trim();
-  if (!text) return null;
-  let range = selection.getRangeAt(0);
-  const start = elementOf(range.startContainer);
-  const source = start?.closest<HTMLElement>("[data-chat-source]");
-  if (!source) return null;
-  if (!source.contains(range.endContainer)) {
-    const inside = range.cloneRange();
-    inside.setEnd(source, source.childNodes.length);
-    if (inside.toString().trim() !== text) return null;
-    range = inside;
-  }
-  const element = elementOf(range.commonAncestorContainer);
-  if (element?.closest("[contenteditable='true'], textarea, input"))
-    return null;
-  // Not every engine measures ranges (a test document does not); then the bar
-  // sits at the source's corner.
-  const rects =
-    typeof range.getClientRects === "function" ? range.getClientRects() : [];
-  const box = source.getBoundingClientRect();
-  const first = rects[0] ?? box;
-  const last = rects[rects.length - 1] ?? box;
-  return {
-    text,
-    source: source.dataset.chatSource ?? "",
-    record: parseRecord(source.dataset.chatRecord),
-    element: source,
-    ...barPlacement(first, last, {
-      width: window.innerWidth || 0,
-      height: window.innerHeight || 0,
-    }),
-  };
-}
 
 /** Why a Chat cannot take the quote now, for a linked Chat shown disabled. */
 const blocked = (chat: ChatSummary) =>
@@ -131,6 +67,18 @@ export function SelectionAddToChat() {
         if (!menuOpen.current) setSelected(readSelection());
       }, SETTLE_MS);
     };
+    // `given` is the selection the right-click menu opened on, kept in case
+    // moving focus into the menu has dropped it.
+    const addToChat = (given: Selected | null = null) => {
+      const now = readSelection() ?? given;
+      if (!now) return;
+      setHint(false);
+      setSelected(now);
+      menuOpen.current = true;
+      setOpen(true);
+    };
+    const onRequest = (event: Event) =>
+      addToChat((event as CustomEvent<Selected | null>).detail);
     const shortcut = (event: KeyboardEvent) => {
       if (
         event.key.toLowerCase() !== "l" ||
@@ -139,8 +87,7 @@ export function SelectionAddToChat() {
         event.altKey
       )
         return;
-      const now = readSelection();
-      if (!now) {
+      if (!readSelection()) {
         // Only where there is text that could be added; elsewhere ⌘L is not ours.
         if (!document.querySelector("[data-chat-source]")) return;
         event.preventDefault();
@@ -148,17 +95,16 @@ export function SelectionAddToChat() {
         return;
       }
       event.preventDefault();
-      setHint(false);
-      setSelected(now);
-      menuOpen.current = true;
-      setOpen(true);
+      addToChat();
     };
     document.addEventListener("selectionchange", settle);
     document.addEventListener("keydown", shortcut);
+    document.addEventListener(ADD_TO_CHAT_REQUEST, onRequest);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("selectionchange", settle);
       document.removeEventListener("keydown", shortcut);
+      document.removeEventListener(ADD_TO_CHAT_REQUEST, onRequest);
     };
   }, []);
 

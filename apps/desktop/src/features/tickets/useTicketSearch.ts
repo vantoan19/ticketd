@@ -76,6 +76,7 @@ export function useTicketSearch(
     };
   }, [query, open, attempt]);
   return {
+    pending: open && query.trim() !== "" && resolvedQuery !== query.trim(),
     results: found.query === query.trim() ? found.items : [],
     error:
       resolvedQuery === query.trim() && failure

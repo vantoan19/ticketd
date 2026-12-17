@@ -28,6 +28,7 @@ import type { StorageWorktree } from "@/lib/api/worktree-storage";
 import { chooseFilter } from "@/test/filters";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   waitFor,
@@ -1403,6 +1404,243 @@ test.each(["split", "expanded", "beside", "narrow"])(
     expect(second.getAttribute("aria-pressed")).toBe("false");
   },
 );
+
+async function openBesideFromChip(width: number | null) {
+  viewportState.workspaceWidth = width;
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+  ];
+  await renderBulk({
+    find_tickets: () => tickets,
+    count_tickets: counted({ todo: 2 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const chip = screen.getByRole("button", { name: /^T-KQ2/ });
+  fireEvent.contextMenu(chip);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  const panes = [...document.querySelectorAll<HTMLElement>(".ticket-detail")];
+  return { panes, chip };
+}
+
+test("Open beside opens the ticket in a new pane to the right, with the full header", async () => {
+  const { panes } = await openBesideFromChip(null);
+  expect(panes).toHaveLength(2);
+  const [read, beside] = panes as [HTMLElement, HTMLElement];
+  // The ticket being read stays first; the new pane follows it.
+  expect(within(read).getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(within(beside).getByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(document.querySelectorAll("#detail-heading")).toHaveLength(1);
+  const readLabel = read.getAttribute("aria-labelledby");
+  const besideLabel = beside.getAttribute("aria-labelledby");
+  expect(readLabel).toBe("detail-heading");
+  expect(besideLabel).toBeTruthy();
+  expect(besideLabel).not.toBe(readLabel);
+  expect(within(beside).getByRole("heading", { name: "T-KQ2" }).id).toBe(
+    besideLabel,
+  );
+  expect(read.compareDocumentPosition(beside)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(beside.closest("#beside")).toBeTruthy();
+  expect(read.closest("#detail")).toBeTruthy();
+  // The list is still there on the left.
+  expect(screen.getByRole("button", { name: /First/ })).toBeTruthy();
+  const header = within(beside);
+  expect(header.getByRole("button", { name: /^Back to T-KQ1/ })).toBeTruthy();
+  expect(header.getByRole("button", { name: "Copy reference" })).toBeTruthy();
+  expect(header.getByText("2 of 2 todo")).toBeTruthy();
+  expect(header.getByRole("button", { name: "Ticket actions" })).toBeTruthy();
+  expect(header.getByRole("button", { name: "Expand ticket" })).toBeTruthy();
+  expect(
+    header.getByRole("button", { name: "Close ticket details" }),
+  ).toBeTruthy();
+  // It is not a second walk through the list.
+  expect(header.queryByRole("button", { name: "Next ticket" })).toBeNull();
+});
+
+test("Back and Close on the new pane close it and leave the ticket being read", async () => {
+  for (const name of [/^Back to T-KQ1/, "Close ticket details"]) {
+    const { panes } = await openBesideFromChip(null);
+    fireEvent.click(
+      within(panes[1] as HTMLElement).getByRole("button", { name }),
+    );
+    await act(async () => {});
+    expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+    cleanup();
+    bridge.invoke.mockReset();
+  }
+});
+
+test("Open beside in a window that fits two tickets steps the list aside", async () => {
+  const { panes } = await openBesideFromChip(1000);
+  expect(panes).toHaveLength(2);
+  expect(
+    document
+      .querySelector(".ticket-workspace")
+      ?.getAttribute("data-ticket-beside"),
+  ).toBe("two");
+});
+
+test("Open beside works from an expanded ticket and Escape closes only the beside pane", async () => {
+  viewportState.workspaceWidth = 1400;
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+  ];
+  await renderBulk({
+    find_tickets: () => tickets,
+    count_tickets: counted({ todo: 2 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const workspace = document.querySelector(".ticket-workspace");
+  expect(workspace?.classList.contains("expanded")).toBe(true);
+  const chip = screen.getByRole("button", { name: /^T-KQ2/ });
+  fireEvent.contextMenu(chip);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
+  expect(workspace?.getAttribute("data-ticket-beside")).toBe("two");
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(workspace?.classList.contains("expanded")).toBe(true);
+});
+
+test("closing or switching away from the primary ticket clears besideTicket", async () => {
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+    bulkTicket(3, { title: "Third" }),
+  ];
+  await renderBulk({
+    find_tickets: () => tickets,
+    count_tickets: counted({ todo: 3 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^T-KQ2/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
+
+  // Selecting the ticket already open beside closes #beside rather than duplicating it.
+  fireEvent.click(screen.getByRole("button", { name: /Second/ }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+
+  // Re-open beside from T-KQ1, then close the primary ticket: T-KQ3 later opens alone.
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^T-KQ2/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
+  fireEvent.click(
+    within(document.querySelector("#detail") as HTMLElement).getByRole(
+      "button",
+      { name: "Close ticket details" },
+    ),
+  );
+  await act(async () => {});
+  expect(document.querySelector("#beside")).toBeNull();
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Third/ }));
+  await act(async () => {});
+  expect(document.querySelector("#beside")).toBeNull();
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "T-KQ3" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull();
+});
+
+test("Open beside from a Board peek clears data-peek and closing restores it", async () => {
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ theme: "system", ticketLayout: "board" }),
+  );
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+  ];
+  await renderBulk({
+    find_tickets: ({ filter }: { filter?: { status?: string } } = {}) =>
+      filter?.status
+        ? tickets.filter((ticket) => ticket.status === filter.status)
+        : tickets,
+    count_tickets: counted({ todo: 2 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  const board = screen.getByRole("region", { name: "Ticket status board" });
+  fireEvent.click(within(board).getByRole("button", { name: /T-KQ1.*First/ }));
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const workspace = document.querySelector(".ticket-workspace")!;
+  expect(workspace.hasAttribute("data-peek")).toBe(true);
+  fireEvent.contextMenu(
+    within(document.querySelector("#detail") as HTMLElement).getByRole(
+      "button",
+      { name: /^T-KQ2/ },
+    ),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
+  expect(workspace.hasAttribute("data-peek")).toBe(false);
+  expect(workspace.getAttribute("data-ticket-beside")).toBe("two");
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  await act(async () => {});
+  expect(document.querySelector("#beside")).toBeNull();
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(workspace.hasAttribute("data-peek")).toBe(true);
+});
 
 test("closing after Next restores focus to the current ticket rather than the original row", async () => {
   const tickets = [bulkTicket(1), bulkTicket(2)];

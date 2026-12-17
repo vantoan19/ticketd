@@ -10,8 +10,9 @@ use ticketd_core::{
 
 /// A Workspace with a ticket in Trash and the things the writes need around it.
 struct Fixture {
-    _dir: tempfile::TempDir,
     workspace: Workspace,
+    // Windows needs the database handle closed before the temporary directory is removed.
+    _dir: tempfile::TempDir,
     /// The ticket in Trash.
     trashed: String,
     /// A ticket that is not in Trash: blocks the trashed one, is its parent, and is
@@ -63,8 +64,8 @@ fn fixture() -> Fixture {
     workspace.add_tag(&trashed, "kept").unwrap();
     workspace.set_trashed(&trashed, true, None).unwrap();
     Fixture {
-        _dir: dir,
         workspace,
+        _dir: dir,
         trashed,
         visible,
         other,
@@ -276,12 +277,13 @@ fn evidence_input() -> EvidenceInput {
 
 #[test]
 fn a_write_to_a_ticket_in_trash_is_refused_and_leaves_no_trace() {
-    for (name, write) in refused_on_a_trashed_ticket() {
-        let mut fixture = fixture();
-        let token = fixture.workspace.change_token().unwrap();
-        let head = fixture.workspace.workspace_event_head().unwrap();
-        let history = fixture.workspace.ticket_history(&fixture.trashed).unwrap();
+    let mut fixture = fixture();
+    let token = fixture.workspace.change_token().unwrap();
+    let head = fixture.workspace.workspace_event_head().unwrap();
+    let history = fixture.workspace.ticket_history(&fixture.trashed).unwrap();
+    let ticket = fixture.workspace.show_ticket(&fixture.trashed).unwrap();
 
+    for (name, write) in refused_on_a_trashed_ticket() {
         let error = write(&mut fixture).expect_err(name);
         // A batch names the operation that failed; the cause is what it was refused for.
         let cause = match &error {
@@ -302,6 +304,11 @@ fn a_write_to_a_ticket_in_trash_is_refused_and_leaves_no_trace() {
         assert_eq!(
             fixture.workspace.ticket_history(&fixture.trashed).unwrap(),
             history,
+            "{name}"
+        );
+        assert_eq!(
+            fixture.workspace.show_ticket(&fixture.trashed).unwrap(),
+            ticket,
             "{name}"
         );
     }

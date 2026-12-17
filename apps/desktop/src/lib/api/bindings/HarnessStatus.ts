@@ -3,7 +3,7 @@ import type { HarnessState } from "./HarnessState";
 import type { HarnessWord } from "./HarnessWord";
 import type { Problem } from "./Problem";
 
-export type HarnessStatus = { mark_id: string, sync_status_mark_id: string | null, supports_usage: boolean, id: string, name: string, status: HarnessState,
+export type HarnessStatus = { mark_id: string, sync_status_mark_id: string | null, supports_usage: boolean, usage_generation: number, id: string, name: string, status: HarnessState,
 /**
  * Chats can be started on it.
  */

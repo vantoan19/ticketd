@@ -202,6 +202,7 @@ export function PlanOverview({
                   state={state}
                   work={work}
                   projects={projects}
+                  plans={plans}
                   selected={selected}
                   onOpen={onOpen}
                   activityVisible={shown && ticketsShown}

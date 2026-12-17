@@ -19,11 +19,15 @@ import {
   chatSnapshotSchema,
   chatSummarySchema,
   createdChatSchema,
+  codexAccountSchema,
+  codexSignInOutcomeSchema,
+  codexSignInProgressSchema,
   folderFileSchema,
   harnessInfoSchema,
   harnessOptionsSchema,
   harnessSkillSchema,
   harnessStatusSchema,
+  harnessReadinessSchema,
   linkedRecordSchema,
   settingChangeSchema,
   openRequestSchema,
@@ -247,18 +251,86 @@ export function createHostChatClient(
       subscribeTo("chat-overview", chatOverviewSchema, listener),
     listChats: async (scope) =>
       z.array(chatSummarySchema).parse(await call("chat_list", { scope })),
-    harnesses: async () =>
-      z.array(harnessStatusSchema).parse(await call("chat_harnesses")),
+    harnesses: async (force, readinessOnly) =>
+      z
+        .array(harnessStatusSchema)
+        .parse(
+          await call(
+            "chat_harnesses",
+            force ? { force } : readinessOnly ? { readinessOnly } : undefined,
+          ),
+        ),
+    onHarnessReadiness: (listener) =>
+      subscribeTo("chat-harness-readiness", harnessReadinessSchema, listener),
+    trackCodexAccounts: async (accountIds) =>
+      z
+        .array(harnessReadinessSchema)
+        .parse(await call("codex_track_accounts", { accountIds })),
+    codexAccounts: async () =>
+      z.array(codexAccountSchema).parse(await call("codex_accounts")),
+    codexDefaultAccount: async () =>
+      z
+        .string()
+        .uuid()
+        .nullable()
+        .parse(await call("codex_default_account")),
+    setCodexDefaultAccount: async (accountId) => {
+      await run("codex_set_default_account", { accountId });
+    },
+    removeCodexAccount: async (accountId) => {
+      await run("codex_remove_account", { accountId });
+    },
+    retryCodexCleanup: async (accountId) => {
+      await run("codex_retry_cleanup", { accountId });
+    },
+    pendingCodexCleanup: async () =>
+      z.array(z.uuid()).parse(await call("codex_pending_cleanup")),
+    codexAccountReady: async (accountId) =>
+      z
+        .boolean()
+        .nullable()
+        .parse(await call("codex_account_ready", { accountId })),
+    signInToCodex: async (
+      attempt,
+      onProgress,
+      name,
+      accountId,
+      restoreChatId,
+    ) => {
+      const progress = bridge.channel((message) => {
+        const decoded = codexSignInProgressSchema.safeParse(message);
+        if (decoded.success) onProgress(decoded.data);
+      });
+      return codexSignInOutcomeSchema.parse(
+        await call("codex_sign_in", {
+          attempt,
+          progress,
+          ...(name && { name }),
+          ...(accountId && { accountId }),
+          ...(restoreChatId && { restoreChatId }),
+        }),
+      );
+    },
+    cancelCodexSignIn: async (attempt) => {
+      await run("codex_cancel_sign_in", { attempt });
+    },
     harnessCatalog: async () =>
       z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
-    harnessOptions: async (harnessId) =>
+    harnessOptions: async (harnessId, codexAccountId) =>
       harnessOptionsSchema.parse(
-        await call("chat_harness_options", { harnessId }),
+        await call("chat_harness_options", {
+          harnessId,
+          ...(codexAccountId && { codexAccountId }),
+        }),
       ),
-    harnessSkills: async (harnessId, folder) =>
-      z
-        .array(harnessSkillSchema)
-        .parse(await call("chat_harness_skills", { harnessId, folder })),
+    harnessSkills: async (harnessId, folder, codexAccountId) =>
+      z.array(harnessSkillSchema).parse(
+        await call("chat_harness_skills", {
+          harnessId,
+          folder,
+          ...(codexAccountId && { codexAccountId }),
+        }),
+      ),
     pickFolder: () => bridge.pickFolder(),
     listProjectFolders: async () =>
       (await listProjects())

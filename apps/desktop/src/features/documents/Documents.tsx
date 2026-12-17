@@ -10,6 +10,7 @@ import {
   usePagedGroup,
 } from "@/components/ui/use-grouped-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { DocumentRowMenu } from "./DocumentRowMenu";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -1044,133 +1045,172 @@ export function Documents({
         return (
           // A row at ticket density (DL-06): the title, then one meta line
           // (origin, tags, date); the snippet only in search results.
-          <Item asChild variant="navigator" key={doc.id}>
-            <li
-              data-open={selected?.id === doc.id || undefined}
-              data-pinned={pinned || undefined}
-              data-library-tag-row
-              data-has-tag-preview={(tags.length > 0 && !snippet) || undefined}
-              onKeyDown={handleLibraryRowTagNavigation}
-            >
-              <div className="document-list-content">
-                <button
-                  type="button"
-                  className="document-list-open"
-                  aria-current={selected?.id === doc.id || undefined}
-                  aria-describedby={metaId}
-                  data-document-row={doc.id}
-                  data-library-row-start
-                  {...row}
-                  aria-keyshortcuts={
-                    row["aria-keyshortcuts"] +
-                    (snippet ? " Enter" : " ArrowRight Enter")
-                  }
-                  onKeyDown={(event) => {
-                    row.onKeyDown(event);
-                    if (event.defaultPrevented) return;
-                    if (
-                      matchesShortcut(event, "documents-pin") &&
-                      !inTrash &&
-                      !archivedInstruction
-                    ) {
-                      event.preventDefault();
-                      listAction(
-                        `${pinned ? "unpin" : "pin"} ${doc.heading}`,
-                        () => setPin(doc.id, !pinned),
-                      );
-                    } else if (event.key === "Enter") {
-                      event.preventDefault();
-                      open(doc.id);
+          <DocumentRowMenu
+            key={doc.id}
+            id={doc.id}
+            heading={doc.heading}
+            trashed={inTrash}
+            pinned={pinned}
+            canTrash={
+              doc.role?.kind !== "workflow_guide" && !archivedInstruction
+            }
+            canPin={!archivedInstruction}
+            selected={selected?.id === doc.id}
+            onOpen={() => open(doc.id)}
+            onOpenGraph={openGraph ? () => openGraph(doc.id) : undefined}
+            onTogglePin={() =>
+              listAction(`${pinned ? "unpin" : "pin"} ${doc.heading}`, () =>
+                setPin(doc.id, !pinned),
+              )
+            }
+            onOpenTicket={onOpenTicket}
+            onChanged={() => {
+              void wrote();
+              void refresh();
+              if (inTrash) loadTrash();
+            }}
+            onFailure={(action, retry, reason) =>
+              setListError({
+                failure: describeFailure(reason, action),
+                kind: "action",
+                retry,
+              })
+            }
+          >
+            <Item asChild variant="navigator">
+              <li
+                data-open={selected?.id === doc.id || undefined}
+                data-pinned={pinned || undefined}
+                data-library-tag-row
+                data-has-tag-preview={
+                  (tags.length > 0 && !snippet) || undefined
+                }
+                onKeyDown={handleLibraryRowTagNavigation}
+              >
+                <div className="document-list-content">
+                  <button
+                    type="button"
+                    className="document-list-open"
+                    aria-current={selected?.id === doc.id || undefined}
+                    aria-describedby={metaId}
+                    data-document-row={doc.id}
+                    data-library-row-start
+                    {...row}
+                    aria-keyshortcuts={
+                      row["aria-keyshortcuts"] +
+                      (snippet ? " Enter" : " ArrowRight Enter")
                     }
-                  }}
-                  onClick={() => open(doc.id)}
-                >
-                  <span className="document-list-title">
-                    {highlight(doc.heading, mark)}
-                  </span>
-                </button>
-                <p className="document-list-meta" id={metaId}>
-                  <span className="document-list-context">
-                    {!snippet && dot}
-                    {date && doc.updated_at && (
-                      <Tooltip content={formatDateTime(doc.updated_at)}>
-                        <time
-                          className="document-list-date"
-                          dateTime={doc.updated_at}
-                          {...(!snippet && {
-                            tabIndex: -1,
-                            "data-library-row-time": "",
-                          })}
-                        >
-                          {date}
-                        </time>
-                      </Tooltip>
+                    onKeyDown={(event) => {
+                      row.onKeyDown(event);
+                      if (event.defaultPrevented) return;
+                      if (
+                        matchesShortcut(event, "documents-pin") &&
+                        !inTrash &&
+                        !archivedInstruction
+                      ) {
+                        event.preventDefault();
+                        listAction(
+                          `${pinned ? "unpin" : "pin"} ${doc.heading}`,
+                          () => setPin(doc.id, !pinned),
+                        );
+                      } else if (event.key === "Enter") {
+                        event.preventDefault();
+                        open(doc.id);
+                      }
+                    }}
+                    onClick={() => open(doc.id)}
+                  >
+                    <span className="document-list-title">
+                      {highlight(doc.heading, mark)}
+                    </span>
+                  </button>
+                  <p className="document-list-meta" id={metaId}>
+                    <span className="document-list-context">
+                      {!snippet && dot}
+                      {date && doc.updated_at && (
+                        <Tooltip content={formatDateTime(doc.updated_at)}>
+                          <time
+                            className="document-list-date"
+                            dateTime={doc.updated_at}
+                            {...(!snippet && {
+                              tabIndex: -1,
+                              "data-library-row-time": "",
+                            })}
+                          >
+                            {date}
+                          </time>
+                        </Tooltip>
+                      )}
+                      {date && context && separator}
+                      {context && <span className="truncate">{context}</span>}
+                      {doc.origin_ticket && (
+                        <>
+                          {(date || context) && separator}
+                          <span className="document-origin">
+                            Update details
+                          </span>
+                          {separator}
+                          <span className="document-origin">
+                            {doc.origin_ticket}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                    {snippet ? (
+                      tags.length > 0 && (
+                        <span>{tags.map((tag) => tag.name).join(", ")}</span>
+                      )
+                    ) : (
+                      <LibraryRowTags
+                        tags={tags}
+                        tagActionLabel={(name) =>
+                          `Show Documents tagged ${name}`
+                        }
+                        onTagClick={filterByTag}
+                      />
                     )}
-                    {date && context && separator}
-                    {context && <span className="truncate">{context}</span>}
-                    {doc.origin_ticket && (
-                      <>
-                        {(date || context) && separator}
-                        <span className="document-origin">Update details</span>
-                        {separator}
-                        <span className="document-origin">
-                          {doc.origin_ticket}
-                        </span>
-                      </>
-                    )}
-                  </span>
-                  {snippet ? (
-                    tags.length > 0 && (
-                      <span>{tags.map((tag) => tag.name).join(", ")}</span>
-                    )
-                  ) : (
-                    <LibraryRowTags
-                      tags={tags}
-                      tagActionLabel={(name) => `Show Documents tagged ${name}`}
-                      onTagClick={filterByTag}
-                    />
-                  )}
-                </p>
-                {snippet && (
-                  <p className="document-snippet">
-                    {dot}
-                    {highlight(snippet, mark)}
                   </p>
-                )}
-              </div>
-              {inTrash ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  data-restore
-                  tabIndex={-1}
-                  disabled={archivedInstruction}
-                  aria-label={`Restore ${doc.heading}`}
-                  onClick={() => restore(doc, index, occurrence)}
-                >
-                  Restore
-                </Button>
-              ) : (
-                <span className="document-list-pin">
-                  <IconButton
+                  {snippet && (
+                    <p className="document-snippet">
+                      {dot}
+                      {highlight(snippet, mark)}
+                    </p>
+                  )}
+                </div>
+                {inTrash ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-restore
                     tabIndex={-1}
                     disabled={archivedInstruction}
-                    label={`${pinned ? "Unpin" : "Pin"} ${doc.heading}`}
-                    shortcut={shortcutLabel("documents-pin")}
-                    aria-pressed={pinned}
-                    onClick={() =>
-                      listAction(
-                        `${pinned ? "unpin" : "pin"} ${doc.heading}`,
-                        () => setPin(doc.id, !pinned),
-                      )
-                    }
+                    aria-label={`Restore ${doc.heading}`}
+                    onClick={() => restore(doc, index, occurrence)}
                   >
-                    <Pin fill={pinned ? "currentColor" : "none"} />
-                  </IconButton>
-                </span>
-              )}
-            </li>
-          </Item>
+                    Restore
+                  </Button>
+                ) : (
+                  <span className="document-list-pin">
+                    <IconButton
+                      tabIndex={-1}
+                      disabled={archivedInstruction}
+                      label={`${pinned ? "Unpin" : "Pin"} ${doc.heading}`}
+                      shortcut={shortcutLabel("documents-pin")}
+                      aria-pressed={pinned}
+                      onClick={() =>
+                        listAction(
+                          `${pinned ? "unpin" : "pin"} ${doc.heading}`,
+                          () => setPin(doc.id, !pinned),
+                        )
+                      }
+                    >
+                      <Pin fill={pinned ? "currentColor" : "none"} />
+                    </IconButton>
+                  </span>
+                )}
+              </li>
+            </Item>
+          </DocumentRowMenu>
         );
       })}
     </ul>

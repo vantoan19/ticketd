@@ -240,6 +240,7 @@ function Dependencies({
         label="Plan dependencies"
         outsideLabel="outside this Plan"
         footnote={foot}
+        onOpen={onOpen}
       />
     );
   return (

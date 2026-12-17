@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
@@ -54,6 +55,9 @@ export function LinkedPullRequests({
   state: { watches, now, checking, failed },
   openLink,
   actions,
+  rowMenu,
+  rowIndicators,
+  rowMenuDisabled = false,
   versions,
 }: {
   projectId: string | null;
@@ -61,6 +65,9 @@ export function LinkedPullRequests({
   state: ReturnType<typeof useLinkedPullRequests>;
   openLink: (url: string) => void;
   actions: (link: LinkedPullRequest, identity: string) => ReactNode;
+  rowMenu?: (link: LinkedPullRequest, identity: string) => ReactNode;
+  rowIndicators?: (link: LinkedPullRequest) => boolean;
+  rowMenuDisabled?: boolean;
   versions: (link: LinkedPullRequest) => ReactNode;
 }) {
   const listId = useId();
@@ -120,9 +127,9 @@ export function LinkedPullRequests({
       observation?.state === "open" || observation?.state === "draft";
     const githubUrl = `https://${githubHost}/${link.key.repository}/pull/${link.key.number}`;
     const stateKey = observation?.state ?? "unknown";
-    return (
+    const rowNode = (
       <li
-        key={rowId}
+        key={rowMenu ? undefined : rowId}
         ref={trackRowFocus}
         data-pull-request-id={rowId}
         className="pull-request-row"
@@ -235,6 +242,19 @@ export function LinkedPullRequests({
         </div>
         {versions(link)}
       </li>
+    );
+    return rowMenu ? (
+      <ContextMenuTarget
+        key={rowId}
+        label={`${identity} actions`}
+        disabled={rowMenuDisabled}
+        indicators={rowIndicators?.(link) ?? false}
+        menu={() => rowMenu(link, identity)}
+      >
+        {rowNode}
+      </ContextMenuTarget>
+    ) : (
+      rowNode
     );
   }
 

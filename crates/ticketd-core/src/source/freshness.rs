@@ -44,11 +44,18 @@ pub(crate) const STORAGE: Storage = Storage {
         id: "source.order-rate-limit-holds",
         requires: &[],
         apply: |transaction| {
-            transaction.execute_batch(
-                "ALTER TABLE source_connection_status ADD COLUMN retry_attempt_at TEXT;
-                 ALTER TABLE github_repository_status ADD COLUMN retry_attempt_at TEXT;
-                 ALTER TABLE github_tracked_status ADD COLUMN retry_attempt_at TEXT;",
-            )?;
+            for table in [
+                "source_connection_status",
+                "github_repository_status",
+                "github_tracked_status",
+            ] {
+                crate::format::add_column_if_missing(
+                    transaction,
+                    table,
+                    "retry_attempt_at",
+                    "TEXT",
+                )?;
+            }
             Ok(())
         },
         tables: &[],

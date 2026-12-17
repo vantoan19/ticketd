@@ -51,6 +51,7 @@
 
 .ui-confirm-popover-title {
   min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--popover-foreground);
   font-size: var(--text-meta);

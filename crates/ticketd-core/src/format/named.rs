@@ -6,7 +6,7 @@ use super::user_version;
 use crate::Error;
 
 pub(super) const CREATE_LEDGER: &str =
-    "CREATE TABLE workspace_migrations (id TEXT NOT NULL PRIMARY KEY)";
+    "CREATE TABLE IF NOT EXISTS workspace_migrations (id TEXT NOT NULL PRIMARY KEY)";
 
 pub(crate) struct Migration {
     pub(crate) id: &'static str,
