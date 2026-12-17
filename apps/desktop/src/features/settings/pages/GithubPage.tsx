@@ -18,7 +18,9 @@ export function GithubPage({
   integration,
   hidden = false,
   failure,
+  readinessFailure = null,
   onCheck,
+  onRetryLocal,
   onBack,
   onOpenSourceControl,
   onChanged,
@@ -27,7 +29,9 @@ export function GithubPage({
   integration: GithubIntegration | null;
   hidden?: boolean;
   failure: FailureDescription | null;
+  readinessFailure?: FailureDescription | null;
   onCheck: () => void;
+  onRetryLocal?: () => void;
   onBack: () => void;
   onOpenSourceControl: (host: string) => void;
   onChanged: () => void;
@@ -54,9 +58,20 @@ export function GithubPage({
       {!hidden && (
         <>
           {failure && (
-            <FailureAlert size="compact" failure={failure} onRetry={onCheck} />
+            <FailureAlert
+              size="compact"
+              failure={failure}
+              onRetry={onRetryLocal ?? onCheck}
+            />
           )}
           <section className="settings-section" aria-label="GitHub sign-in">
+            {readinessFailure && (
+              <FailureAlert
+                size="compact"
+                failure={readinessFailure}
+                onRetry={onCheck}
+              />
+            )}
             <SettingsList>
               {[...importHosts].map((host) => (
                 <ImportSignInSummary
