@@ -11,9 +11,13 @@ function Progress({
   value,
   max = 100,
   variant,
+  tone,
+  size,
   ...props
 }: React.ComponentProps<typeof ProgressPrimitive.Root> & {
   variant?: "rounded";
+  tone?: "default" | "attention";
+  size?: "full";
 }) {
   const share = value == null || max <= 0 ? 0 : Math.min(value / max, 1);
 
@@ -22,6 +26,8 @@ function Progress({
       asChild
       data-slot="progress"
       data-variant={variant}
+      data-tone={tone}
+      data-size={size}
       value={value}
       max={max}
       className={cn("ui-progress", className)}

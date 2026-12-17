@@ -3,6 +3,7 @@ import type {
   ChatState,
   HarnessSetting,
   SettingChange,
+  SettingOption,
 } from "@/features/chats/client";
 import type { ComposerCommand } from "@/features/chats/ComposerField";
 
@@ -66,6 +67,12 @@ export const labelOf = (
   setting: HarnessSetting | null | undefined,
   id?: string | null,
 ) => setting?.options.find((option) => option.id === id)?.label ?? id ?? "";
+
+/** The provider's model ID, for matching model-scoped usage windows. */
+export const resolvedModel = (
+  options: readonly SettingOption[] | undefined,
+  id: string | null | undefined,
+) => options?.find((option) => option.id === id)?.resolved ?? id ?? null;
 
 /** The current value, else the harness's default. */
 export const currentOf = (setting: HarnessSetting) =>

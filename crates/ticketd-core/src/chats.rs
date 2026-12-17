@@ -476,12 +476,24 @@ pub struct NewChat {
     pub links: Vec<ChatLink>,
 }
 
+/// Device-local account identity with the label used when the Chat was created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexAccount {
+    pub id: Uuid,
+    pub name: String,
+    /// Profile-specific proof for verifying a fresh sign-in after a backup restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
+}
+
 /// Option IDs the person requested for the first session, including explicit defaults.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct ChatStartPicks<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub permission: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_account: Option<&'a CodexAccount>,
 }
 
 pub enum ChatCreationReplay {
@@ -509,6 +521,8 @@ pub struct Chat {
     /// The latest recorded harness-session identity. Its presence does not mean the
     /// harness can still resume it.
     pub native_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_account: Option<CodexAccount>,
     pub links: Vec<ChatLink>,
     /// The turn last recorded as active. The host owns whether a process is behind it.
     pub active_turn: Option<ChatTurn>,
@@ -1489,7 +1503,7 @@ const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
     (SELECT native_session_id FROM chat_sessions WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1),
-    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned";
+    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1515,6 +1529,18 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
             .unwrap_or_default(),
         title_is_custom: row.get(16)?,
         pinned: row.get(17)?,
+        codex_account: row
+            .get::<_, Option<String>>(18)?
+            .map(|value| {
+                serde_json::from_str(&value).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        18,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })
+            })
+            .transpose()?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -1985,7 +2011,7 @@ pub(crate) fn create_chat_in(
     chat: NewChat,
 ) -> Result<Chat, Error> {
     let request = create_chat_request(&chat);
-    create_chat_with_request(connection, command_id, chat, request)
+    create_chat_with_request(connection, command_id, chat, request, None)
 }
 
 fn create_chat_with_request(
@@ -1993,10 +2019,15 @@ fn create_chat_with_request(
     command_id: Option<&str>,
     chat: NewChat,
     request: Value,
+    codex_account: Option<&CodexAccount>,
 ) -> Result<Chat, Error> {
     if chat.harness.trim().is_empty() || chat.execution_folder.trim().is_empty() {
         return Err(invalid("a Chat needs a harness and an execution folder"));
     }
+    if codex_account.is_some() && chat.harness != "codex" {
+        return Err(invalid("a Codex account requires the Codex harness"));
+    }
+    let codex_account = codex_account.map(serde_json::to_string).transpose()?;
     let id = once(connection, command_id, request, || {
         let id = Uuid::new_v4().to_string();
         let title = chat
@@ -2005,8 +2036,8 @@ fn create_chat_with_request(
             .map(str::trim)
             .filter(|t| !t.is_empty());
         connection.execute(
-            "INSERT INTO chats (id, title, harness, execution_folder, folder_managed) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, title, chat.harness, chat.execution_folder, chat.folder_managed],
+            "INSERT INTO chats (id, title, harness, execution_folder, folder_managed, codex_account) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, title, chat.harness, chat.execution_folder, chat.folder_managed, codex_account],
         )?;
         for link in &chat.links {
             add_link(connection, &id, link)?;
@@ -2048,12 +2079,13 @@ fn replay_chat_creation(
     let Some((stored, outcome)) = request_outcome(connection, command_id)? else {
         return Ok(None);
     };
+    let allow_legacy = request["start_picks"].get("codex_account").is_none();
     let request = request.to_string();
     let settings_only = settings_only.to_string();
     let legacy = legacy.to_string();
     let replay = if stored == request || stored == settings_only {
         ChatCreationReplay::Exact
-    } else if stored == legacy {
+    } else if allow_legacy && stored == legacy {
         ChatCreationReplay::Legacy
     } else {
         return Err(Error::RequestConflict(command_id.to_owned()));
@@ -3396,14 +3428,26 @@ impl Workspace {
         self.chat_write(|connection| create_chat_in(connection, command_id, chat))
     }
 
-    /// Whether the command already has a receipt, so a replay can decode attachments
-    /// against the backup limit even if the Workspace upload limit has since fallen.
-    pub fn has_chat_creation_receipt(&self, command_id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM request_outcomes WHERE id = ?1)",
-            [command_id],
-            |row| row.get(0),
-        )?)
+    /// The profile snapshot of a recorded create, including System login (`Some(None)`).
+    /// A command without a receipt returns `None`.
+    pub fn chat_creation_account(
+        &self,
+        command_id: &str,
+    ) -> Result<Option<Option<CodexAccount>>, Error> {
+        let Some((stored, _)) = request_outcome(&self.connection, command_id)? else {
+            return Ok(None);
+        };
+        let request: Value = serde_json::from_str(&stored)?;
+        if request["operation"] != "create_chat" {
+            return Err(Error::RequestConflict(command_id.to_owned()));
+        }
+        Ok(Some(
+            request
+                .pointer("/start_picks/codex_account")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()?,
+        ))
     }
 
     /// Finds the Chat created by this request without starting a new write.
@@ -3489,7 +3533,13 @@ impl Workspace {
                     file.ensure_fits(limit)?;
                 }
             }
-            let created = create_chat_with_request(connection, Some(command_id), chat, request)?;
+            let created = create_chat_with_request(
+                connection,
+                Some(command_id),
+                chat,
+                request,
+                picks.codex_account,
+            )?;
             if let Some(id) = worktree_id {
                 crate::managed_worktrees::attach_chat(connection, &created, id)?;
             }

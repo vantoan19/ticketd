@@ -1716,3 +1716,6 @@ TICKETD_UPDATE_FORMAT_LEDGER=1 cargo test -p ticketd-core --lib format::
 + trigger workspace_change_attachment_merges_INSERT
 + trigger workspace_change_attachment_merges_UPDATE
 + view active_attachment_merges
+
+## 135
++ column chats.codex_account
