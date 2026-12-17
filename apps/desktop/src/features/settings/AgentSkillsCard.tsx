@@ -6,6 +6,8 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureState } from "@/components/ui/failure-alert";
 import { PathText } from "@/components/ui/path-text";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { StatusDotTone } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
@@ -204,6 +206,7 @@ export function AgentSkillsCard({
 }) {
   const { openPage } = useSettingsState();
   const [load, setLoad] = useState<Load>({ phase: "loading" });
+  const waiting = useWaitingDelay(load.phase === "loading");
   const [checking, setChecking] = useState(true);
   const [checkFailure, setCheckFailure] = useState<FailureDescription | null>(
     null,
@@ -325,9 +328,9 @@ export function AgentSkillsCard({
             </SettingsList>
             <SettingsList>
               {load.phase === "loading" ? (
-                <div role="status" aria-label="Checking agent skills">
+                <WaitingGate when={waiting} label="Checking agent skills">
                   <SkillStatusSkeleton />
-                </div>
+                </WaitingGate>
               ) : (
                 <SettingsRow
                   leading={

@@ -9,6 +9,7 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Pager } from "@/components/ui/pager";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { useWaitingDelay } from "@/lib/waiting";
 import type { GroupedListItemProps, usePagedGroup } from "./use-grouped-list";
 import "./grouped-list.css";
 
@@ -78,6 +79,7 @@ export function PagedGroupBody<T>({
   noun: string;
   children: (rows: T[]) => ReactNode;
 }) {
+  const waiting = useWaitingDelay(page.open && !page.loaded && !page.failure);
   if (!page.open) return null;
   return (
     <>
@@ -91,6 +93,7 @@ export function PagedGroupBody<T>({
       {page.loaded && (!page.failure || page.retainOnFailure)
         ? children(page.rows)
         : !page.failure &&
+          waiting &&
           (loading ??
             (loadingText && (
               <EmptyState

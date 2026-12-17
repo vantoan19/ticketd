@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaiting } from "@/lib/waiting";
 import type { Ticket } from "@/lib/api/client";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -67,6 +69,7 @@ function Gate({
   children: ReactNode;
 }) {
   const state = useRead(ticketRead, reference);
+  const waiting = useWaiting(state, { resetKey: reference });
   const changed = useTicketChanged();
   // The latest copy the list offered is kept, so deselecting while the first
   // read is unanswered does not close the page.
@@ -115,16 +118,18 @@ function Gate({
   if (!open) {
     if (hidden) return null;
     return (
-      <div
-        className="detail-document"
-        role="status"
-        aria-label="Loading ticket"
-      >
-        <Skeleton className="h-9 w-3/4" />
-        <Skeleton className="mt-3 h-7 w-full" />
-        <Skeleton className="mt-8 h-11 w-full" />
-        <Skeleton className="mt-6 h-24 w-full" />
-      </div>
+      <WaitingGate when={waiting.placeholder}>
+        <div
+          className="detail-document"
+          role="status"
+          aria-label="Loading ticket"
+        >
+          <Skeleton className="h-9 w-3/4" />
+          <Skeleton className="mt-3 h-7 w-full" />
+          <Skeleton className="mt-8 h-11 w-full" />
+          <Skeleton className="mt-6 h-24 w-full" />
+        </div>
+      </WaitingGate>
     );
   }
   return (

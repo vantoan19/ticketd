@@ -79,6 +79,7 @@ beforeEach(() => {
   vi.mocked(documents.pins).mockResolvedValue([]);
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.clearAllMocks();
 });
@@ -298,4 +299,44 @@ it("still holds back a background refresh while the pointer rests on the list", 
   expect(screen.queryByRole("button", { name: "Moved row" })).toBeNull();
   fireEvent.pointerLeave(list);
   expect(await screen.findByRole("button", { name: "Moved row" })).toBeTruthy();
+});
+
+it("waits 300 ms before showing Documents loading or search status and withholds empty states until settled", async () => {
+  vi.useFakeTimers();
+  const work = later<CurrentWork>();
+  vi.mocked(documents.currentWork).mockReturnValue(work.promise);
+  renderDocuments();
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(screen.queryByText("Loading Documents…")).toBeNull();
+  expect(screen.queryByText("No Documents yet")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Loading Documents…")).toBeTruthy();
+
+  await act(async () => {
+    work.resolve(emptyWork);
+  });
+  expect(screen.queryByText("Loading Documents…")).toBeNull();
+  expect(screen.getByText("No Documents yet")).toBeTruthy();
+
+  const search = later<{ id: string; heading: string; snippet: string }[]>();
+  vi.mocked(documents.search).mockReturnValue(search.promise);
+  fireEvent.click(screen.getByRole("button", { name: "Search Documents" }));
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search Documents" }), {
+    target: { value: "sync" },
+  });
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(screen.queryByText("Searching Documents…")).toBeNull();
+  expect(screen.queryByText(/No Documents match/)).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Searching Documents…")).toBeTruthy();
+
+  await act(async () => {
+    search.resolve([]);
+  });
+  expect(screen.queryByText("Searching Documents…")).toBeNull();
+  expect(screen.getByText(/No Documents match/)).toBeTruthy();
 });

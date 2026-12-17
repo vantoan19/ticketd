@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { useRef, useState } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { GroupHeader, PagedGroupBody } from "./grouped-list";
 import {
   useGroupFolds,
@@ -16,6 +18,7 @@ import {
 } from "./use-grouped-list";
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   localStorage.clear();
 });
@@ -121,6 +124,26 @@ it("reads a closed group only when opened and lets that group retry a failed rea
     "Shipped report",
   );
   expect(within(group).queryByRole("alert")).toBeNull();
+});
+
+it("waits 300 ms before showing loading text in an opened group and clears immediately when loaded", async () => {
+  vi.useFakeTimers();
+  const pending = deferred<string[]>();
+  render(<PagedList readPage={() => pending.promise} total={1} />);
+  fireEvent.click(screen.getByRole("button", { name: "Finished work" }));
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText("Loading files…")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByRole("status").textContent).toBe("Loading files…");
+
+  await act(async () => {
+    pending.resolve(["Shipped report"]);
+  });
+  expect(screen.queryByText("Loading files…")).toBeNull();
+  expect(screen.getByRole("listitem").textContent).toBe("Shipped report");
 });
 
 it("appends pages and offers only the number of rows left to read", async () => {

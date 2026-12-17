@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { applyTokens, rootTokens } from "@/test/motion-tokens";
+import { applyTokens, reducedTokens, rootTokens } from "@/test/motion-tokens";
 import { useListCascade } from "./use-list-cascade";
 
 // The list's cascade is one-shot (DESIGN.md section 12): it is asked for when
@@ -79,7 +79,19 @@ test("each wait is timed on its own: a short one after a long one does not casca
   expect(result.current.cascade).toBe(false);
 });
 
-test("the delay is the loading-delay token, so it follows reduced motion", () => {
+test("the delay reads the --dur-loading-delay token and stays 300 ms under reduced motion", () => {
+  restoreTokens();
+  restoreTokens = applyTokens({ ...rootTokens, ...reducedTokens });
+  const reduced = start({ layout: "list", waiting: true });
+  act(() => vi.advanceTimersByTime(299));
+  reduced.rerender({ layout: "list", waiting: false });
+  expect(reduced.result.current.cascade).toBe(false);
+
+  const reducedSlow = start({ layout: "list", waiting: true });
+  act(() => vi.advanceTimersByTime(300));
+  reducedSlow.rerender({ layout: "list", waiting: false });
+  expect(reducedSlow.result.current.cascade).toBe(true);
+
   restoreTokens();
   restoreTokens = applyTokens({ ...rootTokens, "--dur-loading-delay": "0ms" });
   const { result, rerender } = start({ layout: "list", waiting: true });

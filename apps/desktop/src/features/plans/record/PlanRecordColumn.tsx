@@ -9,6 +9,8 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import type { PlanUpdate } from "@/lib/api/plan-records";
 import { plansClient, type View } from "@/lib/api/plans";
 import type { PlanViewState } from "../usePlanView";
@@ -17,7 +19,7 @@ import { PlanEvidence } from "./PlanEvidence";
 import { PlanFiles } from "./PlanFiles";
 import { PlanLatestCard } from "./PlanLatestCard";
 import { usePlanUpdateShortcut } from "./usePlanUpdateShortcut";
-import { usePlanRecord, useSlow } from "./use-plan-record";
+import { usePlanRecord } from "./use-plan-record";
 import "./plan-record.css";
 
 export type PlanRecordColumnProps = {
@@ -50,7 +52,7 @@ export function PlanRecordColumn({
 }: PlanRecordColumnProps) {
   const planId = view.plan.id;
   const { record, failure, loading, reload } = usePlanRecord(planId);
-  const slow = useSlow(loading);
+  const slow = useWaitingDelay(loading, planId);
   const [visit, setVisit] = useState<Visit | null>(null);
   const [cardRead, setCardRead] = useState<string | null>(null);
   const [composeRequest, setComposeRequest] = useState(0);
@@ -136,7 +138,7 @@ export function PlanRecordColumn({
       {failure && (
         <FailureAlert size="compact" failure={failure} onRetry={reload} />
       )}
-      {loading && slow && (
+      <WaitingGate when={loading && slow}>
         <div
           className="plan-record-loading"
           role="status"
@@ -145,7 +147,7 @@ export function PlanRecordColumn({
           <Skeleton className="h-4 w-1/2" />
           <Skeleton className="h-4 w-5/6" />
         </div>
-      )}
+      </WaitingGate>
       {record && latest && (
         <PlanLatestCard
           update={latest}

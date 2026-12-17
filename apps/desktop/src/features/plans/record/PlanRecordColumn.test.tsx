@@ -513,31 +513,70 @@ test("never shows or reads member ticket records", async () => {
   expect(ticketCommands).toEqual([]);
 });
 
-test("a slow first read shows a skeleton only after 300ms", async () => {
+test("a slow first read shows an immediate skeleton only after 300ms (no doubled 600ms delay)", async () => {
   vi.useFakeTimers();
-  let release: (value: unknown) => void = () => {};
-  bridge.invoke.mockImplementation((command: string, args?: unknown) => {
-    if (command === "plan_record")
-      return new Promise((resolve) => {
-        release = resolve;
-      });
-    return Promise.resolve(
-      planRecordBridge()(command, args) ??
-        bridgeDefault(command, args as never),
+  try {
+    let releaseRecord: (value: unknown) => void = () => {};
+    let releaseFeed: (value: unknown) => void = () => {};
+    bridge.invoke.mockImplementation((command: string, args?: unknown) => {
+      if (command === "plan_record")
+        return new Promise((resolve) => {
+          releaseRecord = resolve;
+        });
+      if (command === "plan_record_feed")
+        return new Promise((resolve) => {
+          releaseFeed = resolve;
+        });
+      return Promise.resolve(
+        planRecordBridge()(command, args) ??
+          bridgeDefault(command, args as never),
+      );
+    });
+    render(<Column />);
+    act(() => void vi.advanceTimersByTime(299));
+    expect(
+      screen.queryByRole("status", { name: "Loading the Plan record" }),
+    ).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    const recordLoading = screen.getByRole("status", {
+      name: "Loading the Plan record",
+    });
+    expect(
+      [...recordLoading.querySelectorAll('[data-slot="skeleton"]')].every(
+        (el) => el.hasAttribute("data-immediate"),
+      ),
+    ).toBe(true);
+
+    await act(async () =>
+      releaseRecord(planRecordFixture({ update_count: 1 })),
     );
-  });
-  render(<Column />);
-  expect(
-    screen.queryByRole("status", { name: "Loading the Plan record" }),
-  ).toBeNull();
-  act(() => void vi.advanceTimersByTime(300));
-  expect(
-    screen.getByRole("status", { name: "Loading the Plan record" }),
-  ).toBeTruthy();
-  await act(async () => release(planRecordFixture()));
-  expect(
-    screen.queryByRole("status", { name: "Loading the Plan record" }),
-  ).toBeNull();
+    expect(
+      screen.queryByRole("status", { name: "Loading the Plan record" }),
+    ).toBeNull();
+
+    // Feed skeleton also waits 300ms without a second CSS delay.
+    act(() => void vi.advanceTimersByTime(299));
+    expect(
+      screen.queryByRole("status", { name: "Loading activity" }),
+    ).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    const activityLoading = screen.getByRole("status", {
+      name: "Loading activity",
+    });
+    expect(
+      activityLoading
+        .querySelector('[data-slot="skeleton"]')
+        ?.hasAttribute("data-immediate"),
+    ).toBe(true);
+
+    await act(async () => releaseFeed([]));
+    expect(
+      screen.queryByRole("status", { name: "Loading activity" }),
+    ).toBeNull();
+    expect(screen.getByText(/No Plan updates yet/)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a failed re-read keeps the known record and Retry reads again", async () => {

@@ -8,23 +8,9 @@ import type { PlanFeedEntry, PlanRecord } from "@/lib/api/plan-records";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useVisible } from "@/lib/workspace-reads";
 
-/** A loading state shows its skeleton only when the read is slower than this. */
-const SKELETON_DELAY_MS = 300;
 export const FEED_PAGE = 20;
 /** The most entries the backend returns for one read of the feed. */
 const FEED_READ_MAX = 100;
-
-/** True once `waiting` has been true for the delay: quick reads never flash a skeleton. */
-export function useSlow(waiting: boolean, delay = SKELETON_DELAY_MS) {
-  const [elapsed, setElapsed] = useState(false);
-  if (!waiting && elapsed) setElapsed(false);
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = window.setTimeout(() => setElapsed(true), delay);
-    return () => window.clearTimeout(timer);
-  }, [waiting, delay]);
-  return waiting && elapsed;
-}
 
 type Loaded<T> = {
   key: string;

@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureState } from "@/components/ui/failure-alert";
 import { graphMarkdownLink } from "@/lib/record-link";
+import { useWaitingDelay } from "@/lib/waiting";
 import { GRAPH_ZOOM } from "@/components/ui/graph-zoom";
 import {
   AvailabilityMark,
@@ -572,6 +573,10 @@ export function SelectionPanel({
     };
   }, [ticket.reference, version, attempt]);
   const ready = loaded?.ticket.reference === ticket.reference ? loaded : null;
+  const waiting = useWaitingDelay(
+    !failure && !ready,
+    `${ticket.reference}:${attempt}`,
+  );
   const detail = ready?.ticket ?? null;
   const blockedBy = detail?.prerequisites ?? [];
   const blocks =
@@ -673,9 +678,11 @@ export function SelectionPanel({
           }}
         />
       ) : !ready ? (
-        <p className="tgraph-loading" role="status">
-          Loading…
-        </p>
+        waiting && (
+          <p className="tgraph-loading" role="status">
+            Loading…
+          </p>
+        )
       ) : (
         <>
           <GraphPanelSection title="Blocked by" count={blockedBy.length}>

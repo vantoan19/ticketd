@@ -41,6 +41,7 @@ import {
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { shortcutLabel } from "@/lib/shortcuts";
+import { useWaitingDelay } from "@/lib/waiting";
 import type {
   ChatState,
   HarnessOptions,
@@ -274,6 +275,7 @@ export function HarnessPicker({
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const compact = useCompactChatPicker("harness");
+  const waitingModels = useWaitingDelay(Boolean(loading), harnessId);
   const [composerForm, setComposerForm] = useState<HTMLFormElement | null>(
     null,
   );
@@ -425,12 +427,18 @@ export function HarnessPicker({
             ) : modelLabel ? (
               <span className="chat-control-label">{modelLabel}</span>
             ) : (
-              loading && (
+              loading &&
+              (waitingModels ? (
                 <span
                   className="chat-skeleton chat-control-skeleton"
                   aria-hidden
                 />
-              )
+              ) : (
+                <span
+                  className="block shrink-0 chat-control-skeleton"
+                  aria-hidden
+                />
+              ))
             )}
             {/* The bars stand in for the word only when the composer is narrow. */}
             {bars && <EffortGlyph {...bars} />}
@@ -873,20 +881,13 @@ export function ComposerControls({
   );
 }
 
-/** Past this, a harness check that is still running says so in words (P10). */
-const SLOW_CHECK_MS = 600;
-
 /**
- * The picker's place while the harnesses are checked: a still skeleton, and
- * after 600ms the words "Checking harnesses…" beside the 12px spinner. It is
- * disabled, so it shows no chevron, and its tooltip says why (CH-14).
+ * The picker's place while the harnesses are checked: holds its slot silently
+ * inside 300 ms, then shows "Checking harnesses…" beside the 12px spinner. It
+ * is disabled, so it shows no chevron, and its tooltip says why (CH-14).
  */
 function CheckingHarnesses() {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSlow(true), SLOW_CHECK_MS);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const slow = useWaitingDelay(true);
   return (
     <div className="chat-controls" role="group" aria-label="Harness settings">
       <Tooltip content="Checking which harnesses are installed">
@@ -905,9 +906,9 @@ function CheckingHarnesses() {
             </>
           ) : (
             <>
-              <span className="chat-skeleton chat-control-mark" aria-hidden />
+              <span className="block shrink-0 chat-control-mark" aria-hidden />
               <span
-                className="chat-skeleton chat-control-skeleton"
+                className="block shrink-0 chat-control-skeleton"
                 aria-hidden
               />
             </>
