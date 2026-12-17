@@ -104,11 +104,11 @@ test("rust --no-doc skips doc-tests, and only applies to rust", () => {
 test("rust uses the ci nextest profile when CI is set", () => {
   const { calls } = run(["rust", "--partition=3/3"], { env: { CI: "true" } });
   assert.deepEqual(calls, [
-    "cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:3/3",
+    "cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:3/3 --tests",
   ]);
 });
 
-test("only the last CI shard uses default Cargo target selection", () => {
+test("only the first CI shard uses default Cargo target selection", () => {
   for (const shard of [1, 2]) {
     const { status, calls } = run(
       ["rust", "--partition", `${shard}/2`, "--no-doc"],
@@ -116,7 +116,7 @@ test("only the last CI shard uses default Cargo target selection", () => {
     );
     assert.equal(status, 0);
     assert.deepEqual(calls, [
-      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:${shard}/2${shard === 1 ? " --tests" : ""}`,
+      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:${shard}/2${shard === 1 ? "" : " --tests"}`,
     ]);
   }
 });
@@ -131,7 +131,7 @@ test("Windows distributes neighboring Rust tests across shards without changing 
     );
     assert.equal(status, 0);
     assert.deepEqual(calls, [
-      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition count:${shard}/3${shard === 3 ? "" : " --tests"}`,
+      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition count:${shard}/3${shard === 1 ? "" : " --tests"}`,
     ]);
   }
 });
