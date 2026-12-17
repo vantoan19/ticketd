@@ -858,6 +858,86 @@ const MIGRATION_WAIT: Duration = Duration::from_secs(600);
 /// backup, so a hung upload does not stall startup indefinitely.
 pub(crate) const UPLOAD_LOCK_WAIT: Duration = Duration::from_secs(30);
 
+pub(crate) fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+#[derive(Default)]
+struct OpenTrace {
+    upgraded: bool,
+    initialized: bool,
+    from_version: Option<i64>,
+    migration_wait_ms: u64,
+    exclusive_wait_ms: u64,
+    upgrade_logged: bool,
+    migration_wait_started: Option<Instant>,
+    exclusive_wait_started: Option<Instant>,
+}
+
+impl OpenTrace {
+    fn begin_migration_wait(&mut self) {
+        self.finish_exclusive_wait();
+        if self.migration_wait_started.is_none() {
+            self.migration_wait_started = Some(Instant::now());
+            tracing::info!("workspace open waiting for migration lock");
+        }
+    }
+
+    fn finish_migration_wait(&mut self) {
+        if let Some(started) = self.migration_wait_started.take() {
+            let waited = elapsed_ms(started);
+            self.migration_wait_ms = self.migration_wait_ms.saturating_add(waited);
+            tracing::info!(
+                elapsed_ms = waited,
+                "workspace open migration lock wait finished"
+            );
+        }
+    }
+
+    fn begin_exclusive_wait(&mut self) {
+        if self.exclusive_wait_started.is_none() {
+            self.exclusive_wait_started = Some(Instant::now());
+            tracing::info!("workspace open waiting for exclusive lock");
+        }
+    }
+
+    fn finish_exclusive_wait(&mut self) {
+        if let Some(started) = self.exclusive_wait_started.take() {
+            let waited = elapsed_ms(started);
+            self.exclusive_wait_ms = self.exclusive_wait_ms.saturating_add(waited);
+            tracing::info!(
+                elapsed_ms = waited,
+                "workspace open exclusive lock wait finished"
+            );
+        }
+    }
+
+    fn finish_waits(&mut self) {
+        self.finish_migration_wait();
+        self.finish_exclusive_wait();
+    }
+
+    fn note_upgrade_needed(&mut self, version: i64) {
+        self.from_version.get_or_insert(version);
+        if !self.upgrade_logged {
+            self.upgrade_logged = true;
+            tracing::info!(
+                from_version = version,
+                to_version = FORMAT_VERSION,
+                "workspace upgrade started"
+            );
+        }
+    }
+
+    fn emit_info(&self, observed: bool) -> bool {
+        observed
+            || self.upgraded
+            || self.initialized
+            || self.migration_wait_ms > 0
+            || self.exclusive_wait_ms > 0
+    }
+}
+
 fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
     if Instant::now() >= deadline {
         return Err(Error::Backup(
@@ -1009,6 +1089,77 @@ impl Workspace {
         observer: Option<&dyn Fn(UpgradeState)>,
         migration_guard: &MigrationGuard,
     ) -> Result<Self, Error> {
+        let started = Instant::now();
+        let mut trace = OpenTrace::default();
+        let result = Self::open_within_trace(
+            path,
+            open_workspaces_wait,
+            migration_wait,
+            upload_lock_wait,
+            create,
+            observer,
+            migration_guard,
+            &mut trace,
+        );
+        trace.finish_waits();
+        let total_ms = elapsed_ms(started);
+        match &result {
+            Ok(_) => {
+                if trace.emit_info(observer.is_some()) {
+                    tracing::info!(
+                        elapsed_ms = total_ms,
+                        upgraded = trace.upgraded,
+                        initialized = trace.initialized,
+                        from_version = trace.from_version,
+                        to_version = FORMAT_VERSION,
+                        migration_wait_ms = trace.migration_wait_ms,
+                        exclusive_wait_ms = trace.exclusive_wait_ms,
+                        "workspace opened"
+                    );
+                } else {
+                    tracing::debug!(
+                        elapsed_ms = total_ms,
+                        to_version = FORMAT_VERSION,
+                        "workspace opened"
+                    );
+                }
+            }
+            Err(error) => {
+                if trace.emit_info(observer.is_some()) {
+                    tracing::warn!(
+                        elapsed_ms = total_ms,
+                        upgraded = trace.upgraded,
+                        initialized = trace.initialized,
+                        from_version = trace.from_version,
+                        to_version = FORMAT_VERSION,
+                        migration_wait_ms = trace.migration_wait_ms,
+                        exclusive_wait_ms = trace.exclusive_wait_ms,
+                        error_kind = error.kind().code(),
+                        "workspace open failed"
+                    );
+                } else {
+                    tracing::debug!(
+                        elapsed_ms = total_ms,
+                        error_kind = error.kind().code(),
+                        "workspace open failed"
+                    );
+                }
+            }
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_within_trace(
+        path: &Path,
+        open_workspaces_wait: Duration,
+        migration_wait: Duration,
+        upload_lock_wait: Duration,
+        create: bool,
+        observer: Option<&dyn Fn(UpgradeState)>,
+        migration_guard: &MigrationGuard,
+        trace: &mut OpenTrace,
+    ) -> Result<Self, Error> {
         // The observer hears each change once, and is told when the open is done if it heard anything.
         let last = std::cell::Cell::new(None);
         let tell = |state| {
@@ -1045,10 +1196,12 @@ impl Workspace {
                 }
                 // Only a migration or a restore holds the lock exclusively.
                 open_elsewhere = None;
+                trace.begin_migration_wait();
                 tell(UpgradeState::Waiting);
                 wait_for_migration_lock(migrating)?;
                 continue;
             }
+            trace.finish_migration_wait();
             // Another process waits for warm sessions to let go; opening now would
             // hold it off.
             if release.is_none() && session::release_requested(path) {
@@ -1066,12 +1219,14 @@ impl Workspace {
                     if release.is_none() {
                         release = Some(session::ReleaseRequest::new(path)?);
                     }
+                    trace.begin_exclusive_wait();
                     wait_for_migration_lock(
                         *open_elsewhere
                             .get_or_insert_with(|| Instant::now() + open_workspaces_wait),
                     )?;
                     continue;
                 }
+                trace.finish_exclusive_wait();
                 release = None;
                 restore::recover(path)?;
                 continue;
@@ -1097,6 +1252,7 @@ impl Workspace {
             }
             if version > 0 && version < FORMAT_VERSION {
                 migration_guard.check(path, version)?;
+                trace.note_upgrade_needed(version);
                 tell(UpgradeState::NeedsUpgrade);
             }
             if version == FORMAT_VERSION {
@@ -1119,11 +1275,13 @@ impl Workspace {
                 if release.is_none() {
                     release = Some(session::ReleaseRequest::new(path)?);
                 }
+                trace.begin_exclusive_wait();
                 wait_for_migration_lock(
                     *open_elsewhere.get_or_insert_with(|| Instant::now() + open_workspaces_wait),
                 )?;
                 continue;
             }
+            trace.finish_exclusive_wait();
             release = None;
             let mut connection = Connection::open_with_flags(path, flags)?;
             session::configure(&connection)?;
@@ -1140,12 +1298,14 @@ impl Workspace {
                 return Err(Error::NewerSchema(version));
             }
             if version == 0 && format::is_empty_database(&connection)? {
+                trace.initialized = true;
                 drop(connection);
                 session::remove_wal_files(path)?;
                 format::clone_empty_workspace(path, flags)?;
             } else if version < FORMAT_VERSION {
                 if version > 0 {
                     migration_guard.check(path, version)?;
+                    trace.note_upgrade_needed(version);
                 }
                 let backup = if version > 0 {
                     Some(
@@ -1165,7 +1325,10 @@ impl Workspace {
                     None
                 };
                 if version > 0 {
+                    trace.upgraded = true;
                     tell(UpgradeState::Upgrading);
+                } else {
+                    trace.initialized = true;
                 }
                 let result = format::migrate(&mut connection, version);
                 if let Err(source) = result {
