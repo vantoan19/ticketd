@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FindFilter, Ticket } from "@/lib/api/client";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { wrap } from "@/lib/workspace-reads/test-support";
 import { useTicketBoard } from "./useTicketBoard";
 
 // A card the board has not shown before, arriving once it has settled, is
@@ -28,6 +30,10 @@ beforeEach(() => {
   read.tickets = [ticket(1), ticket(2, "In review")];
 });
 
+afterEach(() => {
+  cleanup();
+});
+
 async function settled(view: { current: { columns: { loading: boolean }[] } }) {
   await waitFor(() =>
     expect(view.current.columns.every((c) => !c.loading)).toBe(true),
@@ -35,24 +41,30 @@ async function settled(view: { current: { columns: { loading: boolean }[] } }) {
 }
 
 it("the first read shows no card as news", async () => {
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+    wrapper: wrap(),
+  });
   await settled(result);
   expect(result.current.fresh.size).toBe(0);
 });
 
 it("a card added by a later refresh is fresh; a card that only moved is not", async () => {
-  const { result, rerender } = renderHook(
-    ({ tick }) => useTicketBoard(filter, true, tick),
-    { initialProps: { tick: 0 } },
-  );
+  const signal = fakeChangeSignal();
+  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+    wrapper: wrap(signal),
+  });
   await settled(result);
   read.tickets = [ticket(1, "In review"), ticket(2, "In review"), ticket(3)];
-  rerender({ tick: 1 });
+  await act(async () => {
+    await signal.change();
+  });
   await waitFor(() => expect([...result.current.fresh]).toEqual(["3"]));
 });
 
 it("a drop or status choice ends the news, so a moved card never re-enters", async () => {
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+    wrapper: wrap(),
+  });
   await settled(result);
   read.tickets = [...read.tickets, ticket(3)];
   await act(async () => {
@@ -81,7 +93,9 @@ it("a card placed at once takes its slot in the column's order, not the top", as
     ticket(12),
     ticket(1),
   ];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...ticket(5), status: "Done" });
@@ -99,7 +113,9 @@ it("a card placed at once takes its slot in the column's order, not the top", as
 
 it("the slot is the one the core confirms, so a refresh moves nothing", async () => {
   read.tickets = [ticket(10, "Done"), ticket(2, "Done"), ticket(5)];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...ticket(5), status: "Done" });
@@ -114,7 +130,9 @@ it("the slot is the one the core confirms, so a refresh moves nothing", async ()
 
 it("putting a card back uses the place it was given", async () => {
   read.tickets = [ticket(10, "Done"), ticket(2, "Done"), ticket(5)];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...ticket(5), status: "Done" }, 0);
@@ -130,7 +148,9 @@ it("a mixed-device move takes the core slot before confirmation and stays there"
   const older = { ...ticket(34, "Done"), reference: "T-BD34" };
   const moved = { ...ticket(36), reference: "T-ZZ900" };
   read.tickets = [newer, middle, older, moved];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...moved, status: "Done" });
@@ -151,7 +171,9 @@ it("older payloads without local order remain movable without guessing from refe
     ticket(2, "Done"),
     legacy,
   ];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...legacy, status: "Done" });

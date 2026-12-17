@@ -2,6 +2,7 @@ import {
   isBoardColumnUnavailable,
   readBoardScroll,
 } from "./ticket-board-scroll";
+import { revealAfterLayout, watchManualScroll } from "./reveal-after-layout";
 import {
   createContext,
   memo,
@@ -359,21 +360,45 @@ export function TicketBoard({
     }
     prevUnfolded.current = next;
   }, [unfolded, workspace.board.columns, workspace, boardRef]);
+  const revealColumnStatus = revealColumn?.status ?? null;
+  const revealColumnFolded = revealColumn ? folded.has(revealColumn.status) : false;
+  const revealCardId =
+    visible && !empty && revealTarget && revealColumn && !revealColumnFolded
+      ? (revealColumn.tickets.find((item) => item.reference === revealTarget)
+          ?.id ?? null)
+      : null;
   useEffect(() => {
-    if (!visible || empty || !revealTarget || !revealColumn) return;
-    if (folded.has(revealColumn.status)) return;
+    if (!visible || empty || !revealTarget || !revealColumnStatus) return;
+    if (revealColumnFolded) return;
+    if (!revealCardId) {
+      const boardEl = boardRef.current;
+      if (!boardEl) return;
+      return watchManualScroll(
+        [
+          boardEl,
+          ...boardEl.querySelectorAll<HTMLElement>(".board-column-body"),
+        ],
+        () => onRevealed?.(),
+      );
+    }
     const card = boardRef.current?.querySelector<HTMLElement>(
       `[data-board-reference="${revealTarget}"]`,
     );
     if (!card) return;
-    card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    onRevealed?.();
+    return revealAfterLayout({
+      target: card,
+      scrollers: [card.closest<HTMLElement>(".board-column-body"), boardRef.current],
+      inline: true,
+      onDone: () => onRevealed?.(),
+      onCancel: () => onRevealed?.(),
+    });
   }, [
     visible,
     empty,
     revealTarget,
-    revealColumn,
-    folded,
+    revealColumnStatus,
+    revealColumnFolded,
+    revealCardId,
     boardRef,
     onRevealed,
   ]);
@@ -567,8 +592,9 @@ export function TicketBoard({
                   agents={agentsFor(ticket)}
                   place={`${status}:${index}`}
                   fresh={
-                    workspace.board.fresh.has(ticket.id) ||
-                    entering.now.has(ticket.reference)
+                    !revealTarget &&
+                    (workspace.board.fresh.has(ticket.id) ||
+                      entering.now.has(ticket.reference))
                   }
                   flying={flights.some((f) => f.reference === ticket.reference)}
                   arrival={arrivals.get(ticket.reference)}
@@ -742,7 +768,10 @@ export function TicketBoard({
                               variant="outline"
                               size="sm"
                               onClick={() =>
-                                void workspace.refresh({ reportFailure: true })
+                                void (
+                                  workspace.board.retryFailed?.() ??
+                                  workspace.refresh({ reportFailure: true })
+                                )
                               }
                             >
                               Retry

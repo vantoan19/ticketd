@@ -2,6 +2,8 @@ import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { combineGithubIntegration } from "@/lib/api/github";
 import { useGithubChecks } from "@/features/settings/github-checks";
 import {
+  type Dispatch,
+  type SetStateAction,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -16,6 +18,7 @@ import {
   client,
   type FindFilter,
   type Project,
+  type StatusCounts,
   type Ticket,
   type TicketTagGroupFilter,
 } from "@/lib/api/client";
@@ -215,21 +218,21 @@ export function useTicketWorkspace(
   const plansKnown = plansState.value !== undefined;
   const plansFailure = plansState.failure;
   const refreshPlans = plansState.retry;
-  const [filter, setFilter] = useState("all");
+  const [filter, setProjectFilter] = useState("all");
   const [navigation, setNavigation] = useState<{
     kind: "all" | "ready" | "progress" | "trash";
     project: string;
     plan: string;
   }>({ kind: "all", project: "all", plan: "" });
-  const [query, setQuery] = useState("");
+  const [query, setSearchQuery] = useState("");
   // How many pages of PAGE_SIZE the list shows: "Show 50 more" adds one
   // (P17); every change of scope, search or filter starts again at one.
   const [pages, setPages] = useState(1);
   const resetPaging = useCallback(() => setPages(1), []);
-  const [plan, setPlan] = useState("");
-  const [status, setStatus] = useState("");
-  const [tags, setTags] = useState("");
-  const [groupChoices, setTagGroups] = useState<TicketTagGroupFilter[]>([]);
+  const [plan, setPlanFilter] = useState("");
+  const [status, setStatusFilter] = useState("");
+  const [tags, setTagsFilter] = useState("");
+  const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>([]);
   const sharedVocabulary = useRead(ticketTagVocabularyRead, null).value;
   const tagVocabulary = useMemo(
     () => tagVocabularyForCollection(sharedVocabulary, "tickets"),
@@ -251,8 +254,8 @@ export function useTicketWorkspace(
         : [];
     });
   }, [groupChoices, tagVocabulary]);
-  const [availability, setAvailability] = useState("");
-  const [family, setFamily] = useState("");
+  const [availability, setAvailabilityFilter] = useState("");
+  const [family, setFamilyFilter] = useState("");
   // "all", "local", or a provider id such as "github".
   const [source, setSourceFilter] = useState("all");
   // The connectors and what is saved for each. The source filter appears once one is saved.
@@ -344,7 +347,7 @@ export function useTicketWorkspace(
     error: string;
     errorAt: string | null;
   }>({ running: false, report: null, error: "", errorAt: null });
-  const [trash, setTrash] = useState(false);
+  const [trash, setTrashState] = useState(false);
   // Next past the last shown ticket loads more and then opens the one after.
   const [pendingNext, setPendingNext] = useState<number | null>(null);
   const [selected, selectTicket] = useState<string | null>(null);
@@ -373,9 +376,13 @@ export function useTicketWorkspace(
   const [revealNonce, setRevealNonce] = useState(0);
   // The same request, for the list read that decides whether to load more pages.
   const revealing = useRef<string | null>(null);
-  const revealStatus = useRef<{ reference: string; status: string } | null>(
-    null,
-  );
+  const jumpToken = useRef(0);
+  const revisionNow = useRef(0);
+  const revealStatus = useRef<{
+    reference: string;
+    status: string;
+    revision: number;
+  } | null>(null);
   // While a jump finds out which filters hide its ticket, no list read is final.
   const [checkingFilters, setCheckingFilters] = useState(0);
   useLayoutEffect(() => {
@@ -390,10 +397,59 @@ export function useTicketWorkspace(
     pages: number;
     shown: Filters;
   } | null>(null);
-  const clearReveal = useCallback(() => {
-    revealing.current = null;
-    setReveal(null);
+  const cancelJump = useCallback(() => {
+    jumpToken.current += 1;
+    revealStatus.current = null;
+    if (revealing.current !== null) {
+      revealing.current = null;
+      setReveal(null);
+    }
   }, []);
+  const clearReveal = cancelJump;
+  const wrapFilterSetter = useCallback(
+    <S,>(setter: Dispatch<SetStateAction<S>>): Dispatch<SetStateAction<S>> =>
+      (next) => {
+        cancelJump();
+        setter(next);
+      },
+    [cancelJump],
+  );
+  const setFilter = useMemo(
+    () => wrapFilterSetter(setProjectFilter),
+    [wrapFilterSetter],
+  );
+  const setQuery = useMemo(
+    () => wrapFilterSetter(setSearchQuery),
+    [wrapFilterSetter],
+  );
+  const setPlan = useMemo(
+    () => wrapFilterSetter(setPlanFilter),
+    [wrapFilterSetter],
+  );
+  const setStatus = useMemo(
+    () => wrapFilterSetter(setStatusFilter),
+    [wrapFilterSetter],
+  );
+  const setTags = useMemo(
+    () => wrapFilterSetter(setTagsFilter),
+    [wrapFilterSetter],
+  );
+  const setTagGroups = useMemo(
+    () => wrapFilterSetter(setTagGroupChoices),
+    [wrapFilterSetter],
+  );
+  const setAvailability = useMemo(
+    () => wrapFilterSetter(setAvailabilityFilter),
+    [wrapFilterSetter],
+  );
+  const setFamily = useMemo(
+    () => wrapFilterSetter(setFamilyFilter),
+    [wrapFilterSetter],
+  );
+  const setTrash = useMemo(
+    () => wrapFilterSetter(setTrashState),
+    [wrapFilterSetter],
+  );
   // The Tickets opened in this session, least recently selected first. The
   // most recent keep their pages mounted (hidden unless selected); see TicketDetails.
   const [opened, setOpened] = useState<string[]>([]);
@@ -406,8 +462,7 @@ export function useTicketWorkspace(
       if (owedReading.current?.reference !== reference)
         owedReading.current = null;
       if (reference !== null && revealing.current !== reference) {
-        revealing.current = null;
-        setReveal(null);
+        cancelJump();
       }
       if (reference)
         setOpened((items) =>
@@ -417,7 +472,7 @@ export function useTicketWorkspace(
         );
       setMention(target ? { ...target, key: Date.now(), ready: false } : null);
     },
-    [],
+    [cancelJump],
   );
   const clearMention = useCallback(() => setMention(null), []);
   // The list's scroll for the scope on screen. `settling` holds that scope's key
@@ -613,14 +668,14 @@ export function useTicketWorkspace(
     }
   }
   const showFilters = useCallback((filters: Filters, nextPages = 1) => {
-    setPlan(filters.plan);
-    setStatus(filters.status);
-    setAvailability(filters.availability);
-    setTags(filters.tags);
-    setTagGroups(filters.tagGroups);
-    setFamily(filters.family);
+    setPlanFilter(filters.plan);
+    setStatusFilter(filters.status);
+    setAvailabilityFilter(filters.availability);
+    setTagsFilter(filters.tags);
+    setTagGroupChoices(filters.tagGroups);
+    setFamilyFilter(filters.family);
     setSourceFilter(filters.source);
-    setQuery(filters.query);
+    setSearchQuery(filters.query);
     setPages(nextPages);
   }, []);
   // The visit ends with its ticket: the place's own filters come back.
@@ -645,6 +700,7 @@ export function useTicketWorkspace(
   // Pages key their reads on this revision, which moves with every workspace change.
   const workspaceChange = useWorkspaceChange();
   const revision = workspaceChange;
+  revisionNow.current = revision;
   // Only the scope's own fields matter to a fetch; depending on the object would
   // refetch whenever the same scope is chosen again.
   const scopeKind = navigation.kind;
@@ -675,13 +731,17 @@ export function useTicketWorkspace(
     [query, filter, plan, status, tagFilters, availability, family, source],
   );
   const boardLimits = useCallback(() => parts.current.board?.limits, []);
+  const boardActive =
+    active &&
+    layout === "board" &&
+    (!navigation.plan || planView === "tickets");
   const board = useTicketBoard(
     filterArgs,
-    layout === "board",
+    boardActive,
     workspaceChange,
     boardLimits,
   );
-  const refreshBoard = board.refresh;
+  const retryBoardFailed = board.retryFailed;
   const loadMoreBoard = useRef(board.loadMore);
   useLayoutEffect(() => {
     loadMoreBoard.current = board.loadMore;
@@ -717,7 +777,7 @@ export function useTicketWorkspace(
     const step = (targetStatus: string) => {
       if (!current || revealing.current !== reveal) return;
       const column = board.columns.find((item) => item.status === targetStatus);
-      if (!column || column.loading) return;
+      if (!column || column.loading || !column.current) return;
       if (
         column.error ||
         column.total === null ||
@@ -728,17 +788,35 @@ export function useTicketWorkspace(
       }
       void loadMoreBoard.current(column.status);
     };
-    if (revealStatus.current?.reference === reveal) {
+    if (
+      revealStatus.current?.reference === reveal &&
+      revealStatus.current.revision === revision
+    ) {
       step(revealStatus.current.status);
     } else {
+      const token = jumpToken.current;
       void client.showTicket(reveal).then(
         (ticket) => {
-          if (!current || revealing.current !== reveal) return;
-          revealStatus.current = { reference: reveal, status: ticket.status };
+          if (
+            !current ||
+            jumpToken.current !== token ||
+            revealing.current !== reveal
+          )
+            return;
+          if (ticket.trashed !== trash) {
+            clearReveal();
+            return;
+          }
+          revealStatus.current = {
+            reference: reveal,
+            status: ticket.status,
+            revision,
+          };
           step(ticket.status);
         },
         () => {
-          if (current && revealing.current === reveal) clearReveal();
+          if (current && jumpToken.current === token && revealing.current === reveal)
+            clearReveal();
         },
       );
     }
@@ -748,6 +826,7 @@ export function useTicketWorkspace(
   }, [
     reveal,
     revealNonce,
+    revision,
     layout,
     trash,
     board.columns,
@@ -780,23 +859,25 @@ export function useTicketWorkspace(
       JSON.stringify({ ...filterArgs, order: 0 }),
     [unfiltered, filterArgs],
   );
+  const listActive = layout !== "board" || trash;
   const ticketListState = usePagedRead(ticketListRead, listArgs, {
+    active: listActive,
     keepPreviousData: true,
   });
   const statusCountsState = useRead(
     statusCountsRead,
     trash ? skip : filterArgs,
-    { keepPreviousData: true },
+    { active: layout !== "board", keepPreviousData: true },
   );
   const sourceCountsState = useRead(
     sourceCountsRead,
     trash ? skip : filterArgs,
-    { keepPreviousData: true },
+    { active, keepPreviousData: true },
   );
   const scopeTotalState = useRead(
     statusCountsRead,
     trash || scoped ? skip : unfiltered,
-    { keepPreviousData: true },
+    { active, keepPreviousData: true },
   );
   const [ticketPatches, setTicketPatches] = useState<{
     at: readonly Ticket[] | undefined;
@@ -816,7 +897,7 @@ export function useTicketWorkspace(
       return { at: base, byId: next };
     });
   }, []);
-  const tickets = useMemo(() => {
+  const listTickets = useMemo(() => {
     if (ticketPatches.at !== rawTickets || ticketPatches.byId.size === 0)
       return rawTickets;
     return rawTickets.map((item) => {
@@ -831,9 +912,41 @@ export function useTicketWorkspace(
         : patched;
     });
   }, [rawTickets, ticketPatches]);
+  const boardTickets = useMemo(
+    () =>
+      layout === "board"
+        ? board.columns.flatMap((column) => column.tickets)
+        : EMPTY_TICKETS,
+    [layout, board.columns],
+  );
+  const tickets = layout === "board" ? boardTickets : listTickets;
   // The counts describe the whole filtered result; they are null in Trash,
-  // which lists tickets flat. Source counts only decorate the filter.
-  const counts = trash ? null : (statusCountsState.value ?? null);
+  // which lists tickets flat. On Board, column totals authoritatively sum counts.
+  const boardCounts = useMemo<StatusCounts | null>(() => {
+    if (layout !== "board") return null;
+    let summed = 0;
+    const next: StatusCounts = {
+      total: 0,
+      todo: 0,
+      in_progress: 0,
+      in_review: 0,
+      done: 0,
+      canceled: 0,
+      duplicate: 0,
+    };
+    for (const column of board.columns) {
+      if (column.total === null) return null;
+      next[statusCountKey[column.status]] = column.total;
+      summed += column.total;
+    }
+    next.total = summed;
+    return next;
+  }, [layout, board.columns]);
+  const counts = trash
+    ? null
+    : layout === "board"
+      ? boardCounts
+      : (statusCountsState.value ?? null);
   const sourceCounts = trash ? null : (sourceCountsState.value ?? null);
   // How many tickets the scope holds without search or filters; null while
   // nothing is narrowing it.
@@ -841,19 +954,42 @@ export function useTicketWorkspace(
     trash || scoped ? null : (scopeTotalState.value?.total ?? null);
   const loadedPages = ticketListState.value?.pageCount ?? 0;
   const loading =
-    ticketListState.status === "loading" ||
-    (!trash && statusCountsState.status === "loading");
+    layout === "board"
+      ? board.columns.some((column) => column.loading)
+      : ticketListState.status === "loading" ||
+        (!trash && statusCountsState.status === "loading");
   const listKnown =
-    ticketListState.status === "ready" &&
-    (trash || statusCountsState.status === "ready");
+    layout === "board"
+      ? boardCounts !== null
+      : ticketListState.status === "ready" &&
+        (trash || statusCountsState.status === "ready");
   const listFailure =
-    ticketListState.failure ?? (trash ? null : statusCountsState.failure);
+    layout === "board"
+      ? null
+      : (ticketListState.failure ?? (trash ? null : statusCountsState.failure));
   const queryError =
-    ticketListState.status === "failed" ||
-    (!trash && statusCountsState.status === "failed");
-  const refreshFailed = !queryError && listFailure !== null;
+    layout === "board"
+      ? board.columns.every(
+          (column) => Boolean(column.error) && column.total === null,
+        )
+      : ticketListState.status === "failed" ||
+        (!trash && statusCountsState.status === "failed");
+  const refreshFailed =
+    layout === "board" ? false : !queryError && listFailure !== null;
   const pendingProjectFills = useRef<Fill[]>([]);
   const retryList = useCallback(async () => {
+    if (layout === "board") {
+      await Promise.all([
+        retryBoardFailed(),
+        ...(trash
+          ? []
+          : [
+              sourceCountsState.retry(),
+              ...(!scoped ? [scopeTotalState.retry()] : []),
+            ]),
+      ]);
+      return;
+    }
     await Promise.all([
       ticketListState.retry(),
       ...(trash
@@ -863,17 +999,16 @@ export function useTicketWorkspace(
             sourceCountsState.retry(),
             ...(!scoped ? [scopeTotalState.retry()] : []),
           ]),
-      ...(layout === "board" ? [refreshBoard()] : []),
     ]);
   }, [
+    layout,
+    retryBoardFailed,
     ticketListState,
     trash,
     statusCountsState,
     sourceCountsState,
     scoped,
     scopeTotalState,
-    layout,
-    refreshBoard,
   ]);
   const refresh = useCallback(
     async (options?: RefreshOptions) => {
@@ -883,9 +1018,8 @@ export function useTicketWorkspace(
       }
       const fills = pendingProjectFills.current.splice(0);
       await wrote(fills.length > 0 ? { fills } : undefined);
-      if (layout === "board") await refreshBoard();
     },
-    [retryList, wrote, layout, refreshBoard],
+    [retryList, wrote],
   );
   const refreshCurrentScope = useCallback(async () => {
     await refresh();
@@ -916,21 +1050,37 @@ export function useTicketWorkspace(
   }, [trash, ticketListState, loadedPages, pages]);
   // A jump's ticket is on a page not yet read: read on until its row is
   // listed (the list scrolls to it) or the result ends.
+  const revealBoardCurrent =
+    reveal === null || layout !== "board"
+      ? true
+      : revealStatus.current?.reference !== reveal
+        ? true
+        : (board.columns.find(
+            (column) => column.status === revealStatus.current?.status,
+          )?.current ?? true);
+  const revealCurrent =
+    reveal === null
+      ? true
+      : layout === "board"
+        ? revealBoardCurrent
+        : ticketListState.status === "ready" && ticketListState.current;
   if (
     reveal !== null &&
     layout !== "board" &&
     checkingFilters === 0 &&
-    ticketListState.status === "ready" &&
+    revealCurrent &&
     !ticketListState.loadingMore &&
     !ticketListState.failure &&
     !tickets.some((item) => item.reference === reveal)
   ) {
     if (trash || !ticketListState.more) {
-      setReveal(null);
+      clearReveal();
     } else if (pages <= loadedPages) {
       setPages(loadedPages + 1);
     }
   }
+  const revealReady =
+    reveal !== null && checkingFilters === 0 && revealCurrent;
   const readSourceHealth = useCallback(
     (verified?: { connection: string; account: string }) => {
       const request = ++healthRead.current;
@@ -1009,6 +1159,7 @@ export function useTicketWorkspace(
     await wrote();
   }
   function setSource(next: string) {
+    cancelJump();
     setSourceFilter(next);
     setPages(1);
   }
@@ -1108,7 +1259,7 @@ export function useTicketWorkspace(
     const next = tickets[selectedIndex + direction];
     if (next) {
       setSelected(next.reference);
-    } else if (direction === 1 && tickets.length < total) {
+    } else if (direction === 1 && layout !== "board" && tickets.length < total) {
       // The position stays put (and Next keeps focus) while more load.
       setPendingNext(selectedIndex + 1);
       showMore();
@@ -1162,12 +1313,13 @@ export function useTicketWorkspace(
    * F-09).
    */
   function clearFilters() {
-    setPlan(navigation.plan);
-    setStatus(navigation.kind === "progress" ? "In progress" : "");
-    setAvailability(navigation.kind === "ready" ? "Ready" : "");
-    setTags("");
-    setTagGroups([]);
-    setFamily("");
+    cancelJump();
+    setPlanFilter(navigation.plan);
+    setStatusFilter(navigation.kind === "progress" ? "In progress" : "");
+    setAvailabilityFilter(navigation.kind === "ready" ? "Ready" : "");
+    setTagsFilter("");
+    setTagGroupChoices([]);
+    setFamilyFilter("");
     setPages(1);
   }
   function scope(
@@ -1187,6 +1339,7 @@ export function useTicketWorkspace(
     // Choosing the scope already on screen starts it afresh; coming back to a
     // scope shows it as it was left. Checks of earlier recalls no longer apply.
     recall.current++;
+    cancelJump();
     skipInboxRecall.current = true;
     const key = ticketScopeKey({ kind: next, project, plan: planId });
     const place =
@@ -1212,15 +1365,13 @@ export function useTicketWorkspace(
       project !== navigation.project ||
       planId !== navigation.plan
     ) {
-      revealing.current = null;
-      setReveal(null);
       setSelected(null);
     }
     setNavigation({ kind: next, project, plan: planId });
     setPlanView(place?.planView ?? "overview");
     setPlanLayout(place?.layout ?? null);
-    setTrash(next === "trash");
-    setFilter(project);
+    setTrashState(next === "trash");
+    setProjectFilter(project);
     showFilters(filters, place?.pages ?? 1);
     if (place) {
       setSelected(place.selected);
@@ -1260,6 +1411,7 @@ export function useTicketWorkspace(
     skipInboxRecall.current = true;
     setSelected(reference);
     setExpanded(false);
+    const token = ++jumpToken.current;
     revealStatus.current = null;
     revealing.current = reference;
     setReveal(reference);
@@ -1268,7 +1420,7 @@ export function useTicketWorkspace(
     const kept = remembered?.filters;
     const keptPages = remembered?.pages ?? 1;
     if (!trashed && kept)
-      void setAsideHiding(reference, kept, keptPages, recall.current);
+      void setAsideHiding(reference, kept, keptPages, recall.current, token);
     return key;
   }
   /**
@@ -1280,6 +1432,7 @@ export function useTicketWorkspace(
     kept: Filters,
     keptPages: number,
     visit: number,
+    token: number,
   ) {
     const base: FindFilter = {
       query: "",
@@ -1313,17 +1466,23 @@ export function useTicketWorkspace(
     setCheckingFilters((count) => count + 1);
     let hiding: (keyof Filters)[] = [];
     try {
-      const { id } = await client.showTicket(reference);
-      const found = await Promise.all(
-        narrowed.map(async ([name, criteria]) => {
-          const { items } = await client.findTicketMetadata(
-            { ...base, ...criteria },
-            [id],
-          );
-          return items.length > 0 ? null : name;
-        }),
-      );
-      hiding = found.filter((name) => name !== null);
+      while (jumpToken.current === token) {
+        const startedAtRevision = revisionNow.current;
+        const { id } = await client.showTicket(reference);
+        if (jumpToken.current !== token) return;
+        const found = await Promise.all(
+          narrowed.map(async ([name, criteria]) => {
+            const { items } = await client.findTicketMetadata(
+              { ...base, ...criteria },
+              [id],
+            );
+            return items.length > 0 ? null : name;
+          }),
+        );
+        if (jumpToken.current !== token) return;
+        hiding = found.filter((name) => name !== null);
+        if (revisionNow.current === startedAtRevision) break;
+      }
     } catch {
       // A read that failed says nothing: the filters stay as they were.
     } finally {
@@ -1331,6 +1490,7 @@ export function useTicketWorkspace(
     }
     if (
       hiding.length > 0 &&
+      jumpToken.current === token &&
       visit === recall.current &&
       selectedNow.current === reference &&
       JSON.stringify(filtersNow.current) === JSON.stringify(kept)
@@ -1351,6 +1511,7 @@ export function useTicketWorkspace(
     const target = key ? ticketScopeOf(key) : null;
     if (target && !(key === scopeKey && active))
       showScope(target.kind, target.project, target.plan);
+    else if (revealing.current && record !== revealing.current) cancelJump();
     setSelected(record);
     if (record)
       resolveSelected(record, (target?.kind ?? navigation.kind) === "trash");
@@ -1455,6 +1616,7 @@ export function useTicketWorkspace(
     clearMention,
     setSelected,
     reveal,
+    revealReady,
     clearReveal,
     open,
     jump,

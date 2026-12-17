@@ -15,6 +15,7 @@ import { setPreference } from "@/lib/preferences";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { useReplaced } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketWorkspaceView } from "./TicketWorkspaceView";
 import { applyBoardScroll } from "./ticket-board-scroll";
@@ -141,17 +142,23 @@ function store(): PlaceStore {
 }
 
 type Workspace = ReturnType<typeof useTicketWorkspace>;
-const handle: { workspace?: Workspace; show?: (shown: boolean) => void } = {};
+const handle: {
+  workspace?: Workspace;
+  show?: (shown: boolean) => void;
+  replaced?: () => Promise<void>;
+} = {};
 function Harness({ places }: { places: PlaceStore }) {
   const [shown, setShown] = useState(true);
+  const replaced = useReplaced();
   const workspace = useTicketWorkspace(vi.fn(), vi.fn(), {
     places,
     active: shown,
   });
   useEffect(() => {
     handle.show = setShown;
+    handle.replaced = replaced;
     handle.workspace = workspace;
-  }, [workspace]);
+  }, [workspace, replaced]);
   const bulk = useBulkEdit(workspace.refresh);
   return (
     <TicketWorkspaceView
@@ -935,8 +942,8 @@ test("Board scope restores its loaded column extent before applying saved scroll
       limits: { Todo: 100 },
     });
 
-    // Switch to another Board scope (Ready), let it load, then return to All tickets
-    // while holding page two pending so we verify 640 is only written after 100 cards arrive.
+    // Switch to another Board scope (Ready), verify warm cache return, then reset
+    // cold cache while away so returning to All tickets restores both pages before 640.
     act(() => handle.workspace!.scope("ready"));
     await waitFor(() =>
       expect(
@@ -944,6 +951,9 @@ test("Board scope restores its loaded column extent before applying saved scroll
           ?.tickets.length,
       ).toBe(0),
     );
+    await act(async () => {
+      await handle.replaced!();
+    });
     const writes: number[] = [];
     let currentTop = 0;
     Object.defineProperty(todoBody, "scrollTop", {
@@ -1248,6 +1258,9 @@ test("Board keeps saved column extent and delays scroll restore when a column re
           ?.tickets.length,
       ).toBe(0),
     );
+    await act(async () => {
+      await handle.replaced!();
+    });
     todoBody.scrollTop = 0;
     failTodoPage2 = true;
     act(() => handle.workspace!.scope("all"));
