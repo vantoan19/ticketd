@@ -195,12 +195,8 @@ fn review_fields(workspace: &Workspace) -> usize {
 }
 
 impl Devices {
-    pub fn new(names: &[&str]) -> Self {
-        Self::on(desks(), names)
-    }
-
     /// Use the desktop's on-disk journal for peers that stay at a single path.
-    pub fn desktop(names: &[&str]) -> Self {
+    pub fn new(names: &[&str]) -> Self {
         Self::on(
             Desks {
                 wal: true,
@@ -208,6 +204,11 @@ impl Devices {
             },
             names,
         )
+    }
+
+    /// Hard links need rollback journaling. Also exercise it in backup and replacement tests.
+    pub fn with_rollback_journal(names: &[&str]) -> Self {
+        Self::on(desks(), names)
     }
 
     fn on(desks: Desks, names: &[&str]) -> Self {
