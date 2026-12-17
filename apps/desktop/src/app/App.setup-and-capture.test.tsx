@@ -432,7 +432,7 @@ test.each(["ready", "trashed"] as const)(
     else fireEvent.click(screen.getByRole("button", { name: "Trash" }));
     expect(
       await screen.findByText(
-        kind === "ready" ? "No Ready tickets" : "Trash is empty",
+        kind === "ready" ? "No Ready tickets" : "First",
       ),
     ).toBeTruthy();
     expect(
