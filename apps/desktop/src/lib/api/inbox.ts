@@ -1,7 +1,6 @@
 import { invoke } from "@/lib/api/bridge-failure";
-import { creditedSubAgentSchema } from "@/lib/api/credit";
+import { historyEntrySchema } from "@/lib/api/history";
 import { lazySchema } from "@/lib/api/lazy-schema";
-import { recordOriginSchema } from "@/lib/api/provenance";
 import { askForNotifications } from "@/lib/notification-permission";
 import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
@@ -25,18 +24,6 @@ const entrySchema = lazySchema(() =>
 );
 
 export type Entry = z.infer<typeof entrySchema>;
-
-const historyEntrySchema = lazySchema(() =>
-  z.object({
-    kind: z.string(),
-    from_value: z.string(),
-    to_value: z.string(),
-    timestamp: z.string(),
-    editing_agent: z.string().nullable(),
-    credited_to: creditedSubAgentSchema.nullish(),
-    origin: recordOriginSchema.nullish(),
-  }),
-);
 
 const reviewStateSchema = lazySchema(() =>
   z.object({

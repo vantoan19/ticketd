@@ -1239,7 +1239,7 @@ test("ignores and removes legacy [] Undo keys without calling attachment_workspa
   );
 });
 
-test("Workspace restore immediately resets state to emptyInbox", async () => {
+test("Workspace restore immediately resets state to an empty loading snapshot", async () => {
   const client = createMockChatClient();
   vi.spyOn(client, "listAttentionChats").mockImplementation(
     attentionListing(approvalSummary()),
@@ -1493,4 +1493,82 @@ test("failed listAttentionChats preserves prior waiting state and recovers on re
   expect(harness.read()?.needsCount).toBe(0);
   expect(harness.read()?.waitingChats).toEqual([]);
   expect(listChats).not.toHaveBeenCalled();
+});
+
+test("drops stale out-of-order reads and abandoned readLatest visits without pruning restorations", async () => {
+  const staleEntry = entry({ id: 51, reference: "T-KQ1", title: "Stale" });
+  const freshEntry = entry({ id: 52, reference: "T-KQ2", title: "Fresh" });
+  const abandonedEntry = entry({
+    id: 53,
+    reference: "T-KQ3",
+    title: "Abandoned",
+  });
+  let resolveInitial!: (value: InboxAttention) => void;
+  let resolveFresh!: (value: InboxAttention) => void;
+  let resolveAbandoned!: (value: InboxAttention) => void;
+  vi.spyOn(inboxClient, "attention")
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveInitial = resolve;
+      }),
+    )
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFresh = resolve;
+      }),
+    )
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveAbandoned = resolve;
+      }),
+    );
+
+  const harness = renderAttentionHarness();
+  let latestWalk!: Promise<Attention>;
+  await act(async () => {
+    latestWalk = harness.read()!.readLatest!(() => true);
+  });
+
+  await act(async () => {
+    resolveFresh({ entries: [freshEntry], reviews: [], reminders: [] });
+    const walked = await latestWalk;
+    expect(walked.entries.map((item) => item.id)).toEqual([52]);
+  });
+  expect(harness.read()?.entries.map((item) => item.id)).toEqual([52]);
+
+  await act(async () => {
+    resolveInitial({ entries: [staleEntry], reviews: [], reminders: [] });
+    await Promise.resolve();
+  });
+  expect(harness.read()?.entries.map((item) => item.id)).toEqual([52]);
+
+  writeReviewRestorations("workspace", [
+    {
+      id: 99,
+      reference: "T-OLD",
+      originalTimestamp: "2026-12-01T00:00:00Z",
+      originalAgent: "codex",
+      transition: {
+        kind: "status",
+        from_value: "In progress",
+        to_value: "In review",
+        timestamp: "2026-12-01T01:00:00Z",
+        editing_agent: "local-person",
+      },
+    },
+  ]);
+  let visitActive = true;
+  let abandonedWalk!: Promise<Attention>;
+  await act(async () => {
+    abandonedWalk = harness.read()!.readLatest!(() => visitActive);
+  });
+  visitActive = false;
+  await act(async () => {
+    resolveAbandoned({ entries: [abandonedEntry], reviews: [], reminders: [] });
+    await abandonedWalk;
+  });
+  expect(harness.read()?.entries.map((item) => item.id)).toEqual([52]);
+  expect(
+    localStorage.getItem("ticketd.inbox-review-undo:workspace"),
+  ).not.toBeNull();
 });

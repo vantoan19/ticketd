@@ -8555,11 +8555,45 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
     chats.close(opened.subscription);
 }
 
-#[tokio::test(start_paused = true)]
-async fn list_attention_builds_at_most_one_summary_per_chat_and_preserves_list_parity() {
-    use ticketd_core::{ChatObservation, ChatOwner, NewChat};
+fn seed_archived_idle_chats(workspace: &mut Workspace, folder: &str, prefix: &str, count: usize) {
+    for i in 0..count {
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: Some(format!("{prefix} {i}")),
+                    harness: "codex".to_owned(),
+                    execution_folder: folder.to_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        workspace.set_chat_archived(&chat.id, true).unwrap();
+    }
+}
 
-    // 1. Zero Chats: 0 builds and empty active/archived lists.
+async fn seed_archived_approval(f: &Fixture, request_id: &str, description: &str) -> String {
+    let chat_id = f.chat().await;
+    f.core().set_chat_archived(&chat_id, true).unwrap();
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new(request_id),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Approval {
+            description: description.to_owned(),
+            reason: None,
+            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+        },
+        detail: None,
+    }))
+    .await;
+    chat_id
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_returns_empty_lists_without_building_rows_when_workspace_has_no_chats() {
     let empty = Fixture::new().await;
     let before_empty = empty.chats.rows_built.load(Ordering::SeqCst);
     let empty_attention = empty.chats.list_attention().unwrap();
@@ -8569,9 +8603,14 @@ async fn list_attention_builds_at_most_one_summary_per_chat_and_preserves_list_p
     );
     assert!(empty_attention.active.is_empty());
     assert!(empty_attention.archived.is_empty());
+}
 
-    // 2. Mixed 10 active / 90 archived (100 distinct Chats): includes archived Approval,
-    //    archived Question, archived Failed, and idle archived rows.
+#[tokio::test(start_paused = true)]
+async fn list_attention_builds_one_row_per_chat_across_mixed_active_and_archived_lists() {
+    use ticketd_core::{ChatObservation, ChatOwner, NewChat};
+
+    // Mixed 10 active / 90 archived (100 distinct Chats): includes archived Approval,
+    // archived Question, archived Failed, and idle archived rows.
     let claude = FakeAdapter::claude();
     let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
     let folder = f.dir.path().to_string_lossy().into_owned();
@@ -8621,49 +8660,16 @@ async fn list_attention_builds_at_most_one_summary_per_chat_and_preserves_list_p
     // 10th active Chat (starts working, then loses process so live Rank::Failed stays live).
     drop(workspace);
     f.fake.fail_next_open(failure(ProblemKind::Other));
-    let active_failed = f
-        .chats
-        .create(f.input("Active failed"))
-        .await
-        .unwrap()
-        .chat_id;
+    f.chats.create(f.input("Active failed")).await.unwrap();
     settle().await;
-    let _ = active_failed;
 
     // Seed 87 idle archived Chats first, plus 3 live archived Chats (Approval, Question, Failed).
-    let mut workspace = f.core();
-    for i in 0..87 {
-        let chat = workspace
-            .create_chat(
-                None,
-                NewChat {
-                    title: Some(format!("Archived idle {i}")),
-                    harness: "codex".to_owned(),
-                    execution_folder: folder.clone(),
-                    folder_managed: false,
-                    links: Vec::new(),
-                },
-            )
-            .unwrap();
-        workspace.set_chat_archived(&chat.id, true).unwrap();
+    {
+        let mut workspace = f.core();
+        seed_archived_idle_chats(&mut workspace, &folder, "Archived idle", 87);
     }
-    drop(workspace);
 
-    let arch_approval = f.chat().await;
-    f.core().set_chat_archived(&arch_approval, true).unwrap();
-    f.emit(EventKind::InteractionRequested(InteractionRequest {
-        request: NativeRequestId::new("arch-approval-req"),
-        turn: Some(turn()),
-        owner: None,
-        item: None,
-        kind: InteractionKind::Approval {
-            description: "Run checks".to_owned(),
-            reason: None,
-            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
-        },
-        detail: None,
-    }))
-    .await;
+    let arch_approval = seed_archived_approval(&f, "arch-approval-req", "Run checks").await;
 
     let mut claude_input = f.input("Archived question");
     claude_input.harness_id = "claude-code".to_owned();
@@ -8733,43 +8739,18 @@ async fn list_attention_builds_at_most_one_summary_per_chat_and_preserves_list_p
             .iter()
             .any(|row| row.id == arch_failed && row.status.rank == Rank::Failed)
     );
+}
 
-    // 3. Many-archived fixture (0 active, 30 archived including 1 archived Approval).
+#[tokio::test(start_paused = true)]
+async fn list_attention_keeps_archived_approval_in_both_lists_without_double_building() {
+    // 0 active, 30 archived including 1 archived Approval.
     let many = Fixture::new().await;
     let many_folder = many.dir.path().to_string_lossy().into_owned();
     {
         let mut many_ws = many.core();
-        for i in 0..29 {
-            let chat = many_ws
-                .create_chat(
-                    None,
-                    NewChat {
-                        title: Some(format!("Many archived {i}")),
-                        harness: "codex".to_owned(),
-                        execution_folder: many_folder.clone(),
-                        folder_managed: false,
-                        links: Vec::new(),
-                    },
-                )
-                .unwrap();
-            many_ws.set_chat_archived(&chat.id, true).unwrap();
-        }
+        seed_archived_idle_chats(&mut many_ws, &many_folder, "Many archived", 29);
     }
-    let many_approval = many.chat().await;
-    many.core().set_chat_archived(&many_approval, true).unwrap();
-    many.emit(EventKind::InteractionRequested(InteractionRequest {
-        request: NativeRequestId::new("many-approval-req"),
-        turn: Some(turn()),
-        owner: None,
-        item: None,
-        kind: InteractionKind::Approval {
-            description: "Deploy".to_owned(),
-            reason: None,
-            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
-        },
-        detail: None,
-    }))
-    .await;
+    let many_approval = seed_archived_approval(&many, "many-approval-req", "Deploy").await;
 
     let before_many = many.chats.rows_built.load(Ordering::SeqCst);
     let many_attention = many.chats.list_attention().unwrap();
