@@ -590,7 +590,7 @@ const ORDER_JOINS: &str = "LEFT JOIN documents d ON d.id = w.source_id AND w.pri
 
 pub(crate) fn classified(tags: &str) -> String {
     let homes = home_ctes();
-    let linked_tickets = document_linked_tickets_from("h.document_id");
+    let linked_tickets = document_linked_tickets_from("h.document_id", "t");
     format!(
         "attachment_ids AS (
              SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
@@ -801,6 +801,13 @@ mod tests {
     }
 
     fn assert_attachment_work_plan(label: &str, report: &QueryPlanReport) {
+        // Pre-existing non-document-link CTEs in `attachment_home::home_ctes()` (`home_candidates`
+        // using `tickets_recent` before ANALYZE) and `attachment_retention::protection_cte()`
+        // (`attachment_protections` using `SCAN t` after ANALYZE when `ticket_attachments` is
+        // empty) share this statement, so whole-statement `"tickets_recent"` and `SCAN t` checks
+        // would fail on those unrelated CTEs. Verify the Document-link lookup in `classified_work`
+        // directly via `assert_target_first_subquery_join`, covering link indexes, and forbidden
+        // `numeric_mentions` / `open_ticket_documents` checks.
         report.assert_matching_statements(
             label,
             |sql| sql.contains("classified_work"),
@@ -814,6 +821,7 @@ mod tests {
             ],
             &["numeric_mentions", "open_ticket_documents"],
         );
+        report.assert_target_first_subquery_join(label, |sql| sql.contains("classified_work"));
         report.assert_matching_statements_use_any_detail(
             label,
             |sql| sql.contains("classified_work"),

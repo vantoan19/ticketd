@@ -177,6 +177,85 @@ struct ParityFixture {
     file_trashed_doc: Attachment,
 }
 
+struct SummaryBuilder(DocumentSummary);
+
+impl SummaryBuilder {
+    fn new(doc: &Document, heading: &str, snippet: impl Into<String>) -> Self {
+        Self(DocumentSummary {
+            id: doc.id.clone(),
+            heading: heading.into(),
+            origin_ticket: None,
+            snippet: snippet.into(),
+            tags: Vec::new(),
+            updated_at: doc.updated_at.clone(),
+            plans: Vec::new(),
+            tickets: Vec::new(),
+            opened: true,
+            pinned: false,
+            summary: None,
+            role: None,
+            active_workflow_guide: false,
+            instruction_project: None,
+            instruction_mode: None,
+        })
+    }
+
+    fn tags(mut self, tags: &[&str]) -> Self {
+        self.0.tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+        self
+    }
+
+    fn plans(mut self, plans: Vec<DocumentPlanContext>) -> Self {
+        self.0.plans = plans;
+        self
+    }
+
+    fn tickets(mut self, tickets: Vec<DocumentTicketContext>) -> Self {
+        self.0.tickets = tickets;
+        self
+    }
+
+    fn pinned(mut self) -> Self {
+        self.0.pinned = true;
+        self
+    }
+
+    fn summary(mut self, summary: &str) -> Self {
+        self.0.summary = Some(summary.to_owned());
+        self
+    }
+
+    fn unopened(mut self) -> Self {
+        self.0.opened = false;
+        self
+    }
+
+    fn origin_ticket(mut self, ticket: &Ticket) -> Self {
+        self.0.origin_ticket = Some(ticket.reference.clone());
+        self
+    }
+
+    fn instruction(
+        mut self,
+        topic: InstructionTopic,
+        project: Option<&Project>,
+        mode: Option<InstructionMode>,
+    ) -> Self {
+        self.0.role = Some(DocumentRole::Instructions(topic));
+        self.0.instruction_project = project.map(|p| DocumentInstructionProject {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            archived: p.archived,
+        });
+        self.0.instruction_mode = mode;
+        self
+    }
+
+    fn build(self) -> DocumentSummary {
+        self.0
+    }
+}
+
 impl ParityFixture {
     fn seed() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -725,461 +804,261 @@ impl ParityFixture {
         }
     }
 
+    fn summary(doc: &Document, heading: &str, snippet: impl Into<String>) -> SummaryBuilder {
+        SummaryBuilder::new(doc, heading, snippet)
+    }
+
     fn summary_plan_alpha_only(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_plan_alpha_only.id.clone(),
-            heading: "Alpha notes".into(),
-            origin_ticket: None,
-            snippet: "Alpha plan notes.".into(),
-            tags: vec!["focus".into()],
-            updated_at: self.doc_plan_alpha_only.updated_at.clone(),
-            plans: vec![Self::plan_ctx(&self.plan_alpha, false)],
-            tickets: vec![],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_plan_alpha_only,
+            "Alpha notes",
+            "Alpha plan notes.",
+        )
+        .tags(&["focus"])
+        .plans(vec![Self::plan_ctx(&self.plan_alpha, false)])
+        .build()
     }
 
     fn summary_plan_beta_spec(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_plan_beta_spec.id.clone(),
-            heading: "Beta spec".into(),
-            origin_ticket: None,
-            snippet: "Checkout specification details. Spec diagram".into(),
-            tags: vec!["focus".into()],
-            updated_at: self.doc_plan_beta_spec.updated_at.clone(),
-            plans: vec![
-                Self::plan_ctx(&self.plan_beta, true),
-                Self::plan_ctx(&self.plan_alpha, false),
-            ],
-            tickets: vec![],
-            opened: true,
-            pinned: true,
-            summary: Some("Primary checkout specification".into()),
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_plan_beta_spec,
+            "Beta spec",
+            "Checkout specification details. Spec diagram",
+        )
+        .tags(&["focus"])
+        .plans(vec![
+            Self::plan_ctx(&self.plan_beta, true),
+            Self::plan_ctx(&self.plan_alpha, false),
+        ])
+        .pinned()
+        .summary("Primary checkout specification")
+        .build()
     }
 
     fn summary_plan_beta_non_spec(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_plan_beta_non_spec.id.clone(),
-            heading: "Beta non-spec".into(),
-            origin_ticket: None,
-            snippet: "Shared across plans.".into(),
-            tags: vec![],
-            updated_at: self.doc_plan_beta_non_spec.updated_at.clone(),
-            plans: vec![Self::plan_ctx(&self.plan_beta, false)],
-            tickets: vec![Self::ticket_ctx(&self.t_plan_alpha)],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_plan_beta_non_spec,
+            "Beta non-spec",
+            "Shared across plans.",
+        )
+        .plans(vec![Self::plan_ctx(&self.plan_beta, false)])
+        .tickets(vec![Self::ticket_ctx(&self.t_plan_alpha)])
+        .build()
     }
 
     fn summary_plan_beta_newer(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_plan_beta_newer.id.clone(),
-            heading: "Beta addendum".into(),
-            origin_ticket: None,
-            snippet: "Newer addendum for beta.".into(),
-            tags: vec![],
-            updated_at: self.doc_plan_beta_newer.updated_at.clone(),
-            plans: vec![Self::plan_ctx(&self.plan_beta, false)],
-            tickets: vec![],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_plan_beta_newer,
+            "Beta addendum",
+            "Newer addendum for beta.",
+        )
+        .plans(vec![Self::plan_ctx(&self.plan_beta, false)])
+        .build()
     }
 
     fn summary_archived_spec_open_ticket(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_archived_spec_open_ticket.id.clone(),
-            heading: "Legacy spec with open ticket".into(),
-            origin_ticket: None,
-            snippet: "Old plan spec picked up by active work. Legacy file".into(),
-            tags: vec![],
-            updated_at: self.doc_archived_spec_open_ticket.updated_at.clone(),
-            plans: vec![Self::plan_ctx(&self.plan_archived, true)],
-            tickets: vec![Self::ticket_ctx(&self.t_plan_alpha)],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_archived_spec_open_ticket,
+            "Legacy spec with open ticket",
+            "Old plan spec picked up by active work. Legacy file",
+        )
+        .plans(vec![Self::plan_ctx(&self.plan_archived, true)])
+        .tickets(vec![Self::ticket_ctx(&self.t_plan_alpha)])
+        .build()
     }
 
     fn summary_archived_only(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_archived_only.id.clone(),
-            heading: "Shipped plan doc".into(),
-            origin_ticket: None,
-            snippet: "Belongs only to archived plan and done ticket.".into(),
-            tags: vec![],
-            updated_at: self.doc_archived_only.updated_at.clone(),
-            plans: vec![Self::plan_ctx(&self.plan_archived, false)],
-            tickets: vec![Self::ticket_ctx(&self.t_done)],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_archived_only,
+            "Shipped plan doc",
+            "Belongs only to archived plan and done ticket.",
+        )
+        .plans(vec![Self::plan_ctx(&self.plan_archived, false)])
+        .tickets(vec![Self::ticket_ctx(&self.t_done)])
+        .build()
     }
 
     fn summary_finished_done(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_finished_done.id.clone(),
-            heading: "Done ticket doc".into(),
-            origin_ticket: None,
-            snippet: "Closed by done ticket. Finished file".into(),
-            tags: vec![],
-            updated_at: self.doc_finished_done.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![Self::ticket_ctx(&self.t_done)],
-            opened: true,
-            pinned: true,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_finished_done,
+            "Done ticket doc",
+            "Closed by done ticket. Finished file",
+        )
+        .tickets(vec![Self::ticket_ctx(&self.t_done)])
+        .pinned()
+        .build()
     }
 
     fn summary_finished_canceled(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_finished_canceled.id.clone(),
-            heading: "Canceled ticket doc".into(),
-            origin_ticket: None,
-            snippet: "Mentioned only by canceled ticket.".into(),
-            tags: vec!["focus".into()],
-            updated_at: self.doc_finished_canceled.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![Self::ticket_ctx(&self.t_canceled)],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_finished_canceled,
+            "Canceled ticket doc",
+            "Mentioned only by canceled ticket.",
+        )
+        .tags(&["focus"])
+        .tickets(vec![Self::ticket_ctx(&self.t_canceled)])
+        .build()
     }
 
     fn summary_explicit_open(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_explicit_open.id.clone(),
-            heading: "Explicit open doc".into(),
-            origin_ticket: None,
-            snippet: "Attached explicitly to in-progress ticket. Explicit file".into(),
-            tags: vec![],
-            updated_at: self.doc_explicit_open.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![Self::ticket_ctx(&self.t_in_progress)],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_explicit_open,
+            "Explicit open doc",
+            "Attached explicitly to in-progress ticket. Explicit file",
+        )
+        .tickets(vec![Self::ticket_ctx(&self.t_in_progress)])
+        .build()
     }
 
     fn summary_mention_open(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_mention_open.id.clone(),
-            heading: "Mention open doc".into(),
-            origin_ticket: None,
-            snippet: format!(
+        Self::summary(
+            &self.doc_mention_open,
+            "Mention open doc",
+            format!(
                 "Wait for {} before shipping. Mention file",
                 self.t_forward.reference
             ),
-            tags: vec!["focus".into()],
-            updated_at: self.doc_mention_open.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![Self::ticket_ctx(&self.t_todo)],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        )
+        .tags(&["focus"])
+        .tickets(vec![Self::ticket_ctx(&self.t_todo)])
+        .build()
     }
 
     fn summary_overlap(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_overlap.id.clone(),
-            heading: "Overlapping doc".into(),
-            origin_ticket: None,
-            snippet: "Linked by both mention and explicit.".into(),
-            tags: vec!["focus".into()],
-            updated_at: self.doc_overlap.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![
-                Self::ticket_ctx(&self.t_in_review),
-                Self::ticket_ctx(&self.t_done),
-            ],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_overlap,
+            "Overlapping doc",
+            "Linked by both mention and explicit.",
+        )
+        .tags(&["focus"])
+        .tickets(vec![
+            Self::ticket_ctx(&self.t_in_review),
+            Self::ticket_ctx(&self.t_done),
+        ])
+        .build()
     }
 
     fn summary_only_trashed_ticket(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_only_trashed_ticket.id.clone(),
-            heading: "Trashed ticket only".into(),
-            origin_ticket: None,
-            snippet: "Only linked to a trashed ticket.".into(),
-            tags: vec![],
-            updated_at: self.doc_only_trashed_ticket.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_only_trashed_ticket,
+            "Trashed ticket only",
+            "Only linked to a trashed ticket.",
+        )
+        .build()
     }
 
     fn summary_unlinked_target(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_unlinked_target.id.clone(),
-            heading: "Unlinked target".into(),
-            origin_ticket: None,
-            snippet: format!("Plain reference to {}.", self.t_in_progress.reference),
-            tags: vec!["focus".into()],
-            updated_at: self.doc_unlinked_target.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_unlinked_target,
+            "Unlinked target",
+            format!("Plain reference to {}.", self.t_in_progress.reference),
+        )
+        .tags(&["focus"])
+        .build()
     }
 
     fn summary_unlinked_mentioner(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_unlinked_mentioner.id.clone(),
-            heading: "Unlinked doc mentioner".into(),
-            origin_ticket: None,
-            snippet: "Doc to doc: Unlinked target and Overlap and Trashed.".into(),
-            tags: vec![],
-            updated_at: self.doc_unlinked_mentioner.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_unlinked_mentioner,
+            "Unlinked doc mentioner",
+            "Doc to doc: Unlinked target and Overlap and Trashed.",
+        )
+        .build()
     }
 
     fn summary_trashed(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_trashed.id.clone(),
-            heading: "Trashed pinned doc".into(),
-            origin_ticket: None,
-            snippet: "Body with Trashed file.".into(),
-            tags: vec!["focus".into()],
-            updated_at: self.doc_trashed.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![Self::ticket_ctx(&self.t_in_progress)],
-            opened: true,
-            pinned: true,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_trashed,
+            "Trashed pinned doc",
+            "Body with Trashed file.",
+        )
+        .tags(&["focus"])
+        .tickets(vec![Self::ticket_ctx(&self.t_in_progress)])
+        .pinned()
+        .build()
     }
 
     fn summary_ws_topic(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_ws_topic.id.clone(),
-            heading: "Instructions for Documents".into(),
-            origin_ticket: None,
-            snippet: "Start with a one-line summary. One heading per idea. Put open questions under To decide. Link the Document to its ticket.".into(),
-            tags: vec![],
-            updated_at: self.doc_ws_topic.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: Some(DocumentRole::Instructions(InstructionTopic::Documents)),
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_ws_topic,
+            "Instructions for Documents",
+            "Start with a one-line summary. One heading per idea. Put open questions under To decide. Link the Document to its ticket.",
+        )
+        .instruction(InstructionTopic::Documents, None, None)
+        .build()
     }
 
     fn summary_proj_active_instr(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_proj_active_instr.id.clone(),
-            heading: "Instructions for tickets".into(),
-            origin_ticket: None,
-            snippet: "Active project ticket rule.".into(),
-            tags: vec!["focus".into()],
-            updated_at: self.doc_proj_active_instr.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: Some(DocumentRole::Instructions(InstructionTopic::Tickets)),
-            active_workflow_guide: false,
-            instruction_project: Some(DocumentInstructionProject {
-                id: self.proj_active.id.clone(),
-                name: self.proj_active.name.clone(),
-                archived: false,
-            }),
-            instruction_mode: Some(InstructionMode::Append),
-        }
+        Self::summary(
+            &self.doc_proj_active_instr,
+            "Instructions for tickets",
+            "Active project ticket rule.",
+        )
+        .tags(&["focus"])
+        .instruction(
+            InstructionTopic::Tickets,
+            Some(&self.proj_active),
+            Some(InstructionMode::Append),
+        )
+        .build()
     }
 
     fn summary_proj_archived_instr(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_proj_archived_instr.id.clone(),
-            heading: "Instructions for Plans".into(),
-            origin_ticket: None,
-            snippet: "Legacy project plan rule.".into(),
-            tags: vec!["focus".into()],
-            updated_at: self.doc_proj_archived_instr.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![],
-            opened: true,
-            pinned: false,
-            summary: None,
-            role: Some(DocumentRole::Instructions(InstructionTopic::Plans)),
-            active_workflow_guide: false,
-            instruction_project: Some(DocumentInstructionProject {
-                id: self.proj_archived.id.clone(),
-                name: self.proj_archived.name.clone(),
-                archived: true,
-            }),
-            instruction_mode: Some(InstructionMode::Append),
-        }
+        Self::summary(
+            &self.doc_proj_archived_instr,
+            "Instructions for Plans",
+            "Legacy project plan rule.",
+        )
+        .tags(&["focus"])
+        .instruction(
+            InstructionTopic::Plans,
+            Some(&self.proj_archived),
+            Some(InstructionMode::Append),
+        )
+        .build()
     }
 
     fn summary_act_unkept(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_act_unkept.id.clone(),
-            heading: "Activity brief unkept".into(),
-            origin_ticket: Some(self.t_in_progress.reference.clone()),
-            snippet: "Activity details unkept".into(),
-            tags: vec![],
-            updated_at: self.doc_act_unkept.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![Self::ticket_ctx(&self.t_todo)],
-            opened: false,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_act_unkept,
+            "Activity brief unkept",
+            "Activity details unkept",
+        )
+        .origin_ticket(&self.t_in_progress)
+        .tickets(vec![Self::ticket_ctx(&self.t_todo)])
+        .unopened()
+        .build()
     }
 
     fn summary_act_kept(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_act_kept.id.clone(),
-            heading: "Activity brief kept".into(),
-            origin_ticket: Some(self.t_todo.reference.clone()),
-            snippet: "Activity details kept".into(),
-            tags: vec![],
-            updated_at: self.doc_act_kept.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![],
-            opened: false,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_act_kept,
+            "Activity brief kept",
+            "Activity details kept",
+        )
+        .origin_ticket(&self.t_todo)
+        .unopened()
+        .build()
     }
 
     fn summary_plan_upd_unkept(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_plan_upd_unkept.id.clone(),
-            heading: "Plan update brief unkept".into(),
-            origin_ticket: None,
-            snippet: "Plan update details unkept".into(),
-            tags: vec![],
-            updated_at: self.doc_plan_upd_unkept.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![],
-            opened: false,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_plan_upd_unkept,
+            "Plan update brief unkept",
+            "Plan update details unkept",
+        )
+        .unopened()
+        .build()
     }
 
     fn summary_plan_upd_kept(&self) -> DocumentSummary {
-        DocumentSummary {
-            id: self.doc_plan_upd_kept.id.clone(),
-            heading: "Plan update brief kept".into(),
-            origin_ticket: None,
-            snippet: "Plan update details kept".into(),
-            tags: vec![],
-            updated_at: self.doc_plan_upd_kept.updated_at.clone(),
-            plans: vec![],
-            tickets: vec![],
-            opened: false,
-            pinned: false,
-            summary: None,
-            role: None,
-            active_workflow_guide: false,
-            instruction_project: None,
-            instruction_mode: None,
-        }
+        Self::summary(
+            &self.doc_plan_upd_kept,
+            "Plan update brief kept",
+            "Plan update details kept",
+        )
+        .unopened()
+        .build()
     }
 
     fn browse_row(
