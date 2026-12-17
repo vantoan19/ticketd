@@ -17,6 +17,7 @@ const workspaceUpgradeSchema = lazySchema(() =>
   z.discriminatedUnion("state", [
     z.object({ revision: z.number(), state: z.literal("idle") }),
     z.object({ revision: z.number(), state: z.literal("needs_upgrade") }),
+    z.object({ revision: z.number(), state: z.literal("preparing_backup") }),
     z.object({
       revision: z.number(),
       state: z.literal("backing_up"),

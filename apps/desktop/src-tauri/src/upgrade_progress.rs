@@ -19,6 +19,7 @@ pub(crate) enum UpgradeProgress {
     /// Nothing to upgrade, or not known yet.
     Idle,
     NeedsUpgrade,
+    PreparingBackup,
     BackingUp {
         percent: u8,
     },
@@ -89,6 +90,7 @@ impl UpgradeStore {
     pub(crate) fn observe(&self, state: UpgradeState) {
         self.set(match state {
             UpgradeState::NeedsUpgrade => UpgradeProgress::NeedsUpgrade,
+            UpgradeState::PreparingBackup => UpgradeProgress::PreparingBackup,
             UpgradeState::BackingUp { percent } => UpgradeProgress::BackingUp { percent },
             UpgradeState::Upgrading => UpgradeProgress::Upgrading,
             UpgradeState::Waiting => UpgradeProgress::Waiting,
@@ -190,5 +192,32 @@ mod tests {
         let backing_up = shown(&store);
         assert_eq!(backing_up["state"], "backing_up");
         assert_eq!(backing_up["percent"], 42);
+    }
+
+    #[test]
+    fn preparing_backup_serializes_and_upload_lock_failure_maps_to_workspace_locked() {
+        let store = UpgradeStore::new();
+        store.observe(UpgradeState::PreparingBackup);
+        let preparing = shown(&store);
+        assert_eq!(preparing["state"], "preparing_backup");
+
+        store.opened::<()>(&Err(Error::PreMigrationBackup {
+            workspace: "up.db".into(),
+            source: std::sync::Arc::new(Error::UploadLock {
+                source: std::io::ErrorKind::WouldBlock.into(),
+            }),
+        }));
+        let failed = shown(&store);
+        assert_eq!(failed["state"], "failed");
+        assert!(failed["backup_path"].is_null());
+        assert_eq!(failed["failure"]["code"], "workspace_locked");
+        assert!(
+            failed["failure"]["message"]
+                .as_str()
+                .unwrap()
+                .to_lowercase()
+                .contains("upload"),
+            "{failed}"
+        );
     }
 }

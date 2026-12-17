@@ -104,8 +104,8 @@ mod dev_tests {
 
     use super::*;
     use crate::{
-        FORMAT_VERSION, FailureKind, MIGRATION_WAIT, OPEN_WORKSPACES_WAIT, Workspace,
-        create_workspace_at_format_version, workspace_file,
+        FORMAT_VERSION, FailureKind, MIGRATION_WAIT, OPEN_WORKSPACES_WAIT, UPLOAD_LOCK_WAIT,
+        Workspace, create_workspace_at_format_version, workspace_file,
     };
 
     fn read_format_version(path: &Path) -> Option<i64> {
@@ -141,6 +141,7 @@ mod dev_tests {
             &path,
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             true,
             Some(&|state| seen.borrow_mut().push(state)),
             &guard,
@@ -231,6 +232,7 @@ mod dev_tests {
             &alias,
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             true,
             None,
             &guard,
@@ -256,6 +258,7 @@ mod dev_tests {
             &path,
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             true,
             None,
             &guard,
@@ -281,6 +284,7 @@ mod dev_tests {
             &disposable,
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             true,
             None,
             &guard,
@@ -305,6 +309,7 @@ mod dev_tests {
             &path,
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             true,
             None,
             &guard,
@@ -327,6 +332,7 @@ mod dev_tests {
             &path,
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             true,
             None,
             &guard,
@@ -385,6 +391,7 @@ mod release_tests {
             &path,
             OPEN_WORKSPACES_WAIT,
             MIGRATION_WAIT,
+            UPLOAD_LOCK_WAIT,
             true,
             None,
             &guard,
