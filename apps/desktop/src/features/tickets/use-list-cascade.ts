@@ -9,10 +9,14 @@ import { useWaitingDelay } from "@/lib/waiting";
  * flag as it mounts and hands it back with `done`, so a row that arrives later
  * opens its own space instead of waiting behind the cascade.
  */
-export function useListCascade(layout: "list" | "board", waiting: boolean) {
+export function useListCascade(
+  layout: "list" | "board",
+  waiting: boolean,
+  resetKey?: unknown,
+) {
   const [seen, setSeen] = useState({ layout, waiting, shown: false });
   const [cascade, setCascade] = useState(false);
-  const shown = useWaitingDelay(waiting);
+  const shown = useWaitingDelay(waiting, resetKey);
   if (
     seen.layout !== layout ||
     seen.waiting !== waiting ||

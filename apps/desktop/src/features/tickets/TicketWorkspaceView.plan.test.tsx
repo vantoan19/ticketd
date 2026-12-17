@@ -14,6 +14,7 @@ import type { PlaceStore } from "@/app/navigation";
 import { setPreference } from "@/lib/preferences";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketWorkspaceView } from "./TicketWorkspaceView";
 import { applyBoardScroll } from "./ticket-board-scroll";
@@ -521,8 +522,9 @@ test("a ticket scope keeps its loaded page count when left and restored", async 
     },
   );
   const places = store();
+  const signal = fakeChangeSignal();
   render(
-    <TestReads>
+    <TestReads signal={signal}>
       <Harness places={places} />
     </TestReads>,
   );
@@ -541,6 +543,11 @@ test("a ticket scope keeps its loaded page count when left and restored", async 
   });
   bridge.invoke.mockClear();
   act(() => handle.workspace!.scope("all"));
+  await waitFor(() => {
+    expect(handle.workspace?.pages).toBe(2);
+    expect(handle.workspace?.tickets.length).toBe(100);
+  });
+  await act(async () => signal.change());
   await waitFor(() => {
     expect(bridge.invoke).toHaveBeenCalledWith(
       "find_tickets_with_updates",
