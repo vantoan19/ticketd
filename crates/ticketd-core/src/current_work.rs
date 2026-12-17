@@ -318,46 +318,51 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use crate::document_links::query_plan_tests::{
-        QueryPlanReport, inspect_query_plans, seed_query_plan_fixture,
+    use crate::{
+        InstructionTopic, LibraryTagFilter, WriteRequest, WriteResult,
+        document_links::query_plan_tests::{
+            QueryPlanReport, inspect_query_plans, seed_query_plan_fixture,
+        },
     };
 
     #[test]
     fn current_work_and_classified_pages_use_target_first_document_links() {
-        let fixture = seed_query_plan_fixture();
+        let mut fixture = seed_query_plan_fixture();
+        let WriteResult::Document(_) = fixture
+            .workspace
+            .write(
+                None,
+                WriteRequest::CreateTopicInstructions {
+                    topic: InstructionTopic::Documents,
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected topic instruction document");
+        };
+        fixture
+            .workspace
+            .set_document_tag(&fixture.open_doc_id, "focus", true)
+            .unwrap();
 
         let (work, work_plan) =
             inspect_query_plans(&fixture.workspace, |ws| ws.current_work(false)).unwrap();
         assert_eq!(work.groups.len(), 1);
+        assert_eq!(work.instructions.len(), 1);
         assert_eq!(work.finished, 11);
         assert_eq!(work.unlinked, 1);
-        work_plan.assert_matching_statements(
-            "current_work CLASSIFIED",
-            |sql| sql.contains("open_ticket"),
-            &[
-                "ticket_documents_by_document",
-                "sqlite_autoindex_tickets_1",
-                "sqlite_autoindex_plans_1",
-            ],
-            &[
-                "numeric_mentions",
-                "tickets_reference",
-                "tickets_trashed_status",
-                "SCAN context_mentions",
-                "SCAN ticket_documents",
-            ],
-            &["numeric_mentions"],
-        );
-        work_plan
-            .assert_no_ticket_scan("current_work CLASSIFIED", |sql| sql.contains("open_ticket"));
-        work_plan.assert_matching_statements_use_any_detail(
-            "current_work CLASSIFIED covering context_mentions",
-            |sql| sql.contains("open_ticket"),
-            &[
-                "COVERING INDEX context_mentions_target",
-                "COVERING INDEX context_mentions_reverse_full",
-            ],
-        );
+        assert_current_work_plans("current_work", &work_plan);
+
+        let filter = LibraryTagFilter {
+            tags: vec!["focus".into()],
+            ..Default::default()
+        };
+        let (filtered_work, filtered_work_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.current_work_filtered(false, &filter)
+        })
+        .unwrap();
+        assert_eq!(filtered_work.groups.len(), 1);
+        assert_current_work_plans("current_work_filtered", &filtered_work_plan);
 
         let (finished_rows, finished_plan) = inspect_query_plans(&fixture.workspace, |ws| {
             ws.finished_documents_page(50, 0, false)
@@ -378,24 +383,37 @@ mod tests {
         assert_eq!(unlinked_rows.len(), 1);
         assert_eq!(unlinked_rows[0].id, fixture.unlinked_doc_id);
         assert_classified_page_plan("unlinked_documents_page", &unlinked_plan);
+
+        let (by_title_rows, by_title_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.documents_by_title_page(50, 0, false)
+        })
+        .unwrap();
+        assert!(!by_title_rows.is_empty());
+        by_title_plan.assert_target_first_document_tickets_plan("documents_by_title_page", |sql| {
+            sql.contains("ORDER BY lower(")
+        });
     }
 
-    fn assert_classified_page_plan(label: &str, report: &QueryPlanReport) {
-        let classified_stmt = report
-            .statements
-            .iter()
-            .find(|stmt| stmt.sql.contains("open_ticket"))
-            .expect("classified page statement");
-        let (_, classifier_sql) = classified_stmt
-            .sql
-            .split_once("JOIN (SELECT d.id AS id")
-            .expect("classifier subquery");
-        assert!(
-            !classifier_sql.contains("numeric_mentions"),
-            "expected `{label}` CLASSIFIED subquery NOT to contain `numeric_mentions`:\n{classifier_sql}"
+    fn assert_current_work_plans(label: &str, report: &QueryPlanReport) {
+        assert_eq!(
+            report.statements.len(),
+            5,
+            "expected all 5 current_work SELECTs (classifier, trash count, active plans, hydration, instructions)"
         );
+        report.assert_sql_absent("numeric_mentions");
+        for forbidden in [
+            "numeric_mentions",
+            "tickets_reference",
+            "tickets_trashed_status",
+            "tickets_recent",
+            "SCAN context_mentions",
+            "SCAN ticket_documents",
+        ] {
+            report.assert_detail_absent_in_both_phases(forbidden);
+        }
+        report.assert_no_ticket_scan(label, |_| true);
         report.assert_matching_statements(
-            label,
+            &format!("{label} CLASSIFIED"),
             |sql| sql.contains("open_ticket"),
             &[
                 "ticket_documents_by_document",
@@ -406,12 +424,29 @@ mod tests {
             &[],
         );
         report.assert_matching_statements_use_any_detail(
-            label,
+            &format!("{label} CLASSIFIED covering context_mentions"),
             |sql| sql.contains("open_ticket"),
             &[
                 "COVERING INDEX context_mentions_target",
                 "COVERING INDEX context_mentions_reverse_full",
             ],
+        );
+        report.assert_target_first_document_tickets_plan(&format!("{label} hydration"), |sql| {
+            sql.contains("FROM documents d WHERE d.id IN (SELECT value FROM json_each")
+        });
+        report.assert_target_first_document_tickets_plan(&format!("{label} instructions"), |sql| {
+            sql.contains("d.role IS NOT NULL")
+        });
+    }
+
+    fn assert_classified_page_plan(label: &str, report: &QueryPlanReport) {
+        report.assert_target_first_document_tickets_plan(label, |sql| sql.contains("open_ticket"));
+        report.assert_matching_statements(
+            label,
+            |sql| sql.contains("open_ticket"),
+            &["sqlite_autoindex_plans_1"],
+            &[],
+            &[],
         );
     }
 }
