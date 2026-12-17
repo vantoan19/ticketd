@@ -158,7 +158,12 @@ fn capture_info_events(f: impl FnOnce()) -> Vec<RecordedEvent> {
     let subscriber = CaptureSubscriber {
         events: Arc::clone(&events),
     };
-    tracing::subscriber::with_default(subscriber, f);
+    // Keep more than one live Dispatch while scoped so tracing-core's `JustOne`
+    // fast path cannot evaluate a new callsite against an unrelated parallel test
+    // thread's NoSubscriber and cache `Interest::never()`.
+    let _keep_multi = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let dispatch = tracing::Dispatch::new(subscriber);
+    tracing::dispatcher::with_default(&dispatch, f);
     events.lock().unwrap().clone()
 }
 
