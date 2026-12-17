@@ -1148,7 +1148,7 @@ impl Supervisor {
                     self.recover_pending_storage().await?;
                     let chat_id = self.chat_id.clone();
                     let run_id = unattended.settings.run_id.clone();
-                    self.write_user_input(move |core| {
+                    self.write_unattended_command(move |core| {
                         core.save_automation_chat_prompt(&chat_id, &run_id, &text)
                             .map(|message| (message, Instant::now()))
                     })

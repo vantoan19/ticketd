@@ -27,6 +27,9 @@ const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 /// cleanly while prolonged external Workspace locks still fail promptly.
 const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(150);
 const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(700);
+/// How long a write that no person waits on may wait for its checkout to start: the
+/// Workspace's own busy wait, so a loaded computer does not fail what nobody retries.
+const UNATTENDED_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(10);
 
 enum WorkspaceAccess {
     Read,
@@ -394,6 +397,7 @@ impl Supervisor {
         call: impl FnOnce(&Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.run_workspace_io(
+            INPUT_CHECKOUT_TIMEOUT,
             WorkspaceAccess::Read,
             Some(SEND_INPUT_BUSY_TIMEOUT),
             move |workspace| call(workspace),
@@ -417,7 +421,12 @@ impl Supervisor {
     ) -> Result<T, HostError> {
         self.views.history_changed();
         let result = self
-            .run_workspace_io(WorkspaceAccess::Write, Some(busy_timeout), call)
+            .run_workspace_io(
+                INPUT_CHECKOUT_TIMEOUT,
+                WorkspaceAccess::Write,
+                Some(busy_timeout),
+                call,
+            )
             .await?;
         if let Err(error) = &result
             && error.kind() != FailureKind::WorkspaceLocked
@@ -432,9 +441,12 @@ impl Supervisor {
         &mut self,
         call: impl FnOnce(&Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
-        self.run_workspace_io(WorkspaceAccess::Read, None, move |workspace| {
-            call(workspace)
-        })
+        self.run_workspace_io(
+            INPUT_CHECKOUT_TIMEOUT,
+            WorkspaceAccess::Read,
+            None,
+            move |workspace| call(workspace),
+        )
         .await?
         .map_err(Into::into)
     }
@@ -443,9 +455,29 @@ impl Supervisor {
         &mut self,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
+        self.write_workspace_command_within(INPUT_CHECKOUT_TIMEOUT, call)
+            .await
+    }
+
+    /// A write nobody retries, such as an Automation run's first message: it waits as
+    /// long as the Workspace's own busy wait instead of failing the run the way a
+    /// person's input fails, for them to send again.
+    pub(super) async fn write_unattended_command<T: Send + 'static>(
+        &mut self,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
+        self.write_workspace_command_within(UNATTENDED_CHECKOUT_TIMEOUT, call)
+            .await
+    }
+
+    async fn write_workspace_command_within<T: Send + 'static>(
+        &mut self,
+        checkout_timeout: Duration,
+        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, HostError> {
         self.views.history_changed();
         let result = self
-            .run_workspace_io(WorkspaceAccess::Write, None, call)
+            .run_workspace_io(checkout_timeout, WorkspaceAccess::Write, None, call)
             .await?;
         if let Err(error) = &result
             && !is_refusal(error)
@@ -460,13 +492,19 @@ impl Supervisor {
         busy_timeout: Duration,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
-        self.run_workspace_io(WorkspaceAccess::Write, Some(busy_timeout), call)
-            .await?
-            .map_err(Into::into)
+        self.run_workspace_io(
+            INPUT_CHECKOUT_TIMEOUT,
+            WorkspaceAccess::Write,
+            Some(busy_timeout),
+            call,
+        )
+        .await?
+        .map_err(Into::into)
     }
 
     async fn run_workspace_io<T: Send + 'static>(
         &mut self,
+        checkout_timeout: Duration,
         access: WorkspaceAccess,
         busy_timeout: Option<Duration>,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
@@ -481,8 +519,8 @@ impl Supervisor {
         let worker_lease = lease.clone();
         let (reply, mut answer) = oneshot::channel();
         // SQLite's wall-clock wait still runs when Tokio's test clock is paused.
-        let write_deadline = std::time::Instant::now() + INPUT_CHECKOUT_TIMEOUT;
-        let deadline = Instant::now() + INPUT_CHECKOUT_TIMEOUT;
+        let write_deadline = std::time::Instant::now() + checkout_timeout;
+        let deadline = Instant::now() + checkout_timeout;
         #[cfg(test)]
         let before_claimed_write = if matches!(access, WorkspaceAccess::Write) {
             self.journal.before_claimed_write.take()
