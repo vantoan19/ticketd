@@ -1450,6 +1450,13 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
         saw_saved_step(&recent_feed.lock().unwrap(), ":new-cmd-204", "done")
     })
     .await;
+    {
+        let updates = recent_feed.lock().unwrap();
+        for number in 0..204 {
+            let id = format!(":history-{number}");
+            assert!(saw_saved_step(&updates, &id, "done"), "missing Step {id}");
+        }
+    }
     let (latest, _) = f.open(&id).await;
     assert!(latest.snapshot.history_start.unwrap() > recent.snapshot.history_start.unwrap());
     let (opened, seen) = f
