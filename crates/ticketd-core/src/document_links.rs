@@ -91,16 +91,21 @@ pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
 /// an empty passage (there is no text to quote) and `explicit` set.
 pub(crate) const DOCUMENT_MENTIONS: &str = "(SELECT source_id, target_id, passage, 0 AS explicit FROM context_mentions UNION SELECT n.source_id, t.id, n.passage, 0 FROM numeric_mentions n JOIN tickets t ON t.reference = n.reference WHERE n.activity = 0 UNION SELECT ticket_id, document_id, '', 1 FROM ticket_documents)";
 
-/// Target-first `FROM` clause for non-activity Ticket links pointing to one Document (`doc_id`).
+/// Target-first `FROM` clause for non-activity Ticket links pointing to one Document (`doc_id`),
+/// binding `tickets` under `ticket_alias`.
 ///
 /// Unions distinct source IDs from the covering target/document link indexes (`context_mentions_target`
 /// and `ticket_documents_by_document`), then forces a primary-key `CROSS JOIN` into `tickets` so
 /// non-Ticket sources are discarded without scanning `tickets` or resolving `numeric_mentions`.
-pub(crate) fn document_linked_tickets_from(doc_id: &str) -> String {
+///
+/// `ticket_alias` must be a valid SQL table alias distinct from the internal `m` subquery alias;
+/// callers project and filter Ticket columns via `{ticket_alias}.*` (for example, `"t"` -> `t.id`,
+/// `t.trashed`, `t.status`).
+pub(crate) fn document_linked_tickets_from(doc_id: &str, ticket_alias: &str) -> String {
     format!(
         "FROM (SELECT m.source_id FROM context_mentions m WHERE m.target_id = {doc_id} \
          UNION SELECT td.ticket_id AS source_id FROM ticket_documents td WHERE td.document_id = {doc_id}) m \
-         CROSS JOIN tickets t ON t.id = m.source_id"
+         CROSS JOIN tickets {ticket_alias} ON {ticket_alias}.id = m.source_id"
     )
 }
 
@@ -748,19 +753,12 @@ pub(crate) mod query_plan_tests {
         }
     }
 
-    fn explain_query_plan(connection: &Connection, sql: &str) -> Result<Vec<QueryPlanRow>, Error> {
+    fn explain_query_plan(connection: &Connection, sql: &str) -> Result<Vec<String>, Error> {
         let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok(QueryPlanRow {
-                    id: row.get(0)?,
-                    parent: row.get(1)?,
-                    notused: row.get(2)?,
-                    detail: row.get(3)?,
-                })
-            })?
+        let details = statement
+            .query_map([], |row| row.get::<_, String>(3))?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+        Ok(details)
     }
 
     fn analyzed_copy(source: &Connection) -> Result<Connection, Error> {
@@ -775,65 +773,63 @@ pub(crate) mod query_plan_tests {
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub(crate) enum PlanPhase {
+    enum PlanPhase {
         BeforeAnalyze,
         AfterAnalyze,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
-    pub(crate) struct QueryPlanRow {
-        pub id: i64,
-        pub parent: i64,
-        pub notused: i64,
-        pub detail: String,
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub(crate) struct TracedStatementPlan {
-        pub sql: String,
-        pub before_analyze: Vec<QueryPlanRow>,
-        pub after_analyze: Vec<QueryPlanRow>,
+    struct TracedStatementPlan {
+        sql: String,
+        before_analyze: Vec<String>,
+        after_analyze: Vec<String>,
     }
 
     impl TracedStatementPlan {
-        pub(crate) fn details(&self, phase: PlanPhase) -> impl Iterator<Item = &str> {
-            let rows = match phase {
+        fn details(&self, phase: PlanPhase) -> &[String] {
+            match phase {
                 PlanPhase::BeforeAnalyze => &self.before_analyze,
                 PlanPhase::AfterAnalyze => &self.after_analyze,
-            };
-            rows.iter().map(|row| row.detail.as_str())
+            }
         }
 
-        pub(crate) fn has_detail(&self, phase: PlanPhase, needle: &str) -> bool {
-            self.details(phase).any(|detail| detail.contains(needle))
+        fn has_detail(&self, phase: PlanPhase, needle: &str) -> bool {
+            self.details(phase)
+                .iter()
+                .any(|detail| detail.contains(needle))
         }
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(crate) struct QueryPlanReport {
-        pub statements: Vec<TracedStatementPlan>,
+        statements: Vec<TracedStatementPlan>,
     }
 
     impl QueryPlanReport {
-        pub(crate) fn contains_sql(&self, needle: &str) -> bool {
+        pub(crate) fn statement_count(&self) -> usize {
+            self.statements.len()
+        }
+
+        fn contains_sql(&self, needle: &str) -> bool {
             self.statements
                 .iter()
                 .any(|statement| statement.sql.contains(needle))
         }
 
-        pub(crate) fn contains_detail(&self, phase: PlanPhase, needle: &str) -> bool {
+        fn contains_detail(&self, phase: PlanPhase, needle: &str) -> bool {
             self.statements
                 .iter()
                 .any(|statement| statement.has_detail(phase, needle))
         }
 
-        pub(crate) fn formatted_plans(&self, phase: PlanPhase) -> String {
+        fn formatted_plans(&self, phase: PlanPhase) -> String {
             self.statements
                 .iter()
                 .enumerate()
                 .map(|(index, statement)| {
                     let details = statement
                         .details(phase)
+                        .iter()
                         .map(|detail| format!("  - {detail}"))
                         .collect::<Vec<_>>()
                         .join("\n");
@@ -843,14 +839,14 @@ pub(crate) mod query_plan_tests {
                 .join("\n")
         }
 
-        pub(crate) fn assert_non_empty(&self) {
+        fn assert_non_empty(&self) {
             assert!(
                 !self.statements.is_empty(),
                 "expected at least one traced SELECT/WITH statement"
             );
         }
 
-        pub(crate) fn assert_sql_contains(&self, needle: &str) {
+        fn assert_sql_contains(&self, needle: &str) {
             self.assert_non_empty();
             assert!(
                 self.contains_sql(needle),
@@ -868,20 +864,7 @@ pub(crate) mod query_plan_tests {
             );
         }
 
-        pub(crate) fn assert_any_detail_present_in_both_phases(&self, needles: &[&str]) {
-            self.assert_non_empty();
-            for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
-                assert!(
-                    needles
-                        .iter()
-                        .any(|needle| self.contains_detail(phase, needle)),
-                    "expected EXPLAIN QUERY PLAN ({phase:?}) to contain one of {needles:?}:\n{}",
-                    self.formatted_plans(phase)
-                );
-            }
-        }
-
-        pub(crate) fn assert_detail_present_in_both_phases(&self, needle: &str) {
+        fn assert_detail_present_in_both_phases(&self, needle: &str) {
             self.assert_non_empty();
             for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
                 assert!(
@@ -903,6 +886,24 @@ pub(crate) mod query_plan_tests {
             }
         }
 
+        fn matching_statements<'a>(
+            &'a self,
+            label: &str,
+            predicate: &impl Fn(&str) -> bool,
+        ) -> Vec<&'a TracedStatementPlan> {
+            let matched: Vec<_> = self
+                .statements
+                .iter()
+                .filter(|statement| predicate(&statement.sql))
+                .collect();
+            assert!(
+                !matched.is_empty(),
+                "expected at least one traced statement matching `{label}`; traced:\n{}",
+                self.formatted_plans(PlanPhase::BeforeAnalyze)
+            );
+            matched
+        }
+
         /// Assert that every statement matching `sql_predicate` uses `required_details` and avoids
         /// `forbidden_details` in both un-analyzed and `ANALYZE`-collected plans, and avoids `forbidden_sql`.
         pub(crate) fn assert_matching_statements(
@@ -913,17 +914,7 @@ pub(crate) mod query_plan_tests {
             forbidden_details: &[&str],
             forbidden_sql: &[&str],
         ) {
-            let matched: Vec<_> = self
-                .statements
-                .iter()
-                .filter(|statement| sql_predicate(&statement.sql))
-                .collect();
-            assert!(
-                !matched.is_empty(),
-                "expected at least one traced statement matching `{label}`; traced:\n{}",
-                self.formatted_plans(PlanPhase::BeforeAnalyze)
-            );
-            for statement in matched {
+            for statement in self.matching_statements(label, &sql_predicate) {
                 for forbidden in forbidden_sql {
                     assert!(
                         !statement.sql.contains(forbidden),
@@ -937,7 +928,7 @@ pub(crate) mod query_plan_tests {
                             statement.has_detail(phase, required),
                             "expected `{label}` EXPLAIN QUERY PLAN ({phase:?}) to contain `{required}`:\nSQL: {}\nPlan:\n{}",
                             statement.sql,
-                            statement.details(phase).collect::<Vec<_>>().join("\n")
+                            statement.details(phase).join("\n")
                         );
                     }
                     for forbidden in forbidden_details {
@@ -945,7 +936,7 @@ pub(crate) mod query_plan_tests {
                             !statement.has_detail(phase, forbidden),
                             "expected `{label}` EXPLAIN QUERY PLAN ({phase:?}) NOT to contain `{forbidden}`:\nSQL: {}\nPlan:\n{}",
                             statement.sql,
-                            statement.details(phase).collect::<Vec<_>>().join("\n")
+                            statement.details(phase).join("\n")
                         );
                     }
                 }
@@ -958,17 +949,7 @@ pub(crate) mod query_plan_tests {
             sql_predicate: impl Fn(&str) -> bool,
             any_of: &[&str],
         ) {
-            let matched: Vec<_> = self
-                .statements
-                .iter()
-                .filter(|statement| sql_predicate(&statement.sql))
-                .collect();
-            assert!(
-                !matched.is_empty(),
-                "expected at least one traced statement matching `{label}`; traced:\n{}",
-                self.formatted_plans(PlanPhase::BeforeAnalyze)
-            );
-            for statement in matched {
+            for statement in self.matching_statements(label, &sql_predicate) {
                 for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
                     assert!(
                         any_of
@@ -976,7 +957,7 @@ pub(crate) mod query_plan_tests {
                             .any(|needle| statement.has_detail(phase, needle)),
                         "expected `{label}` EXPLAIN QUERY PLAN ({phase:?}) to contain one of {any_of:?}:\nSQL: {}\nPlan:\n{}",
                         statement.sql,
-                        statement.details(phase).collect::<Vec<_>>().join("\n")
+                        statement.details(phase).join("\n")
                     );
                 }
             }
@@ -989,19 +970,9 @@ pub(crate) mod query_plan_tests {
             label: &str,
             sql_predicate: impl Fn(&str) -> bool,
         ) {
-            let matched: Vec<_> = self
-                .statements
-                .iter()
-                .filter(|statement| sql_predicate(&statement.sql))
-                .collect();
-            assert!(
-                !matched.is_empty(),
-                "expected at least one traced statement matching `{label}`; traced:\n{}",
-                self.formatted_plans(PlanPhase::BeforeAnalyze)
-            );
-            for statement in matched {
+            for statement in self.matching_statements(label, &sql_predicate) {
                 for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
-                    let has_scan = statement.details(phase).any(|detail| {
+                    let has_scan = statement.details(phase).iter().any(|detail| {
                         detail == "SCAN t"
                             || detail.starts_with("SCAN t ")
                             || detail.contains("SCAN tickets")
@@ -1010,7 +981,43 @@ pub(crate) mod query_plan_tests {
                         !has_scan,
                         "expected `{label}` EXPLAIN QUERY PLAN ({phase:?}) NOT to scan `tickets`:\nSQL: {}\nPlan:\n{}",
                         statement.sql,
-                        statement.details(phase).collect::<Vec<_>>().join("\n")
+                        statement.details(phase).join("\n")
+                    );
+                }
+            }
+        }
+
+        /// Assert that every `document_linked_tickets_from` subquery (`SCAN m` followed by its
+        /// `CROSS JOIN tickets` lookup) probes `tickets` via `sqlite_autoindex_tickets_1 (id=?)`
+        /// rather than driving `tickets` first via `SCAN t` or `tickets_recent` in either phase.
+        pub(crate) fn assert_target_first_subquery_join(
+            &self,
+            label: &str,
+            sql_predicate: impl Fn(&str) -> bool,
+        ) {
+            for statement in self.matching_statements(label, &sql_predicate) {
+                for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
+                    let details = statement.details(phase);
+                    let mut m_joins = 0usize;
+                    for pair in details.windows(2) {
+                        if pair[0] == "SCAN m" {
+                            m_joins += 1;
+                            assert!(
+                                pair[1].contains(
+                                    "SEARCH t USING INDEX sqlite_autoindex_tickets_1 (id=?)"
+                                ),
+                                "expected `{label}` ({phase:?}) `SCAN m` to join `tickets` via `sqlite_autoindex_tickets_1`, got `{}`:\nSQL: {}\n{}",
+                                pair[1],
+                                statement.sql,
+                                details.join("\n")
+                            );
+                        }
+                    }
+                    assert!(
+                        m_joins > 0,
+                        "expected `{label}` ({phase:?}) to contain at least one `SCAN m` -> `sqlite_autoindex_tickets_1` lookup:\nSQL: {}\n{}",
+                        statement.sql,
+                        details.join("\n")
                     );
                 }
             }
@@ -1040,6 +1047,7 @@ pub(crate) mod query_plan_tests {
                 &["numeric_mentions"],
             );
             self.assert_no_ticket_scan(label, &sql_predicate);
+            self.assert_target_first_subquery_join(label, &sql_predicate);
             self.assert_matching_statements_use_any_detail(
                 label,
                 &sql_predicate,
@@ -1048,6 +1056,52 @@ pub(crate) mod query_plan_tests {
                     "COVERING INDEX context_mentions_reverse_full",
                 ],
             );
+        }
+
+        /// Assert that every statement matching `sql_predicate` resolves at least `min_branches`
+        /// target-first document-link branches (e.g., each `UNION ALL` branch in `search_documents`)
+        /// using covering link indexes and primary-key `tickets` lookups in both analyze phases.
+        pub(crate) fn assert_target_first_branches(
+            &self,
+            label: &str,
+            sql_predicate: impl Fn(&str) -> bool,
+            min_branches: usize,
+        ) {
+            self.assert_target_first_document_tickets_plan(label, &sql_predicate);
+            for statement in self.matching_statements(label, &sql_predicate) {
+                for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
+                    let details = statement.details(phase);
+                    let checks: [(&str, &[&str]); 3] = [
+                        (
+                            "`ticket_documents_by_document`",
+                            &["ticket_documents_by_document"],
+                        ),
+                        (
+                            "covering `context_mentions` lookup",
+                            &[
+                                "COVERING INDEX context_mentions_target",
+                                "COVERING INDEX context_mentions_reverse_full",
+                            ],
+                        ),
+                        (
+                            "`sqlite_autoindex_tickets_1`",
+                            &["sqlite_autoindex_tickets_1"],
+                        ),
+                    ];
+                    for (desc, needles) in checks {
+                        let count = details
+                            .iter()
+                            .filter(|detail| needles.iter().any(|needle| detail.contains(needle)))
+                            .count();
+                        assert!(
+                            count >= min_branches,
+                            "expected at least {min_branches} target-first branches in `{label}` ({phase:?}) using {desc} (found {count}):\nSQL: {}\n{}",
+                            statement.sql,
+                            details.join("\n")
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -1078,12 +1132,35 @@ pub(crate) mod query_plan_tests {
         pub(crate) open_doc_id: String,
         pub(crate) finished_doc_id: String,
         pub(crate) unlinked_doc_id: String,
-        pub(crate) forward_source_ticket_ref: String,
-        pub(crate) forward_target_ticket_ref: String,
+        forward_source_ticket_ref: String,
+        forward_target_ticket_ref: String,
+    }
+
+    fn attach_document_file(
+        workspace: &mut Workspace,
+        doc_id: &str,
+        filename: &str,
+        bytes: &[u8],
+        body_prefix: &str,
+        link_label: &str,
+    ) -> crate::Document {
+        let file = workspace
+            .import_attachment_bytes(filename, filename, bytes, |_, _| true)
+            .unwrap();
+        let uri = workspace.attachment_uri(&file.id).unwrap();
+        workspace
+            .change_document(
+                doc_id,
+                crate::DocumentPatch {
+                    body: Some(format!("{body_prefix}\n\n[{link_label}]({uri})")),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
     }
 
     pub(crate) fn seed_query_plan_fixture() -> QueryPlanFixture {
-        use crate::{DocumentPatch, Status, TicketPatch};
+        use crate::{Status, TicketPatch};
 
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
@@ -1097,20 +1174,14 @@ pub(crate) mod query_plan_tests {
         workspace
             .set_plan_spec(&plan.id, Some(&spec_doc.id))
             .unwrap();
-
-        let current_file = workspace
-            .import_attachment_bytes("diagram.png", "diagram.png", b"png", |_, _| true)
-            .unwrap();
-        let current_uri = workspace.attachment_uri(&current_file.id).unwrap();
-        let spec_doc = workspace
-            .change_document(
-                &spec_doc.id,
-                DocumentPatch {
-                    body: Some(format!("Architecture notes.\n\n[Diagram]({current_uri})")),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let spec_doc = attach_document_file(
+            &mut workspace,
+            &spec_doc.id,
+            "diagram.png",
+            b"png",
+            "Architecture notes.",
+            "Diagram",
+        );
 
         let forward_target_ticket_ref = "T-KQ25".to_owned();
         let open_doc = workspace
@@ -1126,19 +1197,14 @@ pub(crate) mod query_plan_tests {
         let finished_doc = workspace
             .create_document(Some("Finished doc"), "Closed ticket notes.")
             .unwrap();
-        let finished_file = workspace
-            .import_attachment_bytes("done.png", "done.png", b"done", |_, _| true)
-            .unwrap();
-        let finished_uri = workspace.attachment_uri(&finished_file.id).unwrap();
-        let finished_doc = workspace
-            .change_document(
-                &finished_doc.id,
-                DocumentPatch {
-                    body: Some(format!("Closed ticket notes.\n\n[Done]({finished_uri})")),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let finished_doc = attach_document_file(
+            &mut workspace,
+            &finished_doc.id,
+            "done.png",
+            b"done",
+            "Closed ticket notes.",
+            "Done",
+        );
 
         let unlinked_doc = workspace
             .create_document(Some("Unlinked doc"), "Standalone notes.")
@@ -1159,41 +1225,67 @@ pub(crate) mod query_plan_tests {
         for idx in 0..25 {
             let ticket = workspace.create_ticket(&format!("Work {idx}")).unwrap();
             last_ticket_ref = ticket.reference.clone();
-            let status = match idx {
-                0 => Status::Todo,
-                1 => Status::InProgress,
-                2 => Status::InReview,
-                3..=13 => Status::Done,
-                _ => match idx % 4 {
-                    0 => Status::Todo,
-                    1 => Status::InProgress,
-                    2 => Status::InReview,
-                    _ => Status::Done,
-                },
-            };
-            let body = match idx {
-                0 => Some(format!(
-                    "See [Spec](ticketd://document/{}) and [Open](ticketd://document/{})",
-                    spec_doc.id, open_doc.id
-                )),
+            let (status, body, plan_id, explicit_doc_id) = match idx {
+                0 => (
+                    Status::Todo,
+                    Some(format!(
+                        "See [Spec](ticketd://document/{}) and [Open](ticketd://document/{})",
+                        spec_doc.id, open_doc.id
+                    )),
+                    Some(plan.id.as_str()),
+                    Some(explicit_doc.id.as_str()),
+                ),
                 1 => {
                     forward_source_ticket_ref = ticket.reference.clone();
-                    Some(format!(
-                        "Also [Open](ticketd://document/{}) and {forward_target_ticket_ref}",
-                        open_doc.id
-                    ))
+                    (
+                        Status::InProgress,
+                        Some(format!(
+                            "Also [Open](ticketd://document/{}) and {forward_target_ticket_ref}",
+                            open_doc.id
+                        )),
+                        None,
+                        None,
+                    )
                 }
-                2 => Some(format!("Review [Spec](ticketd://document/{})", spec_doc.id)),
-                3 => Some(format!(
-                    "Closed [Finished](ticketd://document/{})",
-                    finished_doc.id
-                )),
-                4..=13 => Some(format!(
-                    "Cross ref [Extra](ticketd://document/{}) and T-KQ{}",
-                    extra_docs[idx - 4].id,
-                    idx + 10
-                )),
-                _ => None,
+                2 => (
+                    Status::InReview,
+                    Some(format!("Review [Spec](ticketd://document/{})", spec_doc.id)),
+                    None,
+                    None,
+                ),
+                3 => (
+                    Status::Done,
+                    Some(format!(
+                        "Closed [Finished](ticketd://document/{})",
+                        finished_doc.id
+                    )),
+                    None,
+                    Some(finished_doc.id.as_str()),
+                ),
+                4..=13 => {
+                    let extra = &extra_docs[idx - 4];
+                    (
+                        Status::Done,
+                        Some(format!(
+                            "Cross ref [Extra](ticketd://document/{}) and T-KQ{}",
+                            extra.id,
+                            idx + 10
+                        )),
+                        None,
+                        Some(extra.id.as_str()),
+                    )
+                }
+                _ => (
+                    [
+                        Status::Todo,
+                        Status::InProgress,
+                        Status::InReview,
+                        Status::Done,
+                    ][idx % 4],
+                    None,
+                    None,
+                    None,
+                ),
             };
             workspace
                 .change_ticket(
@@ -1205,20 +1297,14 @@ pub(crate) mod query_plan_tests {
                     },
                 )
                 .unwrap();
-            if idx == 0 {
+            if let Some(plan_id) = plan_id {
                 workspace
-                    .set_plan(&ticket.reference, Some(&plan.id), None)
+                    .set_plan(&ticket.reference, Some(plan_id), None)
                     .unwrap();
+            }
+            if let Some(doc_id) = explicit_doc_id {
                 workspace
-                    .set_ticket_document(&ticket.reference, &explicit_doc.id, true)
-                    .unwrap();
-            } else if idx == 3 {
-                workspace
-                    .set_ticket_document(&ticket.reference, &finished_doc.id, true)
-                    .unwrap();
-            } else if (4..=13).contains(&idx) {
-                workspace
-                    .set_ticket_document(&ticket.reference, &extra_docs[idx - 4].id, true)
+                    .set_ticket_document(&ticket.reference, doc_id, true)
                     .unwrap();
             }
         }
@@ -1239,69 +1325,9 @@ pub(crate) mod query_plan_tests {
     mod tests {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        use crate::{Error, Status, TicketPatch, Workspace};
+        use crate::{Error, Workspace};
 
-        use super::{PlanPhase, inspect_query_plans};
-
-        fn seed_plan_workspace() -> (tempfile::TempDir, Workspace, String) {
-            let dir = tempfile::tempdir().unwrap();
-            let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
-            let plan = workspace.create_plan("Launch").unwrap();
-            let doc = workspace
-                .create_document(Some("Spec"), "Architecture notes.")
-                .unwrap();
-            workspace
-                .set_plan_document(&plan.id, &doc.id, true)
-                .unwrap();
-            workspace.set_plan_spec(&plan.id, Some(&doc.id)).unwrap();
-
-            let file = workspace
-                .import_attachment_bytes("diagram.png", "diagram.png", b"png", |_, _| true)
-                .unwrap();
-            let uri = workspace.attachment_uri(&file.id).unwrap();
-            let doc = workspace
-                .change_document(
-                    &doc.id,
-                    crate::DocumentPatch {
-                        body: Some(format!("Architecture notes.\n\n[Diagram]({uri})")),
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-
-            for idx in 0..25 {
-                let ticket = workspace.create_ticket(&format!("Work {idx}")).unwrap();
-                let status = match idx % 4 {
-                    0 => Status::Todo,
-                    1 => Status::InProgress,
-                    2 => Status::InReview,
-                    _ => Status::Done,
-                };
-                if idx < 4 {
-                    workspace
-                        .change_ticket(
-                            &ticket.reference,
-                            TicketPatch {
-                                status: Some(status),
-                                body: Some(format!("See [Spec](ticketd://document/{})", doc.id)),
-                                ..Default::default()
-                            },
-                        )
-                        .unwrap();
-                } else {
-                    workspace
-                        .change_ticket(
-                            &ticket.reference,
-                            TicketPatch {
-                                status: Some(status),
-                                ..Default::default()
-                            },
-                        )
-                        .unwrap();
-                }
-            }
-            (dir, workspace, doc.id)
-        }
+        use super::{PlanPhase, inspect_query_plans, seed_query_plan_fixture};
 
         fn workspace_has_sqlite_stat1(workspace: &Workspace) -> bool {
             workspace
@@ -1316,13 +1342,14 @@ pub(crate) mod query_plan_tests {
 
         #[test]
         fn query_plan_inspector_captures_sql_and_both_analyze_phases_across_document_reads() {
-            let (_dir, workspace, doc_id) = seed_plan_workspace();
-            assert!(!workspace_has_sqlite_stat1(&workspace));
+            let fixture = seed_query_plan_fixture();
+            let workspace = &fixture.workspace;
+            assert!(!workspace_has_sqlite_stat1(workspace));
 
             let (work, work_plan) =
-                inspect_query_plans(&workspace, |ws| ws.current_work(false)).unwrap();
+                inspect_query_plans(workspace, |ws| ws.current_work(false)).unwrap();
             assert_eq!(work.groups.len(), 1);
-            assert!(!workspace_has_sqlite_stat1(&workspace));
+            assert!(!workspace_has_sqlite_stat1(workspace));
             work_plan.assert_non_empty();
             work_plan.assert_sql_absent("numeric_mentions");
             work_plan.assert_detail_absent_in_both_phases("numeric_mentions");
@@ -1350,8 +1377,8 @@ pub(crate) mod query_plan_tests {
             );
 
             let (recent, recent_plan) =
-                inspect_query_plans(&workspace, |ws| ws.recent_documents()).unwrap();
-            assert_eq!(recent.len(), 1);
+                inspect_query_plans(workspace, |ws| ws.recent_documents()).unwrap();
+            assert_eq!(recent.len(), 15);
             recent_plan.assert_sql_absent("numeric_mentions");
             recent_plan.assert_detail_absent_in_both_phases("numeric_mentions");
             recent_plan.assert_detail_absent_in_both_phases("tickets_reference");
@@ -1360,38 +1387,42 @@ pub(crate) mod query_plan_tests {
             recent_plan.assert_no_ticket_scan("recent_documents", |_| true);
             recent_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
             recent_plan.assert_detail_present_in_both_phases("ticket_documents_by_document");
-            assert!(recent_plan.statements.iter().any(|stmt| {
-                stmt.has_detail(
-                    PlanPhase::BeforeAnalyze,
-                    "COVERING INDEX context_mentions_reverse_full",
-                ) || stmt.has_detail(
-                    PlanPhase::BeforeAnalyze,
+            recent_plan.assert_matching_statements_use_any_detail(
+                "recent_documents covering context_mentions",
+                |_| true,
+                &[
                     "COVERING INDEX context_mentions_target",
-                )
-            }));
+                    "COVERING INDEX context_mentions_reverse_full",
+                ],
+            );
 
-            let (backlinks, backlinks_plan) =
-                inspect_query_plans(&workspace, |ws| ws.document_backlinks(&doc_id, 50, 0))
-                    .unwrap();
-            assert_eq!(backlinks.len(), 4);
+            let (backlinks, backlinks_plan) = inspect_query_plans(workspace, |ws| {
+                ws.document_backlinks(&fixture.open_doc_id, 50, 0)
+            })
+            .unwrap();
+            assert_eq!(backlinks.len(), 2);
             backlinks_plan.assert_sql_absent("numeric_mentions");
             backlinks_plan.assert_sql_absent("ticket_documents");
             backlinks_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
-            // In this single-document seed all 4 context_mentions rows share one target_id, so
-            // AfterAnalyze legitimately chooses a 1-page SCAN; BeforeAnalyze uses the covering index.
-            assert!(backlinks_plan.statements.iter().any(|stmt| {
-                stmt.has_detail(
-                    PlanPhase::BeforeAnalyze,
-                    "COVERING INDEX context_mentions_reverse_full",
-                ) || stmt.has_detail(
-                    PlanPhase::BeforeAnalyze,
+            backlinks_plan.assert_matching_statements_use_any_detail(
+                "document_backlinks covering context_mentions",
+                |sql| sql.contains("ORDER BY t.number, m.passage"),
+                &[
                     "COVERING INDEX context_mentions_target",
-                )
-            }));
+                    "COVERING INDEX context_mentions_reverse_full",
+                ],
+            );
 
             let (attachments, attachments_plan) =
-                inspect_query_plans(&workspace, |ws| ws.current_work_attachments()).unwrap();
-            assert_eq!(attachments.current, 1);
+                inspect_query_plans(workspace, |ws| ws.current_work_attachments()).unwrap();
+            assert_eq!(
+                (
+                    attachments.current,
+                    attachments.finished,
+                    attachments.unused
+                ),
+                (1, 1, 0)
+            );
             attachments_plan.assert_sql_absent("numeric_mentions");
             attachments_plan.assert_sql_absent("open_ticket_documents");
             attachments_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
@@ -1412,15 +1443,6 @@ pub(crate) mod query_plan_tests {
             assert!(
                 catch_unwind(AssertUnwindSafe(|| {
                     work_plan.assert_detail_present_in_both_phases("NONEXISTENT_INDEX");
-                }))
-                .is_err()
-            );
-            assert!(
-                catch_unwind(AssertUnwindSafe(|| {
-                    work_plan.assert_any_detail_present_in_both_phases(&[
-                        "NONEXISTENT_INDEX_A",
-                        "NONEXISTENT_INDEX_B",
-                    ]);
                 }))
                 .is_err()
             );
@@ -1458,27 +1480,27 @@ pub(crate) mod query_plan_tests {
                 )
                 .unwrap();
             assert!(analyzed_stat1);
-            assert!(!workspace_has_sqlite_stat1(&workspace));
+            assert!(!workspace_has_sqlite_stat1(workspace));
 
             for plan in [&work_plan, &recent_plan, &backlinks_plan, &attachments_plan] {
                 for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
                     assert!(
                         plan.statements
                             .iter()
-                            .all(|stmt| !stmt.details(phase).collect::<Vec<_>>().is_empty())
+                            .all(|stmt| !stmt.details(phase).is_empty())
                     );
                 }
             }
 
             // RAII trace_v2 guard cleans up cleanly after both Err and panic unwind.
-            let err = inspect_query_plans(&workspace, |_| -> Result<(), Error> {
+            let err = inspect_query_plans(workspace, |_| -> Result<(), Error> {
                 Err(Error::NotFound("probe".into()))
             })
             .unwrap_err();
             assert!(matches!(err, Error::NotFound(_)));
             assert!(
                 catch_unwind(AssertUnwindSafe(|| {
-                    let _ = inspect_query_plans(&workspace, |_| -> Result<(), Error> {
+                    let _ = inspect_query_plans(workspace, |_| -> Result<(), Error> {
                         panic!("simulated panic during traced read");
                     });
                 }))
@@ -1487,17 +1509,17 @@ pub(crate) mod query_plan_tests {
 
             // Tracing still works cleanly after error and unwind.
             let (_after, after_plan) =
-                inspect_query_plans(&workspace, |ws| ws.recent_documents()).unwrap();
+                inspect_query_plans(workspace, |ws| ws.recent_documents()).unwrap();
             after_plan.assert_sql_absent("numeric_mentions");
             after_plan.assert_detail_absent_in_both_phases("numeric_mentions");
             after_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
-            assert!(!workspace_has_sqlite_stat1(&workspace));
+            assert!(!workspace_has_sqlite_stat1(workspace));
         }
 
         #[test]
         fn document_backlinks_and_recent_use_covering_indexes_while_ticket_context_keeps_numeric_mentions()
          {
-            let fixture = super::seed_query_plan_fixture();
+            let fixture = seed_query_plan_fixture();
 
             let (recent, recent_plan) =
                 inspect_query_plans(&fixture.workspace, |ws| ws.recent_documents()).unwrap();

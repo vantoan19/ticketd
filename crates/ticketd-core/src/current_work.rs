@@ -53,7 +53,7 @@ fn classified() -> String {
     CLASSIFIED
         .replace(
             "{LINKED_TICKETS}",
-            &crate::document_links::document_linked_tickets_from("d.id"),
+            &crate::document_links::document_linked_tickets_from("d.id", "t"),
         )
         .replace("{OPEN}", crate::documents::OPEN_TICKET_STATUSES)
 }
@@ -396,7 +396,7 @@ mod tests {
 
     fn assert_current_work_plans(label: &str, report: &QueryPlanReport) {
         assert_eq!(
-            report.statements.len(),
+            report.statement_count(),
             5,
             "expected all 5 current_work SELECTs (classifier, trash count, active plans, hydration, instructions)"
         );
