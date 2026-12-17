@@ -396,7 +396,7 @@ async function currentInstructions(page, capture, release) {
   await openNavigation(page);
   await openSettings.click();
   await settings(page, "Agents");
-  await text(page, "Claude Code").waitFor();
+  await text(named(page, "list", "Agents"), "Claude Code").waitFor();
   await capture("I-Agents");
   await settings(page, "Instructions");
 

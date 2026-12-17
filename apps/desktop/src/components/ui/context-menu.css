@@ -1,0 +1,51 @@
+[data-slot="context-menu-content"],
+[data-slot="context-menu-sub-content"] {
+  --menu-inset: 5px;
+  padding: var(--menu-inset);
+  max-height: var(--radix-context-menu-content-available-height);
+}
+/* One width for every right-click menu and submenu, so columns and edges line
+   up from menu to menu (inside DESIGN.md's 220–280px range). Long names
+   truncate. */
+[data-slot="context-menu-content"],
+[data-slot="context-menu-sub-content"] {
+  width: 256px;
+}
+/* Below a 560px window a submenu opens in place of its menu, under a back row
+   (drawn on the narrow boards), so nothing overlaps or leaves the window. */
+
+/* Context Ring: the record a right-click menu acts on, while the menu is open
+   and only when that record is not already the selection. 1px --ring edge and
+   a faint blue tint: calmer than the 2px focus ring, unlike the grey
+   selection fill. */
+[data-ctx-target] {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+  background-image: linear-gradient(var(--ctx-target), var(--ctx-target));
+}
+/* Cards and nodes keep their own edge; the ring sits on it. */
+[data-ctx-target="card"] {
+  outline-offset: 0;
+}
+/* A chip in running text: the ring clears its glyphs. */
+[data-ctx-target="chip"] {
+  outline-offset: 2px;
+  border-radius: var(--radius-segment);
+}
+
+/* The selection menu's snapshot of the selected text (lib/selection-highlight):
+   WebKit collapses the real selection when focus moves into the menu, so the
+   range is painted in the system selection colours, light and dark, until the
+   menu closes. */
+::highlight(ctx-selection) {
+  background-color: Highlight;
+  color: HighlightText;
+}
+
+/* A level covered by a submenu standing in its place (narrow windows): it
+   stays mounted and focusable so Back returns to the row that opened it. */
+[data-slot="context-menu-content"][data-covered],
+[data-slot="context-menu-sub-content"][data-covered] {
+  opacity: 0;
+  pointer-events: none;
+}

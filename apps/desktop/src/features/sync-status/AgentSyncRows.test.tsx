@@ -72,7 +72,7 @@ function mockAgents(
   usageAgent = "codex",
   claudeStatus: "ready" | "not_signed_in" = "ready",
 ) {
-  return createMockChatClient({
+  const client = createMockChatClient({
     harnesses: [
       {
         id: "claude-code",
@@ -90,6 +90,30 @@ function mockAgents(
       { id: "antigravity", name: "Antigravity", status: "sign_in_unknown" },
     ],
   });
+  const harnesses = client.harnesses;
+  client.harnesses = vi.fn(async (force) => {
+    const statuses = await harnesses(force);
+    if (force) {
+      await Promise.all(
+        statuses
+          .filter((agent) => agent.status === "ready" && agent.supports_usage)
+          .map(async (agent) => {
+            const usage = await agentUsageClient
+              .read(agent.id, { force: true })
+              .catch((): HarnessUsage => ({
+                state: "unavailable",
+                account: null,
+                plan: null,
+                read_at: null,
+                windows: [],
+              }));
+            emitUsageUpdate?.({ harness_id: agent.id, usage });
+          }),
+      );
+    }
+    return statuses;
+  });
+  return client;
 }
 
 async function openPopup(
@@ -195,7 +219,7 @@ test("keeps the skill fix while usage is unavailable and skips refresh for Antig
   expect(agentSkillsClient.install).toHaveBeenCalledWith("codex", false);
   const other = screen.getByRole("button", { name: "Antigravity" });
   fireEvent.click(other, { detail: 1 });
-  expect(screen.getByText("Doesn’t report usage to ticketd")).toBeTruthy();
+  expect(screen.getAllByText("Not reported").length).toBeGreaterThan(0);
   expect(
     screen.queryByRole("button", {
       name: "Refresh Antigravity usage",
@@ -233,7 +257,45 @@ test("drops an in-flight reading when readiness changes on focus and checks the 
   expect(screen.queryByText("sam@example.com")).toBeNull();
 });
 
-test("shows when exhausted Claude Code can resume Chats and omits a healthy skill", async () => {
+test("rejects a queued usage update from the previous sign-in for the same executable", async () => {
+  const client = mockAgents();
+  let generation = 0;
+  const harnesses = client.harnesses;
+  client.harnesses = async () =>
+    (await harnesses()).map((agent) => ({
+      ...agent,
+      usage_generation: generation,
+    }));
+  read
+    .mockResolvedValueOnce(readUsage(79))
+    .mockReturnValue(new Promise(() => {}));
+  await openPopup("installed", client);
+  expect(await screen.findByText("79% used")).toBeTruthy();
+
+  generation = 1;
+  fireEvent.focus(window);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText("79% used")).toBeNull();
+
+  act(() =>
+    emitUsageUpdate?.({
+      harness_id: "codex",
+      generation: 0,
+      usage: readUsage(95),
+    }),
+  );
+  expect(screen.queryByText("95% used")).toBeNull();
+  act(() =>
+    emitUsageUpdate?.({
+      harness_id: "codex",
+      generation: 1,
+      usage: readUsage(23),
+    }),
+  );
+  expect(await screen.findByText("23% used")).toBeTruthy();
+});
+
+test("shows every window without inferring an account-wide outage from a label", async () => {
   const now = Math.floor(Date.now() / 1000);
   let resolveUsage!: (usage: HarnessUsage) => void;
   read.mockReturnValue(
@@ -267,9 +329,7 @@ test("shows when exhausted Claude Code can resume Chats and omits a healthy skil
   expect(await screen.findByText("Limit reached")).toBeTruthy();
   expect(card.getByText("Max")).toBeTruthy();
   expect(card.getByText("sample@example.com")).toBeTruthy();
-  expect(
-    card.getByText(/^Limit reached · chats wait until (?:\w{3} )?\d{2}:\d{2}$/),
-  ).toBeTruthy();
+  expect(card.queryByText(/chats wait until/i)).toBeNull();
   expect(card.queryByText("ticketd skill")).toBeNull();
   expect(
     within(card.getByText("Session")).getByText(
@@ -328,7 +388,7 @@ test("keeps an exhausted limit while refreshing and clears it when the account c
   expect(await screen.findByText("Limit reached")).toBeTruthy();
   fireEvent.click(row, { detail: 1 });
   const card = within(screen.getByRole("region", { name: "Codex details" }));
-  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
   expect(card.getByText(/reading usage/i)).toBeTruthy();
   expect(card.getByText(/usage read just now/i)).toBeTruthy();
   expect(card.getByText("Plus")).toBeTruthy();
@@ -343,7 +403,7 @@ test("keeps an exhausted limit while refreshing and clears it when the account c
   ).toBeTruthy();
 
   await act(async () => fail(new Error("timeout")));
-  expect(card.getByText("Usage unavailable")).toBeTruthy();
+  expect(card.getByText("Couldn’t check usage")).toBeTruthy();
   expect(card.queryByText("Plus")).toBeNull();
   expect(card.queryByText("sam@example.com")).toBeNull();
   expect(card.queryByRole("progressbar")).toBeNull();
@@ -366,7 +426,7 @@ test("a failed refresh can retain the most recent limit for a confirmed account"
   expect(await screen.findByText("Limit reached")).toBeTruthy();
   fireEvent.click(row, { detail: 1 });
   const card = within(screen.getByRole("region", { name: "Codex details" }));
-  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
   expect(await card.findByText(/couldn’t refresh usage/i)).toBeTruthy();
   expect(card.getByText("sam@example.com")).toBeTruthy();
   expect(card.getByRole("progressbar", { name: "Weekly" })).toBeTruthy();
@@ -394,7 +454,7 @@ test("reopening the popup and refocusing reuse cached usage, while Refresh force
 
   // Clicking Refresh forces a fresh probe with `{ force: true }`.
   fireEvent.click(row, { detail: 1 });
-  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
   expect(await screen.findByText("85% used")).toBeTruthy();
   expect(read).toHaveBeenNthCalledWith(2, "codex", { force: true });
 });
@@ -464,7 +524,7 @@ test("keeps the reading state active if a background push settles before a manua
   fireEvent.click(row, { detail: 1 });
   const card = within(screen.getByRole("region", { name: "Codex details" }));
 
-  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
   expect(card.getByText(/reading usage/i)).toBeTruthy();
 
   // An in-flight automatic probe settles first and pushes an update, while force refresh is still pending.
@@ -495,6 +555,36 @@ test("hydrates already-cached backend usage even when cached() resolves before h
   await openPopup();
   expect(await screen.findByText("88% used")).toBeTruthy();
   expect(read).not.toHaveBeenCalled();
+});
+
+test("rehydrates a retained reading on reconnect and prefers a live push during hydration", async () => {
+  const client = mockAgents();
+  const update = (percent: number) => ({
+    harness_id: "codex",
+    usage: { ...readUsage(percent), identity: "workspace-a" },
+  });
+  cached.mockResolvedValueOnce([update(20)]);
+  await openPopup("installed", client);
+  await screen.findByText("20% used");
+  cleanup();
+
+  cached.mockResolvedValueOnce([update(50)]);
+  await openPopup("installed", client);
+  await screen.findByText("50% used");
+  cleanup();
+
+  let finish!: (updates: HarnessUsageUpdate[]) => void;
+  cached.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await openPopup("installed", client);
+  act(() => emitUsageUpdate?.(update(90)));
+  await screen.findByText("90% used");
+  await act(async () => finish([update(60)]));
+  expect(screen.queryByText("60% used")).toBeNull();
+  expect(screen.getByText("90% used")).toBeTruthy();
 });
 
 test("keeps a live usage push when an older cached() snapshot resolves afterward before configuration", async () => {
@@ -591,8 +681,8 @@ test("a different known identity clears its predecessor's usage even if the rere
   expect(await screen.findByText("Limit reached")).toBeTruthy();
   fireEvent.click(row, { detail: 1 });
   const card = within(screen.getByRole("region", { name: "Codex details" }));
-  fireEvent.click(screen.getByRole("button", { name: "Refresh Codex usage" }));
-  expect(await card.findByText("Usage unavailable")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
+  expect(await card.findByText("Couldn’t check usage")).toBeTruthy();
   expect(card.queryByRole("progressbar")).toBeNull();
   expect(screen.queryByText("Limit reached")).toBeNull();
 });
@@ -614,9 +704,7 @@ test("drops an exhausted Claude Code observation when the reported plan changes"
   const card = within(
     screen.getByRole("region", { name: "Claude Code details" }),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Refresh Claude Code usage" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Force refresh" }));
   expect(await card.findByText("Team")).toBeTruthy();
   expect(card.getByText("Not reported")).toBeTruthy();
   expect(card.queryByRole("progressbar")).toBeNull();

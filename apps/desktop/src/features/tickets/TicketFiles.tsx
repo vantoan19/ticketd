@@ -14,7 +14,9 @@ import type { DocumentLink } from "@/features/documents/api";
 import type { Attachment } from "@/lib/api/attachments";
 import { useOpenTicket } from "./open-ticket";
 import { DocumentPicker } from "./DocumentPicker";
+import { useFileActions } from "@/features/attachments/use-file-actions";
 import { AttachmentDialogs, AttachmentListRows } from "./TicketAttachments";
+import { useDetachFile } from "./use-detach-file";
 import { useAttachmentItems } from "./use-attachment-items";
 import { useTicketAttachments } from "./use-ticket-attachments";
 import { DocumentLightbox, DocumentRow } from "./TicketDocuments";
@@ -76,16 +78,42 @@ export function TicketFiles({
     !files.error &&
     (readOnly || hideEmpty);
   const limit = view === "list" ? listPreviewLimit : wide ? 3 : 2;
-  const openAttachment = (file: Attachment) => {
+  const [start, setStart] = useState<"rename" | "replace" | undefined>();
+  const openFile = (file: Attachment, as?: "rename" | "replace") => {
     files.setError(null);
+    setStart(as);
     setSelected(file);
   };
+  const fileFocus = () => document.getElementById(id) ?? addTrigger ?? null;
+  const { copyLink, exportFile } = useFileActions();
+  const detaching = useDetachFile({
+    ticket,
+    state: files,
+    onDetached: () => setSelected(null),
+    fallbackFocus: fileFocus,
+  });
   const attachedFiles = files.found ?? [];
   const docLinks = docs.links ?? [];
+  const attachmentActions = (file: Attachment) => ({
+    onOpen: () => openFile(file),
+    rename: () => openFile(file, "rename"),
+    ...(!readOnly && { replace: () => openFile(file, "replace") }),
+    copyLink: () => copyLink(file),
+    ...(file.kind === "local_snapshot" && {
+      exportFile: { run: () => exportFile(file) },
+    }),
+    ...(!readOnly && {
+      detach: {
+        run: () => void detaching.detach(file),
+        disabled: detaching.busy,
+      },
+    }),
+  });
   const fileCardItems = useAttachmentItems(
     attachedFiles,
-    openAttachment,
+    (file) => openFile(file),
     cardWidth,
+    attachmentActions,
   );
   const gridItems = [
     ...docLinks.map((link) => (
@@ -234,7 +262,8 @@ export function TicketFiles({
                   ))}
                   <AttachmentListRows
                     files={visibleAttachments}
-                    onOpen={openAttachment}
+                    onOpen={(file) => openFile(file)}
+                    actionsOf={attachmentActions}
                   />
                 </>
               ) : showAll ? (
@@ -281,8 +310,12 @@ export function TicketFiles({
         picker={picker && !readOnly}
         onPickerChange={setPicker}
         selected={selected}
-        onSelected={setSelected}
-        fallbackFocus={() => document.getElementById(id) ?? addTrigger ?? null}
+        onSelected={(file) => {
+          if (!file) setStart(undefined);
+          setSelected(file);
+        }}
+        start={start}
+        fallbackFocus={fileFocus}
       />
     </>
   );

@@ -18,8 +18,11 @@ import {
   useViewportGlide,
   type GraphGlide,
 } from "@/components/ui/graph-zoom";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
   GraphCanvas,
+  GraphCanvasMenuRows,
+  GraphZoomKeys,
   AvailabilityMark,
   GraphIsland,
   GraphLegend,
@@ -114,6 +117,9 @@ type CardData = {
   selected: boolean;
   availability?: string;
   variant?: "workspace" | "chip";
+  /** The rows of the card's right-click menu, given the card's id. */
+  menu?: (() => ReactNode) | undefined;
+  label: string;
 };
 
 // Position's values are these strings.
@@ -125,6 +131,30 @@ const SIDES = ["top", "right", "bottom", "left"] as const;
  * Flow's node click selects it. Handles are plumbing.
  */
 function CardNode({ data }: NodeProps<Node<CardData>>) {
+  const card = (
+    <GraphNodeCard
+      icon={
+        data.kind === "plan" ? (
+          <Layers aria-hidden="true" />
+        ) : data.kind === "document" ? (
+          <FileText aria-hidden="true" />
+        ) : (
+          <StatusIcon status={data.status || "Todo"} size={14} decorative />
+        )
+      }
+      reference={data.ref}
+      meta={data.caption}
+      trailing={
+        data.availability ? (
+          <AvailabilityMark availability={data.availability} />
+        ) : undefined
+      }
+      title={data.title}
+      {...(data.variant && { variant: data.variant })}
+      selected={data.selected}
+      aria-pressed={data.selected}
+    />
+  );
   return (
     <>
       {SIDES.map((side) => (
@@ -137,28 +167,18 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
           />
         </span>
       ))}
-      <GraphNodeCard
-        icon={
-          data.kind === "plan" ? (
-            <Layers aria-hidden="true" />
-          ) : data.kind === "document" ? (
-            <FileText aria-hidden="true" />
-          ) : (
-            <StatusIcon status={data.status || "Todo"} size={14} decorative />
-          )
-        }
-        reference={data.ref}
-        meta={data.caption}
-        trailing={
-          data.availability ? (
-            <AvailabilityMark availability={data.availability} />
-          ) : undefined
-        }
-        title={data.title}
-        {...(data.variant && { variant: data.variant })}
-        selected={data.selected}
-        aria-pressed={data.selected}
-      />
+      {data.menu ? (
+        <ContextMenuTarget
+          label={`${data.label} actions`}
+          ring="card"
+          selected={data.selected}
+          menu={data.menu}
+        >
+          {card}
+        </ContextMenuTarget>
+      ) : (
+        card
+      )}
     </>
   );
 }
@@ -228,6 +248,7 @@ export function ContextGraphCanvas({
   loading = false,
   notice,
   footnote,
+  nodeMenu,
 }: {
   nodes: {
     id: string;
@@ -268,6 +289,11 @@ export function ContextGraphCanvas({
   notice?: ReactNode;
   /** One caption beside the zoom control ("Showing 7 items · 9 connections"). */
   footnote?: ReactNode;
+  /**
+   * The rows of a card's right-click menu (written against `useMenuParts()`);
+   * without it a card has none.
+   */
+  nodeMenu?: (id: string) => ReactNode;
 }) {
   const positionsRef = useRef(positions);
   const onPositionsRef = useRef(onPositions);
@@ -718,6 +744,7 @@ export function ContextGraphCanvas({
               status: node.status ?? "",
               selected: node.id === selected,
               availability: node.availability ?? "",
+              menu: nodeMenu && (() => nodeMenu(node.id)),
               ...(node.variant && { variant: node.variant }),
             },
             ariaLabel: node.label,
@@ -740,7 +767,7 @@ export function ContextGraphCanvas({
           };
         }),
     ],
-    [nodes, positions, selected, sizes, islands, onSelect, lit],
+    [nodes, positions, selected, sizes, islands, onSelect, lit, nodeMenu],
   );
   const kindByLabel = Object.fromEntries(
     Object.entries(edgeLineLabels).map(([kind, label]) => [label, kind]),
@@ -760,79 +787,103 @@ export function ContextGraphCanvas({
     );
     onShowAll?.();
   };
+  const resetZoom = () => {
+    autoFitted.current = false;
+    void instance.current?.zoomTo(1, { duration: 0 });
+  };
   return (
-    <GraphCanvas
-      ref={container}
-      label="Connections canvas"
-      data-variant={islands ? "workspace" : undefined}
-      // Opacity, not visibility: React Flow marks each measured card
-      // `visibility: visible`, which would show cards through a hidden
-      // canvas while the edges, grid and zoom control are still waiting.
-      data-pending={
-        shown || restored || (!nodes.length && !islands?.length && !loading)
-          ? undefined
-          : ""
-      }
-      legend={<GraphLegend items={legend} />}
-      // The workspace graph's top edge carries island titles, so its legend
-      // joins the zoom control and caption in one foot row.
-      legendInFoot={!!islands}
-      zoom={
-        (nodes.length > 0 || !!islands?.length) && (
-          <ZoomControls
+    <ContextMenuTarget
+      label="Connections canvas actions"
+      ring="card"
+      selected
+      disabled={!nodes.length && !islands?.length}
+      menu={() => (
+        <GraphCanvasMenuRows
+          zoom={viewport.zoom}
+          onZoomOut={() => stepZoom(1 / ZOOM_STEP)}
+          onZoomIn={() => stepZoom(ZOOM_STEP)}
+          onReset={resetZoom}
+          onFit={showAll}
+        />
+      )}
+    >
+      <GraphCanvas
+        ref={container}
+        label="Connections canvas"
+        data-variant={islands ? "workspace" : undefined}
+        // Opacity, not visibility: React Flow marks each measured card
+        // `visibility: visible`, which would show cards through a hidden
+        // canvas while the edges, grid and zoom control are still waiting.
+        data-pending={
+          shown || restored || (!nodes.length && !islands?.length && !loading)
+            ? undefined
+            : ""
+        }
+        legend={<GraphLegend items={legend} />}
+        // The workspace graph's top edge carries island titles, so its legend
+        // joins the zoom control and caption in one foot row.
+        legendInFoot={!!islands}
+        zoom={
+          (nodes.length > 0 || !!islands?.length) && (
+            <ZoomControls
+              zoom={viewport.zoom}
+              onZoomOut={() => stepZoom(1 / ZOOM_STEP)}
+              onZoomIn={() => stepZoom(ZOOM_STEP)}
+              onReset={resetZoom}
+              onFit={showAll}
+              notInView={notFullyShown}
+            />
+          )
+        }
+        notice={notice}
+        footnote={footnote}
+      >
+        <ReactFlow
+          nodes={flowNodes}
+          onNodesChange={rememberSizes}
+          edges={shownEdges}
+          minZoom={MIN_ZOOM}
+          maxZoom={MAX_ZOOM}
+          proOptions={{ hideAttribution: true }}
+          nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
+          onNodeClick={(_, node) => {
+            if (node.type !== "island") onSelect(node.id);
+          }}
+          onInit={(value) => {
+            instance.current = value;
+            setReady(true);
+          }}
+          // Not while the view glides: see useViewportGlide.
+          {...(!gliding && { viewport })}
+          onViewportChange={onViewport}
+          onMoveStart={(event) => {
+            // Only a pointer or wheel move is the person's own: Fit and the
+            // controlled viewport syncing back also start moves, with no DOM event.
+            if (isUserMove(event)) {
+              autoFitted.current = false;
+              stop();
+            }
+          }}
+          nodesDraggable={false}
+          // Each card is a button of its own, so the node wrapper is not a stop.
+          nodesFocusable={false}
+          edgesFocusable={false}
+        >
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={islands ? 20 : 16}
+            size={1}
+          />
+        </ReactFlow>
+        {(nodes.length > 0 || !!islands?.length) && (
+          <GraphZoomKeys
             zoom={viewport.zoom}
             onZoomOut={() => stepZoom(1 / ZOOM_STEP)}
             onZoomIn={() => stepZoom(ZOOM_STEP)}
-            onReset={() => {
-              autoFitted.current = false;
-              void instance.current?.zoomTo(1, { duration: 0 });
-            }}
-            onFit={showAll}
-            notInView={notFullyShown}
           />
-        )
-      }
-      notice={notice}
-      footnote={footnote}
-    >
-      <ReactFlow
-        nodes={flowNodes}
-        onNodesChange={rememberSizes}
-        edges={shownEdges}
-        minZoom={MIN_ZOOM}
-        maxZoom={MAX_ZOOM}
-        proOptions={{ hideAttribution: true }}
-        nodeTypes={NODE_TYPES}
-        edgeTypes={EDGE_TYPES}
-        onNodeClick={(_, node) => {
-          if (node.type !== "island") onSelect(node.id);
-        }}
-        onInit={(value) => {
-          instance.current = value;
-          setReady(true);
-        }}
-        // Not while the view glides: see useViewportGlide.
-        {...(!gliding && { viewport })}
-        onViewportChange={onViewport}
-        onMoveStart={(event) => {
-          // Only a pointer or wheel move is the person's own: Fit and the
-          // controlled viewport syncing back also start moves, with no DOM event.
-          if (isUserMove(event)) {
-            autoFitted.current = false;
-            stop();
-          }
-        }}
-        nodesDraggable={false}
-        // Each card is a button of its own, so the node wrapper is not a stop.
-        nodesFocusable={false}
-        edgesFocusable={false}
-      >
-        <Background
-          variant={BackgroundVariant.Dots}
-          gap={islands ? 20 : 16}
-          size={1}
-        />
-      </ReactFlow>
-    </GraphCanvas>
+        )}
+      </GraphCanvas>
+    </ContextMenuTarget>
   );
 }

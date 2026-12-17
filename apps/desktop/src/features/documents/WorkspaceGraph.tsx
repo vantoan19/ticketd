@@ -8,6 +8,7 @@ import {
 import { emptyCopy } from "@/lib/empty-copy";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
+  GraphNodeMenuRows,
   GraphPanel,
   GraphPanelActions,
   GraphPanelHead,
@@ -25,6 +26,7 @@ import {
   labelledConnections,
   cardParts,
   nodeAriaLabel,
+  nodeCopies,
   edgeLabels,
   flowEdges,
   kindNames,
@@ -942,6 +944,21 @@ export function WorkspaceGraph({
                 )
               }
               footnote={!empty && statusText}
+              nodeMenu={(id) => {
+                const node = mapNodes.find((each) => each.id === id);
+                if (!node) return null;
+                return (
+                  <GraphNodeMenuRows
+                    open={{ onSelect: () => onOpen(node) }}
+                    onCenter={() => {
+                      setMapChoice(true);
+                      setCenterOn(id);
+                      setFocusId(id);
+                    }}
+                    {...nodeCopies(node)}
+                  />
+                );
+              }}
             />
           )
         ) : (

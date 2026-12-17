@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -59,6 +60,46 @@ test("adds and removes a verification result", async () => {
     { button: 0, ctrlKey: false },
   );
   fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  await waitFor(() =>
+    expect(screen.queryByText("Unit tests passed")).toBeNull(),
+  );
+  view.unmount();
+});
+
+test("right-clicking evidence offers Edit, Copy and Delete, and Delete keeps its Undo", async () => {
+  const view = render(<OpenEvidence reference="T-KQ1" />);
+  Element.prototype.scrollIntoView = vi.fn();
+  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Type" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: /^Verification/ }));
+  fireEvent.change(screen.getByLabelText("Name"), {
+    target: { value: "Tests" },
+  });
+  fireEvent.change(screen.getByLabelText("What was checked and its outcome"), {
+    target: { value: "Unit tests passed" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  await screen.findByText("Unit tests passed");
+  // The save settles after the row appears; a pending row has no menu.
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Actions for Tests",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  fireEvent.contextMenu(screen.getByText("Tests", { selector: "strong" }));
+  const menu = await screen.findByRole("menu", { name: "Tests actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Edit…", "Copy", "Delete"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
   await waitFor(() =>
     expect(screen.queryByText("Unit tests passed")).toBeNull(),
   );
@@ -423,4 +464,58 @@ test("caps Verifications & Git artifacts at 4 inside the unified Proof Tray and 
   expect(screen.getByText("Artifact 6")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Show fewer artifacts" }));
   expect(screen.queryByText("Artifact 5")).toBeNull();
+});
+
+test("right-clicking a linked PR row opens its shared actions menu", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const mock = vi.mocked(invoke);
+  mock.mockClear();
+  let deleted = false;
+  mock.mockImplementation(async (command) => {
+    if (command === "ticket_evidence_page")
+      return deleted
+        ? { items: [], total: 0, pull_requests: [] }
+        : {
+            items: [],
+            total: 1,
+            pull_requests: [
+              {
+                key: { repository: "acme/app", number: 12 },
+                evidence: [
+                  {
+                    id: "pr-1",
+                    kind: "pull_request",
+                    name: "Fix login",
+                    value: "https://github.com/acme/app/pull/12",
+                    editing_agent: null,
+                    created_at: "2026-01-01T00:00:00Z",
+                    updated_at: "2026-01-01T00:00:00Z",
+                  },
+                ],
+              },
+            ],
+          };
+    if (command === "delete_evidence") {
+      deleted = true;
+      return undefined;
+    }
+    return undefined;
+  });
+  const view = render(<OpenEvidence reference="T-KQ11" />);
+  const row = (
+    await screen.findByRole("button", { name: "Open Fix login on GitHub" })
+  ).closest("li")!;
+  fireEvent.contextMenu(row);
+  const menu = await screen.findByRole("menu", {
+    name: "acme/app #12 actions",
+  });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Edit…", "Copy link", "Delete"]);
+  expect(within(menu).getAllByRole("separator")).toHaveLength(1);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
+  await waitFor(() => expect(screen.queryByText("acme/app #12")).toBeNull());
+  view.unmount();
 });

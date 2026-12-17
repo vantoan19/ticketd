@@ -7,18 +7,15 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Archive,
   ArchiveRestore,
   ChevronDown,
-  FileText,
   MessageCircle,
   MoreHorizontal,
   Network,
-  Pencil,
   Plus,
   SlidersHorizontal,
 } from "lucide-react";
-import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
+import { shortcutLabel } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -29,8 +26,6 @@ import {
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -49,6 +44,7 @@ import { noun } from "@/lib/format";
 import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
 import { plansClient, type Plan } from "@/lib/api/plans";
 import { AddTicketsDialog } from "./AddTicketsDialog";
+import { PlanActionRows } from "./PlanActionRows";
 import { PlanDocumentPicker } from "./PlanDocuments";
 import { PlanRing } from "./PlanProgress";
 import {
@@ -376,54 +372,51 @@ export function PlanHeader({
                       afterMenu.current = null;
                     }}
                   >
-                    <DropdownMenuItem
-                      disabled={pending}
-                      aria-keyshortcuts={ariaKeyShortcuts("plan-rename")}
-                      onSelect={() => {
-                        afterMenu.current = "rename";
-                        startRename();
+                    <PlanActionRows
+                      actions={{
+                        ...(openGraph && {
+                          onOpenGraph: () => openGraph(plan.id),
+                        }),
+                        ...(controls && {
+                          extra: (
+                            <DropdownMenuItem
+                              onSelect={() => {
+                                afterMenu.current = "options";
+                                onShowTicketView();
+                                setOptionsOpen(true);
+                              }}
+                            >
+                              <SlidersHorizontal aria-hidden="true" />
+                              Filter and display…
+                            </DropdownMenuItem>
+                          ),
+                        }),
+                        rename: {
+                          disabled: pending,
+                          inline: { shortcut: shortcutLabel("plan-rename") },
+                          run: () => {
+                            afterMenu.current = "rename";
+                            startRename();
+                          },
+                        },
+                        linkDocument: {
+                          disabled: pending || !view,
+                          run: () => {
+                            afterMenu.current = "link";
+                            setLinking(true);
+                          },
+                        },
+                        ...(view &&
+                          !loadError && {
+                            startChat: { run: startChat },
+                          }),
+                        archive: {
+                          archived: false,
+                          disabled: pending,
+                          run: archive,
+                        },
                       }}
-                    >
-                      <Pencil aria-hidden="true" /> Rename
-                      <DropdownMenuShortcut>
-                        {shortcutLabel("plan-rename")}
-                      </DropdownMenuShortcut>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      disabled={pending || !view}
-                      onSelect={() => {
-                        afterMenu.current = "link";
-                        setLinking(true);
-                      }}
-                    >
-                      <FileText aria-hidden="true" /> Link a Document…
-                    </DropdownMenuItem>
-                    {(openGraph || controls) && <DropdownMenuSeparator />}
-                    {openGraph && (
-                      <DropdownMenuItem onSelect={() => openGraph(plan.id)}>
-                        <Network aria-hidden="true" /> Open graph
-                      </DropdownMenuItem>
-                    )}
-                    {controls && (
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          afterMenu.current = "options";
-                          onShowTicketView();
-                          setOptionsOpen(true);
-                        }}
-                      >
-                        <SlidersHorizontal aria-hidden="true" />
-                        Filter and display…
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      disabled={pending}
-                      onSelect={archive}
-                    >
-                      <Archive aria-hidden="true" /> Archive Plan
-                    </DropdownMenuItem>
+                    />
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <PopoverContent

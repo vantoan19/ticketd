@@ -5,7 +5,10 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
 } from "react";
+import { UserRound } from "lucide-react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ContextCount } from "@/features/chats/ChatContext";
 import { Composer } from "@/features/chats/Composer";
@@ -20,6 +23,7 @@ import {
 } from "@/features/chats/client";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import { shownOf, useCodexCommands } from "@/features/chats/composer-settings";
+import { codexSkillSearch } from "@/features/chats/composer-skills";
 import { draftOf, type SaveResult } from "@/features/chats/drafts";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
@@ -59,9 +63,11 @@ export type InspectorComposerBridge = {
   questionPending?: boolean | undefined;
   denied: boolean;
   stopping: boolean;
+  accountNotice: ReactNode;
 };
 
 export type InspectorComposerBridgeStore = {
+  inputRef: RefObject<HTMLTextAreaElement | null>;
   subscribe: (listener: () => void) => () => void;
   snapshot: () => InspectorComposerBridge | null;
 };
@@ -87,7 +93,8 @@ export function FloatingComposerPill({
     bridgeStore?.subscribe ?? noopSubscribe,
     bridgeStore?.snapshot ?? nullSnapshot,
   );
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const localInput = useRef<HTMLTextAreaElement>(null);
+  const inputRef = bridgeStore?.inputRef ?? localInput;
   const retryRef = useRef<(() => void) | null>(null);
   const [localFailure, setLocalFailure] = useState<ChatFailureNotice | null>(
     null,
@@ -99,7 +106,7 @@ export function FloatingComposerPill({
   useEffect(() => {
     if (quotes.length > quoteCount.current) inputRef.current?.focus();
     quoteCount.current = quotes.length;
-  }, [quotes.length]);
+  }, [inputRef, quotes.length]);
   const { items: draftFiles } = useSyncExternalStore(
     draft.subscribe,
     draft.snapshot,
@@ -127,14 +134,16 @@ export function FloatingComposerPill({
       commands: chat.commands.length ? chat.commands : commands,
       ...(codex &&
         !chat.folder.missing && {
-          skills: {
-            folder: chat.folder.path,
-            load: () => client.harnessSkills("codex", chat.folder.path),
-          },
+          skills: codexSkillSearch(
+            client,
+            chat.folder.path,
+            chat.codex_account?.id,
+          ),
         }),
       harness: chat.harness.id,
     }),
     [
+      chat.codex_account?.id,
       chat.commands,
       chat.folder,
       chat.harness.id,
@@ -225,6 +234,7 @@ export function FloatingComposerPill({
 
   return (
     <div className="floating-composer-pill">
+      {bridge?.accountNotice}
       {localFailure && (
         <div className="floating-composer-error">
           <FailureAlert
@@ -253,6 +263,8 @@ export function FloatingComposerPill({
             currentAttachments,
             hasImages,
           );
+          if (bridge?.accountNotice)
+            return { ...next, enabled: false, queues: false, steers: false };
           return answering && questionPending
             ? { ...next, enabled: false }
             : next;
@@ -279,7 +291,7 @@ export function FloatingComposerPill({
         }
         onSteerHead={() => {
           const head = steerableQueued(chat);
-          if (!head || !turnRuns(chat)) return;
+          if (bridge?.accountNotice || !head || !turnRuns(chat)) return;
           void runWithFailure("send the queued message", () =>
             client.sendQueuedNow(chat.id, head.id),
           ).catch(() => {});
@@ -307,6 +319,14 @@ export function FloatingComposerPill({
           ),
         })}
       />
+      {codex && (
+        <span className="chat-fine inline-flex min-w-0 items-center gap-2 px-1">
+          <UserRound size={14} aria-hidden className="shrink-0" />
+          <span className="wrap-anywhere">
+            Account: {chat.codex_account?.name ?? "System login"}
+          </span>
+        </span>
+      )}
     </div>
   );
 }

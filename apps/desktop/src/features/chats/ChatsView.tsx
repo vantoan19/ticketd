@@ -29,13 +29,17 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Reference } from "@/components/ui/reference";
-import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
+import {
+  AllTicketsNavigation,
+  BesideTicket,
+  TicketNavigation,
+} from "@/features/tickets/navigation";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import type { Plan } from "@/lib/api/plans";
 import type { Project } from "@/lib/api/client";
 import type { ChatStart } from "@/features/chats/ticket-chat";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
-import type { ChatFailureNotice } from "@/features/chats/failure";
+import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import { Count } from "@/components/ui/count";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -59,10 +63,17 @@ import {
 } from "@/components/ui/resizable";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import { useNow } from "@/lib/use-now";
-import type { ChatSummary, Retention } from "@/features/chats/client";
+import {
+  useChatClient,
+  type ChatSummary,
+  type Retention,
+} from "@/features/chats/client";
 import { useTakenOverLine } from "@/features/automations/use-taken-over-line";
 import { ChatDetail, type ViewTarget } from "@/features/chats/ChatDetail";
-import { ChatActionsMenu } from "@/features/chats/ChatActionsMenu";
+import { ChatActionRows, ChatMoreMenu } from "@/features/chats/ChatActionsMenu";
+import { useChatActions } from "@/features/chats/use-chat-actions";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { LinkPicker } from "@/features/chats/LinkPicker";
 import { Tooltip } from "@/components/ui/tooltip";
 import { tasksWords } from "@/features/chats/background-tasks";
 import { ChatStatus } from "@/features/chats/ChatStatus";
@@ -214,6 +225,14 @@ function ChatRow({
 }) {
   const row = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const client = useChatClient();
+  const actions = useChatActions({
+    chat: { ...chat, unseen: chat.status.unseen },
+    onResult,
+    onLink: () => setLinking(true),
+    returnFocus: row,
+  });
   const strong = emphasised(chat.status);
   const more = useRef<HTMLSpanElement>(null);
   // The actions are reached with Right Arrow, not Tab.
@@ -228,72 +247,68 @@ function ChatRow({
       className="chat-row-item"
       onKeyDown={moveInList}
     >
-      <Item asChild variant="navigator">
-        <button
-          ref={row}
-          type="button"
-          className="chat-row"
-          data-chat-id={chat.id}
-          tabIndex={tabStop ? 0 : -1}
-          aria-current={active ? "true" : undefined}
-          data-attention={strong ? "" : undefined}
-          onClick={onOpen}
-          onKeyDown={(event) => {
-            // The standard keys for a context menu open the row's actions.
-            if (
-              event.key === "ContextMenu" ||
-              (event.shiftKey && event.key === "F10")
-            ) {
-              event.preventDefault();
-              setMenu(true);
-            }
-          }}
-        >
-          {/* Said after the title: a row reads title, harness, status, context, time. */}
-          <HarnessMark
-            harness={chat.harness_id}
-            name={chat.harness_name}
-            className="chat-row-mark"
-            decorative
-          />
-          <span className="chat-row-title">
-            {chat.title}
-            <span className="sr-only">, {chat.harness_name},</span>
-          </span>
-          <span className="chat-row-time">
-            {chat.muted && <BellOff size={14} aria-hidden="true" />}
-            {chatTime(chat.updated_at, now)}
-          </span>
-          <span className="chat-row-sub">
-            <ChatStatus
-              status={
-                chat.current_step && chat.status.word === "Working"
-                  ? {
-                      ...chat.status,
-                      detail: [chat.status.detail, chat.current_step]
-                        .filter(Boolean)
-                        .join(" · "),
-                    }
-                  : chat.status
-              }
-              activity={chat.activity}
-              spinner
+      <ContextMenuTarget
+        label={`Actions for ${chat.title}`}
+        selected={active}
+        menu={() => <ChatActionRows actions={actions} onOpen={onOpen} />}
+      >
+        <Item asChild variant="navigator">
+          <button
+            ref={row}
+            type="button"
+            className="chat-row"
+            data-chat-id={chat.id}
+            tabIndex={tabStop ? 0 : -1}
+            aria-current={active ? "true" : undefined}
+            data-attention={strong ? "" : undefined}
+            onClick={onOpen}
+          >
+            {/* Said after the title: a row reads title, harness, status, context, time. */}
+            <HarnessMark
+              harness={chat.harness_id}
+              name={chat.harness_name}
+              className="chat-row-mark"
+              decorative
             />
-            <QuietTasks chat={chat} />
-            <RowContext chat={chat} />
-          </span>
-          {chat.status.unseen && <span className="sr-only">, unread</span>}
-          {chat.muted && <span className="sr-only">, muted</span>}
-        </button>
-      </Item>
+            <span className="chat-row-title">
+              {chat.title}
+              <span className="sr-only">, {chat.harness_name},</span>
+            </span>
+            <span className="chat-row-time">
+              {chat.muted && <BellOff size={14} aria-hidden="true" />}
+              {chatTime(chat.updated_at, now)}
+            </span>
+            <span className="chat-row-sub">
+              <ChatStatus
+                status={
+                  chat.current_step && chat.status.word === "Working"
+                    ? {
+                        ...chat.status,
+                        detail: [chat.status.detail, chat.current_step]
+                          .filter(Boolean)
+                          .join(" · "),
+                      }
+                    : chat.status
+                }
+                activity={chat.activity}
+                spinner
+              />
+              <QuietTasks chat={chat} />
+              <RowContext chat={chat} />
+            </span>
+            {chat.status.unseen && <span className="sr-only">, unread</span>}
+            {chat.muted && <span className="sr-only">, muted</span>}
+          </button>
+        </Item>
+      </ContextMenuTarget>
       <span
         ref={more}
         className="chat-row-more"
         data-open={menu ? "" : undefined}
       >
-        <ChatActionsMenu
+        <ChatMoreMenu
           rowAction
-          chat={{ ...chat, unseen: chat.status.unseen }}
+          actions={actions}
           label={`Actions for ${chat.title}`}
           open={menu}
           onOpenChange={setMenu}
@@ -301,9 +316,26 @@ function ChatRow({
             event.preventDefault();
             row.current?.focus();
           }}
-          onResult={onResult}
         />
       </span>
+      {actions.dialog}
+      {linking && (
+        <LinkPicker
+          linked={[]}
+          anchorClassName="chat-link-anchor"
+          open={linking}
+          onOpenChange={setLinking}
+          onPick={(record) =>
+            void client
+              .addLink(chat.id, { kind: record.kind, id: record.id })
+              .then(
+                () => onResult(null),
+                (reason: unknown) =>
+                  onResult(chatFailure(reason, `link ${record.title}`)),
+              )
+          }
+        />
+      )}
     </m.li>
   );
 }
@@ -595,6 +627,8 @@ export function ChatsView({
       onBeside(null, "close", null);
   });
   const stacked = useNarrowPane(workspaceRef, BESIDE_MIN_WIDTH);
+  // The app's own opener, before this view puts tickets beside the Chat.
+  const openInAllTickets = useContext(TicketNavigation);
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const openBeside = (reference: string) => {
     if (!beside && document.activeElement instanceof HTMLElement) {
@@ -955,6 +989,7 @@ export function ChatsView({
           },
         })}
         onInspectingChange={setInspecting}
+        onNewChat={startNew}
         {...paneProps}
         {...(open.from && {
           crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,
@@ -1047,39 +1082,45 @@ export function ChatsView({
             {/* The Chat stays in this one place whether or not a ticket is
                 beside it, so its draft and scroll never move. */}
             <TicketNavigation.Provider value={openBeside}>
-              <BesideTicket.Provider value={beside}>
-                <div
-                  className="chat-beside"
-                  data-beside={
-                    externalBeside ? (stacked ? "stacked" : "split") : undefined
-                  }
-                >
-                  <div ref={chatContainerRef} className="chat-beside-chat">
-                    {detailPane}
+              <AllTicketsNavigation.Provider value={openInAllTickets}>
+                <BesideTicket.Provider value={beside}>
+                  <div
+                    className="chat-beside"
+                    data-beside={
+                      externalBeside
+                        ? stacked
+                          ? "stacked"
+                          : "split"
+                        : undefined
+                    }
+                  >
+                    <div ref={chatContainerRef} className="chat-beside-chat">
+                      {detailPane}
+                    </div>
+                    {externalBeside && beside && active && (
+                      <ChatTicketPane
+                        reference={beside}
+                        chatTitle={
+                          list?.chats.find((row) => row.id === openKey)
+                            ?.title ?? "Chat"
+                        }
+                        docked={!stacked}
+                        projects={projects ?? []}
+                        plans={plans}
+                        onSelect={(reference) => setBeside(reference)}
+                        onExpand={() => {
+                          setBeside(null, "close");
+                          openInShell?.(beside);
+                        }}
+                        onClose={() => {
+                          closingBeside.current = true;
+                          setBeside(null, "close");
+                        }}
+                      />
+                    )}
                   </div>
-                  {externalBeside && beside && active && (
-                    <ChatTicketPane
-                      reference={beside}
-                      chatTitle={
-                        list?.chats.find((row) => row.id === openKey)?.title ??
-                        "Chat"
-                      }
-                      docked={!stacked}
-                      projects={projects ?? []}
-                      plans={plans}
-                      onSelect={(reference) => setBeside(reference)}
-                      onExpand={() => {
-                        setBeside(null, "close");
-                        openInShell?.(beside);
-                      }}
-                      onClose={() => {
-                        closingBeside.current = true;
-                        setBeside(null, "close");
-                      }}
-                    />
-                  )}
-                </div>
-              </BesideTicket.Provider>
+                </BesideTicket.Provider>
+              </AllTicketsNavigation.Provider>
             </TicketNavigation.Provider>
           </ResizablePanel>
         </ResizablePanelGroup>

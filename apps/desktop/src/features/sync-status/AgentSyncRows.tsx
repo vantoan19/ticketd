@@ -1,20 +1,30 @@
 import { useContext, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import type { HarnessStatus } from "@/features/chats/client";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import {
+  useChatClient,
+  type CodexAccount,
+  type HarnessStatus,
+} from "@/features/chats/client";
+import {
+  namedAccountAgent,
+  useAgentChecks,
+  useTrackedCodexAccounts,
+} from "@/features/settings/agent-checks";
+import { CodexAccountUsage } from "./AgentUsageSummary";
 import { agentLine, signInCommand } from "@/features/settings/agents";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { ago } from "@/features/tickets/ticket-source";
 import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
 import { SettingsNavigation } from "@/lib/settings-navigation";
-import { useNow } from "@/lib/use-now";
 import {
-  formatUsageResetTime,
+  USAGE_FRESH_MS,
+  tightestUsage,
   useAgentUsage,
+  useUsageOnline,
+  visibleUsageWindows,
   type UsageReading,
-  type UsageWindow,
 } from "./agent-usage";
 import {
   SyncStatusIndicator,
@@ -22,8 +32,6 @@ import {
   SyncStatusUsageWindows,
 } from "./SyncStatusParts";
 import type { SyncStatusRow } from "./sync-status-model";
-
-const STALE_AFTER_MS = 15 * 60_000;
 
 type SkillLine = {
   value: string;
@@ -80,26 +88,33 @@ function setupFix(agent: HarnessStatus, signedOut: boolean) {
   }
 }
 
-function claudeWaitUntil(windows: readonly UsageWindow[]): number | null {
-  // Claude reports account-wide Session and Weekly buckets as well as model buckets.
-  const exhausted = windows.filter(
-    ({ label, used_percent }) =>
-      used_percent === 100 && (label === "Session" || label === "Weekly"),
-  );
-  let latest = 0;
-  for (const window of exhausted) {
-    if (window.resets_at === null) return null;
-    latest = Math.max(latest, window.resets_at);
-  }
-  return latest > 0 ? latest * 1000 : null;
-}
-
 export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
   const { checks, checkAgain } = useAgentChecks({ readOnShow: false });
+  const client = useChatClient();
+  const [profiles, setProfiles] = useState<CodexAccount[]>([]);
+  useEffect(() => {
+    if (!visible) return;
+    let current = true;
+    void client.codexAccounts().then(
+      (accounts) => {
+        if (current) setProfiles(accounts);
+      },
+      () => {
+        if (current) setProfiles([]);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, visible]);
+  const profileReadiness = useTrackedCodexAccounts(
+    visible ? profiles.map(({ id }) => id) : [],
+  );
   const settings = useContext(SettingsNavigation);
   const { agentSkills, refreshIndicators } = useSettingsState();
   const usage = useAgentUsage(checks.harnesses, visible);
-  const now = useNow();
+  const { now } = usage;
+  const online = useUsageOnline();
   const [installing, setInstalling] = useState<string | null>(null);
   const [skillFailure, setSkillFailure] = useState<string | null>(null);
   useEffect(() => {
@@ -142,20 +157,9 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
           }
         : undefined;
     const readAt = observed?.read_at != null ? observed.read_at * 1000 : null;
-    const windows =
-      observed?.windows.filter(
-        (window) => window.resets_at === null || window.resets_at * 1000 > now,
-      ) ?? [];
-    const stale =
-      readAt !== null &&
-      (now - readAt >= STALE_AFTER_MS ||
-        (!!observed?.windows.length && !windows.length));
-    const current = ready && !stale ? windows : [];
-    const tightest = current.reduce<UsageWindow | undefined>(
-      (most, window) =>
-        !most || window.used_percent > most.used_percent ? window : most,
-      undefined,
-    );
+    const current = ready ? visibleUsageWindows(reading, now) : [];
+    const stale = readAt !== null && now - readAt >= USAGE_FRESH_MS;
+    const tightest = tightestUsage(current);
     const used = tightest?.used_percent;
     const reached = used === 100;
     const exhaustedClaude = reached && agent.id === "claude-code";
@@ -169,7 +173,9 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
             sign in.
           </>
         )
-      : !ready || agent.status === "not_subscription"
+      : !ready ||
+          agent.status === "not_subscription" ||
+          agent.status === "sign_in_unknown"
         ? readiness.description
         : undefined;
     const needsSkill = ready && !!skillStatus?.fix;
@@ -177,10 +183,13 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
       reportsUsage &&
       agent.status === "ready" &&
       visible &&
-      (!reading || reading.phase === "idle" || reading.phase === "reading");
+      (checks.forcing ||
+        !reading ||
+        reading.phase === "idle" ||
+        reading.phase === "reading");
     const status = signedOut
       ? "Signed out"
-      : !ready
+      : !ready || agent.status === "sign_in_unknown"
         ? readiness.label
         : reached
           ? "Limit reached"
@@ -188,35 +197,39 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
             ? skillStatus.status
             : undefined;
     const usageRead =
-      readAt === null ? null : ago(new Date(readAt).toISOString(), now);
+      readAt === null || current.length === 0
+        ? null
+        : ago(new Date(readAt).toISOString(), now);
     const usageDetail = usageStatus(
       reading,
       reportsUsage && agent.status === "ready",
       isReading,
-      stale,
+      !online,
     );
     let caption = usageDetail;
-    if (!reportsUsage && ready) caption = "Doesn’t report usage to ticketd";
     if (usageRead) {
       const lastRead = stale
-        ? `Usage out of date · last read ${usageRead}`
+        ? `Last read ${usageRead}`
         : `Usage read ${usageRead}`;
       caption = isReading
         ? `${lastRead} · Reading usage…`
         : reading?.answer !== observed
-          ? `${lastRead} · Couldn’t refresh usage`
+          ? `${lastRead} · ${online ? "Couldn’t refresh usage" : "Offline"}`
           : lastRead;
     }
-    const waitUntil = exhaustedClaude ? claudeWaitUntil(current) : null;
-    if (waitUntil !== null) {
-      const { localTime } = formatUsageResetTime(waitUntil, now);
-      const wait = `Chats wait until ${localTime}`;
-      caption =
-        isReading || reading?.answer !== observed
-          ? `${wait} · ${caption.charAt(0).toLowerCase()}${caption.slice(1)}`
-          : wait;
-    }
+    const namedProfiles = agent.id === "codex" ? profiles : [];
+    const namedNeedsAttention = namedProfiles.some(({ id }) => {
+      const profile = namedAccountAgent(id, profileReadiness);
+      return (
+        profile?.status === "not_signed_in" ||
+        (profile &&
+          visibleUsageWindows(usage.reading(profile), now).some(
+            ({ used_percent }) => used_percent >= 80,
+          ))
+      );
+    });
     const rowNeedsAttention =
+      namedNeedsAttention ||
       signedOut ||
       needsSkill ||
       (!ready && readiness.tone === "attention") ||
@@ -261,14 +274,6 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
         urgency: "attention",
         ...(status && { tone: "attention" }),
       }),
-      ...(reportsUsage &&
-        !isReading && {
-          action: {
-            label: `Refresh ${agent.name} usage`,
-            onClick: () => usage.refresh(agent.id),
-            disabled: agent.status !== "ready" || !ready,
-          },
-        }),
       card: {
         ...(plan && ready && { plan: <Badge size="sm">{plan}</Badge> }),
         status: cardStatus,
@@ -276,9 +281,58 @@ export function useAgentSyncRows(visible: boolean): SyncStatusRow[] {
           skillFailure === agent.id
             ? "Could not update the ticketd skill. Try again."
             : description,
-        children: current.length ? (
-          <SyncStatusUsageWindows windows={current} now={now} />
-        ) : undefined,
+        children:
+          current.length || namedProfiles.length ? (
+            <div className="flex flex-col gap-2">
+              {current.length > 0 && (
+                <div className="flex min-w-0 flex-col gap-1">
+                  {namedProfiles.length > 0 && (
+                    <span className="font-medium">System login</span>
+                  )}
+                  <SyncStatusUsageWindows
+                    windows={current}
+                    now={now}
+                    showRemaining={agent.id === "codex"}
+                  />
+                </div>
+              )}
+              {namedProfiles.map(({ id, name }) => {
+                const profile = namedAccountAgent(id, profileReadiness);
+                const reading = profile ? usage.reading(profile) : undefined;
+                const windows = visibleUsageWindows(reading, now);
+                const readAt = reading?.observation?.read_at;
+                const readAge =
+                  readAt != null
+                    ? ago(new Date(readAt * 1000).toISOString(), now)
+                    : null;
+                const old =
+                  readAt != null && now - readAt * 1000 >= USAGE_FRESH_MS;
+                return (
+                  <div key={id} className="flex min-w-0 flex-col gap-1">
+                    <span className="font-medium wrap-anywhere">{name}</span>
+                    {windows.length > 0 ? (
+                      <>
+                        <span className="text-muted-foreground">
+                          {old ? "Last read" : "Read"} {readAge}
+                          {!online
+                            ? " · Offline"
+                            : reading?.answer !== reading?.observation &&
+                              " · Couldn’t refresh usage"}
+                        </span>
+                        <SyncStatusUsageWindows
+                          windows={windows}
+                          now={now}
+                          showRemaining
+                        />
+                      </>
+                    ) : (
+                      <CodexAccountUsage agent={profile} usage={usage} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : undefined,
         facts: [
           ...(account && ready ? [{ label: "Account", value: account }] : []),
           ...(!reportsUsage && (ready || signedOut)
@@ -331,12 +385,13 @@ function usageStatus(
   reading: UsageReading | undefined,
   supportsUsage: boolean,
   active: boolean,
-  stale: boolean,
+  offline: boolean,
 ) {
   if (active) return "Reading usage…";
-  if (stale) return "Usage out of date";
   if (!supportsUsage || reading?.answer?.state === "not_reported")
     return "Not reported";
-  if (reading?.phase === "done") return "Usage unavailable";
+  if (reading?.answer?.state === "reported") return "No current usage reading";
+  if (reading?.phase === "done")
+    return offline ? "Offline" : "Couldn’t check usage";
   return "Not read yet";
 }
