@@ -20,7 +20,7 @@ inputs:
     description: Install the pinned cargo-nextest, which scripts/check rust uses to run the tests in shards.
     default: "false"
   integration-only:
-    description: Run only Rust integration targets. Leave the shared Rust cache to the full build.
+    description: Rust integration targets need Node for fixtures but no npm packages or desktop build.
     default: "false"
   chromium:
     description: Install Playwright Chromium and its system dependencies for browser tests.
@@ -64,6 +64,7 @@ runs:
       shell: bash
       env:
         INSTALL_RUST: ${{ inputs.rust }}
+        INTEGRATION_ONLY: ${{ inputs.integration-only }}
       run: |
         wanted=$(node -p 'require("./package.json").packageManager.split("@")[1]')
         # These downloads are independent. Wait for both even when one fails.
@@ -72,7 +73,7 @@ runs:
           rust_pid=$!
         fi
         npm_status=0
-        if [[ "$(npm --version)" != "$wanted" ]]; then
+        if [[ "$INTEGRATION_ONLY" != "true" && "$(npm --version)" != "$wanted" ]]; then
           npm install --global "npm@$wanted" || npm_status=$?
         fi
         if [[ "$INSTALL_RUST" == "true" ]]; then wait "$rust_pid"; fi
@@ -84,13 +85,13 @@ runs:
     # with the lockfile misses the cache and npm ci reports it.
     - name: Compute node_modules key
       id: node-key
-      if: inputs.cache != 'none'
+      if: inputs.cache != 'none' && inputs.integration-only != 'true'
       shell: bash
       run: |
         echo "key=node-modules-v1-${RUNNER_OS}-${RUNNER_ARCH}-node$(node --version)-${{ hashFiles('package-lock.json', 'package.json', 'apps/*/package.json') }}" >> "$GITHUB_OUTPUT"
     - name: Restore node_modules
       id: node-cache
-      if: inputs.cache != 'none'
+      if: steps.node-key.outputs.key != ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -98,11 +99,11 @@ runs:
           apps/*/node_modules
         key: ${{ steps.node-key.outputs.key }}
     - name: Install npm packages
-      if: steps.node-cache.outputs.cache-hit != 'true'
+      if: inputs.integration-only != 'true' && steps.node-cache.outputs.cache-hit != 'true'
       shell: bash
       run: npm ci
     - name: Save node_modules
-      if: inputs.cache != 'none' && steps.node-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      if: steps.node-key.outputs.key != '' && steps.node-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |

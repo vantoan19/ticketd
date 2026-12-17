@@ -138,9 +138,9 @@ jobs:
           nextest: true
           integration-only: ${{ matrix.shard < matrix.shards }}
           cache: test
-      # Tauri embeds ../dist at compile time, so the frontend bundle must exist before cargo runs.
-      # Fast checks already run tsc --noEmit, so build:bundle skips the redundant typecheck here.
-      - run: npm run build:bundle
+      # Only this shard compiles Tauri and runs the compiled Claude bridge handshake.
+      - if: matrix.shard == matrix.shards
+        run: npm run build:bundle
       - name: Test Rust workspace
         run: |
           args=(--partition "${{ matrix.shard }}/${{ matrix.shards }}")
