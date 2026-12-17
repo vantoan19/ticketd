@@ -19,6 +19,9 @@ inputs:
   nextest:
     description: Install the pinned cargo-nextest, which scripts/check rust uses to run the tests in shards.
     default: "false"
+  integration-only:
+    description: Run only Rust integration targets. Leave the shared Rust cache to the full build.
+    default: "false"
   chromium:
     description: Install Playwright Chromium and its system dependencies for browser tests.
     default: "false"
@@ -129,8 +132,8 @@ runs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: ${{ inputs.cache }}
-        # Only main writes the cache. PRs read it and never fill the shared storage.
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        # An integration shard could otherwise save a partial cache before the desktop build.
+        save-if: ${{ github.ref == 'refs/heads/main' && inputs.integration-only != 'true' }}
         # Avoid caching cargo/rustup bin symlinks (Swatinem/rust-cache#341).
         cache-bin: "false"
     # install-action checks the download against the SHA-256 in its own manifest, which is part of

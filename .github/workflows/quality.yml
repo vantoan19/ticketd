@@ -105,9 +105,9 @@ jobs:
 
   rust:
     # The Rust tests on all three release platforms, split into shards that run side by side.
-    # Every shard compiles its own tests and runs its share of them; the shards of one OS share
-    # one build cache. Linux shard 1 also runs the doc-tests (macOS and Windows pass --no-doc);
-    # the last shard also builds the desktop and CLI, so the extra work is not all in one shard.
+    # On macOS and Windows, earlier shards split integration targets. The last shard compiles
+    # the default targets, runs the remaining tests and builds the desktop and CLI. Linux runs
+    # all of these plus doc-tests on its single shard.
     name: Rust tests (${{ matrix.name }} ${{ matrix.shard }}/${{ matrix.shards }})
     needs: plan
     if: needs.plan.outputs.rust == 'true'
@@ -136,6 +136,7 @@ jobs:
           rust: true
           desktop: ${{ runner.os == 'Linux' }}
           nextest: true
+          integration-only: ${{ matrix.shard < matrix.shards }}
           cache: test
       # Tauri embeds ../dist at compile time, so the frontend bundle must exist before cargo runs.
       # Fast checks already run tsc --noEmit, so build:bundle skips the redundant typecheck here.
