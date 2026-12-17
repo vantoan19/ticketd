@@ -20,16 +20,14 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { DependencyView } from "@/features/tickets/DependencyGraph";
 import {
-  client,
   type ContextGraph as Graph,
   type Project,
 } from "@/lib/api/client";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
+import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { Plan } from "@/lib/api/plans";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { skip, useRead } from "@/lib/workspace-reads";
+import { contextGraphRead } from "./context-graph-read";
 import { ContextGraphCanvas } from "./ContextGraphCanvas";
 import type { Point } from "./context-layout";
 import { layoutFailure } from "./graph-failure";
@@ -117,7 +115,6 @@ export function ContextGraph({
       viewport: Viewport;
     }[]
   >([]);
-  const [graph, setGraph] = useState<Graph | null>(null);
   const [fit, setFit] = useState(true);
   // Set by Center: put this card in the middle of the view at the current zoom.
   const [centerOn, setCenterOn] = useState<string | null>(null);
@@ -126,69 +123,41 @@ export function ContextGraph({
   const previewHeading = useRef<HTMLHeadingElement | null>(null);
   // The item this graph was opened from; centring elsewhere does not change it.
   const [originNode, setOriginNode] = useState<GraphNode | null>(null);
-  const [error, setError] = useState<FailureDescription | null>(null);
-  const [attempt, setAttempt] = useState(0);
   // Bumped by Retry after a layout failure: a new canvas lays the graph out again.
   const [layoutRun, setLayoutRun] = useState(0);
   const [layoutError, setLayoutError] = useState<FailureDescription | null>(
     null,
   );
-  // Every change (token, centre, expansion) starts a request; only the newest
-  // request's answer is applied, so a slow older answer never hides a newer one.
-  const latestRequest = useRef(0);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (!active) return;
-    const request = ++latestRequest.current;
-    void client
-      .contextGraphExpanded(center, includeDetails, expandedIds, pages)
-      .then((value) => {
-        if (!mounted.current || request !== latestRequest.current) return;
-        setGraph(value);
-        if (center === origin)
-          setOriginNode(
-            value.nodes.find((node) => node.id === value.center) ?? null,
-          );
-        // An expansion or page whose item is no longer shown has nothing to expand.
-        const shown = new Set(value.nodes.map((node) => node.id));
-        setExpandedIds((ids) =>
-          ids.every((id) => shown.has(id))
-            ? ids
-            : ids.filter((id) => shown.has(id)),
-        );
-        setPages((items) =>
-          items.every((item) => shown.has(item.anchor))
-            ? items
-            : items.filter((item) => shown.has(item.anchor)),
-        );
-        setSelected((previous) =>
-          previous && value.nodes.some((node) => node.id === previous)
-            ? previous
-            : value.center,
-        );
-        setError(null);
-      })
-      .catch((reason: unknown) => {
-        if (mounted.current && request === latestRequest.current)
-          setError(describeFailure(reason, "load the graph"));
-      });
-    // `attempt` reloads after Retry.
-  }, [
-    attempt,
-    active,
-    center,
-    origin,
-    includeDetails,
-    expandedIds,
-    pages,
-    changeVersion,
-  ]);
+  const graphRead = useRead(
+    contextGraphRead,
+    center ? { center, includeDetails, expandedIds, pages } : skip,
+    { active },
+  );
+  const graph = graphRead.value ?? null;
+  const error = graphRead.failure;
+  const [appliedGraph, setAppliedGraph] = useState<Graph | null>(null);
+  if (graph && appliedGraph !== graph) {
+    setAppliedGraph(graph);
+    if (center === origin)
+      setOriginNode(
+        graph.nodes.find((node) => node.id === graph.center) ?? null,
+      );
+    // An expansion or page whose item is no longer shown has nothing to expand.
+    const shown = new Set(graph.nodes.map((node) => node.id));
+    setExpandedIds((ids) =>
+      ids.every((id) => shown.has(id)) ? ids : ids.filter((id) => shown.has(id)),
+    );
+    setPages((items) =>
+      items.every((item) => shown.has(item.anchor))
+        ? items
+        : items.filter((item) => shown.has(item.anchor)),
+    );
+    setSelected((previous) =>
+      previous && graph.nodes.some((node) => node.id === previous)
+        ? previous
+        : graph.center,
+    );
+  }
   useEffect(() => {
     if (graph && restoreFocus.current) {
       restoreFocus.current = false;
@@ -219,7 +188,6 @@ export function ContextGraph({
         viewport,
       },
     ]);
-    setGraph(null);
     setExpandedIds([]);
     setPages([]);
     setPositions({});
@@ -237,7 +205,6 @@ export function ContextGraph({
     setFit(false);
     setCenterOn(null);
     setHistory((entries) => entries.slice(0, -1));
-    setGraph(null);
     setExpandedIds(previous.expandedIds);
     setPages(previous.pages);
     setPositions(previous.positions);
@@ -521,15 +488,25 @@ export function ContextGraph({
           }}
           onCenter={focus}
         />
-      ) : error ? (
+      ) : !graph && error ? (
         <div className="cgraph-body" data-state="failed">
           <FailureState
             failure={error}
-            onRetry={() => setAttempt((value) => value + 1)}
+            onRetry={() => void graphRead.retry()}
           />
         </div>
       ) : (
-        <div className="cgraph-body">
+        <>
+          {error && (
+            <div className="cgraph-alert">
+              <FailureAlert
+                size="compact"
+                failure={error}
+                onRetry={() => void graphRead.retry()}
+              />
+            </div>
+          )}
+          <div className="cgraph-body">
           {view === "graph" ? (
             active && (
               <ContextGraphCanvas
@@ -661,6 +638,7 @@ export function ContextGraph({
           )}
           {panel}
         </div>
+        </>
       )}
     </section>
   );

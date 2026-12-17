@@ -1,124 +1,64 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
+import { skip, usePagedRead, useRead } from "@/lib/workspace-reads";
 import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
-import { plansClient } from "@/lib/api/plans";
-import type { PlanFeedEntry, PlanRecord } from "@/lib/api/plan-records";
-import { useWorkspaceChange } from "@/lib/workspace-change";
-import { useVisible } from "@/lib/workspace-reads";
+  FEED_PAGE,
+  planFeedRead,
+  planRecordRead,
+} from "../plan-reads";
 
-export const FEED_PAGE = 20;
-/** The most entries the backend returns for one read of the feed. */
-const FEED_READ_MAX = 100;
-
-type Loaded<T> = {
-  key: string;
-  value: T | null;
-  failure: FailureDescription | null;
-};
+export { FEED_PAGE };
 
 /**
- * One Plan's record, read again whenever the Workspace changes (UI and CLI
- * writes). A failed read keeps the record already known and says so.
+ * One Plan's record through the shared workspace reads. A failed re-read keeps
+ * the record already known and exposes `failure` + `reload`.
  */
-export function usePlanRecord(planId: string) {
-  const version = useWorkspaceChange();
-  const visible = useVisible();
-  const [attempt, setAttempt] = useState(0);
-  const [loaded, setLoaded] = useState<Loaded<PlanRecord> | null>(null);
-  useEffect(() => {
-    if (!visible) return;
-    let current = true;
-    plansClient.record(planId).then(
-      (record) => {
-        if (current) setLoaded({ key: planId, value: record, failure: null });
-      },
-      (reason: unknown) => {
-        if (current)
-          setLoaded((previous) => ({
-            key: planId,
-            value: previous?.key === planId ? previous.value : null,
-            failure: describeFailure(reason, "load this Plan's record"),
-          }));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [planId, version, attempt, visible]);
-  const reload = useCallback(() => setAttempt((count) => count + 1), []);
-  const own = loaded?.key === planId ? loaded : null;
+export function usePlanRecord(planId: string, active = true) {
+  const result = useRead(planRecordRead, planId ? planId : skip, { active });
+  const retryRef = useRef(result.retry);
+  useLayoutEffect(() => {
+    retryRef.current = result.retry;
+  });
+  const reload = useCallback(() => {
+    void retryRef.current();
+  }, []);
   return {
-    record: own?.value ?? null,
-    failure: own?.failure ?? null,
-    loading: own === null,
+    record: planId ? (result.value ?? null) : null,
+    failure: planId ? result.failure : null,
+    loading: planId ? result.status === "loading" && result.value === undefined : false,
     reload,
   };
 }
 
 /**
- * The Activity feed: authored updates, or updates and automatic events. It
- * reads the pages shown so far again on every Workspace change, and keeps what
- * it has when a read fails.
+ * The Plan's Activity feed: authored updates, or updates and automatic events.
+ * Shares one entry per `(planId, updatesOnly)` so Plan Overview can start the
+ * feed in the same tick as the Plan view and record.
  */
-export function usePlanFeed(planId: string, updatesOnly: boolean) {
-  const version = useWorkspaceChange();
-  const visible = useVisible();
-  const [attempt, setAttempt] = useState(0);
-  const [limit, setLimit] = useState(FEED_PAGE);
-  const key = `${planId}:${updatesOnly}`;
-  const [loaded, setLoaded] = useState<Loaded<PlanFeedEntry[]> | null>(null);
-  const [previousKey, setPreviousKey] = useState(key);
-  if (previousKey !== key) {
-    setPreviousKey(key);
-    setLimit(FEED_PAGE);
-  }
-  const requested = useRef(0);
-  useEffect(() => {
-    if (!visible) return;
-    let current = true;
-    const turn = (requested.current += 1);
-    // Read in pages the backend accepts, so "Show more" can pass its 100-entry limit.
-    const pages: Promise<PlanFeedEntry[]>[] = [];
-    for (let offset = 0; offset < limit; offset += FEED_READ_MAX)
-      pages.push(
-        plansClient.recordFeed(
-          planId,
-          Math.min(FEED_READ_MAX, limit - offset),
-          offset,
-          updatesOnly,
-        ),
-      );
-    Promise.all(pages)
-      .then((chunks) => chunks.flat())
-      .then(
-        (entries) => {
-          if (current && turn === requested.current)
-            setLoaded({ key, value: entries, failure: null });
-        },
-        (reason: unknown) => {
-          if (current && turn === requested.current)
-            setLoaded((previous) => ({
-              key,
-              value: previous?.key === key ? previous.value : null,
-              failure: describeFailure(reason, "load this Plan's activity"),
-            }));
-        },
-      );
-    return () => {
-      current = false;
-    };
-  }, [planId, updatesOnly, key, limit, version, attempt, visible]);
-  const reload = useCallback(() => setAttempt((count) => count + 1), []);
-  const own = loaded?.key === key ? loaded : null;
-  const entries = own?.value ?? null;
+export function usePlanFeed(planId: string, updatesOnly: boolean, active = true) {
+  const result = usePagedRead(
+    planFeedRead,
+    planId ? { planId, updatesOnly } : skip,
+    { active },
+  );
+  const retryRef = useRef(result.retry);
+  const moreRef = useRef(result.showMore);
+  useLayoutEffect(() => {
+    retryRef.current = result.retry;
+    moreRef.current = result.showMore;
+  });
+  const reload = useCallback(() => {
+    void retryRef.current();
+  }, []);
+  const showMore = useCallback(() => {
+    void moreRef.current();
+  }, []);
   return {
-    entries,
-    failure: own?.failure ?? null,
-    loading: own === null,
-    more: entries !== null && entries.length >= limit,
-    showMore: () => setLimit((count) => count + FEED_PAGE),
+    entries: planId ? (result.value ?? null) : null,
+    failure: planId ? result.failure : null,
+    loading: planId ? result.status === "loading" && result.value === undefined : false,
+    more: planId ? result.more : false,
+    loadingMore: planId ? result.loadingMore : false,
+    showMore,
     reload,
   };
 }

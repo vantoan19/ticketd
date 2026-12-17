@@ -13,6 +13,7 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Attachment } from "@/lib/api/attachments";
 import type { PlanRecord } from "@/lib/api/plan-records";
 import type { View } from "@/lib/api/plans";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { workspaceClient } from "@/lib/api/workspace";
 import { DocumentNavigation } from "@/features/documents/navigation";
@@ -182,12 +183,14 @@ afterEach(() => {
 function Column({
   visible = true,
   shortcutsActive = true,
+  signal,
 }: {
   visible?: boolean;
   shortcutsActive?: boolean;
+  signal?: ReturnType<typeof fakeChangeSignal>;
 }) {
   return (
-    <TestReads>
+    <TestReads {...(signal && { signal })}>
       <StatusLineRegion>
         <PlanRecordColumn
           view={view}
@@ -800,5 +803,86 @@ test("a failed read of the remaining evidence says so and Retry reads again", as
   fireEvent.click(await screen.findByRole("button", { name: /3 more/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Record 7")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+test("starts plan_record and plan_record_feed together in the initial tick", async () => {
+  const answer = bridge.invoke.getMockImplementation()!;
+  const started: string[] = [];
+  let releaseRecord!: (value: unknown) => void;
+  let releaseFeed!: (value: unknown) => void;
+  bridge.invoke.mockImplementation((command: string, args?: unknown) => {
+    if (command === "plan_record" || command === "plan_record_feed") {
+      started.push(command);
+      return new Promise((resolve) => {
+        if (command === "plan_record") releaseRecord = resolve;
+        else releaseFeed = resolve;
+      });
+    }
+    return answer(command, args);
+  });
+
+  render(<Column />);
+  await waitFor(() => {
+    expect(started).toContain("plan_record");
+    expect(started).toContain("plan_record_feed");
+  });
+
+  await act(async () => {
+    releaseRecord(planRecordFixture({ update_count: 1 }));
+    releaseFeed([]);
+  });
+});
+
+test("keeps expanded Plan evidence items on screen with Retry when a refresh fails", async () => {
+  const signal = fakeChangeSignal();
+  const item = (n: number) => ({
+    ...branch,
+    id: `ev-${n}`,
+    name: `Record ${n}`,
+  });
+  restOfEvidence = [item(6), item(7)];
+  record = planRecordFixture({
+    evidence: {
+      items: [1, 2, 3, 4, 5].map(item),
+      total: 7,
+      ordinary_total: 7,
+      proof: [],
+      pull_requests: [],
+    },
+  });
+  const answer = bridge.invoke.getMockImplementation()!;
+  let failPage = false;
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "plan_evidence_page" && failPage)
+      throw new Error("disk busy");
+    return answer(command, args);
+  });
+
+  render(<Column signal={signal} />);
+  await screen.findByText("Record 1");
+  fireEvent.click(await screen.findByRole("button", { name: /3 more/ }));
+  await screen.findByText("Record 7");
+  expect(screen.getByText("Record 6")).toBeTruthy();
+
+  failPage = true;
+  record = planRecordFixture({
+    evidence: {
+      items: [1, 2, 3, 4, 5].map(item),
+      total: 8,
+      ordinary_total: 8,
+      proof: [],
+      pull_requests: [],
+    },
+  });
+  act(() => signal.change());
+  await screen.findByText(/Couldn't load the rest of the evidence/);
+  expect(screen.getByText("Record 6")).toBeTruthy();
+  expect(screen.getByText("Record 7")).toBeTruthy();
+
+  failPage = false;
+  restOfEvidence = [item(6), item(7), item(8)];
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Record 8");
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });

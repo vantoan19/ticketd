@@ -712,6 +712,7 @@ function RecoveredDocumentEditor({
       failedTransition.current = null;
       setFailed(false);
       setStatus(movedToTrash ? "Moved to Trash" : "Restored");
+      void wrote();
       // A draft kept while the Document was in Trash can be saved now.
       if (!movedToTrash) void save();
     } catch (error) {
@@ -827,6 +828,7 @@ function RecoveredDocumentEditor({
       await persistRecovery();
       saving.current = false;
       setStatus("Saved on this computer");
+      void wrote();
       onSaved?.(result);
       if (!initial && fallbackWorkspace.current)
         void clearCaptureTextDraft(fallbackWorkspace.current).catch(() => {});

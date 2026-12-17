@@ -1,18 +1,25 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
-  render,
+  render as rtlRender,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, vi, test, expect } from "vitest";
 
 afterEach(cleanup);
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { ContextGraph } from "./ContextGraph";
 import { client } from "@/lib/api/client";
+
+const render = (ui: ReactElement, signal = fakeChangeSignal()) =>
+  rtlRender(<TestReads signal={signal}>{ui}</TestReads>);
 
 vi.mock("@xyflow/react", () => ({
   ReactFlow: () => <div>Canvas</div>,
@@ -117,14 +124,7 @@ test("previews a connection and focuses it only on request", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: "Back to T-KQ1 · First" }),
   );
-  await waitFor(() =>
-    expect(client.contextGraphExpanded).toHaveBeenLastCalledWith(
-      "T-KQ1",
-      false,
-      [],
-      [],
-    ),
-  );
+  await screen.findByText("T-KQ1 · First", { selector: ".cgraph-subject" });
   expect(screen.getByRole("heading", { name: "Discovery" })).toBeTruthy();
 });
 
@@ -151,16 +151,29 @@ test("drops an expansion whose item is no longer shown", async () => {
   });
   const first = node("one", "T-KQ1 · First");
   const second = node("two", "T-KQ2 · Second");
+  const signal = fakeChangeSignal();
   vi.mocked(client.contextGraphExpanded)
     .mockReset()
     .mockImplementation(async (_center, _details, expanded) =>
       expanded.includes("two") ? graph([first]) : graph([first, second]),
     );
-  render(<ContextGraph origin="one" onBack={vi.fn()} onOpen={vi.fn()} />);
+  render(
+    <ContextGraph origin="one" onBack={vi.fn()} onOpen={vi.fn()} />,
+    signal,
+  );
   fireEvent.click(await screen.findByRole("button", { name: "Second" }));
   fireEvent.click(
     screen.getByRole("button", { name: "Show its connections here" }),
   );
+  await waitFor(() =>
+    expect(client.contextGraphExpanded).toHaveBeenCalledWith(
+      "one",
+      false,
+      ["two"],
+      [],
+    ),
+  );
+  act(() => signal.change());
   await waitFor(() =>
     expect(client.contextGraphExpanded).toHaveBeenLastCalledWith(
       "one",
