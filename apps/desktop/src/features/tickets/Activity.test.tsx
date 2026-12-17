@@ -20,6 +20,7 @@ import {
 import type { ComponentProps } from "react";
 import type { ChangeSignal } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { Activity as ActivitySection } from "./Activity";
 import { OpenTicketFor } from "./open-ticket/parts/activity-testing";
 import { ticketFor } from "./open-ticket/parts/ticket-fixture";
@@ -62,6 +63,7 @@ beforeAll(async () => {
   await editor.LazySourceEditor.preload();
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   bridge.invoke.mockReset();
   localStorage.clear();
@@ -1559,4 +1561,29 @@ test("T-UB729: restores composer focus when submitting via Post update drops but
     expect(composer.contains(document.activeElement)).toBe(true),
   );
   expect(document.activeElement).toBe(briefField);
+});
+
+test("waits 300 ms before showing Loading activity and withholds empty states until settled", async () => {
+  vi.useFakeTimers();
+  const feed = deferred<unknown[]>();
+  bridge.invoke.mockImplementation((command: string) => {
+    if (command === "activity_feed") return feed.promise;
+    return Promise.resolve([]);
+  });
+
+  render(
+    <Activity reference="T-WAIT-1" projects={[]} active trashed={false} />,
+  );
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(screen.queryByText("Loading activity…")).toBeNull();
+  expect(screen.queryByText(/No (activity|updates)/)).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Loading activity…")).toBeTruthy();
+
+  await act(async () => {
+    feed.resolve([]);
+  });
+  expect(screen.queryByText("Loading activity…")).toBeNull();
 });

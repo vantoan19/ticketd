@@ -1349,7 +1349,7 @@ pub fn confirms_quit(app: &AppHandle) -> bool {
     }
 }
 
-/// Stop app-owned execution before exit or a Windows installer handoff.
+/// Stop app-owned execution before exit or an installer handoff.
 /// Unconfirmed work is reconciled at the next start.
 pub fn shutdown(app: &AppHandle) {
     if let Some(bridge) = app.try_state::<ChatBridge>() {
@@ -1378,9 +1378,10 @@ fn shutdown_future_within<T>(quit: impl std::future::Future<Output = Vec<T>>, ti
     }
 }
 
-#[cfg(windows)]
 pub fn cancel_shutdown(app: &AppHandle) {
-    app.state::<ChatBridge>().chats.cancel_quit();
+    if let Some(bridge) = app.try_state::<ChatBridge>() {
+        bridge.chats.cancel_quit();
+    }
     crate::wake::CHANGED.notify();
     // The updater can hide the window just before the installer fails to launch.
     show_window(app);

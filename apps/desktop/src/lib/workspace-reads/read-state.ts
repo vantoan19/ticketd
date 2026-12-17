@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   describeFailure,
   type FailureDescription,
@@ -11,6 +18,8 @@ export type ReadOptions = {
   active?: boolean;
   /** Hold background updates during an interaction. Explicit reads still run. */
   defer?: boolean;
+  /** Keep the previous arguments' value on screen while new arguments load. */
+  keepPreviousData?: boolean;
 };
 
 /** What a view sees of one read. */
@@ -43,8 +52,9 @@ export function statusOf(
   hasValue: boolean,
   failed: boolean,
   enabled: boolean,
+  isPlaceholder = false,
 ): ReadStatus {
-  if (hasValue) return "ready";
+  if (hasValue && !isPlaceholder) return "ready";
   if (failed) return "failed";
   return enabled ? "loading" : "idle";
 }
@@ -130,4 +140,45 @@ export function useLatest<Args extends unknown[], Result>(
     latest.current = callback;
   });
   return useCallback((...args: Args) => latest.current(...args), []);
+}
+
+/**
+ * Keeps the immediately preceding arguments' value only across direct argument
+ * changes of the same declared read, never across `skip` or onto a failed retry.
+ */
+export function useKeepPreviousPlaceholder(
+  reads: {
+    client: {
+      getQueryState: (
+        key: readonly unknown[],
+      ) => { errorUpdatedAt: number } | undefined;
+    };
+  },
+  spec: { kind: string; key: string },
+  queryKey: readonly unknown[],
+  lastReady: RefObject<string | null>,
+  skipped: boolean,
+  keepPreviousData: boolean,
+) {
+  return useCallback(
+    <Data,>(
+      previousData: Data | undefined,
+      previousQuery: { queryKey: readonly unknown[] } | undefined,
+    ): Data | undefined => {
+      if (!keepPreviousData || skipped) return undefined;
+      const kept = lastReady.current;
+      if (
+        !kept ||
+        !previousQuery ||
+        previousQuery.queryKey[0] !== spec.kind ||
+        previousQuery.queryKey[1] !== spec.key ||
+        JSON.stringify(previousQuery.queryKey) !== kept
+      )
+        return undefined;
+      if (reads.client.getQueryState(queryKey)?.errorUpdatedAt)
+        return undefined;
+      return previousData;
+    },
+    [keepPreviousData, skipped, lastReady, spec.kind, spec.key, reads, queryKey],
+  );
 }

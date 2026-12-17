@@ -21,6 +21,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { FailureDetails, FailureState } from "@/components/ui/failure-alert";
+import { WaitingGate } from "@/components/ui/waiting";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/ui/pager";
 import { Count } from "@/components/ui/count";
@@ -169,7 +170,11 @@ function TicketListBody({
   // Back from the Board, or in place of the placeholders, the rows fade up top
   // first, once.
   const waiting = loading && tickets.length === 0;
-  const { cascade, done: cascaded } = useListCascade(workspace.layout, waiting);
+  const {
+    cascade,
+    done: cascaded,
+    showPlaceholders,
+  } = useListCascade(workspace.layout, waiting);
   // A Plan scope shows the Plan's own header instead of a plain title.
   const [markingDuplicate, setMarkingDuplicate] = useState(false);
   const planAction = usePlanAction(planState);
@@ -606,7 +611,9 @@ function TicketListBody({
                     onRetry={() => void refresh({ reportFailure: true })}
                   />
                 ) : waiting ? (
-                  <TicketRowsSkeleton detailed={ticketRows === "detailed"} />
+                  <WaitingGate when={showPlaceholders}>
+                    <TicketRowsSkeleton detailed={ticketRows === "detailed"} />
+                  </WaitingGate>
                 ) : (
                   <>
                     {showBulk && bulk.selection.length > 0 && (

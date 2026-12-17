@@ -1,9 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { readKey, skip, words, type ReadSpec, type Skip } from "./catalog";
 import {
   statusOf,
   useFailure,
+  useKeepPreviousPlaceholder,
   useLatest,
   withCurrent,
   type ReadOptions,
@@ -23,26 +24,43 @@ import { useVisible } from "./visibility-context";
 export function useRead<A, V>(
   spec: ReadSpec<A, V>,
   args: A | Skip,
-  { active = true, defer = false }: ReadOptions = {},
+  { active = true, defer = false, keepPreviousData = false }: ReadOptions = {},
 ): ReadState<V> {
   const reads = useReads("useRead");
   const visible = useVisible();
-  const enabled = args !== skip && visible && active;
+  const skipped = args === skip;
+  const enabled = !skipped && visible && active;
   // Properties are tracked: a view re-renders only for the ones it reads here.
-  const queryKey = readKey(spec, args);
+  const identity = JSON.stringify(readKey(spec, args));
+  const queryKey = useMemo(() => JSON.parse(identity) as unknown[], [identity]);
+  const lastReady = useRef<string | null>(null);
+  const placeholderData = useKeepPreviousPlaceholder(
+    reads,
+    spec,
+    queryKey,
+    lastReady,
+    skipped,
+    keepPreviousData,
+  );
   const query = useQuery(
     {
       queryKey,
       queryFn: () => spec.call(args as A),
       enabled: (entry) => enabled && reads.mayRead(entry),
+      placeholderData,
       meta: { visible: enabled, defer },
     },
     reads.client,
   );
+  useEffect(() => {
+    if (skipped) lastReady.current = null;
+    else if (query.data !== undefined && !query.isPlaceholderData)
+      lastReady.current = identity;
+  });
   const { failure } = useFailure(
     query,
-    JSON.stringify(queryKey),
-    args === skip ? "" : words(spec.failure, args),
+    identity,
+    skipped ? "" : words(spec.failure, args as A),
   );
   const resume = useLatest(() => {
     if (enabled && !defer) reads.resume(queryKey);
@@ -55,8 +73,6 @@ export function useRead<A, V>(
   const retry = useLatest(async () => {
     if (enabled) await reads.reread(queryKey, refetch);
   });
-  // A skipped read is idle whatever its shared entry holds.
-  const skipped = args === skip;
   return withCurrent(
     {
       value: skipped ? undefined : query.data,
@@ -64,13 +80,19 @@ export function useRead<A, V>(
       retry,
       status: skipped
         ? "idle"
-        : statusOf(query.data !== undefined, failure !== null, enabled),
+        : statusOf(
+            query.data !== undefined,
+            failure !== null,
+            enabled,
+            query.isPlaceholderData,
+          ),
     },
     // A failed re-read leaves the value as old as the change that asked for it,
     // though a read that waits for the next change is not "stale" to TanStack.
     () =>
       !skipped &&
       query.data !== undefined &&
+      !query.isPlaceholderData &&
       !query.isStale &&
       !query.isRefetchError,
   );

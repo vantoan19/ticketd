@@ -18,6 +18,7 @@ import {
 } from "@/lib/api/github";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { SourceControlTarget } from "@/lib/settings-navigation";
+import { useWaitingDelay } from "@/lib/waiting";
 
 export function SourceControlPage({
   hidden,
@@ -57,6 +58,7 @@ export function SourceControlPage({
   const focusHost = hosts.some(
     ({ host }) => host.toLowerCase() === requestedHost,
   );
+  const waiting = useWaitingDelay(!hidden && !integration && !failure);
   return (
     <SettingsPage
       {...sectionMeta("source-control")}
@@ -92,7 +94,7 @@ export function SourceControlPage({
                 }}
               />
             ))}
-            {!integration && !failure && (
+            {!integration && !failure && waiting && (
               <p role="status" className="p-4">
                 Checking GitHub CLI sign-in…
               </p>

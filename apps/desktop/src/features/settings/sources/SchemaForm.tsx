@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { failureText } from "@/lib/api/describe-failure";
+import { useWaitingDelay } from "@/lib/waiting";
 import { Badge } from "@/components/ui/badge";
 import {
   Popover,
@@ -138,6 +139,7 @@ function MultiSelectField({
     () => new Map<string, string>(),
   );
   const [loading, setLoading] = useState(false);
+  const waitingSearching = useWaitingDelay(loading, `${open}:${query}`);
   const [failure, setFailure] = useState("");
   const [refused, setRefused] = useState("");
   const requests = useRef(0);
@@ -401,7 +403,9 @@ function MultiSelectField({
           }}
         >
           <div className="source-suggestions">
-            {loading && <p className="source-suggestions-note">Searching…</p>}
+            {loading && waitingSearching && (
+              <p className="source-suggestions-note">Searching…</p>
+            )}
             {!loading && failure && <FieldError>{failure}</FieldError>}
             {!loading && !failure && available.length === 0 && (
               <p className="source-suggestions-note">

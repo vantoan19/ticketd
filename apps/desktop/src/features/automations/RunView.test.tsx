@@ -412,6 +412,44 @@ test("a running Automation says its Chat history is saving only once the save is
   );
 });
 
+test("Saving Chat history uses the 300 ms waiting delay and clears immediately with no minimum display time", async () => {
+  runs = [run({ status: "running", steps: [reached("verify", "running")] })];
+  await openRun();
+
+  vi.useFakeTimers();
+  let state: "hidden" | "visible" = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
+  const reloadVisible = async () => {
+    state = "hidden";
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    state = "visible";
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  };
+
+  runs = [
+    run({
+      status: "running",
+      steps: [reached("verify", "running")],
+      chat_save: { kind: "waiting" },
+    }),
+  ];
+  await reloadVisible();
+  expect(screen.getByRole("status").textContent).toBe("Running");
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(screen.getByRole("status").textContent).toBe("Running");
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByRole("status").textContent).toBe("Saving Chat history");
+
+  runs = [run({ status: "running", steps: [reached("verify", "running")] })];
+  await reloadVisible();
+  expect(screen.getByRole("status").textContent).toBe("Running");
+  expect(screen.queryByText("Saving Chat history")).toBeNull();
+});
+
 test("a delayed Workspace read cannot put a finished run back in progress", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const working = run({ steps: [reached("verify", "running")] });

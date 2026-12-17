@@ -13,6 +13,7 @@ import type { Ticket } from "@/lib/api/client";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { useReads } from "@/lib/workspace-reads/reads-context";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { applyTokens, reducedTokens, rootTokens } from "@/test/motion-tokens";
 import { OpenTicket, useKnownTicket, useOpenTicket, useTicket } from ".";
 import { TestOpenTicket } from "./testing";
 
@@ -59,7 +60,10 @@ function Page() {
 beforeEach(() => {
   bridge.invoke.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("the page that loads after its skeleton", () => {
   function Fresh() {
@@ -75,12 +79,15 @@ describe("the page that loads after its skeleton", () => {
   );
 
   it("is fresh once the skeleton gives way, so the document can fade up", async () => {
+    vi.useFakeTimers();
     const first = deferred<Ticket>();
     bridge.invoke.mockReturnValue(first.promise);
     render(gate({}));
+    expect(screen.queryByRole("status", { name: "Loading ticket" })).toBeNull();
+    act(() => void vi.advanceTimersByTime(300));
     expect(screen.getByRole("status", { name: "Loading ticket" })).toBeTruthy();
     await act(async () => first.resolve(ticket("Fresh")));
-    const heading = await screen.findByRole("heading", { name: "Fresh" });
+    const heading = screen.getByRole("heading", { name: "Fresh" });
     expect(heading.hasAttribute("data-fresh")).toBe(true);
   });
 
@@ -107,22 +114,43 @@ describe("the page that loads after its skeleton", () => {
 });
 
 describe("the gate", () => {
-  it("shows the page skeleton until the first read answers, then the page", async () => {
-    const first = deferred<Ticket>();
-    bridge.invoke.mockReturnValue(first.promise);
-    render(
-      <TestReads>
-        <OpenTicket reference="T-1">
-          <Page />
-        </OpenTicket>
-      </TestReads>,
-    );
-    expect(screen.getByRole("status", { name: "Loading ticket" })).toBeTruthy();
-    expect(screen.queryByRole("heading")).toBeNull();
+  it("shows nothing inside 300 ms, then shows the page skeleton until the first read answers (including under reduced motion)", async () => {
+    vi.useFakeTimers();
+    const restore = applyTokens({ ...rootTokens, ...reducedTokens });
+    try {
+      const first = deferred<Ticket>();
+      bridge.invoke.mockReturnValue(first.promise);
+      render(
+        <TestReads>
+          <OpenTicket reference="T-1">
+            <Page />
+          </OpenTicket>
+        </TestReads>,
+      );
+      act(() => void vi.advanceTimersByTime(299));
+      expect(
+        screen.queryByRole("status", { name: "Loading ticket" }),
+      ).toBeNull();
+      expect(screen.queryByRole("heading")).toBeNull();
 
-    await act(async () => first.resolve(ticket("Fresh")));
-    expect(await screen.findByRole("heading", { name: "Fresh" })).toBeTruthy();
-    expect(screen.queryByRole("status", { name: "Loading ticket" })).toBeNull();
+      act(() => void vi.advanceTimersByTime(1));
+      expect(
+        screen.getByRole("status", { name: "Loading ticket" }),
+      ).toBeTruthy();
+      expect(
+        document
+          .querySelector('[data-slot="skeleton"]')
+          ?.hasAttribute("data-immediate"),
+      ).toBe(true);
+
+      await act(async () => first.resolve(ticket("Fresh")));
+      expect(screen.getByRole("heading", { name: "Fresh" })).toBeTruthy();
+      expect(
+        screen.queryByRole("status", { name: "Loading ticket" }),
+      ).toBeNull();
+    } finally {
+      restore();
+    }
   });
 
   it("shows a seed at once as opening, then the fresh record", async () => {

@@ -94,6 +94,7 @@ import {
 import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { skip, updateRead, useRead, useWrote } from "@/lib/workspace-reads";
+import { useWaitingDelay } from "@/lib/waiting";
 import { documentRowRead } from "./document-row-read";
 import { toFailure } from "@/lib/api/bridge-failure";
 import type { PlaceStore } from "@/app/navigation";
@@ -1229,6 +1230,20 @@ export function Documents({
         : sorted
           ? allLoaded
           : browseLoaded;
+  const waitingList = useWaitingDelay(
+    !countKnown && listError?.kind !== "load",
+    showTrash
+      ? "trash"
+      : searching
+        ? `search:${desiredSearchKey}`
+        : groupedByTag
+          ? "tags"
+          : view === "current"
+            ? "current"
+            : sorted
+              ? "all"
+              : "recent",
+  );
   const chooseSupport = (checked: boolean) => {
     setIncludeSupport(checked);
     setOffset(0);
@@ -1308,11 +1323,13 @@ export function Documents({
     !searching && (
       <section aria-label="Current work">
         {work === null ? (
-          <EmptyState
-            size="inline"
-            role="status"
-            description="Loading Documents…"
-          />
+          waitingList && (
+            <EmptyState
+              size="inline"
+              role="status"
+              description="Loading Documents…"
+            />
+          )
         ) : (
           currentCount + work.finished + work.unlinked === 0 && (
             <EmptyState
@@ -1731,21 +1748,24 @@ export function Documents({
               onRetry={listError.retry}
             />
           ) : groupedByTag ? (
-            (tagSectionList ?? (
-              <EmptyState
-                size="inline"
-                role="status"
-                description="Loading Documents…"
-              />
-            ))
-          ) : showTrash ? (
-            <section ref={trashList} aria-label="Trash">
-              {!trashLoaded ? (
+            (tagSectionList ??
+              (waitingList ? (
                 <EmptyState
                   size="inline"
                   role="status"
-                  description="Loading Trash…"
+                  description="Loading Documents…"
                 />
+              ) : null))
+          ) : showTrash ? (
+            <section ref={trashList} aria-label="Trash">
+              {!trashLoaded ? (
+                waitingList && (
+                  <EmptyState
+                    size="inline"
+                    role="status"
+                    description="Loading Trash…"
+                  />
+                )
               ) : (
                 trash.length === 0 && (
                   <EmptyState
@@ -1775,12 +1795,14 @@ export function Documents({
           ) : searching ? (
             <section aria-label="Search results">
               {searchKey !== desiredSearchKey ? (
-                <p
-                  role="status"
-                  className="px-4 py-2 text-xs text-muted-foreground"
-                >
-                  Searching Documents…
-                </p>
+                waitingList && (
+                  <p
+                    role="status"
+                    className="px-4 py-2 text-xs text-muted-foreground"
+                  >
+                    Searching Documents…
+                  </p>
+                )
               ) : results.length === 0 ? (
                 <EmptyState
                   icon={<SearchX />}
@@ -1835,11 +1857,13 @@ export function Documents({
                 <section aria-label="All Documents">
                   {recentHeading(all)}
                   {!allLoaded ? (
-                    <EmptyState
-                      size="inline"
-                      role="status"
-                      description="Loading Documents…"
-                    />
+                    waitingList && (
+                      <EmptyState
+                        size="inline"
+                        role="status"
+                        description="Loading Documents…"
+                      />
+                    )
                   ) : (
                     all.length === 0 && (
                       <EmptyState
@@ -1869,11 +1893,13 @@ export function Documents({
                 <section aria-label="Recently opened">
                   {recentHeading(recent)}
                   {!browseLoaded ? (
-                    <EmptyState
-                      size="inline"
-                      role="status"
-                      description="Loading Documents…"
-                    />
+                    waitingList && (
+                      <EmptyState
+                        size="inline"
+                        role="status"
+                        description="Loading Documents…"
+                      />
+                    )
                   ) : (
                     recent.length === 0 && (
                       <EmptyState

@@ -27,6 +27,7 @@ import type { LinkedPullRequest } from "@/lib/api/client";
 import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
 import { formatDateTime } from "@/lib/format";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { useWaitingDelay } from "@/lib/waiting";
 import { partitionPullRequests } from "./evidence-model";
 import { PullRequestChecks, PullRequestReview } from "./PullRequestOutcomes";
 import { RecordOriginLine } from "./RecordOriginLine";
@@ -190,10 +191,7 @@ export function LinkedPullRequests({
         </div>
         <div className="pull-request-meta text-xs text-muted-foreground">
           {loading ? (
-            <>
-              <span role="status">Checking GitHub…</span>
-              <Skeleton className="h-3 w-16" aria-hidden="true" />
-            </>
+            <PullRequestCheckingMeta when={loading} />
           ) : observation && prState ? (
             <>
               <span className="pull-request-state" data-pr-state={stateKey}>
@@ -409,4 +407,15 @@ function recoveryFor(
     case "rate_limited":
       return { text: "GitHub has paused requests.", recovery: null };
   }
+}
+
+function PullRequestCheckingMeta({ when }: { when: boolean }) {
+  const slow = useWaitingDelay(when);
+  if (!slow) return null;
+  return (
+    <>
+      <span role="status">Checking GitHub…</span>
+      <Skeleton immediate className="h-3 w-16" aria-hidden="true" />
+    </>
+  );
 }
