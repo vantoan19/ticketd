@@ -743,8 +743,10 @@ function AppContent() {
   // filter that would hide one.
   const nothingElse =
     workspace.listKnown &&
+    workspace.projectsKnown &&
     workspace.plansKnown &&
     !workspace.queryError &&
+    !workspace.projectsFailure &&
     !workspace.plansFailure &&
     workspaceInfo?.documents === 0 &&
     workspaceInfo.projects === 0 &&
@@ -803,14 +805,30 @@ function AppContent() {
     workspaceInfo.documents === 0 &&
     workspaceInfo.projects === 0 &&
     workspaceInfo.active_plans === 0;
+  const firstRunScope =
+    projects.length === 0 &&
+    plans.length === 0 &&
+    navigation.kind === "all" &&
+    navigation.project === "all" &&
+    !navigation.plan &&
+    !workspace.query &&
+    !workspace.status &&
+    !workspace.tags.length &&
+    !workspace.tagGroups.length &&
+    !workspace.availability &&
+    workspace.source === "all";
   const firstRunPending =
     view === "tickets" &&
     graphOrigin === null &&
     !firstRun &&
+    firstRunScope &&
     workspace.tickets.length === 0 &&
     !workspace.queryError &&
+    !workspace.projectsFailure &&
     !workspace.plansFailure &&
-    (!infoRead || (looksNew && !(workspace.listKnown && workspace.plansKnown)));
+    (!infoRead ||
+      (looksNew &&
+        !(workspace.listKnown && workspace.projectsKnown && workspace.plansKnown)));
   const goTo = (target: GoTo) => {
     if (target === "all" || target === "ready" || target === "trash") {
       scope(target);
@@ -1745,7 +1763,10 @@ function AppContent() {
                                                 : "projects",
                                             )
                                           }
-                                          loading={loading}
+                                          loading={workspace.projectsWaiting}
+                                          known={workspace.projectsKnown}
+                                          failure={workspace.projectsFailure}
+                                          retry={workspace.retryProjects}
                                           onChange={
                                             workspace.refreshCurrentScope
                                           }
