@@ -36,6 +36,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   automationAgentSettingsSchema,
   type AutomationAgent,
@@ -255,6 +257,9 @@ export function AgentForm({
     saving === 0 && (isSheet || unsaved) && !own.includes(arrived);
   const statusOf = useHarnessStatus();
   const catalogState = useHarnessCatalogState();
+  const waitingCatalog = useWaitingDelay(
+    catalogState.status === "idle" || catalogState.status === "loading",
+  );
   const catalog = catalogState.entries;
   const [deleting, setDeleting] = useState(false);
   /** Returns focus to Delete when the confirmation closes. */
@@ -440,9 +445,11 @@ export function AgentForm({
             </span>
             {(catalogState.status === "idle" ||
               catalogState.status === "loading") && (
-              <p role="status" className="agent-hint">
-                Loading harness choices…
-              </p>
+              <WaitingGate when={waitingCatalog}>
+                <p role="status" className="agent-hint">
+                  Loading harness choices…
+                </p>
+              </WaitingGate>
             )}
             {catalogState.status === "failed" && (
               <FailureState
@@ -507,7 +514,9 @@ export function AgentForm({
             ))}
             {catalogState.status === "ready" && statusOf.failure && (
               <FailureCaption
-                label={statusOf.kept ? "Couldn't check again" : "Couldn't check"}
+                label={
+                  statusOf.kept ? "Couldn't check again" : "Couldn't check"
+                }
                 failure={statusOf.failure}
                 onRetry={() => void statusOf.retry()}
               />

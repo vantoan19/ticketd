@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MotionProvider } from "@/components/ui/motion";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -123,4 +131,33 @@ test("keeps Flow cards on screen with Retry when a background refresh fails", as
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByRole("button", { name: /T-A2/ });
   expect(screen.queryByText(/Couldn't load this Plan’s Flow/)).toBeNull();
+});
+
+test("PlanFlow waits 300 ms before showing Loading Flow and its placeholder skeletons", () => {
+  vi.useFakeTimers();
+  try {
+    bridge.invoke.mockImplementation(() => new Promise(() => {}));
+    render(
+      <TestReads>
+        <MotionProvider>
+          <TooltipProvider>
+            <PlanFlow id="p1" revision={0} onOpen={vi.fn()} />
+          </TooltipProvider>
+        </MotionProvider>
+      </TestReads>,
+    );
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Loading Flow…")).toBeNull();
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByText("Loading Flow…")).toBeTruthy();
+    const skeletons = [...document.querySelectorAll('[data-slot="skeleton"]')];
+    expect(skeletons.length).toBeGreaterThan(0);
+    expect(skeletons.every((el) => el.hasAttribute("data-immediate"))).toBe(
+      true,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MotionProvider } from "@/components/ui/motion";
 import type { StatusCounts, Ticket } from "@/lib/api/client";
@@ -59,7 +65,8 @@ const countsOf = (rows: Ticket[]): StatusCounts => ({
 });
 
 let reducedMotion = false;
-let resizeCallbacks: { target: Element; callback: ResizeObserverCallback }[] = [];
+let resizeCallbacks: { target: Element; callback: ResizeObserverCallback }[] =
+  [];
 let rafQueue: { id: number; callback: FrameRequestCallback }[] = [];
 let nextRafId = 1;
 
@@ -502,7 +509,9 @@ test("manual scrolling during paging in TicketListPane cancels jump without fetc
 
   await act(async () => {
     pendingPage1.resolve(
-      allRows.slice(50, 100).map((item) => ({ ticket: item, latest_update: null })),
+      allRows
+        .slice(50, 100)
+        .map((item) => ({ ticket: item, latest_update: null })),
     );
   });
   expect(requestedOffsets).toEqual([0, 50]);

@@ -1256,7 +1256,10 @@ test("keeps the Overview head while the Plan loads and retries in the pane", asy
     within(overview).getByRole("heading", { name: "Launch" }),
   ).toBeTruthy();
   expect(
-    within(overview).getByRole("status", { name: "Loading Plan" }),
+    within(overview).queryByRole("status", { name: "Loading Plan" }),
+  ).toBeNull();
+  expect(
+    await within(overview).findByRole("status", { name: "Loading Plan" }),
   ).toBeTruthy();
   await waitFor(() => expect(finish).toBeDefined());
   finish?.();

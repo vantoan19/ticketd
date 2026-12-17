@@ -832,20 +832,24 @@ export function Projects({
           )}
         </>
       )}
-      {!archived && projectsKnown && !failure && unassigned > 0 && onShowUnassigned && (
-        <p className="projects-unassigned">
-          {plural(unassigned, "ticket")} {unassigned === 1 ? "has" : "have"} no
-          project.{" "}
-          <Button
-            type="button"
-            variant="link"
-            size="inline"
-            onClick={onShowUnassigned}
-          >
-            Show {unassigned === 1 ? "it" : "them"}
-          </Button>
-        </p>
-      )}
+      {!archived &&
+        projectsKnown &&
+        !failure &&
+        unassigned > 0 &&
+        onShowUnassigned && (
+          <p className="projects-unassigned">
+            {plural(unassigned, "ticket")} {unassigned === 1 ? "has" : "have"}{" "}
+            no project.{" "}
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              onClick={onShowUnassigned}
+            >
+              Show {unassigned === 1 ? "it" : "them"}
+            </Button>
+          </p>
+        )}
       <ProjectFormDialog
         open={
           dialog?.kind === "project" || (dialog?.kind === "edit" && !!editing)

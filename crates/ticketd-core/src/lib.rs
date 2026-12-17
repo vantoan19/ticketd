@@ -969,6 +969,28 @@ pub enum UpgradeState {
     Done,
 }
 
+struct OpenOptions<'a> {
+    open_workspaces_wait: Duration,
+    migration_wait: Duration,
+    upload_lock_wait: Duration,
+    create: bool,
+    observer: Option<&'a dyn Fn(UpgradeState)>,
+    migration_guard: &'a MigrationGuard,
+}
+
+impl<'a> OpenOptions<'a> {
+    fn new(migration_guard: &'a MigrationGuard) -> Self {
+        Self {
+            open_workspaces_wait: OPEN_WORKSPACES_WAIT,
+            migration_wait: MIGRATION_WAIT,
+            upload_lock_wait: UPLOAD_LOCK_WAIT,
+            create: true,
+            observer: None,
+            migration_guard,
+        }
+    }
+}
+
 pub struct Workspace {
     connection: Connection,
     _lock: std::fs::File,
@@ -985,15 +1007,8 @@ impl Workspace {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::open_within(
-            path.as_ref(),
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            UPLOAD_LOCK_WAIT,
-            true,
-            None,
-            &MigrationGuard::from_environment(),
-        )
+        let guard = MigrationGuard::from_environment();
+        Self::open_within(path.as_ref(), OpenOptions::new(&guard))
     }
 
     /// [`Workspace::open`] telling `observer` how an upgrade goes, before it returns.
@@ -1001,14 +1016,13 @@ impl Workspace {
         path: impl AsRef<Path>,
         observer: &dyn Fn(UpgradeState),
     ) -> Result<Self, Error> {
+        let guard = MigrationGuard::from_environment();
         Self::open_within(
             path.as_ref(),
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            UPLOAD_LOCK_WAIT,
-            true,
-            Some(observer),
-            &MigrationGuard::from_environment(),
+            OpenOptions {
+                observer: Some(observer),
+                ..OpenOptions::new(&guard)
+            },
         )
     }
 
@@ -1024,12 +1038,10 @@ impl Workspace {
     ) -> Result<Self, Error> {
         Self::open_within(
             path,
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            UPLOAD_LOCK_WAIT,
-            false,
-            None,
-            migration_guard,
+            OpenOptions {
+                create: false,
+                ..OpenOptions::new(migration_guard)
+            },
         )
         .map_err(|source| match source {
             error @ Error::DevWorkspaceMigrationBlocked { .. } => error,
@@ -1048,14 +1060,14 @@ impl Workspace {
         open_workspaces: Duration,
         migration: Duration,
     ) -> Result<Self, Error> {
+        let guard = MigrationGuard::from_environment();
         Self::open_within(
             path.as_ref(),
-            open_workspaces,
-            migration,
-            UPLOAD_LOCK_WAIT,
-            true,
-            None,
-            &MigrationGuard::from_environment(),
+            OpenOptions {
+                open_workspaces_wait: open_workspaces,
+                migration_wait: migration,
+                ..OpenOptions::new(&guard)
+            },
         )
     }
 
@@ -1069,43 +1081,29 @@ impl Workspace {
         upload_lock: Duration,
         observer: &dyn Fn(UpgradeState),
     ) -> Result<Self, Error> {
+        let guard = MigrationGuard::from_environment();
         Self::open_within(
             path.as_ref(),
-            open_workspaces,
-            migration,
-            upload_lock,
-            true,
-            Some(observer),
-            &MigrationGuard::from_environment(),
+            OpenOptions {
+                open_workspaces_wait: open_workspaces,
+                migration_wait: migration,
+                upload_lock_wait: upload_lock,
+                observer: Some(observer),
+                ..OpenOptions::new(&guard)
+            },
         )
     }
 
-    fn open_within(
-        path: &Path,
-        open_workspaces_wait: Duration,
-        migration_wait: Duration,
-        upload_lock_wait: Duration,
-        create: bool,
-        observer: Option<&dyn Fn(UpgradeState)>,
-        migration_guard: &MigrationGuard,
-    ) -> Result<Self, Error> {
+    fn open_within(path: &Path, options: OpenOptions<'_>) -> Result<Self, Error> {
         let started = Instant::now();
         let mut trace = OpenTrace::default();
-        let result = Self::open_within_trace(
-            path,
-            open_workspaces_wait,
-            migration_wait,
-            upload_lock_wait,
-            create,
-            observer,
-            migration_guard,
-            &mut trace,
-        );
+        let has_observer = options.observer.is_some();
+        let result = Self::open_within_trace(path, options, &mut trace);
         trace.finish_waits();
         let total_ms = elapsed_ms(started);
         match &result {
             Ok(_) => {
-                if trace.emit_info(observer.is_some()) {
+                if trace.emit_info(has_observer) {
                     tracing::info!(
                         elapsed_ms = total_ms,
                         upgraded = trace.upgraded,
@@ -1125,7 +1123,7 @@ impl Workspace {
                 }
             }
             Err(error) => {
-                if trace.emit_info(observer.is_some()) {
+                if trace.emit_info(has_observer) {
                     tracing::warn!(
                         elapsed_ms = total_ms,
                         upgraded = trace.upgraded,
@@ -1149,17 +1147,19 @@ impl Workspace {
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn open_within_trace(
         path: &Path,
-        open_workspaces_wait: Duration,
-        migration_wait: Duration,
-        upload_lock_wait: Duration,
-        create: bool,
-        observer: Option<&dyn Fn(UpgradeState)>,
-        migration_guard: &MigrationGuard,
+        options: OpenOptions<'_>,
         trace: &mut OpenTrace,
     ) -> Result<Self, Error> {
+        let OpenOptions {
+            open_workspaces_wait,
+            migration_wait,
+            upload_lock_wait,
+            create,
+            observer,
+            migration_guard,
+        } = options;
         // The observer hears each change once, and is told when the open is done if it heard anything.
         let last = std::cell::Cell::new(None);
         let tell = |state| {

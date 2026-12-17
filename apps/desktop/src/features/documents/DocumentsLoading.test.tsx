@@ -269,7 +269,9 @@ it("keeps one Tab stop when a focused Document also enters Finished work", async
     finished: 1,
   });
   const { container, signal } = renderDocuments();
-  const currentRow = await screen.findByRole("button", { name: moving.heading });
+  const currentRow = await screen.findByRole("button", {
+    name: moving.heading,
+  });
   fireEvent.pointerEnter(
     container.querySelector(".documents-list-body") as Element,
   );
@@ -427,9 +429,12 @@ it("waits 300 ms before showing Documents loading or search status and withholds
   const search = later<{ id: string; heading: string; snippet: string }[]>();
   vi.mocked(documents.search).mockReturnValue(search.promise);
   fireEvent.click(screen.getByRole("button", { name: "Search Documents" }));
-  fireEvent.change(screen.getByRole("searchbox", { name: "Search Documents" }), {
-    target: { value: "sync" },
-  });
+  fireEvent.change(
+    screen.getByRole("searchbox", { name: "Search Documents" }),
+    {
+      target: { value: "sync" },
+    },
+  );
 
   act(() => vi.advanceTimersByTime(299));
   expect(screen.queryByText("Searching Documents…")).toBeNull();

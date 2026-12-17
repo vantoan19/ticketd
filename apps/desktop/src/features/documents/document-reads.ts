@@ -59,9 +59,7 @@ function joinDocumentPages<T extends DocumentSummary>(
 ): T[] {
   return [
     ...new Map(
-      pages.flatMap(({ rows }) =>
-        rows.map((row) => [row.id, row] as const),
-      ),
+      pages.flatMap(({ rows }) => rows.map((row) => [row.id, row] as const)),
     ).values(),
   ];
 }
@@ -113,10 +111,7 @@ const all = pagedRead({
 const workGroup = pagedRead({
   key: "documents-work-group",
   call: ({ group, includeSupport, tagFilter }: WorkGroupArgs, offset) =>
-    documentPageAt(
-      documents[group](offset, includeSupport, tagFilter),
-      offset,
-    ),
+    documentPageAt(documents[group](offset, includeSupport, tagFilter), offset),
   next: (page: DocumentPage) => page.nextOffset,
   join: joinDocumentPages,
   failure: ({ group }) =>

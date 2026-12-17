@@ -31,8 +31,7 @@ export const plansRead = read({
 });
 
 export type TicketListArgs =
-  | { trash: true }
-  | { trash: false; filter: FindFilter };
+  { trash: true } | { trash: false; filter: FindFilter };
 
 type TicketPage = {
   rows: Ticket[];

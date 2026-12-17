@@ -12,9 +12,11 @@ import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WaitingGate } from "@/components/ui/waiting";
 import { storageName } from "@/features/sync/storage-name";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import { formatTime } from "@/lib/format";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   describeFailure,
   type FailureDescription,
@@ -267,13 +269,23 @@ export function RecordHistory({
     (a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp),
   );
   const chosen = versions.find((entry) => same(entry, selected));
+  const waitingHistory = useWaitingDelay(
+    !loaded && !error,
+    `${kind}:${id}:${remote}:${readAttempt}`,
+  );
+  const waitingDetail = useWaitingDelay(
+    Boolean(chosen && (!detail || !same(detail.version, chosen)) && !error),
+    chosen ? `${chosen.source}:${chosen.id}` : null,
+  );
   const noun = kind === "ticket" ? "ticket" : "Document";
   const blockedReason = !loaded
     ? error
       ? ""
-      : fromStorage
-        ? `Loading versions from ${storage.full}…`
-        : "Loading versions…"
+      : waitingHistory
+        ? fromStorage
+          ? `Loading versions from ${storage.full}…`
+          : "Loading versions…"
+        : ""
     : versions.length === 0
       ? "Nothing to restore yet"
       : !chosen
@@ -310,7 +322,7 @@ export function RecordHistory({
       <div className="sync-history">
         {!loaded ? (
           !error && (
-            <>
+            <WaitingGate when={waitingHistory}>
               <div
                 className="sync-history-list"
                 role="status"
@@ -330,7 +342,7 @@ export function RecordHistory({
                 </div>
               </div>
               <div className="sync-history-detail" />
-            </>
+            </WaitingGate>
           )
         ) : versions.length === 0 ? (
           <div className="sync-history-empty">
@@ -407,7 +419,9 @@ export function RecordHistory({
               {!chosen ? (
                 <p>This is the {noun} as it is now.</p>
               ) : !detail || !same(detail.version, chosen) ? (
-                <p role="status">Loading this version…</p>
+                <WaitingGate when={waitingDetail}>
+                  <p role="status">Loading this version…</p>
+                </WaitingGate>
               ) : detail.fields.length === 0 ? (
                 <p>This version is the same as the current one.</p>
               ) : (

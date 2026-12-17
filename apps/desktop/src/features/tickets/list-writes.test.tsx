@@ -494,9 +494,9 @@ test("source reads use workspace changes, retain the last answer, and can be ret
   const retry = await screen.findByRole("button", {
     name: "Retry GitHub read",
   });
-  expect(
-    screen.getByLabelText("GitHub repository login").textContent,
-  ).toBe("octo");
+  expect(screen.getByLabelText("GitHub repository login").textContent).toBe(
+    "octo",
+  );
   failed = false;
   repositories = savedRepos("work");
   fireEvent.click(retry);
@@ -564,9 +564,9 @@ test("writes and workspace changes never wait on GitHub readiness, and readiness
   expect(screen.getByLabelText("configured sources").textContent).toBe(
     "github",
   );
-  expect(
-    screen.getByLabelText("GitHub repository login").textContent,
-  ).toBe("octo");
+  expect(screen.getByLabelText("GitHub repository login").textContent).toBe(
+    "octo",
+  );
 
   bridge.invoke.mockImplementation(async (command: string, args) => {
     if (command === "list_sources") return [githubSource];

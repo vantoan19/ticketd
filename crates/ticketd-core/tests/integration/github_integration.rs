@@ -368,7 +368,11 @@ fn saved_repositories_read_returns_local_state_without_checking_hosts() {
     let path = directory.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&path).unwrap();
     let web = workspace
-        .create_project_with_remote("Web", directory.path().to_str().unwrap(), Some("github.com/acme/web"))
+        .create_project_with_remote(
+            "Web",
+            directory.path().to_str().unwrap(),
+            Some("github.com/acme/web"),
+        )
         .unwrap();
     let api_dir = directory.path().join("api");
     std::fs::create_dir(&api_dir).unwrap();
@@ -403,7 +407,10 @@ fn saved_repositories_read_returns_local_state_without_checking_hosts() {
     let saved = workspace.github_saved_repositories().unwrap();
     assert_eq!(saved.id, "github");
     assert_eq!(saved.repositories.len(), 1);
-    assert_eq!(saved.repositories[0].rule.repository, "github.example.test/acme/api");
+    assert_eq!(
+        saved.repositories[0].rule.repository,
+        "github.example.test/acme/api"
+    );
     assert_eq!(saved.repositories[0].project_login.as_deref(), Some("bot"));
     assert_eq!(saved.project_sites_without_rules.len(), 1);
     assert_eq!(saved.project_sites_without_rules[0].project.id, web.id);

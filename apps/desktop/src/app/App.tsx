@@ -828,7 +828,11 @@ function AppContent() {
     !workspace.plansFailure &&
     (!infoRead ||
       (looksNew &&
-        !(workspace.listKnown && workspace.projectsKnown && workspace.plansKnown)));
+        !(
+          workspace.listKnown &&
+          workspace.projectsKnown &&
+          workspace.plansKnown
+        )));
   const goTo = (target: GoTo) => {
     if (target === "all" || target === "ready" || target === "trash") {
       scope(target);

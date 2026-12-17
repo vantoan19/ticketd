@@ -511,7 +511,9 @@ test("pending initial sync review read never flashes caught up before settling",
 });
 
 test("failed initial sync review read shows failure with Retry, never caught up, and recovers on Retry", async () => {
-  vi.mocked(syncReview.conflicts).mockRejectedValueOnce(new Error("sync offline"));
+  vi.mocked(syncReview.conflicts).mockRejectedValueOnce(
+    new Error("sync offline"),
+  );
   vi.mocked(syncReview.notices).mockResolvedValueOnce([]);
 
   open();

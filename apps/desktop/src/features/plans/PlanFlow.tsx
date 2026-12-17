@@ -21,6 +21,7 @@ import { graphMarkdownLink } from "@/lib/record-link";
 import { Appear, DrawnPath } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
+import { WaitingGate } from "@/components/ui/waiting";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { FlowPlace } from "@/features/tickets/tickets-place";
@@ -28,6 +29,7 @@ import type { PlanFlowSnapshot } from "@/lib/api/plans";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
+import { useWaitingDelay } from "@/lib/waiting";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { planFlowRead } from "./plan-reads";
 import { flowLinkPath, type FlowBox } from "./flow-model";
@@ -138,6 +140,7 @@ export function PlanFlow({
           : "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members.",
       }
     : read.failure;
+  const waiting = useWaitingDelay(!snapshot && !failure, id);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
   const selectedRef = useRef(selected);
@@ -329,9 +332,11 @@ export function PlanFlow({
               caption={`${captions[index]} · ${snapshot ? lane.length : "…"}`}
             >
               {!snapshot && !failure && (
-                <div className="plan-flow-placeholder">
-                  <Skeleton className="h-full w-full" />
-                </div>
+                <WaitingGate when={waiting}>
+                  <div className="plan-flow-placeholder">
+                    <Skeleton className="h-full w-full" />
+                  </div>
+                </WaitingGate>
               )}
               {lane.map((ticket, row) => (
                 <Appear
@@ -426,9 +431,11 @@ export function PlanFlow({
             </GraphFlowLane>
           ))}
           {!snapshot && !failure && (
-            <span role="status" className="sr-only">
-              Loading Flow…
-            </span>
+            <WaitingGate when={waiting}>
+              <span role="status" className="sr-only">
+                Loading Flow…
+              </span>
+            </WaitingGate>
           )}
           {!snapshot && failure && (
             <div className="plan-flow-notice">

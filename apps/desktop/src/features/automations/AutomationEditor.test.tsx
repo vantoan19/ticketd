@@ -14,6 +14,7 @@ import { AutomationsView } from "@/features/automations/AutomationsView";
 import type {
   Automation,
   AutomationAgent,
+  AutomationAgentSettings,
   AutomationDefinition,
   AutomationRun,
 } from "@/features/automations/client";
@@ -1179,4 +1180,57 @@ test("a new agent opened in the right-edge Sheet omits Delete and shows Cancel a
     "disabled",
     true,
   );
+});
+
+test("Loading agent settings waits 300 ms before appearing when creating an agent", async () => {
+  const steps = await openFirst([
+    automation({ steps: [runAgent("s1", null, null)] }),
+  ]);
+  fireEvent.click(
+    within(steps).getByRole("button", {
+      name: /^Run agent: Choose an agent, /,
+    }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Run agent" });
+
+  let resolveDefaults!: (settings: AutomationAgentSettings) => void;
+  const defaults = new Promise<AutomationAgentSettings>((resolve) => {
+    resolveDefaults = resolve;
+  });
+  const baseInvoke = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "automation_agent_defaults") return defaults;
+    return baseInvoke(command, args);
+  });
+
+  vi.useFakeTimers();
+  try {
+    fireEvent.keyDown(within(panel).getByRole("button", { name: "Agent" }), {
+      key: "Enter",
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: /New agent/ }));
+    const dialog = screen.getByRole("dialog", { name: "Agent" });
+    act(() => void vi.advanceTimersByTime(299));
+    expect(within(dialog).queryByText("Loading agent settings…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(within(dialog).getByText("Loading agent settings…")).toBeTruthy();
+
+    await act(async () => {
+      resolveDefaults({
+        name: "",
+        harness: "claude-code",
+        model: null,
+        instructions: "",
+        tools: TRIAGE.tools,
+        turn_limit: 40,
+        time_limit_minutes: 20,
+      });
+    });
+    expect(within(dialog).queryByText("Loading agent settings…")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

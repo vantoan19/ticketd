@@ -620,11 +620,19 @@ test("the open agent editor can retry a failed harness catalog load and choose a
   expect(failure.textContent).toContain("Couldn't load harness choices");
   expect(client.harnessCatalog).toHaveBeenCalledTimes(1);
 
-  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
-  expect(form.getByRole("status").textContent).toContain(
-    "Loading harness choices…",
-  );
-  await act(async () => finishRetry());
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+    act(() => void vi.advanceTimersByTime(299));
+    expect(form.queryByText("Loading harness choices…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(form.getByRole("status").textContent).toContain(
+      "Loading harness choices…",
+    );
+    await act(async () => finishRetry());
+  } finally {
+    vi.useRealTimers();
+  }
 
   expect(form.queryByRole("alert")).toBeNull();
   expect(form.getByRole("radio", { name: /Claude Code/ })).toBeTruthy();

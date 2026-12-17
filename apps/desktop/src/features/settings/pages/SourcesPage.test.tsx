@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -147,7 +148,9 @@ function open(
   sources: SourceStatus[] = [],
   onOpen: (id: string) => void = () => {},
   github: GithubIntegration | null = null,
-  extra?: Partial<ComponentProps<typeof SourceActivityContext.Provider>["value"]>,
+  extra?: Partial<
+    ComponentProps<typeof SourceActivityContext.Provider>["value"]
+  >,
 ) {
   render(
     <SourceActivityContext.Provider
@@ -357,4 +360,17 @@ test("GitHub readiness failure renders its alert with Retry while the sources ta
   expect(row(/^Linear/).getByText("Not connected")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(checkGithubReadiness).toHaveBeenCalledOnce();
+});
+
+test("Loading sources waits 300 ms before appearing", () => {
+  vi.useFakeTimers();
+  try {
+    open([], [], undefined, null, { catalogLoading: true });
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Loading sources…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByRole("status").textContent).toBe("Loading sources…");
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WaitingRegion } from "@/components/ui/waiting";
@@ -25,11 +31,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function Probe({
-  call,
-}: {
-  call: () => Promise<string[]>;
-}) {
+function Probe({ call }: { call: () => Promise<string[]> }) {
   const spec = read({ key: "probe", call, failure: "load items" });
   const state = useWaiting(useRead(spec, null));
   return (

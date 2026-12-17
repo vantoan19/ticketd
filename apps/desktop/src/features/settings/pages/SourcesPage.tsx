@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StatusLabel } from "@/components/ui/status-label";
 import { IconTile } from "@/components/ui/icon-tile";
+import { WaitingGate } from "@/components/ui/waiting";
 import type { StatusDotTone } from "@/components/ui/status-dot";
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
@@ -21,6 +22,7 @@ import {
 import { useSources } from "@/features/settings/sources/use-sources";
 import { useSourceActivity } from "@/features/tickets/source-activity";
 import { useNow } from "@/lib/use-now";
+import { useWaitingDelay } from "@/lib/waiting";
 import type { SavedSource, SourceEntry } from "@/lib/api/sources";
 import "@/features/settings/pages/sources-table.css";
 
@@ -72,6 +74,7 @@ export function SourcesPage({
   }, [opening, entries, onOpen]);
   const { sources: health } = useSourceActivity();
   const now = useNow();
+  const waiting = useWaitingDelay(loading);
   const projectEntry = projectSetup
     ? entries.find(
         ({ connector, next_id }) =>
@@ -116,7 +119,9 @@ export function SourcesPage({
         />
       )}
       {loading ? (
-        <p role="status">Loading sources…</p>
+        <WaitingGate when={waiting}>
+          <p role="status">Loading sources…</p>
+        </WaitingGate>
       ) : (
         <>
           {projectSetup && (

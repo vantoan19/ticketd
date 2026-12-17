@@ -23,7 +23,7 @@ function Skeleton({
     <div
       data-slot="skeleton"
       data-shape={shape}
-      data-immediate={immediate ?? waited ? "" : undefined}
+      data-immediate={(immediate ?? waited) ? "" : undefined}
       className={cn("ui-skeleton", className)}
       {...props}
     />

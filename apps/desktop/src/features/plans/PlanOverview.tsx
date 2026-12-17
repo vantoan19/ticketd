@@ -13,9 +13,11 @@ import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { WaitingGate } from "@/components/ui/waiting";
 import type { Project } from "@/lib/api/client";
 import { plansClient, type Plan } from "@/lib/api/plans";
 import { matchesShortcut } from "@/lib/shortcuts";
+import { useWaitingDelay } from "@/lib/waiting";
 import { useVisible } from "@/lib/workspace-reads";
 import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
 import { PlanTicketsRail } from "./PlanTicketsRail";
@@ -68,6 +70,7 @@ export function PlanOverview({
   onScroll?: (top: number) => void;
 }) {
   const { view, loadError, reload } = state;
+  const waitingPlan = useWaitingDelay(!view && !loadError, plan.id);
   const titleId = useId();
   const beside = Boolean(header);
   const layout = beside ? "navigator" : narrow ? "narrow" : "split";
@@ -180,14 +183,16 @@ export function PlanOverview({
                     {loadError ? (
                       <FailureState failure={loadError} onRetry={reload} />
                     ) : (
-                      <div
-                        className="plan-overview-loading"
-                        role="status"
-                        aria-label="Loading Plan"
-                      >
-                        <Skeleton className="h-4 w-3/4" />
-                        <Skeleton className="h-4 w-1/2" />
-                      </div>
+                      <WaitingGate when={waitingPlan}>
+                        <div
+                          className="plan-overview-loading"
+                          role="status"
+                          aria-label="Loading Plan"
+                        >
+                          <Skeleton className="h-4 w-3/4" />
+                          <Skeleton className="h-4 w-1/2" />
+                        </div>
+                      </WaitingGate>
                     )}
                   </>
                 )}

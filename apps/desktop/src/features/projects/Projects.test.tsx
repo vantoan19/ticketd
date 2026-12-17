@@ -956,7 +956,10 @@ test("waits 300 ms before showing project placeholders and never shows No projec
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const retry = vi.fn(async () => {});
-    const failure = describeFailure(new Error("database is busy"), "load Projects");
+    const failure = describeFailure(
+      new Error("database is busy"),
+      "load Projects",
+    );
     const { rerender } = render(
       <Projects
         {...props}
@@ -969,11 +972,15 @@ test("waits 300 ms before showing project placeholders and never shows No projec
     );
 
     act(() => void vi.advanceTimersByTime(299));
-    expect(screen.queryByRole("status", { name: "Loading projects" })).toBeNull();
+    expect(
+      screen.queryByRole("status", { name: "Loading projects" }),
+    ).toBeNull();
     expect(screen.queryByText("No projects yet")).toBeNull();
 
     act(() => void vi.advanceTimersByTime(1));
-    expect(screen.getByRole("status", { name: "Loading projects" })).toBeTruthy();
+    expect(
+      screen.getByRole("status", { name: "Loading projects" }),
+    ).toBeTruthy();
     expect(screen.queryByText("No projects yet")).toBeNull();
 
     rerender(

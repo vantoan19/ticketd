@@ -2,7 +2,10 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
-import { createMockChatClient, harnessStatus } from "@/features/chats/mock-client";
+import {
+  createMockChatClient,
+  harnessStatus,
+} from "@/features/chats/mock-client";
 import { harnessStanding, useHarnessStatus } from "./use-harnesses";
 
 afterEach(cleanup);
@@ -15,10 +18,14 @@ function HarnessProbe() {
     <div>
       <output aria-label="claude">{harnessStanding(claude).label}</output>
       <output aria-label="codex">{harnessStanding(codex).label}</output>
-      <output aria-label="codex-reason">{statusOf.reason("codex") ?? ""}</output>
+      <output aria-label="codex-reason">
+        {statusOf.reason("codex") ?? ""}
+      </output>
       {statusOf.failure && (
         <div role="alert">
-          <span>{statusOf.kept ? "Couldn't check again" : "Couldn't check"}</span>
+          <span>
+            {statusOf.kept ? "Couldn't check again" : "Couldn't check"}
+          </span>
           <button type="button" onClick={() => void statusOf.retry()}>
             Retry
           </button>

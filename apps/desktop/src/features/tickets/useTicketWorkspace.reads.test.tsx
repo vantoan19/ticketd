@@ -243,7 +243,12 @@ test("a ticket list read slower than 5 seconds completes and displays its ticket
   expect(screen.getByLabelText("query-error").textContent).toBe("false");
 });
 
-const listTicket = (id: string, reference: string, title: string, projectId: string | null) => ({
+const listTicket = (
+  id: string,
+  reference: string,
+  title: string,
+  projectId: string | null,
+) => ({
   id,
   reference,
   title,
@@ -274,10 +279,30 @@ const countTotals = (total: number) => ({
 test("switching Projects moves selection immediately, keeps old rows until 300ms without No tickets, clears sticky rows once answered, and reports failures without No tickets", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const signal = fakeChangeSignal();
-  const alphaProject = { id: "p1", name: "Alpha", path: "/work/alpha", paths: ["/work/alpha"] };
-  const betaProject = { id: "p2", name: "Beta", path: "/work/beta", paths: ["/work/beta"] };
-  const gammaProject = { id: "p3", name: "Gamma", path: "/work/gamma", paths: ["/work/gamma"] };
-  const deltaProject = { id: "p4", name: "Delta", path: "/work/delta", paths: ["/work/delta"] };
+  const alphaProject = {
+    id: "p1",
+    name: "Alpha",
+    path: "/work/alpha",
+    paths: ["/work/alpha"],
+  };
+  const betaProject = {
+    id: "p2",
+    name: "Beta",
+    path: "/work/beta",
+    paths: ["/work/beta"],
+  };
+  const gammaProject = {
+    id: "p3",
+    name: "Gamma",
+    path: "/work/gamma",
+    paths: ["/work/gamma"],
+  };
+  const deltaProject = {
+    id: "p4",
+    name: "Delta",
+    path: "/work/delta",
+    paths: ["/work/delta"],
+  };
   const alphaTicket = listTicket("t-a", "T-KQ1", "Alpha ticket", "p1");
   const gammaTicket = listTicket("t-g", "T-KQ2", "Gamma ticket", "p3");
 
@@ -295,7 +320,8 @@ test("switching Projects moves selection immediately, keeps old rows until 300ms
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
     const typed = args as { filter?: { project?: string | null } } | undefined;
     const project = typed?.filter?.project ?? null;
-    if (command === "list_projects") return [alphaProject, betaProject, gammaProject, deltaProject];
+    if (command === "list_projects")
+      return [alphaProject, betaProject, gammaProject, deltaProject];
     if (command === "find_tickets_with_updates") {
       if (project === "p1") {
         if (alphaMode === "deferred") return alphaList.promise;
@@ -385,7 +411,9 @@ test("switching Projects moves selection immediately, keeps old rows until 300ms
 
   // At 300ms: placeholders replace kept rows; still no empty state.
   act(() => vi.advanceTimersByTime(1));
-  expect(document.querySelectorAll('[aria-label="Loading tickets"] li').length).toBeGreaterThan(0);
+  expect(
+    document.querySelectorAll('[aria-label="Loading tickets"] li').length,
+  ).toBeGreaterThan(0);
   expect(screen.queryByText("Alpha ticket")).toBeNull();
   expect(screen.queryByText(/No tickets/)).toBeNull();
 
@@ -404,7 +432,9 @@ test("switching Projects moves selection immediately, keeps old rows until 300ms
   expect(document.querySelector('[aria-label="Loading tickets"]')).toBeNull();
   expect(screen.queryByText(/No tickets/)).toBeNull();
   act(() => vi.advanceTimersByTime(1));
-  expect(document.querySelectorAll('[aria-label="Loading tickets"] li').length).toBeGreaterThan(0);
+  expect(
+    document.querySelectorAll('[aria-label="Loading tickets"] li').length,
+  ).toBeGreaterThan(0);
 
   await act(async () => {
     gammaList.resolve([{ ticket: gammaTicket, latest_update: null }]);
@@ -459,8 +489,18 @@ test("waiting delay remains 300ms when reduced motion is enabled", async () => {
         removeEventListener: vi.fn(),
       }) as unknown as MediaQueryList,
   );
-  const alphaProject = { id: "p1", name: "Alpha", path: "/work/alpha", paths: ["/work/alpha"] };
-  const betaProject = { id: "p2", name: "Beta", path: "/work/beta", paths: ["/work/beta"] };
+  const alphaProject = {
+    id: "p1",
+    name: "Alpha",
+    path: "/work/alpha",
+    paths: ["/work/alpha"],
+  };
+  const betaProject = {
+    id: "p2",
+    name: "Beta",
+    path: "/work/beta",
+    paths: ["/work/beta"],
+  };
   const alphaTicket = listTicket("t-a", "T-KQ1", "Alpha ticket", "p1");
   const betaList = deferred<{ ticket: unknown; latest_update: null }[]>();
   const betaCounts = deferred<ReturnType<typeof countTotals>>();
@@ -518,7 +558,9 @@ test("waiting delay remains 300ms when reduced motion is enabled", async () => {
   expect(document.querySelector('[aria-label="Loading tickets"]')).toBeNull();
 
   act(() => vi.advanceTimersByTime(1));
-  expect(document.querySelectorAll('[aria-label="Loading tickets"] li').length).toBeGreaterThan(0);
+  expect(
+    document.querySelectorAll('[aria-label="Loading tickets"] li').length,
+  ).toBeGreaterThan(0);
   expect(screen.queryByText("Alpha ticket")).toBeNull();
 });
 
@@ -573,7 +615,12 @@ test("source health uses a declared read driven by source-refresh-activity inste
     }
     if (command === "list_projects") {
       return [
-        { id: "p1", name: "Alpha", path: "/work/alpha", paths: ["/work/alpha"] },
+        {
+          id: "p1",
+          name: "Alpha",
+          path: "/work/alpha",
+          paths: ["/work/alpha"],
+        },
         { id: "p2", name: "Beta", path: "/work/beta", paths: ["/work/beta"] },
       ];
     }
@@ -637,7 +684,9 @@ test("source health uses a declared read driven by source-refresh-activity inste
   // source-refresh-activity triggers a fresh source_health read when a refresh finishes.
   nextHealth = updatedHealth;
   await act(async () => {
-    emitActivity?.({ payload: { generation: 1, finished: 1, connections: {} } });
+    emitActivity?.({
+      payload: { generation: 1, finished: 1, connections: {} },
+    });
   });
   await waitFor(() => expect(healthCalls).toBe(2));
   await waitFor(() =>
@@ -659,7 +708,9 @@ test("source health uses a declared read driven by source-refresh-activity inste
   // Re-verifying credentials surfaces healthReadFailure on failure, then clears on success.
   fireEvent.click(screen.getByRole("button", { name: "Verify" }));
   await waitFor(() =>
-    expect(Number(screen.getByLabelText("health-failure").textContent)).toBeGreaterThan(0),
+    expect(
+      Number(screen.getByLabelText("health-failure").textContent),
+    ).toBeGreaterThan(0),
   );
 
   nextHealth = updatedHealth;
@@ -706,7 +757,8 @@ test("List jump to row 1,000 of 2,000 reads each page once, continues from loade
         .slice(filter.offset, filter.offset + filter.limit)
         .map((ticket) => ({
           ticket,
-          latest_update: ticket.reference === "T-KQ1000" ? progressUpdate : null,
+          latest_update:
+            ticket.reference === "T-KQ1000" ? progressUpdate : null,
         }));
       const bytes = JSON.stringify(slice).length;
       pageCalls.push({ offset: filter.offset, limit: filter.limit, bytes });
@@ -785,7 +837,9 @@ test("List jump to row 1,000 of 2,000 reads each page once, continues from loade
       active: true,
     });
     workspaceRef = workspace;
-    return <output aria-label="loaded-count">{workspace.tickets.length}</output>;
+    return (
+      <output aria-label="loaded-count">{workspace.tickets.length}</output>
+    );
   }
   await waitFor(() =>
     expect(screen.getByLabelText("loaded-count").textContent).toBe("50"),
@@ -830,7 +884,8 @@ test("switching scopes with keepPreviousData or stale cached pages during a jump
       null,
     ),
   );
-  const pendingAllPage0 = deferred<{ ticket: unknown; latest_update: null }[]>();
+  const pendingAllPage0 =
+    deferred<{ ticket: unknown; latest_update: null }[]>();
   const requestedOffsets: number[] = [];
 
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
@@ -891,7 +946,9 @@ test("switching scopes with keepPreviousData or stale cached pages during a jump
   await act(async () => {
     workspaceRef!.scope("ready");
   });
-  await waitFor(() => expect(screen.getByText("Target on page 3")).toBeTruthy());
+  await waitFor(() =>
+    expect(screen.getByText("Target on page 3")).toBeTruthy(),
+  );
 
   await act(async () => {
     workspaceRef!.jump("T-KQ5", false);
@@ -922,11 +979,19 @@ test("user filter changes, same-scope reset, or concurrent revision moves cancel
   };
   const page1Pending = deferred<{ ticket: unknown; latest_update: null }[]>();
   const showPending = deferred<typeof target>();
-  const metaPending = deferred<{ items: (typeof target)[]; omitted: boolean }>();
+  const metaPending = deferred<{
+    items: (typeof target)[];
+    omitted: boolean;
+  }>();
   let allTickets = Array.from({ length: 600 }, (_, index) =>
     index === 499
       ? target
-      : listTicket(`t-${index + 1}`, `T-KQ${index + 1}`, `Row ${index + 1}`, null),
+      : listTicket(
+          `t-${index + 1}`,
+          `T-KQ${index + 1}`,
+          `Row ${index + 1}`,
+          null,
+        ),
   );
   const places = memoryPlaces();
   const requestedOffsets: number[] = [];
@@ -982,7 +1047,9 @@ test("user filter changes, same-scope reset, or concurrent revision moves cancel
 
   await act(async () => {
     page1Pending.resolve(
-      allTickets.slice(50, 100).map((ticket) => ({ ticket, latest_update: null })),
+      allTickets
+        .slice(50, 100)
+        .map((ticket) => ({ ticket, latest_update: null })),
     );
   });
   expect(requestedOffsets.filter((offset) => offset === 100)).toHaveLength(0);
@@ -1021,11 +1088,7 @@ test("user filter changes, same-scope reset, or concurrent revision moves cancel
   expect(screen.getByLabelText("status-filter").textContent).toBe("Done");
 
   // Switching same scope afresh also cancels reveal; revision change moves target onto page 0 cleanly.
-  allTickets = [
-    target,
-    ...allTickets.slice(0, 499),
-    ...allTickets.slice(500),
-  ];
+  allTickets = [target, ...allTickets.slice(0, 499), ...allTickets.slice(500)];
   await act(async () => {
     workspaceRef!.setQuery("");
     workspaceRef!.setStatus("");
@@ -1059,42 +1122,51 @@ test("Board columns read once per visible column without List reads, defer hidde
     ];
     const plan = { id: "plan-1", name: "Launch", archived: false, purpose: "" };
 
-    bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
-      if (command === "list_plans") return [plan];
-      if (command === "find_tickets_with_updates") {
-        const { filter } = args as {
-          filter: { status: string | null; offset: number; limit: number };
-        };
-        listCalls.push({ status: filter.status, offset: filter.offset });
-        const matches = filter.status
-          ? boardRows.filter((item) => item.status === filter.status)
-          : boardRows;
-        return matches
-          .slice(filter.offset, filter.offset + filter.limit)
-          .map((ticket) => ({ ticket, latest_update: null }));
-      }
-      if (command === "count_tickets") {
-        const { filter } = args as { filter: { status: string | null } };
-        countCalls.push(filter.status);
-        const matches = filter.status
-          ? boardRows.filter((item) => item.status === filter.status)
-          : boardRows;
-        return {
-          total: matches.length,
-          todo: matches.filter((item) => item.status === "Todo").length,
-          in_progress: 0,
-          in_review: 0,
-          done: matches.filter((item) => item.status === "Done").length,
-          canceled: 0,
-          duplicate: 0,
-        };
-      }
-      if (command === "count_by_source") {
-        sourceCountCalls += 1;
-        return { total: boardRows.length, local: boardRows.length, github: 0 };
-      }
-      return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
-    });
+    bridge.invoke.mockImplementation(
+      async (command: string, args?: unknown) => {
+        if (command === "list_plans") return [plan];
+        if (command === "find_tickets_with_updates") {
+          const { filter } = args as {
+            filter: { status: string | null; offset: number; limit: number };
+          };
+          listCalls.push({ status: filter.status, offset: filter.offset });
+          const matches = filter.status
+            ? boardRows.filter((item) => item.status === filter.status)
+            : boardRows;
+          return matches
+            .slice(filter.offset, filter.offset + filter.limit)
+            .map((ticket) => ({ ticket, latest_update: null }));
+        }
+        if (command === "count_tickets") {
+          const { filter } = args as { filter: { status: string | null } };
+          countCalls.push(filter.status);
+          const matches = filter.status
+            ? boardRows.filter((item) => item.status === filter.status)
+            : boardRows;
+          return {
+            total: matches.length,
+            todo: matches.filter((item) => item.status === "Todo").length,
+            in_progress: 0,
+            in_review: 0,
+            done: matches.filter((item) => item.status === "Done").length,
+            canceled: 0,
+            duplicate: 0,
+          };
+        }
+        if (command === "count_by_source") {
+          sourceCountCalls += 1;
+          return {
+            total: boardRows.length,
+            local: boardRows.length,
+            github: 0,
+          };
+        }
+        return bridgeDefault(
+          command,
+          args as Parameters<typeof bridgeDefault>[1],
+        );
+      },
+    );
 
     let workspaceRef: ReturnType<typeof useTicketWorkspace> | null = null;
     function BoardHost({ active }: { active: boolean }) {
@@ -1194,7 +1266,12 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
   try {
     const signal = fakeChangeSignal();
     const todoRows = Array.from({ length: 200 }, (_, index) =>
-      listTicket(`t-${index + 1}`, `T-KQ${index + 1}`, `Card ${index + 1}`, null),
+      listTicket(
+        `t-${index + 1}`,
+        `T-KQ${index + 1}`,
+        `Card ${index + 1}`,
+        null,
+      ),
     );
     const progressUpdate = {
       activity_id: "u-200",
@@ -1207,46 +1284,55 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
     const todoOffsets: number[] = [];
     const doneCountsCalls: number[] = [];
     let slowTodo = true;
-    const pendingSlowTodo = deferred<{ ticket: unknown; latest_update: null }[]>();
+    const pendingSlowTodo =
+      deferred<{ ticket: unknown; latest_update: null }[]>();
     let failTodoRefresh = false;
 
-    bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
-      if (command === "show_ticket") {
-        const { reference } = args as { reference: string };
-        return todoRows.find((item) => item.reference === reference) ?? todoRows[0];
-      }
-      if (command === "find_tickets_with_updates") {
-        const { filter } = args as {
-          filter: { status: string | null; offset: number; limit: number };
-        };
-        if (filter.status === "Todo") {
-          todoOffsets.push(filter.offset);
-          if (slowTodo && filter.offset === 0) return pendingSlowTodo.promise;
-          if (failTodoRefresh) throw new Error("Todo column busy");
-          return todoRows
-            .slice(filter.offset, filter.offset + filter.limit)
-            .map((ticket) => ({
-              ticket,
-              latest_update: ticket.reference === "T-KQ200" ? progressUpdate : null,
-            }));
+    bridge.invoke.mockImplementation(
+      async (command: string, args?: unknown) => {
+        if (command === "show_ticket") {
+          const { reference } = args as { reference: string };
+          return (
+            todoRows.find((item) => item.reference === reference) ?? todoRows[0]
+          );
         }
-        return [];
-      }
-      if (command === "count_tickets") {
-        const { filter } = args as { filter: { status: string | null } };
-        if (filter.status === "Done") doneCountsCalls.push(1);
-        return {
-          total: filter.status === "Todo" ? todoRows.length : 0,
-          todo: filter.status === "Todo" ? todoRows.length : 0,
-          in_progress: 0,
-          in_review: 0,
-          done: 0,
-          canceled: 0,
-          duplicate: 0,
-        };
-      }
-      return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
-    });
+        if (command === "find_tickets_with_updates") {
+          const { filter } = args as {
+            filter: { status: string | null; offset: number; limit: number };
+          };
+          if (filter.status === "Todo") {
+            todoOffsets.push(filter.offset);
+            if (slowTodo && filter.offset === 0) return pendingSlowTodo.promise;
+            if (failTodoRefresh) throw new Error("Todo column busy");
+            return todoRows
+              .slice(filter.offset, filter.offset + filter.limit)
+              .map((ticket) => ({
+                ticket,
+                latest_update:
+                  ticket.reference === "T-KQ200" ? progressUpdate : null,
+              }));
+          }
+          return [];
+        }
+        if (command === "count_tickets") {
+          const { filter } = args as { filter: { status: string | null } };
+          if (filter.status === "Done") doneCountsCalls.push(1);
+          return {
+            total: filter.status === "Todo" ? todoRows.length : 0,
+            todo: filter.status === "Todo" ? todoRows.length : 0,
+            in_progress: 0,
+            in_review: 0,
+            done: 0,
+            canceled: 0,
+            duplicate: 0,
+          };
+        }
+        return bridgeDefault(
+          command,
+          args as Parameters<typeof bridgeDefault>[1],
+        );
+      },
+    );
 
     let workspaceRef: ReturnType<typeof useTicketWorkspace> | null = null;
     function Host() {
@@ -1283,7 +1369,9 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
     slowTodo = false;
     await act(async () => {
       pendingSlowTodo.resolve(
-        todoRows.slice(0, 50).map((ticket) => ({ ticket, latest_update: null })),
+        todoRows
+          .slice(0, 50)
+          .map((ticket) => ({ ticket, latest_update: null })),
       );
     });
     expect(screen.getByLabelText("todo-count").textContent).toBe("50");
@@ -1311,7 +1399,9 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
 
     const doneCountBeforeRetry = doneCountsCalls.length;
     failTodoRefresh = false;
-    const todoCol = workspaceRef!.board.columns.find((c) => c.status === "Todo")!;
+    const todoCol = workspaceRef!.board.columns.find(
+      (c) => c.status === "Todo",
+    )!;
     await act(async () => {
       await todoCol.retry?.();
     });

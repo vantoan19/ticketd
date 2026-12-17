@@ -41,7 +41,7 @@ async function settled(view: { current: { columns: { loading: boolean }[] } }) {
 }
 
 it("the first read shows no card as news", async () => {
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
     wrapper: wrap(),
   });
   await settled(result);
@@ -50,7 +50,7 @@ it("the first read shows no card as news", async () => {
 
 it("a card added by a later refresh is fresh; a card that only moved is not", async () => {
   const signal = fakeChangeSignal();
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
     wrapper: wrap(signal),
   });
   await settled(result);
@@ -62,7 +62,7 @@ it("a card added by a later refresh is fresh; a card that only moved is not", as
 });
 
 it("a drop or status choice ends the news, so a moved card never re-enters", async () => {
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
     wrapper: wrap(),
   });
   await settled(result);
@@ -93,7 +93,7 @@ it("a card placed at once takes its slot in the column's order, not the top", as
     ticket(12),
     ticket(1),
   ];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
     wrapper: wrap(),
   });
   await settled(result);
@@ -113,7 +113,7 @@ it("a card placed at once takes its slot in the column's order, not the top", as
 
 it("the slot is the one the core confirms, so a refresh moves nothing", async () => {
   read.tickets = [ticket(10, "Done"), ticket(2, "Done"), ticket(5)];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
     wrapper: wrap(),
   });
   await settled(result);
@@ -130,7 +130,7 @@ it("the slot is the one the core confirms, so a refresh moves nothing", async ()
 
 it("putting a card back uses the place it was given", async () => {
   read.tickets = [ticket(10, "Done"), ticket(2, "Done"), ticket(5)];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
     wrapper: wrap(),
   });
   await settled(result);
@@ -148,7 +148,7 @@ it("a mixed-device move takes the core slot before confirmation and stays there"
   const older = { ...ticket(34, "Done"), reference: "T-BD34" };
   const moved = { ...ticket(36), reference: "T-ZZ900" };
   read.tickets = [newer, middle, older, moved];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
     wrapper: wrap(),
   });
   await settled(result);
@@ -171,7 +171,7 @@ it("older payloads without local order remain movable without guessing from refe
     ticket(2, "Done"),
     legacy,
   ];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0), {
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
     wrapper: wrap(),
   });
   await settled(result);

@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { LoaderCircle } from "lucide-react";
 import { FloatingPromptCard } from "@/components/ui/floating-prompt-card";
 import { Presence } from "@/components/ui/motion";
-import { Progress } from "@/components/ui/progress";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { DownloadProgress } from "./DownloadProgress";
 import { useUpdateNotice, type UpdatePromptAction } from "./update-state";
 
 /**
@@ -45,24 +44,11 @@ export function UpdatePrompt({
   }
 
   const description =
-    prompt === undefined ? undefined : prompt.progress === undefined ? (
-      prompt.description
-    ) : prompt.progress === null ? (
-      <span className="flex items-center gap-2">
-        <LoaderCircle
-          className="size-3.5 shrink-0 animate-spin"
-          aria-hidden="true"
-        />
-        <span>{prompt.description}</span>
-      </span>
-    ) : (
-      <span className="flex flex-col gap-1.5">
-        <span>{prompt.description}</span>
-        <span className="flex items-center gap-2">
-          <Progress aria-label="Download progress" value={prompt.progress} />
-          <span className="tabular-nums">{prompt.progress}%</span>
-        </span>
-      </span>
+    prompt === undefined ? undefined : (
+      <DownloadProgress
+        description={prompt.description}
+        progress={prompt.progress}
+      />
     );
 
   return (

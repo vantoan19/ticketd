@@ -12,6 +12,7 @@ import { client } from "@/lib/api/client";
 import { Ban, Circle } from "lucide-react";
 import { FailureState } from "@/components/ui/failure-alert";
 import { StatusIcon } from "./StatusIcon";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   describeFailure,
   type FailureDescription,
@@ -137,6 +138,7 @@ export function DraftBlockerPicker({
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const waiting = useWaitingDelay(loading && !failure, `${query}:${attempt}`);
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
@@ -182,7 +184,7 @@ export function DraftBlockerPicker({
               setAttempt((value) => value + 1);
             }}
           />
-        ) : loading ? (
+        ) : waiting ? (
           <span role="status">Searching blockers…</span>
         ) : undefined
       }

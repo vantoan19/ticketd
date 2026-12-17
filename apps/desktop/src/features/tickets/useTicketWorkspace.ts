@@ -232,7 +232,9 @@ export function useTicketWorkspace(
   const [plan, setPlanFilter] = useState("");
   const [status, setStatusFilter] = useState("");
   const [tags, setTagsFilter] = useState("");
-  const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>([]);
+  const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>(
+    [],
+  );
   const sharedVocabulary = useRead(ticketTagVocabularyRead, null).value;
   const tagVocabulary = useMemo(
     () => tagVocabularyForCollection(sharedVocabulary, "tickets"),
@@ -407,7 +409,7 @@ export function useTicketWorkspace(
   }, []);
   const clearReveal = cancelJump;
   const wrapFilterSetter = useCallback(
-    <S,>(setter: Dispatch<SetStateAction<S>>): Dispatch<SetStateAction<S>> =>
+    <S>(setter: Dispatch<SetStateAction<S>>): Dispatch<SetStateAction<S>> =>
       (next) => {
         cancelJump();
         setter(next);
@@ -483,17 +485,18 @@ export function useTicketWorkspace(
   const recall = useRef(0);
   const settling = useRef<string | null>(null);
   const scopeKey = ticketScopeKey(navigation);
-  const shownFilters: Filters = {
-    query,
-    plan,
-    status,
-    availability,
-    tags,
-    tagGroups: groupChoices,
-    family,
-    source,
-  };
-  filtersNow.current = shownFilters;
+  useLayoutEffect(() => {
+    filtersNow.current = {
+      query,
+      plan,
+      status,
+      availability,
+      tags,
+      tagGroups: groupChoices,
+      family,
+      source,
+    };
+  }, [query, plan, status, availability, tags, groupChoices, family, source]);
   // The place is written as the person works, while the workspace is on screen.
   // Leaving to the Inbox clears the open ticket without touching the place.
   useEffect(() => {
@@ -700,7 +703,9 @@ export function useTicketWorkspace(
   // Pages key their reads on this revision, which moves with every workspace change.
   const workspaceChange = useWorkspaceChange();
   const revision = workspaceChange;
-  revisionNow.current = revision;
+  useLayoutEffect(() => {
+    revisionNow.current = revision;
+  }, [revision]);
   // Only the scope's own fields matter to a fetch; depending on the object would
   // refetch whenever the same scope is chosen again.
   const scopeKind = navigation.kind;
@@ -735,12 +740,7 @@ export function useTicketWorkspace(
     active &&
     layout === "board" &&
     (!navigation.plan || planView === "tickets");
-  const board = useTicketBoard(
-    filterArgs,
-    boardActive,
-    workspaceChange,
-    boardLimits,
-  );
+  const board = useTicketBoard(filterArgs, boardActive, boardLimits);
   const retryBoardFailed = board.retryFailed;
   const loadMoreBoard = useRef(board.loadMore);
   useLayoutEffect(() => {
@@ -815,7 +815,11 @@ export function useTicketWorkspace(
           step(ticket.status);
         },
         () => {
-          if (current && jumpToken.current === token && revealing.current === reveal)
+          if (
+            current &&
+            jumpToken.current === token &&
+            revealing.current === reveal
+          )
             clearReveal();
         },
       );
@@ -1064,23 +1068,36 @@ export function useTicketWorkspace(
       : layout === "board"
         ? revealBoardCurrent
         : ticketListState.status === "ready" && ticketListState.current;
-  if (
-    reveal !== null &&
-    layout !== "board" &&
-    checkingFilters === 0 &&
-    revealCurrent &&
-    !ticketListState.loadingMore &&
-    !ticketListState.failure &&
-    !tickets.some((item) => item.reference === reveal)
-  ) {
+  useEffect(() => {
+    if (
+      reveal === null ||
+      layout === "board" ||
+      checkingFilters !== 0 ||
+      !revealCurrent ||
+      ticketListState.loadingMore ||
+      ticketListState.failure ||
+      tickets.some((item) => item.reference === reveal)
+    ) {
+      return;
+    }
     if (trash || !ticketListState.more) {
       clearReveal();
     } else if (pages <= loadedPages) {
-      setPages(loadedPages + 1);
+      ticketListState.showMore();
     }
-  }
-  const revealReady =
-    reveal !== null && checkingFilters === 0 && revealCurrent;
+  }, [
+    reveal,
+    layout,
+    checkingFilters,
+    revealCurrent,
+    ticketListState,
+    tickets,
+    trash,
+    pages,
+    loadedPages,
+    clearReveal,
+  ]);
+  const revealReady = reveal !== null && checkingFilters === 0 && revealCurrent;
   const readSourceHealth = useCallback(
     (verified?: { connection: string; account: string }) => {
       const request = ++healthRead.current;
@@ -1203,7 +1220,8 @@ export function useTicketWorkspace(
         updateRead(
           projectsRead,
           undefined,
-          (items) => items.map((item) => (item.id === updated.id ? updated : item)),
+          (items) =>
+            items.map((item) => (item.id === updated.id ? updated : item)),
           EMPTY_PROJECTS,
         ),
       );
@@ -1259,7 +1277,11 @@ export function useTicketWorkspace(
     const next = tickets[selectedIndex + direction];
     if (next) {
       setSelected(next.reference);
-    } else if (direction === 1 && layout !== "board" && tickets.length < total) {
+    } else if (
+      direction === 1 &&
+      layout !== "board" &&
+      tickets.length < total
+    ) {
       // The position stays put (and Next keeps focus) while more load.
       setPendingNext(selectedIndex + 1);
       showMore();

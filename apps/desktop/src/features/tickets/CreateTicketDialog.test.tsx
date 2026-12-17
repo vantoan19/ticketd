@@ -2,6 +2,7 @@ import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import { useRef, useState } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -765,4 +766,36 @@ test("existing tags are offered in the list and stay there with a check", async 
   expect(
     screen.getByRole("option", { name: "alpha" }).getAttribute("aria-checked"),
   ).toBe("true");
+});
+
+test("Searching blockers waits 300 ms before appearing in DraftBlockerPicker", async () => {
+  vi.useFakeTimers();
+  try {
+    let resolveSearch!: (items: never[]) => void;
+    const base = answers.invoke.getMockImplementation()!;
+    answers.invoke.mockImplementation(async (command, args) => {
+      if (command === "search_tickets")
+        return new Promise((resolve) => {
+          resolveSearch = resolve;
+        });
+      return base(command, args);
+    });
+    render(<Harness create={vi.fn()} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Blocked by: none" }));
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Searching blockers…")).toBeNull();
+    expect(screen.queryByText("No matches")).toBeNull();
+
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByText("Searching blockers…")).toBeTruthy();
+
+    await act(async () => resolveSearch([]));
+    expect(screen.queryByText("Searching blockers…")).toBeNull();
+    expect(screen.getByText("No matches")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });

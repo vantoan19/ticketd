@@ -376,7 +376,8 @@ mod tests {
             snapshot
                 .hosts
                 .iter()
-                .all(|host| host.state == GithubReadiness::Connected && host.login.as_deref() == Some("octo"))
+                .all(|host| host.state == GithubReadiness::Connected
+                    && host.login.as_deref() == Some("octo"))
         );
 
         let cached = check_github_readiness(&mut workspace, &engine, &readiness, false).unwrap();

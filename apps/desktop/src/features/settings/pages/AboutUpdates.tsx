@@ -1,8 +1,7 @@
 import { useId, useState } from "react";
-import { Download, LoaderCircle, RefreshCw, RotateCw } from "lucide-react";
+import { Download, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { Progress } from "@/components/ui/progress";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -12,6 +11,7 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { updateClient } from "@/features/updates/client";
+import { DownloadProgress } from "@/features/updates/DownloadProgress";
 import {
   initialUpdateState,
   useUpdates,
@@ -196,28 +196,12 @@ export function AboutUpdates() {
                 {state.status === "ready" && <StatusDot tone="unread" />}
                 <span>{title}</span>
               </div>
-              {state.status === "downloading" && state.percent === null ? (
-                <div className="flex items-center gap-2">
-                  <LoaderCircle
-                    className="size-3.5 shrink-0 animate-spin"
-                    aria-hidden="true"
-                  />
-                  <span>{description}</span>
-                </div>
-              ) : (
-                <>
-                  <div>{description}</div>
-                  {state.status === "downloading" && state.percent !== null && (
-                    <div className="mt-1 flex items-center gap-2">
-                      <Progress
-                        aria-label="Download progress"
-                        value={state.percent}
-                      />
-                      <span className="tabular-nums">{state.percent}%</span>
-                    </div>
-                  )}
-                </>
-              )}
+              <DownloadProgress
+                description={description}
+                progress={
+                  state.status === "downloading" ? state.percent : undefined
+                }
+              />
             </div>
             {state.status !== "manual_install" && release}
           </div>

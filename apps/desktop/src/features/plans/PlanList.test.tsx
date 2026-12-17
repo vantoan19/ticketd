@@ -333,45 +333,64 @@ test("Plans first sort reviews then the newest change, and keep their positions 
 });
 
 test("Plan row loading shows progress once ready and a failed refresh keeps the last read", async () => {
-  let fail = false;
-  let resolveSummary: (value: unknown) => void = () => {};
-  const loaded = new Promise((resolve) => {
-    resolveSummary = resolve;
-  });
-  bridge.invoke.mockImplementation(async (command: string) => {
-    if (command === "show_plan") {
-      if (fail) throw { code: "failed", message: "Plan summary unavailable" };
-      return loaded;
-    }
-    return null;
-  });
-  const plans = [launch];
-  const signal = fakeChangeSignal();
-  const page = list(false, plans, {}, signal);
-  expect(screen.getByRole("status", { name: "Loading Plans" })).toBeTruthy();
-  resolveSummary({
-    plan: launch,
-    counts: { ...emptyCounts, in_review: 1 },
-    members: [],
-    work_summary: summary,
-  });
-  await screen.findByText("1 in review");
-  fail = true;
-  act(() => signal.change());
-  await screen.findByText("Couldn't load Plan details.");
-  expect(screen.getByText("1 in review")).toBeTruthy();
-  expect(screen.getByText("0 of 1")).toBeTruthy();
-  const failedReads = bridge.invoke.mock.calls.length;
-  page.rerender(plansPage(false, plans, {}, signal, true));
-  page.rerender(plansPage(false, plans, {}, signal));
-  await act(async () => {});
-  expect(bridge.invoke).toHaveBeenCalledTimes(failedReads);
+  vi.useFakeTimers();
+  try {
+    let fail = false;
+    let resolveSummary: (value: unknown) => void = () => {};
+    const loaded = new Promise((resolve) => {
+      resolveSummary = resolve;
+    });
+    bridge.invoke.mockImplementation(async (command: string) => {
+      if (command === "show_plan") {
+        if (fail) throw { code: "failed", message: "Plan summary unavailable" };
+        return loaded;
+      }
+      return null;
+    });
+    const plans = [launch];
+    const signal = fakeChangeSignal();
+    const page = list(false, plans, {}, signal);
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByRole("status", { name: "Loading Plans" })).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    const loadingPlans = screen.getByRole("status", { name: "Loading Plans" });
+    expect(
+      [...loadingPlans.querySelectorAll('[data-slot="skeleton"]')].every((el) =>
+        el.hasAttribute("data-immediate"),
+      ),
+    ).toBe(true);
 
-  fail = false;
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() =>
-    expect(screen.queryByText("Couldn't load Plan details.")).toBeNull(),
-  );
+    await act(async () => {
+      resolveSummary({
+        plan: launch,
+        counts: { ...emptyCounts, in_review: 1 },
+        members: [],
+        work_summary: summary,
+      });
+    });
+    expect(screen.getByText("1 in review")).toBeTruthy();
+    fail = true;
+    await act(async () => {
+      signal.change();
+    });
+    expect(screen.getByText("Couldn't load Plan details.")).toBeTruthy();
+    expect(screen.getByText("1 in review")).toBeTruthy();
+    expect(screen.getByText("0 of 1")).toBeTruthy();
+    const failedReads = bridge.invoke.mock.calls.length;
+    page.rerender(plansPage(false, plans, {}, signal, true));
+    page.rerender(plansPage(false, plans, {}, signal));
+    await act(async () => {});
+    expect(bridge.invoke).toHaveBeenCalledTimes(failedReads);
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText("Couldn't load Plan details.")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a failed Plan row preserves the other row's counts and retry only rereads the failure", async () => {

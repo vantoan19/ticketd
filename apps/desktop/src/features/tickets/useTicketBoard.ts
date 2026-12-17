@@ -434,12 +434,8 @@ function applyColumnPatches(
 export function useTicketBoard(
   filter: FindFilter,
   active: boolean,
-  ...rest: [
-    refreshTick?: number,
-    desiredLimits?: () => Record<string, number> | undefined,
-  ]
+  desiredLimits?: () => Record<string, number> | undefined,
 ) {
-  const desiredLimits = rest[1];
   // List pagination is deliberately absent: each column owns its own extent.
   const key = JSON.stringify({ ...filter, offset: 0, limit: PAGE_SIZE });
   const requestFilter = useMemo<FindFilter>(
@@ -448,12 +444,42 @@ export function useTicketBoard(
   );
 
   // Fixed six status columns in display order for unconditional hook order.
-  const col0 = useBoardColumnRead(ticketStatuses[0], requestFilter, active, desiredLimits);
-  const col1 = useBoardColumnRead(ticketStatuses[1], requestFilter, active, desiredLimits);
-  const col2 = useBoardColumnRead(ticketStatuses[2], requestFilter, active, desiredLimits);
-  const col3 = useBoardColumnRead(ticketStatuses[3], requestFilter, active, desiredLimits);
-  const col4 = useBoardColumnRead(ticketStatuses[4], requestFilter, active, desiredLimits);
-  const col5 = useBoardColumnRead(ticketStatuses[5], requestFilter, active, desiredLimits);
+  const col0 = useBoardColumnRead(
+    ticketStatuses[0],
+    requestFilter,
+    active,
+    desiredLimits,
+  );
+  const col1 = useBoardColumnRead(
+    ticketStatuses[1],
+    requestFilter,
+    active,
+    desiredLimits,
+  );
+  const col2 = useBoardColumnRead(
+    ticketStatuses[2],
+    requestFilter,
+    active,
+    desiredLimits,
+  );
+  const col3 = useBoardColumnRead(
+    ticketStatuses[3],
+    requestFilter,
+    active,
+    desiredLimits,
+  );
+  const col4 = useBoardColumnRead(
+    ticketStatuses[4],
+    requestFilter,
+    active,
+    desiredLimits,
+  );
+  const col5 = useBoardColumnRead(
+    ticketStatuses[5],
+    requestFilter,
+    active,
+    desiredLimits,
+  );
   const rawColumns = useMemo(
     () => [col0, col1, col2, col3, col4, col5],
     [col0, col1, col2, col3, col4, col5],
@@ -543,7 +569,8 @@ export function useTicketBoard(
           offset,
           limit: PAGE_SIZE,
         });
-        if (page.some((item) => item.reference === ticket.reference)) return true;
+        if (page.some((item) => item.reference === ticket.reference))
+          return true;
         if (page.length < PAGE_SIZE) return false;
       }
     },

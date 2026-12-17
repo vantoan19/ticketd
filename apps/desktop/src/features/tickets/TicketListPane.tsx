@@ -214,8 +214,7 @@ function TicketListBody({
     project: navigation.project,
     plan: navigation.plan,
     readyView: navigation.kind === "ready",
-    singleStatus:
-      navigation.kind === "ready" || navigation.kind === "progress",
+    singleStatus: navigation.kind === "ready" || navigation.kind === "progress",
   });
   if (
     !waiting &&

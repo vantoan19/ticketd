@@ -186,21 +186,18 @@ function isTargetVisibleIn(
     targetRect.height <= bounds.bottom - bounds.top
       ? targetRect.top >= bounds.top - 1 &&
         targetRect.bottom <= bounds.bottom + 1
-      : targetRect.top >= bounds.top - 1 &&
-        targetRect.top < bounds.bottom - 1;
+      : targetRect.top >= bounds.top - 1 && targetRect.top < bounds.bottom - 1;
   if (!verticalOk) return false;
   if (
     inline &&
     scroller.clientWidth > 0 &&
     scroller.scrollWidth > scroller.clientWidth + 1
   ) {
-    return (
-      targetRect.width <= bounds.right - bounds.left
-        ? targetRect.left >= bounds.left - 1 &&
+    return targetRect.width <= bounds.right - bounds.left
+      ? targetRect.left >= bounds.left - 1 &&
           targetRect.right <= bounds.right + 1
-        : targetRect.left >= bounds.left - 1 &&
-          targetRect.left < bounds.right - 1
-    );
+      : targetRect.left >= bounds.left - 1 &&
+          targetRect.left < bounds.right - 1;
   }
   return true;
 }
@@ -275,8 +272,8 @@ export function revealAfterLayout({
   onDone: () => void;
   onCancel?: () => void;
 }): () => void {
-  const containers = scrollers.filter(
-    (node): node is HTMLElement => Boolean(node),
+  const containers = scrollers.filter((node): node is HTMLElement =>
+    Boolean(node),
   );
   const primary = containers[0];
   const initialRect = target.getBoundingClientRect();
@@ -379,7 +376,8 @@ export function revealAfterLayout({
     observer.observe(target);
     for (const scroller of containers) {
       observer.observe(scroller);
-      if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
+      if (scroller.firstElementChild)
+        observer.observe(scroller.firstElementChild);
     }
   }
 

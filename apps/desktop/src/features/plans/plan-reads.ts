@@ -70,12 +70,7 @@ export const planFeedRead = pagedRead({
   key: "plan-feed",
   call: async ({ planId, updatesOnly }: FeedArgs, offset) => ({
     offset,
-    rows: await plansClient.recordFeed(
-      planId,
-      FEED_PAGE,
-      offset,
-      updatesOnly,
-    ),
+    rows: await plansClient.recordFeed(planId, FEED_PAGE, offset, updatesOnly),
   }),
   next: (page: FeedPage) =>
     page.rows.length >= FEED_PAGE ? page.offset + FEED_PAGE : null,

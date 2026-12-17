@@ -360,15 +360,16 @@ export function TicketBoard({
     }
     prevUnfolded.current = next;
   }, [unfolded, workspace.board.columns, workspace, boardRef]);
-  const revealColumnStatus = revealColumn?.status ?? null;
-  const revealColumnFolded = revealColumn ? folded.has(revealColumn.status) : false;
+  const revealColumnFolded = revealColumn
+    ? folded.has(revealColumn.status)
+    : false;
   const revealCardId =
     visible && !empty && revealTarget && revealColumn && !revealColumnFolded
       ? (revealColumn.tickets.find((item) => item.reference === revealTarget)
           ?.id ?? null)
       : null;
   useEffect(() => {
-    if (!visible || empty || !revealTarget || !revealColumnStatus) return;
+    if (!visible || empty || !revealTarget) return;
     if (revealColumnFolded) return;
     if (!revealCardId) {
       const boardEl = boardRef.current;
@@ -376,7 +377,12 @@ export function TicketBoard({
       return watchManualScroll(
         [
           boardEl,
-          ...boardEl.querySelectorAll<HTMLElement>(".board-column-body"),
+          ...[...unfolded].flatMap((status) => {
+            const body = boardEl.querySelector<HTMLElement>(
+              `[data-board-status="${status}"] .board-column-body`,
+            );
+            return body ? [body] : [];
+          }),
         ],
         () => onRevealed?.(),
       );
@@ -387,7 +393,10 @@ export function TicketBoard({
     if (!card) return;
     return revealAfterLayout({
       target: card,
-      scrollers: [card.closest<HTMLElement>(".board-column-body"), boardRef.current],
+      scrollers: [
+        card.closest<HTMLElement>(".board-column-body"),
+        boardRef.current,
+      ],
       inline: true,
       onDone: () => onRevealed?.(),
       onCancel: () => onRevealed?.(),
@@ -396,9 +405,9 @@ export function TicketBoard({
     visible,
     empty,
     revealTarget,
-    revealColumnStatus,
     revealColumnFolded,
     revealCardId,
+    unfolded,
     boardRef,
     onRevealed,
   ]);

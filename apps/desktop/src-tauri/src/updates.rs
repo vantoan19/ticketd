@@ -205,14 +205,14 @@ impl<T> Session<T> {
         emit_snapshot(app, &snapshot);
     }
 
-    fn begin_check(&mut self, manual: bool) -> Option<u64> {
+    fn begin_check(&mut self, manual: bool) -> u64 {
         self.sequence += 1;
         self.check_manual = manual;
         if manual {
             self.dismissed_download = None;
             self.dismissed = None;
         }
-        Some(self.sequence)
+        self.sequence
     }
 
     fn promote_manual_check(&mut self) -> bool {
@@ -466,9 +466,7 @@ fn start_check(app: &AppHandle, manual: bool) {
         }
         return;
     }
-    let Some(sequence) = session.begin_check(manual) else {
-        return;
-    };
+    let sequence = session.begin_check(manual);
     let worker_app = app.clone();
     session.check = Some(tauri::async_runtime::spawn(async move {
         check(worker_app, sequence).await;
@@ -654,24 +652,14 @@ async fn check(app: AppHandle, sequence: u64) {
                             .lock()
                             .unwrap_or_else(|error| error.into_inner())
                             .on_chunk(chunk_length, content_length, std::time::Instant::now());
-                        if let Some(percent) = next {
-                            let mut session = updates.lock();
-                            if session.report_download_progress(sequence, percent) {
-                                session.publish(&app);
-                            }
-                        }
+                        report_and_publish_download_progress(&app, &updates, sequence, next);
                     },
                     || {
                         let next = progress
                             .lock()
                             .unwrap_or_else(|error| error.into_inner())
                             .finish();
-                        if let Some(percent) = next {
-                            let mut session = updates.lock();
-                            if session.report_download_progress(sequence, percent) {
-                                session.publish(&app);
-                            }
-                        }
+                        report_and_publish_download_progress(&app, &updates, sequence, next);
                     },
                 )
                 .await
@@ -704,6 +692,20 @@ async fn check(app: AppHandle, sequence: u64) {
         },
     };
     session.finish(&app, phase);
+}
+
+fn report_and_publish_download_progress(
+    app: &AppHandle,
+    updates: &Updates,
+    sequence: u64,
+    next: Option<Option<u8>>,
+) {
+    if let Some(percent) = next {
+        let mut session = updates.lock();
+        if session.report_download_progress(sequence, percent) {
+            session.publish(app);
+        }
+    }
 }
 
 // HTTP and feed errors can quote private proxy URLs or arbitrary server text.
@@ -1398,7 +1400,7 @@ mod tests {
 
         {
             let mut guard = session.lock().unwrap();
-            assert!(guard.begin_check(false).is_some());
+            assert_eq!(guard.begin_check(false), 1);
             assert_eq!(guard.sequence, 1);
             assert!(!guard.check_manual);
             let manual = guard.check_manual;

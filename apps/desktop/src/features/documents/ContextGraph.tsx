@@ -19,10 +19,7 @@ import { Reference } from "@/components/ui/reference";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { DependencyView } from "@/features/tickets/DependencyGraph";
-import {
-  type ContextGraph as Graph,
-  type Project,
-} from "@/lib/api/client";
+import { type ContextGraph as Graph, type Project } from "@/lib/api/client";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { Plan } from "@/lib/api/plans";
 import { useWorkspaceChange } from "@/lib/workspace-change";
@@ -145,7 +142,9 @@ export function ContextGraph({
     // An expansion or page whose item is no longer shown has nothing to expand.
     const shown = new Set(graph.nodes.map((node) => node.id));
     setExpandedIds((ids) =>
-      ids.every((id) => shown.has(id)) ? ids : ids.filter((id) => shown.has(id)),
+      ids.every((id) => shown.has(id))
+        ? ids
+        : ids.filter((id) => shown.has(id)),
     );
     setPages((items) =>
       items.every((item) => shown.has(item.anchor))
@@ -507,137 +506,143 @@ export function ContextGraph({
             </div>
           )}
           <div className="cgraph-body">
-          {view === "graph" ? (
-            active && (
-              <ContextGraphCanvas
-                key={layoutRun}
-                nodes={
-                  isolated
-                    ? []
-                    : (graph?.nodes ?? []).map((node) => ({
-                        id: node.id,
-                        label: nodeAriaLabel(node),
-                        ...cardParts(node),
-                        caption:
-                          node.kind === "ticket"
-                            ? stateLine(node)
-                            : cardParts(node).caption,
-                        kind: node.kind,
-                        status: statusOf(node),
-                      }))
-                }
-                edges={edges}
-                selected={selected}
-                positions={positions}
-                onPositions={(value) => {
-                  setLayoutError(null);
-                  setPositions(value);
-                }}
-                viewport={viewport}
-                onViewport={setViewport}
-                onSelect={setSelected}
-                onError={(details) => setLayoutError(layoutFailure(details))}
-                fit={fit}
-                centerOn={centerOn}
-                centerId={graph?.center}
-                loading={!graph}
-                onFitted={() => {
-                  setFit(false);
-                  setCenterOn(null);
-                }}
-                notice={
-                  layoutError ? (
-                    <FailureAlert
-                      size="compact"
-                      failure={layoutError}
-                      onRetry={() => {
-                        setLayoutError(null);
-                        setLayoutRun((value) => value + 1);
-                      }}
-                    />
-                  ) : (
-                    emptyNotice
-                  )
-                }
-                footnote={!isolated && status}
-                nodeMenu={(id) => {
-                  const node = nodeById.get(id);
-                  if (!node) return null;
-                  const shown = expandedIds.includes(id);
-                  return (
-                    <GraphNodeMenuRows
-                      open={{ onSelect: () => onOpen(node) }}
-                      {...(id !== graph?.center && {
-                        onCenter: () => focus(id),
-                        connections: {
-                          onSelect: () => setExpandedIds((ids) => [...ids, id]),
-                          ...((shown || room === 0) && {
-                            reason: shown
-                              ? "Its connections are shown."
-                              : "View limit reached; center on an item to explore further.",
-                          }),
-                        },
-                      })}
-                      {...nodeCopies(node)}
-                    />
-                  );
-                }}
-              />
-            )
-          ) : (
-            <div className="cgraph-scroll">
-              {graph && !isolated && <p className="cgraph-caption">{status}</p>}
-              {tooDense && (
-                <p className="cgraph-caption">
-                  Too many connections for a map. Focus on an item to see its
-                  own.
-                </p>
-              )}
-              {isolated && (
-                <div className="cgraph-list-empty">{emptyNotice}</div>
-              )}
-              {listGroups.map((group) => {
-                const limit = shownPerKind[group.key] ?? GROUP_PAGE;
-                return (
-                  <section
-                    key={group.key}
-                    className="cgraph-group"
-                    aria-label={group.title}
-                  >
-                    <h3>
-                      {group.title} <Count>{group.nodes.length}</Count>
-                    </h3>
-                    <ul className="cgraph-rows">
-                      {group.nodes.slice(0, limit).map((node) => (
-                        <li key={node.id}>
-                          <GraphItemRow
-                            node={node}
-                            current={selected === node.id}
-                            onSelect={() => setSelected(node.id)}
-                            onFocus={() => focus(node.id)}
-                          />
-                        </li>
-                      ))}
-                    </ul>
-                    {group.nodes.length > limit && (
-                      <Pager
-                        more={Math.min(GROUP_PAGE, group.nodes.length - limit)}
-                        noun={group.title}
-                        onMore={() =>
-                          setShownPerKind((value) => ({
-                            ...value,
-                            [group.key]: limit + GROUP_PAGE,
-                          }))
-                        }
+            {view === "graph" ? (
+              active && (
+                <ContextGraphCanvas
+                  key={layoutRun}
+                  nodes={
+                    isolated
+                      ? []
+                      : (graph?.nodes ?? []).map((node) => ({
+                          id: node.id,
+                          label: nodeAriaLabel(node),
+                          ...cardParts(node),
+                          caption:
+                            node.kind === "ticket"
+                              ? stateLine(node)
+                              : cardParts(node).caption,
+                          kind: node.kind,
+                          status: statusOf(node),
+                        }))
+                  }
+                  edges={edges}
+                  selected={selected}
+                  positions={positions}
+                  onPositions={(value) => {
+                    setLayoutError(null);
+                    setPositions(value);
+                  }}
+                  viewport={viewport}
+                  onViewport={setViewport}
+                  onSelect={setSelected}
+                  onError={(details) => setLayoutError(layoutFailure(details))}
+                  fit={fit}
+                  centerOn={centerOn}
+                  centerId={graph?.center}
+                  loading={!graph}
+                  onFitted={() => {
+                    setFit(false);
+                    setCenterOn(null);
+                  }}
+                  notice={
+                    layoutError ? (
+                      <FailureAlert
+                        size="compact"
+                        failure={layoutError}
+                        onRetry={() => {
+                          setLayoutError(null);
+                          setLayoutRun((value) => value + 1);
+                        }}
                       />
-                    )}
-                  </section>
-                );
-              })}
-            </div>
-          )}
-          {panel}
-        </div>
+                    ) : (
+                      emptyNotice
+                    )
+                  }
+                  footnote={!isolated && status}
+                  nodeMenu={(id) => {
+                    const node = nodeById.get(id);
+                    if (!node) return null;
+                    const shown = expandedIds.includes(id);
+                    return (
+                      <GraphNodeMenuRows
+                        open={{ onSelect: () => onOpen(node) }}
+                        {...(id !== graph?.center && {
+                          onCenter: () => focus(id),
+                          connections: {
+                            onSelect: () =>
+                              setExpandedIds((ids) => [...ids, id]),
+                            ...((shown || room === 0) && {
+                              reason: shown
+                                ? "Its connections are shown."
+                                : "View limit reached; center on an item to explore further.",
+                            }),
+                          },
+                        })}
+                        {...nodeCopies(node)}
+                      />
+                    );
+                  }}
+                />
+              )
+            ) : (
+              <div className="cgraph-scroll">
+                {graph && !isolated && (
+                  <p className="cgraph-caption">{status}</p>
+                )}
+                {tooDense && (
+                  <p className="cgraph-caption">
+                    Too many connections for a map. Focus on an item to see its
+                    own.
+                  </p>
+                )}
+                {isolated && (
+                  <div className="cgraph-list-empty">{emptyNotice}</div>
+                )}
+                {listGroups.map((group) => {
+                  const limit = shownPerKind[group.key] ?? GROUP_PAGE;
+                  return (
+                    <section
+                      key={group.key}
+                      className="cgraph-group"
+                      aria-label={group.title}
+                    >
+                      <h3>
+                        {group.title} <Count>{group.nodes.length}</Count>
+                      </h3>
+                      <ul className="cgraph-rows">
+                        {group.nodes.slice(0, limit).map((node) => (
+                          <li key={node.id}>
+                            <GraphItemRow
+                              node={node}
+                              current={selected === node.id}
+                              onSelect={() => setSelected(node.id)}
+                              onFocus={() => focus(node.id)}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                      {group.nodes.length > limit && (
+                        <Pager
+                          more={Math.min(
+                            GROUP_PAGE,
+                            group.nodes.length - limit,
+                          )}
+                          noun={group.title}
+                          onMore={() =>
+                            setShownPerKind((value) => ({
+                              ...value,
+                              [group.key]: limit + GROUP_PAGE,
+                            }))
+                          }
+                        />
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+            {panel}
+          </div>
         </>
       )}
     </section>

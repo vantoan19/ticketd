@@ -83,11 +83,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import {
-  documents,
-  type Document,
-  type DocumentSummary,
-} from "./api";
+import { documents, type Document, type DocumentSummary } from "./api";
 import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
 import { skip, updateRead, useRead, useWrote } from "@/lib/workspace-reads";
 import { useWaiting } from "@/lib/waiting";
@@ -358,7 +354,12 @@ export function Documents({
 
   const holdLiveChanges = active && (hovered || listFocused);
   const browsing = active && !showTrash && !searching;
-  const workRead = useDocumentWork(includeSupport, filter, browsing, holdLiveChanges);
+  const workRead = useDocumentWork(
+    includeSupport,
+    filter,
+    browsing,
+    holdLiveChanges,
+  );
   const pinsRead = useDocumentPins(filter, browsing, holdLiveChanges);
   const recentRead = useDocumentRecent(
     includeSupport,
@@ -1209,31 +1210,29 @@ export function Documents({
                 onRetry={() => void workWait.retry()}
               />
             )}
-            {work === null ? (
-              workWait.placeholder && (
-                <EmptyState
-                  size="inline"
-                  role="status"
-                  description="Loading Documents…"
-                />
-              )
-            ) : (
-              workWait.empty && (
-                <EmptyState
-                  icon={<FileText />}
-                  title={
-                    filter
-                      ? "No matching Documents"
-                      : emptyCopy("documents-all").title
-                  }
-                  description={
-                    filter
-                      ? "Change or clear a filter."
-                      : emptyCopy("documents-all").sentence
-                  }
-                />
-              )
-            )}
+            {work === null
+              ? workWait.placeholder && (
+                  <EmptyState
+                    size="inline"
+                    role="status"
+                    description="Loading Documents…"
+                  />
+                )
+              : workWait.empty && (
+                  <EmptyState
+                    icon={<FileText />}
+                    title={
+                      filter
+                        ? "No matching Documents"
+                        : emptyCopy("documents-all").title
+                    }
+                    description={
+                      filter
+                        ? "Change or clear a filter."
+                        : emptyCopy("documents-all").sentence
+                    }
+                  />
+                )}
           </>
         )}
         {groups.map(({ key, label, documents }) => {
@@ -1274,24 +1273,17 @@ export function Documents({
       </section>
     );
   const tagPinsMore = !showTrash && !searching && pinsRead.more;
-  const tagPageMore = showTrash
-    ? trashRead.more
+  const tagPageRead = showTrash
+    ? trashRead
     : searching
-      ? searchRead.more
+      ? searchRead
       : view === "recent"
         ? sorted
-          ? allRead.more
-          : recentRead.more
-        : false;
-  const tagPageLoadingMore = showTrash
-    ? trashRead.loadingMore
-    : searching
-      ? searchRead.loadingMore
-      : view === "recent"
-        ? sorted
-          ? allRead.loadingMore
-          : recentRead.loadingMore
-        : false;
+          ? allRead
+          : recentRead
+        : null;
+  const tagPageMore = tagPageRead?.more ?? false;
+  const tagPageLoadingMore = tagPageRead?.loadingMore ?? false;
   const tagCurrent = !showTrash && !searching && view === "current";
   const tagTotalPartial =
     tagPageMore ||
@@ -1377,16 +1369,11 @@ export function Documents({
           onMore={showMorePins}
         />
       )}
-      {tagPageMore && (
+      {tagPageMore && tagPageRead && (
         <Pager
           noun="Documents"
           loading={tagPageLoadingMore}
-          onMore={() => {
-            if (showTrash) void trashRead.showMore();
-            else if (searching) void searchRead.showMore();
-            else if (sorted) void allRead.showMore();
-            else void recentRead.showMore();
-          }}
+          onMore={() => void tagPageRead.showMore()}
         />
       )}
       {tagCurrent && work && work.finished > 0 && (
@@ -1479,6 +1466,63 @@ export function Documents({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+  const renderDocumentsBucket = (
+    sectionLabel: string,
+    emptyKey: "documents-all" | "documents-recent",
+    pagerNoun: string,
+    read: typeof allRead,
+    wait: typeof allWait,
+    items: DocumentSummary[],
+  ) => (
+    <section aria-label={sectionLabel}>
+      {recentHeading(items)}
+      {wait.failure && wait.value === undefined ? (
+        <FailureState
+          failure={wait.failure}
+          onRetry={() => void wait.retry()}
+        />
+      ) : (
+        <>
+          {wait.failure && (
+            <FailureAlert
+              size="compact"
+              failure={wait.failure}
+              onRetry={() => void wait.retry()}
+            />
+          )}
+          {wait.placeholder ? (
+            <EmptyState
+              size="inline"
+              role="status"
+              description="Loading Documents…"
+            />
+          ) : (
+            wait.empty && (
+              <EmptyState
+                icon={<FileText />}
+                title={
+                  filter ? "No matching Documents" : emptyCopy(emptyKey).title
+                }
+                description={
+                  filter
+                    ? "Change or clear a filter."
+                    : emptyCopy(emptyKey).sentence
+                }
+              />
+            )
+          )}
+          {list(unpinned(items))}
+          {read.more && (
+            <Pager
+              noun={pagerNoun}
+              loading={read.loadingMore}
+              onMore={() => void read.showMore()}
+            />
+          )}
+        </>
+      )}
+    </section>
   );
   return (
     // The page stays mounted while another is shown; its entrance (enter.ts)
@@ -1677,13 +1721,13 @@ export function Documents({
               />
             ) : (
               (tagSectionList ??
-                (activeBrowseWait.placeholder ? (
-                  <EmptyState
-                    size="inline"
-                    role="status"
-                    description="Loading Documents…"
-                  />
-                ) : null))
+              (activeBrowseWait.placeholder ? (
+                <EmptyState
+                  size="inline"
+                  role="status"
+                  description="Loading Documents…"
+                />
+              ) : null))
             )
           ) : showTrash ? (
             <section ref={trashList} aria-label="Trash">
@@ -1827,56 +1871,14 @@ export function Documents({
                       onRetry={() => void workWait.retry()}
                     />
                   )}
-                  <section aria-label="All Documents">
-                    {recentHeading(all)}
-                    {allWait.failure && allWait.value === undefined ? (
-                      <FailureState
-                        failure={allWait.failure}
-                        onRetry={() => void allWait.retry()}
-                      />
-                    ) : (
-                      <>
-                        {allWait.failure && (
-                          <FailureAlert
-                            size="compact"
-                            failure={allWait.failure}
-                            onRetry={() => void allWait.retry()}
-                          />
-                        )}
-                        {allWait.placeholder ? (
-                          <EmptyState
-                            size="inline"
-                            role="status"
-                            description="Loading Documents…"
-                          />
-                        ) : (
-                          allWait.empty && (
-                            <EmptyState
-                              icon={<FileText />}
-                              title={
-                                filter
-                                  ? "No matching Documents"
-                                  : emptyCopy("documents-all").title
-                              }
-                              description={
-                                filter
-                                  ? "Change or clear a filter."
-                                  : emptyCopy("documents-all").sentence
-                              }
-                            />
-                          )
-                        )}
-                        {list(unpinned(all))}
-                        {allRead.more && (
-                          <Pager
-                            noun="Documents"
-                            loading={allRead.loadingMore}
-                            onMore={() => void allRead.showMore()}
-                          />
-                        )}
-                      </>
-                    )}
-                  </section>
+                  {renderDocumentsBucket(
+                    "All Documents",
+                    "documents-all",
+                    "Documents",
+                    allRead,
+                    allWait,
+                    all,
+                  )}
                 </>
               ) : (
                 <>
@@ -1887,56 +1889,14 @@ export function Documents({
                       onRetry={() => void workWait.retry()}
                     />
                   )}
-                  <section aria-label="Recently opened">
-                    {recentHeading(recent)}
-                    {recentWait.failure && recentWait.value === undefined ? (
-                      <FailureState
-                        failure={recentWait.failure}
-                        onRetry={() => void recentWait.retry()}
-                      />
-                    ) : (
-                      <>
-                        {recentWait.failure && (
-                          <FailureAlert
-                            size="compact"
-                            failure={recentWait.failure}
-                            onRetry={() => void recentWait.retry()}
-                          />
-                        )}
-                        {recentWait.placeholder ? (
-                          <EmptyState
-                            size="inline"
-                            role="status"
-                            description="Loading Documents…"
-                          />
-                        ) : (
-                          recentWait.empty && (
-                            <EmptyState
-                              icon={<FileText />}
-                              title={
-                                filter
-                                  ? "No matching Documents"
-                                  : emptyCopy("documents-recent").title
-                              }
-                              description={
-                                filter
-                                  ? "Change or clear a filter."
-                                  : emptyCopy("documents-recent").sentence
-                              }
-                            />
-                          )
-                        )}
-                        {list(unpinned(recent))}
-                        {recentRead.more && (
-                          <Pager
-                            noun="recent Documents"
-                            loading={recentRead.loadingMore}
-                            onMore={() => void recentRead.showMore()}
-                          />
-                        )}
-                      </>
-                    )}
-                  </section>
+                  {renderDocumentsBucket(
+                    "Recently opened",
+                    "documents-recent",
+                    "recent Documents",
+                    recentRead,
+                    recentWait,
+                    recent,
+                  )}
                 </>
               )}
             </>

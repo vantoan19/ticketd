@@ -1,10 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { skip, usePagedRead, useRead } from "@/lib/workspace-reads";
-import {
-  FEED_PAGE,
-  planFeedRead,
-  planRecordRead,
-} from "../plan-reads";
+import { FEED_PAGE, planFeedRead, planRecordRead } from "../plan-reads";
 
 export { FEED_PAGE };
 
@@ -24,7 +20,9 @@ export function usePlanRecord(planId: string, active = true) {
   return {
     record: planId ? (result.value ?? null) : null,
     failure: planId ? result.failure : null,
-    loading: planId ? result.status === "loading" && result.value === undefined : false,
+    loading: planId
+      ? result.status === "loading" && result.value === undefined
+      : false,
     reload,
   };
 }
@@ -34,7 +32,11 @@ export function usePlanRecord(planId: string, active = true) {
  * Shares one entry per `(planId, updatesOnly)` so Plan Overview can start the
  * feed in the same tick as the Plan view and record.
  */
-export function usePlanFeed(planId: string, updatesOnly: boolean, active = true) {
+export function usePlanFeed(
+  planId: string,
+  updatesOnly: boolean,
+  active = true,
+) {
   const result = usePagedRead(
     planFeedRead,
     planId ? { planId, updatesOnly } : skip,
@@ -55,7 +57,9 @@ export function usePlanFeed(planId: string, updatesOnly: boolean, active = true)
   return {
     entries: planId ? (result.value ?? null) : null,
     failure: planId ? result.failure : null,
-    loading: planId ? result.status === "loading" && result.value === undefined : false,
+    loading: planId
+      ? result.status === "loading" && result.value === undefined
+      : false,
     more: planId ? result.more : false,
     loadingMore: planId ? result.loadingMore : false,
     showMore,

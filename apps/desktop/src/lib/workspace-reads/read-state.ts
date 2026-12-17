@@ -161,7 +161,7 @@ export function useKeepPreviousPlaceholder(
   keepPreviousData: boolean,
 ) {
   return useCallback(
-    <Data,>(
+    <Data>(
       previousData: Data | undefined,
       previousQuery: { queryKey: readonly unknown[] } | undefined,
     ): Data | undefined => {
@@ -179,6 +179,14 @@ export function useKeepPreviousPlaceholder(
         return undefined;
       return previousData;
     },
-    [keepPreviousData, skipped, lastReady, spec.kind, spec.key, reads, queryKey],
+    [
+      keepPreviousData,
+      skipped,
+      lastReady,
+      spec.kind,
+      spec.key,
+      reads,
+      queryKey,
+    ],
   );
 }

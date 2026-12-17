@@ -246,9 +246,10 @@ test("Quick Capture shortcut status waits 300 ms before showing Loading and neve
   );
   render(<KeyboardShortcutsPage />);
 
-  const row = screen
-    .getByText("Open Quick Capture")
-    .closest("[data-slot='settings-row']") ?? document.body;
+  const row =
+    screen
+      .getByText("Open Quick Capture")
+      .closest("[data-slot='settings-row']") ?? document.body;
   act(() => vi.advanceTimersByTime(299));
   expect(within(row as HTMLElement).queryByText("Loading…")).toBeNull();
   expect(within(row as HTMLElement).queryByText("Off")).toBeNull();

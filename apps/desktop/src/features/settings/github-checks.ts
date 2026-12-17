@@ -27,7 +27,9 @@ const IDLE: GithubChecks = {
 };
 
 export function createGithubChecksStore(
-  read: (force: boolean) => Promise<GithubReadinessSnapshot> = getGithubReadiness,
+  read: (
+    force: boolean,
+  ) => Promise<GithubReadinessSnapshot> = getGithubReadiness,
   { resetOnLastUnsubscribe = false }: { resetOnLastUnsubscribe?: boolean } = {},
 ) {
   let snapshot: GithubChecks = IDLE;
