@@ -360,7 +360,35 @@ fn keep_revision(
     Ok(kept.entry)
 }
 
+fn revision_snapshot_in_scope(
+    connection: &Connection,
+    id: &str,
+    revision_id: &str,
+) -> Result<Attachment, Error> {
+    let file = attachments::read_attachment(connection, id)?;
+    let revision = history(connection, &file)?
+        .into_iter()
+        .find(|revision| revision.entry.id == revision_id)
+        .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
+    revision.ensure_available()?;
+    Ok(revision.snapshot(file))
+}
+
 impl Workspace {
+    /// Recover pending uploads outside `read_scope` only when `id` is not yet recorded,
+    /// avoiding full-folder scans on recorded files while keeping `read_scope` read-only.
+    fn recover_uploads_if_unrecorded(&self, id: &str) -> Result<(), Error> {
+        let recorded: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if !recorded {
+            self.recover_uploads()?;
+        }
+        Ok(())
+    }
+
     /// Resolve a viewer byte target against the file's recorded history.
     pub(crate) fn attachment_content(&self, id: &str) -> Result<Attachment, Error> {
         if id.starts_with("ticketd://attachment/") {
@@ -373,8 +401,9 @@ impl Workspace {
     }
 
     pub fn attachment_history(&self, id: &str) -> Result<Vec<AttachmentRevision>, Error> {
+        self.recover_uploads_if_unrecorded(id)?;
         self.read(|_| {
-            let file = self.attachment(id)?;
+            let file = attachments::read_attachment(&self.connection, id)?;
             let mut history = merge::visible_history(&self.connection, &file)?;
             let now = Utc::now();
             // Report the deadline even if upkeep has not yet recorded expiry for sync.
@@ -386,8 +415,11 @@ impl Workspace {
     }
 
     pub fn attachment_revision_path(&self, id: &str, revision_id: &str) -> Result<PathBuf, Error> {
-        let snapshot = self.revision_snapshot(id, revision_id)?;
-        attachments::validate_attachment_bytes(&self.connection, &snapshot)
+        self.recover_uploads_if_unrecorded(id)?;
+        self.read(|_| {
+            let snapshot = revision_snapshot_in_scope(&self.connection, id, revision_id)?;
+            attachments::validate_attachment_bytes(&self.connection, &snapshot)
+        })
     }
 
     /// Keep a separate immutable payload without moving the file's current pointer.
@@ -415,15 +447,8 @@ impl Workspace {
         id: &str,
         revision_id: &str,
     ) -> Result<Attachment, Error> {
-        self.read(|_| {
-            let file = self.attachment(id)?;
-            let revision = history(&self.connection, &file)?
-                .into_iter()
-                .find(|revision| revision.entry.id == revision_id)
-                .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
-            revision.ensure_available()?;
-            Ok(revision.snapshot(file))
-        })
+        self.recover_uploads_if_unrecorded(id)?;
+        self.read(|_| revision_snapshot_in_scope(&self.connection, id, revision_id))
     }
 
     pub fn update_attachment_content(
