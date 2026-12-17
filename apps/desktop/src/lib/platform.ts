@@ -7,6 +7,11 @@ export function isMacPlatform(): boolean {
   return /mac|iphone|ipad/i.test(platformName());
 }
 
+/** Whether the desktop host is Windows. */
+export function isWindowsPlatform(): boolean {
+  return /^win/i.test(platformName());
+}
+
 /** The label for the platform's primary modifier key. */
 export function modifierKeyLabel(): string {
   return isMacPlatform() ? "⌘" : "Ctrl";

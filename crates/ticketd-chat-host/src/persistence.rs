@@ -285,7 +285,6 @@ pub(crate) struct Confirmation {
 struct State {
     draining: bool,
     drain_paused: bool,
-    #[cfg(windows)]
     drain_runtime: Option<tokio::runtime::Handle>,
     epoch: u64,
     recovering: bool,
@@ -332,7 +331,6 @@ impl Persistence {
             state: Mutex::new(State {
                 draining: false,
                 drain_paused: false,
-                #[cfg(windows)]
                 drain_runtime: None,
                 epoch: 0,
                 recovering: false,
@@ -462,11 +460,8 @@ impl Persistence {
         {
             let mut state = self.state();
             state.drain_paused = true;
-            #[cfg(windows)]
-            {
-                // The installer can cancel its handoff from a synchronous thread.
-                state.drain_runtime = Some(tokio::runtime::Handle::current());
-            }
+            // An installer handoff can cancel from a synchronous thread on any platform.
+            state.drain_runtime = Some(tokio::runtime::Handle::current());
         }
         let _ = self
             .active_drains
@@ -475,7 +470,6 @@ impl Persistence {
             .await;
     }
 
-    #[cfg(windows)]
     pub(crate) fn resume_drain(self: &Arc<Self>) {
         let mut state = self.state();
         state.drain_paused = false;
