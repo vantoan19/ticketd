@@ -1,7 +1,8 @@
 import { useId, useState } from "react";
-import { Download, RefreshCw, RotateCw } from "lucide-react";
+import { Download, LoaderCircle, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { Progress } from "@/components/ui/progress";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -61,6 +62,18 @@ export function AboutUpdates() {
     case "downloading":
       description = `Downloading and checking ticketd ${state.update.version}…`;
       checkLabel = "Downloading…";
+      checking = true;
+      break;
+    case "closing_chats":
+      title = `Updating to ticketd ${state.update.version}`;
+      description = "Closing Chats…";
+      checkLabel = "Closing Chats…";
+      checking = true;
+      break;
+    case "installing":
+      title = `Updating to ticketd ${state.update.version}`;
+      description = "Installing…";
+      checkLabel = "Installing…";
       checking = true;
       break;
     case "up_to_date":
@@ -183,7 +196,28 @@ export function AboutUpdates() {
                 {state.status === "ready" && <StatusDot tone="unread" />}
                 <span>{title}</span>
               </div>
-              <div>{description}</div>
+              {state.status === "downloading" && state.percent === null ? (
+                <div className="flex items-center gap-2">
+                  <LoaderCircle
+                    className="size-3.5 shrink-0 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>{description}</span>
+                </div>
+              ) : (
+                <>
+                  <div>{description}</div>
+                  {state.status === "downloading" && state.percent !== null && (
+                    <div className="mt-1 flex items-center gap-2">
+                      <Progress
+                        aria-label="Download progress"
+                        value={state.percent}
+                      />
+                      <span className="tabular-nums">{state.percent}%</span>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
             {state.status !== "manual_install" && release}
           </div>

@@ -1,14 +1,16 @@
 import { useState } from "react";
+import { LoaderCircle } from "lucide-react";
 import { FloatingPromptCard } from "@/components/ui/floating-prompt-card";
 import { Presence } from "@/components/ui/motion";
+import { Progress } from "@/components/ui/progress";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useUpdateNotice, type UpdatePromptAction } from "./update-state";
 
 /**
- * Renders ready, manual-install, and failed app update prompts in the shared
- * bottom-right `FloatingPromptCard`, independent of the bottom-centre
- * `StatusLineRegion`.
+ * Renders manual download progress, ready, manual-install, and failed app
+ * update prompts in the shared bottom-right `FloatingPromptCard`, independent of
+ * the bottom-centre `StatusLineRegion`.
  */
 export function UpdatePrompt({
   suppressed = false,
@@ -42,6 +44,27 @@ export function UpdatePrompt({
     }
   }
 
+  const description =
+    prompt === undefined ? undefined : prompt.progress === undefined ? (
+      prompt.description
+    ) : prompt.progress === null ? (
+      <span className="flex items-center gap-2">
+        <LoaderCircle
+          className="size-3.5 shrink-0 animate-spin"
+          aria-hidden="true"
+        />
+        <span>{prompt.description}</span>
+      </span>
+    ) : (
+      <span className="flex flex-col gap-1.5">
+        <span>{prompt.description}</span>
+        <span className="flex items-center gap-2">
+          <Progress aria-label="Download progress" value={prompt.progress} />
+          <span className="tabular-nums">{prompt.progress}%</span>
+        </span>
+      </span>
+    );
+
   return (
     <>
       {/* Mount the live region before any background update can arrive. */}
@@ -57,7 +80,7 @@ export function UpdatePrompt({
             tone={prompt.tone}
             title={prompt.title}
             reference={prompt.reference}
-            description={prompt.description}
+            description={description}
             {...(prompt.details !== undefined && { details: prompt.details })}
             {...(prompt.linkAction && {
               linkAction: {
@@ -69,16 +92,19 @@ export function UpdatePrompt({
                 },
               },
             })}
-            primaryAction={{
-              label: prompt.primaryAction.label,
-              ...(prompt.primaryAction.icon !== undefined && {
-                icon: prompt.primaryAction.icon,
-              }),
-              busy: primaryRunning,
-              onClick: () => {
-                if (!primaryRunning) void act("primary", prompt.primaryAction);
+            {...(prompt.primaryAction && {
+              primaryAction: {
+                label: prompt.primaryAction.label,
+                ...(prompt.primaryAction.icon !== undefined && {
+                  icon: prompt.primaryAction.icon,
+                }),
+                busy: primaryRunning,
+                onClick: () => {
+                  if (!primaryRunning && prompt.primaryAction)
+                    void act("primary", prompt.primaryAction);
+                },
               },
-            }}
+            })}
             onDismiss={prompt.onDismiss}
           />
         )}
