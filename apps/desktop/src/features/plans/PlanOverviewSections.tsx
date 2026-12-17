@@ -363,7 +363,7 @@ function PlanOverviewRow({
             size={14}
             decorative
           />
-          <Reference>{ticket.reference}</Reference>
+          <Reference>{ticket.reference}</Reference>{" "}
           <span className="plan-overview-row-title">{ticket.title}</span>
           {meta && (
             <span className="plan-overview-row-meta" id={metaId}>

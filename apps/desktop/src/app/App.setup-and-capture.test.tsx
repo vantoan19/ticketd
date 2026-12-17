@@ -1995,7 +1995,11 @@ test("supporting Document open failure survives an unrelated browse success and 
   fireEvent.click(
     await screen.findByRole("button", { name: /Supporting reader outcome/ }),
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open details" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Attached: Supporting context · Document Open",
+    }),
+  );
   await act(async () => rejectOpen?.(new Error("Open unavailable")));
   await act(async () =>
     finishBrowse?.([{ id: "known-browse", heading: "Known browse record" }]),
@@ -2181,7 +2185,7 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
   // The views fold into a menu; Start chat and Add tickets are icon buttons.
   const views = within(header).getByRole("button", { name: "List" });
   expect(views.getAttribute("aria-haspopup")).toBe("menu");
-  for (const name of ["Add tickets", "Start a chat with this plan"])
+  for (const name of ["Add tickets", "Start chat with this plan"])
     expect(within(header).getByRole("button", { name }).textContent).toBe("");
   expect(
     within(header).getByRole("button", { name: "Plan actions" }),

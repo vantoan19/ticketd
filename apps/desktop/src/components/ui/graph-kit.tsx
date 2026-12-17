@@ -233,9 +233,7 @@ export function GraphNodeCard({
       ref={ref}
       type="button"
       // The visible parts are separate spans; name them as one phrase.
-      aria-label={
-        [reference, title].filter(Boolean).join(" ") + (meta ? `, ${meta}` : "")
-      }
+      aria-label={[reference, meta, title].filter(Boolean).join(" ")}
       data-variant={variant}
       data-slot="graph-node"
       data-selected={selected || undefined}
@@ -245,10 +243,10 @@ export function GraphNodeCard({
     >
       <span className="ui-graph-node-line">
         <span className="ui-graph-node-icon">{icon}</span>
-        {reference && <Reference>{reference}</Reference>}
-        {meta && <span className="ui-graph-node-meta">{meta}</span>}
+        {reference && <Reference>{reference}</Reference>}{" "}
+        {meta && <span className="ui-graph-node-meta">{meta}</span>}{" "}
         {trailing && <span className="ui-graph-node-trailing">{trailing}</span>}
-      </span>
+      </span>{" "}
       <span className="ui-graph-node-title">{title}</span>
       {reason && <span className="ui-graph-node-reason">{reason}</span>}
     </button>
@@ -394,8 +392,8 @@ export function GraphRow({
           <span className="ui-graph-row-title" data-inline="">
             {title}
           </span>
-        )}
-        {caption && <span className="ui-graph-row-caption">{caption}</span>}
+        )}{" "}
+        {caption && <span className="ui-graph-row-caption">{caption}</span>}{" "}
         {reference && <span className="ui-graph-row-title">{title}</span>}
       </button>
       {trailing && <span className="ui-graph-row-trailing">{trailing}</span>}

@@ -841,7 +841,9 @@ test("opens the exact supporting Document from its update", async () => {
       <Activity reference="T-KQ993" projects={[]} active trashed={false} />
     </DocumentNavigation.Provider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open details" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details · Document Open" }),
+  );
   expect(open).toHaveBeenCalledWith("doc-exact");
 });
 

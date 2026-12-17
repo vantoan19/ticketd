@@ -183,6 +183,9 @@ jobs:
       - name: Build the desktop frontend
         if: matrix.shard == 1
         run: npm run build
+      - name: Build the local design system
+        if: matrix.shard == 2
+        run: npm run build:design-system
       - name: Build and check the GitHub Pages site
         if: matrix.shard == 1
         run: |
