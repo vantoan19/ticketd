@@ -236,16 +236,13 @@ export function InboxAttentionProvider({
       try {
         // An Inbox mounted on its own has no Chat client.
         // The Chat overview counts active and archived Chats, never Trash.
-        const [activeChats, archivedChats] = await (scope.chats ===
-        unavailableChatClient
-          ? Promise.resolve<[ChatSummary[], ChatSummary[]]>([[], []])
-          : Promise.all([
-              scope.chats.listChats("active"),
-              scope.chats.listChats("archived"),
-            ]));
+        const { active, archived } =
+          scope.chats === unavailableChatClient
+            ? { active: [], archived: [] }
+            : await scope.chats.listAttentionChats();
         const next: ChatRead = {
-          waitingChats: waitingChats([...activeChats, ...archivedChats]),
-          chats: activeChats,
+          waitingChats: waitingChats([...active, ...archived]),
+          chats: active,
           loading: false,
           error: null,
         };

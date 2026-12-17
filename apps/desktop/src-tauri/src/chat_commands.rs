@@ -21,9 +21,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
-    Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, DocumentSelection,
-    FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened, Overview,
-    QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
+    Answer, AttachmentInput, AttentionChats, ChatFailure, Chats, CloseAction, Created,
+    DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened,
+    Overview, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
     UncertainDecision, close_action, quit_action,
 };
 use crate::quick_capture_prefs::QuickCaptureSettings;
@@ -606,6 +606,11 @@ pub async fn chat_list(
     scope: ChatListFilter,
 ) -> Outcome<Vec<Summary>> {
     bridge.chats.list(scope)
+}
+
+#[tauri::command]
+pub async fn chat_list_attention(bridge: State<'_, ChatBridge>) -> Outcome<AttentionChats> {
+    bridge.chats.list_attention()
 }
 
 #[tauri::command]

@@ -412,8 +412,8 @@ test("ticket state lanes join ranked linked Chats without changing unrelated row
     ["approval", "T-KQ1", "claude-code"],
     ["working", "T-KQ2", "codex"],
   ] as const;
-  const list = vi.spyOn(client, "listChats").mockResolvedValue(
-    summaries.map(([rank, reference, harness_id], i) => ({
+  const list = vi.spyOn(client, "listAttentionChats").mockResolvedValue({
+    active: summaries.map(([rank, reference, harness_id], i) => ({
       id: String(i),
       title: "Linked Chat",
       harness_id,
@@ -431,7 +431,8 @@ test("ticket state lanes join ranked linked Chats without changing unrelated row
       },
       muted: false,
     })),
-  );
+    archived: [],
+  });
   bridge.invoke.mockImplementation((command: string, args: unknown) => {
     if (command === "find_tickets")
       return [
@@ -500,7 +501,7 @@ test("ticket state lanes join ranked linked Chats without changing unrelated row
       screen.getByRole("button", { name: /Duplicate ticket/ }),
     ).getByLabelText("Duplicate of T-KQ9"),
   ).toBeTruthy();
-  list.mockResolvedValue([]);
+  list.mockResolvedValue({ active: [], archived: [] });
   act(() => notify());
   await vi.waitFor(() =>
     expect(within(first).getByLabelText("Blocked by T-KQ9")).toBeTruthy(),

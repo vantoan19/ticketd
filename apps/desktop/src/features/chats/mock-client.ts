@@ -35,6 +35,7 @@ import {
   type ProblemKind,
   type ProjectFolder,
   type ProjectRef,
+  type Retention,
   type SubAgentLinkedTicket,
   type TranscriptItem,
 } from "@/features/chats/client";
@@ -849,6 +850,11 @@ export function createMockChatClient(
       updated_at: entry.updated_at,
     });
   };
+  const listRetention = (scope: Retention) =>
+    [...chats.values()]
+      .filter((entry) => entry.chat.retention === scope)
+      .map(summary)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   const notifications: (() => void)[] = [];
   const notify = <T>(listener: (value: T) => void, value: T) => {
     try {
@@ -1348,11 +1354,21 @@ export function createMockChatClient(
       overviewListeners.add(listener);
       return () => overviewListeners.delete(listener);
     },
-    listChats: async (scope) =>
-      [...chats.values()]
-        .filter((entry) => entry.chat.retention === scope)
-        .map(summary)
-        .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+    listChats: async (scope) => listRetention(scope),
+    listAttentionChats: async () => {
+      const active = listRetention("active");
+      const archived = listRetention("archived");
+      return {
+        active: [
+          ...active,
+          ...archived.filter(
+            (row) =>
+              row.status.rank === "approval" || row.status.rank === "question",
+          ),
+        ],
+        archived,
+      };
+    },
     harnesses: async () => harnesses,
     codexAccounts: async () => [],
     codexDefaultAccount: async () => null,
