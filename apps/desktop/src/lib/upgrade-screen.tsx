@@ -17,9 +17,10 @@ function Progressing({
   leaving: boolean;
 }) {
   const waiting = upgrade.state === "waiting";
-  const backingUp =
-    upgrade.state === "needs_upgrade" || upgrade.state === "backing_up";
-  const percent = upgrade.state === "backing_up" ? upgrade.percent : 0;
+  const preparing =
+    upgrade.state === "needs_upgrade" || upgrade.state === "preparing_backup";
+  const backingUp = upgrade.state === "backing_up";
+  const stepOneCurrent = preparing || backingUp;
   return (
     <main className="recovery-screen" data-leaving={leaving ? "" : undefined}>
       <div role="status" className="recovery-screen-body">
@@ -44,18 +45,34 @@ function Progressing({
               <Step
                 title="Back up your workspace"
                 description="Kept next to it, in case anything goes wrong"
-                state={backingUp ? "current" : "done"}
+                state={stepOneCurrent ? "current" : "done"}
                 action={
-                  backingUp && (
+                  preparing ? (
                     <span className="upgrade-step-trail">
-                      <Progress aria-label="Backup progress" value={percent} />
-                      <span
+                      <LoaderCircle
+                        size={16}
+                        className="chat-spin shrink-0 text-muted-foreground"
                         aria-hidden="true"
-                        className="upgrade-step-percent text-xs leading-4 tabular-nums text-muted-foreground"
-                      >
-                        {percent}%
+                      />
+                      <span className="text-xs leading-4 whitespace-nowrap text-muted-foreground">
+                        Preparing backup…
                       </span>
                     </span>
+                  ) : (
+                    backingUp && (
+                      <span className="upgrade-step-trail">
+                        <Progress
+                          aria-label="Backup progress"
+                          value={upgrade.percent}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="upgrade-step-percent text-xs leading-4 tabular-nums text-muted-foreground"
+                        >
+                          {upgrade.percent}%
+                        </span>
+                      </span>
+                    )
                   )
                 }
               />
@@ -102,7 +119,9 @@ function UpgradeFailure({
     ? "Nothing in it was changed, so the previous version of ticketd can still open it. The backup made before the upgrade is here:"
     : upgrade.failure.kind === "disk_full"
       ? "The disk is full, so ticketd can't make the backup it needs before upgrading. Nothing was changed. Free up some space, then retry."
-      : describeFailure(upgrade.failure, "back up your workspace").sentence;
+      : upgrade.failure.kind === "workspace_locked"
+        ? "Another ticketd upload or process is holding the lock, so ticketd can't make the backup it needs before upgrading. Nothing was changed. Wait for it to finish, then retry."
+        : describeFailure(upgrade.failure, "back up your workspace").sentence;
   return (
     <main className="recovery-screen">
       <div role="alert" className="recovery-screen-body">
