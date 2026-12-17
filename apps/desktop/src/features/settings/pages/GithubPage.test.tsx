@@ -13,7 +13,8 @@ import { SourceActivityContext } from "@/features/tickets/source-activity";
 import { invoke } from "@tauri-apps/api/core";
 import { sourcesClient } from "@/lib/api/sources";
 import {
-  getGithubIntegration,
+  getGithubReadiness,
+  getGithubRepositories,
   removeGithubRepository,
   signInGithub,
   setGithubProjectLogin,
@@ -29,7 +30,8 @@ import { useState } from "react";
 
 vi.mock("@/lib/api/github", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/github")>()),
-  getGithubIntegration: vi.fn(),
+  getGithubRepositories: vi.fn(),
+  getGithubReadiness: vi.fn(),
   signInGithub: vi.fn(),
   setGithubProjectLogin: vi.fn(),
   removeGithubRepository: vi.fn(),
@@ -51,12 +53,27 @@ const signedOut: GithubIntegration = {
   migration_notices: [],
 };
 
+function mockGithub(integration: GithubIntegration) {
+  vi.mocked(getGithubRepositories).mockResolvedValue({
+    id: integration.id,
+    repositories: integration.repositories,
+    project_sites_without_rules: integration.project_sites_without_rules,
+    has_tracked_tickets: integration.has_tracked_tickets,
+  });
+  vi.mocked(getGithubReadiness).mockResolvedValue({
+    hosts: integration.hosts,
+    migration_notices: integration.migration_notices,
+  });
+}
+
 function open(
   integration: GithubIntegration,
   page: SettingsPageId = "source-github",
   sourceControlTarget?: SourceControlTarget,
+  prepare?: () => void,
 ) {
-  vi.mocked(getGithubIntegration).mockResolvedValue(integration);
+  mockGithub(integration);
+  prepare?.();
   function Harness({ selected }: { selected: SettingsPageId }) {
     const [opened, setOpened] = useState<{
       page: SettingsPageId;
@@ -99,7 +116,7 @@ test("Source Control rechecks the targeted host and focuses sign-in after stale 
     if (command !== "get_github_host_readiness") return;
     return new Promise((resolve) => {
       finishRead = () => {
-        vi.mocked(getGithubIntegration).mockResolvedValue(signedOut);
+        mockGithub(signedOut);
         resolve(signedOut.hosts[0]);
       };
     });
@@ -325,7 +342,7 @@ test("Refresh now refreshes GitHub and displays the latest successful refresh ti
     .spyOn(sourcesClient, "refresh")
     .mockImplementation(async () => {
       const timestamp = new Date().toISOString();
-      vi.mocked(getGithubIntegration).mockResolvedValue({
+      mockGithub({
         ...connected,
         repositories: connected.repositories.map((row) => ({
           ...row,
@@ -351,7 +368,7 @@ test("Refresh now refreshes GitHub and displays the latest successful refresh ti
 
 test("Remove asks before stopping the selected repository and explains what its tickets keep", async () => {
   vi.mocked(removeGithubRepository).mockImplementation(async (repository) => {
-    vi.mocked(getGithubIntegration).mockResolvedValue({
+    mockGithub({
       ...connected,
       repositories: connected.repositories.filter(
         (entry) => entry.repository !== repository,
@@ -439,7 +456,7 @@ test("a Project can select and clear its GitHub login before adding an import ru
   const integration = { ...connected, project_sites_without_rules: [site] };
   vi.mocked(setGithubProjectLogin).mockImplementation(
     async (_project, _host, login) => {
-      vi.mocked(getGithubIntegration).mockResolvedValue({
+      mockGithub({
         ...integration,
         project_sites_without_rules: [{ ...site, login }],
       });
@@ -483,7 +500,7 @@ test("Project login recovery opens only the editor for the selected Project and 
   const integration = { ...connected, project_sites_without_rules: [site] };
   vi.mocked(setGithubProjectLogin).mockImplementation(
     async (_project, _host, login) => {
-      vi.mocked(getGithubIntegration).mockResolvedValue({
+      mockGithub({
         ...integration,
         project_sites_without_rules: [{ ...site, login }],
       });
@@ -549,4 +566,36 @@ test("a Project login draft survives switching Settings pages", async () => {
     name: "GitHub CLI login",
   });
   expect(input.value).toBe("platform-bot");
+});
+
+test("GitHub and Source Control show saved repositories and Project logins when readiness fails, and Retry rechecks readiness", async () => {
+  const select = open(connected, "source-github", undefined, () => {
+    vi.mocked(getGithubReadiness).mockRejectedValue(
+      new Error("gh CLI timed out"),
+    );
+  });
+
+  expect(
+    await screen.findByRole("button", { name: "northwind/payments-api" }),
+  ).toBeTruthy();
+  expect(
+    await screen.findByText("Couldn't check GitHub sign-in."),
+  ).toBeTruthy();
+
+  select("source-control");
+  expect(
+    await screen.findByRole("button", {
+      name: "GitHub login for Payments API",
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Checking GitHub CLI sign-in…")).toBeNull();
+  expect(screen.getByText("Couldn't check GitHub sign-in.")).toBeTruthy();
+
+  vi.mocked(getGithubReadiness).mockResolvedValue({
+    hosts: connected.hosts,
+    migration_notices: [],
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Signed in as sam-lee")).toBeTruthy();
+  expect(getGithubReadiness).toHaveBeenLastCalledWith(true);
 });

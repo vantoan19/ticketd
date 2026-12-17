@@ -1,5 +1,9 @@
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
-import { getGithubIntegration } from "@/lib/api/github";
+import {
+  combineGithubIntegration,
+  getGithubRepositories,
+} from "@/lib/api/github";
+import { useGithubChecks } from "@/features/settings/github-checks";
 import {
   useCallback,
   useEffect,
@@ -149,9 +153,9 @@ const sourceCatalogRead = read({
   call: sourcesClient.list,
   failure: "load ticket sources",
 });
-const githubIntegrationRead = read({
-  key: "github-integration",
-  call: getGithubIntegration,
+const githubRepositoriesRead = read({
+  key: "github-repositories",
+  call: getGithubRepositories,
   failure: "load GitHub settings",
 });
 const EMPTY_SOURCES: SourceEntry[] = [];
@@ -268,14 +272,25 @@ export function useTicketWorkspace(
   const [source, setSourceFilter] = useState("all");
   // The connectors and what is saved for each. The source filter appears once one is saved.
   const sourceCatalog = useRead(sourceCatalogRead, undefined);
-  const githubCatalog = useRead(githubIntegrationRead, undefined);
+  const githubCatalog = useRead(githubRepositoriesRead, undefined);
+  const githubChecks = useGithubChecks();
   const sourceEntries = sourceCatalog.value ?? EMPTY_SOURCES;
-  const githubIntegration = githubCatalog.value ?? null;
+  const githubIntegration = combineGithubIntegration(
+    githubCatalog.value ?? null,
+    githubChecks.checks,
+    githubCatalog.failure !== null,
+  );
   const retryCatalog = sourceCatalog.retry;
   const retryGithub = githubCatalog.retry;
   const readSourceEntries = useCallback(() => {
     void Promise.all([retryCatalog(), retryGithub()]);
   }, [retryCatalog, retryGithub]);
+  const refreshGithubReadiness = githubChecks.refresh;
+  const checkGithubReadiness = useCallback(() => {
+    void githubChecks.checkAgain();
+  }, [githubChecks]);
+  const githubReadinessFailure =
+    githubChecks.checks.phase === "failed" ? githubChecks.checks.failure : null;
   const configuredSources = [
     ...new Set(
       sourceEntries
@@ -1353,8 +1368,11 @@ export function useTicketWorkspace(
     githubIntegration,
     sourceCatalogFailure: sourceCatalog.failure,
     githubCatalogFailure: githubCatalog.failure,
+    githubReadinessFailure,
     sourceCatalogLoading: sourceCatalog.status === "loading",
     readSourceEntries,
+    refreshGithubReadiness,
+    checkGithubReadiness,
     sourceConnectionsChanged,
     sourceRefresh,
     sourceHealth,
