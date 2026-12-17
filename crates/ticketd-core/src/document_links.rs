@@ -91,6 +91,19 @@ pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
 /// an empty passage (there is no text to quote) and `explicit` set.
 pub(crate) const DOCUMENT_MENTIONS: &str = "(SELECT source_id, target_id, passage, 0 AS explicit FROM context_mentions UNION SELECT n.source_id, t.id, n.passage, 0 FROM numeric_mentions n JOIN tickets t ON t.reference = n.reference WHERE n.activity = 0 UNION SELECT ticket_id, document_id, '', 1 FROM ticket_documents)";
 
+/// Target-first `FROM` clause for non-activity Ticket links pointing to one Document (`doc_id`).
+///
+/// Unions distinct source IDs from the covering target/document link indexes (`context_mentions_target`
+/// and `ticket_documents_by_document`), then forces a primary-key `CROSS JOIN` into `tickets` so
+/// non-Ticket sources are discarded without scanning `tickets` or resolving `numeric_mentions`.
+pub(crate) fn document_linked_tickets_from(doc_id: &str) -> String {
+    format!(
+        "FROM (SELECT m.source_id FROM context_mentions m WHERE m.target_id = {doc_id} \
+         UNION SELECT td.ticket_id AS source_id FROM ticket_documents td WHERE td.document_id = {doc_id}) m \
+         CROSS JOIN tickets t ON t.id = m.source_id"
+    )
+}
+
 /// The numeric mention index as Workspaces at format versions 41 to 55 had it, keyed by the
 /// ticket number as written. Format version 56 gave tickets device references and replaced it
 /// with [`MENTION_INDEX_SCHEMA`], without carrying the numbers over. The ladder builds the old
@@ -629,19 +642,25 @@ impl Workspace {
         offset: u32,
     ) -> Result<Vec<DocumentBacklink>, Error> {
         self.read(|_| {
-        self.show_document(id)?;
-        let mut statement = self.connection.prepare(&format!("SELECT t.reference, t.title, m.passage, t.trashed FROM {DOCUMENT_MENTIONS} m JOIN tickets t ON t.id = m.source_id WHERE m.target_id = ?1 AND m.explicit = 0 ORDER BY t.number, m.passage LIMIT ?2 OFFSET ?3"))?;
-        let links = statement
-            .query_map(params![id, limit.clamp(1, 100), offset], |r| {
-                Ok(DocumentBacklink {
-                    source_reference: r.get::<_, String>(0)?,
-                    source_title: r.get(1)?,
-                    passage: r.get(2)?,
-                    source_trashed: r.get(3)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(links)
+            self.show_document(id)?;
+            let mut statement = self.connection.prepare(
+                "SELECT t.reference, t.title, m.passage, t.trashed \
+             FROM context_mentions m \
+             CROSS JOIN tickets t ON t.id = m.source_id \
+             WHERE m.target_id = ?1 \
+             ORDER BY t.number, m.passage LIMIT ?2 OFFSET ?3",
+            )?;
+            let links = statement
+                .query_map(params![id, limit.clamp(1, 100), offset], |r| {
+                    Ok(DocumentBacklink {
+                        source_reference: r.get::<_, String>(0)?,
+                        source_title: r.get(1)?,
+                        passage: r.get(2)?,
+                        source_trashed: r.get(3)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(links)
         })
     }
 }
@@ -957,6 +976,40 @@ pub(crate) mod query_plan_tests {
                 }
             }
         }
+
+        /// Assert that no statement matching `sql_predicate` performs a full `tickets` (`t`) scan
+        /// in either `BeforeAnalyze` or `AfterAnalyze` (avoiding false positives like `SCAN totals`).
+        pub(crate) fn assert_no_ticket_scan(
+            &self,
+            label: &str,
+            sql_predicate: impl Fn(&str) -> bool,
+        ) {
+            let matched: Vec<_> = self
+                .statements
+                .iter()
+                .filter(|statement| sql_predicate(&statement.sql))
+                .collect();
+            assert!(
+                !matched.is_empty(),
+                "expected at least one traced statement matching `{label}`; traced:\n{}",
+                self.formatted_plans(PlanPhase::BeforeAnalyze)
+            );
+            for statement in matched {
+                for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
+                    let has_scan = statement.details(phase).any(|detail| {
+                        detail == "SCAN t"
+                            || detail.starts_with("SCAN t ")
+                            || detail.contains("SCAN tickets")
+                    });
+                    assert!(
+                        !has_scan,
+                        "expected `{label}` EXPLAIN QUERY PLAN ({phase:?}) NOT to scan `tickets`:\nSQL: {}\nPlan:\n{}",
+                        statement.sql,
+                        statement.details(phase).collect::<Vec<_>>().join("\n")
+                    );
+                }
+            }
+        }
     }
 
     pub(crate) fn inspect_query_plans<T>(
@@ -978,6 +1031,169 @@ pub(crate) mod query_plan_tests {
             });
         }
         Ok((value, QueryPlanReport { statements }))
+    }
+
+    pub(crate) struct QueryPlanFixture {
+        _dir: tempfile::TempDir,
+        pub(crate) workspace: Workspace,
+        pub(crate) open_doc_id: String,
+        pub(crate) finished_doc_id: String,
+        pub(crate) unlinked_doc_id: String,
+        pub(crate) forward_source_ticket_ref: String,
+        pub(crate) forward_target_ticket_ref: String,
+    }
+
+    pub(crate) fn seed_query_plan_fixture() -> QueryPlanFixture {
+        use crate::{DocumentPatch, Status, TicketPatch};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let plan = workspace.create_plan("Launch").unwrap();
+        let spec_doc = workspace
+            .create_document(Some("Spec"), "Architecture notes.")
+            .unwrap();
+        workspace
+            .set_plan_document(&plan.id, &spec_doc.id, true)
+            .unwrap();
+        workspace
+            .set_plan_spec(&plan.id, Some(&spec_doc.id))
+            .unwrap();
+
+        let current_file = workspace
+            .import_attachment_bytes("diagram.png", "diagram.png", b"png", |_, _| true)
+            .unwrap();
+        let current_uri = workspace.attachment_uri(&current_file.id).unwrap();
+        let spec_doc = workspace
+            .change_document(
+                &spec_doc.id,
+                DocumentPatch {
+                    body: Some(format!("Architecture notes.\n\n[Diagram]({current_uri})")),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let forward_target_ticket_ref = "T-KQ25".to_owned();
+        let open_doc = workspace
+            .create_document(
+                Some("Open mention doc"),
+                &format!("Open work notes waiting on {forward_target_ticket_ref}."),
+            )
+            .unwrap();
+        let explicit_doc = workspace
+            .create_document(Some("Explicit doc"), "Explicitly linked notes.")
+            .unwrap();
+
+        let finished_doc = workspace
+            .create_document(Some("Finished doc"), "Closed ticket notes.")
+            .unwrap();
+        let finished_file = workspace
+            .import_attachment_bytes("done.png", "done.png", b"done", |_, _| true)
+            .unwrap();
+        let finished_uri = workspace.attachment_uri(&finished_file.id).unwrap();
+        let finished_doc = workspace
+            .change_document(
+                &finished_doc.id,
+                DocumentPatch {
+                    body: Some(format!("Closed ticket notes.\n\n[Done]({finished_uri})")),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let unlinked_doc = workspace
+            .create_document(Some("Unlinked doc"), "Standalone notes.")
+            .unwrap();
+
+        // Seed additional distinct targets/references so ANALYZE records multi-key selectivity
+        // across context_mentions, ticket_documents, and numeric_mentions (mirroring real Workspaces).
+        let extra_docs: Vec<_> = (0..10)
+            .map(|i| {
+                workspace
+                    .create_document(Some(&format!("Archived ref {i}")), "Done reference doc.")
+                    .unwrap()
+            })
+            .collect();
+
+        let mut forward_source_ticket_ref = String::new();
+        let mut last_ticket_ref = String::new();
+        for idx in 0..25 {
+            let ticket = workspace.create_ticket(&format!("Work {idx}")).unwrap();
+            last_ticket_ref = ticket.reference.clone();
+            let status = match idx {
+                0 => Status::Todo,
+                1 => Status::InProgress,
+                2 => Status::InReview,
+                3..=13 => Status::Done,
+                _ => match idx % 4 {
+                    0 => Status::Todo,
+                    1 => Status::InProgress,
+                    2 => Status::InReview,
+                    _ => Status::Done,
+                },
+            };
+            let body = match idx {
+                0 => Some(format!(
+                    "See [Spec](ticketd://document/{}) and [Open](ticketd://document/{})",
+                    spec_doc.id, open_doc.id
+                )),
+                1 => {
+                    forward_source_ticket_ref = ticket.reference.clone();
+                    Some(format!(
+                        "Also [Open](ticketd://document/{}) and {forward_target_ticket_ref}",
+                        open_doc.id
+                    ))
+                }
+                2 => Some(format!("Review [Spec](ticketd://document/{})", spec_doc.id)),
+                3 => Some(format!(
+                    "Closed [Finished](ticketd://document/{})",
+                    finished_doc.id
+                )),
+                4..=13 => Some(format!(
+                    "Cross ref [Extra](ticketd://document/{}) and T-KQ{}",
+                    extra_docs[idx - 4].id,
+                    idx + 10
+                )),
+                _ => None,
+            };
+            workspace
+                .change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        status: Some(status),
+                        body,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            if idx == 0 {
+                workspace
+                    .set_plan(&ticket.reference, Some(&plan.id), None)
+                    .unwrap();
+                workspace
+                    .set_ticket_document(&ticket.reference, &explicit_doc.id, true)
+                    .unwrap();
+            } else if idx == 3 {
+                workspace
+                    .set_ticket_document(&ticket.reference, &finished_doc.id, true)
+                    .unwrap();
+            } else if (4..=13).contains(&idx) {
+                workspace
+                    .set_ticket_document(&ticket.reference, &extra_docs[idx - 4].id, true)
+                    .unwrap();
+            }
+        }
+        assert_eq!(last_ticket_ref, forward_target_ticket_ref);
+
+        QueryPlanFixture {
+            _dir: dir,
+            workspace,
+            open_doc_id: open_doc.id,
+            finished_doc_id: finished_doc.id,
+            unlinked_doc_id: unlinked_doc.id,
+            forward_source_ticket_ref,
+            forward_target_ticket_ref,
+        }
     }
 
     #[cfg(test)]
@@ -1076,14 +1292,21 @@ pub(crate) mod query_plan_tests {
             ]);
             work_plan.assert_matching_statements(
                 "current_work classified",
-                |sql| sql.contains("FROM documents d") && sql.contains("plan_documents"),
+                |sql| sql.contains("open_ticket"),
+                &["sqlite_autoindex_tickets_1"],
+                &["NONEXISTENT_PLAN_TOKEN"],
+                &["numeric_mentions", "NONEXISTENT_SQL_TOKEN"],
+            );
+            work_plan.assert_matching_statements(
+                "current_work hydration",
+                |sql| sql.contains("FROM documents d") && sql.contains("json_group_array"),
                 &["SCAN context_mentions"],
                 &["NONEXISTENT_PLAN_TOKEN"],
                 &["NONEXISTENT_SQL_TOKEN"],
             );
             work_plan.assert_matching_statements_use_any_detail(
-                "current_work classified numeric mention plan",
-                |sql| sql.contains("FROM documents d") && sql.contains("plan_documents"),
+                "current_work hydration numeric mention plan",
+                |sql| sql.contains("FROM documents d") && sql.contains("json_group_array"),
                 &["tickets_reference", "numeric_mentions_number"],
             );
 
@@ -1100,20 +1323,27 @@ pub(crate) mod query_plan_tests {
                 inspect_query_plans(&workspace, |ws| ws.document_backlinks(&doc_id, 50, 0))
                     .unwrap();
             assert_eq!(backlinks.len(), 4);
-            backlinks_plan.assert_sql_contains("numeric_mentions");
-            backlinks_plan.assert_any_detail_present_in_both_phases(&[
-                "tickets_reference",
-                "numeric_mentions_number",
-            ]);
+            backlinks_plan.assert_sql_absent("numeric_mentions");
+            backlinks_plan.assert_sql_absent("ticket_documents");
+            backlinks_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
+            // In this single-document seed all 4 context_mentions rows share one target_id, so
+            // AfterAnalyze legitimately chooses a 1-page SCAN; BeforeAnalyze uses the covering index.
+            assert!(backlinks_plan.statements.iter().any(|stmt| {
+                stmt.has_detail(
+                    PlanPhase::BeforeAnalyze,
+                    "COVERING INDEX context_mentions_reverse_full",
+                ) || stmt.has_detail(
+                    PlanPhase::BeforeAnalyze,
+                    "COVERING INDEX context_mentions_target",
+                )
+            }));
 
             let (attachments, attachments_plan) =
                 inspect_query_plans(&workspace, |ws| ws.current_work_attachments()).unwrap();
             assert_eq!(attachments.current, 1);
-            attachments_plan.assert_sql_contains("numeric_mentions");
-            attachments_plan.assert_any_detail_present_in_both_phases(&[
-                "tickets_reference",
-                "numeric_mentions_number",
-            ]);
+            attachments_plan.assert_sql_absent("numeric_mentions");
+            attachments_plan.assert_sql_absent("open_ticket_documents");
+            attachments_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
 
             // Negative assertions must actually reject mismatches rather than passing vacuously.
             assert!(
@@ -1158,8 +1388,8 @@ pub(crate) mod query_plan_tests {
             assert!(
                 catch_unwind(AssertUnwindSafe(|| {
                     work_plan.assert_matching_statements_use_any_detail(
-                        "current_work classified missing alternatives",
-                        |sql| sql.contains("FROM documents d") && sql.contains("plan_documents"),
+                        "current_work hydration missing alternatives",
+                        |sql| sql.contains("FROM documents d") && sql.contains("json_group_array"),
                         &["NONEXISTENT_A", "NONEXISTENT_B"],
                     );
                 }))
@@ -1213,6 +1443,71 @@ pub(crate) mod query_plan_tests {
                 "numeric_mentions_number",
             ]);
             assert!(!workspace_has_sqlite_stat1(&workspace));
+        }
+
+        #[test]
+        fn document_backlinks_uses_context_mentions_target_while_ticket_context_keeps_numeric_mentions()
+         {
+            let fixture = super::seed_query_plan_fixture();
+
+            let (backlinks, backlinks_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+                ws.document_backlinks(&fixture.open_doc_id, 50, 0)
+            })
+            .unwrap();
+            assert_eq!(backlinks.len(), 2);
+            backlinks_plan.assert_matching_statements(
+                "document_backlinks",
+                |sql| sql.contains("ORDER BY t.number, m.passage"),
+                &["sqlite_autoindex_tickets_1"],
+                &[
+                    "SCAN m",
+                    "SCAN context_mentions",
+                    "numeric_mentions",
+                    "ticket_documents",
+                    "tickets_trashed_status",
+                ],
+                &["numeric_mentions", "ticket_documents"],
+            );
+            backlinks_plan.assert_no_ticket_scan("document_backlinks", |sql| {
+                sql.contains("ORDER BY t.number, m.passage")
+            });
+            backlinks_plan.assert_matching_statements_use_any_detail(
+                "document_backlinks covering context_mentions",
+                |sql| sql.contains("ORDER BY t.number, m.passage"),
+                &[
+                    "COVERING INDEX context_mentions_target",
+                    "COVERING INDEX context_mentions_reverse_full",
+                ],
+            );
+
+            let (ticket_links, ticket_links_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+                ws.context_links(&fixture.forward_source_ticket_ref, 50, 0)
+            })
+            .unwrap();
+            assert!(
+                ticket_links
+                    .iter()
+                    .any(|link| link.target_label == fixture.forward_target_ticket_ref)
+            );
+            ticket_links_plan.assert_sql_contains("numeric_mentions");
+            ticket_links_plan.assert_matching_statements_use_any_detail(
+                "ticket context_links numeric_mentions",
+                |sql| sql.contains("ORDER BY m.source_id, m.target_id, m.passage"),
+                &["numeric_mentions", "tickets_reference"],
+            );
+
+            let (ticket_backlinks, ticket_backlinks_plan) =
+                inspect_query_plans(&fixture.workspace, |ws| {
+                    ws.context_backlinks(&fixture.forward_target_ticket_ref, 50, 0)
+                })
+                .unwrap();
+            assert_eq!(ticket_backlinks.len(), 2);
+            ticket_backlinks_plan.assert_sql_contains("numeric_mentions");
+            ticket_backlinks_plan.assert_matching_statements_use_any_detail(
+                "ticket context_backlinks numeric_mentions",
+                |sql| sql.contains("ORDER BY m.source_id, m.target_id, m.passage"),
+                &["numeric_mentions_number", "tickets_reference"],
+            );
         }
     }
 }

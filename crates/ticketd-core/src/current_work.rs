@@ -44,14 +44,17 @@ pub struct CurrentWork {
 /// `?1` includes Activity details, as in every other browsing read.
 const CLASSIFIED: &str = "SELECT d.id AS id, d.updated_at AS updated_at,
     CASE WHEN d.role IS NULL THEN (SELECT id FROM (SELECT p.id AS id, p.name AS name, coalesce(p.spec_document_id = d.id, 0) AS spec FROM plan_documents pd JOIN plans p ON p.id = pd.plan_id WHERE pd.document_id = d.id AND p.archived = 0) ORDER BY spec DESC, name, id LIMIT 1) END AS own_plan,
-    CASE WHEN d.role IS NULL THEN (SELECT p.id FROM tickets t JOIN plans p ON p.id = t.plan_id WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND p.archived = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id) ORDER BY p.name, p.id LIMIT 1) END AS ticket_plan,
-    CASE WHEN d.role IS NULL THEN EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id)) ELSE 0 END AS open_ticket,
-    CASE WHEN d.role IS NULL THEN (EXISTS (SELECT 1 FROM plan_documents pd WHERE pd.document_id = d.id) OR EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0 AND t.id IN (SELECT m.source_id FROM {MENTIONS} m WHERE m.target_id = d.id))) ELSE 1 END AS linked
+    CASE WHEN d.role IS NULL THEN (SELECT p.id {LINKED_TICKETS} CROSS JOIN plans p ON p.id = t.plan_id WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND p.archived = 0 ORDER BY p.name, p.id LIMIT 1) END AS ticket_plan,
+    CASE WHEN d.role IS NULL THEN EXISTS (SELECT 1 {LINKED_TICKETS} WHERE t.trashed = 0 AND t.status IN ({OPEN})) ELSE 0 END AS open_ticket,
+    CASE WHEN d.role IS NULL THEN (EXISTS (SELECT 1 FROM plan_documents pd WHERE pd.document_id = d.id) OR EXISTS (SELECT 1 {LINKED_TICKETS} WHERE t.trashed = 0)) ELSE 1 END AS linked
     FROM documents d WHERE d.trashed = 0 AND ((d.role IS NULL AND (?1 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)) OR (d.role IS NOT NULL AND d.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = d.project_id AND p.archived = 1)))";
 
 fn classified() -> String {
     CLASSIFIED
-        .replace("{MENTIONS}", crate::document_links::DOCUMENT_MENTIONS)
+        .replace(
+            "{LINKED_TICKETS}",
+            &crate::document_links::document_linked_tickets_from("d.id"),
+        )
         .replace("{OPEN}", crate::documents::OPEN_TICKET_STATUSES)
 }
 
@@ -310,5 +313,105 @@ impl Workspace {
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
             .collect::<Result<_, _>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::document_links::query_plan_tests::{
+        QueryPlanReport, inspect_query_plans, seed_query_plan_fixture,
+    };
+
+    #[test]
+    fn current_work_and_classified_pages_use_target_first_document_links() {
+        let fixture = seed_query_plan_fixture();
+
+        let (work, work_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.current_work(false)).unwrap();
+        assert_eq!(work.groups.len(), 1);
+        assert_eq!(work.finished, 11);
+        assert_eq!(work.unlinked, 1);
+        work_plan.assert_matching_statements(
+            "current_work CLASSIFIED",
+            |sql| sql.contains("open_ticket"),
+            &[
+                "ticket_documents_by_document",
+                "sqlite_autoindex_tickets_1",
+                "sqlite_autoindex_plans_1",
+            ],
+            &[
+                "numeric_mentions",
+                "tickets_reference",
+                "tickets_trashed_status",
+                "SCAN context_mentions",
+                "SCAN ticket_documents",
+            ],
+            &["numeric_mentions"],
+        );
+        work_plan
+            .assert_no_ticket_scan("current_work CLASSIFIED", |sql| sql.contains("open_ticket"));
+        work_plan.assert_matching_statements_use_any_detail(
+            "current_work CLASSIFIED covering context_mentions",
+            |sql| sql.contains("open_ticket"),
+            &[
+                "COVERING INDEX context_mentions_target",
+                "COVERING INDEX context_mentions_reverse_full",
+            ],
+        );
+
+        let (finished_rows, finished_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.finished_documents_page(50, 0, false)
+        })
+        .unwrap();
+        assert_eq!(finished_rows.len(), 11);
+        assert!(
+            finished_rows
+                .iter()
+                .any(|row| row.id == fixture.finished_doc_id)
+        );
+        assert_classified_page_plan("finished_documents_page", &finished_plan);
+
+        let (unlinked_rows, unlinked_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.unlinked_documents_page(50, 0, false)
+        })
+        .unwrap();
+        assert_eq!(unlinked_rows.len(), 1);
+        assert_eq!(unlinked_rows[0].id, fixture.unlinked_doc_id);
+        assert_classified_page_plan("unlinked_documents_page", &unlinked_plan);
+    }
+
+    fn assert_classified_page_plan(label: &str, report: &QueryPlanReport) {
+        let classified_stmt = report
+            .statements
+            .iter()
+            .find(|stmt| stmt.sql.contains("open_ticket"))
+            .expect("classified page statement");
+        let (_, classifier_sql) = classified_stmt
+            .sql
+            .split_once("JOIN (SELECT d.id AS id")
+            .expect("classifier subquery");
+        assert!(
+            !classifier_sql.contains("numeric_mentions"),
+            "expected `{label}` CLASSIFIED subquery NOT to contain `numeric_mentions`:\n{classifier_sql}"
+        );
+        report.assert_matching_statements(
+            label,
+            |sql| sql.contains("open_ticket"),
+            &[
+                "ticket_documents_by_document",
+                "sqlite_autoindex_tickets_1",
+                "sqlite_autoindex_plans_1",
+            ],
+            &[],
+            &[],
+        );
+        report.assert_matching_statements_use_any_detail(
+            label,
+            |sql| sql.contains("open_ticket"),
+            &[
+                "COVERING INDEX context_mentions_target",
+                "COVERING INDEX context_mentions_reverse_full",
+            ],
+        );
     }
 }
