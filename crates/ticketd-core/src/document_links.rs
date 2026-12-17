@@ -645,3 +645,574 @@ impl Workspace {
         })
     }
 }
+
+#[cfg(test)]
+pub(crate) mod query_plan_tests {
+    use std::cell::RefCell;
+
+    use rusqlite::{
+        Connection,
+        backup::Backup,
+        trace::{TraceEvent, TraceEventCodes},
+    };
+
+    use crate::{Error, Workspace};
+
+    thread_local! {
+        static TRACED_SELECTS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+
+    fn record_select_sql(event: TraceEvent<'_>) {
+        if let TraceEvent::Stmt(stmt, _) = event {
+            let raw = stmt.sql();
+            let trimmed = raw.trim_start();
+            let is_select = trimmed
+                .get(..6)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("SELECT"))
+                || trimmed
+                    .get(..4)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("WITH"));
+            if is_select {
+                let sql = stmt.expanded_sql().unwrap_or_else(|| raw.into_owned());
+                TRACED_SELECTS.with(|cell| {
+                    if let Some(statements) = cell.borrow_mut().as_mut() {
+                        statements.push(sql);
+                    }
+                });
+            }
+        }
+    }
+
+    struct TraceGuard<'a> {
+        connection: &'a Connection,
+        active: bool,
+    }
+
+    impl<'a> TraceGuard<'a> {
+        fn new(connection: &'a Connection) -> Self {
+            TRACED_SELECTS.with(|cell| {
+                let mut slot = cell.borrow_mut();
+                assert!(
+                    slot.is_none(),
+                    "nested query-plan tracing is not supported on one thread"
+                );
+                *slot = Some(Vec::new());
+            });
+            connection.trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record_select_sql));
+            Self {
+                connection,
+                active: true,
+            }
+        }
+
+        fn finish(mut self) -> Vec<String> {
+            self.connection.trace_v2(TraceEventCodes::empty(), None);
+            self.active = false;
+            TRACED_SELECTS.with(|cell| cell.borrow_mut().take().unwrap_or_default())
+        }
+    }
+
+    impl Drop for TraceGuard<'_> {
+        fn drop(&mut self) {
+            if !self.active {
+                return;
+            }
+            self.connection.trace_v2(TraceEventCodes::empty(), None);
+            TRACED_SELECTS.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
+        }
+    }
+
+    fn explain_query_plan(connection: &Connection, sql: &str) -> Result<Vec<QueryPlanRow>, Error> {
+        let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(QueryPlanRow {
+                    id: row.get(0)?,
+                    parent: row.get(1)?,
+                    notused: row.get(2)?,
+                    detail: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    fn analyzed_copy(source: &Connection) -> Result<Connection, Error> {
+        let mut copy = Connection::open_in_memory()?;
+        {
+            let backup = Backup::new(source, &mut copy)?;
+            backup.step(-1)?;
+        }
+        crate::session::configure(&copy)?;
+        copy.execute_batch("ANALYZE;")?;
+        Ok(copy)
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum PlanPhase {
+        BeforeAnalyze,
+        AfterAnalyze,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) struct QueryPlanRow {
+        pub id: i64,
+        pub parent: i64,
+        pub notused: i64,
+        pub detail: String,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) struct TracedStatementPlan {
+        pub sql: String,
+        pub before_analyze: Vec<QueryPlanRow>,
+        pub after_analyze: Vec<QueryPlanRow>,
+    }
+
+    impl TracedStatementPlan {
+        pub(crate) fn details(&self, phase: PlanPhase) -> impl Iterator<Item = &str> {
+            let rows = match phase {
+                PlanPhase::BeforeAnalyze => &self.before_analyze,
+                PlanPhase::AfterAnalyze => &self.after_analyze,
+            };
+            rows.iter().map(|row| row.detail.as_str())
+        }
+
+        pub(crate) fn has_detail(&self, phase: PlanPhase, needle: &str) -> bool {
+            self.details(phase).any(|detail| detail.contains(needle))
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) struct QueryPlanReport {
+        pub statements: Vec<TracedStatementPlan>,
+    }
+
+    impl QueryPlanReport {
+        pub(crate) fn contains_sql(&self, needle: &str) -> bool {
+            self.statements
+                .iter()
+                .any(|statement| statement.sql.contains(needle))
+        }
+
+        pub(crate) fn contains_detail(&self, phase: PlanPhase, needle: &str) -> bool {
+            self.statements
+                .iter()
+                .any(|statement| statement.has_detail(phase, needle))
+        }
+
+        pub(crate) fn formatted_plans(&self, phase: PlanPhase) -> String {
+            self.statements
+                .iter()
+                .enumerate()
+                .map(|(index, statement)| {
+                    let details = statement
+                        .details(phase)
+                        .map(|detail| format!("  - {detail}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    format!("[{index}] {}\n{details}", statement.sql)
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        pub(crate) fn assert_non_empty(&self) {
+            assert!(
+                !self.statements.is_empty(),
+                "expected at least one traced SELECT/WITH statement"
+            );
+        }
+
+        pub(crate) fn assert_sql_contains(&self, needle: &str) {
+            self.assert_non_empty();
+            assert!(
+                self.contains_sql(needle),
+                "expected captured SQL to contain `{needle}`:\n{}",
+                self.formatted_plans(PlanPhase::BeforeAnalyze)
+            );
+        }
+
+        pub(crate) fn assert_sql_absent(&self, forbidden: &str) {
+            self.assert_non_empty();
+            assert!(
+                !self.contains_sql(forbidden),
+                "expected captured SQL NOT to contain `{forbidden}`:\n{}",
+                self.formatted_plans(PlanPhase::BeforeAnalyze)
+            );
+        }
+
+        pub(crate) fn assert_any_detail_present_in_both_phases(&self, needles: &[&str]) {
+            self.assert_non_empty();
+            for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
+                assert!(
+                    needles
+                        .iter()
+                        .any(|needle| self.contains_detail(phase, needle)),
+                    "expected EXPLAIN QUERY PLAN ({phase:?}) to contain one of {needles:?}:\n{}",
+                    self.formatted_plans(phase)
+                );
+            }
+        }
+
+        pub(crate) fn assert_detail_present_in_both_phases(&self, needle: &str) {
+            self.assert_non_empty();
+            for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
+                assert!(
+                    self.contains_detail(phase, needle),
+                    "expected EXPLAIN QUERY PLAN ({phase:?}) to contain `{needle}`:\n{}",
+                    self.formatted_plans(phase)
+                );
+            }
+        }
+
+        pub(crate) fn assert_detail_absent_in_both_phases(&self, forbidden: &str) {
+            self.assert_non_empty();
+            for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
+                assert!(
+                    !self.contains_detail(phase, forbidden),
+                    "expected EXPLAIN QUERY PLAN ({phase:?}) NOT to contain `{forbidden}`:\n{}",
+                    self.formatted_plans(phase)
+                );
+            }
+        }
+
+        /// Assert that every statement matching `sql_predicate` uses `required_details` and avoids
+        /// `forbidden_details` in both un-analyzed and `ANALYZE`-collected plans, and avoids `forbidden_sql`.
+        pub(crate) fn assert_matching_statements(
+            &self,
+            label: &str,
+            sql_predicate: impl Fn(&str) -> bool,
+            required_details: &[&str],
+            forbidden_details: &[&str],
+            forbidden_sql: &[&str],
+        ) {
+            let matched: Vec<_> = self
+                .statements
+                .iter()
+                .filter(|statement| sql_predicate(&statement.sql))
+                .collect();
+            assert!(
+                !matched.is_empty(),
+                "expected at least one traced statement matching `{label}`; traced:\n{}",
+                self.formatted_plans(PlanPhase::BeforeAnalyze)
+            );
+            for statement in matched {
+                for forbidden in forbidden_sql {
+                    assert!(
+                        !statement.sql.contains(forbidden),
+                        "expected `{label}` SQL NOT to contain `{forbidden}`:\nSQL: {}",
+                        statement.sql
+                    );
+                }
+                for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
+                    for required in required_details {
+                        assert!(
+                            statement.has_detail(phase, required),
+                            "expected `{label}` EXPLAIN QUERY PLAN ({phase:?}) to contain `{required}`:\nSQL: {}\nPlan:\n{}",
+                            statement.sql,
+                            statement.details(phase).collect::<Vec<_>>().join("\n")
+                        );
+                    }
+                    for forbidden in forbidden_details {
+                        assert!(
+                            !statement.has_detail(phase, forbidden),
+                            "expected `{label}` EXPLAIN QUERY PLAN ({phase:?}) NOT to contain `{forbidden}`:\nSQL: {}\nPlan:\n{}",
+                            statement.sql,
+                            statement.details(phase).collect::<Vec<_>>().join("\n")
+                        );
+                    }
+                }
+            }
+        }
+
+        pub(crate) fn assert_matching_statements_use_any_detail(
+            &self,
+            label: &str,
+            sql_predicate: impl Fn(&str) -> bool,
+            any_of: &[&str],
+        ) {
+            let matched: Vec<_> = self
+                .statements
+                .iter()
+                .filter(|statement| sql_predicate(&statement.sql))
+                .collect();
+            assert!(
+                !matched.is_empty(),
+                "expected at least one traced statement matching `{label}`; traced:\n{}",
+                self.formatted_plans(PlanPhase::BeforeAnalyze)
+            );
+            for statement in matched {
+                for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
+                    assert!(
+                        any_of
+                            .iter()
+                            .any(|needle| statement.has_detail(phase, needle)),
+                        "expected `{label}` EXPLAIN QUERY PLAN ({phase:?}) to contain one of {any_of:?}:\nSQL: {}\nPlan:\n{}",
+                        statement.sql,
+                        statement.details(phase).collect::<Vec<_>>().join("\n")
+                    );
+                }
+            }
+        }
+    }
+
+    pub(crate) fn inspect_query_plans<T>(
+        workspace: &Workspace,
+        read: impl FnOnce(&Workspace) -> Result<T, Error>,
+    ) -> Result<(T, QueryPlanReport), Error> {
+        let guard = TraceGuard::new(&workspace.connection);
+        let value = read(workspace)?;
+        let captured = guard.finish();
+        let analyzed = analyzed_copy(&workspace.connection)?;
+        let mut statements = Vec::with_capacity(captured.len());
+        for sql in captured {
+            let before_analyze = explain_query_plan(&workspace.connection, &sql)?;
+            let after_analyze = explain_query_plan(&analyzed, &sql)?;
+            statements.push(TracedStatementPlan {
+                sql,
+                before_analyze,
+                after_analyze,
+            });
+        }
+        Ok((value, QueryPlanReport { statements }))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        use crate::{Error, Status, TicketPatch, Workspace};
+
+        use super::{PlanPhase, inspect_query_plans};
+
+        fn seed_plan_workspace() -> (tempfile::TempDir, Workspace, String) {
+            let dir = tempfile::tempdir().unwrap();
+            let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+            let plan = workspace.create_plan("Launch").unwrap();
+            let doc = workspace
+                .create_document(Some("Spec"), "Architecture notes.")
+                .unwrap();
+            workspace
+                .set_plan_document(&plan.id, &doc.id, true)
+                .unwrap();
+            workspace.set_plan_spec(&plan.id, Some(&doc.id)).unwrap();
+
+            let file = workspace
+                .import_attachment_bytes("diagram.png", "diagram.png", b"png", |_, _| true)
+                .unwrap();
+            let uri = workspace.attachment_uri(&file.id).unwrap();
+            let doc = workspace
+                .change_document(
+                    &doc.id,
+                    crate::DocumentPatch {
+                        body: Some(format!("Architecture notes.\n\n[Diagram]({uri})")),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+
+            for idx in 0..25 {
+                let ticket = workspace.create_ticket(&format!("Work {idx}")).unwrap();
+                let status = match idx % 4 {
+                    0 => Status::Todo,
+                    1 => Status::InProgress,
+                    2 => Status::InReview,
+                    _ => Status::Done,
+                };
+                if idx < 4 {
+                    workspace
+                        .change_ticket(
+                            &ticket.reference,
+                            TicketPatch {
+                                status: Some(status),
+                                body: Some(format!("See [Spec](ticketd://document/{})", doc.id)),
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                } else {
+                    workspace
+                        .change_ticket(
+                            &ticket.reference,
+                            TicketPatch {
+                                status: Some(status),
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                }
+            }
+            (dir, workspace, doc.id)
+        }
+
+        fn workspace_has_sqlite_stat1(workspace: &Workspace) -> bool {
+            workspace
+                .connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1')",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        }
+
+        #[test]
+        fn query_plan_inspector_captures_sql_and_both_analyze_phases_across_document_reads() {
+            let (_dir, workspace, doc_id) = seed_plan_workspace();
+            assert!(!workspace_has_sqlite_stat1(&workspace));
+
+            let (work, work_plan) =
+                inspect_query_plans(&workspace, |ws| ws.current_work(false)).unwrap();
+            assert_eq!(work.groups.len(), 1);
+            assert!(!workspace_has_sqlite_stat1(&workspace));
+            work_plan.assert_non_empty();
+            work_plan.assert_sql_contains("numeric_mentions");
+            work_plan.assert_any_detail_present_in_both_phases(&[
+                "tickets_reference",
+                "numeric_mentions_number",
+            ]);
+            work_plan.assert_matching_statements(
+                "current_work classified",
+                |sql| sql.contains("FROM documents d") && sql.contains("plan_documents"),
+                &["SCAN context_mentions"],
+                &["NONEXISTENT_PLAN_TOKEN"],
+                &["NONEXISTENT_SQL_TOKEN"],
+            );
+            work_plan.assert_matching_statements_use_any_detail(
+                "current_work classified numeric mention plan",
+                |sql| sql.contains("FROM documents d") && sql.contains("plan_documents"),
+                &["tickets_reference", "numeric_mentions_number"],
+            );
+
+            let (recent, recent_plan) =
+                inspect_query_plans(&workspace, |ws| ws.recent_documents()).unwrap();
+            assert_eq!(recent.len(), 1);
+            recent_plan.assert_sql_contains("numeric_mentions");
+            recent_plan.assert_any_detail_present_in_both_phases(&[
+                "tickets_reference",
+                "numeric_mentions_number",
+            ]);
+
+            let (backlinks, backlinks_plan) =
+                inspect_query_plans(&workspace, |ws| ws.document_backlinks(&doc_id, 50, 0))
+                    .unwrap();
+            assert_eq!(backlinks.len(), 4);
+            backlinks_plan.assert_sql_contains("numeric_mentions");
+            backlinks_plan.assert_any_detail_present_in_both_phases(&[
+                "tickets_reference",
+                "numeric_mentions_number",
+            ]);
+
+            let (attachments, attachments_plan) =
+                inspect_query_plans(&workspace, |ws| ws.current_work_attachments()).unwrap();
+            assert_eq!(attachments.current, 1);
+            attachments_plan.assert_sql_contains("numeric_mentions");
+            attachments_plan.assert_any_detail_present_in_both_phases(&[
+                "tickets_reference",
+                "numeric_mentions_number",
+            ]);
+
+            // Negative assertions must actually reject mismatches rather than passing vacuously.
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    work_plan.assert_sql_absent("numeric_mentions");
+                }))
+                .is_err()
+            );
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    work_plan.assert_detail_absent_in_both_phases("tickets_reference");
+                }))
+                .is_err()
+            );
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    work_plan.assert_detail_present_in_both_phases("NONEXISTENT_INDEX");
+                }))
+                .is_err()
+            );
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    work_plan.assert_any_detail_present_in_both_phases(&[
+                        "NONEXISTENT_INDEX_A",
+                        "NONEXISTENT_INDEX_B",
+                    ]);
+                }))
+                .is_err()
+            );
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    work_plan.assert_matching_statements(
+                        "no match",
+                        |sql| sql.contains("table_that_does_not_exist"),
+                        &[],
+                        &[],
+                        &[],
+                    );
+                }))
+                .is_err()
+            );
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    work_plan.assert_matching_statements_use_any_detail(
+                        "current_work classified missing alternatives",
+                        |sql| sql.contains("FROM documents d") && sql.contains("plan_documents"),
+                        &["NONEXISTENT_A", "NONEXISTENT_B"],
+                    );
+                }))
+                .is_err()
+            );
+
+            // Both phases contain real non-empty EXPLAIN QUERY PLAN detail lines, and the disposable
+            // copy actually ran ANALYZE without mutating `workspace`.
+            let analyzed = super::analyzed_copy(&workspace.connection).unwrap();
+            let analyzed_stat1: bool = analyzed
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1') AND (SELECT count(*) FROM sqlite_stat1) > 0",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(analyzed_stat1);
+            assert!(!workspace_has_sqlite_stat1(&workspace));
+
+            for plan in [&work_plan, &recent_plan, &backlinks_plan, &attachments_plan] {
+                for phase in [PlanPhase::BeforeAnalyze, PlanPhase::AfterAnalyze] {
+                    assert!(
+                        plan.statements
+                            .iter()
+                            .all(|stmt| !stmt.details(phase).collect::<Vec<_>>().is_empty())
+                    );
+                }
+            }
+
+            // RAII trace_v2 guard cleans up cleanly after both Err and panic unwind.
+            let err = inspect_query_plans(&workspace, |_| -> Result<(), Error> {
+                Err(Error::NotFound("probe".into()))
+            })
+            .unwrap_err();
+            assert!(matches!(err, Error::NotFound(_)));
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    let _ = inspect_query_plans(&workspace, |_| -> Result<(), Error> {
+                        panic!("simulated panic during traced read");
+                    });
+                }))
+                .is_err()
+            );
+
+            // Tracing still works cleanly after error and unwind.
+            let (_after, after_plan) =
+                inspect_query_plans(&workspace, |ws| ws.recent_documents()).unwrap();
+            after_plan.assert_sql_contains("numeric_mentions");
+            after_plan.assert_any_detail_present_in_both_phases(&[
+                "tickets_reference",
+                "numeric_mentions_number",
+            ]);
+            assert!(!workspace_has_sqlite_stat1(&workspace));
+        }
+    }
+}
