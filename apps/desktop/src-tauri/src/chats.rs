@@ -1520,7 +1520,6 @@ impl Chats {
         unconfirmed
     }
 
-    #[cfg(windows)]
     pub fn cancel_quit(&self) {
         if let Some(host) = self.started_host() {
             host.cancel_quit();
