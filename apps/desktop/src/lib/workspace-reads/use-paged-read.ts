@@ -1,9 +1,10 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { readKey, skip, words, type PagedReadSpec, type Skip } from "./catalog";
 import {
   statusOf,
   useFailure,
+  useKeepPreviousPlaceholder,
   useLatest,
   withCurrent,
   type ReadOptions,
@@ -33,14 +34,24 @@ export type PagedState<V> = ReadState<V> & {
 export function usePagedRead<A, V, P>(
   spec: PagedReadSpec<A, V, P>,
   args: A | Skip,
-  { active = true, defer = false }: ReadOptions = {},
+  { active = true, defer = false, keepPreviousData = false }: ReadOptions = {},
 ): PagedState<V> {
   const reads = useReads("usePagedRead");
   const visible = useVisible();
-  const enabled = args !== skip && visible && active;
+  const skipped = args === skip;
+  const enabled = !skipped && visible && active;
   // The key as a value that changes only when the read's identity does.
   const identity = JSON.stringify(readKey(spec, args));
   const queryKey = useMemo(() => JSON.parse(identity) as unknown[], [identity]);
+  const lastReady = useRef<string | null>(null);
+  const placeholderData = useKeepPreviousPlaceholder(
+    reads,
+    spec,
+    queryKey,
+    lastReady,
+    skipped,
+    keepPreviousData,
+  );
   const query = useInfiniteQuery(
     {
       queryKey,
@@ -48,35 +59,40 @@ export function usePagedRead<A, V, P>(
       initialPageParam: 0,
       getNextPageParam: (last, all) => spec.next(last, all) ?? undefined,
       enabled: (entry) => enabled && reads.mayRead(entry),
+      placeholderData,
       meta: { visible: enabled, defer },
     },
     reads.client,
   );
-  const action =
-    args === skip
-      ? ""
-      : words(query.isFetchNextPageError ? spec.more : spec.failure, args);
+  useEffect(() => {
+    if (skipped) lastReady.current = null;
+    else if (query.data !== undefined && !query.isPlaceholderData)
+      lastReady.current = identity;
+  });
+  const action = skipped
+    ? ""
+    : words(query.isFetchNextPageError ? spec.more : spec.failure, args as A);
   const { failure, more: failedMore } = useFailure(
     query,
     identity,
     action,
     query.isFetchNextPageError,
   );
-  const data = query.data;
+  const data = skipped ? undefined : query.data;
   const value = useMemo(
     () => (data === undefined ? undefined : spec.join(data.pages)),
     [data, spec],
   );
   const refetch = query.refetch;
-  const loadingMore = query.isFetchingNextPage;
+  const loadingMore = !skipped && query.isFetchingNextPage;
   // The buttons may be from an earlier render, so they act on the latest one.
   // The engine reads the page when the pages before it are current, so a click
   // during a re-read is not lost; see `Reads.showMore`.
   const showMore = useLatest(() => {
-    if (enabled) reads.showMore(queryKey);
+    if (enabled && !query.isPlaceholderData) reads.showMore(queryKey);
   });
   const refresh = useLatest(() => {
-    if (enabled) reads.refreshPages(queryKey);
+    if (enabled && !query.isPlaceholderData) reads.refreshPages(queryKey);
   });
   // Retry repeats what failed: the page after a failed "Show more", the loaded
   // pages after a failed re-read. It resolves once that read has answered.
@@ -93,15 +109,24 @@ export function usePagedRead<A, V, P>(
     if (!defer) reads.resume(queryKey);
     reads.resumeMore(queryKey);
   }, [reads, enabled, defer, queryKey]);
-  useEffect(() => reads.watchMore(queryKey), [reads, queryKey]);
+  useEffect(() => {
+    if (!skipped) return reads.watchMore(queryKey);
+  }, [reads, skipped, queryKey]);
   return withCurrent(
     {
       value,
-      failure,
-      failedMore,
+      failure: skipped ? null : failure,
+      failedMore: skipped ? false : failedMore,
       retry,
-      status: statusOf(value !== undefined, failure !== null, enabled),
-      more: query.hasNextPage,
+      status: skipped
+        ? "idle"
+        : statusOf(
+            value !== undefined,
+            failure !== null,
+            enabled,
+            query.isPlaceholderData,
+          ),
+      more: !skipped && !query.isPlaceholderData && query.hasNextPage,
       showMore,
       refresh,
       loadingMore,
@@ -109,7 +134,9 @@ export function usePagedRead<A, V, P>(
     // A failed re-read leaves the pages as old as the change that asked for it;
     // a failed "Show more" leaves them as current as they were read.
     () =>
+      !skipped &&
       query.data !== undefined &&
+      !query.isPlaceholderData &&
       !query.isStale &&
       !(query.isRefetchError && !query.isFetchNextPageError),
   );

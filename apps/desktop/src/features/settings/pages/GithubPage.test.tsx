@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -8,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import { invoke } from "@tauri-apps/api/core";
@@ -37,6 +39,7 @@ vi.mock("@/lib/api/github", async (importOriginal) => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.resetAllMocks();
   vi.restoreAllMocks();
@@ -549,4 +552,35 @@ test("a Project login draft survives switching Settings pages", async () => {
     name: "GitHub CLI login",
   });
   expect(input.value).toBe("platform-bot");
+});
+
+test("Source control waits 300 ms before announcing Checking GitHub CLI sign-in", async () => {
+  vi.useFakeTimers();
+  const integration = deferred<GithubIntegration>();
+  vi.mocked(getGithubIntegration).mockReturnValue(integration.promise);
+  render(
+    <SourceActivityContext
+      value={{
+        refreshing: false,
+        sources: [],
+        entries: [githubSource],
+        intervalSecs: 300,
+        openSettings: () => {},
+        refreshAll: async () => {},
+      }}
+    >
+      <SettingsView selected="source-control" onRestore={async () => {}} />
+    </SourceActivityContext>,
+  );
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(screen.queryByText("Checking GitHub CLI sign-in…")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Checking GitHub CLI sign-in…")).toBeTruthy();
+
+  await act(async () => {
+    integration.resolve(signedOut);
+  });
+  expect(screen.queryByText("Checking GitHub CLI sign-in…")).toBeNull();
 });

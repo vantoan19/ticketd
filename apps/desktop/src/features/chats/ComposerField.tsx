@@ -1,4 +1,5 @@
 import { failureText } from "@/lib/api/describe-failure";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   useEffect,
   useEffectEvent,
@@ -409,6 +410,8 @@ export function ComposerField({
         }
       : null;
   const options = shown?.options ?? [];
+  const searchingMenu = shown?.state === "searching" && options.length === 0;
+  const waitingSearching = useWaitingDelay(searchingMenu, searchKey);
 
   const updateTrigger = (value: string, caret: number) => {
     const found = triggerAt(value, caret);
@@ -643,7 +646,7 @@ export function ComposerField({
               </li>
             ))}
           </ul>
-          {shown.state === "searching" && options.length === 0 && (
+          {searchingMenu && waitingSearching && (
             <p className="chat-menu-note">Searching…</p>
           )}
           {empty && (

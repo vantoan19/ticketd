@@ -11,6 +11,9 @@
   animation: skeleton-appear var(--dur-enter) var(--ease-out)
     var(--dur-loading-delay) both;
 }
+.board-column-note[data-loading][data-immediate] {
+  animation: skeleton-appear var(--dur-enter) var(--ease-out) both;
+}
 .board-column-fold {
   border-radius: var(--radius);
   color: var(--muted-foreground);

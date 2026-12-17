@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLabel } from "@/components/ui/status-label";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { HarnessStatus } from "@/features/chats/client";
 import {
@@ -107,6 +109,7 @@ function CheckedAgents({
 }) {
   const usage = useAgentUsage(checks.harnesses, false);
   const first = checks.harnesses.length === 0;
+  const waiting = useWaitingDelay(first && checks.phase !== "failed");
   return (
     <SettingsList footerTone="recessed">
       {first && checks.phase === "failed" ? (
@@ -117,12 +120,12 @@ function CheckedAgents({
           onRetry={checkAgain}
         />
       ) : first ? (
-        <div role="status" aria-label="Checking the agents">
+        <WaitingGate when={waiting} label="Checking the agents">
           <SettingsRow leading={<SettingsRowTile>{null}</SettingsRowTile>}>
             <Skeleton className="h-2.5 w-30" />
             <Skeleton className="mt-2 h-2 w-50" />
           </SettingsRow>
-        </div>
+        </WaitingGate>
       ) : (
         <div role="list" aria-label="Agents">
           {checks.harnesses.map((agent) => (

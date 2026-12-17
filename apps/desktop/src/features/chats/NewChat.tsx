@@ -72,6 +72,7 @@ import {
 } from "@/features/chats/ChatFolderChoices";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { Composer } from "@/features/chats/Composer";
+import { useWaitingDelay } from "@/lib/waiting";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Token } from "@/features/chats/composer-mentions";
 import {
@@ -206,6 +207,7 @@ export function NewChat({
     checks.harnesses.length || checks.phase === "done"
       ? checks.harnesses
       : null;
+  const waitingHarnesses = useWaitingDelay(!harnesses);
   const [harnessId, setHarnessId] = useState("");
   const [initialFolder] = useState(() => ({
     path: start
@@ -1391,8 +1393,10 @@ export function NewChat({
               ) : // Announce the harness check without moving the picker (LIVE-11).
               harnesses ? (
                 linkedNote
-              ) : (
+              ) : waitingHarnesses ? (
                 "Checking which harnesses are installed…"
+              ) : (
+                ""
               )}
             </p>
             {shownFailure && (

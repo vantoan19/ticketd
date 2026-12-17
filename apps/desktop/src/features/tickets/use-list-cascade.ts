@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { loadingDelay } from "@/lib/motion-tokens";
+import { useCallback, useState } from "react";
+import { useWaitingDelay } from "@/lib/waiting";
 
 /**
  * Whether the list's rows should fade up top first: when the list replaces the
@@ -10,24 +10,21 @@ import { loadingDelay } from "@/lib/motion-tokens";
  * opens its own space instead of waiting behind the cascade.
  */
 export function useListCascade(layout: "list" | "board", waiting: boolean) {
-  const [seen, setSeen] = useState({ layout, waiting });
+  const [seen, setSeen] = useState({ layout, waiting, shown: false });
   const [cascade, setCascade] = useState(false);
-  // True once a wait has lasted the loading delay: the placeholders are on show.
-  const [shown, setShown] = useState(false);
-  if (seen.layout !== layout || seen.waiting !== waiting) {
-    setSeen({ layout, waiting });
+  const shown = useWaitingDelay(waiting);
+  if (
+    seen.layout !== layout ||
+    seen.waiting !== waiting ||
+    seen.shown !== shown
+  ) {
+    setSeen({ layout, waiting, shown });
     if (
       (seen.layout === "board" && layout === "list") ||
-      (seen.waiting && !waiting && shown)
+      (seen.waiting && !waiting && seen.shown)
     )
       setCascade(true);
-    if (!waiting) setShown(false);
   }
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(() => setShown(true), loadingDelay() * 1000);
-    return () => clearTimeout(timer);
-  }, [waiting]);
   const done = useCallback(() => setCascade(false), []);
-  return { cascade, done };
+  return { cascade, done, showPlaceholders: shown };
 }

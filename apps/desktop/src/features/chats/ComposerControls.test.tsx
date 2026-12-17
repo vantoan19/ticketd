@@ -14,10 +14,14 @@ import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import {
   ComposerControls,
   HarnessPicker,
+  NewChatControls,
 } from "@/features/chats/ComposerControls";
 import { ProblemNotice } from "@/features/chats/ChatDetail";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 const effort = (id: string, label: string, is_default = false) => ({
   id,
@@ -435,4 +439,39 @@ test("a picker sign-in notice keeps recovery actions outside its scrollable comm
   expect(content.contains(check)).toBe(false);
   fireEvent.click(check);
   expect(onAction).toHaveBeenCalledWith("check");
+});
+
+test("NewChatControls holds slot geometry inside 300 ms without skeleton fill and shows Checking harnesses at 300 ms", () => {
+  vi.useFakeTimers();
+  render(
+    <NewChatControls
+      harnesses={[]}
+      harnessId={null}
+      onHarness={() => {}}
+      options={undefined}
+      pick={{ model: null, effort: null, permission: null }}
+      onPick={() => {}}
+      notice={() => null}
+      inputRef={createRef<HTMLTextAreaElement>()}
+      openers={{
+        model: createRef<(() => void) | null>(),
+        permission: createRef<(() => void) | null>(),
+      }}
+    />,
+  );
+
+  const button = screen.getByRole("button", {
+    name: "Checking which harnesses are installed…",
+  });
+  expect(button.querySelector(".chat-control-mark")).not.toBeNull();
+  expect(button.querySelector(".chat-control-skeleton")).not.toBeNull();
+  expect(button.querySelector(".chat-skeleton")).toBeNull();
+  expect(screen.queryByText("Checking harnesses…")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(button.querySelector(".chat-skeleton")).toBeNull();
+  expect(screen.queryByText("Checking harnesses…")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText("Checking harnesses…")).toBeTruthy();
 });

@@ -647,10 +647,10 @@ function InboxContent({
       activeVisit.current = null;
     };
   }, [active]);
-  const error = navigationError ?? attention.error;
+  const sync = useSyncEntries(revision);
+  const error = navigationError ?? attention.error ?? sync.failure;
   const loading = attention.loading;
   const openRun = useContext(RunNavigation);
-  const sync = useSyncEntries(revision);
   const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const openDocument = useContext(DocumentNavigation);
@@ -1057,10 +1057,12 @@ function InboxContent({
             onRetry={() => {
               setNavigationError(null);
               reload();
+              sync.reload();
             }}
           />
         )}
         {!loading &&
+          !sync.loading &&
           !error &&
           projection.needsCount === 0 &&
           !unreadConflicts && (

@@ -6,11 +6,9 @@ import { frames } from "@/test/motion-clock";
 import { motionTestbed, SETTLED_MS } from "@/test/motion-testbed";
 import { TicketRowsSkeleton } from "./TicketRowsSkeleton";
 
-// Loading (DESIGN.md section 12): nothing for 300ms, so a fast read never
-// flashes placeholders; then the rows fade up from a soft blur, a short step
-// apart. Time is the test's own (test/motion-clock).
+// Placeholders are mounted by the shared waiting gate after 300 ms, then fade
+// up from a soft blur, a short step apart (DESIGN.md section 12).
 
-const LOADING_DELAY_MS = 300;
 const STAGGER_MS = 24;
 const testbed = motionTestbed();
 
@@ -34,18 +32,11 @@ it("rows start soft and below their place", () => {
   expect(first?.style.filter).toBe("blur(4px)");
 });
 
-it("a fast read shows nothing before the delay", async () => {
+it("the rows fade up one after another as soon as mounted", async () => {
   renderRows();
   await frames();
-  await testbed.advance(LOADING_DELAY_MS - 10);
-  expect(rows().map((row) => row.style.opacity)).toEqual(["0", "0", "0"]);
-});
-
-it("the rows then fade up one after another", async () => {
-  renderRows();
-  await frames();
-  // Past the delay the first has started; the last waits two more steps.
-  await testbed.advance(LOADING_DELAY_MS + STAGGER_MS);
+  // The first row starts right away; the last waits two more stagger steps.
+  await testbed.advance(STAGGER_MS);
   const [first, , last] = rows();
   expect(Number(first?.style.opacity)).toBeGreaterThan(0);
   expect(last?.style.opacity).toBe("0");
@@ -65,9 +56,9 @@ it("placeholders are not page rows: none is marked for a page arrival", () => {
   expect(rows().some((row) => row.hasAttribute("data-arrive"))).toBe(false);
 });
 
-it("fade up after the delay even where the pane's own Presence skips initial animations", async () => {
+it("fades up even where the pane's own Presence skips initial animations", async () => {
   // The pane mounts its list in a Presence with `initial={false}`, which would
-  // otherwise show the first render's rows at once, past the wait.
+  // otherwise show the first render's rows at once.
   render(
     <MotionProvider>
       <Presence initial={false}>
@@ -79,8 +70,8 @@ it("fade up after the delay even where the pane's own Presence skips initial ani
   );
   expect(rows().map((row) => row.style.opacity)).toEqual(["0", "0", "0"]);
   await frames();
-  await testbed.advance(LOADING_DELAY_MS - 10);
-  expect(rows().map((row) => row.style.opacity)).toEqual(["0", "0", "0"]);
+  await testbed.advance(STAGGER_MS);
+  expect(Number(rows()[0]?.style.opacity)).toBeGreaterThan(0);
   await testbed.advance(SETTLED_MS);
   expect(rows().map((row) => row.style.opacity)).toEqual(["1", "1", "1"]);
 });

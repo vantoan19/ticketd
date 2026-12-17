@@ -5,6 +5,7 @@ import {
   blur,
   enterTransition,
   exitTransition,
+  loadingDelayMs,
   rise,
   spring,
   staggerDelay,
@@ -59,7 +60,7 @@ it("the length of a cascade is the --stagger-steps token, which the CSS entrance
   expect(staggerDelay(40)).toBeCloseTo(0.072);
 });
 
-it("reduced motion makes all of it instant", () => {
+it("reduced motion makes all of it instant, except loading delay stays 300ms", () => {
   restore();
   restore = applyTokens({ ...rootTokens, ...reducedTokens });
   expect(spring("travel").duration).toBe(0);
@@ -68,11 +69,13 @@ it("reduced motion makes all of it instant", () => {
   expect(rise("overlay")).toBe(0);
   expect(blur("in")).toBe(0);
   expect(staggerDelay(5)).toBe(0);
+  expect(loadingDelayMs()).toBe(300);
 });
 
-it("with no tokens loaded motion is instant, not guessed", () => {
+it("with no tokens loaded motion is instant, not guessed, while loading delay defaults to 300ms", () => {
   restore();
   restore = () => {};
   expect(spring("glide").duration).toBe(0);
   expect(rise("row")).toBe(0);
+  expect(loadingDelayMs()).toBe(300);
 });
