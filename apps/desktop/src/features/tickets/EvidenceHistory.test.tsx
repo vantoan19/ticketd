@@ -2,15 +2,19 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as rtlRender,
   screen,
   within,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { PlanEvidence } from "@/features/plans/record/PlanEvidence";
 import { evidencePageSchema } from "@/lib/api/client";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { OpenEvidence } from "./evidence-test-support";
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TestReads });
 
 function item(name: string, value: string, prior?: string) {
   return {

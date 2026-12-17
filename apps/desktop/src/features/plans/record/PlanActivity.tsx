@@ -196,7 +196,6 @@ export function PlanActivity({
   }, [support, supportAttempt]);
 
   function refresh() {
-    feed.reload();
     onChanged();
   }
   async function post(event: FormEvent<HTMLFormElement>) {
@@ -307,7 +306,10 @@ export function PlanActivity({
   const entries = (feed.entries ?? [])
     .slice()
     .sort((a, b) => stamp(b).localeCompare(stamp(a)));
-  const slow = useWaitingDelay(feed.loading && entries.length === 0, planId);
+  const slow = useWaitingDelay(
+    feed.loading && entries.length === 0,
+    `${planId}:${view}`,
+  );
   const prompt = archived
     ? "Write a follow-up Plan update…"
     : "Write a Plan update…";
@@ -726,7 +728,13 @@ export function PlanActivity({
           <Timeline aria-label="Plan activity timeline">{rows}</Timeline>
         )
       )}
-      {feed.more && <Pager noun="activity" onMore={feed.showMore} />}
+      {feed.more && (
+        <Pager
+          noun="activity"
+          loading={feed.loadingMore}
+          onMore={feed.showMore}
+        />
+      )}
     </section>
   );
 }

@@ -1,15 +1,10 @@
 // @vitest-environment jsdom
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MotionProvider } from "@/components/ui/motion";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { planFlowFixture } from "@/test/plan-work-fixture";
 import { PlanFlow } from "./PlanFlow";
 
@@ -53,11 +48,13 @@ afterEach(() => {
 test("right-clicking a Flow card offers Open and the Copy rows, keeping the card's Tooltip and ref", async () => {
   const onOpen = vi.fn();
   render(
-    <MotionProvider>
-      <TooltipProvider>
-        <PlanFlow id="p1" revision={0} onOpen={onOpen} />
-      </TooltipProvider>
-    </MotionProvider>,
+    <TestReads>
+      <MotionProvider>
+        <TooltipProvider>
+          <PlanFlow id="p1" revision={0} onOpen={onOpen} />
+        </TooltipProvider>
+      </MotionProvider>
+    </TestReads>,
   );
   const card = await screen.findByRole("button", { name: /T-A1/ });
   fireEvent.contextMenu(card);
@@ -79,4 +76,51 @@ test("right-clicking a Flow card offers Open and the Copy rows, keeping the card
   fireEvent.contextMenu(card);
   fireEvent.click(screen.getByRole("menuitem", { name: /^Open/ }));
   expect(onOpen).toHaveBeenCalledWith("T-A1");
+});
+
+test("keeps Flow cards on screen with Retry when a background refresh fails", async () => {
+  const signal = fakeChangeSignal();
+  const base = bridge.invoke.getMockImplementation()!;
+  let mode: "first" | "fail" | "recover" = "first";
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command !== "plan_flow") return base(command);
+    if (mode === "fail") throw new Error("workspace busy");
+    if (mode === "recover") {
+      return planFlowFixture(
+        [
+          {
+            reference: "T-A2",
+            title: "Recovered ticket",
+            status: "Todo",
+            availability: "Ready",
+            prerequisites: [],
+          },
+        ],
+        [["T-A2"], [], []],
+        [],
+      );
+    }
+    return base(command);
+  });
+
+  render(
+    <TestReads signal={signal}>
+      <MotionProvider>
+        <TooltipProvider>
+          <PlanFlow id="p1" revision={0} onOpen={vi.fn()} />
+        </TooltipProvider>
+      </MotionProvider>
+    </TestReads>,
+  );
+
+  await screen.findByRole("button", { name: /T-A1/ });
+  mode = "fail";
+  act(() => signal.change());
+  await screen.findByText(/Couldn't load this Plan’s Flow/);
+  expect(screen.getByRole("button", { name: /T-A1/ })).toBeTruthy();
+
+  mode = "recover";
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("button", { name: /T-A2/ });
+  expect(screen.queryByText(/Couldn't load this Plan’s Flow/)).toBeNull();
 });

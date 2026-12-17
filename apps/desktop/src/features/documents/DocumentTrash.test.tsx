@@ -37,6 +37,7 @@ vi.mock("./api", async (importOriginal) => ({
     setTrashed: vi.fn(),
     save: vi.fn(),
     keep: vi.fn(),
+    version: vi.fn().mockResolvedValue(["now", false]),
   },
 }));
 vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
@@ -62,6 +63,7 @@ beforeEach(() => {
     unlinked: 0,
     trashed: 0,
   });
+  vi.mocked(documents.version).mockResolvedValue(["now", false]);
 });
 const openTrash = async () => {
   fireEvent.pointerDown(
