@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
   hasReviewRestorations,
+  pruneEmptyReviewRestorations,
   readReviewRestorations,
   restorationFor,
   writeReviewRestorations,
@@ -47,25 +48,36 @@ test("writing empty restorations removes the workspace key instead of storing []
   expect(readReviewRestorations("ws-1")).toEqual([]);
 });
 
-test("legacy [] keys are ignored and removed by hasReviewRestorations and readReviewRestorations", () => {
+test("hasReviewRestorations and readReviewRestorations ignore legacy [] keys without mutating storage", () => {
   localStorage.setItem("ticketd.inbox-review-undo:legacy-only", "[]");
-  expect(hasReviewRestorations()).toBe(false);
-  expect(
-    localStorage.getItem("ticketd.inbox-review-undo:legacy-only"),
-  ).toBeNull();
-
   localStorage.setItem("ticketd.inbox-review-undo:legacy-read", "[]");
-  expect(readReviewRestorations("legacy-read")).toEqual([]);
-  expect(
-    localStorage.getItem("ticketd.inbox-review-undo:legacy-read"),
-  ).toBeNull();
 
+  expect(hasReviewRestorations()).toBe(false);
+  expect(readReviewRestorations("legacy-read")).toEqual([]);
+  expect(localStorage.getItem("ticketd.inbox-review-undo:legacy-only")).toBe(
+    "[]",
+  );
+  expect(localStorage.getItem("ticketd.inbox-review-undo:legacy-read")).toBe(
+    "[]",
+  );
+});
+
+test("pruneEmptyReviewRestorations removes legacy [] keys and preserves valid and unrelated keys", () => {
   const restoration = restorationFor(entry, transition);
   localStorage.setItem("ticketd.inbox-review-undo:legacy-stale", "[]");
+  localStorage.setItem("ticketd.inbox-review-undo:legacy-spaced", " [ ] ");
+  localStorage.setItem("ticketd.other-key", "[]");
   writeReviewRestorations("ws-real", [restoration]);
-  expect(hasReviewRestorations()).toBe(true);
+
+  pruneEmptyReviewRestorations();
+
   expect(
     localStorage.getItem("ticketd.inbox-review-undo:legacy-stale"),
   ).toBeNull();
+  expect(
+    localStorage.getItem("ticketd.inbox-review-undo:legacy-spaced"),
+  ).toBeNull();
+  expect(localStorage.getItem("ticketd.other-key")).toBe("[]");
+  expect(hasReviewRestorations()).toBe(true);
   expect(readReviewRestorations("ws-real")).toEqual([restoration]);
 });

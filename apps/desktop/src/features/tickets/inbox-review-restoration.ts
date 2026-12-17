@@ -21,36 +21,38 @@ export type ReviewRestoration = z.infer<typeof restorationSchema>;
 const PREFIX = "ticketd.inbox-review-undo:";
 const key = (workspaceId: string) => `${PREFIX}${workspaceId}`;
 
-function parseRestorations(raw: string | null): {
-  entries: ReviewRestoration[];
-  emptyArray: boolean;
-} {
-  if (raw === null) return { entries: [], emptyArray: false };
+function restorationKeys(): string[] {
+  return Object.keys(localStorage).filter((storageKey) =>
+    storageKey.startsWith(PREFIX),
+  );
+}
+
+function parseJson(raw: string | null): unknown {
+  if (raw === null) return null;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length === 0) {
-      return { entries: [], emptyArray: true };
-    }
-    const result = restorationsSchema.safeParse(parsed);
-    return {
-      entries: result.success ? result.data : [],
-      emptyArray: false,
-    };
+    return JSON.parse(raw);
   } catch {
-    return { entries: [], emptyArray: false };
+    return null;
   }
+}
+
+function isEmptyRestorationsJson(raw: string | null): boolean {
+  const parsed = parseJson(raw);
+  return Array.isArray(parsed) && parsed.length === 0;
+}
+
+function parseRestorations(raw: string | null): ReviewRestoration[] {
+  const parsed = parseJson(raw);
+  if (parsed === null) return [];
+  const result = restorationsSchema.safeParse(parsed);
+  return result.success ? result.data : [];
 }
 
 export function readReviewRestorations(
   workspaceId: string,
 ): ReviewRestoration[] {
   try {
-    const storageKey = key(workspaceId);
-    const { entries, emptyArray } = parseRestorations(
-      localStorage.getItem(storageKey),
-    );
-    if (emptyArray) localStorage.removeItem(storageKey);
-    return entries;
+    return parseRestorations(localStorage.getItem(key(workspaceId)));
   } catch {
     return [];
   }
@@ -80,24 +82,25 @@ export function restorationFor(
   });
 }
 
-export function hasReviewRestorations() {
+export function hasReviewRestorations(): boolean {
   try {
-    const keys = Object.keys(localStorage).filter((storageKey) =>
-      storageKey.startsWith(PREFIX),
+    return restorationKeys().some(
+      (storageKey) =>
+        parseRestorations(localStorage.getItem(storageKey)).length > 0,
     );
-    let found = false;
-    for (const storageKey of keys) {
-      const { entries, emptyArray } = parseRestorations(
-        localStorage.getItem(storageKey),
-      );
-      if (emptyArray) {
-        localStorage.removeItem(storageKey);
-      } else if (entries.length > 0) {
-        found = true;
-      }
-    }
-    return found;
   } catch {
     return false;
+  }
+}
+
+export function pruneEmptyReviewRestorations() {
+  try {
+    for (const storageKey of restorationKeys()) {
+      if (isEmptyRestorationsJson(localStorage.getItem(storageKey))) {
+        localStorage.removeItem(storageKey);
+      }
+    }
+  } catch {
+    // Ignore storage access failures during best-effort cleanup.
   }
 }

@@ -919,6 +919,24 @@ fn first_line_if_cut(
         .and_then(|text| chat_view::first_line_of(&text)))
 }
 
+fn base_surroundings(
+    workspace: &Workspace,
+    chat: &Chat,
+    projects: &[Project],
+    checked_turn: Option<String>,
+    missing_folders: &Mutex<HashSet<String>>,
+) -> Result<Surroundings, ticketd_core::Error> {
+    let folder_missing = !workspace.chat_execution_folder_available(chat)?;
+    note_folder(missing_folders, &chat.id, folder_missing);
+    Ok(Surroundings {
+        checked_turn,
+        folder_missing,
+        first_line: first_line_if_cut(workspace, chat)?,
+        project: chat_project(chat, projects),
+        ..Surroundings::default()
+    })
+}
+
 fn list_surroundings(
     workspace: &Workspace,
     chat: &Chat,
@@ -927,23 +945,17 @@ fn list_surroundings(
     live: &ChatLive,
     missing_folders: &Mutex<HashSet<String>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
-    let folder_missing = !workspace.chat_execution_folder_available(chat)?;
-    note_folder(missing_folders, &chat.id, folder_missing);
+    let base = base_surroundings(workspace, chat, projects, checked_turn, missing_folders)?;
     let links = ticket_links(workspace, &chat.id)?;
-    let first_line = first_line_if_cut(workspace, chat)?;
     let queue = if matches!(live.problem, Some(ChatProblem::DispatchRefused { .. })) {
         visible_queue(workspace.chat_queue(&chat.id)?, live)
     } else {
         Vec::new()
     };
     Ok(Surroundings {
-        checked_turn,
-        folder_missing,
-        first_line,
-        project: chat_project(chat, projects),
         links,
         queue,
-        ..Surroundings::default()
+        ..base
     })
 }
 
@@ -955,8 +967,8 @@ fn surroundings(
     live: &ChatLive,
     missing_folders: &Mutex<HashSet<String>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
-    let folder_missing = !workspace.chat_execution_folder_available(chat)?;
-    note_folder(missing_folders, &chat.id, folder_missing);
+    let projects = workspace.list_projects()?;
+    let base = base_surroundings(workspace, chat, &projects, checked_turn, missing_folders)?;
     let shared_with = folder_users
         .iter()
         .filter(|other| other.id != chat.id && other.execution_folder == chat.execution_folder)
@@ -967,7 +979,6 @@ fn surroundings(
         })
         .collect();
     let links = links(workspace, &chat.id)?;
-    let first_line = first_line_if_cut(workspace, chat)?;
     let trashed_links = workspace
         .chat_linked_records(&chat.id)?
         .into_iter()
@@ -993,12 +1004,12 @@ fn surroundings(
         trashed_links,
         sub_agent_links,
         frozen_workflow_guide: workspace.chat_workflow_guide_view(&chat.id)?,
-        checked_turn,
-        folder_missing,
+        checked_turn: base.checked_turn,
+        folder_missing: base.folder_missing,
         automation_ended_without_work: workspace.automation_chat_ended_without_work(&chat.id)?,
         shared_with,
-        first_line,
-        project: chat_project(chat, &workspace.list_projects()?),
+        first_line: base.first_line,
+        project: base.project,
         branch: None,
         links,
         queue: visible_queue(workspace.chat_queue(&chat.id)?, live),
@@ -1446,17 +1457,22 @@ impl Chats {
         lock(&self.host).clone()
     }
 
-    pub(crate) fn live(&self, chat_id: &str) -> ChatLive {
+    fn live_states(&self) -> HashMap<String, ChatLive> {
         self.started_host()
-            .and_then(|host| host.live().remove(chat_id))
+            .map(|host| host.live())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn live(&self, chat_id: &str) -> ChatLive {
+        self.live_states()
+            .remove(chat_id)
             .unwrap_or_else(ChatLive::idle)
     }
 
     /// Chats with work in progress or a request waiting, which Quit or closing would affect.
     pub fn working(&self) -> usize {
-        let live = self.started_host().map(|host| host.live());
-        live.into_iter()
-            .flat_map(HashMap::into_values)
+        self.live_states()
+            .into_values()
             .filter(|live| live.activity != Activity::Idle)
             .count()
     }
@@ -1465,10 +1481,7 @@ impl Chats {
     /// Runs are read from the Workspace, so one between agents counts too; when it
     /// cannot be read, every live Chat counts as a Chat rather than nothing at all.
     pub fn stopping(&self) -> Stopping {
-        let mut live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let mut live = self.live_states();
         // A background task keeps running with the Chat idle; Quit stops it, so it counts.
         live.retain(|_, live| live.activity != Activity::Idle || live.background_tasks > 0);
         let going = self
@@ -1817,10 +1830,7 @@ impl Chats {
         if chats.is_empty() {
             return Ok(Vec::new());
         }
-        let live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let live = self.live_states();
         let projects = workspace.list_projects()?;
         self.summaries_for(&workspace, &chats, &projects, &live)
     }
@@ -1902,10 +1912,7 @@ impl Chats {
     /// such as a linked ticket's status, until its Chat next changes.
     pub fn overview_digest(&self) -> Outcome<(Overview, Vec<Summary>, Vec<Summary>)> {
         let workspace = self.workspace()?;
-        let live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let live = self.live_states();
         let mut built = lock(&self.built_rows);
         let projects = self.projects.borrow().clone();
         let projects_changed = !Arc::ptr_eq(&built.projects, &projects);
@@ -1984,10 +1991,7 @@ impl Chats {
         workspace: &Workspace,
         read: impl FnOnce(&mut ticket_agents::Reader<'_>) -> Outcome<T>,
     ) -> Outcome<T> {
-        let live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let live = self.live_states();
         let chats = folder_users(workspace)?;
         let projects = workspace.list_projects()?;
         let summarize =
@@ -2009,10 +2013,7 @@ impl Chats {
                 archived: Vec::new(),
             });
         }
-        let live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let live = self.live_states();
         let projects = workspace.list_projects()?;
         let mut active = self.summaries_for(&workspace, &active_chats, &projects, &live)?;
         let archived = self.summaries_for(&workspace, &archived_chats, &projects, &live)?;
