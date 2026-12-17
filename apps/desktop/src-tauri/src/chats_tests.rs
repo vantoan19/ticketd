@@ -1162,7 +1162,16 @@ async fn a_decided_approval_folds_into_the_step_it_answered_and_no_other() {
         option_id: "deny".to_owned(),
     };
     f.chats.answer(&id, &request_id, deny).await.unwrap();
-    settle().await;
+    // The decision reaches the view once the Workspace has saved it. That save is
+    // background work that may be tried again after 125 ms, which the 1 ms of `settle`
+    // cannot cover on the paused clock, so wait for the change instead.
+    wait_until("the decided step reaches the view", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["item"]["steps"][0]["decision"] == "You declined this")
+    })
+    .await;
     // The step it answered is shown again with the decision; the request is folded.
     let changes = seen.lock().unwrap().clone();
     let step = changes
@@ -2236,6 +2245,17 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
     assert_eq!(f.submitted(), ["first"]);
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-2"),
+    })
+    .await;
+    // The Session record is saved in the background. When that save meets the previous
+    // one still writing, it is tried again after 125 ms, which the 1 ms of `emit` cannot
+    // cover on the paused clock, so wait for the Workspace to hold it.
+    wait_until("the fresh Session is saved to the Workspace", || {
+        let items = f.core().chat_snapshot(&id, 50).unwrap().items;
+        items.iter().any(|item| {
+            matches!(item, ticketd_core::ChatItem::Session(session)
+                if session.origin == ticketd_core::ChatSessionOrigin::FreshSession)
+        })
     })
     .await;
 
@@ -4556,6 +4576,15 @@ async fn checking_again_after_a_past_sign_in_failure_reports_what_the_probe_find
     settle().await;
     f.emit(failed_turn("turn-2", failure(ProblemKind::LoginRequired)))
         .await;
+    // The end of the turn is saved in the background, and a save that meets another one
+    // still writing is tried again after 125 ms, so wait for the Workspace to hold it.
+    wait_until("the second failure is saved to the Workspace", || {
+        f.core()
+            .chat_latest_turn(&id)
+            .unwrap()
+            .is_some_and(|turn| turn.native_turn_id.as_deref() == Some("turn-2"))
+    })
+    .await;
     let (opened, _) = f.open(&id).await;
     assert_eq!(
         opened.snapshot.chat.problem.map(|p| p.kind),
