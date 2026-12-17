@@ -138,11 +138,20 @@ if runs slow rust && [[ -f Cargo.toml ]]; then
     if [[ -n "$partition" ]]; then
       # Spread adjacent expensive fixtures across Windows runners, including in local Git Bash.
       strategy=hash
-      case "${RUNNER_OS:-$OSTYPE}" in
+      runner_os="${RUNNER_OS:-$OSTYPE}"
+      case "$runner_os" in
         Windows | msys* | cygwin*) strategy=count ;;
       esac
       if [[ -z "${CI:-}" || "$shards" == 1 ]]; then
         args+=(--partition "$strategy:$partition")
+      elif [[ "$shards" == 2 && ( "$runner_os" == macOS || "$runner_os" == darwin* ) ]]; then
+        # Balance macOS by running the slow Chat host integration binary on the build shard.
+        first_filter='kind(test) and not binary_id(=ticketd-chat-host::integration)'
+        if ((shard == 1)); then
+          args+=(--test '*' -E "$first_filter")
+        else
+          args+=(-E "not ($first_filter)")
+        fi
       elif ((shard == shards)); then
         # Keep Cargo's default targets, including the schema example, on the production build shard.
         args+=(-E 'not kind(test)')

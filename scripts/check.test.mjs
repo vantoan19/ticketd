@@ -90,10 +90,12 @@ test("rust --no-doc skips doc-tests, and only applies to rust", () => {
   assert.equal(plain.status, 0);
   assert.deepEqual(plain.calls, ["cargo nextest run --workspace --locked"]);
 
-  const sharded = run(["rust", "--partition", "1/3", "--no-doc"]);
+  const sharded = run(["rust", "--partition", "1/2", "--no-doc"], {
+    env: { RUNNER_OS: "macOS" },
+  });
   assert.equal(sharded.status, 0);
   assert.deepEqual(sharded.calls, [
-    "cargo nextest run --workspace --locked --partition hash:1/3",
+    "cargo nextest run --workspace --locked --partition hash:1/2",
   ]);
 
   assert.equal(run(["fast", "--no-doc"]).status, 2);
@@ -109,17 +111,21 @@ test("the single Linux CI shard runs all Rust targets and doc-tests", () => {
   ]);
 });
 
-test("CI splits integration targets across early shards and runs every other kind on the last", () => {
-  for (const [os, partition, selection] of [
+test("CI moves Chat host integration tests to the last shard only for two-way macOS runs", () => {
+  const early = "kind(test) and not binary_id(=ticketd-chat-host::integration)";
+  for (const [os, partition, selection, ostype = "linux-gnu"] of [
     ["Windows", "1/3", "--test * --partition count:1/2"],
     ["Windows", "2/3", "--test * --partition count:2/2"],
     ["Windows", "3/3", "-E not kind(test)"],
-    ["macOS", "1/2", "--test *"],
-    ["macOS", "2/2", "-E not kind(test)"],
+    ["macOS", "1/2", `--test * -E ${early}`],
+    ["macOS", "2/2", `-E not (${early})`],
+    ["macOS", "1/3", "--test * --partition hash:1/2"],
+    ["", "2/2", `-E not (${early})`, "darwin24"],
+    ["Linux", "2/2", "-E not kind(test)", "darwin24"],
   ]) {
     const { status, calls } = run(
       ["rust", "--partition", partition, "--no-doc"],
-      { env: { CI: "true", RUNNER_OS: os } },
+      { env: { CI: "true", RUNNER_OS: os, OSTYPE: ostype } },
     );
     assert.equal(status, 0);
     assert.deepEqual(calls, [
