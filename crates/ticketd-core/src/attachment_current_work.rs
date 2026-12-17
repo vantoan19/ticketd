@@ -11,7 +11,7 @@ use crate::{
     attachment_home::{home_ctes, home_from_row},
     attachment_library::{ATTACHMENT_TAGS_COLUMN, USED_ATTACHMENTS, attachment_tags_from_row},
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
-    document_links::DOCUMENT_MENTIONS,
+    document_links::document_linked_tickets_from,
     documents::OPEN_TICKET_STATUSES,
     embedded_attachments::destinations_in_order,
 };
@@ -590,26 +590,25 @@ const ORDER_JOINS: &str = "LEFT JOIN documents d ON d.id = w.source_id AND w.pri
 
 pub(crate) fn classified(tags: &str) -> String {
     let homes = home_ctes();
+    let linked_tickets = document_linked_tickets_from("h.document_id");
     format!(
         "attachment_ids AS (
              SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
               AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
-         ), {homes}, open_ticket_documents AS (
-             SELECT DISTINCT m.target_id
-             FROM {DOCUMENT_MENTIONS} m JOIN tickets t ON t.id = m.source_id
-             WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
-         ), classified_work AS (
+         ), {homes}, classified_work AS (
              SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title, h.status,
                     h.plan_id, h.plan_name, h.plan_archived, h.spec,
                     h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
                     CASE WHEN h.attachment_id IS NULL THEN 'unused'
                          WHEN h.plan_archived = 0 OR h.status IN ({OPEN_TICKET_STATUSES})
-                              OR o.target_id IS NOT NULL THEN 'current'
+                              OR (h.document_id IS NOT NULL AND EXISTS (
+                                  SELECT 1 {linked_tickets}
+                                  WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
+                              )) THEN 'current'
                          ELSE 'finished'
                     END AS bucket
              FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id
-             LEFT JOIN open_ticket_documents o ON o.target_id = h.document_id
          )"
     )
 }
@@ -767,4 +766,61 @@ fn group_work(rows: Vec<OrderedFile>, positions: &SourcePositions) -> Vec<Attach
             files: homes.into_iter().flatten().map(|file| file.row).collect(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        AttachmentBrowseType, AttachmentStackScope, LibraryTagFilter,
+        document_links::query_plan_tests::{
+            QueryPlanReport, inspect_query_plans, seed_query_plan_fixture,
+        },
+    };
+
+    #[test]
+    fn current_work_and_finished_attachments_use_target_first_document_links() {
+        let fixture = seed_query_plan_fixture();
+
+        let (work, work_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.current_work_attachments()).unwrap();
+        assert_eq!((work.current, work.finished, work.unused), (1, 1, 0));
+        assert_attachment_work_plan("current_work_attachments", &work_plan);
+
+        let (finished_page, finished_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.attachment_stack_page(
+                AttachmentStackScope::Finished,
+                AttachmentBrowseType::All,
+                50,
+                0,
+                &LibraryTagFilter::default(),
+            )
+        })
+        .unwrap();
+        assert_eq!(finished_page.rows.len(), 1);
+        assert_attachment_work_plan("attachment_stack_page(Finished)", &finished_plan);
+    }
+
+    fn assert_attachment_work_plan(label: &str, report: &QueryPlanReport) {
+        report.assert_matching_statements(
+            label,
+            |sql| sql.contains("classified_work"),
+            &["ticket_documents_by_document", "sqlite_autoindex_tickets_1"],
+            &[
+                "numeric_mentions",
+                "tickets_reference",
+                "tickets_trashed_status",
+                "SCAN context_mentions",
+                "SCAN ticket_documents",
+            ],
+            &["numeric_mentions", "open_ticket_documents"],
+        );
+        report.assert_matching_statements_use_any_detail(
+            label,
+            |sql| sql.contains("classified_work"),
+            &[
+                "COVERING INDEX context_mentions_target",
+                "COVERING INDEX context_mentions_reverse_full",
+            ],
+        );
+    }
 }
