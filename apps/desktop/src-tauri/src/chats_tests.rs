@@ -8554,3 +8554,617 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
     assert!(core.chat(&id).unwrap().seen_through > 0);
     chats.close(opened.subscription);
 }
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_builds_at_most_one_summary_per_chat_and_preserves_list_parity() {
+    use ticketd_core::{ChatObservation, ChatOwner, NewChat};
+
+    // 1. Zero Chats: 0 builds and empty active/archived lists.
+    let empty = Fixture::new().await;
+    let before_empty = empty.chats.rows_built.load(Ordering::SeqCst);
+    let empty_attention = empty.chats.list_attention().unwrap();
+    assert_eq!(
+        empty.chats.rows_built.load(Ordering::SeqCst) - before_empty,
+        0
+    );
+    assert!(empty_attention.active.is_empty());
+    assert!(empty_attention.archived.is_empty());
+
+    // 2. Mixed 10 active / 90 archived (100 distinct Chats): includes archived Approval,
+    //    archived Question, archived Failed, and idle archived rows.
+    let claude = FakeAdapter::claude();
+    let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
+    let folder = f.dir.path().to_string_lossy().into_owned();
+    let mut workspace = f.core();
+    for i in 0..9 {
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: Some(format!("Active {i}")),
+                    harness: "codex".to_owned(),
+                    execution_folder: folder.clone(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let turn_id = format!("active-turn-{i}");
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: turn_id.clone(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::AssistantText {
+                        message_id: format!("active-msg-{i}"),
+                        turn_id: Some(turn_id.clone()),
+                        owner: ChatOwner::Main,
+                        text: format!("Active reply {i}"),
+                        complete: true,
+                    },
+                    ChatObservation::TurnEnded {
+                        turn_id,
+                        state: ChatTurnState::Completed,
+                        detail: None,
+                        problem: None,
+                        problem_resets_at: None,
+                        ending: None,
+                    },
+                ],
+            )
+            .unwrap();
+    }
+    // 10th active Chat (starts working, then loses process so live Rank::Failed stays live).
+    drop(workspace);
+    f.fake.fail_next_open(failure(ProblemKind::Other));
+    let active_failed = f
+        .chats
+        .create(f.input("Active failed"))
+        .await
+        .unwrap()
+        .chat_id;
+    settle().await;
+    let _ = active_failed;
+
+    // Seed 87 idle archived Chats first, plus 3 live archived Chats (Approval, Question, Failed).
+    let mut workspace = f.core();
+    for i in 0..87 {
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: Some(format!("Archived idle {i}")),
+                    harness: "codex".to_owned(),
+                    execution_folder: folder.clone(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        workspace.set_chat_archived(&chat.id, true).unwrap();
+    }
+    drop(workspace);
+
+    let arch_approval = f.chat().await;
+    f.core().set_chat_archived(&arch_approval, true).unwrap();
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("arch-approval-req"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Approval {
+            description: "Run checks".to_owned(),
+            reason: None,
+            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+        },
+        detail: None,
+    }))
+    .await;
+
+    let mut claude_input = f.input("Archived question");
+    claude_input.harness_id = "claude-code".to_owned();
+    let arch_question = f.chats.create(claude_input).await.unwrap().chat_id;
+    settle().await;
+    f.core().set_chat_archived(&arch_question, true).unwrap();
+    assert!(
+        claude
+            .emit(EventKind::InteractionRequested(InteractionRequest {
+                request: NativeRequestId::new("arch-question-req"),
+                turn: Some(turn()),
+                owner: None,
+                item: None,
+                kind: InteractionKind::Question {
+                    questions: vec![ticketd_chat_host::Question {
+                        id: "q1".to_owned(),
+                        prompt: "Choose target".to_owned(),
+                        options: vec!["A".to_owned()],
+                        multi_select: false,
+                    }],
+                },
+                detail: None,
+            }))
+            .await
+    );
+    settle().await;
+
+    f.fake.fail_next_open(failure(ProblemKind::Other));
+    let arch_failed = f
+        .chats
+        .create(f.input("Archived failed"))
+        .await
+        .unwrap()
+        .chat_id;
+    settle().await;
+    f.core().set_chat_archived(&arch_failed, true).unwrap();
+
+    let before_mixed = f.chats.rows_built.load(Ordering::SeqCst);
+    let mixed = f.chats.list_attention().unwrap();
+    let built_mixed = f.chats.rows_built.load(Ordering::SeqCst) - before_mixed;
+    assert_eq!(built_mixed, 100);
+    assert_eq!(mixed.active.len(), 12);
+    assert_eq!(mixed.archived.len(), 90);
+    assert_eq!(mixed.active, f.chats.list(ChatListFilter::Active).unwrap());
+    assert_eq!(
+        mixed.archived,
+        f.chats.list(ChatListFilter::Archived).unwrap()
+    );
+    assert!(
+        mixed.active[10..]
+            .iter()
+            .map(|row| (&row.id, row.status.rank))
+            .collect::<Vec<_>>()
+            .contains(&(&arch_approval, Rank::Approval))
+    );
+    assert!(
+        mixed.active[10..]
+            .iter()
+            .map(|row| (&row.id, row.status.rank))
+            .collect::<Vec<_>>()
+            .contains(&(&arch_question, Rank::Question))
+    );
+    assert!(!mixed.active.iter().any(|row| row.id == arch_failed));
+    assert!(
+        mixed
+            .archived
+            .iter()
+            .any(|row| row.id == arch_failed && row.status.rank == Rank::Failed)
+    );
+
+    // 3. Many-archived fixture (0 active, 30 archived including 1 archived Approval).
+    let many = Fixture::new().await;
+    let many_folder = many.dir.path().to_string_lossy().into_owned();
+    {
+        let mut many_ws = many.core();
+        for i in 0..29 {
+            let chat = many_ws
+                .create_chat(
+                    None,
+                    NewChat {
+                        title: Some(format!("Many archived {i}")),
+                        harness: "codex".to_owned(),
+                        execution_folder: many_folder.clone(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                )
+                .unwrap();
+            many_ws.set_chat_archived(&chat.id, true).unwrap();
+        }
+    }
+    let many_approval = many.chat().await;
+    many.core().set_chat_archived(&many_approval, true).unwrap();
+    many.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("many-approval-req"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Approval {
+            description: "Deploy".to_owned(),
+            reason: None,
+            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+        },
+        detail: None,
+    }))
+    .await;
+
+    let before_many = many.chats.rows_built.load(Ordering::SeqCst);
+    let many_attention = many.chats.list_attention().unwrap();
+    assert_eq!(
+        many.chats.rows_built.load(Ordering::SeqCst) - before_many,
+        30
+    );
+    assert_eq!(many_attention.active.len(), 1);
+    assert_eq!(many_attention.active[0].id, many_approval);
+    assert_eq!(many_attention.archived.len(), 30);
+    assert_eq!(
+        many_attention.active,
+        many.chats.list(ChatListFilter::Active).unwrap()
+    );
+    assert_eq!(
+        many_attention.archived,
+        many.chats.list(ChatListFilter::Archived).unwrap()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and_cut_title() {
+    use ticketd_core::{Status, TicketPatch};
+
+    let f = Fixture::new().await;
+    let project_dir = f.dir.path().join("web-app");
+    let other_dir = f.dir.path().join("other-work");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::create_dir_all(&other_dir).unwrap();
+
+    let (project, t_first, t_second, doc, plan) = {
+        let mut core = f.core();
+        let project = core
+            .create_project("Web App", &project_dir.to_string_lossy())
+            .unwrap();
+        let t_first = core.create_ticket("First linked ticket").unwrap();
+        let t_second = core.create_ticket("Second linked ticket").unwrap();
+        let doc = core
+            .create_document(Some("Architecture notes"), "Context body")
+            .unwrap();
+        let plan = core.create_plan("Release plan").unwrap();
+        (project, t_first, t_second, doc, plan)
+    };
+
+    // Active Chat in project folder with legacy mid-word-cut stored title (`title_is_custom == false`)
+    // and mixed link kinds.
+    let first_line = "Investigate intermittent database lock contention during concurrent desktop reads and writes";
+    let stored_cut: String = first_line.chars().take(chat_view::TITLE_LIMIT).collect();
+    let active_chat = {
+        let mut core = f.core();
+        let chat = core
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: Some(stored_cut),
+                    harness: "codex".to_owned(),
+                    execution_folder: project_dir.to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: vec![
+                        ChatLink {
+                            id: t_first.id.clone(),
+                            kind: ChatLinkKind::Ticket,
+                        },
+                        ChatLink {
+                            id: doc.id.clone(),
+                            kind: ChatLinkKind::Document,
+                        },
+                        ChatLink {
+                            id: plan.id.clone(),
+                            kind: ChatLinkKind::Plan,
+                        },
+                        ChatLink {
+                            id: t_second.id.clone(),
+                            kind: ChatLinkKind::Ticket,
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+        core.save_chat_input(None, &chat.id, first_line).unwrap();
+        chat.id
+    };
+
+    // Archived Chat in non-project folder with explicit Project, Ticket, Document, Plan links and pending Approval.
+    let mut archived_input = f.input("Archived approval with links");
+    archived_input.folder = Some(other_dir.to_string_lossy().into_owned());
+    archived_input.links = vec![
+        LinkRef {
+            kind: LinkKind::Project,
+            id: project.id.clone(),
+        },
+        LinkRef {
+            kind: LinkKind::Ticket,
+            id: t_first.id.clone(),
+        },
+        LinkRef {
+            kind: LinkKind::Document,
+            id: doc.id.clone(),
+        },
+        LinkRef {
+            kind: LinkKind::Plan,
+            id: plan.id.clone(),
+        },
+    ];
+    let archived_chat = f.chats.create(archived_input).await.unwrap().chat_id;
+    settle().await;
+    f.core().set_chat_archived(&archived_chat, true).unwrap();
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("linked-approval"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Approval {
+            description: "Run checks".to_owned(),
+            reason: None,
+            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+        },
+        detail: None,
+    }))
+    .await;
+
+    // Prime overview cache while Ticket is still Todo.
+    let (_, cached_before, _) = f.chats.overview_digest().unwrap();
+    assert_eq!(
+        cached_before
+            .iter()
+            .find(|row| row.id == active_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "Todo"
+    );
+
+    let before = f.chats.list_attention().unwrap();
+    let active_row = before
+        .active
+        .iter()
+        .find(|row| row.id == active_chat)
+        .unwrap();
+    assert_eq!(
+        active_row.title,
+        chat_view::cut_at_word(first_line, chat_view::TITLE_LIMIT)
+    );
+    assert_eq!(
+        active_row.project.as_ref().map(|p| p.id.as_str()),
+        Some(project.id.as_str())
+    );
+    assert_eq!(
+        active_row
+            .tickets
+            .iter()
+            .map(|t| (t.reference.as_str(), t.status.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            (t_first.reference.as_str(), "Todo"),
+            (t_second.reference.as_str(), "Todo")
+        ]
+    );
+
+    let arch_in_active = before
+        .active
+        .iter()
+        .find(|row| row.id == archived_chat)
+        .unwrap();
+    assert_eq!(
+        arch_in_active.project.as_ref().map(|p| p.title.as_str()),
+        Some("Web App")
+    );
+    assert_eq!(
+        arch_in_active
+            .tickets
+            .iter()
+            .map(|t| (t.reference.as_str(), t.status.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(t_first.reference.as_str(), "Todo")]
+    );
+
+    // Move linked Ticket from Todo -> In review.
+    f.core()
+        .change_ticket(
+            &t_first.reference,
+            TicketPatch {
+                status: Some(Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    // Cached overview stays stale without rebuilding rows; list_attention returns fresh In review in both lists.
+    let built_before_overview = f.chats.rows_built.load(Ordering::SeqCst);
+    let (_, cached_after, _) = f.chats.overview_digest().unwrap();
+    assert_eq!(
+        f.chats.rows_built.load(Ordering::SeqCst),
+        built_before_overview
+    );
+    assert_eq!(
+        cached_after
+            .iter()
+            .find(|row| row.id == active_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "Todo"
+    );
+
+    let after = f.chats.list_attention().unwrap();
+    assert_eq!(
+        after
+            .active
+            .iter()
+            .find(|row| row.id == active_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "In review"
+    );
+    assert_eq!(
+        after
+            .active
+            .iter()
+            .find(|row| row.id == archived_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "In review"
+    );
+    assert_eq!(
+        after
+            .archived
+            .iter()
+            .find(|row| row.id == archived_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "In review"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_preserves_missing_folder_note_folder_and_sub_agent_details() {
+    let f = Fixture::new().await;
+    let folder = f.dir.path().join("work");
+    let moved = f.dir.path().join("moved");
+    std::fs::create_dir(&folder).unwrap();
+
+    let ticket = f.core().create_ticket("Sub-agent work ticket").unwrap();
+    let mut input = f.input("Archived sub-agent approval");
+    input.folder = Some(folder.to_string_lossy().into_owned());
+    input.links = vec![LinkRef {
+        kind: LinkKind::Ticket,
+        id: ticket.id.clone(),
+    }];
+    let chat_id = f.chats.create(input).await.unwrap().chat_id;
+    settle().await;
+    f.start_sub_agent("sa-check", json!({ "description": "Verify rate limiter" }))
+        .await;
+    f.core()
+        .set_sub_agent_ticket_link(&chat_id, "sa-check", &ticket.id, true)
+        .unwrap();
+    f.sub_agent_asks("sa-check", "sa-approval").await;
+    f.core().set_chat_archived(&chat_id, true).unwrap();
+
+    let initial = f.chats.list_attention().unwrap();
+    assert_eq!(initial.active.len(), 1);
+    assert_eq!(initial.archived.len(), 1);
+    for row in [&initial.active[0], &initial.archived[0]] {
+        assert_eq!(row.folder_name.as_deref(), Some("work"));
+        assert_eq!(row.problem, None);
+        assert_eq!(row.status.rank, Rank::Approval);
+        assert_eq!(row.status.detail.as_deref(), Some("Verify rate limiter"));
+    }
+
+    let linked = f
+        .chats
+        .linked_to(&LinkRef {
+            kind: LinkKind::Ticket,
+            id: ticket.id.clone(),
+        })
+        .unwrap();
+    assert_eq!(linked.len(), 2);
+    let sub_row = linked.iter().find(|row| row.sub_agent.is_some()).unwrap();
+    assert_eq!(
+        sub_row.sub_agent.as_ref().map(|sub| sub.id.as_str()),
+        Some("sa-check")
+    );
+    let agents = f.chats.ticket_agents(&ticket.id).unwrap();
+    assert!(agents.iter().any(|agent| {
+        agent.sub_agent.as_deref() == Some("sa-check") && agent.approval.is_some()
+    }));
+
+    // Remove the folder without calling recheck_folders first: list_attention detects FolderMissing
+    // and notes it in missing_folders so recheck_folders sees no unreported change.
+    std::fs::rename(&folder, &moved).unwrap();
+    let digest_before = f.chats.digest();
+    let missing = f.chats.list_attention().unwrap();
+    for row in [&missing.active[0], &missing.archived[0]] {
+        assert_eq!(row.folder_name, None);
+        assert_eq!(row.problem, Some(ChatProblemKind::FolderMissing));
+    }
+    f.chats.recheck_folders().await.unwrap();
+    assert_eq!(f.chats.digest(), digest_before);
+
+    // Restoring the folder clears FolderMissing in list_attention and note_folder clears missing_folders.
+    std::fs::rename(&moved, &folder).unwrap();
+    let restored = f.chats.list_attention().unwrap();
+    for row in [&restored.active[0], &restored.archived[0]] {
+        assert_eq!(row.folder_name.as_deref(), Some("work"));
+        assert_eq!(row.problem, None);
+    }
+    f.chats.recheck_folders().await.unwrap();
+    assert_eq!(f.chats.digest(), digest_before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_preserves_dispatch_refused_queue_distinction_and_failed_turn_check() {
+    let f = Fixture::new().await;
+    let refused_chat = f.chat().await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&refused_chat, ChatTurnState::Completed)
+        .await;
+
+    f.fake
+        .script_submit(SubmitReply::Reject("harness busy".to_owned()));
+    f.chats
+        .send(&refused_chat, "queued follow-up", SendMode::Auto)
+        .await
+        .unwrap();
+    settle().await;
+
+    let with_queue = f.chats.list_attention().unwrap();
+    let refused_row = with_queue
+        .active
+        .iter()
+        .find(|row| row.id == refused_chat)
+        .unwrap();
+    assert_eq!(refused_row.status.rank, Rank::Failed);
+    assert_eq!(
+        refused_row.status.detail.as_deref(),
+        Some("The harness did not accept the message, so it is back in the queue: harness busy")
+    );
+
+    let queued_id = f.core().chat_queue(&refused_chat).unwrap()[0].id.clone();
+    f.chats
+        .remove_queued(&refused_chat, &queued_id)
+        .await
+        .unwrap();
+    let empty_queue = f.chats.list_attention().unwrap();
+    let emptied_row = empty_queue
+        .active
+        .iter()
+        .find(|row| row.id == refused_chat)
+        .unwrap();
+    assert_eq!(emptied_row.status.rank, Rank::Failed);
+    assert_eq!(
+        emptied_row.status.detail.as_deref(),
+        Some("The harness did not accept the message: harness busy")
+    );
+
+    // Failed turn reports past problem until check_again records checked_turn.
+    let failed_turn_chat = f.chat().await;
+    f.emit(failed_turn("turn-2", failure(ProblemKind::LoginRequired)))
+        .await;
+    f.wait_for_turn(&failed_turn_chat, ChatTurnState::Failed)
+        .await;
+    let before_check = f.chats.list_attention().unwrap();
+    let failed_row = before_check
+        .active
+        .iter()
+        .find(|row| row.id == failed_turn_chat)
+        .unwrap();
+    assert_eq!(failed_row.problem, Some(ChatProblemKind::NotSignedIn));
+    assert!(failed_row.problem_past);
+
+    f.fake.set_inspection(Inspection::Installed {
+        executable: PathBuf::from("harness"),
+        version: Some("1.0".to_owned()),
+        login: LoginState::SignedIn,
+        capabilities: Capabilities {
+            steering: Capability::Unknown {
+                reason: String::new(),
+            },
+        },
+    });
+    f.chats.check_again(&failed_turn_chat).await.unwrap();
+    settle().await;
+    let after_check = f.chats.list_attention().unwrap();
+    let cleared_row = after_check
+        .active
+        .iter()
+        .find(|row| row.id == failed_turn_chat)
+        .unwrap();
+    assert_eq!(cleared_row.problem, None);
+}

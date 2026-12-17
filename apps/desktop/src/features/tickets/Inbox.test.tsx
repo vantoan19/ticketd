@@ -476,15 +476,34 @@ function approvalSummary() {
   });
 }
 
-/** The Inbox reads Chats once per retention it lists: active, then archived. */
-function listing(...summaries: ReturnType<typeof approvalSummary>[]) {
-  return async (scope: string) =>
-    summaries.filter((summary) => summary.retention === scope);
+/** Combined Inbox attention Chat read: active plus archived Approval/Question, and all archived. */
+function attentionListing(...summaries: ReturnType<typeof approvalSummary>[]) {
+  return async () => {
+    const active = summaries.filter(
+      (summary) => summary.retention === "active",
+    );
+    const archived = summaries.filter(
+      (summary) => summary.retention === "archived",
+    );
+    return {
+      active: [
+        ...active,
+        ...archived.filter(
+          (summary) =>
+            summary.status.rank === "approval" ||
+            summary.status.rank === "question",
+        ),
+      ],
+      archived,
+    };
+  };
 }
 
 test("a Chat entry reads like its Chats row and keeps Chat read and open actions", async () => {
   const client = createMockChatClient();
-  vi.spyOn(client, "listChats").mockImplementation(listing(approvalSummary()));
+  vi.spyOn(client, "listAttentionChats").mockImplementation(
+    attentionListing(approvalSummary()),
+  );
   const markRead = vi.spyOn(client, "markRead").mockResolvedValue();
   const requestChat = vi.fn();
   const select = vi.fn();
@@ -569,7 +588,9 @@ function chatInbox(
 test("an unread waiting Chat's mark button marks it read, not unread", async () => {
   store = [];
   const client = createMockChatClient();
-  vi.spyOn(client, "listChats").mockImplementation(listing(approvalSummary()));
+  vi.spyOn(client, "listAttentionChats").mockImplementation(
+    attentionListing(approvalSummary()),
+  );
   const markRead = vi.spyOn(client, "markRead").mockResolvedValue();
   const markUnread = vi.spyOn(client, "markUnread").mockResolvedValue();
   render(chatInbox(client));
@@ -583,9 +604,9 @@ test("an unread waiting Chat's mark button marks it read, not unread", async () 
 test("a held waiting Chat that resumed reads as read from the live Chat list", async () => {
   store = [];
   const client = createMockChatClient();
-  const listChats = vi
-    .spyOn(client, "listChats")
-    .mockImplementation(listing(approvalSummary()));
+  const listAttentionChats = vi
+    .spyOn(client, "listAttentionChats")
+    .mockImplementation(attentionListing(approvalSummary()));
   const { rerender } = render(chatInbox(client, 0, true));
   const row = await screen.findByRole("button", { name: /^Run checks/ });
   act(() => row.focus());
@@ -598,7 +619,7 @@ test("a held waiting Chat that resumed reads as read from the live Chat list", a
     needs_you: false,
     status: { rank: "working", unseen: false, word: "Working" },
   });
-  listChats.mockImplementation(listing(resumed));
+  listAttentionChats.mockImplementation(attentionListing(resumed));
   rerender(chatInbox(client, 1, true));
   // The row is held, but its read state follows the live summary.
   await screen.findByRole("button", { name: "Mark Run checks unread" });
@@ -607,9 +628,10 @@ test("a held waiting Chat that resumed reads as read from the live Chat list", a
 
 test("a failed Chat refresh keeps waiting Chats visible while new reminders arrive", async () => {
   const client = createMockChatClient();
-  const listChats = vi
-    .spyOn(client, "listChats")
-    .mockImplementation(listing(approvalSummary()));
+  const listChats = vi.spyOn(client, "listChats");
+  const listAttentionChats = vi
+    .spyOn(client, "listAttentionChats")
+    .mockImplementation(attentionListing(approvalSummary()));
   const view = (
     chatRevision: number,
     workspaceGeneration = 0,
@@ -633,7 +655,7 @@ test("a failed Chat refresh keeps waiting Chats visible while new reminders arri
   const { rerender } = render(view(0));
   await screen.findByRole("button", { name: /^Run checks/ });
 
-  listChats.mockRejectedValue(new Error("Chat read failed"));
+  listAttentionChats.mockRejectedValue(new Error("Chat read failed"));
   store.push(
     entry({
       id: 3,
@@ -646,25 +668,27 @@ test("a failed Chat refresh keeps waiting Chats visible while new reminders arri
   expect(await screen.findByText("New reminder")).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Run checks/ })).toBeTruthy();
   expect(await screen.findByText("Couldn't load waiting Chats.")).toBeTruthy();
+  expect(listChats).not.toHaveBeenCalled();
 
-  listChats.mockImplementation(listing());
+  listAttentionChats.mockImplementation(attentionListing());
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull(),
   );
   expect(screen.queryByText("Couldn't load waiting Chats.")).toBeNull();
 
-  listChats.mockImplementation(listing(approvalSummary()));
+  listAttentionChats.mockImplementation(attentionListing(approvalSummary()));
   rerender(view(1, 0, 1));
   await screen.findByRole("button", { name: /^Run checks/ });
   vi.spyOn(inboxClient, "attention").mockRejectedValue(
     new Error("Inbox read failed"),
   );
-  listChats.mockRejectedValueOnce(new Error("Chat read failed"));
+  listAttentionChats.mockRejectedValueOnce(new Error("Chat read failed"));
   rerender(view(2, 1, 1));
   expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
   expect(await screen.findByText("Couldn't load the Inbox.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
+  expect(listChats).not.toHaveBeenCalled();
 });
 
 test("a failing navigation refresh settles the Inbox while its first read is pending", async () => {
@@ -1033,9 +1057,10 @@ test("issues one inbox_attention read with zero per-entry Ticket, history, or re
 
 test("decouples Chat-only refreshes from Ticket reads without double-firing Chats on mount or scope change", async () => {
   const client = createMockChatClient();
-  const listChats = vi
-    .spyOn(client, "listChats")
-    .mockImplementation(listing(approvalSummary()));
+  const listChats = vi.spyOn(client, "listChats");
+  const listAttentionChats = vi
+    .spyOn(client, "listAttentionChats")
+    .mockImplementation(attentionListing(approvalSummary()));
   const props = {
     workspaceChange: 0,
     inboxRevision: 0,
@@ -1048,39 +1073,31 @@ test("decouples Chat-only refreshes from Ticket reads without double-firing Chat
   expect(
     calls.filter((call) => call.command === "inbox_attention"),
   ).toHaveLength(1);
-  expect(listChats.mock.calls.map(([scope]) => scope)).toEqual([
-    "active",
-    "archived",
-  ]);
+  expect(listAttentionChats).toHaveBeenCalledTimes(1);
+  expect(listChats).not.toHaveBeenCalled();
 
   calls.length = 0;
-  listChats.mockClear();
-  listChats.mockImplementation(listing());
+  listAttentionChats.mockClear();
+  listAttentionChats.mockImplementation(attentionListing());
   harness.rerender({ ...props, chatRevision: 1 });
   await waitFor(() => expect(harness.read()?.waitingChats).toEqual([]));
   expect(
     calls.filter((call) => call.command === "inbox_attention"),
   ).toHaveLength(0);
-  expect(listChats.mock.calls.map(([scope]) => scope)).toEqual([
-    "active",
-    "archived",
-  ]);
+  expect(listAttentionChats).toHaveBeenCalledTimes(1);
 
   calls.length = 0;
-  listChats.mockClear();
+  listAttentionChats.mockClear();
   harness.rerender({ ...props, chatRevision: 1, workspaceChange: 1 });
   await waitFor(() =>
     expect(
       calls.filter((call) => call.command === "inbox_attention"),
     ).toHaveLength(1),
   );
-  expect(listChats.mock.calls.map(([scope]) => scope)).toEqual([
-    "active",
-    "archived",
-  ]);
+  expect(listAttentionChats).toHaveBeenCalledTimes(1);
 
   calls.length = 0;
-  listChats.mockClear();
+  listAttentionChats.mockClear();
   harness.rerender({
     ...props,
     chatRevision: 1,
@@ -1091,15 +1108,15 @@ test("decouples Chat-only refreshes from Ticket reads without double-firing Chat
   expect(
     calls.filter((call) => call.command === "inbox_attention"),
   ).toHaveLength(1);
-  expect(listChats.mock.calls.map(([scope]) => scope)).toEqual([
-    "active",
-    "archived",
-  ]);
+  expect(listAttentionChats).toHaveBeenCalledTimes(1);
+  expect(listChats).not.toHaveBeenCalled();
 });
 
 test("keeps an active Ticket failure when a Chat-only refresh succeeds, and recovers on retry", async () => {
   const client = createMockChatClient();
-  const listChats = vi.spyOn(client, "listChats").mockImplementation(listing());
+  const listAttentionChats = vi
+    .spyOn(client, "listAttentionChats")
+    .mockImplementation(attentionListing());
   const attentionRead = vi
     .spyOn(inboxClient, "attention")
     .mockRejectedValue(new Error("Inbox read failed"));
@@ -1108,7 +1125,7 @@ test("keeps an active Ticket failure when a Chat-only refresh succeeds, and reco
   await waitFor(() => expect(harness.read()?.loading).toBe(false));
   expect(harness.read()?.error?.title).toBe("Couldn't load the Inbox");
 
-  listChats.mockImplementation(listing(approvalSummary()));
+  listAttentionChats.mockImplementation(attentionListing(approvalSummary()));
   harness.rerender({
     workspaceChange: 0,
     inboxRevision: 0,
@@ -1224,7 +1241,9 @@ test("ignores and removes legacy [] Undo keys without calling attachment_workspa
 
 test("Workspace restore immediately resets state to emptyInbox", async () => {
   const client = createMockChatClient();
-  vi.spyOn(client, "listChats").mockImplementation(listing(approvalSummary()));
+  vi.spyOn(client, "listAttentionChats").mockImplementation(
+    attentionListing(approvalSummary()),
+  );
   const due = "2020-01-01T00:00:00Z";
   store = [
     entry({
@@ -1298,4 +1317,180 @@ test("snooze expiry updates needsCount on the minute tick with zero Ticket reads
   expect(
     calls.filter((call) => call.command === "inbox_attention"),
   ).toHaveLength(0);
+});
+
+test("archived Approval and Question in both lists and archived Failed each count once and clear on resolution", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "arch-approval",
+          title: "Archived approval",
+          retention: "archived",
+          activity: "waiting",
+        }),
+        items: [
+          {
+            id: "req-arch-approval",
+            at: "2026-12-01T00:03:00Z",
+            kind: "request",
+            request: "approval",
+            title: "Run check",
+            state: "pending",
+            options: [{ id: "allow", label: "Allow" }],
+            free_text: false,
+          },
+        ],
+        updated_at: "2026-12-01T00:03:00Z",
+      },
+      {
+        chat: chatState({
+          id: "arch-question",
+          title: "Archived question",
+          retention: "archived",
+          activity: "waiting",
+        }),
+        items: [
+          {
+            id: "req-arch-question",
+            at: "2026-12-01T00:02:00Z",
+            kind: "request",
+            request: "question",
+            title: "Choose option",
+            state: "pending",
+            options: [{ id: "opt-1", label: "Option 1" }],
+            free_text: false,
+          },
+        ],
+        updated_at: "2026-12-01T00:02:00Z",
+      },
+      {
+        chat: chatState({
+          id: "arch-failed",
+          title: "Archived failed",
+          retention: "archived",
+          activity: "idle",
+          problem: { kind: "failed", title: "Failed", past: false },
+        }),
+        updated_at: "2026-12-01T00:01:00Z",
+      },
+    ],
+  });
+
+  const listChats = vi.spyOn(client, "listChats");
+  const listAttentionChats = vi.spyOn(client, "listAttentionChats");
+  const attention = await client.listAttentionChats();
+  expect(attention.active.map((row) => row.id)).toEqual([
+    "arch-approval",
+    "arch-question",
+  ]);
+  expect(attention.archived.map((row) => row.id)).toEqual([
+    "arch-approval",
+    "arch-question",
+    "arch-failed",
+  ]);
+  listAttentionChats.mockClear();
+
+  let currentNeeds = 0;
+  function NeedsCountSpy() {
+    currentNeeds = useInboxAttention()?.needsCount ?? -1;
+    return null;
+  }
+  function View({ revision }: { revision: number }) {
+    return (
+      <ChatClientContext value={client}>
+        <ChatFeatureContext
+          value={{
+            overview: NO_CHAT_OVERVIEW,
+            revision,
+            openRequest: null,
+            chatRequest: null,
+            requestChat: vi.fn(),
+          }}
+        >
+          <WorkspaceChangeProvider value={0}>
+            <InboxAttentionProvider>
+              <NeedsCountSpy />
+              <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+            </InboxAttentionProvider>
+          </WorkspaceChangeProvider>
+        </ChatFeatureContext>
+      </ChatClientContext>
+    );
+  }
+
+  const { rerender } = render(<View revision={0} />);
+  await screen.findByRole("button", { name: /^Archived approval/ });
+  expect(listAttentionChats).toHaveBeenCalledTimes(1);
+  expect(listChats).not.toHaveBeenCalled();
+  expect(
+    screen.getAllByRole("button", { name: /^Archived approval/ }),
+  ).toHaveLength(1);
+  expect(
+    screen.getAllByRole("button", { name: /^Archived question/ }),
+  ).toHaveLength(1);
+  expect(
+    screen.getAllByRole("button", { name: /^Archived failed/ }),
+  ).toHaveLength(1);
+  expect(currentNeeds).toBe(3);
+
+  await client.answer("arch-approval", "req-arch-approval", {
+    option_id: "allow",
+  });
+  rerender(<View revision={1} />);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: /^Archived approval/ }),
+    ).toBeNull(),
+  );
+  expect(currentNeeds).toBe(2);
+
+  await client.answer("arch-question", "req-arch-question", {
+    option_id: "opt-1",
+  });
+  rerender(<View revision={2} />);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: /^Archived question/ }),
+    ).toBeNull(),
+  );
+  expect(currentNeeds).toBe(1);
+});
+
+test("failed listAttentionChats preserves prior waiting state and recovers on retry without falling back to listChats", async () => {
+  const client = createMockChatClient();
+  const listChats = vi.spyOn(client, "listChats");
+  const listAttentionChats = vi
+    .spyOn(client, "listAttentionChats")
+    .mockImplementation(attentionListing(approvalSummary()));
+
+  const harness = renderAttentionHarness(client);
+  await waitFor(() => expect(harness.read()?.loading).toBe(false));
+  expect(harness.read()?.needsCount).toBe(1);
+  expect(harness.read()?.waitingChats.map((row) => row.id)).toEqual([
+    "chat-approval",
+  ]);
+
+  listAttentionChats.mockRejectedValueOnce(new Error("Attention read failed"));
+  harness.rerender({
+    workspaceChange: 0,
+    inboxRevision: 0,
+    chatRevision: 1,
+    workspaceGeneration: 0,
+  });
+  await waitFor(() =>
+    expect(harness.read()?.error?.title).toBe("Couldn't load waiting Chats"),
+  );
+  expect(harness.read()?.needsCount).toBe(1);
+  expect(harness.read()?.waitingChats.map((row) => row.id)).toEqual([
+    "chat-approval",
+  ]);
+  expect(listChats).not.toHaveBeenCalled();
+
+  listAttentionChats.mockImplementation(attentionListing());
+  act(() => harness.read()?.reload());
+  await waitFor(() => expect(harness.read()?.error).toBeNull());
+  expect(harness.read()?.needsCount).toBe(0);
+  expect(harness.read()?.waitingChats).toEqual([]);
+  expect(listChats).not.toHaveBeenCalled();
 });

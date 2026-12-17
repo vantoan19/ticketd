@@ -1171,3 +1171,98 @@ test("Git telemetry defaults cleanly for non-git vs branched Chats and supports 
   });
   expect((await client.gitStatus("plain")).branch).toBe("feat/new");
 });
+
+test("listAttentionChats includes archived approval and question Chats in active while keeping all archived Chats", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "c-active", title: "Active", activity: "idle" }),
+        updated_at: "2026-12-01T00:04:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-arch-approval",
+          title: "Archived approval",
+          retention: "archived",
+          activity: "waiting",
+        }),
+        items: [
+          {
+            id: "req-a",
+            at: "2026-12-01T00:03:00Z",
+            kind: "request",
+            request: "approval",
+            title: "Run tests",
+            state: "pending",
+            options: [{ id: "allow", label: "Allow" }],
+            free_text: false,
+          },
+        ],
+        updated_at: "2026-12-01T00:03:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-arch-question",
+          title: "Archived question",
+          retention: "archived",
+          activity: "waiting",
+        }),
+        items: [
+          {
+            id: "req-q",
+            at: "2026-12-01T00:02:00Z",
+            kind: "request",
+            request: "question",
+            title: "Which path?",
+            state: "pending",
+            options: [{ id: "a", label: "Option A" }],
+            free_text: false,
+          },
+        ],
+        updated_at: "2026-12-01T00:02:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-arch-failed",
+          title: "Archived failed",
+          retention: "archived",
+          activity: "idle",
+          problem: { kind: "failed", title: "Failed", past: false },
+        }),
+        updated_at: "2026-12-01T00:01:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-arch-idle",
+          title: "Archived idle",
+          retention: "archived",
+          activity: "idle",
+        }),
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-trashed",
+          title: "Trashed",
+          retention: "trashed",
+          activity: "idle",
+          problem: { kind: "failed", title: "Failed", past: false },
+        }),
+        updated_at: "2026-12-01T00:05:00Z",
+      },
+    ],
+  });
+
+  const attention = await client.listAttentionChats();
+  expect(attention.active.map((row) => row.id)).toEqual([
+    "c-active",
+    "c-arch-approval",
+    "c-arch-question",
+  ]);
+  expect(attention.archived.map((row) => row.id)).toEqual([
+    "c-arch-approval",
+    "c-arch-question",
+    "c-arch-failed",
+    "c-arch-idle",
+  ]);
+});
