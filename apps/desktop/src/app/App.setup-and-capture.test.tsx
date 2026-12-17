@@ -601,6 +601,7 @@ test("Capture saves a linked Document without changing the thought and keeps it 
       }
       if (command === "recent_documents" && documentBody !== null)
         return [{ id: "capture-1", heading: "Drag idea" }];
+      if (command === "document_version") return ["2026-11-16", false];
       return bridgeDefault(command);
     },
   );
@@ -675,6 +676,7 @@ test("read-only Capture keeps an exact text draft across restart and retries the
           updated_at: "2026-11-16",
           trashed: false,
         };
+      if (command === "document_version") return ["2026-11-16", false];
       return bridgeDefault(command);
     },
   );
@@ -1709,7 +1711,7 @@ test("an unknown Plan archive failure keeps raw diagnostics behind Details on th
 
 test.each([
   ["All tickets", "find_tickets"],
-  ["Documents", "recent_documents"],
+  ["Documents", "current_work_documents"],
   ["Files", "current_work_attachments"],
 ] as const)(
   "%s keeps its initial count unknown through failure and recovers to known empty",
