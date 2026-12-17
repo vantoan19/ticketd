@@ -12,8 +12,8 @@
 # fast result arrives first and the slow parts run side by side.
 #
 # --partition k/n runs shard k of n (1-based) of rust or ui, so CI can split a suite across
-# runners. Rust needs cargo-nextest for it (`cargo install cargo-nextest --locked`): the shard is
-# round-robin on Windows and hashed elsewhere. Doc-tests run in shard 1 outside nextest.
+# runners. Rust needs cargo-nextest for it (`cargo install cargo-nextest --locked`). In multi-shard
+# CI, the last shard runs non-integration tests. Doc-tests run in shard 1 outside nextest.
 # Without nextest, `rust` still runs every test with `cargo test`. The ui shard is vitest's
 # `--shard k/n` in each workspace. In CI and local three-way splits, shard 1 runs the whole Claude bridge.
 # In CI (CI is set) nextest uses the `ci` profile of .config/nextest.toml.
@@ -141,10 +141,16 @@ if runs slow rust && [[ -f Cargo.toml ]]; then
       case "${RUNNER_OS:-$OSTYPE}" in
         Windows | msys* | cygwin*) strategy=count ;;
       esac
-      args+=(--partition "$strategy:$shard/$shards")
-      # Keep the schema example and regular desktop library on the first shard.
-      # The last shard already builds the production binaries after testing.
-      if [[ -n "${CI:-}" && "$shard" -gt 1 ]]; then args+=(--tests); fi
+      if [[ -z "${CI:-}" || "$shards" == 1 ]]; then
+        args+=(--partition "$strategy:$partition")
+      elif ((shard == shards)); then
+        # Keep Cargo's default targets, including the schema example, on the production build shard.
+        args+=(-E 'not kind(test)')
+      else
+        # Let Cargo skip the desktop build while keeping workspace feature resolution.
+        args+=(--test '*')
+        if ((shards > 2)); then args+=(--partition "$strategy:$shard/$((shards - 1))"); fi
+      fi
     fi
     cargo nextest run "${args[@]}"
     # nextest does not run doc-tests. Run them once, in the first shard, unless --no-doc is set.

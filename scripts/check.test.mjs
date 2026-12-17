@@ -101,39 +101,40 @@ test("rust --no-doc skips doc-tests, and only applies to rust", () => {
   assert.equal(run(["clippy", "--no-doc"]).status, 2);
 });
 
-test("rust uses the ci nextest profile when CI is set", () => {
-  const { calls } = run(["rust", "--partition=3/3"], { env: { CI: "true" } });
+test("the single Linux CI shard runs all Rust targets and doc-tests", () => {
+  const { calls } = run(["rust", "--partition=1/1"], { env: { CI: "true" } });
   assert.deepEqual(calls, [
-    "cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:3/3 --tests",
+    "cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:1/1",
+    "cargo test --doc --workspace --locked",
   ]);
 });
 
-test("only the first CI shard uses default Cargo target selection", () => {
-  for (const shard of [1, 2]) {
+test("CI splits integration targets across early shards and runs every other kind on the last", () => {
+  for (const [os, partition, selection] of [
+    ["Windows", "1/3", "--test * --partition count:1/2"],
+    ["Windows", "2/3", "--test * --partition count:2/2"],
+    ["Windows", "3/3", "-E not kind(test)"],
+    ["macOS", "1/2", "--test *"],
+    ["macOS", "2/2", "-E not kind(test)"],
+  ]) {
     const { status, calls } = run(
-      ["rust", "--partition", `${shard}/2`, "--no-doc"],
-      { env: { CI: "true", RUNNER_OS: "macOS" } },
+      ["rust", "--partition", partition, "--no-doc"],
+      { env: { CI: "true", RUNNER_OS: os } },
     );
     assert.equal(status, 0);
     assert.deepEqual(calls, [
-      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:${shard}/2${shard === 1 ? "" : " --tests"}`,
+      `cargo nextest run --workspace --locked --profile ci --no-tests fail ${selection}`,
     ]);
   }
 });
 
-test("Windows distributes neighboring Rust tests across shards without changing CI safeguards", () => {
-  for (const shard of [1, 2, 3]) {
-    const { status, calls } = run(
-      ["rust", "--partition", `${shard}/3`, "--no-doc"],
-      {
-        env: { CI: "true", RUNNER_OS: "Windows" },
-      },
-    );
-    assert.equal(status, 0);
-    assert.deepEqual(calls, [
-      `cargo nextest run --workspace --locked --profile ci --no-tests fail --partition count:${shard}/3${shard === 1 ? "" : " --tests"}`,
-    ]);
-  }
+test("local Windows partitions still spread neighboring tests across all shards", () => {
+  const { calls } = run(["rust", "--partition", "3/3"], {
+    env: { RUNNER_OS: "Windows" },
+  });
+  assert.deepEqual(calls, [
+    "cargo nextest run --workspace --locked --partition count:3/3",
+  ]);
 });
 
 test("rust without nextest still runs every test, and says how to get nextest", () => {
