@@ -25,23 +25,12 @@ pub struct InboxEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InboxAttention {
     /// Every entry, newest first.
-    pub entries: Vec<AttentionEntry>,
+    pub entries: Vec<InboxEntry>,
     /// Each ticket that an agent moved to In review in an entry: where it stands now, so
     /// an Undo of the review can be checked and restored.
     pub reviews: Vec<ReviewState>,
     /// The reminder each ticket with a reminder entry has now.
     pub reminders: Vec<ReminderState>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AttentionEntry {
-    #[serde(flatten)]
-    pub entry: InboxEntry,
-    /// The entry still asks the person to act: an agent's move to In review that is
-    /// still the ticket's latest status change, or a reminder that is due and not
-    /// rescheduled. A review the person restored with Undo needs them again too; the
-    /// desktop keeps those restorations and adds them.
-    pub needs_you: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -337,30 +326,17 @@ impl Workspace {
         Ok(entries)
     }
 
-    /// Every Inbox entry, newest first, with whether it still needs the person, and what
-    /// an Undo of a review checks. Three queries, however long the Inbox is.
+    /// Every Inbox entry, newest first, along with review state and active reminders.
+    /// Three queries, however long the Inbox is.
     pub fn inbox_attention(&self) -> Result<InboxAttention, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            let latest = latest_status_change("t.id");
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT {ENTRY_COLUMNS}, CASE
-                   WHEN {AGENT_REVIEW} THEN t.status = 'In review' AND EXISTS (
-                     SELECT 1 FROM ticket_history h WHERE h.number = {latest} AND h.to_value = 'In review'
-                       AND h.editing_agent = i.editing_agent AND julianday(i.timestamp) >= julianday(h.timestamp))
-                   WHEN i.kind = 'reminder' THEN EXISTS (
-                     SELECT 1 FROM ticket_reminders r WHERE r.person = i.person AND r.ticket_id = i.ticket_id
-                       AND r.due_at = i.to_value AND julianday(r.due_at) <= julianday('now'))
-                   ELSE 0 END
-                 FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id WHERE i.person = ?1 ORDER BY i.id DESC"
+                "SELECT {ENTRY_COLUMNS} FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id WHERE i.person = ?1 ORDER BY i.id DESC"
             ))?;
             let entries = statement
-                .query_map([LOCAL_PERSON], |row| {
-                    Ok(AttentionEntry {
-                        entry: entry_from_row(row)?,
-                        needs_you: row.get(10)?,
-                    })
-                })?
+                .query_map([LOCAL_PERSON], entry_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
+            let latest = latest_status_change("t.id");
             let origin = crate::provenance::projection(
                 crate::provenance::Kind::Status,
                 "h.origin_id",

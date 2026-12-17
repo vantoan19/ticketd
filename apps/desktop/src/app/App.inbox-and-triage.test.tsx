@@ -1177,7 +1177,7 @@ test.each([
       if (command === "find_tickets") return [ticket, nextTicket];
       if (command === "show_ticket")
         return args.reference === nextTicket.reference ? nextTicket : ticket;
-      if (command === "inbox") {
+      if (command === "inbox_attention") {
         if (deferWalkRead) {
           deferWalkRead = false;
           await new Promise<void>((resolve, reject) => {
@@ -1187,7 +1187,15 @@ test.each([
                 : () => reject(new Error("Inbox read failed"));
           });
         }
-        return entries;
+        return {
+          entries,
+          reviews: [ticket, nextTicket].map((item) => ({
+            reference: item.reference,
+            status: item.status,
+            latest_status_change: null,
+          })),
+          reminders: [],
+        };
       }
       if (command === "get_github_integration")
         return githubIntegration(signedIn ? "connected" : "not_signed_in");
@@ -1336,7 +1344,23 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
         : [],
     reminder: ({ reference }: { reference: string }) =>
       reference === "T-KQ2" ? due : null,
-    inbox: () => entries,
+    inbox_attention: () => ({
+      entries,
+      reviews: [
+        {
+          reference: "T-KQ1",
+          status: first.status,
+          latest_status_change: {
+            kind: "status",
+            from_value: "In progress",
+            to_value: first.status,
+            timestamp,
+            editing_agent: "codex",
+          },
+        },
+      ],
+      reminders: due ? [{ reference: "T-KQ2", due_at: due }] : [],
+    }),
     set_inbox_read: ({ ids, read }: { ids: number[]; read: boolean }) => {
       entries = entries.map((entry) =>
         ids.includes(entry.id) ? { ...entry, read } : entry,
@@ -1492,7 +1516,18 @@ test.for([
           return ticket;
         }
         if (command === "ticket_history") return [review];
-        if (command === "inbox") return [review];
+        if (command === "inbox_attention")
+          return {
+            entries: [review],
+            reviews: [
+              {
+                reference: "T-KQ1",
+                status: ticket.status,
+                latest_status_change: review,
+              },
+            ],
+            reminders: [],
+          };
         return bridgeDefault(command, args);
       },
     );
@@ -1755,7 +1790,23 @@ test("Inbox triage reports accepting a review as one write", async () => {
       },
     ],
     reminder: () => null,
-    inbox: () => entries,
+    inbox_attention: () => ({
+      entries,
+      reviews: [
+        {
+          reference: "T-KQ1",
+          status: first.status,
+          latest_status_change: {
+            kind: "status",
+            from_value: "In progress",
+            to_value: first.status,
+            timestamp,
+            editing_agent: "codex",
+          },
+        },
+      ],
+      reminders: [],
+    }),
     change_ticket: ({ patch }: { patch: { status: string } }) => {
       first = { ...first, status: patch.status };
       return first;
@@ -1807,19 +1858,35 @@ test.each([true, false])(
         },
       ],
       reminder: () => null,
-      inbox: () => [
-        {
-          id: 301,
-          reference: "T-KQ1",
-          title: "First",
-          kind: "status",
-          from_value: "In progress",
-          to_value: "In review",
-          timestamp,
-          editing_agent: "codex",
-          read: false,
-        },
-      ],
+      inbox_attention: () => ({
+        entries: [
+          {
+            id: 301,
+            reference: "T-KQ1",
+            title: "First",
+            kind: "status",
+            from_value: "In progress",
+            to_value: "In review",
+            timestamp,
+            editing_agent: "codex",
+            read: false,
+          },
+        ],
+        reviews: [
+          {
+            reference: "T-KQ1",
+            status: first.status,
+            latest_status_change: {
+              kind: "status",
+              from_value: "In progress",
+              to_value: "In review",
+              timestamp,
+              editing_agent: "codex",
+            },
+          },
+        ],
+        reminders: [],
+      }),
     });
     fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
     const flush = () =>
@@ -1882,7 +1949,18 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
         return args?.reference === "T-KQ1" ? first : second;
       if (command === "ticket_history")
         return args?.reference === "T-KQ1" ? [transition] : [];
-      if (command === "inbox") return entries;
+      if (command === "inbox_attention")
+        return {
+          entries,
+          reviews: [
+            {
+              reference: "T-KQ1",
+              status: first.status,
+              latest_status_change: transition,
+            },
+          ],
+          reminders: [],
+        };
       if (command === "set_inbox_read") {
         const ids = args?.ids as number[];
         entries = entries.map((entry) =>
@@ -2024,7 +2102,18 @@ test("Undo of a review with no agent reports the restored status at once and nev
         return args?.reference === "T-KQ1" ? first : second;
       if (command === "ticket_history")
         return args?.reference === "T-KQ1" ? [transition] : [];
-      if (command === "inbox") return entries;
+      if (command === "inbox_attention")
+        return {
+          entries,
+          reviews: [
+            {
+              reference: "T-KQ1",
+              status: first.status,
+              latest_status_change: transition,
+            },
+          ],
+          reminders: [],
+        };
       if (command === "set_inbox_read") return;
       if (command === "change_ticket") {
         const status = (args?.patch as { status: string }).status;
@@ -2089,20 +2178,24 @@ test("Inbox opens an unlinked Chat directly and mark all read sends only real In
   let read = false;
   bridge.invoke.mockImplementation(
     (command: string, args?: Record<string, unknown>) => {
-      if (command === "inbox")
-        return [
-          {
-            id: 501,
-            reference: "T-KQ1",
-            title: "First",
-            kind: "activity",
-            from_value: "activity",
-            to_value: "A new update",
-            timestamp: "2026-11-16T00:00:00Z",
-            editing_agent: "codex",
-            read,
-          },
-        ];
+      if (command === "inbox_attention")
+        return {
+          entries: [
+            {
+              id: 501,
+              reference: "T-KQ1",
+              title: "First",
+              kind: "activity",
+              from_value: "activity",
+              to_value: "A new update",
+              timestamp: "2026-11-16T00:00:00Z",
+              editing_agent: "codex",
+              read,
+            },
+          ],
+          reviews: [],
+          reminders: [],
+        };
       if (command === "set_inbox_read") {
         read = args?.read as boolean;
         return;

@@ -18,26 +18,55 @@ const restorationSchema = z.object({
 });
 const restorationsSchema = z.array(restorationSchema);
 export type ReviewRestoration = z.infer<typeof restorationSchema>;
-const key = (workspaceId: string) => `ticketd.inbox-review-undo:${workspaceId}`;
+const PREFIX = "ticketd.inbox-review-undo:";
+const key = (workspaceId: string) => `${PREFIX}${workspaceId}`;
+
+function parseRestorations(raw: string | null): {
+  entries: ReviewRestoration[];
+  emptyArray: boolean;
+} {
+  if (raw === null) return { entries: [], emptyArray: false };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length === 0) {
+      return { entries: [], emptyArray: true };
+    }
+    const result = restorationsSchema.safeParse(parsed);
+    return {
+      entries: result.success ? result.data : [],
+      emptyArray: false,
+    };
+  } catch {
+    return { entries: [], emptyArray: false };
+  }
+}
+
 export function readReviewRestorations(
   workspaceId: string,
 ): ReviewRestoration[] {
   try {
-    const parsed: unknown = JSON.parse(
-      localStorage.getItem(key(workspaceId)) ?? "[]",
+    const storageKey = key(workspaceId);
+    const { entries, emptyArray } = parseRestorations(
+      localStorage.getItem(storageKey),
     );
-    const result = restorationsSchema.safeParse(parsed);
-    return result.success ? result.data : [];
+    if (emptyArray) localStorage.removeItem(storageKey);
+    return entries;
   } catch {
     return [];
   }
 }
+
 export function writeReviewRestorations(
   workspaceId: string,
   entries: ReviewRestoration[],
 ) {
+  if (entries.length === 0) {
+    localStorage.removeItem(key(workspaceId));
+    return;
+  }
   localStorage.setItem(key(workspaceId), JSON.stringify(entries));
 }
+
 export function restorationFor(
   entry: Entry,
   transition: HistoryEntry,
@@ -53,9 +82,21 @@ export function restorationFor(
 
 export function hasReviewRestorations() {
   try {
-    return Object.keys(localStorage).some((key) =>
-      key.startsWith("ticketd.inbox-review-undo:"),
+    const keys = Object.keys(localStorage).filter((storageKey) =>
+      storageKey.startsWith(PREFIX),
     );
+    let found = false;
+    for (const storageKey of keys) {
+      const { entries, emptyArray } = parseRestorations(
+        localStorage.getItem(storageKey),
+      );
+      if (emptyArray) {
+        localStorage.removeItem(storageKey);
+      } else if (entries.length > 0) {
+        found = true;
+      }
+    }
+    return found;
   } catch {
     return false;
   }

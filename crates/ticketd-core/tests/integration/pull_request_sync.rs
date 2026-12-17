@@ -144,7 +144,7 @@ fn linked_pull_request_syncs_as_evidence_and_each_desktop_observes_it_independen
     );
     let inbox = first.inbox_attention().unwrap();
     assert_eq!(inbox.entries.len(), 1);
-    assert_eq!(inbox.entries[0].entry.to_value, "In progress");
+    assert_eq!(inbox.entries[0].to_value, "In progress");
 }
 
 const HEAD_SHA: &str = "a111111111111111111111111111111111111111";
