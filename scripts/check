@@ -174,7 +174,7 @@ if runs slow ui && [[ -f package.json ]]; then
   else
     # The bridge has one test file. Run it once so every selected suite must run tests.
     status=0
-    npm run test --workspace apps/desktop --workspace apps/docs -- --shard "$partition" "${reporters[@]}" || status=$?
+    npm run test --workspace apps/desktop --workspace apps/docs --workspace apps/design-system -- --shard "$partition" "${reporters[@]}" || status=$?
     if [[ "$shard" == 1 ]]; then
       npm test --workspace apps/chat-bridge-claude -- "${reporters[@]}" || status=$?
     fi

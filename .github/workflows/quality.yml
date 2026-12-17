@@ -187,14 +187,14 @@ jobs:
       - name: Build the desktop frontend
         if: matrix.shard == 1
         run: npm run build
-      - name: Build the local design system
-        if: matrix.shard == 2
-        run: npm run build:design-system
       - name: Build and check the GitHub Pages site
         if: matrix.shard == 2
         run: |
           npm run build:docs
           node apps/docs/check-pages.mjs
+      - name: Build the local design system
+        if: matrix.shard == 3
+        run: npm run build:design-system
 
   minio:
     # The S3 adapter against a real S3-compatible server, a pinned MinIO with Versioning on.
