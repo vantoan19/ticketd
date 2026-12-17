@@ -1770,8 +1770,8 @@ fn read_history(
     before: i64,
     limit: Option<usize>,
 ) -> Result<ChatHistoryPage, Error> {
-    // Each table is limited on its own: SQLite does not push the outer ORDER BY and LIMIT
-    // into a UNION ALL, so the latest page would read and sort every item of the Chat.
+    // Each table is limited on its own: SQLite does not push this outer ORDER BY and LIMIT
+    // into the UNION ALL, so the latest page would read and sort every item of the Chat.
     let mut statement = connection.prepare(
         "SELECT kind, id FROM (
              SELECT * FROM (SELECT position, 'session' AS kind, id FROM chat_sessions
