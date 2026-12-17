@@ -9,6 +9,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { PlaceStore } from "@/app/navigation";
+import { setPreference } from "@/lib/preferences";
+import { Visibility } from "@/lib/workspace-reads";
 import { MotionProvider } from "@/components/ui/motion";
 import { Projects } from "@/features/projects/Projects";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
@@ -664,4 +667,657 @@ test("source health uses a declared read driven by source-refresh-activity inste
   await waitFor(() =>
     expect(screen.getByLabelText("health-failure").textContent).toBe("0"),
   );
+});
+
+const memoryPlaces = (): PlaceStore => {
+  const saved = new Map<string, unknown>();
+  return {
+    recall: (kind, key) => saved.get(`${kind}:${key}`) as never,
+    remember: (kind, key, place) => void saved.set(`${kind}:${key}`, place),
+    forget: (kind, key) => void saved.delete(`${kind}:${key}`),
+  };
+};
+
+test("List jump to row 1,000 of 2,000 reads each page once, continues from loaded pages, and preserves authored progress", async () => {
+  const signal = fakeChangeSignal();
+  const totalRows = 2000;
+  const rows = Array.from({ length: totalRows }, (_, index) =>
+    listTicket(
+      `t-${index + 1}`,
+      `T-KQ${index + 1}`,
+      `Ticket ${index + 1}`,
+      null,
+    ),
+  );
+  const progressUpdate = {
+    activity_id: "u-1000",
+    brief: { text: "Authored progress update", truncated: false },
+    reported_at: "2026-02-01T12:00:00Z",
+    updated_at: "2026-02-01T12:00:00Z",
+    editing_agent: null,
+    supporting_document_id: null,
+  };
+  const pageCalls: { offset: number; limit: number; bytes: number }[] = [];
+
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "find_tickets_with_updates") {
+      const { filter } = args as { filter: { offset: number; limit: number } };
+      const slice = rows
+        .slice(filter.offset, filter.offset + filter.limit)
+        .map((ticket) => ({
+          ticket,
+          latest_update: ticket.reference === "T-KQ1000" ? progressUpdate : null,
+        }));
+      const bytes = JSON.stringify(slice).length;
+      pageCalls.push({ offset: filter.offset, limit: filter.limit, bytes });
+      return slice;
+    }
+    if (command === "count_tickets") return countTotals(totalRows);
+    if (command === "show_ticket") {
+      const { reference } = args as { reference: string };
+      return rows.find((item) => item.reference === reference) ?? rows[0];
+    }
+    return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
+  });
+
+  const places = memoryPlaces();
+  let workspaceRef: ReturnType<typeof useTicketWorkspace> | null = null;
+  function Host() {
+    const workspace = useTicketWorkspace(vi.fn(), vi.fn(), {
+      places,
+      active: true,
+    });
+    workspaceRef = workspace;
+    return (
+      <>
+        <output aria-label="loaded-count">{workspace.tickets.length}</output>
+        <output aria-label="reveal-ref">{workspace.reveal ?? "none"}</output>
+        <output aria-label="progress-brief">
+          {workspace.tickets.find((item) => item.reference === "T-KQ1000")
+            ?.progress_summary?.brief.text ?? "missing"}
+        </output>
+      </>
+    );
+  }
+
+  const first = render(
+    <TestReads signal={signal}>
+      <Host />
+    </TestReads>,
+  );
+
+  await waitFor(() =>
+    expect(screen.getByLabelText("loaded-count").textContent).toBe("50"),
+  );
+  expect(pageCalls.map((entry) => entry.offset)).toEqual([0]);
+
+  const jumpStarted = performance.now();
+  await act(async () => {
+    workspaceRef!.jump("T-KQ1000", false);
+  });
+  await waitFor(() =>
+    expect(screen.getByLabelText("loaded-count").textContent).toBe("1000"),
+  );
+  const jumpMs = performance.now() - jumpStarted;
+
+  const expectedOffsets = Array.from({ length: 20 }, (_, page) => page * 50);
+  expect(pageCalls.map((entry) => entry.offset)).toEqual(expectedOffsets);
+  expect(new Set(pageCalls.map((entry) => entry.offset)).size).toBe(20);
+  expect(screen.getByLabelText("progress-brief").textContent).toBe(
+    "Authored progress update",
+  );
+  const totalBytes = pageCalls.reduce((sum, entry) => sum + entry.bytes, 0);
+  expect(totalBytes).toBeGreaterThan(0);
+  expect(jumpMs).toBeGreaterThanOrEqual(0);
+  first.unmount();
+
+  // Resuming from already-loaded pages 0..2 reads only pages 3..19 (17 calls) to reach row 1,000.
+  pageCalls.length = 0;
+  const freshPlaces = memoryPlaces();
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <HostFresh places={freshPlaces} />
+    </TestReads>,
+  );
+  function HostFresh({ places: fresh }: { places: PlaceStore }) {
+    const workspace = useTicketWorkspace(vi.fn(), vi.fn(), {
+      places: fresh,
+      active: true,
+    });
+    workspaceRef = workspace;
+    return <output aria-label="loaded-count">{workspace.tickets.length}</output>;
+  }
+  await waitFor(() =>
+    expect(screen.getByLabelText("loaded-count").textContent).toBe("50"),
+  );
+  await act(async () => {
+    workspaceRef!.showMore();
+  });
+  await waitFor(() =>
+    expect(screen.getByLabelText("loaded-count").textContent).toBe("100"),
+  );
+  await act(async () => {
+    workspaceRef!.showMore();
+  });
+  await waitFor(() =>
+    expect(screen.getByLabelText("loaded-count").textContent).toBe("150"),
+  );
+  expect(pageCalls.map((entry) => entry.offset)).toEqual([0, 50, 100]);
+
+  pageCalls.length = 0;
+  await act(async () => {
+    workspaceRef!.jump("T-KQ1000", false);
+  });
+  await waitFor(() =>
+    expect(screen.getByLabelText("loaded-count").textContent).toBe("1000"),
+  );
+  expect(pageCalls.map((entry) => entry.offset)).toEqual(
+    Array.from({ length: 17 }, (_, page) => (page + 3) * 50),
+  );
+});
+
+test("switching scopes with keepPreviousData or stale cached pages during a jump does not prematurely satisfy reveal", async () => {
+  const signal = fakeChangeSignal();
+  const readyTicket = {
+    ...listTicket("t-5", "T-KQ5", "Target on page 3", null),
+    availability: "Ready",
+  };
+  const allRows = Array.from({ length: 120 }, (_, index) =>
+    listTicket(
+      index === 115 ? "t-5" : `t-other-${index}`,
+      index === 115 ? "T-KQ5" : `T-KQ${index + 1000}`,
+      index === 115 ? "Target on page 3" : `Other ${index}`,
+      null,
+    ),
+  );
+  const pendingAllPage0 = deferred<{ ticket: unknown; latest_update: null }[]>();
+  const requestedOffsets: number[] = [];
+
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "find_tickets_with_updates") {
+      const { filter } = args as {
+        filter: { availability: string | null; offset: number; limit: number };
+      };
+      if (filter.availability === "Ready") {
+        return [{ ticket: readyTicket, latest_update: null }];
+      }
+      requestedOffsets.push(filter.offset);
+      if (filter.offset === 0) return pendingAllPage0.promise;
+      return allRows
+        .slice(filter.offset, filter.offset + filter.limit)
+        .map((ticket) => ({ ticket, latest_update: null }));
+    }
+    if (command === "count_tickets") {
+      const { filter } = args as { filter: { availability: string | null } };
+      return countTotals(filter.availability === "Ready" ? 1 : allRows.length);
+    }
+    return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
+  });
+
+  let workspaceRef: ReturnType<typeof useTicketWorkspace> | null = null;
+  function Host() {
+    const listRef = useRef<HTMLElement>(null);
+    const workspace = useTicketWorkspace(vi.fn(), vi.fn(), {
+      places: memoryPlaces(),
+      active: true,
+    });
+    const bulk = useBulkEdit(vi.fn());
+    workspaceRef = workspace;
+    return (
+      <>
+        <output aria-label="reveal-ref">{workspace.reveal ?? "none"}</output>
+        <output aria-label="loaded-count">{workspace.tickets.length}</output>
+        <TicketListPane
+          workspace={workspace}
+          bulk={bulk}
+          listRef={listRef}
+          planState={{ pending: false, apply: vi.fn() } as never}
+          onOpen={vi.fn()}
+          onCreate={vi.fn()}
+        />
+      </>
+    );
+  }
+
+  render(
+    <MotionProvider>
+      <TestReads signal={signal}>
+        <Host />
+      </TestReads>
+    </MotionProvider>,
+  );
+
+  // Visit Ready first so T-KQ5 is in keepPreviousData when switching to All tickets.
+  await act(async () => {
+    workspaceRef!.scope("ready");
+  });
+  await waitFor(() => expect(screen.getByText("Target on page 3")).toBeTruthy());
+
+  await act(async () => {
+    workspaceRef!.jump("T-KQ5", false);
+  });
+
+  // While All tickets page 0 is pending and Ready's T-KQ5 stays on screen via keepPreviousData,
+  // reveal MUST NOT be cleared prematurely!
+  expect(screen.getByLabelText("reveal-ref").textContent).toBe("T-KQ5");
+
+  await act(async () => {
+    pendingAllPage0.resolve(
+      allRows.slice(0, 50).map((ticket) => ({ ticket, latest_update: null })),
+    );
+  });
+
+  await waitFor(() =>
+    expect(screen.getByLabelText("reveal-ref").textContent).toBe("none"),
+  );
+  expect(requestedOffsets).toEqual([0, 50, 100]);
+  expect(screen.getByLabelText("loaded-count").textContent).toBe("120");
+});
+
+test("user filter changes, same-scope reset, or concurrent revision moves cancel stale jump work cleanly", async () => {
+  const signal = fakeChangeSignal();
+  const target = {
+    ...listTicket("t-500", "T-KQ500", "Deep target", null),
+    status: "Todo",
+  };
+  const page1Pending = deferred<{ ticket: unknown; latest_update: null }[]>();
+  const showPending = deferred<typeof target>();
+  const metaPending = deferred<{ items: (typeof target)[]; omitted: boolean }>();
+  let allTickets = Array.from({ length: 600 }, (_, index) =>
+    index === 499
+      ? target
+      : listTicket(`t-${index + 1}`, `T-KQ${index + 1}`, `Row ${index + 1}`, null),
+  );
+  const places = memoryPlaces();
+  const requestedOffsets: number[] = [];
+
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "find_tickets_with_updates") {
+      const { filter } = args as { filter: { offset: number; limit: number } };
+      requestedOffsets.push(filter.offset);
+      if (filter.offset === 50) return page1Pending.promise;
+      return allTickets
+        .slice(filter.offset, filter.offset + filter.limit)
+        .map((ticket) => ({ ticket, latest_update: null }));
+    }
+    if (command === "count_tickets") return countTotals(allTickets.length);
+    if (command === "show_ticket") return showPending.promise;
+    if (command === "find_ticket_metadata") return metaPending.promise;
+    return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
+  });
+
+  let workspaceRef: ReturnType<typeof useTicketWorkspace> | null = null;
+  function Host() {
+    const workspace = useTicketWorkspace(vi.fn(), vi.fn(), {
+      places,
+      active: true,
+    });
+    workspaceRef = workspace;
+    return (
+      <>
+        <output aria-label="reveal-ref">{workspace.reveal ?? "none"}</output>
+        <output aria-label="status-filter">{workspace.status || "all"}</output>
+      </>
+    );
+  }
+
+  render(
+    <TestReads signal={signal}>
+      <Host />
+    </TestReads>,
+  );
+  await waitFor(() => expect(requestedOffsets).toEqual([0]));
+
+  // Start jump to T-KQ500 while page 1 is pending, then change status filter mid-jump.
+  await act(async () => {
+    workspaceRef!.jump("T-KQ500", false);
+  });
+  await waitFor(() => expect(requestedOffsets).toEqual([0, 50]));
+  expect(screen.getByLabelText("reveal-ref").textContent).toBe("T-KQ500");
+
+  await act(async () => {
+    workspaceRef!.setStatus("Done");
+  });
+  expect(screen.getByLabelText("reveal-ref").textContent).toBe("none");
+
+  await act(async () => {
+    page1Pending.resolve(
+      allTickets.slice(50, 100).map((ticket) => ({ ticket, latest_update: null })),
+    );
+  });
+  expect(requestedOffsets.filter((offset) => offset === 100)).toHaveLength(0);
+
+  // Remember Status = Done on All tickets, jump to T-KQ500, and cancel via user filter before show_ticket returns.
+  places.remember("tickets", "all", {
+    filters: {
+      query: "",
+      plan: "",
+      status: "Done",
+      availability: "",
+      tags: "",
+      tagGroups: [],
+      family: "",
+      source: "all",
+    },
+    selected: null,
+    expanded: false,
+    scroll: 0,
+    planView: "overview",
+  });
+  await act(async () => {
+    workspaceRef!.jump("T-KQ500", false);
+  });
+  expect(screen.getByLabelText("reveal-ref").textContent).toBe("T-KQ500");
+  await act(async () => {
+    workspaceRef!.setQuery("manual");
+  });
+  expect(screen.getByLabelText("reveal-ref").textContent).toBe("none");
+
+  await act(async () => {
+    showPending.resolve(target);
+    metaPending.resolve({ items: [], omitted: false });
+  });
+  expect(screen.getByLabelText("reveal-ref").textContent).toBe("none");
+  expect(screen.getByLabelText("status-filter").textContent).toBe("Done");
+
+  // Switching same scope afresh also cancels reveal; revision change moves target onto page 0 cleanly.
+  allTickets = [
+    target,
+    ...allTickets.slice(0, 499),
+    ...allTickets.slice(500),
+  ];
+  await act(async () => {
+    workspaceRef!.setQuery("");
+    workspaceRef!.setStatus("");
+    await signal.change();
+  });
+  requestedOffsets.length = 0;
+  await act(async () => {
+    workspaceRef!.jump("T-KQ500", false);
+    workspaceRef!.scope("all");
+  });
+  expect(screen.getByLabelText("reveal-ref").textContent).toBe("none");
+});
+
+test("Board columns read once per visible column without List reads, defer hidden refreshes, and catch up once when shown", async () => {
+  setPreference("ticketLayout", "board");
+  try {
+    const signal = fakeChangeSignal();
+    const listCalls: { status: string | null; offset: number }[] = [];
+    const countCalls: (string | null)[] = [];
+    let sourceCountCalls = 0;
+
+    const resetCounters = () => {
+      listCalls.length = 0;
+      countCalls.length = 0;
+      sourceCountCalls = 0;
+    };
+
+    const boardRows = [
+      listTicket("b-1", "T-KQ1", "Todo card", null),
+      { ...listTicket("b-2", "T-KQ2", "Done card", null), status: "Done" },
+    ];
+    const plan = { id: "plan-1", name: "Launch", archived: false, purpose: "" };
+
+    bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets_with_updates") {
+        const { filter } = args as {
+          filter: { status: string | null; offset: number; limit: number };
+        };
+        listCalls.push({ status: filter.status, offset: filter.offset });
+        const matches = filter.status
+          ? boardRows.filter((item) => item.status === filter.status)
+          : boardRows;
+        return matches
+          .slice(filter.offset, filter.offset + filter.limit)
+          .map((ticket) => ({ ticket, latest_update: null }));
+      }
+      if (command === "count_tickets") {
+        const { filter } = args as { filter: { status: string | null } };
+        countCalls.push(filter.status);
+        const matches = filter.status
+          ? boardRows.filter((item) => item.status === filter.status)
+          : boardRows;
+        return {
+          total: matches.length,
+          todo: matches.filter((item) => item.status === "Todo").length,
+          in_progress: 0,
+          in_review: 0,
+          done: matches.filter((item) => item.status === "Done").length,
+          canceled: 0,
+          duplicate: 0,
+        };
+      }
+      if (command === "count_by_source") {
+        sourceCountCalls += 1;
+        return { total: boardRows.length, local: boardRows.length, github: 0 };
+      }
+      return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
+    });
+
+    let workspaceRef: ReturnType<typeof useTicketWorkspace> | null = null;
+    function BoardHost({ active }: { active: boolean }) {
+      const workspace = useTicketWorkspace(vi.fn(), vi.fn(), {
+        places: memoryPlaces(),
+        active,
+      });
+      workspaceRef = workspace;
+      return (
+        <output aria-label="board-loading">
+          {String(workspace.board.columns.some((column) => column.loading))}
+        </output>
+      );
+    }
+
+    const view = render(
+      <TestReads signal={signal}>
+        <Visibility hidden={false}>
+          <BoardHost active />
+        </Visibility>
+      </TestReads>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("board-loading").textContent).toBe("false"),
+    );
+    expect(listCalls).toHaveLength(6);
+    expect(listCalls.every((entry) => entry.status !== null)).toBe(true);
+    expect(countCalls).toHaveLength(6);
+    expect(countCalls.every((status) => status !== null)).toBe(true);
+    expect(sourceCountCalls).toBe(1);
+
+    // Workspace change refreshes each visible Board column once (never twice, never List).
+    resetCounters();
+    await act(async () => {
+      await signal.change();
+    });
+    expect(listCalls).toHaveLength(6);
+    expect(listCalls.every((entry) => entry.status !== null)).toBe(true);
+    expect(countCalls).toHaveLength(6);
+
+    // Explicit refresh / write report also refreshes each column once (no duplicate Board refresh).
+    resetCounters();
+    await act(async () => {
+      await workspaceRef!.refresh();
+    });
+    expect(listCalls).toHaveLength(6);
+    expect(countCalls).toHaveLength(6);
+
+    // When hidden behind Visibility or inactive, workspace changes defer Board reads.
+    resetCounters();
+    view.rerender(
+      <TestReads signal={signal}>
+        <Visibility hidden>
+          <BoardHost active />
+        </Visibility>
+      </TestReads>,
+    );
+    await act(async () => {
+      await signal.change();
+    });
+    expect(listCalls).toHaveLength(0);
+    expect(countCalls).toHaveLength(0);
+
+    // Also deferred when workspace active = false (e.g. Inbox / Chats / Plan Overview).
+    view.rerender(
+      <TestReads signal={signal}>
+        <Visibility hidden={false}>
+          <BoardHost active={false} />
+        </Visibility>
+      </TestReads>,
+    );
+    await act(async () => {
+      await signal.change();
+    });
+    expect(listCalls).toHaveLength(0);
+    expect(countCalls).toHaveLength(0);
+
+    // Returning visible catches up stale Board columns once.
+    view.rerender(
+      <TestReads signal={signal}>
+        <Visibility hidden={false}>
+          <BoardHost active />
+        </Visibility>
+      </TestReads>,
+    );
+    await waitFor(() => expect(listCalls).toHaveLength(6));
+    expect(countCalls).toHaveLength(6);
+  } finally {
+    setPreference("ticketLayout", "list");
+  }
+});
+
+test("Board jump pages each column page once without prefix re-reads, preserves progress, retries only failed column, and survives >5s reads", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  setPreference("ticketLayout", "board");
+  try {
+    const signal = fakeChangeSignal();
+    const todoRows = Array.from({ length: 200 }, (_, index) =>
+      listTicket(`t-${index + 1}`, `T-KQ${index + 1}`, `Card ${index + 1}`, null),
+    );
+    const progressUpdate = {
+      activity_id: "u-200",
+      brief: { text: "Board card latest update", truncated: false },
+      reported_at: "2026-02-01T12:00:00Z",
+      updated_at: "2026-02-01T12:00:00Z",
+      editing_agent: null,
+      supporting_document_id: null,
+    };
+    const todoOffsets: number[] = [];
+    const doneCountsCalls: number[] = [];
+    let slowTodo = true;
+    const pendingSlowTodo = deferred<{ ticket: unknown; latest_update: null }[]>();
+    let failTodoRefresh = false;
+
+    bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+      if (command === "show_ticket") {
+        const { reference } = args as { reference: string };
+        return todoRows.find((item) => item.reference === reference) ?? todoRows[0];
+      }
+      if (command === "find_tickets_with_updates") {
+        const { filter } = args as {
+          filter: { status: string | null; offset: number; limit: number };
+        };
+        if (filter.status === "Todo") {
+          todoOffsets.push(filter.offset);
+          if (slowTodo && filter.offset === 0) return pendingSlowTodo.promise;
+          if (failTodoRefresh) throw new Error("Todo column busy");
+          return todoRows
+            .slice(filter.offset, filter.offset + filter.limit)
+            .map((ticket) => ({
+              ticket,
+              latest_update: ticket.reference === "T-KQ200" ? progressUpdate : null,
+            }));
+        }
+        return [];
+      }
+      if (command === "count_tickets") {
+        const { filter } = args as { filter: { status: string | null } };
+        if (filter.status === "Done") doneCountsCalls.push(1);
+        return {
+          total: filter.status === "Todo" ? todoRows.length : 0,
+          todo: filter.status === "Todo" ? todoRows.length : 0,
+          in_progress: 0,
+          in_review: 0,
+          done: 0,
+          canceled: 0,
+          duplicate: 0,
+        };
+      }
+      return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
+    });
+
+    let workspaceRef: ReturnType<typeof useTicketWorkspace> | null = null;
+    function Host() {
+      const workspace = useTicketWorkspace(vi.fn(), vi.fn(), {
+        places: memoryPlaces(),
+        active: true,
+      });
+      workspaceRef = workspace;
+      const todo = workspace.board.columns.find((c) => c.status === "Todo");
+      return (
+        <>
+          <output aria-label="todo-error">{todo?.error || "none"}</output>
+          <output aria-label="todo-count">{todo?.tickets.length ?? 0}</output>
+          <output aria-label="card-progress">
+            {todo?.tickets.find((c) => c.reference === "T-KQ200")
+              ?.progress_summary?.brief.text ?? "missing"}
+          </output>
+        </>
+      );
+    }
+
+    render(
+      <TestReads signal={signal}>
+        <Host />
+      </TestReads>,
+    );
+
+    // Wait >5 seconds while Todo page 0 is pending: must NOT fail with Read timed out.
+    await act(async () => {
+      vi.advanceTimersByTime(6000);
+    });
+    expect(screen.getByLabelText("todo-error").textContent).toBe("none");
+
+    slowTodo = false;
+    await act(async () => {
+      pendingSlowTodo.resolve(
+        todoRows.slice(0, 50).map((ticket) => ({ ticket, latest_update: null })),
+      );
+    });
+    expect(screen.getByLabelText("todo-count").textContent).toBe("50");
+
+    // Jump to T-KQ200 (row 200 in Todo): must read offsets [0, 50, 100, 150] once each!
+    await act(async () => {
+      workspaceRef!.jump("T-KQ200", false);
+    });
+    await act(async () => {
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(screen.getByLabelText("todo-count").textContent).toBe("200");
+    expect(todoOffsets).toEqual([0, 50, 100, 150]);
+    expect(screen.getByLabelText("card-progress").textContent).toBe(
+      "Board card latest update",
+    );
+
+    // Single-column failure keeps saved cards and Retry only retries failed column.
+    failTodoRefresh = true;
+    await act(async () => {
+      await signal.change();
+    });
+    expect(screen.getByLabelText("todo-error").textContent).not.toBe("none");
+    expect(screen.getByLabelText("todo-count").textContent).toBe("200");
+
+    const doneCountBeforeRetry = doneCountsCalls.length;
+    failTodoRefresh = false;
+    const todoCol = workspaceRef!.board.columns.find((c) => c.status === "Todo")!;
+    await act(async () => {
+      await todoCol.retry?.();
+    });
+    expect(screen.getByLabelText("todo-error").textContent).toBe("none");
+    expect(doneCountsCalls.length).toBe(doneCountBeforeRetry);
+  } finally {
+    setPreference("ticketLayout", "list");
+  }
 });

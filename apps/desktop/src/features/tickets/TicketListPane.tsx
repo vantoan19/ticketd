@@ -54,6 +54,7 @@ import {
 import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
 import { TicketBoard } from "./TicketBoard";
+import { watchManualScroll } from "./reveal-after-layout";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
 import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
@@ -158,11 +159,8 @@ function TicketListBody({
       : null;
   const headerTotal = boardTotal ?? total;
   const boardEmpty =
+    workspace.layout === "board" &&
     boardTotal === 0 &&
-    !loading &&
-    !queryError &&
-    !refreshFailed &&
-    tickets.length === 0 &&
     workspace.board.columns.every(
       (column) =>
         !column.loading && !column.error && column.tickets.length === 0,
@@ -243,6 +241,25 @@ function TicketListBody({
         navigation.kind === "ready" || navigation.kind === "progress",
     });
   }
+  const [listScroll, setListScroll] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (
+      !visible ||
+      hidden ||
+      !workspace.reveal ||
+      workspace.layout === "board" ||
+      !listScroll
+    )
+      return;
+    return watchManualScroll([listScroll], workspace.clearReveal);
+  }, [
+    visible,
+    hidden,
+    workspace.reveal,
+    workspace.layout,
+    workspace.clearReveal,
+    listScroll,
+  ]);
   // A Plan scope shows the Plan's own header instead of a plain title.
   const [markingDuplicate, setMarkingDuplicate] = useState(false);
   const planAction = usePlanAction(planState);
@@ -618,7 +635,7 @@ function TicketListBody({
                 key="board"
                 workspace={workspace}
                 visible={visible && !hidden}
-                reveal={workspace.reveal}
+                reveal={workspace.revealReady ? workspace.reveal : null}
                 onRevealed={workspace.clearReveal}
                 empty={
                   !boardEmpty ? null : planState.view?.members.length === 0 ? (
@@ -640,6 +657,7 @@ function TicketListBody({
             ) : (
               <m.div
                 key="list"
+                ref={setListScroll}
                 className="ticket-scroll"
                 onScroll={(event) =>
                   workspace.rememberScroll(event.currentTarget.scrollTop)
@@ -696,7 +714,11 @@ function TicketListBody({
                       cascade={cascade}
                       onCascaded={cascaded}
                       visible={visible && !hidden}
-                      reveal={workspace.reveal}
+                      reveal={
+                        workspace.revealReady && !waiting
+                          ? workspace.reveal
+                          : null
+                      }
                       onRevealed={workspace.clearReveal}
                       tickets={visibleTickets}
                       hideSharedContext={Boolean(scopedPlan)}

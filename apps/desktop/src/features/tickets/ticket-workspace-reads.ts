@@ -1,6 +1,7 @@
 import { client, type FindFilter, type Ticket } from "@/lib/api/client";
 import { getGithubRepositories } from "@/lib/api/github";
 import { sourcesClient } from "@/lib/api/sources";
+import type { TicketStatus } from "@/lib/statuses";
 import { pagedRead, read } from "@/lib/workspace-reads";
 
 export const PAGE_SIZE = 50;
@@ -81,6 +82,53 @@ export const statusCountsRead = read({
   key: "ticket-status-counts",
   call: (filter: FindFilter) => client.countTickets(filter),
   failure: "count tickets",
+});
+
+export type BoardColumnArgs = {
+  status: TicketStatus;
+  filter: FindFilter;
+};
+
+/**
+ * One Board column's card pages. Uses `client.findTickets` (`find_tickets_with_updates`)
+ * so latest authored progress (`progress_summary`) stays present on Board cards.
+ */
+export const boardColumnCardsRead = pagedRead<
+  BoardColumnArgs,
+  TicketPage,
+  TicketListValue
+>({
+  key: "board-column-cards",
+  call: async ({ status, filter }, offset) => {
+    const rows = await client.findTickets({
+      ...filter,
+      status,
+      offset,
+      limit: PAGE_SIZE,
+    });
+    return {
+      rows,
+      nextOffset: rows.length === PAGE_SIZE ? offset + PAGE_SIZE : null,
+    };
+  },
+  next: (page) => page.nextOffset,
+  join: (pages) => ({
+    tickets: [
+      ...new Map(
+        pages.flatMap(({ rows }) => rows).map((ticket) => [ticket.id, ticket]),
+      ).values(),
+    ],
+    pageCount: pages.length,
+  }),
+  failure: ({ status }) => `load ${status} tickets`,
+  more: ({ status }) => `load more ${status} tickets`,
+});
+
+export const boardColumnCountRead = read({
+  key: "board-column-count",
+  call: ({ status, filter }: BoardColumnArgs) =>
+    client.countTickets({ ...filter, status }),
+  failure: ({ status }) => `count ${status} tickets`,
 });
 
 export const sourceCountsRead = read({

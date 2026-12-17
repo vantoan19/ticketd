@@ -50,6 +50,7 @@ import {
   applyBoardScroll,
   isBoardColumnUnavailable,
 } from "@/features/tickets/ticket-board-scroll";
+import { markProgrammaticScroll } from "@/features/tickets/reveal-after-layout";
 import { usePlanView } from "@/features/plans/usePlanView";
 import { TicketDetailPane } from "@/features/tickets/TicketDetailPane";
 import { useFiltersMenu } from "@/features/tickets/filters-menu";
@@ -680,14 +681,24 @@ export function TicketWorkspaceView({
     const top = settleScroll(loading || boardLoading);
     if (!ticketPaneVisible || top === null) return;
     const rows = listRef.current?.querySelector(".ticket-scroll");
-    if (rows) rows.scrollTop = top;
+    if (rows) {
+      rows.scrollTop = top;
+      markProgrammaticScroll(rows);
+    }
     const boardEl =
       listRef.current?.querySelector<HTMLElement>(".ticket-board");
     const across = boardScroll();
     const unavailable = boardUnavailableKey
       ? new Set(boardUnavailableKey.split(","))
       : undefined;
-    if (boardEl && across) applyBoardScroll(boardEl, across, unavailable);
+    if (boardEl && across) {
+      applyBoardScroll(boardEl, across, unavailable);
+      markProgrammaticScroll(boardEl);
+      for (const body of boardEl.querySelectorAll<HTMLElement>(
+        ".board-column-body",
+      ))
+        markProgrammaticScroll(body);
+    }
   }, [
     hidden,
     ticketPaneVisible,
