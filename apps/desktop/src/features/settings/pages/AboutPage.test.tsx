@@ -312,3 +312,61 @@ test("without sync, the format warning doesn't ask about other computers", async
     ),
   ).toBeTruthy();
 });
+
+test("About always shows download percentage for automatic and manual downloads, or an indeterminate spinner when total size is unknown", async () => {
+  renderUpdates({
+    status: "downloading",
+    dismissed: true,
+    update: update(false),
+    percent: 42,
+    manual: false,
+  });
+
+  expect(
+    await screen.findByText("Downloading and checking ticketd 0.3.0…"),
+  ).toBeTruthy();
+  const bar = screen.getByRole("progressbar", { name: "Download progress" });
+  expect(bar.getAttribute("aria-valuenow")).toBe("42");
+  expect(screen.getByText("42%")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "Downloading…" })
+      .getAttribute("aria-busy"),
+  ).toBe("true");
+
+  cleanup();
+  clearMocks();
+  renderUpdates({
+    status: "downloading",
+    update: update(false),
+    percent: null,
+    manual: true,
+  });
+
+  const status = (
+    await screen.findByText("Downloading and checking ticketd 0.3.0…")
+  ).closest('[role="status"]');
+  expect(status).toBeTruthy();
+  expect(status?.querySelector(".animate-spin")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+test("About reflects live Closing Chats and Installing phases", async () => {
+  renderUpdates({
+    status: "closing_chats",
+    update: update(false),
+  });
+  expect(
+    await screen.findByRole("button", { name: "Closing Chats…" }),
+  ).toBeTruthy();
+
+  cleanup();
+  clearMocks();
+  renderUpdates({
+    status: "installing",
+    update: update(false),
+  });
+  expect(
+    await screen.findByRole("button", { name: "Installing…" }),
+  ).toBeTruthy();
+});

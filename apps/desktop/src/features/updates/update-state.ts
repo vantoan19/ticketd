@@ -40,9 +40,11 @@ export type UpdatePromptModel = {
   title: string;
   reference: string;
   description: string;
+  /** Whole percent (0..100), or null when total size is unknown. */
+  progress?: number | null | undefined;
   details?: string;
   linkAction?: UpdatePromptAction;
-  primaryAction: UpdatePromptAction;
+  primaryAction?: UpdatePromptAction;
   onDismiss: () => void;
 };
 
@@ -53,6 +55,16 @@ export function useUpdateNotice(): UpdatePromptModel | undefined {
   const dismiss = (version: string) => () =>
     void updates.dismiss(version).catch(() => {});
   switch (snapshot.status) {
+    case "downloading":
+      if (!snapshot.manual) return;
+      return {
+        tone: "neutral",
+        title: "Downloading update",
+        reference: `v${snapshot.update.version}`,
+        description: "Downloading and checking…",
+        progress: snapshot.percent,
+        onDismiss: dismiss(snapshot.update.version),
+      };
     case "ready":
       return {
         tone: "unread",
