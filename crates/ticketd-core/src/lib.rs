@@ -1095,6 +1095,7 @@ impl Workspace {
             path,
             open_workspaces_wait,
             migration_wait,
+            upload_lock_wait,
             create,
             observer,
             migration_guard,
@@ -1148,10 +1149,12 @@ impl Workspace {
         result
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open_within_trace(
         path: &Path,
         open_workspaces_wait: Duration,
         migration_wait: Duration,
+        upload_lock_wait: Duration,
         create: bool,
         observer: Option<&dyn Fn(UpgradeState)>,
         migration_guard: &MigrationGuard,
