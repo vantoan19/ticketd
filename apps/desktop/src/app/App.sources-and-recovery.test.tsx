@@ -1405,17 +1405,24 @@ test.each([false, true])(
 test("scrolling Inbox group headings preserves the focused triage entry and keyboard navigation", async () => {
   const due = "2020-01-01T00:00:00Z";
   await renderReviewApp({
-    inbox: [1, 2].map((id) => ({
-      id,
-      reference: `T-KQ${id}`,
-      title: `Scroll reminder ${id}`,
-      kind: "reminder",
-      from_value: "",
-      to_value: due,
-      timestamp: due,
-      read: false,
-      editing_agent: null,
-    })),
+    inbox_attention: {
+      entries: [1, 2].map((id) => ({
+        id,
+        reference: `T-KQ${id}`,
+        title: `Scroll reminder ${id}`,
+        kind: "reminder",
+        from_value: "",
+        to_value: due,
+        timestamp: due,
+        read: false,
+        editing_agent: null,
+      })),
+      reviews: [],
+      reminders: [1, 2].map((id) => ({
+        reference: `T-KQ${id}`,
+        due_at: due,
+      })),
+    },
     reminder: due,
     set_inbox_read: () => null,
     find_tickets: [bulkTicket(1), bulkTicket(2)],

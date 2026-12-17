@@ -118,6 +118,8 @@ export function bridgeDefault(
     case "chat_set_notify":
     case "automation_run_taken_over_in":
       return null;
+    case "inbox_attention":
+      return { entries: [], reviews: [], reminders: [] };
     case "chat_list":
     case "chat_harnesses":
     case "chat_harness_usage_cached":

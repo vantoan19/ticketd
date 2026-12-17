@@ -3,7 +3,8 @@ import {
   chatSummarySchema,
   type TranscriptItem,
 } from "@/features/chats/client";
-import { inboxClient } from "@/lib/api/inbox";
+import { inboxClient, type InboxAttention } from "@/lib/api/inbox";
+import { writeReviewRestorations } from "./inbox-review-restoration";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import {
   ChatFeatureContext,
@@ -22,11 +23,14 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, vi, test, expect } from "vitest";
 import type { PlaceStore } from "@/app/navigation";
+import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { Inbox } from "./Inbox";
 import { InboxAttentionProvider } from "./inbox-attention";
-import { useInboxAttention } from "./use-inbox-attention";
+import { useInboxAttention, type Attention } from "./use-inbox-attention";
 import { InboxTriageContext } from "./inbox-triage-context";
-import type { Entry } from "./inboxModel";
+import { needsYou, type Entry } from "./inboxModel";
+import type { Entry as HistoryEntry } from "@/lib/api/history";
+import type { TicketStatus } from "@/lib/statuses";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { setPreference } from "@/lib/preferences";
@@ -41,7 +45,21 @@ Element.prototype.scrollIntoView ??= () => {};
 
 const hours = (n: number) => new Date(Date.now() - n * 3600000).toISOString();
 
+type ReviewStateFixture = {
+  reference: string;
+  status: TicketStatus;
+  latest_status_change: HistoryEntry | null;
+};
+
+type ReminderStateFixture = {
+  reference: string;
+  due_at: string;
+};
+
 let store: Entry[] = [];
+let reviewStates: ReviewStateFixture[] = [];
+let reminderStates: ReminderStateFixture[] | null = null;
+let historyByRef: Record<string, HistoryEntry[]> = {};
 let pendingTags: {
   record_kind: "document" | "attachment_tags";
   record_id: string;
@@ -49,6 +67,17 @@ let pendingTags: {
 }[] = [];
 let attachmentTags: string[] = [];
 const calls: { command: string; args: Record<string, unknown> }[] = [];
+
+function defaultReminders(): ReminderStateFixture[] {
+  const seen = new Set<string>();
+  const reminders: ReminderStateFixture[] = [];
+  for (const item of store) {
+    if (item.kind !== "reminder" || seen.has(item.reference)) continue;
+    seen.add(item.reference);
+    reminders.push({ reference: item.reference, due_at: item.to_value });
+  }
+  return reminders;
+}
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args: Record<string, unknown> = {}) => {
@@ -103,12 +132,21 @@ vi.mock("@tauri-apps/api/core", () => ({
         ids.includes(e.id) ? { ...e, read: args.read as boolean } : e,
       );
     }
+    if (command === "ticket_history")
+      return historyByRef[args.reference as string] ?? [];
     if (command === "reminder")
       return (
         store.find(
           (e) => e.reference === args.reference && e.kind === "reminder",
         )?.to_value ?? null
       );
+    if (command === "inbox_attention") {
+      return {
+        entries: store,
+        reviews: reviewStates,
+        reminders: reminderStates ?? defaultReminders(),
+      };
+    }
     if (command === "inbox") {
       const offset = args.offset as number;
       const limit = args.limit as number;
@@ -137,6 +175,10 @@ beforeEach(() => {
   calls.length = 0;
   pendingTags = [];
   attachmentTags = [];
+  reviewStates = [];
+  reminderStates = null;
+  historyByRef = {};
+  localStorage.clear();
   store = [
     entry({ id: 1, reference: "T-KQ1", title: "First" }),
     entry({
@@ -152,7 +194,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 test("opening an entry marks it read and shown entries can be marked together", async () => {
@@ -566,19 +610,23 @@ test("a failed Chat refresh keeps waiting Chats visible while new reminders arri
   const listChats = vi
     .spyOn(client, "listChats")
     .mockImplementation(listing(approvalSummary()));
-  const view = (revision: number, workspaceGeneration = 0) => (
+  const view = (
+    chatRevision: number,
+    workspaceGeneration = 0,
+    inboxRevision = 0,
+  ) => (
     <ChatClientContext value={client}>
       <ChatFeatureContext
         value={{
           overview: NO_CHAT_OVERVIEW,
-          revision,
+          revision: chatRevision,
           workspaceGeneration,
           openRequest: null,
           chatRequest: null,
           requestChat: vi.fn(),
         }}
       >
-        <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+        <Inbox revision={inboxRevision} select={vi.fn()} onBrowse={vi.fn()} />
       </ChatFeatureContext>
     </ChatClientContext>
   );
@@ -594,7 +642,7 @@ test("a failed Chat refresh keeps waiting Chats visible while new reminders arri
       to_value: hours(1),
     }),
   );
-  rerender(view(1));
+  rerender(view(0, 0, 1));
   expect(await screen.findByText("New reminder")).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Run checks/ })).toBeTruthy();
   expect(await screen.findByText("Couldn't load waiting Chats.")).toBeTruthy();
@@ -607,21 +655,22 @@ test("a failed Chat refresh keeps waiting Chats visible while new reminders arri
   expect(screen.queryByText("Couldn't load waiting Chats.")).toBeNull();
 
   listChats.mockImplementation(listing(approvalSummary()));
-  rerender(view(2));
+  rerender(view(1, 0, 1));
   await screen.findByRole("button", { name: /^Run checks/ });
-  vi.spyOn(inboxClient, "list").mockRejectedValue(
+  vi.spyOn(inboxClient, "attention").mockRejectedValue(
     new Error("Inbox read failed"),
   );
-  rerender(view(3, 1));
+  listChats.mockRejectedValueOnce(new Error("Chat read failed"));
+  rerender(view(2, 1, 1));
   expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
   expect(await screen.findByText("Couldn't load the Inbox.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
 });
 
 test("a failing navigation refresh settles the Inbox while its first read is pending", async () => {
-  let finishInitial!: (entries: Entry[]) => void;
-  const list = vi
-    .spyOn(inboxClient, "list")
+  let finishInitial!: (attention: InboxAttention) => void;
+  const attentionRead = vi
+    .spyOn(inboxClient, "attention")
     .mockReturnValueOnce(
       new Promise((resolve) => {
         finishInitial = resolve;
@@ -664,9 +713,11 @@ test("a failing navigation refresh settles the Inbox while its first read is pen
   expect(await screen.findByText(title)).toBeTruthy();
   expect(screen.getByText("Inbox settled")).toBeTruthy();
 
-  await act(async () => finishInitial([]));
+  await act(async () =>
+    finishInitial({ entries: [], reviews: [], reminders: [] }),
+  );
   expect(screen.getByText(title)).toBeTruthy();
-  list.mockRestore();
+  attentionRead.mockRestore();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(
     await screen.findByRole("button", { name: /T-KQ1.*First/ }),
@@ -858,4 +909,393 @@ test("a reminder's menu snoozes with times shown as values", async () => {
     expect(calls.some((c) => c.command === "set_reminder")).toBe(true),
   );
   expect(store[0]!.read).toBe(false);
+});
+
+function renderAttentionHarness(
+  client = createMockChatClient(),
+  initial = {
+    workspaceChange: 0,
+    inboxRevision: 0,
+    chatRevision: 0,
+    workspaceGeneration: 0,
+  },
+) {
+  let latest: Attention | null = null;
+  function Sink() {
+    latest = useInboxAttention();
+    return null;
+  }
+  const tree = (props: typeof initial) => (
+    <ChatClientContext value={client}>
+      <ChatFeatureContext
+        value={{
+          overview: NO_CHAT_OVERVIEW,
+          revision: props.chatRevision,
+          workspaceGeneration: props.workspaceGeneration,
+          openRequest: null,
+          chatRequest: null,
+          requestChat: vi.fn(),
+        }}
+      >
+        <WorkspaceChangeProvider value={props.workspaceChange}>
+          <InboxAttentionProvider revision={props.inboxRevision}>
+            <Sink />
+          </InboxAttentionProvider>
+        </WorkspaceChangeProvider>
+      </ChatFeatureContext>
+    </ChatClientContext>
+  );
+  const view = render(tree(initial));
+  return {
+    read: () => latest,
+    rerender: (next: typeof initial) => view.rerender(tree(next)),
+  };
+}
+
+test("issues one inbox_attention read with zero per-entry Ticket, history, or reminder fetches", async () => {
+  const reviewTimestamp = "2026-12-01T09:00:00Z";
+  const due = "2020-01-01T00:00:00Z";
+  store = [
+    entry({
+      id: 11,
+      reference: "T-KQ1",
+      title: "Agent review",
+      kind: "status",
+      from_value: "In progress",
+      to_value: "In review",
+      timestamp: reviewTimestamp,
+      editing_agent: "codex",
+    }),
+    entry({
+      id: 12,
+      reference: "T-KQ2",
+      title: "Due reminder",
+      kind: "reminder",
+      from_value: "",
+      to_value: due,
+      timestamp: due,
+    }),
+    entry({
+      id: 13,
+      reference: "T-KQ3",
+      title: "Missing reminder",
+      kind: "reminder",
+      from_value: "",
+      to_value: due,
+      timestamp: due,
+    }),
+    entry({
+      id: 14,
+      reference: "T-KQ4",
+      title: "Update note",
+      kind: "activity",
+      from_value: "act-1",
+      to_value: "Progress update",
+      editing_agent: "codex",
+    }),
+  ];
+  reviewStates = [
+    {
+      reference: "T-KQ1",
+      status: "In review",
+      latest_status_change: {
+        kind: "status",
+        from_value: "In progress",
+        to_value: "In review",
+        timestamp: reviewTimestamp,
+        editing_agent: "codex",
+      },
+    },
+  ];
+  reminderStates = [{ reference: "T-KQ2", due_at: due }];
+
+  const harness = renderAttentionHarness();
+  await waitFor(() => expect(harness.read()?.loading).toBe(false));
+
+  const attention = harness.read()!;
+  expect(attention.needsCount).toBe(2);
+  expect(
+    attention.entries
+      .filter((item) => needsYou(item, attention, new Date()))
+      .map((item) => item.id),
+  ).toEqual([11, 12]);
+  expect(
+    calls.filter((call) => call.command === "inbox_attention"),
+  ).toHaveLength(1);
+  expect(calls.some((call) => call.command === "inbox")).toBe(false);
+  expect(calls.some((call) => call.command === "show_ticket")).toBe(false);
+  expect(calls.some((call) => call.command === "ticket_history")).toBe(false);
+  expect(calls.some((call) => call.command === "reminder")).toBe(false);
+  expect(calls.some((call) => call.command === "attachment_workspace_id")).toBe(
+    false,
+  );
+});
+
+test("decouples Chat-only refreshes from Ticket reads without double-firing Chats on mount or scope change", async () => {
+  const client = createMockChatClient();
+  const listChats = vi
+    .spyOn(client, "listChats")
+    .mockImplementation(listing(approvalSummary()));
+  const props = {
+    workspaceChange: 0,
+    inboxRevision: 0,
+    chatRevision: 0,
+    workspaceGeneration: 0,
+  };
+
+  const harness = renderAttentionHarness(client, props);
+  await waitFor(() => expect(harness.read()?.loading).toBe(false));
+  expect(
+    calls.filter((call) => call.command === "inbox_attention"),
+  ).toHaveLength(1);
+  expect(listChats.mock.calls.map(([scope]) => scope)).toEqual([
+    "active",
+    "archived",
+  ]);
+
+  calls.length = 0;
+  listChats.mockClear();
+  listChats.mockImplementation(listing());
+  harness.rerender({ ...props, chatRevision: 1 });
+  await waitFor(() => expect(harness.read()?.waitingChats).toEqual([]));
+  expect(
+    calls.filter((call) => call.command === "inbox_attention"),
+  ).toHaveLength(0);
+  expect(listChats.mock.calls.map(([scope]) => scope)).toEqual([
+    "active",
+    "archived",
+  ]);
+
+  calls.length = 0;
+  listChats.mockClear();
+  harness.rerender({ ...props, chatRevision: 1, workspaceChange: 1 });
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.command === "inbox_attention"),
+    ).toHaveLength(1),
+  );
+  expect(listChats.mock.calls.map(([scope]) => scope)).toEqual([
+    "active",
+    "archived",
+  ]);
+
+  calls.length = 0;
+  listChats.mockClear();
+  harness.rerender({
+    ...props,
+    chatRevision: 1,
+    workspaceChange: 1,
+    workspaceGeneration: 1,
+  });
+  await waitFor(() => expect(harness.read()?.loading).toBe(false));
+  expect(
+    calls.filter((call) => call.command === "inbox_attention"),
+  ).toHaveLength(1);
+  expect(listChats.mock.calls.map(([scope]) => scope)).toEqual([
+    "active",
+    "archived",
+  ]);
+});
+
+test("keeps an active Ticket failure when a Chat-only refresh succeeds, and recovers on retry", async () => {
+  const client = createMockChatClient();
+  const listChats = vi.spyOn(client, "listChats").mockImplementation(listing());
+  const attentionRead = vi
+    .spyOn(inboxClient, "attention")
+    .mockRejectedValue(new Error("Inbox read failed"));
+
+  const harness = renderAttentionHarness(client);
+  await waitFor(() => expect(harness.read()?.loading).toBe(false));
+  expect(harness.read()?.error?.title).toBe("Couldn't load the Inbox");
+
+  listChats.mockImplementation(listing(approvalSummary()));
+  harness.rerender({
+    workspaceChange: 0,
+    inboxRevision: 0,
+    chatRevision: 1,
+    workspaceGeneration: 0,
+  });
+  await waitFor(() => expect(harness.read()?.waitingChats).toHaveLength(1));
+  expect(harness.read()?.error?.title).toBe("Couldn't load the Inbox");
+
+  attentionRead.mockRestore();
+  act(() => harness.read()?.reload());
+  await waitFor(() => expect(harness.read()?.error).toBeNull());
+  expect(harness.read()?.entries).toHaveLength(2);
+  expect(harness.read()?.waitingChats).toHaveLength(1);
+});
+
+test("Undo matching restores Needs you, mismatched transitions clear it and delete the Undo key", async () => {
+  const reviewTimestamp = "2026-12-01T09:00:00Z";
+  const restoredTransition: HistoryEntry = {
+    kind: "status",
+    from_value: "Done",
+    to_value: "In review",
+    timestamp: "2026-12-01T10:00:00Z",
+    editing_agent: "local-person",
+  };
+  const reviewEntry = entry({
+    id: 21,
+    reference: "T-KQ1",
+    title: "Undoable review",
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+    timestamp: reviewTimestamp,
+    editing_agent: "codex",
+  });
+  store = [reviewEntry];
+  historyByRef["T-KQ1"] = [restoredTransition];
+  reviewStates = [
+    {
+      reference: "T-KQ1",
+      status: "In review",
+      latest_status_change: restoredTransition,
+    },
+  ];
+
+  const harness = renderAttentionHarness();
+  await waitFor(() => expect(harness.read()?.loading).toBe(false));
+  expect(harness.read()?.needsCount).toBe(0);
+
+  await act(async () => {
+    await harness.read()?.restoreReview?.(reviewEntry);
+  });
+  await waitFor(() => expect(harness.read()?.needsCount).toBe(1));
+  expect(
+    localStorage.getItem("ticketd.inbox-review-undo:workspace"),
+  ).not.toBeNull();
+
+  // A later status transition mismatches the saved Undo transition.
+  reviewStates = [
+    {
+      reference: "T-KQ1",
+      status: "In review",
+      latest_status_change: {
+        ...restoredTransition,
+        timestamp: "2026-12-01T11:00:00Z",
+      },
+    },
+  ];
+  calls.length = 0;
+  harness.rerender({
+    workspaceChange: 1,
+    inboxRevision: 0,
+    chatRevision: 0,
+    workspaceGeneration: 0,
+  });
+  await waitFor(() => expect(harness.read()?.needsCount).toBe(0));
+  expect(
+    localStorage.getItem("ticketd.inbox-review-undo:workspace"),
+  ).toBeNull();
+
+  calls.length = 0;
+  harness.rerender({
+    workspaceChange: 2,
+    inboxRevision: 0,
+    chatRevision: 0,
+    workspaceGeneration: 0,
+  });
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.command === "inbox_attention"),
+    ).toHaveLength(1),
+  );
+  expect(calls.some((call) => call.command === "attachment_workspace_id")).toBe(
+    false,
+  );
+});
+
+test("ignores and removes legacy [] Undo keys without calling attachment_workspace_id", async () => {
+  localStorage.setItem("ticketd.inbox-review-undo:legacy", "[]");
+  writeReviewRestorations("empty-written", []);
+
+  const harness = renderAttentionHarness();
+  await waitFor(() => expect(harness.read()?.loading).toBe(false));
+
+  expect(localStorage.getItem("ticketd.inbox-review-undo:legacy")).toBeNull();
+  expect(
+    localStorage.getItem("ticketd.inbox-review-undo:empty-written"),
+  ).toBeNull();
+  expect(calls.some((call) => call.command === "attachment_workspace_id")).toBe(
+    false,
+  );
+});
+
+test("Workspace restore immediately resets state to emptyInbox", async () => {
+  const client = createMockChatClient();
+  vi.spyOn(client, "listChats").mockImplementation(listing(approvalSummary()));
+  const due = "2020-01-01T00:00:00Z";
+  store = [
+    entry({
+      id: 31,
+      reference: "T-KQ1",
+      kind: "reminder",
+      to_value: due,
+      timestamp: due,
+    }),
+  ];
+
+  const harness = renderAttentionHarness(client);
+  await waitFor(() => expect(harness.read()?.loading).toBe(false));
+  expect(harness.read()?.needsCount).toBe(2);
+
+  let resolveReplaced!: (value: InboxAttention) => void;
+  vi.spyOn(inboxClient, "attention").mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveReplaced = resolve;
+    }),
+  );
+  harness.rerender({
+    workspaceChange: 0,
+    inboxRevision: 0,
+    chatRevision: 0,
+    workspaceGeneration: 1,
+  });
+
+  const reset = harness.read()!;
+  expect(reset.loading).toBe(true);
+  expect(reset.entries).toEqual([]);
+  expect(reset.waitingChats).toEqual([]);
+  expect(reset.needsCount).toBe(0);
+  expect(reset.error).toBeNull();
+
+  await act(async () =>
+    resolveReplaced({ entries: [], reviews: [], reminders: [] }),
+  );
+  await waitFor(() => expect(harness.read()?.loading).toBe(false));
+});
+
+test("snooze expiry updates needsCount on the minute tick with zero Ticket reads", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-01T09:00:00Z"));
+  const dueAt = "2026-12-01T09:00:30Z";
+  store = [
+    entry({
+      id: 41,
+      reference: "T-KQ1",
+      title: "Snoozed reminder",
+      kind: "reminder",
+      from_value: "",
+      to_value: dueAt,
+      timestamp: "2026-12-01T08:00:00Z",
+    }),
+  ];
+  reminderStates = [{ reference: "T-KQ1", due_at: dueAt }];
+
+  const harness = renderAttentionHarness();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(harness.read()?.loading).toBe(false);
+  expect(harness.read()?.needsCount).toBe(0);
+
+  calls.length = 0;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(harness.read()?.needsCount).toBe(1);
+  expect(
+    calls.filter((call) => call.command === "inbox_attention"),
+  ).toHaveLength(0);
 });

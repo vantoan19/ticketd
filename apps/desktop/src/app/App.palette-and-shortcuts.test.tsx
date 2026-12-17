@@ -1549,19 +1549,23 @@ test("Inbox shares Needs you counts with the sidebar and keeps E/H on the opened
       ready: 0,
       in_progress: 0,
     }),
-    inbox: () => [
-      {
-        id: 71,
-        reference: "T-KQ1",
-        title: "First",
-        kind: "reminder",
-        from_value: "",
-        to_value: due,
-        timestamp: new Date().toISOString(),
-        read,
-        editing_agent: null,
-      },
-    ],
+    inbox_attention: () => ({
+      entries: [
+        {
+          id: 71,
+          reference: "T-KQ1",
+          title: "First",
+          kind: "reminder",
+          from_value: "",
+          to_value: due,
+          timestamp: new Date().toISOString(),
+          read,
+          editing_agent: null,
+        },
+      ],
+      reviews: [],
+      reminders: [{ reference: "T-KQ1", due_at: due }],
+    }),
     set_inbox_read: ({ read: next }: { read: boolean }) => {
       read = next;
     },

@@ -1,7 +1,7 @@
 //! The read models answer what the full reads they replace answered, on one seeded
 //! Workspace that has every relationship a list row shows.
 use ticketd_core::{
-    AttentionEntry, Chat, ChatLink, ChatLinkKind, ChatListFilter, ChatSuggestion, ChatSummary,
+    BatchOperation, Chat, ChatLink, ChatLinkKind, ChatListFilter, ChatSuggestion, ChatSummary,
     FolderChat, InboxAttention, InboxEntry, NewChat, PrerequisiteCounts, ReminderState,
     ReviewState, Status, Ticket, TicketFilter, TicketOrder, TicketPatch, TicketRow,
     TicketWithUpdate, Workspace,
@@ -87,33 +87,191 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
                 .map(|due_at| ReminderState { reference, due_at })
         })
         .collect();
-    let entries = entries
-        .into_iter()
-        .map(|entry| {
-            let needs_you = if agent_review(&entry) {
-                reviews.iter().any(|review| {
-                    review.reference == entry.reference
-                        && review.status == Status::InReview
-                        && review.latest_status_change.as_ref().is_some_and(|latest| {
-                            latest.to_value == "In review"
-                                && latest.editing_agent == entry.editing_agent
-                                && entry.timestamp >= latest.timestamp
-                        })
-                })
-            } else if entry.kind == "reminder" {
-                reminders.iter().any(|reminder| {
-                    reminder.reference == entry.reference && reminder.due_at == entry.to_value
-                })
-            } else {
-                false
-            };
-            AttentionEntry { entry, needs_you }
-        })
-        .collect();
     InboxAttention {
         entries,
         reviews,
         reminders,
+    }
+}
+
+/// Mirrors `needsYou` in the desktop model against raw `InboxAttention` facts at `now`.
+fn urgent_entries<'a>(attention: &'a InboxAttention, now: &str) -> Vec<&'a InboxEntry> {
+    attention
+        .entries
+        .iter()
+        .filter(|entry| {
+            if entry.kind == "status" {
+                entry.to_value == "In review"
+                    && entry
+                        .editing_agent
+                        .as_deref()
+                        .is_some_and(|agent| agent != "local-person")
+                    && attention.reviews.iter().any(|review| {
+                        review.reference == entry.reference
+                            && review.status == Status::InReview
+                            && review.latest_status_change.as_ref().is_some_and(|latest| {
+                                latest.to_value == "In review"
+                                    && latest.editing_agent == entry.editing_agent
+                                    && entry.timestamp >= latest.timestamp
+                            })
+                    })
+            } else if entry.kind == "reminder" {
+                attention.reminders.iter().any(|reminder| {
+                    reminder.reference == entry.reference
+                        && reminder.due_at == entry.to_value
+                        && reminder.due_at.as_str() <= now
+                })
+            } else {
+                false
+            }
+        })
+        .collect()
+}
+
+fn sorted_attention(mut attention: InboxAttention) -> InboxAttention {
+    attention
+        .reviews
+        .sort_by(|a, b| a.reference.cmp(&b.reference));
+    attention
+        .reminders
+        .sort_by(|a, b| a.reference.cmp(&b.reference));
+    attention
+}
+
+fn expected_reminder_due(index: usize, total_reminders: usize) -> Option<&'static str> {
+    if total_reminders == 2 {
+        (index == 1).then_some("2020-01-01T00:00:00Z")
+    } else if index.is_multiple_of(3) {
+        None
+    } else if index % 3 == 1 {
+        Some("2099-12-30T00:00:00Z")
+    } else {
+        Some("2020-01-01T00:00:00Z")
+    }
+}
+
+#[allow(clippy::unwrap_used)] // Setup that fails fails the test.
+fn seed_inbox_fixture(
+    total: usize,
+    reviews: usize,
+    reminders: usize,
+    updates: usize,
+    rich_reviews: bool,
+) -> (Seeded, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("inbox.sqlite3")).unwrap();
+    let mut refs = Vec::with_capacity(total);
+    for start in (0..total).step_by(100) {
+        let batch = (start..(start + 100).min(total))
+            .map(|i| BatchOperation::Create {
+                name: format!("t{i}"),
+                title: format!("Review ticket {i}"),
+                project_id: None,
+            })
+            .collect();
+        refs.extend(
+            workspace
+                .apply_batch(batch)
+                .unwrap()
+                .into_iter()
+                .map(|ticket| ticket.reference),
+        );
+    }
+    for (i, reference) in refs.iter().enumerate() {
+        workspace.set_following(reference, true).unwrap();
+        if i < reviews {
+            agent_status(&mut workspace, reference, Status::InReview, Some("fixture"));
+            if rich_reviews && i.is_multiple_of(5) {
+                agent_status(&mut workspace, reference, Status::Done, None);
+            }
+            if rich_reviews && i % 5 == 1 {
+                agent_status(
+                    &mut workspace,
+                    reference,
+                    Status::InProgress,
+                    Some("previous"),
+                );
+                agent_status(&mut workspace, reference, Status::InReview, Some("next"));
+            }
+        }
+        if i < reminders {
+            workspace
+                .set_reminder(reference, Some("2020-01-01T00:00:00Z"))
+                .unwrap();
+        }
+        if i < updates {
+            workspace
+                .add_activity(reference, "A progress update.", Some("fixture"))
+                .unwrap();
+        }
+    }
+    workspace.deliver_due_reminders().unwrap();
+    for (i, reference) in refs.iter().take(reminders).enumerate() {
+        let target = expected_reminder_due(i, reminders);
+        if target != Some("2020-01-01T00:00:00Z") {
+            workspace.set_reminder(reference, target).unwrap();
+        }
+    }
+    let entry_ids: Vec<i64> = workspace
+        .inbox_attention()
+        .unwrap()
+        .entries
+        .iter()
+        .step_by(2)
+        .map(|entry| entry.id)
+        .collect();
+    for chunk in entry_ids.chunks(50) {
+        workspace.set_inbox_read(chunk, true).unwrap();
+    }
+    (
+        Seeded {
+            workspace,
+            _dir: dir,
+        },
+        refs,
+    )
+}
+
+#[allow(clippy::unwrap_used)] // Setup that fails fails the test.
+fn assert_inbox_attention_parity(
+    workspace: &Workspace,
+    refs: &[String],
+    reminders: usize,
+    expected_entries: usize,
+    expected_urgent: usize,
+) {
+    let attention = workspace.inbox_attention().unwrap();
+    let baseline = attention_the_old_way(workspace);
+    assert_eq!(attention.entries.len(), expected_entries);
+    assert_eq!(attention.entries, baseline.entries);
+    assert_eq!(
+        sorted_attention(attention.clone()),
+        sorted_attention(baseline.clone())
+    );
+
+    const CHECK_NOW: &str = "2026-01-01T00:00:00Z";
+    let actual_urgent: Vec<i64> = urgent_entries(&attention, CHECK_NOW)
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect();
+    let baseline_urgent: Vec<i64> = urgent_entries(&baseline, CHECK_NOW)
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect();
+    assert_eq!(actual_urgent, baseline_urgent);
+    assert_eq!(actual_urgent.len(), expected_urgent);
+
+    for (i, reference) in refs.iter().take(reminders).enumerate() {
+        let recorded = attention
+            .reminders
+            .iter()
+            .find(|state| state.reference == *reference)
+            .map(|state| state.due_at.as_str());
+        assert_eq!(
+            recorded,
+            expected_reminder_due(i, reminders),
+            "reminder state mismatch for {reference}"
+        );
     }
 }
 
@@ -177,20 +335,14 @@ fn inbox_attention_decides_what_needs_the_person_as_the_inbox_did() {
         .unwrap();
 
     let attention = workspace.inbox_attention().unwrap();
-    let mut old = attention_the_old_way(&workspace);
-    let mut new = attention.clone();
-    for state in [&mut old, &mut new] {
-        state.reviews.sort_by(|a, b| a.reference.cmp(&b.reference));
-        state
-            .reminders
-            .sort_by(|a, b| a.reference.cmp(&b.reference));
-    }
-    assert_eq!(new, old);
-    let needing: Vec<(String, String)> = attention
-        .entries
-        .iter()
-        .filter(|entry| entry.needs_you)
-        .map(|entry| (entry.entry.reference.clone(), entry.entry.kind.clone()))
+    let old = attention_the_old_way(&workspace);
+    assert_eq!(
+        sorted_attention(attention.clone()),
+        sorted_attention(old.clone())
+    );
+    let needing: Vec<(String, String)> = urgent_entries(&attention, "2026-01-01T00:00:00Z")
+        .into_iter()
+        .map(|entry| (entry.reference.clone(), entry.kind.clone()))
         .collect();
     assert_eq!(
         needing,
@@ -200,6 +352,21 @@ fn inbox_attention_decides_what_needs_the_person_as_the_inbox_did() {
             (reference(1), "status".to_owned()),
         ]
     );
+}
+
+#[test]
+fn inbox_attention_matches_multi_read_parity_across_37_260_and_1040_entries() {
+    // 37 entries: 5 reviews + 2 reminders (1 missing/dismissed, 1 active) + 30 updates = 6 urgent.
+    let (small, small_refs) = seed_inbox_fixture(50, 5, 2, 30, false);
+    assert_inbox_attention_parity(&small.workspace, &small_refs, 2, 37, 6);
+
+    // 260 entries: 100 rich reviews (80 urgent) + 20 reminders (6 active, 7 snoozed, 7 missing) + 80 updates = 86 urgent.
+    let (medium, medium_refs) = seed_inbox_fixture(200, 100, 20, 80, true);
+    assert_inbox_attention_parity(&medium.workspace, &medium_refs, 20, 260, 86);
+
+    // 1,040 entries: 200 reviews + 40 reminders (13 active, 13 snoozed, 14 missing) + 800 updates = 213 urgent.
+    let (large, large_refs) = seed_inbox_fixture(1000, 200, 40, 800, false);
+    assert_inbox_attention_parity(&large.workspace, &large_refs, 40, 1040, 213);
 }
 
 #[test]
