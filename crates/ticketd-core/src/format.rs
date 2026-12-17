@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
@@ -263,7 +264,36 @@ pub(crate) fn migrate(connection: &mut Connection, from: i64) -> Result<(), Erro
             "not a ticketd workspace: its format version is {from}"
         )));
     }
-    migrate_to(connection, from, FORMAT_VERSION, |_, _| Ok(()))
+    let started = Instant::now();
+    let steps = LADDER
+        .iter()
+        .filter(|(version, _)| (from + 1..=FORMAT_VERSION).contains(version))
+        .count() as u64;
+    tracing::info!(
+        from_version = from,
+        to_version = FORMAT_VERSION,
+        "workspace format migration started"
+    );
+    let result = migrate_to(connection, from, FORMAT_VERSION, |_, _| Ok(()));
+    let elapsed_ms = crate::elapsed_ms(started);
+    match &result {
+        Ok(()) => tracing::info!(
+            from_version = from,
+            to_version = FORMAT_VERSION,
+            steps,
+            elapsed_ms,
+            "workspace format migration finished"
+        ),
+        Err(error) => tracing::warn!(
+            from_version = from,
+            to_version = FORMAT_VERSION,
+            steps,
+            elapsed_ms,
+            error_kind = error.kind().code(),
+            "workspace format migration failed"
+        ),
+    }
+    result
 }
 
 /// Runs the steps from `from` (exclusive) to `target` (inclusive). `after_step` sees the

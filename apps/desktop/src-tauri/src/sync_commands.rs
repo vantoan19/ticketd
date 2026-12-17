@@ -4,6 +4,7 @@
 //! sends, supplies the Drive connection and words the core's values for display.
 
 use std::{
+    borrow::BorrowMut,
     sync::{Arc, Mutex, OnceLock, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant},
 };
@@ -170,18 +171,29 @@ pub fn upkeep(workspace: &mut Workspace) -> Result<(), Error> {
 /// run itself begins the app session: downloads the last session left cut
 /// off are fetched again, and this desktop's run token is renewed.
 pub fn at_launch() {
-    let prepared = open_workspace().and_then(|mut workspace| {
+    prepare_at_launch(open_workspace, mac_computer_name);
+}
+
+fn prepare_at_launch<W: BorrowMut<Workspace>>(
+    open: impl FnOnce() -> Result<W, Error>,
+    computer: impl FnOnce() -> Option<String>,
+) {
+    let started = Instant::now();
+    let prepared = open().and_then(|mut workspace| {
         if cfg!(target_os = "macos") {
-            name_this_desktop(&mut workspace, mac_computer_name)?;
+            name_this_desktop(workspace.borrow_mut(), computer)?;
         }
         Ok(())
     });
-    if let Err(error) = prepared {
-        tracing::warn!(
+    let elapsed_ms = crate::elapsed_ms(started);
+    match prepared {
+        Ok(()) => tracing::info!(elapsed_ms, "Workspace sync launch preparation finished"),
+        Err(error) => tracing::warn!(
+            elapsed_ms,
             error_kind = error.kind().code(),
             %error,
             "could not prepare Workspace sync"
-        );
+        ),
     }
 }
 
@@ -2681,5 +2693,40 @@ mod tests {
         // A name that is already set is left alone.
         name_this_desktop(&mut desks.here, || Some("Other".into())).unwrap();
         assert_eq!(named(&desks.here), "Mina's MacBook");
+    }
+
+    #[test]
+    fn launch_sync_preparation_logs_elapsed_ms_and_failure() {
+        let mut desks = desks();
+        let logs_dir = tempfile::tempdir().unwrap();
+        let logs = ticketd_diagnostics::DesktopLogs::open(logs_dir.path(), Default::default());
+
+        logs.with_default(|| {
+            prepare_at_launch(|| Ok(&mut desks.here), || Some("Workstation".into()));
+            prepare_at_launch::<&mut Workspace>(|| Err(Error::Sync("unavailable".into())), || None);
+        });
+
+        let mut lines = Vec::new();
+        for entry in std::fs::read_dir(logs_dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    lines.push(serde_json::from_str::<serde_json::Value>(line).unwrap());
+                }
+            }
+        }
+        let ok_line = lines
+            .iter()
+            .find(|l| l["message"] == "Workspace sync launch preparation finished")
+            .expect("launch prep finished");
+        assert!(ok_line["elapsed_ms"].is_u64());
+
+        let warn_line = lines
+            .iter()
+            .find(|l| l["message"] == "could not prepare Workspace sync")
+            .expect("launch prep warning");
+        assert_eq!(warn_line["level"], "WARN");
+        assert!(warn_line["elapsed_ms"].is_u64());
+        assert!(!ok_line.to_string().contains("Workstation"));
     }
 }

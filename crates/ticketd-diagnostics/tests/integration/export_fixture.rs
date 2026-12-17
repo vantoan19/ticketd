@@ -44,6 +44,53 @@ fn nothing_planted_in_a_field_the_export_does_not_allow_survives() {
         tracing::error!(target: "ticketd::webview", error_kind = "TypeError", error = SECRET, route = "/tickets", repeat_count = 3, frames = "app.js:1:1", name = SECRET, stack = SECRET, "uncaught WebView error");
         tracing::debug!(target: "ticketd_chat_host::harness_stderr", harness = "claude-code", line = SECRET, "Harness stderr line");
         tracing::info!(target: "ticketd_desktop_lib::diagnostics_commands", bytes = 1024, path = SECRET, "diagnostics exported");
+        tracing::info!(
+            target: "ticketd_core::backup",
+            packing = "linked",
+            files = 12,
+            barrier_ms = 4,
+            copy_ms = 11,
+            pack_ms = 7,
+            publish_ms = 2,
+            elapsed_ms = 24,
+            path = SECRET,
+            "workspace backup snapshot saved"
+        );
+        tracing::info!(
+            target: "ticketd_core::sync::setup",
+            first_sync = true,
+            first_sync_direction = "upload",
+            run_due = true,
+            records = 9,
+            synced = 4,
+            uploaded = 5,
+            list_ms = 12,
+            register_ms = 3,
+            attachment_records_ms = 6,
+            expire_revisions_ms = 2,
+            sync_records_ms = 18,
+            attachment_downloads_ms = 1,
+            elapsed_ms = 42,
+            folder = SECRET,
+            "Workspace sync run finished"
+        );
+        tracing::info!(
+            target: "ticketd_desktop_lib::updates",
+            version = "0.3.0",
+            restart = true,
+            succeeded = true,
+            elapsed_ms = 15,
+            url = SECRET,
+            "update installer handoff finished"
+        );
+        tracing::info!(
+            target: "ticketd_desktop_lib::chat_commands",
+            unconfirmed_count = 0,
+            timed_out = false,
+            elapsed_ms = 8,
+            error = SECRET,
+            "Chat shutdown finished"
+        );
 
         // Spans carry IDs, and may carry more than they should.
         let pass = tracing::info_span!(target: "ticketd_desktop_lib::sync_scheduler", "sync_pass", source_id = "src-1", title = SECRET);
@@ -94,6 +141,18 @@ fn nothing_planted_in_a_field_the_export_does_not_allow_survives() {
         "\"harness\":\"claude-code\"",
         "\"command\":\"list_tickets\"",
         "Harness stderr line",
+        "workspace backup snapshot saved",
+        "\"packing\":\"linked\"",
+        "\"elapsed_ms\":24",
+        "\"barrier_ms\":4",
+        "Workspace sync run finished",
+        "\"first_sync\":true",
+        "\"first_sync_direction\":\"upload\"",
+        "\"expire_revisions_ms\":2",
+        "\"restart\":true",
+        "\"succeeded\":true",
+        "\"timed_out\":false",
+        "\"unconfirmed_count\":0",
     ] {
         assert!(all.contains(kept), "{kept} missing from the bundle");
     }
