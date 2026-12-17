@@ -359,3 +359,33 @@ fn file_rows_keep_tags_through_reuse_rename_and_quarantine() {
     assert_eq!(rows[1].attachment.id, file.id);
     assert_eq!(rows[1].tags, tags);
 }
+
+#[test]
+fn reading_a_recorded_file_ignores_another_upload_folder_without_a_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let file = import(&mut workspace, "Recorded.txt", b"recorded");
+    let damaged = dir
+        .path()
+        .join("workspace.sqlite3.attachments")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(damaged.join("bytes")).unwrap();
+
+    assert_eq!(workspace.attachment(&file.id).unwrap().id, file.id);
+}
+
+#[test]
+fn reading_an_upload_that_was_saved_but_never_recorded_finds_it_by_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = workspace_with_abandoned_upload(dir.path());
+    let id = std::fs::read_dir(dir.path().join("workspace.sqlite3.attachments"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .find(|name| uuid::Uuid::parse_str(name).is_ok())
+        .unwrap();
+
+    assert_eq!(
+        workspace.attachment(&id).unwrap().original_filename,
+        "Recovered.pdf"
+    );
+}

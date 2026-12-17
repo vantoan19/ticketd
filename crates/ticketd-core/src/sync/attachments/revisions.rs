@@ -206,6 +206,17 @@ impl History {
         }
         attachment_revisions::retention::clear_current(connection, id, &current.revision.entry.id)?;
         attachment_revisions::retention::backfill_replacements(connection, &snapshot)?;
+        // The upsert below only changes the row for a new version or checksum, or a moved
+        // locator. Checking the file costs several file system calls, all inside the write
+        // transaction, so a settled file is not opened.
+        let settled: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_attachments WHERE id = ?1 AND version IS ?2 AND sha256 IS ?3)",
+            params![id, object.version, object.sha256],
+            |row| row.get(0),
+        )?;
+        if settled && !locator_changed {
+            return Ok(());
+        }
         let state = if attachments::validate_attachment_bytes(connection, &snapshot).is_ok() {
             "downloaded"
         } else {
