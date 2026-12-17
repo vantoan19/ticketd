@@ -7,7 +7,7 @@ Start with [`DESIGN.md`](../../DESIGN.md) for the design-system map and follow i
 
 ## Steps
 
-1. **Find the component.** Check `components/ui` and [`docs/design/components.md`](../design/components.md) before writing new UI. Extend an existing component with a named variant when anatomy and behavior match; build one-off pieces in the feature and promote on a second real use.
+1. **Find the component.** Use [ticketd-ui](../../skills/ticketd-ui/SKILL.md) to find an approved example by task or component name. Check `components/ui` and [`docs/design/components.md`](../design/components.md) before writing new UI. Extend an existing component with a named variant when anatomy and behavior match; build one-off pieces in the feature and promote on a second real use.
 2. **Style with tokens.** Take every color, radius, shadow, font size, and motion duration from a semantic token in `styles.css`. Keep feature stylesheets to layout (`position`, `size`, `spacing`, `grid`). Ask the user before adding a new token.
 3. **Check.** Run `./scripts/check` and fix every lint or token violation. Inspect the running app in both light and dark themes against [`docs/design/review-rubric.md`](../design/review-rubric.md), and include before/after screenshots with synthetic data when handing off a visible change.
 

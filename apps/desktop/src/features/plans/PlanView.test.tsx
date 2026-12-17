@@ -458,12 +458,12 @@ test.each([
       // An archived Plan keeps Reactivate as its one action: no chat starts from it.
       await screen.findByRole("button", { name: "Reactivate" });
       expect(
-        screen.queryByRole("button", { name: "Start a chat with this plan" }),
+        screen.queryByRole("button", { name: "Start chat with this plan" }),
       ).toBeNull();
       return;
     }
     const start = await screen.findByRole("button", {
-      name: "Start a chat with this plan",
+      name: "Start chat with this plan",
     });
     expect(start.textContent).toBe("Start chat");
     fireEvent.click(start);
@@ -541,7 +541,7 @@ test.each(["Start Chat", "Retry"] as const)(
     fireEvent.click(screen.getByRole("button", { name: "Launch" }));
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Start a chat with this plan",
+        name: "Start chat with this plan",
       }),
     );
     expect(
@@ -577,7 +577,7 @@ test("the header counts the Plan's tickets and its progress, and Remove from Pla
   });
   await openLaunch();
   expect(
-    screen.getByRole("button", { name: "Start a chat with this plan" }),
+    screen.getByRole("button", { name: "Start chat with this plan" }),
   ).toBeTruthy();
   expect(within(context()).getByText("1 of 2 done")).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "List" }));
@@ -1163,7 +1163,7 @@ test("List and Board share the Plan load failure and can retry it", async () => 
 
   fail = false;
   fireEvent.click(header.getByRole("button", { name: "Retry" }));
-  await header.findByRole("button", { name: "Start a chat with this plan" });
+  await header.findByRole("button", { name: "Start chat with this plan" });
   expect(header.queryByRole("alert")).toBeNull();
 });
 

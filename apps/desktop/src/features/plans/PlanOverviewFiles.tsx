@@ -85,13 +85,20 @@ export function PlanOverviewFiles({
                           .slice(0, THUMBNAILS_PER_GROUP)
                           .map((file, index) => {
                             const { family } = fileType(file.original_filename);
+                            const extension = extensionLabel(
+                              file.original_filename,
+                            );
                             return (
                               <Button
                                 key={file.id}
                                 variant="ghost"
                                 size="card"
                                 data-overview-file-tile=""
-                                aria-label={file.display_name}
+                                aria-label={
+                                  family === "image" || !extension
+                                    ? file.display_name
+                                    : `${file.display_name}, ${extension}`
+                                }
                                 onClick={() => openGroup(group, index)}
                               >
                                 {family === "image" ? (
@@ -102,7 +109,7 @@ export function PlanOverviewFiles({
                                 ) : (
                                   <span className="plan-overview-file-kind text-xs font-medium">
                                     <FileIcon family={family} />
-                                    {extensionLabel(file.original_filename)}
+                                    {extension}
                                   </span>
                                 )}
                               </Button>
