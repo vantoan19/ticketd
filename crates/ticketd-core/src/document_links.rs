@@ -693,6 +693,11 @@ pub(crate) mod query_plan_tests {
                     .is_some_and(|prefix| prefix.eq_ignore_ascii_case("WITH"));
             if is_select {
                 let sql = stmt.expanded_sql().unwrap_or_else(|| raw.into_owned());
+                // Skip SQLite internal/nested statements (e.g. FTS5 shadow-table probes) whose
+                // expanded SQL is commented with `-- `.
+                if sql.trim_start().starts_with("--") {
+                    return;
+                }
                 TRACED_SELECTS.with(|cell| {
                     if let Some(statements) = cell.borrow_mut().as_mut() {
                         statements.push(sql);
@@ -1010,6 +1015,40 @@ pub(crate) mod query_plan_tests {
                 }
             }
         }
+
+        /// Assert that every statement matching `sql_predicate` resolves Document-linked tickets
+        /// via the covering link indexes (`context_mentions_target` / `context_mentions_reverse_full`
+        /// and `ticket_documents_by_document`) plus keyed `tickets` lookups (`sqlite_autoindex_tickets_1`),
+        /// without `numeric_mentions` or broad `tickets` scans in either phase.
+        pub(crate) fn assert_target_first_document_tickets_plan(
+            &self,
+            label: &str,
+            sql_predicate: impl Fn(&str) -> bool,
+        ) {
+            self.assert_matching_statements(
+                label,
+                &sql_predicate,
+                &["ticket_documents_by_document", "sqlite_autoindex_tickets_1"],
+                &[
+                    "numeric_mentions",
+                    "tickets_reference",
+                    "tickets_trashed_status",
+                    "tickets_recent",
+                    "SCAN context_mentions",
+                    "SCAN ticket_documents",
+                ],
+                &["numeric_mentions"],
+            );
+            self.assert_no_ticket_scan(label, &sql_predicate);
+            self.assert_matching_statements_use_any_detail(
+                label,
+                &sql_predicate,
+                &[
+                    "COVERING INDEX context_mentions_target",
+                    "COVERING INDEX context_mentions_reverse_full",
+                ],
+            );
+        }
     }
 
     pub(crate) fn inspect_query_plans<T>(
@@ -1285,11 +1324,12 @@ pub(crate) mod query_plan_tests {
             assert_eq!(work.groups.len(), 1);
             assert!(!workspace_has_sqlite_stat1(&workspace));
             work_plan.assert_non_empty();
-            work_plan.assert_sql_contains("numeric_mentions");
-            work_plan.assert_any_detail_present_in_both_phases(&[
-                "tickets_reference",
-                "numeric_mentions_number",
-            ]);
+            work_plan.assert_sql_absent("numeric_mentions");
+            work_plan.assert_detail_absent_in_both_phases("numeric_mentions");
+            work_plan.assert_detail_absent_in_both_phases("tickets_reference");
+            work_plan.assert_detail_absent_in_both_phases("tickets_trashed_status");
+            work_plan.assert_detail_absent_in_both_phases("tickets_recent");
+            work_plan.assert_no_ticket_scan("current_work all statements", |_| true);
             work_plan.assert_matching_statements(
                 "current_work classified",
                 |sql| sql.contains("open_ticket"),
@@ -1300,24 +1340,35 @@ pub(crate) mod query_plan_tests {
             work_plan.assert_matching_statements(
                 "current_work hydration",
                 |sql| sql.contains("FROM documents d") && sql.contains("json_group_array"),
-                &["SCAN context_mentions"],
-                &["NONEXISTENT_PLAN_TOKEN"],
-                &["NONEXISTENT_SQL_TOKEN"],
-            );
-            work_plan.assert_matching_statements_use_any_detail(
-                "current_work hydration numeric mention plan",
-                |sql| sql.contains("FROM documents d") && sql.contains("json_group_array"),
-                &["tickets_reference", "numeric_mentions_number"],
+                &["sqlite_autoindex_tickets_1", "ticket_documents_by_document"],
+                &[
+                    "numeric_mentions",
+                    "tickets_reference",
+                    "NONEXISTENT_PLAN_TOKEN",
+                ],
+                &["numeric_mentions", "NONEXISTENT_SQL_TOKEN"],
             );
 
             let (recent, recent_plan) =
                 inspect_query_plans(&workspace, |ws| ws.recent_documents()).unwrap();
             assert_eq!(recent.len(), 1);
-            recent_plan.assert_sql_contains("numeric_mentions");
-            recent_plan.assert_any_detail_present_in_both_phases(&[
-                "tickets_reference",
-                "numeric_mentions_number",
-            ]);
+            recent_plan.assert_sql_absent("numeric_mentions");
+            recent_plan.assert_detail_absent_in_both_phases("numeric_mentions");
+            recent_plan.assert_detail_absent_in_both_phases("tickets_reference");
+            recent_plan.assert_detail_absent_in_both_phases("tickets_trashed_status");
+            recent_plan.assert_detail_absent_in_both_phases("tickets_recent");
+            recent_plan.assert_no_ticket_scan("recent_documents", |_| true);
+            recent_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
+            recent_plan.assert_detail_present_in_both_phases("ticket_documents_by_document");
+            assert!(recent_plan.statements.iter().any(|stmt| {
+                stmt.has_detail(
+                    PlanPhase::BeforeAnalyze,
+                    "COVERING INDEX context_mentions_reverse_full",
+                ) || stmt.has_detail(
+                    PlanPhase::BeforeAnalyze,
+                    "COVERING INDEX context_mentions_target",
+                )
+            }));
 
             let (backlinks, backlinks_plan) =
                 inspect_query_plans(&workspace, |ws| ws.document_backlinks(&doc_id, 50, 0))
@@ -1348,13 +1399,13 @@ pub(crate) mod query_plan_tests {
             // Negative assertions must actually reject mismatches rather than passing vacuously.
             assert!(
                 catch_unwind(AssertUnwindSafe(|| {
-                    work_plan.assert_sql_absent("numeric_mentions");
+                    work_plan.assert_sql_absent("documents");
                 }))
                 .is_err()
             );
             assert!(
                 catch_unwind(AssertUnwindSafe(|| {
-                    work_plan.assert_detail_absent_in_both_phases("tickets_reference");
+                    work_plan.assert_detail_absent_in_both_phases("sqlite_autoindex_tickets_1");
                 }))
                 .is_err()
             );
@@ -1437,18 +1488,23 @@ pub(crate) mod query_plan_tests {
             // Tracing still works cleanly after error and unwind.
             let (_after, after_plan) =
                 inspect_query_plans(&workspace, |ws| ws.recent_documents()).unwrap();
-            after_plan.assert_sql_contains("numeric_mentions");
-            after_plan.assert_any_detail_present_in_both_phases(&[
-                "tickets_reference",
-                "numeric_mentions_number",
-            ]);
+            after_plan.assert_sql_absent("numeric_mentions");
+            after_plan.assert_detail_absent_in_both_phases("numeric_mentions");
+            after_plan.assert_detail_present_in_both_phases("sqlite_autoindex_tickets_1");
             assert!(!workspace_has_sqlite_stat1(&workspace));
         }
 
         #[test]
-        fn document_backlinks_uses_context_mentions_target_while_ticket_context_keeps_numeric_mentions()
+        fn document_backlinks_and_recent_use_covering_indexes_while_ticket_context_keeps_numeric_mentions()
          {
             let fixture = super::seed_query_plan_fixture();
+
+            let (recent, recent_plan) =
+                inspect_query_plans(&fixture.workspace, |ws| ws.recent_documents()).unwrap();
+            assert!(!recent.is_empty());
+            recent_plan.assert_target_first_document_tickets_plan("recent_documents", |sql| {
+                sql.contains("json_group_array")
+            });
 
             let (backlinks, backlinks_plan) = inspect_query_plans(&fixture.workspace, |ws| {
                 ws.document_backlinks(&fixture.open_doc_id, 50, 0)
