@@ -100,7 +100,7 @@ export function useBulkEdit(
     const key = JSON.stringify([selection, change.kind, payload]);
     const retried = request.current?.key === key;
     const current =
-      request.current?.key === key
+      retried && request.current
         ? request.current
         : { key, id: crypto.randomUUID() };
     request.current = current;

@@ -15,7 +15,7 @@ export type Fill = {
    * `key` is a prefix: the fill applies to every cached entry whose key starts
    * with it (for example every argument set of one paged read).
    */
-  readonly partial?: boolean;
+  readonly prefix?: boolean;
   /**
    * The entry's new value from its cached one (undefined when nothing is
    * cached); undefined leaves the entry as it is.
@@ -109,7 +109,7 @@ export function pagedRead<A, P, V>(spec: {
   if (seed) {
     seeders.push((ticket) => ({
       key: [paged.kind, paged.key],
-      partial: true,
+      prefix: true,
       apply: (cached) => pagesChanged(cached, (page: P) => seed(ticket, page)),
     }));
   }
