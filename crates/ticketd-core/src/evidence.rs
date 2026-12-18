@@ -1,3 +1,12 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "evidence",
+    "number, id, ticket_id, kind, name, value, created_at, updated_at, editing_agent, versions",
+    Moves,
+)
+.legacy_export_order(32)]);
+
 use crate::{
     Error, GithubPullRequest, LinkedPullRequest, Workspace, history,
     provenance::{self, Kind},
@@ -8,6 +17,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceKind {
@@ -27,6 +37,7 @@ pub struct EvidenceInput {
     pub value: String,
     pub editing_agent: Option<String>,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Evidence {
     pub id: String,
@@ -36,12 +47,15 @@ pub struct Evidence {
     pub created_at: String,
     pub updated_at: String,
     pub editing_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<EvidenceVersion>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::RecordOrigin>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// An earlier state of an evidence item, with the attribution of that save.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceVersion {
@@ -94,6 +108,7 @@ pub struct EvidencePage {
     pub proof: Vec<Evidence>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The desktop lists watched pull requests above the paged ordinary evidence.
 #[derive(Debug, Serialize)]
 pub struct EvidenceViewPage {

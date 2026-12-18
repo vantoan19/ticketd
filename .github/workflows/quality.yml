@@ -105,9 +105,9 @@ jobs:
 
   rust:
     # The Rust tests on all three release platforms, split into shards that run side by side.
-    # Every shard compiles its own tests and runs its share of them; the shards of one OS share
-    # one build cache. Linux shard 1 also runs the doc-tests (macOS and Windows pass --no-doc);
-    # the last shard also builds the desktop and CLI, so the extra work is not all in one shard.
+    # On macOS and Windows, earlier shards split integration targets. The last shard compiles
+    # the default targets, runs the remaining tests and builds the desktop and CLI. Linux runs
+    # all of these plus doc-tests on its single shard.
     name: Rust tests (${{ matrix.name }} ${{ matrix.shard }}/${{ matrix.shards }})
     needs: plan
     if: needs.plan.outputs.rust == 'true'
@@ -136,15 +136,20 @@ jobs:
           rust: true
           desktop: ${{ runner.os == 'Linux' }}
           nextest: true
+          integration-only: ${{ matrix.shard < matrix.shards }}
           cache: test
-      # Tauri embeds ../dist at compile time, so the frontend bundle must exist before cargo runs.
-      # Fast checks already run tsc --noEmit, so build:bundle skips the redundant typecheck here.
-      - run: npm run build:bundle
+      # Only this shard compiles Tauri and runs the compiled Claude bridge handshake.
+      - if: matrix.shard == matrix.shards
+        run: npm run build:bundle
       - name: Test Rust workspace
         run: |
           args=(--partition "${{ matrix.shard }}/${{ matrix.shards }}")
           if [[ "$RUNNER_OS" != "Linux" ]]; then args+=(--no-doc); fi
+          # A restored target cache must not stand in for this shard's report.
+          report=target/nextest/ci/junit.xml
+          rm -f "$report"
           ./scripts/check rust "${args[@]}"
+          test -s "$report"
       - name: Upload test report
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -183,14 +188,14 @@ jobs:
       - name: Build the desktop frontend
         if: matrix.shard == 1
         run: npm run build
-      - name: Build the local design system
-        if: matrix.shard == 2
-        run: npm run build:design-system
       - name: Build and check the GitHub Pages site
-        if: matrix.shard == 1
+        if: matrix.shard == 2
         run: |
           npm run build:docs
           node apps/docs/check-pages.mjs
+      - name: Build the local design system
+        if: matrix.shard == 3
+        run: npm run build:design-system
 
   minio:
     # The S3 adapter against a real S3-compatible server, a pinned MinIO with Versioning on.
@@ -221,7 +226,9 @@ jobs:
       - name: Test the S3 adapter on MinIO
         env:
           TICKETD_S3_TEST_REQUIRED: "1"
-        run: cargo test -p ticketd-core --locked --no-fail-fast --test integration -- remote_contract::live_ s3_live::live_
+        # Both suites share one MinIO server and now run in the same test binary.
+        # Isolate cases while keeping the competing clients inside each case.
+        run: cargo test -p ticketd-core --locked --no-fail-fast --test integration -- --test-threads=1 remote_contract::live_ s3_live::live_
       - name: MinIO log
         if: failure()
         run: docker logs ticketd-minio-test
@@ -298,12 +305,17 @@ jobs:
           gh api --paginate "$RUN_URL/jobs" --jq '.jobs[]' | jq -rs '
             def t: fromdateiso8601;
             def mins: (. / 60 * 10 | round / 10 | tostring) + " min";
-            (map(select(.name != "CI result")) | sort_by(.started_at)) as $jobs
+            # A cancelled job can have a start timestamp without ever getting a runner.
+            def unassigned: .conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0;
+            (map(select(.name != "CI result") | if unassigned then .started_at = .completed_at else . end)
+              | sort_by(.started_at)) as $jobs
             | ($jobs | map(.created_at | t) | min) as $start
             | "| Job | Result | Queued | Ran | Done after |",
               "| --- | --- | --- | --- | --- |",
               ($jobs[] | select(.completed_at != null and .started_at != null)
-                | "| \(.name) | \(.conclusion) | \((.started_at | t) - (.created_at | t) | mins) | \((.completed_at | t) - (.started_at | t) | mins) | \((.completed_at | t) - $start | mins) |")
+                | "| \(.name) | \(.conclusion) | \((.started_at | t) - (.created_at | t) | mins) | \((.completed_at | t) - (.started_at | t) | mins) | \((.completed_at | t) - $start | mins) |"),
+              ($jobs[] | select(unassigned)
+                | "", "**\(.name)** never got a runner. If GitHub reports a capacity failure and this revision is still current, run `gh run rerun --job \(.id)` from the repository.")
           ' >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not read job timings for the summary."
       - name: Require the planned jobs to succeed and the rest to be skipped
         env:

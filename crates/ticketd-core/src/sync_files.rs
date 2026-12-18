@@ -27,6 +27,7 @@ use crate::{
     },
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The record kinds that each have their own sync file, in an order that applies a
 /// relationship's target before its owner where the kinds allow it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -136,6 +137,7 @@ const FILE_FORMAT_WITH_EVIDENCE_VERSIONS: i64 = 12;
 /// is left alone until this desktop runs a ticketd that reads it.
 const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_EVIDENCE_VERSIONS;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -156,6 +158,7 @@ impl SyncPartKind {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// One field of a sync file. An absent field, an empty set and a false flag mean the same.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

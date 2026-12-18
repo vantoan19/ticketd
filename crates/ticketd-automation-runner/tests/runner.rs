@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ticketd_automation_runner::Runner;
-use ticketd_chat_host::testing::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_chat_host::{
     ApprovalDecision, Capabilities, Capability, ChatHost, CloseOutcome, EventKind, HarnessAdapter,
     HostError, InteractionKind, InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId,
@@ -27,6 +26,8 @@ use ticketd_core::{
         remote::{FakeRemote, RemoteStorage},
     },
 };
+use ticketd_test_support::chat::{FakeAdapter, Written, chat_host_with_memory};
+use ticketd_test_support::workspace::temp_workspace;
 
 #[path = "../../ticketd-chat-host/tests/support/mod.rs"]
 mod support;
@@ -97,8 +98,7 @@ impl Fixture {
                 },
             )
         };
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
+        let (dir, path) = temp_workspace().unwrap();
         let folder = dir.path().join("app");
         std::fs::create_dir(&folder).unwrap();
         let mut workspace = Workspace::open(&path).unwrap();
@@ -214,7 +214,13 @@ impl Fixture {
     async fn agent_working(&self) -> Ticket {
         let ticket = self.tag("Fix login");
         self.tick().await;
-        assert_eq!(self.runs()[0].status, AutomationRunStatus::Running);
+        let runs = self.runs();
+        assert_eq!(
+            runs[0].status,
+            AutomationRunStatus::Running,
+            "{:?}",
+            runs[0].reason
+        );
         ticket
     }
 
@@ -619,15 +625,21 @@ async fn a_harness_process_that_dies_fails_the_step() {
     );
 }
 
-#[allow(clippy::expect_used)] // Reports a test failure if the condition never arrives.
 async fn eventually(check: impl Fn() -> bool) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    eventually_with(check, || {
+        "the Automation did not reach the expected state".into()
+    })
+    .await;
+}
+
+async fn eventually_with(check: impl Fn() -> bool, describe: impl FnOnce() -> String) {
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
         while !check() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
-    .await
-    .expect("the Automation did not reach the expected state");
+    .await;
+    assert!(result.is_ok(), "{}: {result:?}", describe());
 }
 
 #[allow(clippy::unwrap_used)] // The test requires a competing writer.
@@ -710,21 +722,81 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
     f.agent_working().await;
 
     let chat = f.chat();
-    eventually(|| f.core().chat_latest_turn(&chat).unwrap().is_some()).await;
+    let describe = |expected| {
+        let runs = f.runs();
+        let run = runs
+            .first()
+            .map(|run| (run.status, run.steps.first().map(|step| step.status)));
+        let turn = f
+            .core()
+            .chat_latest_turn(&chat)
+            .map(|turn| turn.map(|turn| (turn.state, turn.ending)));
+        let live = f
+            .host
+            .live()
+            .get(&chat)
+            .map(|live| (live.running, live.saving, live.problem.is_some()));
+        let written = f.fake.written();
+        let submitted = written
+            .iter()
+            .any(|entry| matches!(entry, Written::Submit(_)));
+        let closed = written
+            .iter()
+            .any(|entry| matches!(entry, Written::Close(_)));
+        format!(
+            "waiting for {expected}; run and step={run:?}, turn state and ending={turn:?}, \
+             live (running, saving, has problem)={live:?}, harness submit={submitted}, \
+             interrupt={}, close={closed}",
+            interrupted(&f)
+        )
+    };
+    eventually_with(
+        || {
+            f.core()
+                .chat_latest_turn(&chat)
+                .unwrap()
+                .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        },
+        || describe("the first turn to be saved as Active"),
+    )
+    .await;
     let writer = hold_workspace_writer(&f);
+    // Keep the ending out of the journal as well as the Workspace until after close.
+    let journal_writer =
+        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal_writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     tokio::time::advance(Duration::from_secs(4 * 60)).await;
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
     assert!(!interrupted(&f));
     tokio::time::advance(Duration::from_secs(2 * 60)).await;
-    eventually(|| interrupted(&f)).await;
+    eventually_with(
+        || interrupted(&f),
+        || describe("the time-limit interrupt while the Workspace writer holds the lock"),
+    )
+    .await;
     f.end_turn(TurnOutcome::Interrupted).await;
+    eventually_with(
+        || {
+            f.fake
+                .written()
+                .iter()
+                .any(|entry| matches!(entry, Written::Close(_)))
+        },
+        || describe("the stopped harness to close while both writers hold their locks"),
+    )
+    .await;
     tokio::time::advance(ticketd_chat_host::CLOSE_TIMEOUT * 2).await;
     tokio::task::yield_now().await;
     assert!(f.first_turn_ending().is_none());
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
 
+    journal_writer.execute_batch("COMMIT").unwrap();
     writer.execute_batch("COMMIT").unwrap();
-    eventually(|| f.runs()[0].status == AutomationRunStatus::NeedsAttention).await;
+    eventually_with(
+        || f.runs()[0].status == AutomationRunStatus::NeedsAttention,
+        || describe("NeedsAttention after the Workspace writer releases the lock"),
+    )
+    .await;
 
     assert_eq!(
         f.needs_attention(),
@@ -741,6 +813,80 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
             .iter()
             .any(|written| matches!(written, Written::Interrupt(_))),
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_takeover_reply_is_acknowledged_while_the_closed_agents_ending_waits_for_storage() {
+    let f = Fixture::new();
+    f.agent_working().await;
+    let chat = f.chat();
+    eventually_with(
+        || {
+            f.core()
+                .chat_latest_turn(&chat)
+                .unwrap()
+                .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        },
+        || "the Automation turn to be saved as Active".to_owned(),
+    )
+    .await;
+
+    let journal_writer =
+        rusqlite::Connection::open(f.path.with_extension("sqlite3.chat-journal.sqlite3")).unwrap();
+    journal_writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    tokio::time::advance(Duration::from_secs(6 * 60)).await;
+    eventually_with(|| interrupted(&f), || "the time-limit interrupt".to_owned()).await;
+    f.end_turn(TurnOutcome::Interrupted).await;
+    eventually_with(
+        || {
+            f.fake
+                .written()
+                .iter()
+                .any(|entry| matches!(entry, Written::Close(_)))
+        },
+        || "the Automation Harness close".to_owned(),
+    )
+    .await;
+
+    let saved = tokio::time::timeout(
+        ticketd_chat_host::CLOSE_TIMEOUT,
+        f.host.send(
+            &chat,
+            Some("takeover-while-saving"),
+            "My reply",
+            SendMode::Auto,
+        ),
+    )
+    .await
+    .expect("the saved reply is acknowledged before journal admission")
+    .unwrap();
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::TakenOver);
+    assert_eq!(
+        f.core().chat_queue(&chat).unwrap().as_slice(),
+        std::slice::from_ref(&saved)
+    );
+    assert_eq!(f.fake.opens().len(), 1);
+    assert!(f.first_turn_ending().is_none());
+
+    journal_writer.execute_batch("COMMIT").unwrap();
+    eventually_with(
+        || {
+            f.fake
+                .written()
+                .iter()
+                .filter(|entry| matches!(entry, Written::Submit(_)))
+                .count()
+                == 2
+        },
+        || "the ordinary Harness to receive the saved reply".to_owned(),
+    )
+    .await;
+    assert_eq!(
+        f.first_turn_ending(),
+        Some(TurnEnding::StoppedByTicketd(StopReason::TimeLimit))
+    );
+    assert_eq!(f.fake.opens().len(), 2);
+    assert!(f.fake.opens()[1].unattended.is_none());
 }
 
 #[tokio::test(start_paused = true)]
@@ -2697,6 +2843,66 @@ async fn stop_reaches_the_harness_while_a_reply_waits_to_take_over() {
         Some(TurnEnding::StoppedByTicketd(StopReason::TakenOver))
     );
     assert_eq!(f.runs()[0].status, AutomationRunStatus::TakenOver);
+}
+
+/// Stop closes the agent at once, so it cannot give up on recording the Stop:
+/// a run that said it was going with no agent would later end for the wrong reason.
+#[tokio::test(start_paused = true)]
+async fn a_stop_waits_for_a_locked_workspace_after_it_closed_the_agent() {
+    for stop_the_run in [false, true] {
+        let f = Fixture::new();
+        f.agent_working().await;
+        let chat = f.chat();
+        let run_id = f.runs()[0].id.clone();
+        eventually(|| f.core().chat_latest_turn(&chat).unwrap().is_some()).await;
+
+        let writer = hold_workspace_writer(&f);
+        let stop = tokio::spawn({
+            let (host, runner) = (f.host.clone(), f.runner.clone());
+            let chat = chat.clone();
+            async move {
+                if stop_the_run {
+                    runner
+                        .stop_run(&run_id)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                } else {
+                    host.stop(&chat).await.map_err(|e| e.to_string())
+                }
+            }
+        });
+        eventually(|| {
+            f.fake
+                .written()
+                .iter()
+                .any(|written| matches!(written, Written::Close(_)))
+        })
+        .await;
+        // Longer than a reply waits, and the Workspace is still locked.
+        tokio::time::advance(ticketd_chat_host::CLOSE_TIMEOUT * 2).await;
+        settle().await;
+        assert!(
+            !stop.is_finished(),
+            "stop_the_run={stop_the_run}: Stop gave up on the locked Workspace after closing the agent: {:?}",
+            stop.await
+        );
+        assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
+
+        writer.execute_batch("COMMIT").unwrap();
+        stop.await.unwrap().unwrap();
+        let run = f.runs().remove(0);
+        if stop_the_run {
+            assert_eq!(run.status, AutomationRunStatus::NeedsAttention);
+            assert_eq!(run.reason.as_deref(), Some("You stopped this run."));
+        } else {
+            assert_eq!(run.status, AutomationRunStatus::TakenOver);
+            assert_eq!(
+                f.first_turn_ending(),
+                Some(TurnEnding::StoppedByTicketd(StopReason::TakenOver))
+            );
+        }
+    }
 }
 
 #[tokio::test]

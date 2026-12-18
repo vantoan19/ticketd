@@ -11,10 +11,6 @@ use std::task::Poll;
 use std::time::Duration;
 
 use ticketd_chat_host::records::{FILES_RECORD_NAME, PLAN_RECORD_NAME, REASONING_RECORD_NAME};
-use ticketd_chat_host::testing::{
-    FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
-    chat_host_with_durable_pending_bytes, chat_host_with_memory,
-};
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, ApprovalOption, CONTEXT_RECORD_NAME,
     Capabilities, Capability, ChatHost, ChatProblem, ChatUpdate, CloseOutcome,
@@ -39,9 +35,12 @@ use ticketd_core::{
     ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
     Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
 };
+use ticketd_test_support::chat::{
+    FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
+    chat_host_with_durable_pending_bytes, chat_host_with_memory,
+};
 
-#[path = "../../../ticketd-core/tests/support/worktree_git.rs"]
-mod worktree_git;
+use ticketd_test_support::workspace::{temp_workspace, worktree_git};
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -74,8 +73,7 @@ fn new_chat(workspace: &mut Workspace, harness: &str, folder: &std::path::Path) 
 
 impl Fixture {
     fn new(fake: FakeAdapter) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
+        let (dir, path) = temp_workspace().unwrap();
         let harness = fake.harness().key.as_str();
         let chat = new_chat(&mut Workspace::open(&path).unwrap(), harness, dir.path());
         let storage_up = Arc::new(AtomicBool::new(true));
@@ -192,6 +190,11 @@ impl Fixture {
             .collect()
     }
 
+    fn journal_settled(&self) -> bool {
+        ticketd_core::ChatJournalCutoff::capture(&self.path)
+            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
+    }
+
     /// How the Chat's first turn ended, as the supervisor stored it.
     fn first_ending(&self) -> Option<TurnEnding> {
         TurnEnding::of(&self.turns()[0])
@@ -261,6 +264,7 @@ impl Fixture {
     }
 
     async fn request_approval(&self) -> String {
+        let (_, mut view) = self.host.attach(&self.chat.id).await.unwrap();
         self.emit(EventKind::InteractionRequested(InteractionRequest {
             request: NativeRequestId::new("approval-1"),
             turn: None,
@@ -274,9 +278,21 @@ impl Fixture {
             detail: None,
         }))
         .await;
-        let live = self.live().await;
-        assert_eq!(live.activity, Activity::WaitingForYou);
-        live.interactions[0].interaction_id.clone()
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(update) = view.next().await {
+                if let ChatUpdate::Live(live) = update
+                    && let Some(interaction) = live.interactions.iter().find(|interaction| {
+                        interaction.interaction_id.ends_with(":request:approval-1")
+                    })
+                {
+                    assert_eq!(live.activity, Activity::WaitingForYou);
+                    return interaction.interaction_id.clone();
+                }
+            }
+            panic!("the Chat view closed before reporting the approval");
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the live Chat should report the requested approval"))
     }
 }
 
@@ -317,10 +333,13 @@ fn start_host(
 }
 
 fn workspace_opener(path: &std::path::Path, storage_up: &Arc<AtomicBool>) -> WorkspaceOpener {
-    let (path, storage_up) = (path.to_owned(), storage_up.clone());
+    // Desktop retains its WorkspaceSession between checkouts. Keep the same
+    // warm pool here; fixtures that simulate checkout failure supply an opener.
+    let session = WorkspaceSession::for_file(path).unwrap();
+    let storage_up = storage_up.clone();
     Arc::new(move || {
         if storage_up.load(Ordering::SeqCst) {
-            WorkspaceSession::for_file(&path)?.workspace()
+            session.workspace()
         } else {
             Err(Error::NoDataDirectory)
         }
@@ -761,12 +780,12 @@ async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
         })
         .unwrap();
     eventually(|| {
-        f.fake.written().iter().any(|written| {
-        matches!(written, Written::Interrupt(request) if request.expected_turn == turn_1())
-    })
+        f.host.live()[&f.chat.id].stop.is_some()
+            && f.fake.written().iter().any(|written| {
+                matches!(written, Written::Interrupt(request) if request.expected_turn == turn_1())
+            })
     })
     .await;
-    assert!(f.host.live()[&f.chat.id].stop.is_some());
     f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
@@ -985,6 +1004,60 @@ async fn workspace_contention_rejects_queue_input_promptly_and_the_same_request_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_waits_through_brief_workspace_commit_contention() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    // Simulate a brief concurrent SQLite write (such as another Chat's
+    // synchronous=FULL journal commit on Windows) that exceeds a single 25ms retry.
+    let path = f.path.clone();
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(75));
+        writer.execute_batch("COMMIT").unwrap();
+    });
+    locked_rx.recv().unwrap();
+
+    let saved = f
+        .host
+        .send(&f.chat.id, None, "during brief commit", SendMode::Auto)
+        .await
+        .unwrap();
+    holder.join().unwrap();
+    assert_eq!(saved.text, "during brief commit");
+}
+
+/// Every checkout takes `delay`, as on a slow disk or under a virus scanner.
+fn slow_checkout(f: &mut Fixture, delay: Duration) {
+    let session = WorkspaceSession::for_file(&f.path).unwrap();
+    f.host = chat_host_with_memory(
+        Arc::new(move || {
+            std::thread::sleep(delay);
+            session.workspace()
+        }),
+        vec![Arc::new(f.fake.clone())],
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_reaches_the_harness_when_every_checkout_is_slower_than_the_queue_read_limit() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    slow_checkout(&mut f, Duration::from_millis(300));
+    f.host
+        .send(&f.chat.id, None, "first", SendMode::Auto)
+        .await
+        .unwrap();
+    // About 2 s here; the bound only has to hold on a busy machine.
+    tokio::time::timeout(Duration::from_secs(20), f.fake.wait_for_submissions(1))
+        .await
+        .expect("a slow Workspace delays the message; it does not keep it");
+    assert_eq!(f.submits()[0].text, "first");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replacing_the_workspace_keeps_the_old_journal_tail_unsettled() {
     let mut f = Fixture::new(FakeAdapter::codex());
     let copy = f._dir.path().join("older-copy.sqlite3");
@@ -1091,14 +1164,10 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     )
     .unwrap();
 
-    let startup_settled = || {
-        ChatJournalCutoff::capture(&f.path)
-            .is_ok_and(|cutoff| cutoff.accepted() > 0 && cutoff.settled().unwrap_or(false))
-    };
     f.send("first Chat").await;
     // The second Send should start before the deliberate sidecar lock, once the
     // first Chat's startup writes have settled.
-    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && startup_settled())
+    eventually(|| f.core().chat(&f.chat.id).unwrap().active_turn.is_some() && f.journal_settled())
         .await;
     f.host
         .send(&second.id, None, "second Chat", SendMode::Auto)
@@ -1107,7 +1176,7 @@ async fn a_busy_sidecar_keeps_both_chats_and_live_stop_responsive() {
     eventually(|| {
         f.core().chat(&f.chat.id).unwrap().active_turn.is_some()
             && f.core().chat(&second.id).unwrap().active_turn.is_some()
-            && startup_settled()
+            && f.journal_settled()
     })
     .await;
     let (_, mut view) = f.host.attach(&second.id).await.unwrap();
@@ -1291,13 +1360,14 @@ async fn an_unavailable_journal_keeps_the_accepted_prefix_and_holds_dispatch() {
     let mut f = Fixture::new(FakeAdapter::codex());
     f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
     f.send("first").await;
-    f.queue("keep queued").await;
     eventually(|| {
         f.turns()
             .first()
             .is_some_and(|turn| turn.state == ChatTurnState::Active)
+            && f.journal_settled()
     })
     .await;
+    f.queue("keep queued").await;
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let before = ticketd_core::ChatJournalCutoff::capture(&f.path)
@@ -1527,6 +1597,9 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
 
+    let accepted_before_tool = ticketd_core::ChatJournalCutoff::capture(&f.path)
+        .unwrap()
+        .accepted();
     for (id, title, output) in [
         ("first", "Accepted Step", "saved output".to_owned()),
         ("too-large", "Unaccepted Step", "x".repeat(4 * 1024)),
@@ -1540,6 +1613,13 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
             detail: None,
         })
         .await;
+        if id == "first" {
+            eventually(|| {
+                ticketd_core::ChatJournalCutoff::capture(&f.path)
+                    .is_ok_and(|cutoff| cutoff.accepted() > accepted_before_tool)
+            })
+            .await;
+        }
     }
     eventually(|| {
         matches!(
@@ -1943,6 +2023,56 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
     assert_eq!(f.submits()[1].text, "later");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_nonreturning_submit_preserves_late_evidence_and_does_not_block_stop_or_quit() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let _reply = f.fake.hold_next_submit();
+    let first = f.send("first").await;
+    let submissions = f.wait_for_submissions(1).await;
+    f.queue("keep queued").await;
+    tokio::time::timeout(Duration::from_secs(2), f.host.stop(&f.chat.id))
+        .await
+        .expect("Stop must finish while the adapter call is still pending")
+        .unwrap();
+
+    tokio::time::advance(Duration::from_secs(46)).await;
+    settle().await;
+    assert_eq!(
+        f.message(&first.id).attempts[0].delivery,
+        ChatDelivery::Uncertain
+    );
+    assert_eq!(f.submits().len(), 1);
+
+    f.emit(EventKind::TurnStarted {
+        turn: turn_1(),
+        origin: None,
+    })
+    .await;
+    f.emit(EventKind::SubmissionEvidence {
+        submission: submissions[0].submission.clone(),
+        evidence: DeliveryEvidence::Acknowledged { turn: turn_1() },
+    })
+    .await;
+    assert_eq!(
+        f.message(&first.id).attempts[0].delivery,
+        ChatDelivery::Acknowledged
+    );
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .any(|written| matches!(written, Written::Interrupt(_)))
+    );
+
+    let _close = f.fake.hold_next_close();
+    let warnings = tokio::time::timeout(Duration::from_secs(20), f.host.quit())
+        .await
+        .expect("Quit must finish while adapter calls are still pending");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(f.queued(), ["keep queued"]);
+    assert_eq!(f.submits().len(), 1);
+}
+
 /// A leading `/command` starts a turn of its own: sending it during a turn queues it.
 #[tokio::test(start_paused = true)]
 async fn a_slash_command_sent_during_a_turn_waits_in_the_queue_for_a_new_turn() {
@@ -2016,7 +2146,12 @@ async fn steering_a_slash_command_is_refused_with_a_note_and_it_stays_queued() {
 async fn a_message_introducing_a_new_link_refuses_to_steer_and_stays_queued() {
     let f = fixture_with_link_context(FakeAdapter::codex(), || Ok(()));
     f.send("first").await;
-    f.wait_for_submissions(1).await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
     let link = ChatLink {
         kind: ChatLinkKind::Ticket,
         id: f.core().create_ticket("Brand new").unwrap().id,
@@ -2037,7 +2172,12 @@ async fn a_message_introducing_a_new_link_refuses_to_steer_and_stays_queued() {
         .send_queued_now(&f.chat.id, &linked.id)
         .await
         .unwrap();
-    settle().await;
+    eventually(|| {
+        notices(&f)
+            .iter()
+            .any(|notice| notice.starts_with("refused_steer:"))
+    })
+    .await;
 
     assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
     assert_eq!(f.queued(), ["Read this"]);
@@ -3156,7 +3296,7 @@ async fn a_pending_open_blocks_both_resume_paths_until_late_cleanup_finishes() {
     assert!(f.fake.opens().is_empty());
 
     f.storage_up.store(false, Ordering::SeqCst);
-    assert!(f.host.resume_queue(&f.chat.id).await.is_err());
+    let storage_failure = f.host.resume_queue(&f.chat.id).await.unwrap_err();
     f.storage_up.store(true, Ordering::SeqCst);
 
     // Both commands reach the same supervisor before it records the hold.
@@ -3168,10 +3308,14 @@ async fn a_pending_open_blocks_both_resume_paths_until_late_cleanup_finishes() {
         Poll::Ready(())
     })
     .await;
-    assert!(matches!(
-        explicit.await,
-        Err(HostError::PermissionRestartCleanupUnconfirmed)
-    ));
+    let explicit = explicit.await;
+    assert!(
+        matches!(
+            explicit,
+            Err(HostError::PermissionRestartCleanupUnconfirmed)
+        ),
+        "after storage failure {storage_failure:?}, explicit resume returned {explicit:?}"
+    );
     queue.await.unwrap();
     settle().await;
     assert!(f.fake.opens().is_empty());
@@ -3455,8 +3599,9 @@ async fn first_send_retries_when_codex_identified_a_thread_before_receiving_inpu
         Some("retry-thread")
     );
     f.send("first input").await;
-    assert_eq!(f.submits().len(), 1);
-    assert_eq!(f.submits()[0].text, "first input");
+    let submitted = f.wait_for_submissions(1).await;
+    assert_eq!(submitted.len(), 1);
+    assert_eq!(submitted[0].text, "first input");
 }
 
 #[tokio::test(start_paused = true)]
@@ -3505,6 +3650,12 @@ async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_e
         native_session: NativeSessionId::new("native-2"),
     })
     .await;
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(item, ChatItem::Session(session) if session.native_session_id == "native-2")
+        })
+    })
+    .await;
 
     assert_eq!(f.fake.opens()[1].session, SessionStart::New);
     assert_eq!(f.submits().len(), 1, "nothing was replayed");
@@ -3526,7 +3677,7 @@ async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_e
 
     f.send("continue").await;
     assert_eq!(
-        f.submits()[1].text,
+        f.wait_for_submissions(2).await[1].text,
         "Earlier: we agreed on the plan.\n\ncontinue"
     );
 }
@@ -8145,6 +8296,11 @@ async fn a_permission_restart_does_not_open_when_chat_turns_off_during_close() {
     );
 
     f.host.turn_on();
+    f.host.attach(&f.chat.id).await.unwrap();
+    settle().await;
+    assert_eq!(f.submits().len(), 1);
+    assert_eq!(f.queued(), ["queued before turning off", "send this first"]);
+
     f.host.resume_queue(&f.chat.id).await.unwrap();
     settle().await;
     let opens = f.fake.opens();
@@ -8515,6 +8671,14 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
     assert_eq!(opened[1].session, SessionStart::New);
     assert_eq!(f.submits().len(), 1);
 
+    // Opening the new session can finish before the fallback notice commits.
+    eventually(|| {
+        !f.host.live()[&f.chat.id].saving
+            && f.items().iter().any(
+                |item| matches!(item, ChatItem::Notice(notice) if notice.text.contains("could not resume")),
+            )
+    })
+    .await;
     f.send("next input").await;
     let submits = f.submits();
     let texts = submits
@@ -9288,6 +9452,142 @@ async fn agent_cli_unlink_then_stop_and_human_relink_reinjects_on_native_resume(
     );
 }
 
+#[tokio::test]
+async fn agent_cli_unlink_before_context_record_drains_still_reinjects_on_native_resume() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    let path = f.path.clone();
+    let context_path = path.clone();
+    let drain_blocked = Arc::new(AtomicBool::new(false));
+    let gate = drain_blocked.clone();
+    let (read_tx, mut reads) = tokio::sync::mpsc::unbounded_channel();
+    f.host = ChatHost::with_context(
+        Arc::new(move || {
+            if gate.load(Ordering::SeqCst) {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )
+                .into());
+            }
+            WorkspaceSession::for_file(&path)?.workspace()
+        }),
+        vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
+        Some(Arc::new(move |chat_id| {
+            let result = {
+                let core = Workspace::open(&context_path).map_err(|error| error.to_string())?;
+                let chat = core.chat(chat_id).map_err(|error| error.to_string())?;
+                let mut ids: Vec<String> = chat.links.into_iter().map(|link| link.id).collect();
+                ids.sort();
+                if ids.is_empty() {
+                    None
+                } else {
+                    Some(format!("linked ids: {}", ids.join(",")))
+                }
+            };
+            let _ = read_tx.send(());
+            Ok(result)
+        })),
+    )
+    .unwrap();
+    let _subscription = f.host.attach(&f.chat.id).await.unwrap().1;
+    let t1 = f.core().create_ticket("Ticket One").unwrap();
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+
+    // 1. Start Turn 1, then block the host's Workspace checkout before the harness
+    //    confirms Turn 1 so its context tool record stays pending in the local journal.
+    let release_submit = f.fake.hold_next_submit();
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    reads.recv().await.unwrap();
+    drain_blocked.store(true, Ordering::SeqCst);
+    release_submit.send(SubmitReply::Acknowledge).unwrap();
+    settle().await;
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    // 2. Agent unlinks T-1 via CLI while Turn 1's context tool record is still undrained,
+    //    then unblock so the context record drains with a higher chat_changes sequence.
+    {
+        let mut cli = f.core();
+        cli.act_for_chat(&f.chat.id).unwrap();
+        cli.cli_chat_unlink(
+            &f.chat.id,
+            None,
+            ticketd_core::ChatLinkTarget::Ticket(t1.reference.clone()),
+        )
+        .unwrap();
+    }
+    let silent_seq = f.core().chat_silent_link_change_seq(&f.chat.id).unwrap();
+    drain_blocked.store(false, Ordering::SeqCst);
+    f.host.stop_all(StopReason::Quit).await;
+    let (_, context_position) = f
+        .core()
+        .chat_latest_tool_input_with_position(&f.chat.id, CONTEXT_RECORD_NAME)
+        .unwrap()
+        .expect("Turn 1 context record should have drained during stop_all");
+    assert!(
+        context_position > silent_seq,
+        "test setup requires context tool position ({context_position}) > silent_link_change_seq ({silent_seq})"
+    );
+
+    // 3. Human re-links T-1 while stopped; NativeResume must still re-inject [T-1].
+    f.core()
+        .set_chat_link(
+            &f.chat.id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: t1.id.clone(),
+            },
+            true,
+        )
+        .unwrap();
+    f.send("after resume").await;
+    f.wait_for_submissions(2).await;
+    reads.recv().await.unwrap();
+    f.emit(EventKind::SessionIdentified {
+        native_session: NativeSessionId::new("session-1"),
+    })
+    .await;
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    // 4. Stop again with no further link changes; subsequent NativeResume must not duplicate context.
+    f.host.stop_all(StopReason::Quit).await;
+    f.send("after second resume").await;
+    f.wait_for_submissions(3).await;
+    reads.recv().await.unwrap();
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-3"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+
+    let texts: Vec<String> = f.submits().into_iter().map(|s| s.text).collect();
+    assert_eq!(
+        texts,
+        [
+            format!("linked ids: {}\n\nfirst", t1.id),
+            format!("linked ids: {}\n\nafter resume", t1.id),
+            "after second resume".to_owned(),
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn replaying_a_saved_queue_edit_returns_its_receipt_during_storage_failure() {
     let mut f = Fixture::new(FakeAdapter::codex());
@@ -9388,6 +9688,92 @@ async fn replaying_a_saved_queue_edit_returns_its_receipt_during_storage_failure
     assert!(conflict.is_err());
     sidecar_reader.execute_batch("COMMIT").unwrap();
     drop(sidecar_reader);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sub_agent_settlement_waits_for_storage_without_holding_frames_or_stop() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("Parent works").await;
+    eventually(|| {
+        f.turns()
+            .first()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    let child = ticketd_chat_host::NativeSubAgentId::new("child");
+    f.emit(EventKind::SubAgentStarted(
+        ticketd_chat_host::SubAgentStart {
+            sub_agent: child.clone(),
+            run: Some("child-run".into()),
+            parent: None,
+            tool: None,
+            started_by_person: false,
+            background: true,
+            native: serde_json::json!({"description": "Worker"}),
+        },
+    ))
+    .await;
+    eventually(|| {
+        f.core()
+            .chat_snapshot(&f.chat.id, 50)
+            .unwrap()
+            .sub_agents
+            .iter()
+            .any(|agent| agent.native_id == "child")
+    })
+    .await;
+    f.core()
+        .begin_chat_sub_agent_input(
+            &f.chat.id,
+            "child",
+            "child-input",
+            "Check the result",
+            ticketd_core::ChatSubmissionIntent::Steer,
+        )
+        .unwrap();
+
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.emit(EventKind::SubAgentInputAccepted {
+        sub_agent: child.clone(),
+        submission: ticketd_chat_host::SubmissionId::new("child-input"),
+        run: NativeTurnId::new("child-run"),
+        launch_confirmed: true,
+    })
+    .await;
+    f.emit(EventKind::SubAgentDirectInput {
+        sub_agent: child,
+        available: true,
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        eventually(|| {
+            f.host.live()[&f.chat.id]
+                .sub_agent_direct_input
+                .contains("child")
+        })
+        .await;
+        f.host.stop(&f.chat.id).await.unwrap();
+        eventually(|| {
+            f.fake
+                .written()
+                .iter()
+                .any(|written| matches!(written, Written::Interrupt(_)))
+        })
+        .await;
+    })
+    .await
+    .expect("the next frame and Stop should reach the live Harness before storage unblocks");
+
+    writer.execute_batch("COMMIT").unwrap();
+    eventually(|| {
+        f.items().iter().any(|item| {
+            matches!(item, ChatItem::Message(message)
+                if message.text == "Check the result"
+                    && message.native_sub_agent_run_id.as_deref() == Some("child-run"))
+        })
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -9799,6 +10185,45 @@ mod background {
                 .any(|written| matches!(written, Written::Interrupt(_)))
         );
         assert_eq!(stops(&f), ["a"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn whole_chat_stop_and_quit_preempt_an_unanswered_individual_stop() {
+        for quit in [false, true] {
+            let f = Fixture::new(FakeAdapter::codex());
+            f.send("first").await;
+            f.emit(EventKind::BackgroundTaskStarted(start(
+                "held",
+                BackgroundTaskKind::Command,
+                None,
+            )))
+            .await;
+            let _release = f.fake.hold_next_stop_task();
+            let individual = f.host.stop_background_task(&f.chat.id, "held");
+            let whole_chat = async {
+                eventually(|| stops(&f) == ["held"]).await;
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    if quit {
+                        f.fake.script_interrupt(InterruptOutcome::Unconfirmed);
+                        assert!(f.host.quit().await.is_empty());
+                        assert!(closed(&f));
+                    } else {
+                        f.host.stop(&f.chat.id).await.unwrap();
+                        eventually(|| {
+                            f.fake
+                                .written()
+                                .iter()
+                                .any(|written| matches!(written, Written::Interrupt(_)))
+                        })
+                        .await;
+                    }
+                })
+                .await
+                .expect("whole-Chat control preempts the individual request");
+            };
+            let (result, ()) = tokio::join!(individual, whole_chat);
+            assert!(matches!(result, Err(HostError::BackgroundTaskUnconfirmed)));
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -1,8 +1,16 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage =
+    Storage::baseline(&[
+        Table::exported("ticket_parents", "child_id, parent_id", Moves).legacy_export_order(45),
+    ]);
+
 use crate::write_scope::{self, WriteScope};
 use crate::{Error, Ticket, Workspace, history, relationships, ticket_change};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelatedTicket {
     pub reference: String,

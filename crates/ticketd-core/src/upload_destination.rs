@@ -1,3 +1,16 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("attachment_upload_destination", "id, destination", Moves)
+        .legacy_export_order(0),
+    Table::exported(
+        "attachment_upload_destinations",
+        "request_id, destination",
+        Moves,
+    )
+    .legacy_export_order(1),
+]);
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +89,21 @@ fn refuse_other_google_sign_in(connection: &Connection, connection_id: &str) -> 
 
 /// The Files folder, when it is on Google Drive, holds the account sync has to sign in
 /// with: a sign-in as another account is refused.
+pub(crate) fn reject_reserved_request(
+    connection: &Connection,
+    request_id: &str,
+) -> Result<(), Error> {
+    let reserved: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attachment_upload_destinations WHERE request_id = ?1)",
+        [request_id],
+        |row| row.get(0),
+    )?;
+    if reserved {
+        return Err(Error::RequestConflict(request_id.to_owned()));
+    }
+    Ok(())
+}
+
 pub(crate) fn refuse_other_files_google_sign_in(
     connection: &Connection,
     connection_id: &str,
@@ -168,9 +196,7 @@ impl Workspace {
             ));
         }
         self.recover_uploads()?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::write_scope::begin_immediate(&self.connection)?;
         let saved: Option<String> = tx
             .query_row(
                 "SELECT destination FROM attachment_upload_destinations WHERE request_id=?1",

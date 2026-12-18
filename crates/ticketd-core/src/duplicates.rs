@@ -1,3 +1,12 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "duplicate_tickets",
+    "source_id, canonical_id, restore_status",
+    Moves,
+)
+.legacy_export_order(42)]);
+
 use crate::readiness::{self, Readiness, unresolved_blockers};
 use crate::{Error, Status, Ticket, Workspace, history, relationships};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -409,7 +418,7 @@ impl Snapshot {
                 return Err(Error::DuplicateCycle);
             }
             for id in [&source_id, &canonical_id, &destination_id] {
-                crate::write_scope::ensure_editable(connection, id)?;
+                crate::ticket_change::ensure_editable(connection, id)?;
             }
         }
         // The cap is checked before any further work, so a huge review is cheap to refuse.

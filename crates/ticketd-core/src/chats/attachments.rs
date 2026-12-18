@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "chat_attachments",
+    "device-local Chat snapshots retained with their bytes in complete Workspace backups",
+    Unchanged,
+)]);
+
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -30,6 +38,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// History lists metadata. Snapshot bytes are read separately, within the owning Chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatAttachment {
@@ -38,6 +47,7 @@ pub struct ChatAttachment {
     pub media_type: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// In-memory input to the shared attachment preview stages. PDF bytes travel separately.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -462,7 +472,7 @@ impl Workspace {
     ) -> Result<T, Error> {
         // A single read transaction binds the Chat ownership lookup to the BLOB handle.
         // An attachment removed and replaced by another writer cannot reuse that row here.
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = crate::read_scope::begin_snapshot(&self.connection)?;
         let (rowid, name, media_type) = tx
             .query_row(
                 "SELECT a.rowid, a.name, a.media_type FROM chat_attachments a
