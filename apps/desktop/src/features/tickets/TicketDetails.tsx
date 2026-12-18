@@ -19,14 +19,18 @@ import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import {
   MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
+  MainObjectDocumentNavigationProvider,
   MainObjectTabsPanel,
   clampTabsPanelWidth,
   openMainObjectBrowserTab,
+  openDocumentInMainObjectTab,
+  useActiveTabDocumentId,
   useContainerWidth,
   useMainObjectDetailsState,
   useMainObjectPanelState,
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
+  type MainObjectDocumentOpener,
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
@@ -229,6 +233,17 @@ export function TicketDetails({
       openMainObjectBrowserTab(ticketTabStore, url);
     },
     [ticketTabStore],
+  );
+  const openDocumentInTabs = useCallback<MainObjectDocumentOpener>(
+    (documentId, options) => {
+      if (!ticketTabStore) return;
+      openDocumentInMainObjectTab(ticketTabStore, documentId, options);
+    },
+    [ticketTabStore],
+  );
+  const activeTicketDocumentId = useActiveTabDocumentId(
+    ticketTabStore,
+    tabsPanelOpen,
   );
   const tabsRunningTerminal = Boolean(
     selected &&
@@ -524,13 +539,18 @@ export function TicketDetails({
       data-tabs-expanded={tabsExpanded ? "" : undefined}
     >
       <OverlayBoundary element={boundary}>
-        {ticketMainActive && selected && ticketTabStore ? (
-          <WebLinkNavigationProvider onOpenInApp={openBrowserUrlInTabs}>
-            {workspaceContent}
-          </WebLinkNavigationProvider>
-        ) : (
-          workspaceContent
-        )}
+        <MainObjectDocumentNavigationProvider
+          openDocument={ticketMainActive ? openDocumentInTabs : null}
+          activeDocumentId={activeTicketDocumentId}
+        >
+          {ticketMainActive && selected && ticketTabStore ? (
+            <WebLinkNavigationProvider onOpenInApp={openBrowserUrlInTabs}>
+              {workspaceContent}
+            </WebLinkNavigationProvider>
+          ) : (
+            workspaceContent
+          )}
+        </MainObjectDocumentNavigationProvider>
       </OverlayBoundary>
     </div>
   );

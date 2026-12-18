@@ -24,6 +24,7 @@ import {
 import { usePreview } from "@/features/attachments/use-attachment-preview";
 import { attachments } from "@/lib/api/attachments";
 import "@/features/attachments/attachment-preview.css";
+import { DocumentTabStage } from "./DocumentTabStage";
 import { TabsPanel, type TabsPanelItem } from "./TabsPanel";
 import {
   useMainObjectTabs,
@@ -185,6 +186,34 @@ function renderTabStage(
   if (tab.kind === "attachment") {
     return <AttachmentTabStage tab={tab} active={active} />;
   }
+  if (tab.kind === "record" && tab.recordKind === "document") {
+    return (
+      <DocumentTabStage
+        documentId={tab.id}
+        title={tab.title}
+        active={active}
+        preview={tab.preview}
+        currentTicket={owner.kind === "ticket" ? owner.id : null}
+        onKeepPreview={() => store.keep(tab.key)}
+        onTitleChange={(nextTitle) => {
+          store.update(tab.key, (current) =>
+            current.title === nextTitle
+              ? current
+              : { ...current, title: nextTitle },
+          );
+        }}
+        onOpenDocument={(id, nextTitle) => {
+          store.open({
+            kind: "record",
+            recordKind: "document",
+            id,
+            title: nextTitle?.trim() || "Document",
+          });
+        }}
+        onClose={() => store.close(tab.key)}
+      />
+    );
+  }
   return (
     <div className="main-tab-placeholder" role="region" aria-label={tab.title}>
       <p>{tab.title}</p>
@@ -334,7 +363,7 @@ export function MainObjectTabsPanel({
   const saveCurrentScroll = useCallback(() => {
     if (!activeKey || !stageRef.current) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .document-workspace[data-compact] > .document-main",
     );
     if (scroller) scrollPositions.current.set(activeKey, scroller.scrollTop);
   }, [activeKey]);
@@ -344,7 +373,7 @@ export function MainObjectTabsPanel({
     const saved = scrollPositions.current.get(activeKey);
     if (saved === undefined) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .document-workspace[data-compact] > .document-main",
     );
     if (scroller) scroller.scrollTop = saved;
   }, [open, activeKey]);

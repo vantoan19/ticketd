@@ -8,6 +8,7 @@ import {
 import {
   File,
   FileDiff,
+  FileText,
   Globe,
   Image,
   LoaderCircle,
@@ -36,6 +37,7 @@ const icons = {
   image: Image,
   output: Terminal,
   "background-task": Terminal,
+  document: FileText,
   terminal: Terminal,
   browser: Globe,
 } satisfies Record<ChatFileTarget["kind"], typeof File>;

@@ -499,6 +499,12 @@
   background: var(--hover);
 }
 
+.main-details-row[aria-current="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 500;
+}
+
 .main-details-row:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;

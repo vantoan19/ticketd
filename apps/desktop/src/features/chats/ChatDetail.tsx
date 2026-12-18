@@ -45,11 +45,13 @@ import type {
 import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import type { AgentTreeState } from "@/features/chats/SubAgentTree";
 import {
+  MainObjectDocumentNavigationProvider,
   clampTabsPanelWidth,
   isDetailsDockedPopover,
   readTabsPanelWidth,
   useMainObjectPanelState,
   useOptionalMainObjectTabs,
+  type MainObjectDocumentOpener,
 } from "@/features/tabs";
 import {
   notifyOwnerTerminalsChanged,
@@ -2419,6 +2421,30 @@ export function ChatDetail({
     [id, tabs, mainTabs, layoutWidth, panelWidth, detailsDocked],
   );
 
+  const openDocumentInChatTabs = useCallback<MainObjectDocumentOpener>(
+    (documentId, options) => {
+      const linked = snapshot?.chat.links.find(
+        (record) => record.kind === "document" && record.id === documentId,
+      );
+      const title = options?.title?.trim() || linked?.title?.trim() || "Document";
+      tabs.open(
+        { kind: "document", id: documentId, title },
+        [],
+        options?.keep !== undefined ? { keep: options.keep } : undefined,
+      );
+      mainTabs?.registry.setPanelOpen(true);
+    },
+    [snapshot?.chat.links, tabs, mainTabs],
+  );
+
+  const activeChatDocumentId = useMemo(() => {
+    if (!tabsPanelOpen || !tabsSnapshot.active) return null;
+    const activeTab = tabsSnapshot.open.find(
+      (tab) => tab.key === tabsSnapshot.active,
+    );
+    return activeTab?.kind === "document" ? activeTab.id : null;
+  }, [tabsPanelOpen, tabsSnapshot.active, tabsSnapshot.open]);
+
   const compactLinks = useNarrowPane(layout, 561);
   const narrowLinksViewport = useNarrowLinksViewport();
   const showLinkedStrip = compactLinks || narrowLinksViewport;
@@ -3181,7 +3207,10 @@ export function ChatDetail({
     </section>
   );
   const body = (
-    <>
+    <MainObjectDocumentNavigationProvider
+      openDocument={!beside ? openDocumentInChatTabs : null}
+      activeDocumentId={activeChatDocumentId}
+    >
       <ChatSearchContext value={canFind ? find.search : null}>
         {pane}
       </ChatSearchContext>
@@ -3252,7 +3281,7 @@ export function ChatDetail({
           emptyState={mainTabs?.extensions.emptyState}
         />
       )}
-    </>
+    </MainObjectDocumentNavigationProvider>
   );
   return (
     <div

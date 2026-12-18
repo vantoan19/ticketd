@@ -54,6 +54,7 @@ import {
   useDiffReviewComments,
 } from "@/features/chats/diff-review-drafts";
 import { draftOf } from "@/features/chats/drafts";
+import { DocumentTabStage } from "@/features/tabs/DocumentTabStage";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { TabsPlusMenu } from "@/features/tabs/TabsPlusMenu";
 import {
@@ -111,6 +112,7 @@ function tabIcon(kind: Exclude<ChatFileTab["kind"], "terminal" | "browser">) {
       return <Terminal size={13} />;
     case "attachment":
     case "sent":
+    case "document":
       return <FileText size={13} />;
   }
 }
@@ -563,7 +565,7 @@ export function ChatTabsPanel({
   const saveCurrentScroll = useCallback(() => {
     if (!activeKey || !stageRef.current) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .chat-stage-scroll",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .chat-stage-scroll, [data-tab-stage-active] .document-workspace[data-compact] > .document-main",
     );
     if (scroller) {
       scrollPositions.current.set(activeKey, scroller.scrollTop);
@@ -575,7 +577,7 @@ export function ChatTabsPanel({
     const saved = scrollPositions.current.get(activeKey);
     if (saved === undefined) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .chat-stage-scroll",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .chat-stage-scroll, [data-tab-stage-active] .document-workspace[data-compact] > .document-main",
     );
     if (scroller) scroller.scrollTop = saved;
   }, [open, activeKey, scrollPositions]);
@@ -596,8 +598,17 @@ export function ChatTabsPanel({
     if (
       focused?.closest('[role="tablist"]') ||
       focused?.closest(".diff-file-switcher") ||
-      focused?.closest(".floating-composer-pill")
+      focused?.closest(".floating-composer-pill") ||
+      focused?.closest("[data-document-tab-stage]")
     ) {
+      return;
+    }
+    if (activeFileTab.kind === "document") {
+      stageRef.current
+        ?.querySelector<HTMLElement>(
+          "[data-tab-stage-active] [data-document-tab-stage]",
+        )
+        ?.focus({ preventScroll: true });
       return;
     }
     focusChatFilePreview(stageRef.current);
@@ -817,6 +828,26 @@ export function ChatTabsPanel({
                       onTabChange={(change) =>
                         handleBrowserTabChange(tab.key, change)
                       }
+                    />
+                  ) : tab.kind === "document" ? (
+                    <DocumentTabStage
+                      documentId={tab.id}
+                      title={tab.title}
+                      active={isTabActive}
+                      preview={tab.preview}
+                      onKeepPreview={() => store.keep(tab.key)}
+                      onTitleChange={(nextTitle) =>
+                        store.updateTitle(tab.key, nextTitle)
+                      }
+                      onOpenDocument={(id, nextTitle) => {
+                        setTicketSelected(false);
+                        store.open({
+                          kind: "document",
+                          id,
+                          title: nextTitle?.trim() || "Document",
+                        });
+                      }}
+                      onClose={() => store.close(tab.key)}
                     />
                   ) : (
                     <ChatFileStage

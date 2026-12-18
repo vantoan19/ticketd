@@ -44,14 +44,18 @@ import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overv
 import {
   MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
+  MainObjectDocumentNavigationProvider,
   MainObjectTabsPanel,
   clampTabsPanelWidth,
   openMainObjectBrowserTab,
+  openDocumentInMainObjectTab,
+  useActiveTabDocumentId,
   useContainerWidth,
   useMainObjectDetailsState,
   useMainObjectPanelState,
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
+  type MainObjectDocumentOpener,
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
@@ -793,6 +797,23 @@ export function TicketWorkspaceView({
     },
     [planTabStore],
   );
+  const openPlanDocumentInTabs = useCallback<MainObjectDocumentOpener>(
+    (documentId, options) => {
+      if (!planTabStore) return;
+      const knownHeading = planState.view?.documents.find(
+        (doc) => doc.id === documentId,
+      )?.heading;
+      openDocumentInMainObjectTab(planTabStore, documentId, {
+        title: options?.title?.trim() || knownHeading || "Document",
+        keep: options?.keep,
+      });
+    },
+    [planTabStore, planState.view?.documents],
+  );
+  const activePlanDocumentId = useActiveTabDocumentId(
+    planTabStore,
+    planTabsPanelOpen,
+  );
   const planTabsRunningTerminal = Boolean(
     scopedPlan &&
     mainTabs.extensions.hasRunningTerminal?.({
@@ -1255,13 +1276,20 @@ export function TicketWorkspaceView({
           hidden={hidden}
           data-plan={scopedPlan ? "" : undefined}
         >
-          {planMainObjectActive && scopedPlan && planTabStore ? (
-            <WebLinkNavigationProvider onOpenInApp={openPlanBrowserUrlInTabs}>
-              {planWorkspaceContent}
-            </WebLinkNavigationProvider>
-          ) : (
-            planWorkspaceContent
-          )}
+          <MainObjectDocumentNavigationProvider
+            openDocument={
+              planMainObjectActive ? openPlanDocumentInTabs : null
+            }
+            activeDocumentId={activePlanDocumentId}
+          >
+            {planMainObjectActive && scopedPlan && planTabStore ? (
+              <WebLinkNavigationProvider onOpenInApp={openPlanBrowserUrlInTabs}>
+                {planWorkspaceContent}
+              </WebLinkNavigationProvider>
+            ) : (
+              planWorkspaceContent
+            )}
+          </MainObjectDocumentNavigationProvider>
         </div>
       </Visibility>
     </ReadingPlaceContext>
