@@ -70,6 +70,13 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "attention",
   },
   {
+    title: "Default terminal folder",
+    description: "Changes apply to new terminals.",
+    keywords:
+      "terminal shell home folder default directory working directory path start",
+    section: "terminal",
+  },
+  {
     title: "Open links",
     description:
       "Links in Chats, tickets and Documents. ⌘-click always opens your browser.",

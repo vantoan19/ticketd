@@ -24,6 +24,7 @@ import { AgentSkillsPage } from "@/features/settings/pages/AgentSkillsPage";
 import { AppearancePage } from "@/features/settings/pages/AppearancePage";
 import { AttentionPage } from "@/features/settings/pages/AttentionPage";
 import { BrowserPage } from "@/features/settings/pages/BrowserPage";
+import { TerminalPage } from "@/features/settings/pages/TerminalPage";
 import { QuickCapturePage } from "@/features/settings/pages/QuickCapturePage";
 import { AutomationsPage } from "@/features/settings/pages/AutomationsPage";
 import { BackupsExportPage } from "@/features/settings/pages/BackupsExportPage";
@@ -195,6 +196,7 @@ export function SettingsView({
       {selected === "setup" && <SetupPage />}
       {selected === "appearance" && <AppearancePage />}
       {selected === "attention" && <AttentionPage />}
+      {selected === "terminal" && <TerminalPage />}
       {selected === "browser" && browserSupported && <BrowserPage />}
       {selected === "quick-capture" && <QuickCapturePage />}
       {selected === "files" && <FilesPage key={restores} />}
