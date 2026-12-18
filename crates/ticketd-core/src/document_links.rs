@@ -814,7 +814,7 @@ pub(crate) mod query_plan_tests {
                 )));
             }
         }
-        crate::session::configure(&copy)?;
+        crate::workspace_storage::configure(&copy)?;
         copy.execute_batch("ANALYZE;")?;
         Ok(copy)
     }
@@ -1672,7 +1672,8 @@ pub(crate) mod query_plan_tests {
                 .unwrap();
 
             // Hold an uncommitted write lock on `conn`; `Backup::step(-1)` returns Busy/Locked.
-            conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO items (name) VALUES ('pending');")
+            let tx = crate::write_scope::begin_immediate(&conn).unwrap();
+            tx.execute("INSERT INTO items (name) VALUES ('pending')", [])
                 .unwrap();
             let err = analyzed_copy(&conn).unwrap_err();
             assert!(
@@ -1680,7 +1681,7 @@ pub(crate) mod query_plan_tests {
                 "expected Error::Backup on incomplete backup, got {err:?}"
             );
 
-            conn.execute_batch("COMMIT;").unwrap();
+            tx.commit().unwrap();
             let copy = analyzed_copy(&conn).unwrap();
             let copied_count: i64 = copy
                 .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
