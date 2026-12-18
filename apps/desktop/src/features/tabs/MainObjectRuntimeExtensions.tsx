@@ -144,7 +144,7 @@ export function useMainObjectRuntimeExtensions(
     const refreshAll = () => {
       void terminalClient.list(null).then(
         (items) => {
-          if (!active) return;
+          if (!active || !Array.isArray(items)) return;
           const next: Record<string, number> = {};
           for (const item of items) {
             if (item.status.kind !== "running") continue;
@@ -161,7 +161,7 @@ export function useMainObjectRuntimeExtensions(
       const key = ownerStorageKey(owner);
       void terminalClient.list(owner).then(
         (items) => {
-          if (!active) return;
+          if (!active || !Array.isArray(items)) return;
           const count = items.reduce(
             (sum, item) => sum + (item.status.kind === "running" ? 1 : 0),
             0,

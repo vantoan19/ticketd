@@ -92,7 +92,7 @@ export function useOwnerTerminals(
     let active = true;
     void client.list({ kind: ownerKind, id: ownerId }).then(
       (items) => {
-        if (active) setTerminals(items);
+        if (active) setTerminals(Array.isArray(items) ? items : []);
       },
       () => {
         if (active) setTerminals([]);

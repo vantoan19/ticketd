@@ -463,9 +463,13 @@ export function LinkedWork({
         status={row.status}
         statusLabel={statusText(row)}
         caption={caption}
-        onOpen={(event) =>
-          select(row.reference, { promote: isPromoteClick(event) })
-        }
+        onOpen={(event) => {
+          if (isPromoteClick(event)) {
+            select(row.reference, { promote: true });
+          } else {
+            select(row.reference);
+          }
+        }}
         menu={{
           label: `${row.reference} actions`,
           rows: () => (
@@ -1030,9 +1034,13 @@ function ExternalTarget({
       <p className="linked-work-external">
         {ticket ? (
           <RecordLink
-            onClick={(event) =>
-              select(ticket, { promote: isPromoteClick(event) })
-            }
+            onClick={(event) => {
+              if (isPromoteClick(event)) {
+                select(ticket, { promote: true });
+              } else {
+                select(ticket);
+              }
+            }}
           >
             {label}
           </RecordLink>

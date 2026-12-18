@@ -708,8 +708,9 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       resize(layout, 1400);
 
       // Attachment link in response -> opens italic preview tab, keep it
+      const transcript = document.querySelector(".chat-scroll") as HTMLElement;
       await user.click(
-        await screen.findByRole("button", {
+        await within(transcript).findByRole("button", {
           name: /^(Open\s+)?(Notes|notes\.md)$/i,
         }),
       );

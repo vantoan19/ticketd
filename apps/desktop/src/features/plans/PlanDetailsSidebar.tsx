@@ -142,7 +142,9 @@ export function PlanDetailsSidebar({
                   type="button"
                   className="main-details-row"
                   data-document-id={spec.id}
-                  aria-current={activeDocumentId === spec.id ? "true" : undefined}
+                  aria-current={
+                    activeDocumentId === spec.id ? "true" : undefined
+                  }
                   onClick={() => openDoc(spec.id, spec.heading)}
                 >
                   <span className="main-details-row-icon" aria-hidden="true">
@@ -161,7 +163,9 @@ export function PlanDetailsSidebar({
                   type="button"
                   className="main-details-row"
                   data-document-id={doc.id}
-                  aria-current={activeDocumentId === doc.id ? "true" : undefined}
+                  aria-current={
+                    activeDocumentId === doc.id ? "true" : undefined
+                  }
                   onClick={() => openDoc(doc.id, doc.heading)}
                 >
                   <span className="main-details-row-icon" aria-hidden="true">

@@ -321,7 +321,51 @@ async fn wait_for_exit(
     }
 }
 
-const TEST_WAIT: Duration = Duration::from_secs(10);
+const TEST_WAIT: Duration = Duration::from_secs(30);
+
+async fn wait_for_shell_ready(
+    registry: &TerminalRegistry,
+    id: &str,
+    rx: &mut mpsc::UnboundedReceiver<TerminalStreamEvent>,
+    timeout: Duration,
+) {
+    // Interactive login shells (notably zsh/ZLE) may flush early PTY typeahead
+    // while sourcing rc files before drawing the first prompt. Probe until the
+    // shell executes a harmless marker so subsequent test commands are not lost.
+    #[cfg(unix)]
+    let probe: &[u8] = b"printf '__SH_%s__\\n' 'RDY'\n";
+    #[cfg(windows)]
+    let probe: &[u8] = b"echo __SH_^R^D^Y__\r\n";
+
+    let started = Instant::now();
+    let mut collected = String::new();
+    let mut next_probe = Instant::now();
+    while !collected.contains("__SH_RDY__") {
+        let now = Instant::now();
+        let remaining = timeout.saturating_sub(started.elapsed());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for shell readiness; got {collected:?}"
+        );
+        if now >= next_probe {
+            registry.write(id, probe).unwrap();
+            next_probe = now + Duration::from_millis(500);
+        }
+        let step = remaining.min(next_probe.saturating_duration_since(Instant::now()));
+        match tokio::time::timeout(step, rx.recv()).await {
+            Ok(Some(TerminalStreamEvent::Output { data_base64, .. })) => {
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(&data_base64)
+                    .unwrap();
+                collected.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("channel closed before shell became ready; got {collected:?}"),
+            Err(_) => {}
+        }
+    }
+}
 
 #[tokio::test]
 async fn spawns_writes_resizes_tracks_osc_title_reattaches_restarts_and_exits() {
@@ -359,6 +403,7 @@ async fn spawns_writes_resizes_tracks_osc_title_reattaches_restarts_and_exits() 
     assert!(!info.hidden_from_agents);
 
     registry.resize(&info.id, 100, 32).unwrap();
+    wait_for_shell_ready(&registry, &info.id, &mut rx1, TEST_WAIT).await;
 
     #[cfg(unix)]
     let cmd = "printf '\\033]2;build-title\\007__REG_%s__\\n' 'OUT'\n";
@@ -405,6 +450,7 @@ async fn spawns_writes_resizes_tracks_osc_title_reattaches_restarts_and_exits() 
     let restarted = registry.restart(&info.id, 80, 24, sink3).await.unwrap();
     assert_eq!(restarted.id, info.id);
     assert_eq!(restarted.status, TerminalStatus::Running);
+    wait_for_shell_ready(&registry, &info.id, &mut rx3, TEST_WAIT).await;
 
     #[cfg(unix)]
     registry
@@ -739,6 +785,8 @@ async fn paged_scrollback_handles_bounds_and_ring_wrap() {
         .await
         .unwrap();
 
+    wait_for_shell_ready(&registry, &info.id, &mut rx, TEST_WAIT).await;
+
     #[cfg(unix)]
     let cmd = b"i=1; while [ $i -le 5300 ]; do echo \"line-$i\"; i=$((i+1)); done; exit 0\n";
     #[cfg(windows)]
@@ -1047,6 +1095,18 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         )
         .await
         .unwrap();
+
+    // Wait for the four active shells to finish login rc startup before sending commands.
+    wait_for_shell_ready(&registry, &t_chat_a.id, &mut rx_chat_a, TEST_WAIT).await;
+    wait_for_shell_ready(
+        &registry,
+        &t_ticket_linked.id,
+        &mut rx_ticket_linked,
+        TEST_WAIT,
+    )
+    .await;
+    wait_for_shell_ready(&registry, &t_plan_linked.id, &mut rx_plan_linked, TEST_WAIT).await;
+    wait_for_shell_ready(&registry, &t_chat_b.id, &mut rx_chat_b, TEST_WAIT).await;
 
     // Emit distinct output in chat_a, ticket_linked (multi-line for paging), plan_linked, and chat_b.
     #[cfg(unix)]

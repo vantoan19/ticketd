@@ -18,6 +18,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -99,6 +100,8 @@ const BESIDE_THREE_MIN_WIDTH = 1180;
 /** The Plan Overview keeps its two columns down to a 1080px window's panel (a 326px rail leaves the record 480px). */
 const PLAN_SPLIT_MIN_WIDTH = 800;
 const BOARD_SPLIT: Layout = { list: 44, detail: 56 };
+const NOOP_SUBSCRIBE = () => () => {};
+const NULL_TAB_SNAPSHOT = () => null;
 
 /**
  * Sets a layout once the group holds exactly its panels. A panel that has just
@@ -909,6 +912,18 @@ export function TicketWorkspaceView({
     planTabStore,
     planTabsPanelOpen,
   );
+  const planTabSnapshot = useSyncExternalStore(
+    planTabStore ? planTabStore.subscribe : NOOP_SUBSCRIBE,
+    planTabStore ? planTabStore.snapshot : NULL_TAB_SNAPSHOT,
+  );
+  const activePlanTicketRef = useMemo(() => {
+    if (!planTabsPanelOpen || !planTabSnapshot) return null;
+    const activeKey = planTabSnapshot.active ?? planTabSnapshot.open[0]?.key;
+    const activeTab = planTabSnapshot.open.find((tab) => tab.key === activeKey);
+    return activeTab?.kind === "record" && activeTab.recordKind === "ticket"
+      ? (activeTab.reference ?? activeTab.id)
+      : null;
+  }, [planTabSnapshot, planTabsPanelOpen]);
   const planTabsRunningTerminal = Boolean(
     scopedPlan &&
     mainTabs.extensions.hasRunningTerminal?.({
@@ -1052,272 +1067,284 @@ export function TicketWorkspaceView({
             <MainObjectAttachmentOpenerContext.Provider
               value={planMainObjectActive ? openPlanAttachmentInTabs : null}
             >
-          <AttachmentOpenInPane.Provider
-            value={planMainObjectActive ? openPlanAttachmentUriInTabs : null}
-          >
-            {!besideList && !narrowTicket && planHeader}
-            <ResizablePanelGroup
-              orientation="horizontal"
-              resizeTargetMinimumSize={{ fine: 8, coarse: 44 }}
-              // The split handle is hidden here; left enabled, the panel library still
-              // claims presses nearby, which stopped the sidebar's New menu from opening.
-              disabled={
-                narrow ||
-                expanded ||
-                !displayedSelection ||
-                peek ||
-                chatBeside ||
-                besideLayout === "two"
-              }
-              className={cn(
-                "ticket-workspace",
-                expanded && "expanded",
-                narrowDetail && "narrow-detail",
-                board && "board-layout",
-                !displayedSelection && "unselected",
-              )}
-              data-narrow={narrow || undefined}
-              data-chat-beside={chatBeside || undefined}
-              data-ticket-beside={besideLayout ?? undefined}
-              data-peek={peek || undefined}
-              data-pane-arrival={arrival ?? undefined}
-              data-pane-leaving={leaving?.pane}
-              groupRef={groupRef}
-              defaultLayout={
-                splitMode === "inbox"
-                  ? inboxSplit.defaultLayout
-                  : splitMode === "board"
-                    ? (boardSplit.defaultLayout ?? BOARD_SPLIT)
-                    : splitMode === "flow"
-                      ? flowSplit.defaultLayout
-                      : splitMode === "plan"
-                        ? planSplit.defaultLayout
-                        : listSplit.defaultLayout
-              }
-              onLayoutChanged={(layout, meta) => {
-                const current = activeSplit.current;
-                // Only real drag resizes persist a split width; full-width modes
-                // and mode transitions must not overwrite another mode's default.
-                if (meta.isUserInteraction && !besideOpen) {
-                  splitLayouts.current[current] =
-                    meta.requestedLayout ?? layout;
-                  (current === "inbox"
-                    ? inboxSplit
-                    : current === "board"
-                      ? boardSplit
-                      : current === "flow"
-                        ? flowSplit
-                        : current === "plan"
-                          ? planSplit
-                          : listSplit
-                  ).onLayoutChanged(layout, meta);
-                }
-              }}
-              hidden={hidden}
-            >
-              <ResizablePanel
-                id="list"
-                panelRef={listPanelRef}
-                minSize={inboxMode ? 360 : 300}
-                maxSize={
-                  !inboxMode &&
-                  !board &&
-                  !dependenciesOpen &&
-                  selected &&
-                  !narrow &&
-                  !expanded
-                    ? 480
-                    : undefined
-                }
-                defaultSize={
-                  splitMode === "flow" ? undefined : LIST_WIDTH[splitMode]
+              <AttachmentOpenInPane.Provider
+                value={
+                  planMainObjectActive ? openPlanAttachmentUriInTabs : null
                 }
               >
-                <div style={{ display: "contents" }}>
-                  {inbox ??
-                    (overviewPlan ? (
-                      <PlanOverview
-                        key={overviewPlan.id}
-                        plan={overviewPlan}
-                        plans={workspace.plans}
-                        state={planState}
-                        work={overviewWork}
-                        projects={workspace.projects}
-                        paneRef={listRef}
-                        activityVisible={!expanded && !(narrow && narrowDetail)}
-                        onActivitySeen={reportPlanActivity}
-                        header={besideList ? planHeader : null}
-                        narrow={overviewNarrow}
-                        onScroll={workspace.rememberOverview}
-                        selected={selected}
-                        onOpen={(reference, trigger, options) => {
-                          overviewTrigger.current = trigger
-                            ? { reference, element: trigger }
-                            : null;
-                          openTicketFromPlan(reference, options);
-                        }}
-                      />
-                    ) : (
-                      <>
-                        {dependenciesOpen && (
-                          <div
-                            className="plan-flow-pane"
-                            data-beside={besideList || undefined}
-                          >
-                            {besideList && planHeader}
-                            <PlanFlow
-                              key={`flow:${scopedPlan.id}`}
-                              id={scopedPlan.id}
-                              revision={workspace.revision}
-                              active={!hidden}
-                              openTicket={selected}
-                              readPlace={workspace.flowPlace}
-                              onPlaceChange={workspace.rememberFlow}
-                              emptyPlan={
-                                planState.view && (
-                                  <PlanEmptyState
-                                    view={planState.view}
-                                    onAdd={() => planState.setAdding(true)}
-                                  />
-                                )
+                {!besideList && !narrowTicket && planHeader}
+                <ResizablePanelGroup
+                  orientation="horizontal"
+                  resizeTargetMinimumSize={{ fine: 8, coarse: 44 }}
+                  // The split handle is hidden here; left enabled, the panel library still
+                  // claims presses nearby, which stopped the sidebar's New menu from opening.
+                  disabled={
+                    narrow ||
+                    expanded ||
+                    !displayedSelection ||
+                    peek ||
+                    chatBeside ||
+                    besideLayout === "two"
+                  }
+                  className={cn(
+                    "ticket-workspace",
+                    expanded && "expanded",
+                    narrowDetail && "narrow-detail",
+                    board && "board-layout",
+                    !displayedSelection && "unselected",
+                  )}
+                  data-narrow={narrow || undefined}
+                  data-chat-beside={chatBeside || undefined}
+                  data-ticket-beside={besideLayout ?? undefined}
+                  data-peek={peek || undefined}
+                  data-pane-arrival={arrival ?? undefined}
+                  data-pane-leaving={leaving?.pane}
+                  groupRef={groupRef}
+                  defaultLayout={
+                    splitMode === "inbox"
+                      ? inboxSplit.defaultLayout
+                      : splitMode === "board"
+                        ? (boardSplit.defaultLayout ?? BOARD_SPLIT)
+                        : splitMode === "flow"
+                          ? flowSplit.defaultLayout
+                          : splitMode === "plan"
+                            ? planSplit.defaultLayout
+                            : listSplit.defaultLayout
+                  }
+                  onLayoutChanged={(layout, meta) => {
+                    const current = activeSplit.current;
+                    // Only real drag resizes persist a split width; full-width modes
+                    // and mode transitions must not overwrite another mode's default.
+                    if (meta.isUserInteraction && !besideOpen) {
+                      splitLayouts.current[current] =
+                        meta.requestedLayout ?? layout;
+                      (current === "inbox"
+                        ? inboxSplit
+                        : current === "board"
+                          ? boardSplit
+                          : current === "flow"
+                            ? flowSplit
+                            : current === "plan"
+                              ? planSplit
+                              : listSplit
+                      ).onLayoutChanged(layout, meta);
+                    }
+                  }}
+                  hidden={hidden}
+                >
+                  <ResizablePanel
+                    id="list"
+                    panelRef={listPanelRef}
+                    minSize={inboxMode ? 360 : 300}
+                    maxSize={
+                      !inboxMode &&
+                      !board &&
+                      !dependenciesOpen &&
+                      selected &&
+                      !narrow &&
+                      !expanded
+                        ? 480
+                        : undefined
+                    }
+                    defaultSize={
+                      splitMode === "flow" ? undefined : LIST_WIDTH[splitMode]
+                    }
+                  >
+                    <div style={{ display: "contents" }}>
+                      {inbox ??
+                        (overviewPlan ? (
+                          <PlanOverview
+                            key={overviewPlan.id}
+                            plan={overviewPlan}
+                            plans={workspace.plans}
+                            state={planState}
+                            work={overviewWork}
+                            projects={workspace.projects}
+                            paneRef={listRef}
+                            activityVisible={
+                              !expanded && !(narrow && narrowDetail)
+                            }
+                            onActivitySeen={reportPlanActivity}
+                            header={besideList ? planHeader : null}
+                            narrow={overviewNarrow}
+                            onScroll={workspace.rememberOverview}
+                            selected={selected ?? activePlanTicketRef}
+                            onOpen={(reference, trigger, options) => {
+                              overviewTrigger.current = trigger
+                                ? { reference, element: trigger }
+                                : null;
+                              openTicketFromPlan(reference, options);
+                            }}
+                          />
+                        ) : (
+                          <>
+                            {dependenciesOpen && (
+                              <div
+                                className="plan-flow-pane"
+                                data-beside={besideList || undefined}
+                              >
+                                {besideList && planHeader}
+                                <PlanFlow
+                                  key={`flow:${scopedPlan.id}`}
+                                  id={scopedPlan.id}
+                                  revision={workspace.revision}
+                                  active={!hidden}
+                                  openTicket={selected}
+                                  readPlace={workspace.flowPlace}
+                                  onPlaceChange={workspace.rememberFlow}
+                                  emptyPlan={
+                                    planState.view && (
+                                      <PlanEmptyState
+                                        view={planState.view}
+                                        onAdd={() => planState.setAdding(true)}
+                                      />
+                                    )
+                                  }
+                                  onOpen={(reference) => {
+                                    workspace.open(reference);
+                                    setNarrowDetail(true);
+                                    focusPane.current = "detail";
+                                  }}
+                                />
+                              </div>
+                            )}
+                            <TicketListPane
+                              // Kept mounted under the Flow: Board scroll and drafts survive it.
+                              hidden={Boolean(dependenciesOpen)}
+                              visible={
+                                !hidden &&
+                                !dependenciesOpen &&
+                                !expanded &&
+                                !narrowTicket
                               }
+                              workspace={workspace}
+                              bulk={bulk}
+                              listRef={listRef}
+                              planState={planState}
+                              projectNotice={projectNotice}
+                              {...(scopedPlan && { filtersMenu })}
+                              planHeader={
+                                besideList && !dependenciesOpen
+                                  ? planHeader
+                                  : null
+                              }
+                              onCreate={onCreate}
                               onOpen={(reference) => {
-                                workspace.open(reference);
+                                if (workspace.layout === "board")
+                                  boardScrollLeft.current =
+                                    listRef.current?.querySelector(
+                                      ".ticket-board",
+                                    )?.scrollLeft ?? 0;
+                                setSelected(reference);
                                 setNarrowDetail(true);
-                                focusPane.current = "detail";
+                                if (narrow) focusPane.current = "detail";
+                                // The Open tickets preference: a ticket opened from the list may
+                                // take the full width. Narrow windows already show it that way.
+                                else if (!board && openTickets === "expanded") {
+                                  setExpanded(true);
+                                  focusPane.current = "detail";
+                                }
                               }}
                             />
-                          </div>
-                        )}
-                        <TicketListPane
-                          // Kept mounted under the Flow: Board scroll and drafts survive it.
-                          hidden={Boolean(dependenciesOpen)}
-                          visible={
-                            !hidden &&
-                            !dependenciesOpen &&
-                            !expanded &&
-                            !narrowTicket
-                          }
-                          workspace={workspace}
-                          bulk={bulk}
-                          listRef={listRef}
-                          planState={planState}
-                          projectNotice={projectNotice}
-                          {...(scopedPlan && { filtersMenu })}
-                          planHeader={
-                            besideList && !dependenciesOpen ? planHeader : null
-                          }
-                          onCreate={onCreate}
-                          onOpen={(reference) => {
-                            if (workspace.layout === "board")
-                              boardScrollLeft.current =
-                                listRef.current?.querySelector(".ticket-board")
-                                  ?.scrollLeft ?? 0;
-                            setSelected(reference);
-                            setNarrowDetail(true);
-                            if (narrow) focusPane.current = "detail";
-                            // The Open tickets preference: a ticket opened from the list may
-                            // take the full width. Narrow windows already show it that way.
-                            else if (!board && openTickets === "expanded") {
-                              setExpanded(true);
-                              focusPane.current = "detail";
-                            }
-                          }}
-                        />
-                      </>
-                    ))}
-                </div>
-              </ResizablePanel>
-              <ResizableHandle
-                overlay
-                className="split-handle"
-                aria-label="Resize ticket list"
-              />
-              <ResizablePanel
-                id="detail"
-                panelRef={detailPanelRef}
-                minSize={besideOpen ? 440 : 520}
-                // The panel library makes its content box `overflow: auto` with an
-                // auto height, so a percentage-height child never gets a bound and the
-                // wheel scrolls nothing. Bound it here; `.detail-scroll` is the scroller.
-                style={DETAIL_PANEL_STYLE}
-              >
-                {/* In the Inbox the Chat stays in this one place whether or not a
+                          </>
+                        ))}
+                    </div>
+                  </ResizablePanel>
+                  <ResizableHandle
+                    overlay
+                    className="split-handle"
+                    aria-label="Resize ticket list"
+                  />
+                  <ResizablePanel
+                    id="detail"
+                    panelRef={detailPanelRef}
+                    minSize={besideOpen ? 440 : 520}
+                    // The panel library makes its content box `overflow: auto` with an
+                    // auto height, so a percentage-height child never gets a bound and the
+                    // wheel scrolls nothing. Bound it here; `.detail-scroll` is the scroller.
+                    style={DETAIL_PANEL_STYLE}
+                  >
+                    {/* In the Inbox the Chat stays in this one place whether or not a
                 ticket is beside it (the list steps aside), so its scroll,
                 sub-agent views and pending state never reset. Elsewhere the
                 ticket is the panel's only child, which bounds its scroller. */}
-                {inboxMode ? (
-                  <div
-                    className="inbox-detail"
-                    data-beside={
-                      chatBeside
-                        ? narrow || expanded
-                          ? "stacked"
-                          : "split"
-                        : undefined
-                    }
-                  >
-                    {inboxChat}
-                    {detailPane}
-                  </div>
-                ) : (
-                  <OpenTicketBeside.Provider
-                    value={
-                      canOpenBeside && selected
-                        ? (reference) =>
-                            reference === selected
-                              ? undefined
-                              : setBesideTicket(reference)
-                        : null
-                    }
-                  >
-                    {detailPane}
-                  </OpenTicketBeside.Provider>
-                )}
-              </ResizablePanel>
-              {besideOpen && besideTicket && (
-                <>
-                  <ResizableHandle overlay aria-label="Resize opened ticket" />
-                  <ResizablePanel
-                    id="beside"
-                    minSize={440}
-                    style={DETAIL_PANEL_STYLE}
-                  >
-                    <StatusLineRegion>
-                      <TicketDetails
-                        key={besideTicket}
-                        besidePane
-                        selected={besideTicket}
-                        mention={null}
-                        expanded={false}
-                        onExpand={() => {
-                          // The ticket takes the whole detail, as Expand does.
-                          const reference = besideTicket;
-                          setBesideTicket(null);
-                          workspace.open(reference);
-                          setExpanded(true);
-                          focusPane.current = "detail";
-                        }}
-                        onReturn={() => setBesideTicket(null)}
-                        setSelected={(reference) => setBesideTicket(reference)}
-                        opened={[besideTicket]}
-                        onMentionReady={() => {}}
-                        onClearMention={() => {}}
-                        projects={workspace.projects}
-                        plans={workspace.plans}
-                        position={besidePosition}
-                        outsideResults={besideOutsideResults}
-                        readReviewQueue={workspace.readReviewQueue}
-                        returnLabel={workspace.scopeName}
-                        backTo={selected ?? ""}
-                      />
-                    </StatusLineRegion>
+                    {inboxMode ? (
+                      <div
+                        className="inbox-detail"
+                        data-beside={
+                          chatBeside
+                            ? narrow || expanded
+                              ? "stacked"
+                              : "split"
+                            : undefined
+                        }
+                      >
+                        {inboxChat}
+                        {detailPane}
+                      </div>
+                    ) : (
+                      <OpenTicketBeside.Provider
+                        value={
+                          canOpenBeside && selected
+                            ? (reference) =>
+                                reference === selected
+                                  ? undefined
+                                  : setBesideTicket(reference)
+                            : null
+                        }
+                      >
+                        {detailPane}
+                      </OpenTicketBeside.Provider>
+                    )}
                   </ResizablePanel>
-                </>
-              )}
-            </ResizablePanelGroup>
-          </AttachmentOpenInPane.Provider>
-        </MainObjectAttachmentOpenerContext.Provider>
+                  {besideOpen && besideTicket && (
+                    <>
+                      <ResizableHandle
+                        overlay
+                        aria-label="Resize opened ticket"
+                      />
+                      <ResizablePanel
+                        id="beside"
+                        minSize={440}
+                        style={DETAIL_PANEL_STYLE}
+                      >
+                        <StatusLineRegion>
+                          <TicketDetails
+                            key={besideTicket}
+                            besidePane
+                            selected={besideTicket}
+                            mention={null}
+                            expanded={false}
+                            onExpand={() => {
+                              // The ticket takes the whole detail, as Expand does.
+                              const reference = besideTicket;
+                              setBesideTicket(null);
+                              workspace.open(reference);
+                              setExpanded(true);
+                              focusPane.current = "detail";
+                            }}
+                            onReturn={() => setBesideTicket(null)}
+                            setSelected={(reference) =>
+                              setBesideTicket(reference)
+                            }
+                            opened={[besideTicket]}
+                            onMentionReady={() => {}}
+                            onClearMention={() => {}}
+                            projects={workspace.projects}
+                            plans={workspace.plans}
+                            position={besidePosition}
+                            outsideResults={besideOutsideResults}
+                            readReviewQueue={workspace.readReviewQueue}
+                            returnLabel={workspace.scopeName}
+                            backTo={selected ?? ""}
+                          />
+                        </StatusLineRegion>
+                      </ResizablePanel>
+                    </>
+                  )}
+                </ResizablePanelGroup>
+              </AttachmentOpenInPane.Provider>
+            </MainObjectAttachmentOpenerContext.Provider>
           </PlanNavigation.Provider>
         </TicketNavigation.Provider>
         {planMainObjectActive &&
@@ -1388,13 +1415,15 @@ export function TicketWorkspaceView({
               }
               activeDocumentId={activePlanDocumentId}
             >
-              {planMainObjectActive && scopedPlan && planTabStore ? (
-                <WebLinkNavigationProvider onOpenInApp={openPlanBrowserUrlInTabs}>
-                  {planWorkspaceContent}
-                </WebLinkNavigationProvider>
-              ) : (
-                planWorkspaceContent
-              )}
+              <WebLinkNavigationProvider
+                onOpenInApp={
+                  planMainObjectActive && scopedPlan && planTabStore
+                    ? openPlanBrowserUrlInTabs
+                    : null
+                }
+              >
+                {planWorkspaceContent}
+              </WebLinkNavigationProvider>
             </MainObjectDocumentNavigationProvider>
           </MainObjectOwnerKeyContext.Provider>
         </div>

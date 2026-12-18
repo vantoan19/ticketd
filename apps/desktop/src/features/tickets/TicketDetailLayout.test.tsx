@@ -1003,7 +1003,12 @@ test("Files shows one preview row before and after crossing the rail breakpoint"
       .map((card) => card.getAttribute("aria-label"));
   await within(filesList).findByRole("button", { name: "report.txt" });
   expect(names()).toEqual(["report.txt", "logs.txt"]);
-  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Expand ticket" }),
+  );
   resizePane(1100);
   expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   const section = within(screen.getByRole("region", { name: "Files 5" }));

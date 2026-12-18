@@ -70,9 +70,13 @@ function WorkspaceEntityCardView({
             variant="ghost"
             size="compact-caption"
             aria-label={`Open ${reference}`}
-            onClick={(event) =>
-              open?.(reference, { promote: isPromoteClick(event) })
-            }
+            onClick={(event) => {
+              if (isPromoteClick(event)) {
+                open?.(reference, { promote: true });
+              } else {
+                open?.(reference);
+              }
+            }}
           >
             <span>Open</span>
             <span aria-hidden="true">▸</span>

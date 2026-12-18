@@ -219,9 +219,8 @@ test("Go through all steps across tickets, including reuse of one attachment", a
 
   await user.click(viewer.getByRole("button", { name: "Open ticket" }));
   expect(
-    await screen.findByRole("button", { name: "Close ticket details" }),
+    await screen.findByRole("button", { name: "Open T-1 as main view" }),
   ).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "T-1" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(invoke).toHaveBeenCalledWith(
     "show_ticket",

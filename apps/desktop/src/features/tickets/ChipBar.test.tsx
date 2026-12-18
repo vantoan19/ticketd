@@ -138,7 +138,7 @@ test("the compact pane keeps Copy, position, and navigation in the header", asyn
     "Back to All tickets",
     "Previous ticket",
     "Next ticket",
-    "Close ticket details",
+    "Ticket actions",
   ])
     expect(within(header).getByRole("button", { name })).toBeTruthy();
   fireEvent.keyDown(
@@ -151,6 +151,9 @@ test("the compact pane keeps Copy, position, and navigation in the header", asyn
   expect(within(menu).getByText("2 of 11 in progress")).toBeTruthy();
   expect(
     within(menu).getByRole("menuitem", { name: "Copy reference" }),
+  ).toBeTruthy();
+  expect(
+    within(menu).getByRole("menuitem", { name: "Close ticket details" }),
   ).toBeTruthy();
 });
 

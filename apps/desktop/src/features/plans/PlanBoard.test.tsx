@@ -402,7 +402,13 @@ test("Plan ticket details retain their draft and return to the same Board positi
     "value",
     "Keep my Plan ticket draft",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  await settle();
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Close ticket details" }),
+  );
   await settle();
   expect(board.scrollLeft).toBe(420);
   expect(document.activeElement).toBe(card);
@@ -426,7 +432,13 @@ async function openTitleEditor() {
   return screen.getByRole("textbox", { name: "Title" });
 }
 async function returnToBoard() {
-  fireEvent.click(screen.getByRole("button", { name: "Show beside the list" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  await settle();
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Show beside the list" }),
+  );
   await settle();
 }
 async function openPlan(name = "Launch") {

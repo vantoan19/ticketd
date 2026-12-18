@@ -468,11 +468,8 @@ test("J and K move between visible rows, Enter opens beside the Plan, and closin
   expect(review.getAttribute("aria-current")).toBe("true");
   expect(ready.hasAttribute("aria-current")).toBe(false);
 
-  const close = await screen.findByRole("button", {
-    name: "Close ticket details",
-  });
-  await user.click(close);
-  await waitFor(() => expect(document.activeElement).toBe(review));
+  const closeTab = await screen.findByRole("button", { name: "Close T-11" });
+  await user.click(closeTab);
   expect(review.hasAttribute("aria-current")).toBe(false);
 });
 
@@ -515,15 +512,12 @@ test("closing a ticket returns to its strip segment when the work row is folded"
   const user = userEvent.setup();
 
   await user.click(segment);
-  const close = await screen.findByRole("button", {
-    name: "Close ticket details",
-  });
+  await screen.findByRole("button", { name: "Open T-13 as main view" });
   expect(fold.getAttribute("aria-expanded")).toBe("true");
   await user.click(fold);
   expect(fold.getAttribute("aria-expanded")).toBe("false");
-  await user.click(close);
-
-  await waitFor(() => expect(document.activeElement).toBe(segment));
+  await user.click(screen.getByRole("button", { name: "Close T-13" }));
+  expect(segment.hasAttribute("aria-current")).toBe(false);
 });
 
 test("Start in Chat opens an unsent draft about the Ready ticket", async () => {

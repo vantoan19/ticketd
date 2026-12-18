@@ -179,7 +179,12 @@ export function TicketDetails({
   const detailsId = useId();
   const detailsToggleRef = useRef<HTMLButtonElement>(null);
   const ticketMainActive =
-    !embedded && !hidden && !besidePane && selected !== null;
+    !embedded &&
+    !hidden &&
+    !besidePane &&
+    !peek &&
+    !(returnLabel === "Inbox" && Boolean(backTo)) &&
+    selected !== null;
   const mainTabs = useMainObjectTabs();
   const panelState = useMainObjectPanelState(mainTabs);
   const ticketTabStore = useMemo(
@@ -460,7 +465,7 @@ export function TicketDetails({
           data-beside-pane={besidePane || undefined}
           data-empty={selected === null || undefined}
           aria-labelledby={headingId}
-          inert={tabsExpanded || undefined}
+          inert={leaving || tabsExpanded || undefined}
         >
           <TicketAgentSession
             selected={selected}
@@ -645,13 +650,15 @@ export function TicketDetails({
               openDocument={ticketMainActive ? openDocumentInTabs : null}
               activeDocumentId={activeTicketDocumentId}
             >
-              {ticketMainActive && selected && ticketTabStore ? (
-                <WebLinkNavigationProvider onOpenInApp={openBrowserUrlInTabs}>
-                  {workspaceContent}
-                </WebLinkNavigationProvider>
-              ) : (
-                workspaceContent
-              )}
+              <WebLinkNavigationProvider
+                onOpenInApp={
+                  ticketMainActive && selected && ticketTabStore
+                    ? openBrowserUrlInTabs
+                    : null
+                }
+              >
+                {workspaceContent}
+              </WebLinkNavigationProvider>
             </MainObjectDocumentNavigationProvider>
           </PlanNavigation.Provider>
         </MainObjectOwnerKeyContext.Provider>

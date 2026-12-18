@@ -134,8 +134,11 @@ export const terminalClient: TerminalClient = {
       onEvent: createEventChannel(onEvent),
     });
   },
-  list(owner = null) {
-    return invoke<TerminalInfo[]>("terminal_list", { owner });
+  async list(owner = null) {
+    const items = await invoke<TerminalInfo[] | undefined>("terminal_list", {
+      owner,
+    });
+    return Array.isArray(items) ? items : [];
   },
   setHidden(id, hidden) {
     return invoke<TerminalInfo>("terminal_set_hidden", { id, hidden });

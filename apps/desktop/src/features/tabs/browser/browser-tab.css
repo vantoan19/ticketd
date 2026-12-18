@@ -30,12 +30,13 @@
   background: var(--recessed);
   display: flex;
   align-items: center;
-  transition: box-shadow var(--dur-1) var(--ease-out);
+  transition: outline-color var(--dur-1) var(--ease-out);
 }
 
 .browser-url:focus-within {
   background: var(--surface);
-  box-shadow: 0 0 0 2px var(--ring);
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
 }
 
 .browser-url-display {

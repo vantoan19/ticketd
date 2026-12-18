@@ -173,10 +173,16 @@ export function bridgeDefault(
     case "list_sources": // no built-in connector unless a test supplies one
     case "terminal_list":
     case "terminal_running_for_owner":
+    case "terminal_running_in_folder":
       return [];
+    case "terminal_settings":
+      return { default_folder: null };
     case "terminal_close_owner":
+    case "terminal_close_in_folder":
     case "browser_close_owner_tabs":
       return 0;
+    case "browser_is_supported":
+      return true;
     case "preview_chat_workflow_guide":
       return {
         guide: null,

@@ -180,8 +180,12 @@ export const WebLinkNavigation = createContext<WebLinkNavigationValue>(
 );
 
 export interface WebLinkNavigationProviderProps {
-  /** Opens a web URL as a Browser tab inside the current main object's Tabs panel. */
-  onOpenInApp: (url: string) => void | Promise<void>;
+  /**
+   * Opens a web URL as a Browser tab inside the current main object's Tabs
+   * panel. Pass `null` or `undefined` when the main object is inactive so the
+   * provider stays mounted without resetting child state.
+   */
+  onOpenInApp?: ((url: string) => void | Promise<void>) | null | undefined;
   /** Optional override for opening external links (defaults to `browserClient.openExternalUrl`). */
   onOpenExternal?: (url: string) => void | Promise<void>;
   /** Optional platform override (defaults to `useBrowserSupported()`). */
@@ -210,12 +214,15 @@ export function WebLinkNavigationProvider({
   isAgentContext = false,
   children,
 }: WebLinkNavigationProviderProps) {
+  const hasMainObject = Boolean(onOpenInApp);
   const client = useBrowserClient();
   const detectedSupported = useBrowserSupported(
     client,
-    browserSupportedOverride === undefined,
+    hasMainObject && browserSupportedOverride === undefined,
   );
-  const browserSupported = browserSupportedOverride ?? detectedSupported;
+  const browserSupported = hasMainObject
+    ? (browserSupportedOverride ?? detectedSupported)
+    : false;
   const [pending, setPending] = useState<PendingChoice | null>(null);
 
   const openExternal = useCallback(
@@ -233,7 +240,7 @@ export function WebLinkNavigationProvider({
   const openInApp = useCallback(
     (url: string, onError?: (reason: unknown) => void) => {
       if (!isHttpWebUrl(url)) return;
-      if (!browserSupported) {
+      if (!browserSupported || !onOpenInApp) {
         openExternal(url, onError);
         return;
       }
@@ -254,7 +261,7 @@ export function WebLinkNavigationProvider({
         isAgentMessage,
         browserSupported,
         preference: loadPreferences().browserOpenLinks,
-        hasMainObject: true,
+        hasMainObject,
       });
 
       if (action === "ignore") return action;
@@ -277,7 +284,7 @@ export function WebLinkNavigationProvider({
       setPending({ url, anchor, onError: options?.onError });
       return "ask";
     },
-    [browserSupported, isAgentContext, openExternal, openInApp],
+    [browserSupported, hasMainObject, isAgentContext, openExternal, openInApp],
   );
 
   const handleChoose = useCallback(
@@ -299,28 +306,36 @@ export function WebLinkNavigationProvider({
 
   const value = useMemo<WebLinkNavigationValue>(
     () => ({
-      hasMainObject: true,
+      hasMainObject,
       browserSupported,
       isAgentContext,
       openWebLink,
       openInApp,
       openExternal,
     }),
-    [browserSupported, isAgentContext, openExternal, openInApp, openWebLink],
+    [
+      browserSupported,
+      hasMainObject,
+      isAgentContext,
+      openExternal,
+      openInApp,
+      openWebLink,
+    ],
   );
 
-  const menu = pending
-    ? createElement(WebLinkChoiceMenu, {
-        open: true,
-        url: pending.url,
-        host: formatWebLinkHost(pending.url),
-        anchor: pending.anchor,
-        onOpenChange: (nextOpen: boolean) => {
-          if (!nextOpen) setPending(null);
-        },
-        onChoose: handleChoose,
-      })
-    : null;
+  const menu =
+    hasMainObject && pending
+      ? createElement(WebLinkChoiceMenu, {
+          open: true,
+          url: pending.url,
+          host: formatWebLinkHost(pending.url),
+          anchor: pending.anchor,
+          onOpenChange: (nextOpen: boolean) => {
+            if (!nextOpen) setPending(null);
+          },
+          onChoose: handleChoose,
+        })
+      : null;
 
   return createElement(
     WebLinkNavigation.Provider,

@@ -179,6 +179,7 @@ export function TicketHeader({
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const afterMenuClose = useRef<(() => void) | null>(null);
   const openCommand = useContext(TicketCommandContext);
   const followReference = ticket && !ticket.trashed ? ticket.reference : null;
   const follow = useFollow(followReference, true);
@@ -414,9 +415,9 @@ export function TicketHeader({
         }
         actions={
           <>
-            {ticket && (
+            {selected && (
               <div className="ticket-personal-actions">
-                {showPosition && (
+                {ticket && showPosition && (
                   <div
                     ref={listPosition}
                     className="list-position"
@@ -482,7 +483,7 @@ export function TicketHeader({
                     )}
                   </div>
                 )}
-                {showPosition && !compact && (
+                {ticket && showPosition && !compact && (
                   <span className="ticket-header-divider" aria-hidden="true" />
                 )}
                 <DropdownMenu>
@@ -490,161 +491,204 @@ export function TicketHeader({
                     <IconButton
                       ref={actionsTrigger}
                       label="Ticket actions"
-                      disabled={trash.pending}
+                      disabled={Boolean(ticket) && trash.pending}
                     >
                       <MoreHorizontal />
                     </IconButton>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="end"
-                    className="w-64 max-w-(--radix-dropdown-menu-content-available-width)"
+                    className={
+                      ticket
+                        ? "w-64 max-w-(--radix-dropdown-menu-content-available-width)"
+                        : undefined
+                    }
+                    onCloseAutoFocus={(event) => {
+                      const run = afterMenuClose.current;
+                      if (run) {
+                        afterMenuClose.current = null;
+                        event.preventDefault();
+                        run();
+                      }
+                    }}
                   >
-                    {ticket.updated_at && (
-                      <DropdownMenuLabel>
-                        <Tooltip content={formatDateTime(ticket.updated_at)}>
-                          <time dateTime={ticket.updated_at}>
-                            Updated {relativeDateTime(ticket.updated_at, now)}
-                          </time>
-                        </Tooltip>
-                      </DropdownMenuLabel>
-                    )}
-                    {narrow && showPosition && (
-                      <DropdownMenuLabel aria-label={positionReason}>
-                        {positionText}
-                        {positionReason && <> · {positionReason}</>}
-                      </DropdownMenuLabel>
-                    )}
-                    <DropdownMenuGroup>
-                      <CopyReferenceRow
-                        onSelect={() =>
-                          void copyFromMenu("Reference", ticket.reference)
-                        }
-                      />
-                      {sourceURL && (
-                        <DropdownMenuItem
-                          onSelect={() => void copyFromMenu("Link", sourceURL)}
-                        >
-                          <Link2 aria-hidden="true" />
-                          Copy link
-                        </DropdownMenuItem>
-                      )}
-                      <DropdownMenuItem
-                        onSelect={() =>
-                          void copyFromMenu(
-                            "Markdown",
-                            ticketExportMarkdown(ticket.reference),
-                          )
-                        }
-                      >
-                        <FileText aria-hidden="true" />
-                        Copy as Markdown
-                      </DropdownMenuItem>
-                      <CopyForAgentRow
-                        command={agentCommand}
-                        onSelect={() =>
-                          void copyFromMenu("Context command", agentCommand)
-                        }
-                      />
-                    </DropdownMenuGroup>
-                    <DropdownMenuSeparator />
-                    {(!ticket.trashed || Boolean(chatAbout)) && (
+                    {ticket && (
                       <>
+                        {ticket.updated_at && (
+                          <DropdownMenuLabel>
+                            <Tooltip
+                              content={formatDateTime(ticket.updated_at)}
+                            >
+                              <time dateTime={ticket.updated_at}>
+                                Updated{" "}
+                                {relativeDateTime(ticket.updated_at, now)}
+                              </time>
+                            </Tooltip>
+                          </DropdownMenuLabel>
+                        )}
+                        {narrow && showPosition && (
+                          <DropdownMenuLabel aria-label={positionReason}>
+                            {positionText}
+                            {positionReason && <> · {positionReason}</>}
+                          </DropdownMenuLabel>
+                        )}
                         <DropdownMenuGroup>
-                          {!ticket.trashed && (
-                            <>
-                              <DropdownMenuItem
-                                className="items-start"
-                                aria-label={
-                                  follow.following ? "Unfollow" : "Follow"
-                                }
-                                aria-keyshortcuts={ariaKeyShortcuts(
-                                  "ticket-follow",
-                                )}
-                                aria-description="Updates and approvals reach your Inbox"
-                                disabled={follow.blocked}
-                                onSelect={() => void follow.toggle()}
-                              >
-                                {follow.following ? (
-                                  <EyeOff aria-hidden="true" />
-                                ) : (
-                                  <Eye aria-hidden="true" />
-                                )}
-                                <span className="flex min-w-0 flex-col">
-                                  {follow.following ? "Unfollow" : "Follow"}
-                                  <span className="text-xs/4 text-muted-foreground">
-                                    Updates and approvals reach your Inbox
-                                  </span>
-                                </span>
-                                <DropdownMenuShortcut>
-                                  {shortcutLabel("ticket-follow")}
-                                </DropdownMenuShortcut>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                aria-label="Remind me…"
-                                aria-keyshortcuts={
-                                  remindKey
-                                    ? ariaKeyShortcuts("ticket-reminder")
-                                    : undefined
-                                }
-                                onSelect={openReminder}
-                              >
-                                <Bell aria-hidden="true" />
-                                Remind me…
-                                {remindKey && (
-                                  <DropdownMenuShortcut>
-                                    {shortcutLabel("ticket-reminder")}
-                                  </DropdownMenuShortcut>
-                                )}
-                              </DropdownMenuItem>
-                            </>
+                          <CopyReferenceRow
+                            onSelect={() =>
+                              void copyFromMenu("Reference", ticket.reference)
+                            }
+                          />
+                          {sourceURL && (
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                void copyFromMenu("Link", sourceURL)
+                              }
+                            >
+                              <Link2 aria-hidden="true" />
+                              Copy link
+                            </DropdownMenuItem>
                           )}
-                          {chatAbout && <ChatAboutRow onSelect={chatAbout} />}
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              void copyFromMenu(
+                                "Markdown",
+                                ticketExportMarkdown(ticket.reference),
+                              )
+                            }
+                          >
+                            <FileText aria-hidden="true" />
+                            Copy as Markdown
+                          </DropdownMenuItem>
+                          <CopyForAgentRow
+                            command={agentCommand}
+                            onSelect={() =>
+                              void copyFromMenu("Context command", agentCommand)
+                            }
+                          />
+                        </DropdownMenuGroup>
+                        <DropdownMenuSeparator />
+                        {(!ticket.trashed || Boolean(chatAbout)) && (
+                          <>
+                            <DropdownMenuGroup>
+                              {!ticket.trashed && (
+                                <>
+                                  <DropdownMenuItem
+                                    className="items-start"
+                                    aria-label={
+                                      follow.following ? "Unfollow" : "Follow"
+                                    }
+                                    aria-keyshortcuts={ariaKeyShortcuts(
+                                      "ticket-follow",
+                                    )}
+                                    aria-description="Updates and approvals reach your Inbox"
+                                    disabled={follow.blocked}
+                                    onSelect={() => void follow.toggle()}
+                                  >
+                                    {follow.following ? (
+                                      <EyeOff aria-hidden="true" />
+                                    ) : (
+                                      <Eye aria-hidden="true" />
+                                    )}
+                                    <span className="flex min-w-0 flex-col">
+                                      {follow.following ? "Unfollow" : "Follow"}
+                                      <span className="text-xs/4 text-muted-foreground">
+                                        Updates and approvals reach your Inbox
+                                      </span>
+                                    </span>
+                                    <DropdownMenuShortcut>
+                                      {shortcutLabel("ticket-follow")}
+                                    </DropdownMenuShortcut>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    aria-label="Remind me…"
+                                    aria-keyshortcuts={
+                                      remindKey
+                                        ? ariaKeyShortcuts("ticket-reminder")
+                                        : undefined
+                                    }
+                                    onSelect={openReminder}
+                                  >
+                                    <Bell aria-hidden="true" />
+                                    Remind me…
+                                    {remindKey && (
+                                      <DropdownMenuShortcut>
+                                        {shortcutLabel("ticket-reminder")}
+                                      </DropdownMenuShortcut>
+                                    )}
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+                              {chatAbout && (
+                                <ChatAboutRow onSelect={chatAbout} />
+                              )}
+                            </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
+                          </>
+                        )}
+                        <DropdownMenuGroup>
+                          {!ticket.trashed && onOpenGraph && (
+                            <OpenInGraphRow onSelect={onOpenGraph} />
+                          )}
+                          <DropdownMenuItem
+                            onSelect={() => setHistoryOpen(true)}
+                          >
+                            <History aria-hidden="true" />
+                            History…
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={exporter.busy}
+                            onSelect={() => void exporter.run()}
+                          >
+                            <Download aria-hidden="true" />
+                            Export Markdown with files…
+                          </DropdownMenuItem>
+                          {/* Only once a source that publishes is set up: without one
+                    there is nothing to publish to, so nothing is offered. */}
+                          {!ticket.source && target && (
+                            <PublishRow
+                              providerName={
+                                preview?.provider_name ?? target.name
+                              }
+                              preview={preview}
+                              onSelect={() => setPublishing(true)}
+                            />
+                          )}
+                          {!ticket.trashed && (
+                            <DropdownMenuItem
+                              onSelect={() => setDuplicateOpen(true)}
+                            >
+                              <StatusIcon
+                                status="Duplicate"
+                                decorative
+                                size={14}
+                              />
+                              Mark as duplicate…
+                            </DropdownMenuItem>
+                          )}
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator />
                       </>
                     )}
                     <DropdownMenuGroup>
-                      {!ticket.trashed && onOpenGraph && (
-                        <OpenInGraphRow onSelect={onOpenGraph} />
-                      )}
-                      <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
-                        <History aria-hidden="true" />
-                        History…
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={exporter.busy}
-                        onSelect={() => void exporter.run()}
-                      >
-                        <Download aria-hidden="true" />
-                        Export Markdown with files…
-                      </DropdownMenuItem>
-                      {/* Only once a source that publishes is set up: without one
-                    there is nothing to publish to, so nothing is offered. */}
-                      {!ticket.source && target && (
-                        <PublishRow
-                          providerName={preview?.provider_name ?? target.name}
-                          preview={preview}
-                          onSelect={() => setPublishing(true)}
-                        />
-                      )}
-                      {!ticket.trashed && (
-                        <DropdownMenuItem
-                          onSelect={() => setDuplicateOpen(true)}
-                        >
-                          <StatusIcon status="Duplicate" decorative size={14} />
-                          Mark as duplicate…
-                        </DropdownMenuItem>
-                      )}
-                    </DropdownMenuGroup>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuGroup>
                       {expanded ? (
-                        <DropdownMenuItem onSelect={onReturn}>
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            afterMenuClose.current = () => {};
+                            onReturn();
+                          }}
+                        >
                           <Minimize2 aria-hidden="true" />
                           Show beside the list
                         </DropdownMenuItem>
                       ) : (
-                        <DropdownMenuItem onSelect={onExpand}>
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            afterMenuClose.current = () => {
+                              document.getElementById(headingId)?.focus();
+                            };
+                            onExpand();
+                          }}
+                        >
                           <Maximize2 aria-hidden="true" />
                           Expand ticket
                         </DropdownMenuItem>
@@ -652,7 +696,10 @@ export function TicketHeader({
                       {!embedded && (
                         <DropdownMenuItem
                           aria-keyshortcuts="Escape"
-                          onSelect={onClose}
+                          onSelect={() => {
+                            afterMenuClose.current = () => {};
+                            onClose();
+                          }}
                         >
                           <X aria-hidden="true" />
                           Close ticket details
@@ -660,56 +707,26 @@ export function TicketHeader({
                         </DropdownMenuItem>
                       )}
                     </DropdownMenuGroup>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuGroup>
-                      <TrashRow
-                        trashed={ticket.trashed}
-                        onSelect={() =>
-                          void trash.setTrashed(
-                            ticket.reference,
-                            !ticket.trashed,
-                          )
-                        }
-                      />
-                    </DropdownMenuGroup>
+                    {ticket && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                          <TrashRow
+                            trashed={ticket.trashed}
+                            onSelect={() =>
+                              void trash.setTrashed(
+                                ticket.reference,
+                                !ticket.trashed,
+                              )
+                            }
+                          />
+                        </DropdownMenuGroup>
+                      </>
+                    )}
                   </DropdownMenuContent>
                 </DropdownMenu>
-                {exporter.ui}
+                {ticket && exporter.ui}
               </div>
-            )}
-            {selected && !ticket && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <IconButton ref={actionsTrigger} label="Ticket actions">
-                    <MoreHorizontal />
-                  </IconButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuGroup>
-                    {expanded ? (
-                      <DropdownMenuItem onSelect={onReturn}>
-                        <Minimize2 aria-hidden="true" />
-                        Show beside the list
-                      </DropdownMenuItem>
-                    ) : (
-                      <DropdownMenuItem onSelect={onExpand}>
-                        <Maximize2 aria-hidden="true" />
-                        Expand ticket
-                      </DropdownMenuItem>
-                    )}
-                    {!embedded && (
-                      <DropdownMenuItem
-                        aria-keyshortcuts="Escape"
-                        onSelect={onClose}
-                      >
-                        <X aria-hidden="true" />
-                        Close ticket details
-                        <DropdownMenuShortcut>Esc</DropdownMenuShortcut>
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
             )}
             {selected && !embedded && onToggleDetails && onToggleTabs && (
               <div className="detail-actions">

@@ -190,6 +190,28 @@ export function openMenu(name: string) {
   fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Enter" });
 }
 
+export async function chooseTicketAction(name: string, scope?: HTMLElement) {
+  const trigger = scope
+    ? within(scope).getByRole("button", { name: "Ticket actions" })
+    : screen.getByRole("button", { name: "Ticket actions" });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  if (vi.isFakeTimers()) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+  const item =
+    screen.queryByRole("menuitem", { name }) ??
+    (await screen.findByRole("menuitem", { name }));
+  fireEvent.click(item);
+  if (vi.isFakeTimers()) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+}
+
 export async function renderBulk(handlers: Record<string, unknown>) {
   vi.useFakeTimers();
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {

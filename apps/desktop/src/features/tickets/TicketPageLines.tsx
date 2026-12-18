@@ -71,9 +71,13 @@ export function TicketParentLine({
           role="link"
           variant="context"
           aria-label={`${parent.reference} ${parent.title}${parent.trashed ? ", in Trash" : ""}`}
-          onClick={(event) =>
-            select(parent.reference, { promote: isPromoteClick(event) })
-          }
+          onClick={(event) => {
+            if (isPromoteClick(event)) {
+              select(parent.reference, { promote: true });
+            } else {
+              select(parent.reference);
+            }
+          }}
         >
           <span aria-hidden="true">↰</span>
           <Reference>{parent.reference}</Reference>

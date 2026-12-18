@@ -227,13 +227,21 @@ function RailRecordRow({
     switch (record.kind) {
       case "ticket":
         if (openTicket) beforeOpenTicket(record.reference);
-        openTicket?.(record.reference, { promote, title: record.reference });
+        if (promote) {
+          openTicket?.(record.reference, { promote: true });
+        } else {
+          openTicket?.(record.reference);
+        }
         return;
       case "project":
         openProject?.(record.id);
         return;
       case "plan":
-        openPlan?.(record.id, { promote, title: record.title });
+        if (promote) {
+          openPlan?.(record.id, { promote: true, title: record.title });
+        } else {
+          openPlan?.(record.id);
+        }
         return;
       case "document":
         // Always open the Document itself — even when the row also displays its source ticket ID.
@@ -259,9 +267,27 @@ function RailRecordRow({
     (activeDocumentId === record.id ||
       activeChatTabKey ===
         chatFileKey({ kind: "document", id: record.id, title: record.title }));
-  const isSelected =
-    (record.kind === "ticket" && record.reference === beside) ||
-    isSelectedDocument;
+  const isSelectedTicket =
+    record.kind === "ticket" &&
+    (record.reference === beside ||
+      activeChatTabKey ===
+        chatFileKey({
+          kind: "record",
+          recordKind: "ticket",
+          id: record.reference,
+          reference: record.reference,
+          title: record.reference,
+        }));
+  const isSelectedPlan =
+    record.kind === "plan" &&
+    activeChatTabKey ===
+      chatFileKey({
+        kind: "record",
+        recordKind: "plan",
+        id: record.id,
+        title: record.title,
+      });
+  const isSelected = isSelectedTicket || isSelectedPlan || isSelectedDocument;
   return (
     <ContextMenuTarget
       label={`${record.kind === "ticket" ? record.reference : record.title} actions`}
@@ -306,7 +332,8 @@ function RailRecordRow({
           className="rail-row-meta"
           data-mono={
             record.kind === "ticket" ||
-            (record.kind === "document" && Boolean(record.origin_ticket?.trim()))
+            (record.kind === "document" &&
+              Boolean(record.origin_ticket?.trim()))
               ? ""
               : undefined
           }

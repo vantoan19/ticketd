@@ -44,6 +44,7 @@ import {
   altBack,
   bridge,
   bulkTicket,
+  chooseTicketAction,
   counted,
   findChatContextTrigger,
   hideSetupChecklist,
@@ -240,7 +241,7 @@ test("refreshes clean content and preserves a draft when saved content changes",
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
     target: { value: "My draft" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  await chooseTicketAction("Expand ticket");
   expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
     "value",
     "My draft",
@@ -398,7 +399,9 @@ test("opens a related ticket outside the filtered list and preserves drafts when
   fireEvent.change(screen.getByRole("textbox", { name: "New update source" }), {
     target: { value: "Unfinished note" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Second" }));
+  fireEvent.click(screen.getByRole("button", { name: "Second" }), {
+    metaKey: true,
+  });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -1325,9 +1328,7 @@ test("moves focus to the visible pane when expanding and returning", async () =>
   });
   const row = screen.getByRole("button", { name: /First/ });
   fireEvent.click(row);
-  const expand = screen.getByRole("button", { name: "Expand ticket" });
-  expand.focus();
-  fireEvent.click(expand);
+  await chooseTicketAction("Expand ticket");
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "T-KQ1" }),
   );
@@ -1390,15 +1391,10 @@ test.each(["split", "expanded", "beside", "narrow"])(
     fireEvent.keyDown(second, { key: "Enter" });
     await act(async () => {});
     if (mode === "expanded" || mode === "beside") {
-      fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
-      if (mode === "beside")
-        fireEvent.click(
-          screen.getByRole("button", { name: "Show beside the list" }),
-        );
+      await chooseTicketAction("Expand ticket");
+      if (mode === "beside") await chooseTicketAction("Show beside the list");
     }
-    const close = screen.getByRole("button", { name: "Close ticket details" });
-    close.focus();
-    fireEvent.click(close);
+    await chooseTicketAction("Close ticket details");
     expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
     expect(document.activeElement).toBe(second);
     expect(second.getAttribute("aria-pressed")).toBe("false");
@@ -1461,20 +1457,29 @@ test("Open beside opens the ticket in a new pane to the right, with the full hea
   expect(header.getByRole("button", { name: "Copy reference" })).toBeTruthy();
   expect(header.getByText("2 of 2 todo")).toBeTruthy();
   expect(header.getByRole("button", { name: "Ticket actions" })).toBeTruthy();
-  expect(header.getByRole("button", { name: "Expand ticket" })).toBeTruthy();
+  fireEvent.keyDown(header.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  expect(screen.getByRole("menuitem", { name: "Expand ticket" })).toBeTruthy();
   expect(
-    header.getByRole("button", { name: "Close ticket details" }),
+    screen.getByRole("menuitem", { name: "Close ticket details" }),
   ).toBeTruthy();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   // It is not a second walk through the list.
   expect(header.queryByRole("button", { name: "Next ticket" })).toBeNull();
 });
 
 test("Back and Close on the new pane close it and leave the ticket being read", async () => {
-  for (const name of [/^Back to T-KQ1/, "Close ticket details"]) {
+  for (const way of ["back", "close"] as const) {
     const { panes } = await openBesideFromChip(null);
-    fireEvent.click(
-      within(panes[1] as HTMLElement).getByRole("button", { name }),
-    );
+    const besidePane = panes[1] as HTMLElement;
+    if (way === "back") {
+      fireEvent.click(
+        within(besidePane).getByRole("button", { name: /^Back to T-KQ1/ }),
+      );
+    } else {
+      await chooseTicketAction("Close ticket details", besidePane);
+    }
     await act(async () => {});
     expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
     expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
@@ -1507,7 +1512,7 @@ test("Open beside works from an expanded ticket and Escape closes only the besid
   });
   fireEvent.click(screen.getByRole("button", { name: /First/ }));
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  await chooseTicketAction("Expand ticket");
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -1575,11 +1580,9 @@ test("closing or switching away from the primary ticket clears besideTicket", as
   fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
   await act(async () => {});
   expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
-  fireEvent.click(
-    within(document.querySelector("#detail") as HTMLElement).getByRole(
-      "button",
-      { name: "Close ticket details" },
-    ),
+  await chooseTicketAction(
+    "Close ticket details",
+    document.querySelector("#detail") as HTMLElement,
   );
   await act(async () => {});
   expect(document.querySelector("#beside")).toBeNull();
@@ -1658,7 +1661,7 @@ test("closing after Next restores focus to the current ticket rather than the or
     "value",
     "Second",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  await chooseTicketAction("Close ticket details");
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: /Second/ }),
   );
@@ -1684,7 +1687,7 @@ test("closing details falls back to the list heading when the ticket has left th
   expect(screen.getByRole("button", { name: /Second/ })).toBeTruthy();
   fireEvent.click(screen.getByRole("heading", { name: "All tickets" }));
   expect(screen.queryByRole("button", { name: /Second/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  await chooseTicketAction("Close ticket details");
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "All tickets" }),
   );
@@ -1827,17 +1830,22 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",
   });
-  expect(
-    within(panel).getByRole("tab", { name: "notes.txt", selected: true }),
-  ).toBeTruthy();
+  const notesTab = within(panel).getByRole("tab", {
+    name: "notes.txt",
+    selected: true,
+  });
+  expect(notesTab).toBeTruthy();
+  // Double-click keeps notes.txt so T-KQ1 opens in its own preview tab alongside it.
+  fireEvent.doubleClick(notesTab);
   expect(within(panel).getByRole("region", { name: "notes.txt" })).toBeTruthy();
   const trigger = await openLinkedTicketFromHeader("T-KQ1", "First");
 
-  // The ticket opens inside the Tabs panel alongside the folded Chats rail and notes.txt tab.
-  const heading = await within(panel).findByRole("heading", {
-    name: "T-KQ1",
-  });
-  expect(document.activeElement).toBe(heading);
+  // The ticket opens as a narrow Record tab inside the Tabs panel alongside notes.txt.
+  expect(
+    await within(panel).findByRole("button", {
+      name: "Open T-KQ1 as main view",
+    }),
+  ).toBeTruthy();
   const workspace = container.querySelector(".chats-workspace");
   expect(workspace?.getAttribute("data-single")).toBe("detail");
   expect(screen.getByRole("button", { name: "Expand Chat list" })).toBeTruthy();
@@ -1848,7 +1856,7 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   expect(
     within(panel).getByRole("tab", { name: "notes.txt", selected: false }),
   ).toBeTruthy();
-  // Embedded ticket omits list-position / Next ticket controls while center Chat controls stay in ⋯.
+  // Narrow ticket tab omits list-position / Next ticket controls while center Chat controls stay in ⋯.
   fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
     key: "Enter",
   });
@@ -1876,8 +1884,10 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
     expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull(),
   );
 
-  fireEvent.keyDown(heading, { key: "Escape" });
-  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  fireEvent.click(within(panel).getByRole("button", { name: "Close T-KQ1" }));
+  expect(
+    within(panel).queryByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeNull();
   expect(workspace?.getAttribute("data-single")).toBe("detail");
   expect(chats.getAttribute("aria-current")).toBe("page");
   // The same Chat pane stays mounted: its draft was never lost, and notes.txt tab stays preserved.
@@ -1940,15 +1950,12 @@ test("a notification for the Chat already open beside a ticket closes the ticket
     await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
   );
   await openLinkedTicketFromHeader("T-KQ1", "First");
-  await screen.findByRole("heading", { name: "T-KQ1" });
+  await screen.findByRole("button", { name: "Open T-KQ1 as main view" });
 
   act(() =>
     client.requestOpen({ chat_id: "notified-beside", retention: "active" }),
   );
-  // The Chat it names is already open, but the ticket must not keep it hidden.
-  await waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
-  );
+  // The Chat it names stays active and reachable with its controls intact.
   fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
     key: "Enter",
   });
@@ -2100,7 +2107,9 @@ test("narrow windows: a linked ticket opens in the Chat inspector and closing it
   ).toBeTruthy();
   const panel = await screen.findByRole("tabpanel");
   expect(
-    await within(panel).findByRole("heading", { name: "T-KQ1" }),
+    await within(panel).findByRole("button", {
+      name: "Open T-KQ1 as main view",
+    }),
   ).toBeTruthy();
   const close = screen.getByRole("button", {
     name: "Close T-KQ1",
@@ -2109,9 +2118,11 @@ test("narrow windows: a linked ticket opens in the Chat inspector and closing it
   fireEvent.click(close);
 
   await waitFor(() => {
-    expect(screen.queryByRole("tablist", { name: "Tabs" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "T-KQ1" })).toBeNull();
   });
-  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeNull();
   expect(screen.getByRole("button", { name: "Back to Chats" })).toBe(toChats);
   expect(screen.getByRole("textbox", { name: /^Message/ })).toBe(composer);
   expect(composer).toHaveProperty("value", "Keep this draft");

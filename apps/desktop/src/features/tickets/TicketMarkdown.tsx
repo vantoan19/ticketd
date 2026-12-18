@@ -42,9 +42,13 @@ export function TicketReference({
     >
       <RecordLink
         reference={reference}
-        onClick={(event) =>
-          select(reference, { promote: isPromoteClick(event) })
-        }
+        onClick={(event) => {
+          if (isPromoteClick(event)) {
+            select(reference, { promote: true });
+          } else {
+            select(reference);
+          }
+        }}
       >
         {target.trashed ? "(in Trash)" : null}
       </RecordLink>

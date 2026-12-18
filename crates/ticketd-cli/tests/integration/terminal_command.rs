@@ -45,8 +45,7 @@ fn terminal_help_exposes_only_list_and_read() {
     for forbidden in ["write", "send", "input", "type", "exec", "run"] {
         assert!(
             !help.lines().any(|line| {
-                line.trim_start()
-                    .split_whitespace()
+                line.split_whitespace()
                     .next()
                     .is_some_and(|word| word == forbidden)
             }),

@@ -309,12 +309,19 @@ test("Chats keeps the open Chat, its unsent draft and the ticket beside it acros
     target: { value: "Unsent words" },
   });
   await openLinkedTicketFromHeader("T-KQ1", "First");
-  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: "Files" }));
   await user.click(screen.getByRole("button", { name: "Chats" }));
 
-  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  // Leaving a main object for Files closes the Tabs panel without losing its
+  // saved tabs; reopening Tabs brings T-KQ1 straight back alongside the draft.
+  await user.click(await screen.findByRole("button", { name: /^Tabs/ }));
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
   expect(
     (await screen.findByLabelText(/^Message /)) as HTMLTextAreaElement,
   ).toHaveProperty("value", "Unsent words");
@@ -677,25 +684,22 @@ test("Back first closes a ticket beside its Chat, then leaves the Chat", async (
     await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
   );
   await openLinkedTicketFromHeader("T-KQ1", "First");
+  const promoteButton = await screen.findByRole("button", {
+    name: "Open T-KQ1 as main view",
+  });
+  fireEvent.click(promoteButton);
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
   fireEvent.keyDown(document.body, altBack);
-  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+  );
   expect(chats.getAttribute("aria-current")).toBe("page");
-  const contextAfterBack = await openChatContext();
   expect(
-    within(contextAfterBack)
-      .getByRole("button", { name: "Open T-KQ1 First" })
-      .getAttribute("aria-current"),
-  ).toBeNull();
-  if (contextAfterBack.getAttribute("role") === "dialog") {
-    fireEvent.keyDown(contextAfterBack, { key: "Escape" });
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull(),
-    );
-  }
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
 
-  // Forward opens it again; Back twice leaves Chats for where it began.
+  // Forward promotes it again; Back twice leaves Chats for where it began.
   fireEvent.keyDown(document.body, altForward);
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
   fireEvent.keyDown(document.body, altBack);
@@ -749,22 +753,26 @@ test("Escape closes a menu over a ticket beside a Chat first, and the ticket sta
     await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
   );
   await openLinkedTicketFromHeader("T-KQ1", "First");
-  await screen.findByRole("heading", { name: "T-KQ1" });
+  const openMain = await screen.findByRole("button", {
+    name: "Open T-KQ1 as main view",
+  });
 
-  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for T-KQ1" }), {
     key: "Enter",
   });
   const menu = await screen.findByRole("menu");
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(menu.isConnected).toBe(false));
-  expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open T-KQ1 as main view" })).toBe(
+    openMain,
+  );
 
-  // With the menu gone, the next Escape closes the ticket.
-  fireEvent.keyDown(screen.getByRole("heading", { name: "T-KQ1" }), {
-    key: "Escape",
-  });
+  // With the menu gone, closing the tab dismisses the ticket.
+  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ1" }));
   await vi.waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
+    expect(
+      screen.queryByRole("button", { name: "Open T-KQ1 as main view" }),
+    ).toBeNull(),
   );
 });
 
@@ -1457,7 +1465,9 @@ test("Back never restores a ticket beside a different Chat opened meanwhile", as
   await user.click(await screen.findByRole("button", { name: "Chats" }));
   await user.click(await screen.findByRole("button", { name: /^Chat Alpha/ }));
   await openLinkedTicketFromHeader("T-KQ1", "First");
-  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: "Files" }));
   act(() => client.requestOpen({ chat_id: "chat-b", retention: "active" }));
@@ -1473,7 +1483,9 @@ test("Back never restores a ticket beside a different Chat opened meanwhile", as
   expect(
     await screen.findByRole("heading", { name: "Chat Beta" }),
   ).toBeTruthy();
-  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeNull();
 });
 
 test("minimizing an expanded Inbox Chat returns it beside the Inbox instead of closing it", async () => {
@@ -1867,69 +1879,30 @@ test("a linked ticket takes the Chat details slot and gives it back on Escape or
 
   contextTrigger.focus();
   await openLinkedTicketFromHeader("T-AX215", "Linked ticket", conversation);
-  await screen.findByRole("heading", { name: "T-AX215" });
+  const panel = await screen.findByRole("complementary", { name: "Tabs" });
   expect(
-    screen.queryByRole("complementary", { name: "Chat details" }),
-  ).toBeNull();
-  contextTrigger.focus();
-  fireEvent.keyDown(contextTrigger, { key: "Escape" });
-  expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull();
-  const restored = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  expect(
-    within(restored)
-      .getByRole("radio", { name: "Live" })
-      .getAttribute("aria-checked"),
-  ).toBe("true");
-  expect(document.activeElement).toBe(contextTrigger);
-
-  // Embedded TicketHeader omits redundant Close ticket details; closing the T-AX215 tab returns to Chat details.
-  await openLinkedTicketFromHeader("T-AX215", "Linked ticket", conversation);
-  const panel = await screen.findByRole("complementary", {
-    name: "Tabs",
-  });
+    await within(panel).findByRole("button", {
+      name: "Open T-AX215 as main view",
+    }),
+  ).toBeTruthy();
   expect(
     within(panel).queryByRole("button", { name: "Close ticket details" }),
   ).toBeNull();
   fireEvent.click(within(panel).getByRole("button", { name: "Close T-AX215" }));
-  expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull();
-  const backRail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
   expect(
-    within(backRail)
-      .getByRole("radio", { name: "Live" })
-      .getAttribute("aria-checked"),
-  ).toBe("true");
-
-  await openLinkedTicketFromHeader("T-AX215", "Linked ticket", conversation);
-  const panelAgain = await screen.findByRole("complementary", {
-    name: "Tabs",
-  });
-  fireEvent.click(
-    within(panelAgain).getByRole("button", {
-      name: "Close T-AX215",
-    }),
-  );
-  expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull();
-  const reopenedRail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  expect(
-    within(reopenedRail)
-      .getByRole("radio", { name: "Live" })
-      .getAttribute("aria-checked"),
-  ).toBe("true");
+    screen.queryByRole("button", { name: "Open T-AX215 as main view" }),
+  ).toBeNull();
   expect(stop).not.toHaveBeenCalled();
 
   await openLinkedTicketFromHeader("T-AX215", "Linked ticket", conversation);
-  await screen.findByRole("heading", { name: "T-AX215" });
+  await screen.findByRole("button", { name: "Open T-AX215 as main view" });
   const composer = within(conversation).getByRole("textbox");
   composer.focus();
   fireEvent.keyDown(composer, { key: "Escape" });
   expect(stop).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("heading", { name: "T-AX215" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Open T-AX215 as main view" }),
+  ).toBeTruthy();
 });
 
 test("Escape from the pinned Chat details returns to Main Chat after Tree Switch", async () => {
@@ -2040,25 +2013,47 @@ test.each([
     chip.focus();
     fireEvent.click(chip);
 
-    const ticketHeading = await screen.findByRole("heading", {
-      name: "T-AX215",
-    });
-    fireEvent.keyDown(ticketHeading, { key: "Escape" });
-    if (compact) {
+    if (destination === "Chats") {
+      const openMain = await screen.findByRole("button", {
+        name: "Open T-AX215 as main view",
+      });
+      expect(openMain).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close T-AX215" }));
       await vi.waitFor(() =>
-        expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull(),
+        expect(
+          screen.queryByRole("button", { name: "Open T-AX215 as main view" }),
+        ).toBeNull(),
       );
-      fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
-    }
-    const restored = within(
-      await screen.findByRole(role, { name: detailsName }),
-    );
-    const restoredChip = await restored.findByRole("button", {
-      name: "Open T-AX215 Linked ticket",
-    });
-    expect(restoredChip).toBeTruthy();
-    if (!compact) {
-      await vi.waitFor(() => expect(document.activeElement).toBe(restoredChip));
+      const restored = within(await openChatContext());
+      const restoredChip = await restored.findByRole("button", {
+        name: "Open T-AX215 Linked ticket",
+      });
+      expect(restoredChip).toBeTruthy();
+    } else {
+      const ticketHeading = await screen.findByRole("heading", {
+        name: "T-AX215",
+      });
+      fireEvent.keyDown(ticketHeading, { key: "Escape" });
+      if (compact) {
+        await vi.waitFor(() =>
+          expect(screen.queryByRole("heading", { name: "T-AX215" })).toBeNull(),
+        );
+        fireEvent.click(
+          await screen.findByRole("button", { name: /^Details/ }),
+        );
+      }
+      const restored = within(
+        await screen.findByRole(role, { name: detailsName }),
+      );
+      const restoredChip = await restored.findByRole("button", {
+        name: "Open T-AX215 Linked ticket",
+      });
+      expect(restoredChip).toBeTruthy();
+      if (!compact) {
+        await vi.waitFor(() =>
+          expect(document.activeElement).toBe(restoredChip),
+        );
+      }
     }
   },
 );

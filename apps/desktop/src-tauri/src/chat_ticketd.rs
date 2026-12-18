@@ -72,7 +72,7 @@ fn call(verb: &'static str, words: Vec<Word>) -> Option<Call> {
 }
 
 /// The terminal ID in `ticketd terminal read [--offset N] [--limit N] <ID>`.
-fn terminal_read_id<'a>(rest: &'a [String]) -> Option<&'a str> {
+fn terminal_read_id(rest: &[String]) -> Option<&str> {
     let mut index = 0;
     while let Some(arg) = rest.get(index) {
         if arg == "--offset" || arg == "--limit" {

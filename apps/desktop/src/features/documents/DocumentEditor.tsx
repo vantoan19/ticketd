@@ -1823,16 +1823,14 @@ function RecoveredDocumentEditor({
                 if (panel || tagPickerOpen) event.preventDefault();
               }}
             >
-              {!locked &&
-                role?.kind === "workflow_guide" &&
-                workflowGuide && (
-                  <>
-                    <DropdownMenuGroup>
-                      {workflowGuide.menuItem}
-                    </DropdownMenuGroup>
-                    <DropdownMenuSeparator />
-                  </>
-                )}
+              {!locked && role?.kind === "workflow_guide" && workflowGuide && (
+                <>
+                  <DropdownMenuGroup>
+                    {workflowGuide.menuItem}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               <DropdownMenuItem onSelect={() => setPanel("details")}>
                 <Info aria-hidden="true" />
                 Details
@@ -2400,46 +2398,49 @@ function RecoveredDocumentEditor({
             <span ref={setSessionHost} className="floating-edit-tools" />
           </div>
         )}
-        {reader && !compact && (writing || saveError || external || discarded) && (
-          <FloatingEditBar
-            feedback={
-              saveError || external || discarded ? editorFeedback : null
-            }
-            status={
-              failed && !external ? (
-                <span role="status" aria-label="Document save status">
-                  Not saved{" "}
-                  <Button variant="link" size="inline" onClick={retry}>
-                    Retry
-                  </Button>
-                </span>
-              ) : isSaved ? (
-                fadedStatus === status ? null : (
+        {reader &&
+          !compact &&
+          (writing || saveError || external || discarded) && (
+            <FloatingEditBar
+              feedback={
+                saveError || external || discarded ? editorFeedback : null
+              }
+              status={
+                failed && !external ? (
                   <span role="status" aria-label="Document save status">
-                    <Check className="size-3" aria-hidden="true" />
-                    Saved
+                    Not saved{" "}
+                    <Button variant="link" size="inline" onClick={retry}>
+                      Retry
+                    </Button>
+                  </span>
+                ) : isSaved ? (
+                  fadedStatus === status ? null : (
+                    <span role="status" aria-label="Document save status">
+                      <Check className="size-3" aria-hidden="true" />
+                      Saved
+                    </span>
+                  )
+                ) : (
+                  <span role="status" aria-label="Document save status">
+                    {status}
                   </span>
                 )
-              ) : (
-                <span role="status" aria-label="Document save status">
-                  {status}
-                </span>
-              )
-            }
-            controlsRef={setSessionHost}
-            {...(writing && {
-              onDone: (event) => {
-                const { currentTarget, detail } = event;
-                finishEditing(
-                  detail === 0 &&
-                    currentTarget.ownerDocument.activeElement === currentTarget
-                    ? currentTarget
-                    : null,
-                );
-              },
-            })}
-          />
-        )}
+              }
+              controlsRef={setSessionHost}
+              {...(writing && {
+                onDone: (event) => {
+                  const { currentTarget, detail } = event;
+                  finishEditing(
+                    detail === 0 &&
+                      currentTarget.ownerDocument.activeElement ===
+                        currentTarget
+                      ? currentTarget
+                      : null,
+                  );
+                },
+              })}
+            />
+          )}
         {!capture && suggestion && (
           <p>
             Connected to {suggestion}{" "}

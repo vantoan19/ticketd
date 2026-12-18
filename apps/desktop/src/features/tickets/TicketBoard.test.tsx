@@ -1039,9 +1039,7 @@ test("pointer dragging into an empty column saves through the card status action
     ).getByText("Ticket 1"),
   ).toBeTruthy();
   expect(screen.getByText("Moved T-KQ1 to In progress")).toBeTruthy();
-  expect(
-    screen.queryByRole("button", { name: "Close ticket details" }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ticket actions" })).toBeNull();
 });
 
 test("pointer moves within one column move only the preview; React commits only when the target changes", async () => {
@@ -1104,9 +1102,7 @@ test("same-column and outside drops, Escape and pointer cancellation preserve sa
   // A canceled mouse drag must not swallow the next keyboard activation.
   fireEvent.click(card, { detail: 0 });
   await settle();
-  expect(
-    screen.getByRole("button", { name: "Close ticket details" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Ticket actions" })).toBeTruthy();
 });
 
 test("a pointer held at the board edge scrolls to offscreen destinations and column contents", async () => {
@@ -2049,7 +2045,13 @@ test("a card outside the List page opens existing detail, preserves its draft ac
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
     target: { value: "Unpublished draft" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Show beside the list" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  await settle();
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Show beside the list" }),
+  );
   await settle();
   chooseLayout("List");
   await settle();
@@ -2060,7 +2062,13 @@ test("a card outside the List page opens existing detail, preserves its draft ac
     "value",
     "Unpublished draft",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  await settle();
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Close ticket details" }),
+  );
   await settle();
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: /T-KQ56.*Ticket 56/ }),
@@ -2082,7 +2090,13 @@ test("closing a ticket followed within Board details returns to its card", async
   expect(
     screen.getByRole("heading", { name: "Ticket 2", level: 1 }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  await settle();
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Close ticket details" }),
+  );
   await settle();
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: /T-KQ2.*Ticket 2/ }),

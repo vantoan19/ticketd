@@ -865,8 +865,7 @@ export function ChatTabsPanel({
                       }
                     />
                   ) : tab.kind === "document" ||
-                    (tab.kind === "record" &&
-                      tab.recordKind === "document") ? (
+                    (tab.kind === "record" && tab.recordKind === "document") ? (
                     <DocumentTabStage
                       documentId={tab.id}
                       title={tab.title}

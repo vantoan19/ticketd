@@ -237,7 +237,10 @@ function createBridgeHarness(initialDocs: Document[]) {
         if (command === "document_version") {
           const id = String(args.id ?? "");
           const doc = state.docs.get(id);
-          return [doc?.updated_at ?? "2026-12-18T10:00:00Z", doc?.trashed ?? false];
+          return [
+            doc?.updated_at ?? "2026-12-18T10:00:00Z",
+            doc?.trashed ?? false,
+          ];
         }
         if (command === "document_row") {
           const id = String(args.id ?? "");
@@ -292,9 +295,7 @@ function createBridgeHarness(initialDocs: Document[]) {
           const nextDoc: Document = {
             id,
             title:
-              args.titleChanged || !existing
-                ? title
-                : (existing.title ?? null),
+              args.titleChanged || !existing ? title : (existing.title ?? null),
             body: body ?? existing?.body ?? "",
             heading:
               (args.titleChanged ? title : existing?.title) ||
@@ -482,7 +483,11 @@ function PlanHarness({
               <PlanDetailsSidebar plan={samplePlan} view={planView} />
             </aside>
             <MainObjectTabsPanel
-              owner={{ kind: "plan", id: samplePlan.id, label: samplePlan.name }}
+              owner={{
+                kind: "plan",
+                id: samplePlan.id,
+                label: samplePlan.name,
+              }}
               store={store}
               open={panel.open}
               width={panel.width}
@@ -566,7 +571,10 @@ describe("T-UB775: Edit a Document beside the main object", () => {
           new_count: 2,
           lines: [
             { kind: "context", text: "export const cache = new Map();" },
-            { kind: "add", text: "export function clearCache() { cache.clear(); }" },
+            {
+              kind: "add",
+              text: "export function clearCache() { cache.clear(); }",
+            },
           ],
         },
       ],
@@ -623,7 +631,9 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     expect(outerOpenDocument).not.toHaveBeenCalled();
 
     // Wait for DocumentTabStage to load and render the 40px sticky reader bar
-    const readerBar = await screen.findByText("Initial verification checklist.");
+    const readerBar = await screen.findByText(
+      "Initial verification checklist.",
+    );
     expect(readerBar).toBeTruthy();
     expect(docRow.getAttribute("aria-current")).toBe("true");
 
@@ -636,7 +646,9 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     const docTab = within(tabPanel).getByRole("tab", {
       name: "Sign-in checks",
     });
-    expect(docTab.closest(".tabs-tab")?.hasAttribute("data-preview")).toBe(true);
+    expect(docTab.closest(".tabs-tab")?.hasAttribute("data-preview")).toBe(
+      true,
+    );
 
     // Clicking a file in Details replaces the unedited Document in the SAME shared preview slot
     const fileRow = screen.getByRole("button", { name: /cache\.ts/i });
@@ -644,7 +656,9 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     expect(
       within(tabPanel).queryByRole("tab", { name: "Sign-in checks" }),
     ).toBeNull();
-    expect(within(tabPanel).getByRole("tab", { name: /cache\.ts/i })).toBeTruthy();
+    expect(
+      within(tabPanel).getByRole("tab", { name: /cache\.ts/i }),
+    ).toBeTruthy();
     expect(docRow.getAttribute("aria-current")).toBeNull();
 
     // Reopen the Document into the shared preview slot (replaces cache.ts preview)
@@ -659,7 +673,9 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     fireEvent.click(within(tabPanel).getByRole("button", { name: "Edit" }));
     const editor = await within(tabPanel).findByLabelText("Document");
     fireEvent.change(editor, {
-      target: { value: "Initial verification checklist.\nVerified second account." },
+      target: {
+        value: "Initial verification checklist.\nVerified second account.",
+      },
     });
     // Immediate synchronous click on another preview right after typing
     fireEvent.click(fileRow);
@@ -681,7 +697,8 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     // Switch back to the kept Document tab — typed text is preserved!
     fireEvent.click(keptDocTab);
     expect(
-      (within(tabPanel).getByLabelText("Document") as HTMLTextAreaElement).value,
+      (within(tabPanel).getByLabelText("Document") as HTMLTextAreaElement)
+        .value,
     ).toContain("Verified second account.");
   });
 
@@ -726,7 +743,9 @@ describe("T-UB775: Edit a Document beside the main object", () => {
 
     // Double-clicking the preview tab promotes it to kept before another preview opens
     const docTab = screen.getByRole("tab", { name: "Sign-in checks" });
-    expect(docTab.closest(".tabs-tab")?.hasAttribute("data-preview")).toBe(true);
+    expect(docTab.closest(".tabs-tab")?.hasAttribute("data-preview")).toBe(
+      true,
+    );
     fireEvent.doubleClick(docTab);
     expect(docTab.closest(".tabs-tab")?.hasAttribute("data-preview")).toBe(
       false,
@@ -856,9 +875,10 @@ describe("T-UB775: Edit a Document beside the main object", () => {
 
     await waitFor(() => expect(harness.state.saveCalls).toHaveLength(1));
     await waitFor(() =>
-      expect(screen.getByRole("status", { name: "Document save status" }).textContent).toBe(
-        "Saved",
-      ),
+      expect(
+        screen.getByRole("status", { name: "Document save status" })
+          .textContent,
+      ).toBe("Saved"),
     );
     expect(onTitleChange).toHaveBeenLastCalledWith("Updated sign-in checks");
 
@@ -877,7 +897,8 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     });
     await waitFor(() =>
       expect(
-        screen.getByRole("status", { name: "Document save status" }).textContent,
+        screen.getByRole("status", { name: "Document save status" })
+          .textContent,
       ).toContain("Not saved"),
     );
 
@@ -928,21 +949,21 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     // Conflict banner and status appear
     await waitFor(() =>
       expect(
-        screen.getByRole("status", { name: "Document save status" }).textContent,
+        screen.getByRole("status", { name: "Document save status" })
+          .textContent,
       ).toBe("Not saved — changed elsewhere"),
     );
     expect(
       screen.getByRole("button", { name: "Reload saved content" }),
     ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Save my draft" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save my draft" })).toBeTruthy();
 
     // First verify "Save my draft" saves local draft on top of the new revision
     fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
     await waitFor(() =>
       expect(
-        screen.getByRole("status", { name: "Document save status" }).textContent,
+        screen.getByRole("status", { name: "Document save status" })
+          .textContent,
       ).toBe("Saved"),
     );
     expect(harness.state.docs.get(signInDoc.id)?.body).toBe(
@@ -964,7 +985,8 @@ describe("T-UB775: Edit a Document beside the main object", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole("status", { name: "Document save status" }).textContent,
+        screen.getByRole("status", { name: "Document save status" })
+          .textContent,
       ).toBe("Not saved — changed elsewhere"),
     );
 

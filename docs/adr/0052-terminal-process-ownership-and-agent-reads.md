@@ -43,7 +43,7 @@ host (`TerminalRegistry`), keyed by main object owner (`Chat`, `Ticket`, or
    Unix) per-workspace endpoint metadata file (`<workspace>.terminal-ipc.json`)
    containing `{ version, port, token, pid }` with a per-run CSPRNG bearer
    token; quit removes the file when it still matches this instance. `ticketd
-   terminal list` and `ticketd terminal read` authenticate with that token and
+terminal list` and `ticketd terminal read` authenticate with that token and
    present the calling Chat's `TICKETD_CHAT_ID`. On every request, the desktop
    host re-reads the Workspace's current links for that Chat to authorize only
    the Chat itself plus its directly linked non-trashed Tickets and Plans,

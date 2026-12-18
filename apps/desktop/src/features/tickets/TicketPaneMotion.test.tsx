@@ -200,19 +200,24 @@ test("closing keeps the document on screen as it was while it fades out", async 
   expect(screen.getByText("Select a ticket to read it here")).toBeTruthy();
 });
 
+async function chooseTicketAction(name: string) {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name }));
+}
+
 test("full width fades the list out while the document glides in, and back reverses it", async () => {
   await setUp();
   open("T-KQ1");
   await screen.findByText("Title of T-KQ1");
-  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  await chooseTicketAction("Expand ticket");
   expect(group().getAttribute("data-pane-arrival")).toBe("expand");
   expect(group().getAttribute("data-pane-leaving")).toBe("list");
   await waitFor(() =>
     expect(group().getAttribute("data-pane-leaving")).toBeNull(),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Show beside the list" }),
-  );
+  await chooseTicketAction("Show beside the list");
   expect(group().getAttribute("data-pane-arrival")).toBe("return");
 });
 
@@ -293,7 +298,7 @@ test.each([
   expect(group().getAttribute("data-pane-arrival")).toBeNull();
   open("T-KQ2");
   expect(document.querySelector("[data-leaving]")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  await chooseTicketAction("Expand ticket");
   expect(group().getAttribute("data-pane-leaving")).toBeNull();
   open(null);
   expect(group().getAttribute("data-pane-leaving")).toBeNull();
@@ -322,7 +327,7 @@ test("closing from full width keeps the document at the full-width size while it
   await setUp();
   open("T-KQ1");
   await screen.findByText("Title of T-KQ1");
-  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  await chooseTicketAction("Expand ticket");
   await waitFor(() =>
     expect(group().getAttribute("data-pane-leaving")).toBeNull(),
   );
@@ -344,7 +349,7 @@ test("full width places the leaving list at the width it had", async () => {
   await screen.findByText("Title of T-KQ1");
   resized("list", 360);
   resized("detail", 680);
-  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  await chooseTicketAction("Expand ticket");
   expect(group().getAttribute("data-pane-leaving")).toBe("list");
   expect(leavingWidth()).toBe("360px");
   resized("detail", 1040);
@@ -374,8 +379,7 @@ test.each([
         `Title of ${reference}`,
       );
     await shown(from);
-    const pane = () =>
-      screen.getByRole("button", { name: "Close ticket details" });
+    const pane = () => screen.getByRole("button", { name: "Ticket actions" });
     // The first press, then the repeats the keyboard sends while it is held.
     fireEvent.keyDown(pane(), { key });
     await shown(first);
@@ -388,7 +392,7 @@ test("a held Escape closes once and leaves the repeats alone", async () => {
   await setUp();
   open("T-KQ1");
   await screen.findByText("Title of T-KQ1");
-  const pane = screen.getByRole("button", { name: "Close ticket details" });
+  const pane = screen.getByRole("button", { name: "Ticket actions" });
   fireEvent.keyDown(pane, { key: "Escape", repeat: true });
   expect(group().classList.contains("unselected")).toBe(false);
   fireEvent.keyDown(pane, { key: "Escape" });

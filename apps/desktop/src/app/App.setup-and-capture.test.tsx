@@ -493,11 +493,10 @@ test("menu Follow keeps failures in the pane status line, retries and respects r
   fireEvent.click(await openFollow(false));
   const retry = await screen.findByRole("button", { name: "Retry" });
   expect(
-    within(screen.getByRole("region", { name: "T-KQ1" })).queryByRole(
-      "button",
-      { name: "Follow" },
-    ),
-  ).toBeNull();
+    within(screen.getByRole("region", { name: "T-KQ1" })).getByRole("button", {
+      name: "Follow",
+    }),
+  ).toBeTruthy();
   failed = false;
   fireEvent.click(retry);
   expect(await openFollow(true)).toBeTruthy();
@@ -1977,19 +1976,13 @@ test("supporting Document open failure survives an unrelated browse success and 
   bridge.invoke.mockImplementation((command: string, args) => {
     if (command === "find_tickets") return [current];
     if (command === "show_ticket") return current;
-    if (command === "activity_feed")
+    if (command === "search_documents")
       return [
         {
-          type: "authored",
-          activity: {
-            id: "support-update",
-            ticket_id: current.id,
-            brief: "Supporting result",
-            reported_at: doc.updated_at,
-            updated_at: doc.updated_at,
-            editing_agent: null,
-            supporting_document_id: doc.id,
-          },
+          id: doc.id,
+          heading: doc.title,
+          updated_at: doc.updated_at,
+          trashed: false,
         },
       ];
     if (command === "show_document") return doc;
@@ -2001,12 +1994,14 @@ test("supporting Document open failure survives an unrelated browse success and 
   });
   render(<App />);
   fireEvent.click(
-    await screen.findByRole("button", { name: /Supporting reader outcome/ }),
+    await screen.findByRole("button", { name: "Search or jump to…" }),
   );
+  const search = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(search, { target: { value: "Supporting context" } });
   fireEvent.click(
-    await screen.findByRole("button", {
-      name: "Attached: Supporting context · Document Open",
-    }),
+    await screen.findByRole("option", { name: /Supporting context/ }),
   );
   await act(async () => rejectOpen?.(new Error("Open unavailable")));
   await act(async () =>

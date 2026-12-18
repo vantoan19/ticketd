@@ -360,8 +360,12 @@ test.each(["close", "switch", "quit"] as const)(
     expect(screen.queryByRole("img", { name: "New" })).toBeNull();
 
     if (way === "close") {
+      fireEvent.keyDown(
+        screen.getByRole("button", { name: "Ticket actions" }),
+        { key: "Enter" },
+      );
       fireEvent.click(
-        screen.getByRole("button", { name: "Close ticket details" }),
+        await screen.findByRole("menuitem", { name: "Close ticket details" }),
       );
     } else if (way === "switch") {
       fireEvent.click(screen.getByRole("button", { name: "Next ticket" }));
@@ -415,7 +419,12 @@ test("an earlier visit applies only inside the same Workspace", async () => {
   render(<Detail />);
   await screen.findByRole("region", { name: "Latest update" });
   await card().findByText("Previous report");
-  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Close ticket details" }),
+  );
   await act(async () => {});
   cleanup();
 

@@ -85,10 +85,11 @@ export function TicketDetailsSidebar({
                 aria-label={`Open Plan ${plan.name}`}
                 onClick={(event) => {
                   onNavigate?.();
-                  openPlan(plan.id, {
-                    promote: isPromoteClick(event),
-                    title: plan.name,
-                  });
+                  if (isPromoteClick(event)) {
+                    openPlan(plan.id, { promote: true, title: plan.name });
+                  } else {
+                    openPlan(plan.id);
+                  }
                 }}
               >
                 <span className="main-details-row-icon" aria-hidden="true">
@@ -160,7 +161,11 @@ export function TicketDetailsSidebar({
                   className="main-details-row"
                   onClick={(event) => {
                     onNavigate?.();
-                    select(row.reference, { promote: isPromoteClick(event) });
+                    if (isPromoteClick(event)) {
+                      select(row.reference, { promote: true });
+                    } else {
+                      select(row.reference);
+                    }
                   }}
                 >
                   <span className="main-details-row-icon" aria-hidden="true">

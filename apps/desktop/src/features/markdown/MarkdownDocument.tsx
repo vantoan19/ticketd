@@ -765,15 +765,19 @@ function DocumentLink({
       <RecordChipMenu
         label="Plan link actions"
         markdown={`[${label}](${href})`}
-        onOpen={() => openPlan(id, label ? { title: label } : undefined)}
+        onOpen={() => openPlan(id)}
       >
         <RecordLink
-          onClick={(event) =>
-            openPlan(id, {
-              promote: isPromoteClick(event),
-              ...(label && { title: label }),
-            })
-          }
+          onClick={(event) => {
+            if (isPromoteClick(event)) {
+              openPlan(id, {
+                promote: true,
+                ...(label && { title: label }),
+              });
+            } else {
+              openPlan(id);
+            }
+          }}
         >
           {children}
         </RecordLink>
@@ -875,6 +879,7 @@ function ExternalLink({
       href={href}
       rel="noreferrer"
       onClick={(event) => {
+        if (event.defaultPrevented) return;
         event.preventDefault();
         if (!isWeb) return;
         webLink.openWebLink(href, { event, onError: reportFailure });

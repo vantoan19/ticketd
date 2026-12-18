@@ -41,6 +41,7 @@ import { syncStatus } from "@/features/sync/sync-fixtures";
 import {
   bridge,
   bulkTicket,
+  chooseTicketAction,
   counted,
   graphAvailability,
   paletteTickets,
@@ -1261,7 +1262,7 @@ test("A Flow card opens beside the Flow, and the close button returns to the ful
   expect(card.getAttribute("aria-pressed")).toBe("true");
   // No list to walk: the ticket shows no position or Previous and Next.
   expect(screen.queryByRole("button", { name: "Next ticket" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+  await chooseTicketAction("Close ticket details");
   await vi.waitFor(() =>
     expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull(),
   );
@@ -2177,7 +2178,7 @@ test.each([false, true])(
           .closest(".detail-header") as HTMLElement,
       ).queryByText("Approval needed"),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Close ticket/ }));
+    await chooseTicketAction("Close ticket details");
     fireEvent.click(screen.getByRole("button", { name: /Focused Ticket/ }));
     expect(
       await screen.findByRole("region", { name: "Agents on this ticket" }),

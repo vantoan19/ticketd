@@ -132,6 +132,13 @@ impl Drop for TerminalIpcServer {
     }
 }
 
+fn ipc_error(code: &str, message: impl Into<String>) -> TerminalIpcResponse {
+    TerminalIpcResponse::Error {
+        code: code.to_owned(),
+        message: message.into(),
+    }
+}
+
 async fn handle_connection(
     stream: TcpStream,
     registry: Arc<TerminalRegistry>,
@@ -143,16 +150,13 @@ async fn handle_connection(
         let mut buf = BufReader::new(reader.take((MAX_REQUEST_BYTES + 1) as u64));
         let response = match buf.read_line(&mut line).await {
             Ok(0) => return,
-            Ok(n) if n > MAX_REQUEST_BYTES => TerminalIpcResponse::Error {
-                code: "invalid_request".into(),
-                message: "Terminal IPC request exceeded size limit.".into(),
-            },
+            Ok(n) if n > MAX_REQUEST_BYTES => ipc_error(
+                "invalid_request",
+                "Terminal IPC request exceeded size limit.",
+            ),
             Ok(_) => match serde_json::from_str::<TerminalIpcRequest>(line.trim_end()) {
                 Ok(request) => process_request(request, &registry, &expected_token).await,
-                Err(_) => TerminalIpcResponse::Error {
-                    code: "invalid_request".into(),
-                    message: "Malformed terminal IPC request.".into(),
-                },
+                Err(_) => ipc_error("invalid_request", "Malformed terminal IPC request."),
             },
             Err(error) => {
                 tracing::debug!(%error, "terminal IPC read failed");
@@ -176,21 +180,18 @@ async fn process_request(
 ) -> TerminalIpcResponse {
     if !tokens_equal(&request.token, expected_token) {
         tracing::debug!("rejected terminal IPC request with invalid token");
-        return TerminalIpcResponse::Error {
-            code: "unauthorized".into(),
-            message: "Unauthorized terminal IPC request.".into(),
-        };
+        return ipc_error("unauthorized", "Unauthorized terminal IPC request.");
     }
 
     let chat_id = request.chat_id.trim();
     if chat_id.is_empty() {
-        return TerminalIpcResponse::Error {
-            code: "missing_chat_id".into(),
-            message: format!(
+        return ipc_error(
+            "missing_chat_id",
+            format!(
                 "A ticketd Chat identity ({}) is required to read terminals.",
                 ticketd_core::CHAT_ID_VARIABLE
             ),
-        };
+        );
     }
 
     let open_workspace = registry.open_workspace_fn();
@@ -207,10 +208,10 @@ async fn process_request(
             return TerminalIpcResponse::Error { code, message };
         }
         Err(_) => {
-            return TerminalIpcResponse::Error {
-                code: "internal_error".into(),
-                message: "Could not resolve Chat links for terminal access.".into(),
-            };
+            return ipc_error(
+                "internal_error",
+                "Could not resolve Chat links for terminal access.",
+            );
         }
     };
 

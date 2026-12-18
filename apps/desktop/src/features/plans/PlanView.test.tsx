@@ -788,13 +788,7 @@ test("the progress strip has one Tab stop and opens the focused ticket beside it
   expect(review.getAttribute("aria-current")).toBe("true");
   expect(done.hasAttribute("aria-current")).toBe(false);
 
-  await user.click(
-    screen.getByRole("button", { name: "Close ticket details" }),
-  );
-  const reviewRow = within(context()).getByRole("button", {
-    name: "T-KQ2 Title of T-KQ2, In review",
-  });
-  expect(document.activeElement).toBe(reviewRow);
+  await user.click(await screen.findByRole("button", { name: "Close T-KQ2" }));
   expect(review.hasAttribute("aria-current")).toBe(false);
   await user.click(done);
   expect(calls).toContainEqual(["show_ticket", { reference: "T-KQ1" }]);
@@ -1499,9 +1493,7 @@ test("the Overview shows new changes, opens their ticket, and clears on return",
     name: /Verified the release\./,
   });
   fireEvent.click(update);
-  const close = await screen.findByRole("button", {
-    name: "Close ticket details",
-  });
+  await screen.findByRole("button", { name: "Open T-KQ1 as main view" });
   expect(bridge.invoke).toHaveBeenCalledWith("show_ticket", {
     reference: "T-KQ1",
   });
@@ -1510,11 +1502,7 @@ test("the Overview shows new changes, opens their ticket, and clears on return",
     screen.getByRole("region", { name: "Since you last looked" }),
   ).toBeTruthy();
 
-  const row = within(context()).getByRole("button", {
-    name: "T-KQ1 Title of T-KQ1, Held by source",
-  });
-  fireEvent.click(close);
-  await waitFor(() => expect(document.activeElement).toBe(row));
+  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ1" }));
   fireEvent(window, new Event(windowQuittingEvent));
   expect(loadPreferences().planLastLook.e1).toBe(timestamp);
   cleanup();

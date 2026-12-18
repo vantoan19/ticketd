@@ -125,7 +125,11 @@ export function TicketBlockersPopover({
                   icon={<StatusIcon status={row.status} decorative />}
                   onClick={(event) => {
                     setOpen(false);
-                    select(row.reference, { promote: isPromoteClick(event) });
+                    if (isPromoteClick(event)) {
+                      select(row.reference, { promote: true });
+                    } else {
+                      select(row.reference);
+                    }
                   }}
                 >
                   <span>

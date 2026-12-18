@@ -1826,8 +1826,9 @@ test("the ticket detail bounds one document scroller and keeps properties in the
     await vi.advanceTimersByTimeAsync(0);
   });
   fireEvent.click(screen.getByRole("button", { name: /First/ }));
-  const panel =
-    container.querySelector<HTMLElement>(".ticket-detail")!.parentElement!;
+  const panel = container
+    .querySelector<HTMLElement>(".ticket-detail")!
+    .closest<HTMLElement>(".main-object-workspace")!.parentElement!;
   // The panel clips; if it scrolled, its child would have no bounded height.
   expect(panel.style.overflow).toBe("clip");
   expect(panel.style.display).toBe("flex");

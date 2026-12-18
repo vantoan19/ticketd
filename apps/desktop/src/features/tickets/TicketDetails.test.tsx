@@ -136,8 +136,11 @@ test("the full-width view marks the reading column and drops the repeated headin
     container.querySelector(".ticket-detail")?.getAttribute("data-expanded"),
   ).toBe("true");
   expect(screen.queryByText("Ticket details")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
   expect(
-    screen.getByRole("button", { name: "Show beside the list" }),
+    screen.getByRole("menuitem", { name: "Show beside the list" }),
   ).toBeTruthy();
 });
 
@@ -293,8 +296,11 @@ test("docked TicketDetails beside Chat keeps quiet scroll and omits the redundan
     document.querySelector(".detail-scroll")?.classList.contains("q-scroll"),
   ).toBe(true);
   expect(document.querySelector(".return-to-list")).toBeNull();
-  expect(screen.getByRole("button", { name: "Expand ticket" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+    key: "Enter",
+  });
+  expect(screen.getByRole("menuitem", { name: "Expand ticket" })).toBeTruthy();
   expect(
-    screen.getByRole("button", { name: "Close ticket details" }),
+    screen.getByRole("menuitem", { name: "Close ticket details" }),
   ).toBeTruthy();
 });

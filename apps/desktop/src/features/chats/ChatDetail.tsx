@@ -2402,6 +2402,7 @@ export function ChatDetail({
   const outerOpenPlan = useContext(PlanNavigation);
   const chatRecordTabsEnabled = Boolean(
     !beside &&
+    returnLabel !== "Inbox" &&
     (mainTabs?.extensions.stageRenderers?.record ||
       mainTabs?.extensions.recordContext),
   );
@@ -2549,7 +2550,8 @@ export function ChatDetail({
       const linked = snapshot?.chat.links.find(
         (record) => record.kind === "document" && record.id === documentId,
       );
-      const title = options?.title?.trim() || linked?.title?.trim() || "Document";
+      const title =
+        options?.title?.trim() || linked?.title?.trim() || "Document";
       tabs.open(
         { kind: "document", id: documentId, title },
         [],
@@ -3452,13 +3454,11 @@ export function ChatDetail({
           value={chatRecordTabsEnabled ? openPlanFromChat : outerOpenPlan}
         >
           <BackgroundTasksContext value={taskContext}>
-            {!beside ? (
-              <WebLinkNavigationProvider onOpenInApp={openBrowserTabForChat}>
-                {body}
-              </WebLinkNavigationProvider>
-            ) : (
-              body
-            )}
+            <WebLinkNavigationProvider
+              onOpenInApp={!beside ? openBrowserTabForChat : null}
+            >
+              {body}
+            </WebLinkNavigationProvider>
           </BackgroundTasksContext>
         </PlanNavigation.Provider>
       </TicketNavigation.Provider>
