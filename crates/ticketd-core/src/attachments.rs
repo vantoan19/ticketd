@@ -489,6 +489,21 @@ impl Workspace {
         self.recover_uploads_locked(&root)
     }
 
+    /// Register every complete published upload before a discovery read opens its snapshot.
+    ///
+    /// Discovery cannot name the IDs it is looking for, so the outer call takes the upload
+    /// lock and scans. Inside a read snapshot (`!is_autocommit`) it neither locks nor
+    /// writes: the read sees what is registered and a later outer call recovers the rest.
+    /// Registration restores the original request outcome and provenance and never links
+    /// a Ticket or Plan. An invalid manifest still fails with a recovery error; no bytes
+    /// are moved or deleted.
+    pub(crate) fn prepare_discovery(&self) -> Result<(), Error> {
+        if !self.connection.is_autocommit() {
+            return Ok(());
+        }
+        self.recover_uploads()
+    }
+
     pub(crate) fn attachment_backup_lock(&self) -> Result<File, Error> {
         let root = self.attachment_directory()?;
         fs::create_dir_all(&root)?;
