@@ -70,6 +70,13 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "attention",
   },
   {
+    title: "Clear browsing data",
+    description: "Signs you out of every site and clears cookies and cache.",
+    keywords:
+      "browser sign in sign out cookies cache session website storage clear",
+    section: "browser",
+  },
+  {
     title: "Show icon in menu bar",
     description:
       "Left-click opens Quick Capture. Right-click opens the ticketd menu.",

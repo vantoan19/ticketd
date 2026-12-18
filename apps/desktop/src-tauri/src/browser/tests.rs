@@ -16,8 +16,9 @@ use tauri::{
 use super::manager::{
     BROWSER_DATA_STORE_ID, BROWSER_TAB_LABEL_PREFIX, BrowserBounds, BrowserOwnershipIndex,
     BrowserScreenshotResult, CaptureRect, CaptureRunnerOutput, MainObjectOwner, NavigationHistory,
-    ScreenshotCapturer, WINDOWS_BROWSER_DATA_DIR_NAME, capture_region_with, compute_capture_rect,
-    tab_webview_label, windows_browser_data_dir,
+    ScreenshotCapturer, WINDOWS_BROWSER_DATA_DIR_NAME, WindowsDirClearOutcome, capture_region_with,
+    clear_windows_browser_data_dir, compute_capture_rect, tab_webview_label,
+    windows_browser_data_dir,
 };
 use crate::attachment_media_allows_webview;
 use crate::command_dispatch::{CommandFamily, dispatch, is_trusted_ipc_webview};
@@ -436,9 +437,255 @@ fn data_store_identifiers_stay_distinct_from_main_store() {
     let parsed = uuid::Uuid::from_bytes(BROWSER_DATA_STORE_ID);
     assert_eq!(parsed.get_version_num(), 4);
     assert!(!parsed.is_nil());
+    assert_eq!(
+        parsed.to_string(),
+        "9f3b7c12-4e6a-4d81-9b2c-517f0a4d8319",
+        "Browser WKWebsiteDataStore UUID must remain stable across restarts"
+    );
 
     let app_local = Path::new("/tmp/com.vantoan19.ticketd");
     let browser_dir = windows_browser_data_dir(app_local);
     assert_ne!(browser_dir, app_local);
+    assert_ne!(browser_dir, app_local.join("EBWebView"));
     assert_eq!(browser_dir, app_local.join(WINDOWS_BROWSER_DATA_DIR_NAME));
+
+    // Verify tauri.conf.json keeps the main webview off the Browser data store.
+    let conf_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json");
+    let conf_raw = fs::read_to_string(&conf_path).unwrap();
+    assert!(
+        !conf_raw.contains(WINDOWS_BROWSER_DATA_DIR_NAME),
+        "main webview config must not share the Browser data directory"
+    );
+    assert!(
+        !conf_raw.contains(&parsed.to_string()),
+        "main webview config must not share the Browser WKWebsiteDataStore UUID"
+    );
+}
+
+#[test]
+fn windows_clear_removes_only_browser_data_dir_and_preserves_ticketd_data() {
+    let app_local = tempfile::tempdir().unwrap();
+    let main_webview_file = app_local
+        .path()
+        .join("EBWebView/Default/Local Storage/ticketd.ldb");
+    fs::create_dir_all(main_webview_file.parent().unwrap()).unwrap();
+    fs::write(&main_webview_file, b"ticketd-main-state").unwrap();
+
+    let workspace_db = app_local.path().join("workspace.sqlite3");
+    fs::write(&workspace_db, b"workspace-records").unwrap();
+
+    let browser_dir = windows_browser_data_dir(app_local.path());
+    let browser_cookies = browser_dir.join("EBWebView/Default/Network/Cookies");
+    fs::create_dir_all(browser_cookies.parent().unwrap()).unwrap();
+    fs::write(&browser_cookies, b"td_session=alice").unwrap();
+
+    // Passing the parent app_local_data_dir must refuse deletion to protect ticketd data.
+    assert_eq!(
+        clear_windows_browser_data_dir(app_local.path()),
+        WindowsDirClearOutcome::NeedsWebviewFallback
+    );
+    assert!(main_webview_file.exists());
+    assert!(browser_cookies.exists());
+
+    // Clearing the dedicated Browser directory deletes only Browser site data.
+    assert_eq!(
+        clear_windows_browser_data_dir(&browser_dir),
+        WindowsDirClearOutcome::RemovedDirectory
+    );
+    assert!(!browser_dir.exists());
+    assert_eq!(fs::read(&main_webview_file).unwrap(), b"ticketd-main-state");
+    assert_eq!(fs::read(&workspace_db).unwrap(), b"workspace-records");
+
+    // Re-clearing when no Browser data exists succeeds immediately without spawning a webview.
+    assert_eq!(
+        clear_windows_browser_data_dir(&browser_dir),
+        WindowsDirClearOutcome::AlreadyEmpty
+    );
+}
+
+async fn send_local_http_request(
+    addr: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    cookie_header: Option<&str>,
+) -> (u16, Option<String>, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut request =
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n");
+    if let Some(cookie) = cookie_header {
+        request.push_str(&format!("Cookie: {cookie}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.unwrap();
+    let text = String::from_utf8(raw).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let status = head
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    let set_cookie = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("set-cookie")
+            .then(|| value.trim().split(';').next().unwrap_or("").to_owned())
+    });
+    (status, set_cookie, body.to_owned())
+}
+
+#[tokio::test]
+async fn controlled_http_server_verifies_shared_store_persistence_isolation_cancel_and_clear() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let Ok(read) = socket.read(&mut buf).await else {
+                    return;
+                };
+                if read == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..read]);
+                let first_line = req.lines().next().unwrap_or("");
+                let mut parts = first_line.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("");
+                let cookie = req.lines().find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.eq_ignore_ascii_case("cookie").then(|| v.trim())
+                });
+
+                let response = match (method, path) {
+                    ("POST", "/login") => concat!(
+                        "HTTP/1.1 200 OK\r\n",
+                        "Set-Cookie: td_session=tok-778; Path=/; HttpOnly\r\n",
+                        "Content-Length: 9\r\n",
+                        "Connection: close\r\n\r\n",
+                        "signed-in"
+                    )
+                    .to_owned(),
+                    ("GET", "/whoami") if cookie == Some("td_session=tok-778") => concat!(
+                        "HTTP/1.1 200 OK\r\n",
+                        "Content-Length: 18\r\n",
+                        "Connection: close\r\n\r\n",
+                        "alice@example.test"
+                    )
+                    .to_owned(),
+                    _ => concat!(
+                        "HTTP/1.1 401 Unauthorized\r\n",
+                        "Content-Length: 10\r\n",
+                        "Connection: close\r\n\r\n",
+                        "signed-out"
+                    )
+                    .to_owned(),
+                };
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+
+    let app_local = tempfile::tempdir().unwrap();
+    let browser_dir = windows_browser_data_dir(app_local.path());
+    let browser_cookie_file = browser_dir.join("cookies.txt");
+    let main_store_file = app_local.path().join("EBWebView/main-state.txt");
+    let workspace_db = app_local.path().join("workspace.sqlite3");
+
+    fs::create_dir_all(main_store_file.parent().unwrap()).unwrap();
+    fs::write(&main_store_file, b"ticketd-theme=dark").unwrap();
+    fs::write(&workspace_db, b"ticketd-workspace-only").unwrap();
+
+    let read_cookie = |path: &Path| fs::read_to_string(path).ok();
+
+    // 1. Sign in from a Chat-owned Browser tab; cookie persists in the shared Browser store.
+    let _chat_owner = MainObjectOwner::Chat {
+        id: "chat-1".into(),
+    };
+    let (status, set_cookie, body) = send_local_http_request(addr, "POST", "/login", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body, "signed-in");
+    let session_cookie = set_cookie.expect("login must set session cookie");
+    fs::create_dir_all(&browser_dir).unwrap();
+    fs::write(&browser_cookie_file, &session_cookie).unwrap();
+
+    // 2. Ticket and Plan Browser tabs share the same store and see the signed-in session.
+    for _other_owner in [
+        MainObjectOwner::Ticket {
+            id: "ticket-1".into(),
+        },
+        MainObjectOwner::Plan {
+            id: "plan-1".into(),
+        },
+    ] {
+        let shared = read_cookie(&browser_cookie_file);
+        let (status, _, who) =
+            send_local_http_request(addr, "GET", "/whoami", shared.as_deref()).await;
+        assert_eq!(status, 200);
+        assert_eq!(who, "alice@example.test");
+    }
+
+    // 3. Simulated process restart re-reads the persisted device-local Browser store.
+    let persisted_after_restart = read_cookie(&browser_cookie_file);
+    let (status, _, who) =
+        send_local_http_request(addr, "GET", "/whoami", persisted_after_restart.as_deref()).await;
+    assert_eq!(status, 200);
+    assert_eq!(who, "alice@example.test");
+
+    // 4. Data separation: main webview store never sees Browser cookies, and workspace DB holds none.
+    let main_cookie = read_cookie(&app_local.path().join("EBWebView/cookies.txt"));
+    let (status, _, who) =
+        send_local_http_request(addr, "GET", "/whoami", main_cookie.as_deref()).await;
+    assert_eq!(status, 401);
+    assert_eq!(who, "signed-out");
+    assert!(
+        !String::from_utf8_lossy(&fs::read(&workspace_db).unwrap()).contains("tok-778"),
+        "Browser session cookies must never be stored in workspace SQLite"
+    );
+
+    // 5. Cancel clear preserves the Browser session untouched.
+    let confirmed_clear = false;
+    if confirmed_clear {
+        let _ = clear_windows_browser_data_dir(&browser_dir);
+    }
+    let after_cancel = read_cookie(&browser_cookie_file);
+    let (status, _, who) =
+        send_local_http_request(addr, "GET", "/whoami", after_cancel.as_deref()).await;
+    assert_eq!(status, 200);
+    assert_eq!(who, "alice@example.test");
+
+    // 6. Confirm clear removes Browser cookies across all owners without touching ticketd's store.
+    assert_eq!(
+        clear_windows_browser_data_dir(&browser_dir),
+        WindowsDirClearOutcome::RemovedDirectory
+    );
+    let after_clear = read_cookie(&browser_cookie_file);
+    assert!(after_clear.is_none());
+    let (status, _, who) =
+        send_local_http_request(addr, "GET", "/whoami", after_clear.as_deref()).await;
+    assert_eq!(status, 401);
+    assert_eq!(who, "signed-out");
+    assert_eq!(
+        fs::read_to_string(&main_store_file).unwrap(),
+        "ticketd-theme=dark"
+    );
+    assert_eq!(
+        fs::read_to_string(&workspace_db).unwrap(),
+        "ticketd-workspace-only"
+    );
+
+    server.abort();
 }

@@ -15,11 +15,13 @@ import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { browserClient, useBrowserSupported } from "@/lib/api/browser";
 import {
   SEARCH_INPUT_ID,
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
   agentPageId,
+  isSettingsSectionAvailable,
   navSectionOf,
   resolveSettingsPage,
   type LegacySettingsPageId,
@@ -49,7 +51,7 @@ interface NavIndicator {
  * person (the one `useNeeds` model the sidebar's status line reads too), and
  * the page says the same words in its own StatusLabel. Healthy pages carry none.
  */
-function useSettingsNavItems() {
+function useSettingsNavItems(browserSupported: boolean) {
   const needs = useNeeds();
   const harnesses = useHarnessCatalog();
   // Set up ticketd has a row of its own above the groups (see SettingsNav).
@@ -60,7 +62,9 @@ function useSettingsNavItems() {
     harness: { id: harness.id, markId: harness.mark_id },
   }));
   const items: NavItem[] = SETTINGS_SECTIONS.filter(
-    (section) => section.id !== "setup",
+    (section) =>
+      section.id !== "setup" &&
+      isSettingsSectionAvailable(section.id, { browserSupported }),
   ).flatMap<NavItem>((section) =>
     section.id === "agents" ? [section, ...agentPages] : [section],
   );
@@ -95,7 +99,6 @@ export function SettingsNav({
   selected?: SettingsPageId | LegacySettingsPageId;
   onSelect?: (page: SettingsPageId) => void;
 }) {
-  const { items, indicator } = useSettingsNavItems();
   const {
     query,
     setQuery,
@@ -103,8 +106,15 @@ export function SettingsNav({
     setNavOpen = () => {},
     setup,
     setupRow,
+    browserSupported: contextBrowserSupported,
   } = useSettingsState();
-  const page = resolveSettingsPage(chosen);
+  const detectedBrowserSupported = useBrowserSupported(
+    browserClient,
+    contextBrowserSupported === undefined,
+  );
+  const browserSupported = contextBrowserSupported ?? detectedBrowserSupported;
+  const { items, indicator } = useSettingsNavItems(browserSupported);
+  const page = resolveSettingsPage(chosen, { browserSupported });
   const selected = items.some((item) => item.id === page)
     ? page
     : navSectionOf(page);

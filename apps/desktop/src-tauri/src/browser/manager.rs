@@ -28,6 +28,8 @@ pub(crate) const BROWSER_TAB_LABEL_PREFIX: &str = "browser-tab-";
 pub(crate) const BROWSER_SIGNIN_LABEL_PREFIX: &str = "browser-signin-";
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 const BROWSER_CLEAR_TMP_PREFIX: &str = "browser-clear-tmp-";
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const BROWSER_CLEAR_SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Fixed non-main WKWebsiteDataStore identifier (UUID v4 bytes) so all Browser tabs and
 /// sign-in pop-ups share cookies/sessions across owners while staying isolated from `main`.
@@ -368,6 +370,30 @@ pub(crate) fn tab_webview_label(tab_id: &str) -> Result<String, BridgeFailure> {
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn windows_browser_data_dir(app_local_data_dir: &Path) -> PathBuf {
     app_local_data_dir.join(WINDOWS_BROWSER_DATA_DIR_NAME)
+}
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowsDirClearOutcome {
+    AlreadyEmpty,
+    RemovedDirectory,
+    NeedsWebviewFallback,
+}
+
+/// Removes only the dedicated Windows Browser WebView2 data directory when no
+/// Browser webview holds it open, never touching sibling ticketd app data.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn clear_windows_browser_data_dir(dir: &Path) -> WindowsDirClearOutcome {
+    if dir.file_name() != Some(std::ffi::OsStr::new(WINDOWS_BROWSER_DATA_DIR_NAME)) {
+        return WindowsDirClearOutcome::NeedsWebviewFallback;
+    }
+    if !dir.exists() {
+        return WindowsDirClearOutcome::AlreadyEmpty;
+    }
+    match fs::remove_dir_all(dir) {
+        Ok(()) => WindowsDirClearOutcome::RemovedDirectory,
+        Err(_) => WindowsDirClearOutcome::NeedsWebviewFallback,
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -909,6 +935,9 @@ impl BrowserManager {
         .maximizable(false)
         .window_features(features);
 
+        #[cfg(target_os = "macos")]
+        let builder = builder.data_store_identifier(BROWSER_DATA_STORE_ID);
+
         #[cfg(target_os = "windows")]
         let builder = configure_signin_window_data_dir(app, builder)?;
 
@@ -1205,14 +1234,69 @@ impl BrowserManager {
 
     pub(crate) async fn clear_browsing_data(&self, app: &AppHandle) -> Result<(), BridgeFailure> {
         ensure_supported()?;
-        let existing = {
-            let registry = self.lock_registry();
-            registry.tabs.values().next().map(|tab| tab.webview.clone())
+
+        let (live_tabs, open_signins) = {
+            let mut registry = self.lock_registry();
+            if registry.closed {
+                return Err(BridgeFailure::plain("Browser host is shutting down."));
+            }
+            let tabs: Vec<(String, Webview)> = registry
+                .tabs
+                .iter()
+                .map(|(id, tab)| (id.clone(), tab.webview.clone()))
+                .collect();
+            let signins: Vec<SignInWindowRecord> = registry
+                .signin_windows
+                .drain()
+                .map(|(_, rec)| rec)
+                .collect();
+            (tabs, signins)
         };
-        if let Some(webview) = existing {
-            webview.clear_all_browsing_data().map_err(|error| {
+
+        // Close any active sign-in pop-up windows first so no OAuth flow can
+        // re-write cookies during clear or hold Windows WebView2 file locks.
+        if !open_signins.is_empty() {
+            let mut ownership = self.lock_ownership();
+            for record in &open_signins {
+                ownership.remove_signin(&record.window_label);
+            }
+        }
+        for record in open_signins {
+            if let Some(win) = app.get_webview_window(&record.window_label)
+                && let Err(error) = win.close()
+            {
+                tracing::warn!(
+                    window_label = %record.window_label,
+                    %error,
+                    "could not close sign-in window during clear"
+                );
+            }
+            emit_browser_event(
+                app,
+                BrowserEvent::SignInWindowClosed {
+                    window_label: record.window_label,
+                    source_tab_id: record.source_tab_id,
+                    owner: record.owner,
+                },
+            );
+        }
+
+        if let Some((_, first_webview)) = live_tabs.first() {
+            first_webview.clear_all_browsing_data().map_err(|error| {
                 BridgeFailure::plain(&format!("Could not clear browsing data: {error}"))
             })?;
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            tokio::time::sleep(BROWSER_CLEAR_SETTLE_DELAY).await;
+            for (tab_id, webview) in live_tabs {
+                if let Err(error) = webview.reload() {
+                    tracing::warn!(
+                        tab_id = %tab_id,
+                        %error,
+                        "could not reload browser tab after clearing browsing data"
+                    );
+                }
+            }
+            tracing::info!("cleared embedded browser browsing data");
             emit_browser_event(app, BrowserEvent::BrowsingDataCleared);
             return Ok(());
         }
@@ -1220,11 +1304,16 @@ impl BrowserManager {
         #[cfg(target_os = "windows")]
         {
             let dir = resolve_browser_data_dir(app)?;
-            if dir.exists() && fs::remove_dir_all(&dir).is_ok() {
-                emit_browser_event(app, BrowserEvent::BrowsingDataCleared);
-                return Ok(());
+            match clear_windows_browser_data_dir(&dir) {
+                WindowsDirClearOutcome::AlreadyEmpty | WindowsDirClearOutcome::RemovedDirectory => {
+                    tracing::info!("cleared embedded browser browsing data");
+                    emit_browser_event(app, BrowserEvent::BrowsingDataCleared);
+                    return Ok(());
+                }
+                WindowsDirClearOutcome::NeedsWebviewFallback => {
+                    self.clear_via_ephemeral_webview(app).await?;
+                }
             }
-            self.clear_via_ephemeral_webview(app).await?;
         }
 
         #[cfg(target_os = "macos")]
@@ -1232,15 +1321,16 @@ impl BrowserManager {
             self.clear_via_ephemeral_webview(app).await?;
         }
 
+        tracing::info!("cleared embedded browser browsing data");
         emit_browser_event(app, BrowserEvent::BrowsingDataCleared);
         Ok(())
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     async fn clear_via_ephemeral_webview(&self, app: &AppHandle) -> Result<(), BridgeFailure> {
-        let Some(main_window) = app.get_window("main") else {
-            return Ok(());
-        };
+        let main_window = app
+            .get_window("main")
+            .ok_or_else(|| BridgeFailure::not_found("Main window is unavailable."))?;
         let label = format!("{BROWSER_CLEAR_TMP_PREFIX}{}", self.next_sequence());
         let blank = tauri::Url::parse("about:blank")
             .map_err(|_| BridgeFailure::plain("Could not clear browsing data."))?;
@@ -1259,7 +1349,7 @@ impl BrowserManager {
             })?;
         let _ = temp_webview.hide();
         let clear_res = temp_webview.clear_all_browsing_data();
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        tokio::time::sleep(BROWSER_CLEAR_SETTLE_DELAY).await;
         let _ = temp_webview.close();
         clear_res.map_err(|error| {
             BridgeFailure::plain(&format!("Could not clear browsing data: {error}"))
