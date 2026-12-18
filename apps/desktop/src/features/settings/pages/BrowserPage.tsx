@@ -1,7 +1,9 @@
 import { useCallback, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusLabel } from "@/components/ui/status-label";
 import {
   SettingsList,
@@ -15,12 +17,19 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import {
+  setPreference,
+  usePreferences,
+  type BrowserOpenLinksPreference,
+} from "@/lib/preferences";
 
 export function BrowserPage({
   client = browserClient,
 }: {
   client?: Pick<BrowserClient, "clearBrowsingData">;
 }) {
+  const { browserOpenLinks } = usePreferences();
+  const [saveFailed, setSaveFailed] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [cleared, setCleared] = useState(false);
@@ -47,7 +56,52 @@ export function BrowserPage({
 
   return (
     <SettingsPage {...sectionMeta("browser")}>
-      {/* Open links radio section (T-UB769) sits above Sign-ins here. */}
+      <SettingsSection
+        title="Open links"
+        caption="Links in Chats, tickets and Documents. ⌘-click always opens your browser."
+      >
+        <ChoiceTiles
+          aria-label="Open links"
+          variant="rows"
+          value={browserOpenLinks}
+          onValueChange={(value) => {
+            const saved = setPreference(
+              "browserOpenLinks",
+              value as BrowserOpenLinksPreference,
+            );
+            setSaveFailed(!saved);
+          }}
+        >
+          <ChoiceTile
+            value="ask"
+            title="Ask each time"
+            description="Choose when you click a link."
+          />
+          <ChoiceTile
+            value="in-app"
+            title="In ticketd"
+            description="Opens a Browser tab in the Tabs panel."
+          />
+          <ChoiceTile
+            value="external"
+            title="In your browser"
+            description="Opens your default browser."
+          />
+        </ChoiceTiles>
+        {saveFailed && (
+          <FailureAlert
+            size="compact"
+            className="mt-3"
+            failure={{
+              code: "failed",
+              title: "Couldn't save the Open links choice",
+              sentence: "The previous choice stays.",
+              action: null,
+              details: "",
+            }}
+          />
+        )}
+      </SettingsSection>
       <SettingsSection
         title="Sign-ins"
         caption="Shared by every Browser tab on this computer, kept apart from ticketd’s own data."

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@/lib/api/bridge-failure";
+import { workspaceClient } from "@/lib/api/workspace";
 
 export interface BrowserClient {
   isSupported: () => Promise<boolean>;
   clearBrowsingData: () => Promise<void>;
+  openExternalUrl: (url: string) => Promise<void>;
 }
 
 /**
@@ -28,6 +30,17 @@ export const browserClient: BrowserClient = {
   },
   async clearBrowsingData(): Promise<void> {
     await invoke<void>("browser_clear_browsing_data");
+  },
+  async openExternalUrl(url: string): Promise<void> {
+    try {
+      await invoke<void>("browser_open_external_url", { url });
+    } catch (reason) {
+      if (url.startsWith("https://")) {
+        await workspaceClient.openLink(url);
+        return;
+      }
+      throw reason;
+    }
   },
 };
 

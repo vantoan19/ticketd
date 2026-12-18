@@ -4,6 +4,7 @@ import {
   Columns2,
   Copy,
   ExternalLink,
+  Globe,
   Link2,
 } from "lucide-react";
 import {
@@ -73,28 +74,56 @@ export function RecordChipMenu({
   );
 }
 
-/** The right-click menu of a link to a web page in prose: Open link, Copy link address. */
+/**
+ * The right-click menu of a link to a web page in prose. Inside a main object
+ * on platforms with embedded Browser support (`onOpenInApp` provided), offers
+ * Open in ticketd and Open in your browser before Copy link address; otherwise
+ * offers Open link and Copy link address.
+ */
 export function ExternalLinkMenu({
   children,
   href,
   onOpen,
+  onOpenInApp,
+  onOpenExternal,
 }: {
   children: ReactElement;
   href: string;
-  onOpen: () => void;
+  onOpen?: (() => void) | undefined;
+  onOpenInApp?: (() => void) | undefined;
+  onOpenExternal?: (() => void) | undefined;
 }) {
   const copy = useCopyText();
+  const externalAction = onOpenExternal ?? onOpen;
   return (
     <ContextMenuTarget
       label="Link actions"
       ring="chip"
       menu={() => (
         <>
-          <ContextMenuItem onSelect={onOpen}>
-            <ExternalLink aria-hidden />
-            Open link
-            <ContextMenuShortcut>↵</ContextMenuShortcut>
-          </ContextMenuItem>
+          {onOpenInApp ? (
+            <>
+              <ContextMenuItem onSelect={onOpenInApp}>
+                <Globe aria-hidden />
+                Open in ticketd
+              </ContextMenuItem>
+              {externalAction && (
+                <ContextMenuItem onSelect={externalAction}>
+                  <ArrowUpRight aria-hidden />
+                  Open in your browser
+                </ContextMenuItem>
+              )}
+              <ContextMenuSeparator />
+            </>
+          ) : (
+            externalAction && (
+              <ContextMenuItem onSelect={externalAction}>
+                <ExternalLink aria-hidden />
+                Open link
+                <ContextMenuShortcut>↵</ContextMenuShortcut>
+              </ContextMenuItem>
+            )
+          )}
           <ContextMenuItem onSelect={() => copy("link address", href)}>
             <Link2 aria-hidden />
             Copy link address

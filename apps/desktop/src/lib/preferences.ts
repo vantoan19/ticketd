@@ -39,11 +39,14 @@ const preferencesSchema = z.object({
   setupFinished: z.boolean().catch(false),
   /** The Settings page last used; Settings opens on it when nothing needs the person. */
   settingsPage: z.string().catch("appearance"),
+  /** Where web links in Chats, tickets, Plans and Documents open on this computer. */
+  browserOpenLinks: z.enum(["ask", "in-app", "external"]).catch("ask"),
 });
 
 export type Preferences = z.infer<typeof preferencesSchema>;
 export type ThemePreference = Preferences["theme"];
 export type OpenTicketsPreference = Preferences["openTickets"];
+export type BrowserOpenLinksPreference = Preferences["browserOpenLinks"];
 
 const STORAGE_KEY = "ticketd.preferences";
 const DEFAULTS: Preferences = {
@@ -67,6 +70,7 @@ const DEFAULTS: Preferences = {
   setupHidden: false,
   setupFinished: false,
   settingsPage: "appearance",
+  browserOpenLinks: "ask",
 };
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 

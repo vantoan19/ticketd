@@ -32,7 +32,10 @@ import {
   PlanNavigation,
 } from "@/features/documents/navigation";
 import { documents } from "@/features/documents/api";
-import { workspaceClient } from "@/lib/api/workspace";
+import {
+  isHttpWebUrl,
+  useWebLinkNavigation,
+} from "@/features/tabs/web-link-routing";
 import { writeClipboard } from "@/lib/clipboard";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { RecordLink } from "@/components/ui/record-link";
@@ -809,8 +812,9 @@ function linkHost(href: string): string {
 
 /**
  * A link in Markdown, including text written at a source such as GitHub. The app
- * window never navigates: an https link opens in the default browser, and any
- * other address does nothing, so a link in someone else's text cannot replace the app.
+ * window never navigates: http/https links route through the web link policy
+ * (in-app Browser tab, system browser, or link-choice popover), and any other
+ * address does nothing, so a link in someone else's text cannot replace the app.
  */
 function ExternalLink({
   href,
@@ -822,21 +826,20 @@ function ExternalLink({
   // A failure is an outcome, not part of the text: it goes to the pane's
   // status line instead of being inserted after the link (detA MK, P8).
   const statusLine = useStatusLine();
-  const open = () => {
-    if (!href.startsWith("https://")) return;
-    workspaceClient.openLink(href).catch(() =>
-      statusLine.show({
-        tone: "error",
-        message: `Couldn't open ${linkHost(href)}`,
-        action: {
-          label: "Copy link",
-          run: async () => {
-            const failure = await writeClipboard(href);
-            if (failure !== null) throw new Error(failure);
-          },
+  const webLink = useWebLinkNavigation();
+  const isWeb = isHttpWebUrl(href);
+  const reportFailure = () => {
+    statusLine.show({
+      tone: "error",
+      message: `Couldn't open ${linkHost(href)}`,
+      action: {
+        label: "Copy link",
+        run: async () => {
+          const failure = await writeClipboard(href);
+          if (failure !== null) throw new Error(failure);
         },
-      }),
-    );
+      },
+    });
   };
   const link = (
     <a
@@ -844,19 +847,33 @@ function ExternalLink({
       rel="noreferrer"
       onClick={(event) => {
         event.preventDefault();
-        open();
+        if (!isWeb) return;
+        webLink.openWebLink(href, { event, onError: reportFailure });
       }}
     >
       {children}
     </a>
   );
-  // A link that cannot open (not https) has no menu either.
-  return href.startsWith("https://") ? (
-    <ExternalLinkMenu href={href} onOpen={open}>
+  // A link that cannot open (not http/https) has no menu either.
+  if (!isWeb) return link;
+  if (webLink.hasMainObject && webLink.browserSupported) {
+    return (
+      <ExternalLinkMenu
+        href={href}
+        onOpenInApp={() => webLink.openInApp(href, reportFailure)}
+        onOpenExternal={() => webLink.openExternal(href, reportFailure)}
+      >
+        {link}
+      </ExternalLinkMenu>
+    );
+  }
+  return (
+    <ExternalLinkMenu
+      href={href}
+      onOpen={() => webLink.openExternal(href, reportFailure)}
+    >
       {link}
     </ExternalLinkMenu>
-  ) : (
-    link
   );
 }
 

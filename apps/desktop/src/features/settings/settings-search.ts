@@ -70,6 +70,14 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "attention",
   },
   {
+    title: "Open links",
+    description:
+      "Links in Chats, tickets and Documents. ⌘-click always opens your browser.",
+    keywords:
+      "browser web link links ask each time in ticketd default browser external",
+    section: "browser",
+  },
+  {
     title: "Clear browsing data",
     description: "Signs you out of every site and clears cookies and cache.",
     keywords:
