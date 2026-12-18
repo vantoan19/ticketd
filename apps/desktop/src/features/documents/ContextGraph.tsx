@@ -213,7 +213,27 @@ export function ContextGraph({
     setViewport(previous.viewport);
     setCenter(previous.center);
   }
-  const edges = useMemo(() => flowEdges(graph?.edges ?? []), [graph]);
+  // The canvas routes from these inputs. A pan or selection does not change them.
+  const graphNodes = graph?.nodes;
+  const nodes = useMemo(
+    () =>
+      graphNodes && graphNodes.length > 1
+        ? graphNodes.map((node) => {
+            const card = cardParts(node);
+            return {
+              id: node.id,
+              label: nodeAriaLabel(node),
+              ...card,
+              caption: node.kind === "ticket" ? stateLine(node) : card.caption,
+              kind: node.kind,
+              status: statusOf(node),
+            };
+          })
+        : [],
+    [graphNodes],
+  );
+  const graphEdges = graph?.edges;
+  const edges = useMemo(() => flowEdges(graphEdges ?? []), [graphEdges]);
   const preview = graph?.nodes.find((node) => node.id === selected);
   // A crowded neighbourhood opens as a grouped list; the map is one click away.
   // The choice holds for the whole graph session, whichever item is centred.
@@ -510,21 +530,7 @@ export function ContextGraph({
               active && (
                 <ContextGraphCanvas
                   key={layoutRun}
-                  nodes={
-                    isolated
-                      ? []
-                      : (graph?.nodes ?? []).map((node) => ({
-                          id: node.id,
-                          label: nodeAriaLabel(node),
-                          ...cardParts(node),
-                          caption:
-                            node.kind === "ticket"
-                              ? stateLine(node)
-                              : cardParts(node).caption,
-                          kind: node.kind,
-                          status: statusOf(node),
-                        }))
-                  }
+                  nodes={nodes}
                   edges={edges}
                   selected={selected}
                   positions={positions}
