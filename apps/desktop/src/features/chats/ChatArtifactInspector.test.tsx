@@ -2161,3 +2161,144 @@ test("unfocused Escape on document.body or outer shell landmark cascades from ma
     await screen.findByRole("complementary", { name: "Chat details" }),
   ).toBeTruthy();
 });
+
+// One effective Turn state: Enter and the primary button choose the same action
+// in the inline and the maximized composer (T-UB783).
+for (const stage of ["idle", "starting", "running"] as const) {
+  for (const layout of ["inline", "maximized"] as const) {
+    for (const submit of ["enter", "click"] as const) {
+      test(`${submit} in the ${layout} composer while ${stage} ${stage === "idle" ? "sends" : "queues"} once`, async () => {
+        const user = userEvent.setup();
+        const demo = inspectorChat();
+        demo.chat = {
+          ...demo.chat,
+          activity: stage === "running" ? "working" : "idle",
+          turn_running: stage === "running",
+          steering: { available: true, images_refused: false },
+          queue: [],
+          problem: null,
+        };
+        if (stage === "starting")
+          demo.items = [
+            ...(demo.items ?? []),
+            {
+              id: "user-saved",
+              at: "2026-12-09T12:00:00Z",
+              kind: "user",
+              text: "Start now",
+              delivery: "sending",
+            },
+          ];
+        const { client } = setup(demo);
+        const queue = vi.spyOn(client, "queue").mockResolvedValue(undefined);
+        const send = vi.spyOn(client, "send").mockResolvedValue(undefined);
+        await openChat("Inspector conversation");
+        const rail = await screen.findByRole("complementary", {
+          name: "Chat details",
+        });
+        await user.click(
+          within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+        );
+        const inspector = await screen.findByRole("complementary", {
+          name: "Artifact inspector",
+        });
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: "Follow-up" },
+        });
+        if (layout === "maximized")
+          await user.click(
+            within(inspector).getByRole("button", {
+              name: "Maximize inspector",
+            }),
+          );
+        const target = layout === "inline" ? screen : within(inspector);
+        const box = target.getByRole("textbox");
+        expect(box).toHaveProperty("value", "Follow-up");
+        const label = stage === "idle" ? "Send" : "Queue";
+        if (submit === "enter") fireEvent.keyDown(box, { key: "Enter" });
+        else await user.click(target.getByRole("button", { name: label }));
+        await waitFor(() =>
+          expect(queue.mock.calls.length + send.mock.calls.length).toBe(1),
+        );
+        expect({
+          queue: queue.mock.calls.length,
+          send: send.mock.calls.length,
+        }).toEqual(
+          stage === "idle" ? { queue: 0, send: 1 } : { queue: 1, send: 0 },
+        );
+        expect((queue.mock.calls[0] ?? send.mock.calls[0])?.[1]).toBe(
+          "Follow-up",
+        );
+      }, 60000);
+    }
+  }
+}
+
+import { writeFileSync } from "node:fs";
+for (const layout of ["inline", "maximized"] as const) {
+  test.runIf(process.env.COMPOSER_IO !== undefined)(
+    "composer input during a pending setting " + layout,
+    async () => {
+      const dir = process.env.COMPOSER_IO;
+      const snapshot = JSON.parse(
+        readFileSync(dir + "/" + layout + ".json", "utf8"),
+      );
+      const demo = inspectorChat();
+      // Keep the test conversation's name, id, linked Ticket and inspectable file.
+      demo.chat = {
+        ...demo.chat,
+        ...snapshot.chat,
+        id: demo.chat.id,
+        title: demo.chat.title,
+        links: demo.chat.links,
+      };
+      demo.items = [...(demo.items ?? []), ...snapshot.items];
+      const user = userEvent.setup();
+      const { client } = setup(demo);
+      const queue = vi.spyOn(client, "queue").mockResolvedValue(undefined);
+      const send = vi.spyOn(client, "send").mockResolvedValue(undefined);
+      await openChat("Inspector conversation");
+      const show = screen.queryByRole("button", { name: /^Show Chat details/ });
+      if (show) fireEvent.click(show);
+      const rail = await screen.findByRole("complementary", {
+        name: "Chat details",
+      });
+      await user.click(
+        within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+      );
+      const inspector = await screen.findByRole("complementary", {
+        name: "Artifact inspector",
+      });
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "Follow-up" },
+      });
+      if (layout === "maximized")
+        await user.click(
+          within(inspector).getByRole("button", { name: "Maximize inspector" }),
+        );
+      const target = layout === "inline" ? screen : within(inspector);
+      const box = target.getByRole("textbox");
+      expect(box).toHaveProperty("value", "Follow-up");
+      const label = target.queryByRole("button", { name: "Queue" })
+        ? "Queue"
+        : target.queryByRole("button", { name: "Send" })
+          ? "Send"
+          : "None";
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() =>
+        expect(queue.mock.calls.length + send.mock.calls.length).toBe(1),
+      );
+      const call = queue.mock.calls[0] ?? send.mock.calls[0]!;
+      expect(call[1]).toBe("Follow-up");
+      writeFileSync(
+        dir + "/" + layout + ".out",
+        JSON.stringify({
+          label,
+          queue: queue.mock.calls.length === 1,
+          text: call[1],
+        }),
+      );
+    },
+    120000,
+  );
+}
