@@ -20,8 +20,10 @@ import {
   MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
   MainObjectDocumentNavigationProvider,
+  MainObjectOwnerKeyContext,
   MainObjectTabsPanel,
   clampTabsPanelWidth,
+  mainObjectKey,
   openMainObjectBrowserTab,
   openDocumentInMainObjectTab,
   useActiveTabDocumentId,
@@ -31,13 +33,17 @@ import {
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
   type MainObjectDocumentOpener,
+  type RecordClickOptions,
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
 import { TicketDetailsSidebar } from "@/features/tickets/TicketDetailsSidebar";
 import { useBackLayer } from "@/lib/back-layers";
 import { attachQuietScroll, attachSmartStickyRail } from "./detail-scroll";
-import { ContextGraphNavigation } from "@/features/documents/navigation";
+import {
+  ContextGraphNavigation,
+  PlanNavigation,
+} from "@/features/documents/navigation";
 import { ReadingPlaceContext } from "./reading-place";
 import { type Project, type Ticket } from "@/lib/api/client";
 import { OpenTicket, useKnownTicket, useTicket } from "./open-ticket";
@@ -182,6 +188,7 @@ export function TicketDetails({
   );
   const tabsPanelOpen = ticketMainActive && panelState.open;
   const panelWidth = clampTabsPanelWidth(panelState.width, layoutWidth);
+  const ticketOwnerKey = selected ? mainObjectKey("ticket", selected) : null;
   const { detailsDocked, detailsOpen, toggleDetails, closeDetails } =
     useMainObjectDetailsState({
       canvasWidth: layoutWidth,
@@ -189,6 +196,7 @@ export function TicketDetails({
       panelWidth,
       defaultOpen: false,
       enabled: ticketMainActive,
+      ownerKey: ticketOwnerKey,
     });
   const [tabsExpanded, setTabsExpanded] = useState(false);
   if ((!tabsPanelOpen || !ticketMainActive) && tabsExpanded) {
@@ -301,6 +309,92 @@ export function TicketDetails({
   };
   // Plain selection: it ends any mention being followed.
   const open = (reference: string | null) => setSelected(reference);
+  const outerOpenPlan = useContext(PlanNavigation);
+  const recordTabsEnabled = Boolean(
+    ticketMainActive &&
+    ticketTabStore &&
+    mainTabs.extensions.stageRenderers?.record,
+  );
+  const openTicketReference = useCallback(
+    (reference: string | null, options?: RecordClickOptions) => {
+      if (!reference) {
+        setSelected(null);
+        return;
+      }
+      if (recordTabsEnabled && ticketTabStore) {
+        if (options?.promote) {
+          if (mainTabs.extensions.recordContext) {
+            mainTabs.extensions.recordContext.onPromoteRecord({
+              recordKind: "ticket",
+              reference,
+              ...(options.title && { title: options.title }),
+            });
+          } else {
+            setSelected(reference);
+          }
+          return;
+        }
+        ticketTabStore.open(
+          {
+            kind: "record",
+            recordKind: "ticket",
+            id: reference,
+            reference,
+            title: options?.title ?? reference,
+          },
+          options?.keep ? { keep: true } : undefined,
+        );
+        return;
+      }
+      setSelected(reference);
+    },
+    [
+      recordTabsEnabled,
+      ticketTabStore,
+      mainTabs.extensions.recordContext,
+      setSelected,
+    ],
+  );
+  const openPlanReference = useCallback(
+    (planId: string, options?: RecordClickOptions) => {
+      const planTitle =
+        options?.title ??
+        plans.find((item) => item.id === planId)?.name ??
+        "Plan";
+      if (recordTabsEnabled && ticketTabStore) {
+        if (options?.promote) {
+          if (mainTabs.extensions.recordContext) {
+            mainTabs.extensions.recordContext.onPromoteRecord({
+              recordKind: "plan",
+              id: planId,
+              title: planTitle,
+            });
+          } else {
+            outerOpenPlan?.(planId, options);
+          }
+          return;
+        }
+        ticketTabStore.open(
+          {
+            kind: "record",
+            recordKind: "plan",
+            id: planId,
+            title: planTitle,
+          },
+          options?.keep ? { keep: true } : undefined,
+        );
+        return;
+      }
+      outerOpenPlan?.(planId, options);
+    },
+    [
+      recordTabsEnabled,
+      ticketTabStore,
+      mainTabs.extensions.recordContext,
+      outerOpenPlan,
+      plans,
+    ],
+  );
   // The selected ticket's record, shared with its page; the header, the agent
   // session and the triage card sit above the pages and read it from here.
   const record = useTicket(selected);
@@ -327,12 +421,16 @@ export function TicketDetails({
   const pages =
     selected && !kept.includes(selected) ? [...kept, selected] : kept;
   // Pages are memoized, so what they call is the same object on every render.
-  const latest = useRef({ open, setSelected, onExpand });
+  const latest = useRef({
+    open: openTicketReference,
+    setSelected,
+    onExpand,
+  });
   useEffect(() => {
-    latest.current = { open, setSelected, onExpand };
+    latest.current = { open: openTicketReference, setSelected, onExpand };
   });
   const [pageActions] = useState<PageActions>(() => ({
-    select: (reference) => latest.current.open(reference),
+    select: (reference, options) => latest.current.open(reference, options),
     mention: (target) => latest.current.setSelected(target.reference, target),
     expand: () => latest.current.onExpand(),
   }));
@@ -342,7 +440,7 @@ export function TicketDetails({
         <TicketDetailsSidebar
           projects={projects}
           plans={plans}
-          select={(reference) => open(reference)}
+          select={openTicketReference}
           onNavigate={detailsDocked ? closeDetails : undefined}
         />
       </OpenTicket>
@@ -539,25 +637,31 @@ export function TicketDetails({
       data-tabs-expanded={tabsExpanded ? "" : undefined}
     >
       <OverlayBoundary element={boundary}>
-        <MainObjectDocumentNavigationProvider
-          openDocument={ticketMainActive ? openDocumentInTabs : null}
-          activeDocumentId={activeTicketDocumentId}
-        >
-          {ticketMainActive && selected && ticketTabStore ? (
-            <WebLinkNavigationProvider onOpenInApp={openBrowserUrlInTabs}>
-              {workspaceContent}
-            </WebLinkNavigationProvider>
-          ) : (
-            workspaceContent
-          )}
-        </MainObjectDocumentNavigationProvider>
+        <MainObjectOwnerKeyContext.Provider value={ticketOwnerKey}>
+          <PlanNavigation.Provider
+            value={recordTabsEnabled ? openPlanReference : outerOpenPlan}
+          >
+            <MainObjectDocumentNavigationProvider
+              openDocument={ticketMainActive ? openDocumentInTabs : null}
+              activeDocumentId={activeTicketDocumentId}
+            >
+              {ticketMainActive && selected && ticketTabStore ? (
+                <WebLinkNavigationProvider onOpenInApp={openBrowserUrlInTabs}>
+                  {workspaceContent}
+                </WebLinkNavigationProvider>
+              ) : (
+                workspaceContent
+              )}
+            </MainObjectDocumentNavigationProvider>
+          </PlanNavigation.Provider>
+        </MainObjectOwnerKeyContext.Provider>
       </OverlayBoundary>
     </div>
   );
 }
 
 type PageActions = {
-  select: (reference: string | null) => void;
+  select: (reference: string | null, options?: RecordClickOptions) => void;
   mention: (target: MentionTarget) => void;
   expand: () => void;
 };

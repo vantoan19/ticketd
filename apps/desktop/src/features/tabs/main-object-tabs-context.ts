@@ -7,6 +7,8 @@ import {
   type ReactNode,
 } from "react";
 import type { Attachment } from "@/lib/api/attachments";
+import type { Project } from "@/lib/api/client";
+import type { Plan } from "@/lib/api/plans";
 import {
   createMainObjectTabsRegistry,
   type MainObjectKind,
@@ -17,6 +19,7 @@ import {
   type MainObjectTabTarget,
   type MainObjectTabsRegistry,
 } from "./main-object-tabs";
+import type { RecordTabTarget } from "./record-tab-navigation";
 import { DEFAULT_TABS_PANEL_WIDTH } from "./tabs-storage";
 
 export type MainObjectTabStageProps = {
@@ -63,6 +66,11 @@ export type MainObjectTabTooltipResolver = (
   tab: MainObjectTab,
 ) => MainObjectTabTooltipInfo | undefined;
 
+export type MainObjectRecordTabContext = {
+  projects: Project[];
+  plans: Plan[];
+  onPromoteRecord: (target: RecordTabTarget) => void;
+};
 /**
  * Pluggable extension slots on `MainObjectTabsProvider` so downstream slices
  * (T-UB772 record tabs, T-UB775/T-UB776 Terminal, T-UB767 Browser) attach
@@ -73,6 +81,7 @@ export type MainObjectTabsExtensions = {
   stageRenderers?:
     | Partial<Record<MainObjectTabTarget["kind"], MainObjectTabStageRenderer>>
     | undefined;
+  recordContext?: MainObjectRecordTabContext | undefined;
   tabIcon?: MainObjectTabIconResolver | undefined;
   tabTooltip?: MainObjectTabTooltipResolver | undefined;
   tabLeadingContextMenu?: MainObjectTabLeadingContextMenuResolver | undefined;

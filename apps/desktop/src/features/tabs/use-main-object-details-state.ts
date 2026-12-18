@@ -1,4 +1,8 @@
 import { useCallback, useState } from "react";
+import {
+  readDetailsPreference,
+  writeDetailsPreference,
+} from "./record-tab-navigation";
 import { isDetailsDockedPopover } from "./tabs-storage";
 
 /**
@@ -14,20 +18,44 @@ export function useMainObjectDetailsState({
   panelWidth,
   defaultOpen = true,
   enabled = true,
+  ownerKey = null,
 }: {
   canvasWidth: number;
   tabsPanelOpen: boolean;
   panelWidth: number;
   defaultOpen?: boolean | undefined;
   enabled?: boolean | undefined;
+  ownerKey?: string | null | undefined;
 }) {
   const detailsDocked = isDetailsDockedPopover(
     canvasWidth,
     tabsPanelOpen,
     panelWidth,
   );
-  const [columnPreference, setColumnPreference] = useState<boolean>();
+  const [columnState, setColumnState] = useState<{
+    ownerKey: string | null;
+    value: boolean | undefined;
+  }>(() => ({
+    ownerKey,
+    value: readDetailsPreference(ownerKey),
+  }));
   const [dockedPreference, setDockedPreference] = useState<boolean>();
+
+  if (columnState.ownerKey !== ownerKey) {
+    setColumnState({
+      ownerKey,
+      value: readDetailsPreference(ownerKey),
+    });
+    setDockedPreference(undefined);
+  }
+  const columnPreference = columnState.value;
+  const setColumnPreference = useCallback(
+    (next: boolean | undefined) => {
+      if (next !== undefined) writeDetailsPreference(ownerKey, next);
+      setColumnState({ ownerKey, value: next });
+    },
+    [ownerKey],
+  );
 
   const [prevDocked, setPrevDocked] = useState(detailsDocked);
   const [prevTabsOpen, setPrevTabsOpen] = useState(tabsPanelOpen);
@@ -58,12 +86,12 @@ export function useMainObjectDetailsState({
     } else {
       setColumnPreference(!detailsOpen);
     }
-  }, [detailsDocked, detailsOpen]);
+  }, [detailsDocked, detailsOpen, setColumnPreference]);
 
   const closeDetails = useCallback(() => {
     if (detailsDocked) setDockedPreference(false);
     else setColumnPreference(false);
-  }, [detailsDocked]);
+  }, [detailsDocked, setColumnPreference]);
 
   return {
     detailsDocked,

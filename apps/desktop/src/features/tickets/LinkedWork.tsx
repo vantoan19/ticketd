@@ -67,6 +67,10 @@ import { ReferenceRow } from "@/features/tickets/ReferenceRow";
 import { Presence } from "@/components/ui/motion";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
 import { scrollDetailToElement } from "./detail-scroll";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 import "./linked-work.css";
 
 /** The dialogs the relationship actions open; one instance serves the rail and Subtickets. */
@@ -248,7 +252,7 @@ export function LinkedWork({
   ref,
 }: {
   work: LinkedWorkState;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
   onMention: (target: MentionTarget) => void;
   railLead?: (subtickets: ReactNode) => ReactNode;
   subticketSection?: HTMLElement | null;
@@ -459,7 +463,9 @@ export function LinkedWork({
         status={row.status}
         statusLabel={statusText(row)}
         caption={caption}
-        onOpen={() => select(row.reference)}
+        onOpen={(event) =>
+          select(row.reference, { promote: isPromoteClick(event) })
+        }
         menu={{
           label: `${row.reference} actions`,
           rows: () => (
@@ -1013,7 +1019,7 @@ function ExternalTarget({
   select,
 }: {
   target: DuplicateTarget;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
 }) {
   const { label, ticket, note, url } = duplicateTargetParts(target);
   return (
@@ -1023,7 +1029,13 @@ function ExternalTarget({
       </div>
       <p className="linked-work-external">
         {ticket ? (
-          <RecordLink onClick={() => select(ticket)}>{label}</RecordLink>
+          <RecordLink
+            onClick={(event) =>
+              select(ticket, { promote: isPromoteClick(event) })
+            }
+          >
+            {label}
+          </RecordLink>
         ) : url ? (
           <SourceLink url={url}>{label}</SourceLink>
         ) : // A reference is monospace; "Unknown" is a word.

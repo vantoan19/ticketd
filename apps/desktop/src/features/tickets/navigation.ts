@@ -1,7 +1,8 @@
 import { createContext } from "react";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 
 export const TicketNavigation = createContext<
-  ((reference: string) => void) | null
+  ((reference: string, options?: RecordClickOptions) => void) | null
 >(null);
 
 /**

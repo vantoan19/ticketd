@@ -38,6 +38,7 @@ const icons = {
   output: Terminal,
   "background-task": Terminal,
   document: FileText,
+  record: File,
   terminal: Terminal,
   browser: Globe,
 } satisfies Record<ChatFileTarget["kind"], typeof File>;

@@ -179,13 +179,6 @@ function renderTabStage(
   store: MainObjectTabStore,
   extensions: MainObjectTabsExtensions,
 ): ReactNode {
-  const custom = extensions.stageRenderers?.[tab.kind];
-  if (custom) {
-    return custom({ owner, tab, active, store });
-  }
-  if (tab.kind === "attachment") {
-    return <AttachmentTabStage tab={tab} active={active} />;
-  }
   if (tab.kind === "record" && tab.recordKind === "document") {
     return (
       <DocumentTabStage
@@ -213,6 +206,13 @@ function renderTabStage(
         onClose={() => store.close(tab.key)}
       />
     );
+  }
+  const custom = extensions.stageRenderers?.[tab.kind];
+  if (custom) {
+    return custom({ owner, tab, active, store });
+  }
+  if (tab.kind === "attachment") {
+    return <AttachmentTabStage tab={tab} active={active} />;
   }
   return (
     <div className="main-tab-placeholder" role="region" aria-label={tab.title}>
@@ -363,7 +363,7 @@ export function MainObjectTabsPanel({
   const saveCurrentScroll = useCallback(() => {
     if (!activeKey || !stageRef.current) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .document-workspace[data-compact] > .document-main",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .document-workspace[data-compact] > .document-main, [data-tab-stage-active] .record-tab-scroll",
     );
     if (scroller) scrollPositions.current.set(activeKey, scroller.scrollTop);
   }, [activeKey]);
@@ -373,7 +373,7 @@ export function MainObjectTabsPanel({
     const saved = scrollPositions.current.get(activeKey);
     if (saved === undefined) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .document-workspace[data-compact] > .document-main",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .document-workspace[data-compact] > .document-main, [data-tab-stage-active] .record-tab-scroll",
     );
     if (scroller) scroller.scrollTop = saved;
   }, [open, activeKey]);

@@ -148,7 +148,10 @@ type TicketEditorProps = {
   onSaved: (ticket: Ticket) => void;
   /** The ticket context and card between the title and description. */
   children?: ReactNode;
-  select?: (reference: string) => void;
+  select?: (
+    reference: string,
+    options?: import("@/features/tabs/record-tab-navigation").RecordClickOptions,
+  ) => void;
   revision?: number;
   /** A description passage the person navigated here to read; null once they move on. */
   mention?: Mention | null;

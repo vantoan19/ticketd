@@ -1,4 +1,5 @@
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
+import { clearMainObjectViewMemory } from "./record-tab-navigation";
 import {
   MIN_TABS_PANEL_WIDTH,
   mainObjectKey,
@@ -654,6 +655,7 @@ export function createMainObjectTabsRegistry(options?: { storage?: Storage }) {
     forObject,
     reset() {
       stores.clear();
+      clearMainObjectViewMemory();
     },
   };
 }

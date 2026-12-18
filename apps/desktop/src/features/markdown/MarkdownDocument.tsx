@@ -36,6 +36,11 @@ import {
   isHttpWebUrl,
   useWebLinkNavigation,
 } from "@/features/tabs/web-link-routing";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
+import { useChatFeature } from "@/features/chats/use-chats";
 import { writeClipboard } from "@/lib/clipboard";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { RecordLink } from "@/components/ui/record-link";
@@ -686,7 +691,8 @@ function BlockRange({ node, children }: ExtraProps & { children?: ReactNode }) {
     : children;
 }
 const TicketNavigation = createContext<{
-  select: ((reference: string) => void) | undefined;
+  select:
+    ((reference: string, options?: RecordClickOptions) => void) | undefined;
   revision: number | undefined;
 }>({ select: undefined, revision: undefined });
 
@@ -727,6 +733,7 @@ function DocumentLink({
   const { select, revision } = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  const { requestChat } = useChatFeature();
   const replacement = useContext(AttachmentReplacement);
   const glyph = useContext(AttachmentCards);
   if (href?.startsWith("ticketd://attachment/"))
@@ -739,15 +746,37 @@ function DocumentLink({
         {children}
       </AttachmentLink>
     );
+  if (href?.startsWith("ticketd://chat/")) {
+    const id = href.slice("ticketd://chat/".length);
+    return (
+      <RecordLink
+        onClick={() =>
+          requestChat({ kind: "open", chatId: id, retention: "active" })
+        }
+      >
+        {children}
+      </RecordLink>
+    );
+  }
   if (href?.startsWith("ticketd://plan/")) {
     const id = href.slice("ticketd://plan/".length);
+    const label = nodeText(children).trim();
     return openPlan ? (
       <RecordChipMenu
         label="Plan link actions"
-        markdown={`[${nodeText(children)}](${href})`}
-        onOpen={() => openPlan(id)}
+        markdown={`[${label}](${href})`}
+        onOpen={() => openPlan(id, label ? { title: label } : undefined)}
       >
-        <RecordLink onClick={() => openPlan(id)}>{children}</RecordLink>
+        <RecordLink
+          onClick={(event) =>
+            openPlan(id, {
+              promote: isPromoteClick(event),
+              ...(label && { title: label }),
+            })
+          }
+        >
+          {children}
+        </RecordLink>
       </RecordChipMenu>
     ) : (
       <>{children}</>
@@ -1448,7 +1477,8 @@ export function MarkdownDocument({
   onOpenFileLine,
 }: {
   source: string;
-  select?: ((reference: string) => void) | undefined;
+  select?:
+    ((reference: string, options?: RecordClickOptions) => void) | undefined;
   revision?: number | undefined;
   /** A passage to mark: highlighted, focusable and described. */
   mention?: MentionMark | undefined;

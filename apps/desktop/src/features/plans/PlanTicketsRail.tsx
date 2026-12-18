@@ -3,6 +3,7 @@ import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { Project } from "@/lib/api/client";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import type { Plan, View } from "@/lib/api/plans";
 import { compactAgo, formatDateTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
@@ -43,7 +44,11 @@ export function PlanTicketsRail({
   /** The Plans a ticket row's menu can move it to. */
   plans: readonly Plan[];
   selected: string | null;
-  onOpen: (reference: string, trigger?: HTMLElement) => void;
+  onOpen: (
+    reference: string,
+    trigger?: HTMLElement,
+    options?: RecordClickOptions,
+  ) => void;
   /** Whether "Since you last looked" is on screen, so it may mark itself seen. */
   activityVisible: boolean;
   onActivitySeen: ReportPlanActivity;

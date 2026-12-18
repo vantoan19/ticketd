@@ -14,6 +14,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Project } from "@/lib/api/client";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import { plansClient, type Plan } from "@/lib/api/plans";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { useVisible } from "@/lib/workspace-reads";
@@ -55,7 +56,11 @@ export function PlanOverview({
   work: PlanOverviewWork | null;
   projects: readonly Project[];
   selected: string | null;
-  onOpen: (reference: string, trigger?: HTMLElement) => void;
+  onOpen: (
+    reference: string,
+    trigger?: HTMLElement,
+    options?: RecordClickOptions,
+  ) => void;
   paneRef: RefObject<HTMLElement | null>;
   activityVisible: boolean;
   onActivitySeen: ReportPlanActivity;

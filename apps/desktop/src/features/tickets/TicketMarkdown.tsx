@@ -14,6 +14,10 @@ import {
   isHttpWebUrl,
   useWebLinkNavigation,
 } from "@/features/tabs/web-link-routing";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 import { writeClipboard } from "@/lib/clipboard";
 import { useContext, type ReactNode } from "react";
 
@@ -22,7 +26,7 @@ export function TicketReference({
   select,
 }: {
   reference: string;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
 }) {
   // Chips naming the same ticket share one read, which follows every change.
   const target = useTicket(reference).value;
@@ -36,7 +40,12 @@ export function TicketReference({
       onOpen={() => select(reference)}
       onOpenBeside={beside && (() => beside(reference))}
     >
-      <RecordLink reference={reference} onClick={() => select(reference)}>
+      <RecordLink
+        reference={reference}
+        onClick={(event) =>
+          select(reference, { promote: isPromoteClick(event) })
+        }
+      >
         {target.trashed ? "(in Trash)" : null}
       </RecordLink>
     </RecordChipMenu>
@@ -108,7 +117,8 @@ export function TicketMarkdown({
   select,
 }: {
   content: string;
-  select: ((reference: string) => void) | undefined;
+  select:
+    ((reference: string, options?: RecordClickOptions) => void) | undefined;
 }) {
   return (
     <ReactMarkdown

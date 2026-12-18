@@ -1,10 +1,16 @@
 import { Bell, Folder, Layers, MessageSquare, Plus, Tag } from "lucide-react";
+import { useContext } from "react";
 import { Button } from "@/components/ui/button";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { statusLabel } from "@/features/chats/model";
 import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
+import { PlanNavigation } from "@/features/documents/navigation";
 import { MainObjectDetailsSection } from "@/features/tabs/MainObjectWorkspace";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { linkLabel } from "./linked-work";
@@ -27,7 +33,7 @@ export function TicketDetailsSidebar({
 }: {
   projects: Project[];
   plans: Plan[];
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
   /** Called after navigating from a docked popover so it closes cleanly. */
   onNavigate?: (() => void) | undefined;
 }) {
@@ -35,6 +41,7 @@ export function TicketDetailsSidebar({
   const reminder = useOpenTicket("reminder");
   const work = useLinkedWork();
   const { requestChat } = useChatFeature();
+  const openPlan = useContext(PlanNavigation);
   const linkedChats = useLinkedChats({ kind: "ticket", id: ticket.id });
   const chats = linkedChats.list?.chats ?? [];
 
@@ -70,15 +77,38 @@ export function TicketDetailsSidebar({
             </span>
             <span className="main-details-row-meta">Project</span>
           </li>
-          <li className="main-details-row" data-static="">
-            <span className="main-details-row-icon" aria-hidden="true">
-              <Layers size={14} />
-            </span>
-            <span className="main-details-row-label">
-              {plan ? plan.name : "No plan"}
-            </span>
-            <span className="main-details-row-meta">Plan</span>
-          </li>
+          {plan && openPlan ? (
+            <li>
+              <button
+                type="button"
+                className="main-details-row"
+                aria-label={`Open Plan ${plan.name}`}
+                onClick={(event) => {
+                  onNavigate?.();
+                  openPlan(plan.id, {
+                    promote: isPromoteClick(event),
+                    title: plan.name,
+                  });
+                }}
+              >
+                <span className="main-details-row-icon" aria-hidden="true">
+                  <Layers size={14} />
+                </span>
+                <span className="main-details-row-label">{plan.name}</span>
+                <span className="main-details-row-meta">Plan</span>
+              </button>
+            </li>
+          ) : (
+            <li className="main-details-row" data-static="">
+              <span className="main-details-row-icon" aria-hidden="true">
+                <Layers size={14} />
+              </span>
+              <span className="main-details-row-label">
+                {plan ? plan.name : "No plan"}
+              </span>
+              <span className="main-details-row-meta">Plan</span>
+            </li>
+          )}
           {ticket.tags.length > 0 && (
             <li className="main-details-row" data-static="">
               <span className="main-details-row-icon" aria-hidden="true">
@@ -128,9 +158,9 @@ export function TicketDetailsSidebar({
                 <button
                   type="button"
                   className="main-details-row"
-                  onClick={() => {
+                  onClick={(event) => {
                     onNavigate?.();
-                    select(row.reference);
+                    select(row.reference, { promote: isPromoteClick(event) });
                   }}
                 >
                   <span className="main-details-row-icon" aria-hidden="true">

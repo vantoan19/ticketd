@@ -11,6 +11,7 @@ import { TicketDetails } from "@/features/tickets/TicketDetails";
 import "@/features/chats/chats.css";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -33,6 +34,7 @@ import {
 import { cn } from "cn";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
+import { PlanNavigation } from "@/features/documents/navigation";
 import { PlanDetailsSidebar } from "@/features/plans/PlanDetailsSidebar";
 import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
 import { PlanFlow } from "@/features/plans/PlanFlow";
@@ -45,8 +47,10 @@ import {
   MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
   MainObjectDocumentNavigationProvider,
+  MainObjectOwnerKeyContext,
   MainObjectTabsPanel,
   clampTabsPanelWidth,
+  mainObjectKey,
   openMainObjectBrowserTab,
   openDocumentInMainObjectTab,
   useActiveTabDocumentId,
@@ -56,6 +60,7 @@ import {
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
   type MainObjectDocumentOpener,
+  type RecordClickOptions,
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
@@ -740,6 +745,7 @@ export function TicketWorkspaceView({
     sharedPanel.width,
     planLayoutWidth,
   );
+  const planOwnerKey = scopedPlan ? mainObjectKey("plan", scopedPlan.id) : null;
   const {
     detailsDocked: planDetailsDocked,
     detailsOpen: planDetailsOpen,
@@ -751,7 +757,96 @@ export function TicketWorkspaceView({
     panelWidth: planPanelWidth,
     defaultOpen: false,
     enabled: planMainObjectActive,
+    ownerKey: planOwnerKey,
   });
+  const outerPlanNavigation = useContext(PlanNavigation);
+  const outerTicketNavigation = useContext(TicketNavigation);
+  const planRecordTabsEnabled = Boolean(
+    planMainObjectActive &&
+    planTabStore &&
+    mainTabs.extensions.stageRenderers?.record,
+  );
+  const openTicketFromPlan = useCallback(
+    (reference: string, options?: RecordClickOptions) => {
+      if (planRecordTabsEnabled && planTabStore) {
+        if (options?.promote) {
+          if (mainTabs.extensions.recordContext) {
+            mainTabs.extensions.recordContext.onPromoteRecord({
+              recordKind: "ticket",
+              reference,
+              ...(options.title && { title: options.title }),
+            });
+          } else {
+            setSelected(reference);
+            setNarrowDetail(true);
+            if (narrow) focusPane.current = "detail";
+          }
+          return;
+        }
+        planTabStore.open(
+          {
+            kind: "record",
+            recordKind: "ticket",
+            id: reference,
+            reference,
+            title: options?.title ?? reference,
+          },
+          options?.keep ? { keep: true } : undefined,
+        );
+        return;
+      }
+      setSelected(reference);
+      setNarrowDetail(true);
+      if (narrow) focusPane.current = "detail";
+    },
+    [
+      planRecordTabsEnabled,
+      planTabStore,
+      mainTabs.extensions.recordContext,
+      setSelected,
+      narrow,
+    ],
+  );
+  const openPlanFromPlan = useCallback(
+    (planId: string, options?: RecordClickOptions) => {
+      const planTitle =
+        options?.title ??
+        workspace.plans.find((item) => item.id === planId)?.name ??
+        "Plan";
+      if (planRecordTabsEnabled && planTabStore) {
+        if (options?.promote) {
+          if (mainTabs.extensions.recordContext) {
+            mainTabs.extensions.recordContext.onPromoteRecord({
+              recordKind: "plan",
+              id: planId,
+              title: planTitle,
+            });
+          } else {
+            outerPlanNavigation?.(planId, options);
+          }
+          return;
+        }
+        planTabStore.open(
+          {
+            kind: "record",
+            recordKind: "plan",
+            id: planId,
+            title: planTitle,
+          },
+          options?.keep ? { keep: true } : undefined,
+        );
+        return;
+      }
+      outerPlanNavigation?.(planId, options);
+    },
+    [
+      planRecordTabsEnabled,
+      planTabStore,
+      mainTabs.extensions.recordContext,
+      outerPlanNavigation,
+      workspace.plans,
+    ],
+  );
   const [planTabsExpanded, setPlanTabsExpanded] = useState(false);
   if ((!planTabsPanelOpen || !planMainObjectActive) && planTabsExpanded) {
     setPlanTabsExpanded(false);
@@ -944,9 +1039,19 @@ export function TicketWorkspaceView({
         className="main-object-main"
         inert={planTabsExpanded || undefined}
       >
-        <MainObjectAttachmentOpenerContext.Provider
-          value={planMainObjectActive ? openPlanAttachmentInTabs : null}
+        <TicketNavigation.Provider
+          value={
+            planRecordTabsEnabled ? openTicketFromPlan : outerTicketNavigation
+          }
         >
+          <PlanNavigation.Provider
+            value={
+              planRecordTabsEnabled ? openPlanFromPlan : outerPlanNavigation
+            }
+          >
+            <MainObjectAttachmentOpenerContext.Provider
+              value={planMainObjectActive ? openPlanAttachmentInTabs : null}
+            >
           <AttachmentOpenInPane.Provider
             value={planMainObjectActive ? openPlanAttachmentUriInTabs : null}
           >
@@ -1045,13 +1150,11 @@ export function TicketWorkspaceView({
                         narrow={overviewNarrow}
                         onScroll={workspace.rememberOverview}
                         selected={selected}
-                        onOpen={(reference, trigger) => {
+                        onOpen={(reference, trigger, options) => {
                           overviewTrigger.current = trigger
                             ? { reference, element: trigger }
                             : null;
-                          setSelected(reference);
-                          setNarrowDetail(true);
-                          if (narrow) focusPane.current = "detail";
+                          openTicketFromPlan(reference, options);
                         }}
                       />
                     ) : (
@@ -1215,6 +1318,8 @@ export function TicketWorkspaceView({
             </ResizablePanelGroup>
           </AttachmentOpenInPane.Provider>
         </MainObjectAttachmentOpenerContext.Provider>
+          </PlanNavigation.Provider>
+        </TicketNavigation.Provider>
         {planMainObjectActive &&
           scopedPlan &&
           planDetailsOpen &&
@@ -1276,20 +1381,22 @@ export function TicketWorkspaceView({
           hidden={hidden}
           data-plan={scopedPlan ? "" : undefined}
         >
-          <MainObjectDocumentNavigationProvider
-            openDocument={
-              planMainObjectActive ? openPlanDocumentInTabs : null
-            }
-            activeDocumentId={activePlanDocumentId}
-          >
-            {planMainObjectActive && scopedPlan && planTabStore ? (
-              <WebLinkNavigationProvider onOpenInApp={openPlanBrowserUrlInTabs}>
-                {planWorkspaceContent}
-              </WebLinkNavigationProvider>
-            ) : (
-              planWorkspaceContent
-            )}
-          </MainObjectDocumentNavigationProvider>
+          <MainObjectOwnerKeyContext.Provider value={planOwnerKey}>
+            <MainObjectDocumentNavigationProvider
+              openDocument={
+                planMainObjectActive ? openPlanDocumentInTabs : null
+              }
+              activeDocumentId={activePlanDocumentId}
+            >
+              {planMainObjectActive && scopedPlan && planTabStore ? (
+                <WebLinkNavigationProvider onOpenInApp={openPlanBrowserUrlInTabs}>
+                  {planWorkspaceContent}
+                </WebLinkNavigationProvider>
+              ) : (
+                planWorkspaceContent
+              )}
+            </MainObjectDocumentNavigationProvider>
+          </MainObjectOwnerKeyContext.Provider>
         </div>
       </Visibility>
     </ReadingPlaceContext>

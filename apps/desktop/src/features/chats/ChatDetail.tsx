@@ -90,7 +90,20 @@ import {
   useStatusLine,
   useStatusLineAbove,
 } from "@/components/ui/use-status-line";
-import { DocumentNavigation } from "@/features/documents/navigation";
+import {
+  DocumentNavigation,
+  PlanNavigation,
+} from "@/features/documents/navigation";
+import {
+  AllTicketsNavigation,
+  TicketNavigation,
+} from "@/features/tickets/navigation";
+import {
+  mainObjectKey,
+  readDetailsPreference,
+  writeDetailsPreference,
+  type RecordClickOptions,
+} from "@/features/tabs";
 import { ofTotal } from "@/lib/format";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { useCopy } from "@/components/ui/use-copy";
@@ -2361,8 +2374,110 @@ export function ChatDetail({
   if (!inspecting && openedByDetails) {
     setOpenedByDetails(false);
   }
-  const [sidebarPreference, setSidebarPreference] = useState<boolean>();
+  const chatOwnerKey = mainObjectKey("chat", id);
+  const [sidebarPrefState, setSidebarPrefState] = useState<{
+    ownerKey: string;
+    value: boolean | undefined;
+  }>(() => ({
+    ownerKey: chatOwnerKey,
+    value: readDetailsPreference(chatOwnerKey),
+  }));
+  if (sidebarPrefState.ownerKey !== chatOwnerKey) {
+    setSidebarPrefState({
+      ownerKey: chatOwnerKey,
+      value: readDetailsPreference(chatOwnerKey),
+    });
+  }
+  const sidebarPreference = sidebarPrefState.value;
+  const setSidebarPreference = useCallback(
+    (next: boolean | undefined) => {
+      if (next !== undefined) writeDetailsPreference(chatOwnerKey, next);
+      setSidebarPrefState({ ownerKey: chatOwnerKey, value: next });
+    },
+    [chatOwnerKey],
+  );
   const [dockedPreference, setDockedPreference] = useState<boolean>();
+  const outerOpenTicket = useContext(TicketNavigation);
+  const outerOpenInAll = useContext(AllTicketsNavigation);
+  const outerOpenPlan = useContext(PlanNavigation);
+  const chatRecordTabsEnabled = Boolean(
+    !beside &&
+    (mainTabs?.extensions.stageRenderers?.record ||
+      mainTabs?.extensions.recordContext),
+  );
+  const openTicketFromChat = useCallback(
+    (reference: string, options?: RecordClickOptions) => {
+      if (chatRecordTabsEnabled) {
+        if (options?.promote) {
+          if (mainTabs?.extensions.recordContext) {
+            mainTabs.extensions.recordContext.onPromoteRecord({
+              recordKind: "ticket",
+              reference,
+              ...(options.title && { title: options.title }),
+            });
+          } else if (outerOpenInAll) {
+            outerOpenInAll(reference);
+          } else {
+            outerOpenTicket?.(reference, options);
+          }
+          return;
+        }
+        tabs.open(
+          {
+            kind: "record",
+            recordKind: "ticket",
+            id: reference,
+            reference,
+            title: options?.title ?? reference,
+          },
+          undefined,
+          options?.keep ? { keep: true } : undefined,
+        );
+        mainTabs?.registry.setPanelOpen(true);
+        return;
+      }
+      outerOpenTicket?.(reference, options);
+    },
+    [chatRecordTabsEnabled, mainTabs, outerOpenInAll, outerOpenTicket, tabs],
+  );
+  const openPlanFromChat = useCallback(
+    (planId: string, options?: RecordClickOptions) => {
+      const planTitle =
+        options?.title ??
+        mainTabs?.extensions.recordContext?.plans.find(
+          (item) => item.id === planId,
+        )?.name ??
+        "Plan";
+      if (chatRecordTabsEnabled) {
+        if (options?.promote) {
+          if (mainTabs?.extensions.recordContext) {
+            mainTabs.extensions.recordContext.onPromoteRecord({
+              recordKind: "plan",
+              id: planId,
+              title: planTitle,
+            });
+          } else {
+            outerOpenPlan?.(planId, options);
+          }
+          return;
+        }
+        tabs.open(
+          {
+            kind: "record",
+            recordKind: "plan",
+            id: planId,
+            title: planTitle,
+          },
+          undefined,
+          options?.keep ? { keep: true } : undefined,
+        );
+        mainTabs?.registry.setPanelOpen(true);
+        return;
+      }
+      outerOpenPlan?.(planId, options);
+    },
+    [chatRecordTabsEnabled, mainTabs, outerOpenPlan, tabs],
+  );
   const [treeStateChatId, setTreeStateChatId] = useState(id);
   const [treeState, setTreeState] = useState<AgentTreeState>(() => ({
     filter: "all",
@@ -2418,7 +2533,15 @@ export function ChatDetail({
         );
       }
     },
-    [id, tabs, mainTabs, layoutWidth, panelWidth, detailsDocked],
+    [
+      id,
+      tabs,
+      mainTabs,
+      layoutWidth,
+      panelWidth,
+      detailsDocked,
+      setSidebarPreference,
+    ],
   );
 
   const openDocumentInChatTabs = useCallback<MainObjectDocumentOpener>(
@@ -3322,15 +3445,23 @@ export function ChatDetail({
           : undefined
       }
     >
-      <BackgroundTasksContext value={taskContext}>
-        {!beside ? (
-          <WebLinkNavigationProvider onOpenInApp={openBrowserTabForChat}>
-            {body}
-          </WebLinkNavigationProvider>
-        ) : (
-          body
-        )}
-      </BackgroundTasksContext>
+      <TicketNavigation.Provider
+        value={chatRecordTabsEnabled ? openTicketFromChat : outerOpenTicket}
+      >
+        <PlanNavigation.Provider
+          value={chatRecordTabsEnabled ? openPlanFromChat : outerOpenPlan}
+        >
+          <BackgroundTasksContext value={taskContext}>
+            {!beside ? (
+              <WebLinkNavigationProvider onOpenInApp={openBrowserTabForChat}>
+                {body}
+              </WebLinkNavigationProvider>
+            ) : (
+              body
+            )}
+          </BackgroundTasksContext>
+        </PlanNavigation.Provider>
+      </TicketNavigation.Provider>
     </div>
   );
 }

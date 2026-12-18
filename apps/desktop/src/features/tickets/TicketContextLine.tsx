@@ -68,6 +68,10 @@ import type { AddableKind } from "./linked-work";
 import { useOpenTicket } from "./open-ticket";
 import { reminderSummary } from "./reminder-summary";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 
 function addBlockerKey(event: KeyboardEvent, addBlocker: () => void) {
   if (
@@ -90,7 +94,7 @@ export function TicketBlockersPopover({
   removable = false,
 }: {
   work: LinkedWorkState;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
   trigger: ReactElement;
   removable?: boolean;
 }) {
@@ -119,9 +123,9 @@ export function TicketBlockersPopover({
               <li key={row.reference} className="ticket-blocker-row">
                 <RailRow
                   icon={<StatusIcon status={row.status} decorative />}
-                  onClick={() => {
+                  onClick={(event) => {
                     setOpen(false);
-                    select(row.reference);
+                    select(row.reference, { promote: isPromoteClick(event) });
                   }}
                 >
                   <span>
@@ -237,7 +241,7 @@ export function TicketContextLine({
   projects: Project[];
   plans: Plan[];
   work: LinkedWorkState;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
   onOpenSubtickets: () => void;
   rail?: boolean;
   subtickets?: ReactNode;

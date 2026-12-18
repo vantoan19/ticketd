@@ -94,6 +94,12 @@ import {
 } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
+  isPromoteClick,
+  readDetailsSectionOpen,
+  writeDetailsSectionOpen,
+} from "@/features/tabs/record-tab-navigation";
+import { mainObjectKey } from "@/features/tabs/tabs-storage";
+import {
   ActiveChatTabContext,
   chatFileKey,
   focusChatFilePreview,
@@ -216,17 +222,18 @@ function RailRecordRow({
       </div>
     );
   }
-  const open = () => {
+  const open = (event?: { metaKey?: boolean; ctrlKey?: boolean }) => {
+    const promote = isPromoteClick(event);
     switch (record.kind) {
       case "ticket":
         if (openTicket) beforeOpenTicket(record.reference);
-        openTicket?.(record.reference);
+        openTicket?.(record.reference, { promote, title: record.reference });
         return;
       case "project":
         openProject?.(record.id);
         return;
       case "plan":
-        openPlan?.(record.id);
+        openPlan?.(record.id, { promote, title: record.title });
         return;
       case "document":
         // Always open the Document itself — even when the row also displays its source ticket ID.
@@ -289,7 +296,7 @@ function RailRecordRow({
           record.kind === "document" ? record.id : undefined
         }
         aria-current={isSelected ? "true" : undefined}
-        onClick={open}
+        onClick={(event) => open(event)}
       >
         <span className="rail-row-icon" aria-hidden="true">
           {icon}
@@ -516,10 +523,35 @@ export function RightChatSidebar({
     chat.context ||
     chat.workflow_guide
   );
-  const [filesOpen, setFilesOpen] = useState(true);
-  const [planOpen, setPlanOpen] = useState<boolean | null>(null);
+  const chatOwnerKey = mainObjectKey("chat", chat.id);
+  const [filesOpen, setFilesOpenState] = useState(
+    () => readDetailsSectionOpen(chatOwnerKey, "Files") ?? true,
+  );
+  const [planOpen, setPlanOpenState] = useState<boolean | null>(
+    () => readDetailsSectionOpen(chatOwnerKey, "Plan") ?? null,
+  );
   const isPlanOpen = planOpen ?? fileCount === 0;
-  const [contextOpen, setContextOpen] = useState(true);
+  const [contextOpen, setContextOpenState] = useState(
+    () => readDetailsSectionOpen(chatOwnerKey, "Context") ?? true,
+  );
+  const setFilesOpen = (updater: (current: boolean) => boolean) => {
+    setFilesOpenState((current) => {
+      const next = updater(current);
+      writeDetailsSectionOpen(chatOwnerKey, "Files", next);
+      return next;
+    });
+  };
+  const setPlanOpen = (next: boolean) => {
+    writeDetailsSectionOpen(chatOwnerKey, "Plan", next);
+    setPlanOpenState(next);
+  };
+  const setContextOpen = (updater: (current: boolean) => boolean) => {
+    setContextOpenState((current) => {
+      const next = updater(current);
+      writeDetailsSectionOpen(chatOwnerKey, "Context", next);
+      return next;
+    });
+  };
   const filesListId = useId();
   const planStepsId = useId();
   const contextBodyId = useId();

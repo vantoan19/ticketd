@@ -60,6 +60,7 @@ export {
   type MainObjectAttachmentOpener,
   type MainObjectNewTabControlRenderer,
   type MainObjectNewTabSlotProps,
+  type MainObjectRecordTabContext,
   type MainObjectTabContextMenuRenderer,
   type MainObjectTabIconResolver,
   type MainObjectTabStageProps,
@@ -67,6 +68,25 @@ export {
   type MainObjectTabsContextValue,
   type MainObjectTabsExtensions,
 } from "./main-object-tabs-context";
+
+export { RecordTabStage, type RecordTabStageProps } from "./RecordTabStage";
+export {
+  createRecordTabExtension,
+  type RecordTabExtensionOptions,
+} from "./record-tab-extension";
+
+export {
+  MainObjectOwnerKeyContext,
+  clearMainObjectViewMemory,
+  isPromoteClick,
+  readDetailsPreference,
+  readDetailsSectionOpen,
+  useMainObjectOwnerKey,
+  writeDetailsPreference,
+  writeDetailsSectionOpen,
+  type RecordClickOptions,
+  type RecordTabTarget,
+} from "./record-tab-navigation";
 
 export {
   MainObjectDetailsPopover,
