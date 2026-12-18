@@ -17,6 +17,7 @@ import { discardChatDrafts } from "@/features/chats/drafts";
 import { SelectionAddToChat } from "@/features/chats/SelectionAddToChat";
 import { SelectionContextMenu } from "@/features/chats/SelectionContextMenu";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
+import { OwnerEndingProvider } from "@/features/tabs/owner-ending";
 import { usePreferences } from "@/lib/preferences";
 import "@/features/chats/chats.css";
 import "@/features/chats/ticket-chats.css";
@@ -134,29 +135,31 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     void client.answerQuit(quit).catch(() => {});
   };
   return (
-    <ChatFeatureContext value={feature}>
-      {children}
-      <SelectionAddToChat />
-      <SelectionContextMenu />
-      <DialogShell
-        open={quitting !== null}
-        onOpenChange={(open) => {
-          if (!open) answerQuit(false);
-        }}
-        size="sm"
-        title="Quit ticketd?"
-        primaryLabel="Quit"
-        primaryIcon={<Power />}
-        primaryVariant="destructive"
-        blockedReason={null}
-        onSubmit={() => answerQuit(true)}
-      >
-        {quitting && <p className="chat-dialog-text">{quitText(quitting)}</p>}
-        <p className="chat-fine">
-          History and queued messages are kept. Nothing restarts by itself next
-          time.
-        </p>
-      </DialogShell>
-    </ChatFeatureContext>
+    <OwnerEndingProvider>
+      <ChatFeatureContext value={feature}>
+        {children}
+        <SelectionAddToChat />
+        <SelectionContextMenu />
+        <DialogShell
+          open={quitting !== null}
+          onOpenChange={(open) => {
+            if (!open) answerQuit(false);
+          }}
+          size="sm"
+          title="Quit ticketd?"
+          primaryLabel="Quit"
+          primaryIcon={<Power />}
+          primaryVariant="destructive"
+          blockedReason={null}
+          onSubmit={() => answerQuit(true)}
+        >
+          {quitting && <p className="chat-dialog-text">{quitText(quitting)}</p>}
+          <p className="chat-fine">
+            History and queued messages are kept. Nothing restarts by itself
+            next time.
+          </p>
+        </DialogShell>
+      </ChatFeatureContext>
+    </OwnerEndingProvider>
   );
 }

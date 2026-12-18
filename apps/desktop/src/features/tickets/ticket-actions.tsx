@@ -178,6 +178,8 @@ export type TicketActionsProps = {
   onChooseStatus?: ((status: string) => void) | undefined;
   /** The publish dialog outlives the menu, so the host draws it. */
   onPublish: (provider: string) => void;
+  /** Optional trash handler owned by the host so any confirmation dialog outlives the menu. */
+  onTrash?: (() => void) | undefined;
 };
 
 /**
@@ -194,6 +196,7 @@ export function TicketActions({
   onDuplicate,
   onChooseStatus,
   onPublish,
+  onTrash,
 }: TicketActionsProps) {
   const { Item, Sub, SubTrigger, SubContent, Separator, Shortcut } =
     useMenuParts();
@@ -312,7 +315,11 @@ export function TicketActions({
       <Separator />
       <TrashRow
         trashed={trashed}
-        onSelect={() => void trash.setTrashed(reference, !trashed)}
+        onSelect={() => {
+          if (onTrash) onTrash();
+          else
+            void trash.setTrashed(reference, !trashed, { title: ticket.title });
+        }}
       />
     </>
   );

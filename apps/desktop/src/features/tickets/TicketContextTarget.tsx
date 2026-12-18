@@ -15,6 +15,7 @@ import { useTicketChanged } from "./open-ticket";
 import { PublishDialog } from "./PublishToSource";
 import { TicketActions } from "./ticket-actions";
 import { ticketsLabel, type PlanChoice } from "./ticket-actions-support";
+import { useTicketTrash } from "./use-ticket-trash";
 import type { BulkEdit } from "./useBulkEdit";
 
 type Dialog =
@@ -59,6 +60,7 @@ export function TicketContextTarget({
   children: ReactElement;
 }) {
   const changed = useTicketChanged();
+  const trash = useTicketTrash(changed);
   const opener = useRef<HTMLElement | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -111,12 +113,20 @@ export function TicketContextTarget({
               onPublish={(provider) =>
                 openDialog({ kind: "publish", provider })
               }
+              onTrash={() => {
+                opener.current = focusableRecordTarget(openRecordTarget());
+                void trash.setTrashed(ticket.reference, !ticket.trashed, {
+                  title: ticket.title,
+                  returnFocus: opener,
+                });
+              }}
             />
           )
         }
       >
         {children}
       </ContextMenuTarget>
+      {trash.dialog}
       {dialog?.kind === "publish" && (
         <PublishDialog
           open={dialogOpen}

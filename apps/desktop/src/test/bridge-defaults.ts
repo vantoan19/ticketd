@@ -171,7 +171,12 @@ export function bridgeDefault(
     case "list_trash":
     case "source_configuration_summary":
     case "list_sources": // no built-in connector unless a test supplies one
+    case "terminal_list":
+    case "terminal_running_for_owner":
       return [];
+    case "terminal_close_owner":
+    case "browser_close_owner_tabs":
+      return 0;
     case "preview_chat_workflow_guide":
       return {
         guide: null,

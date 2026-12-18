@@ -13,6 +13,7 @@ import {
   useStatusLine,
   type StatusLineMessage,
 } from "@/components/ui/use-status-line";
+import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 
 /**
  * Loads one Plan's counts and members and runs its actions. The view reloads
@@ -189,16 +190,42 @@ export function usePlanAction({ apply }: Pick<PlanViewState, "apply">) {
   );
 }
 
-/** Archive immediately, with the same Undo and Retry wherever it is triggered. */
-export function useArchivePlan(plan: Plan, state: PlanViewState) {
+/**
+ * Archives a Plan after checking for running terminals via `useOwnerEndingGuard()`.
+ * Returns `{ archive, pending, dialog }` so callers (such as `PlanHeader` and
+ * `PlanOverviewWrapUp`) can trigger archiving and render the confirmation dialog.
+ */
+export function usePlanArchive(plan: Plan, state: PlanViewState) {
   const act = usePlanAction(state);
-  return () =>
-    void act(
-      () => plansClient.change(plan.id, null, true),
-      `archive ${plan.name}`,
+  const ownerEnding = useOwnerEndingGuard();
+  const archive = useCallback(() => {
+    void ownerEnding.guard(
       {
-        message: `Archived ${plan.name}`,
-        undo: () => state.apply(() => plansClient.change(plan.id, null, false)),
+        owner: { kind: "plan", id: plan.id },
+        name: plan.name,
+        action: "archive",
+      },
+      async () => {
+        await act(
+          () => plansClient.change(plan.id, null, true),
+          `archive ${plan.name}`,
+          {
+            message: `Archived ${plan.name}`,
+            undo: () =>
+              state.apply(() => plansClient.change(plan.id, null, false)),
+          },
+        );
       },
     );
+  }, [act, ownerEnding, plan.id, plan.name, state]);
+  return {
+    archive,
+    pending: ownerEnding.pending,
+    dialog: ownerEnding.dialog,
+  };
+}
+
+/** Archive with the same guard, Undo and Retry wherever it is triggered. */
+export function useArchivePlan(plan: Plan, state: PlanViewState) {
+  return usePlanArchive(plan, state).archive;
 }
