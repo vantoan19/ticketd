@@ -132,6 +132,7 @@ import {
   useWorkspaceState,
 } from "@/lib/workspace-state";
 import { ChatProvider } from "@/features/chats/ChatProvider";
+import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
 import { RunNavigation } from "@/features/automations/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -2020,10 +2021,16 @@ function AppContent() {
                                         className="context-view-wrapper"
                                         hidden={graphOrigin !== null}
                                       >
-                                        <AutomationsView
-                                          openRun={runTarget}
-                                          onRunOpened={() => setRunTarget(null)}
-                                        />
+                                        <ChatPresentationVisible
+                                          value={graphOrigin === null}
+                                        >
+                                          <AutomationsView
+                                            openRun={runTarget}
+                                            onRunOpened={() =>
+                                              setRunTarget(null)
+                                            }
+                                          />
+                                        </ChatPresentationVisible>
                                       </div>
                                     )}
                                     <TicketCommandContext.Provider

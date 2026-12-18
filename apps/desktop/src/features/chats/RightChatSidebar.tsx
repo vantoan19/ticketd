@@ -283,6 +283,7 @@ function RailRecordRow({
 export function RightChatSidebar({
   id,
   snapshot,
+  visible = true,
   branches,
   selected,
   select,
@@ -308,6 +309,7 @@ export function RightChatSidebar({
 }: {
   id: string;
   snapshot: ChatSnapshot;
+  visible?: boolean;
   branches: AgentBranch[];
   selected: string | null;
   select: (id: string | null) => void;
@@ -392,10 +394,11 @@ export function RightChatSidebar({
     showEarlier: false,
     earlierTasks: new Set(),
   }));
-  const { files, attachments, images, links } = useMemo(
-    () => conversationFiles(items),
-    [items],
+  const conversation = useMemo(
+    () => conversationFiles(items, visible),
+    [items, visible],
   );
+  const { files, attachments, images, links } = conversation;
   const [workspace, setWorkspace] = useState<string>();
   const needsWorkspace = !!(images.length && links.length);
   useEffect(() => {
@@ -1001,6 +1004,7 @@ export function RightChatSidebar({
   const inspector = (
     <ChatArtifactInspector
       snapshot={snapshot}
+      conversation={conversation}
       store={tabStore}
       workspace={workspace}
       besideTicket={besideTicket}
