@@ -131,7 +131,7 @@ impl Revision {
         !self.entry.current && self.entry.label.is_none() && self.entry.expired_at.is_some()
     }
 
-    fn ensure_available(&self) -> Result<(), Error> {
+    pub(crate) fn ensure_available(&self) -> Result<(), Error> {
         if self.expired() || retention::age_expiry(&self.entry, Utc::now()).is_some() {
             return Err(Error::Attachment("This file revision has expired.".into()));
         }
