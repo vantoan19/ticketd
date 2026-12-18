@@ -4,8 +4,18 @@ import { RecordLink } from "@/components/ui/record-link";
 import { references } from "./ticket-references";
 import { useTicket } from "./open-ticket";
 import { OpenTicketBeside } from "./navigation";
-import { RecordChipMenu } from "@/components/ui/record-link-menu";
-import { useContext } from "react";
+import {
+  ExternalLinkMenu,
+  RecordChipMenu,
+} from "@/components/ui/record-link-menu";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import {
+  formatWebLinkHost,
+  isHttpWebUrl,
+  useWebLinkNavigation,
+} from "@/features/tabs/web-link-routing";
+import { writeClipboard } from "@/lib/clipboard";
+import { useContext, type ReactNode } from "react";
 
 export function TicketReference({
   reference,
@@ -35,6 +45,64 @@ export function TicketReference({
   );
 }
 
+function TicketWebLink({
+  href,
+  children,
+}: {
+  href: string;
+  children?: ReactNode;
+}) {
+  const statusLine = useStatusLine();
+  const webLink = useWebLinkNavigation();
+  const isWeb = isHttpWebUrl(href);
+  const reportFailure = () => {
+    statusLine.show({
+      tone: "error",
+      message: `Couldn't open ${formatWebLinkHost(href)}`,
+      action: {
+        label: "Copy link",
+        run: async () => {
+          const failure = await writeClipboard(href);
+          if (failure !== null) throw new Error(failure);
+        },
+      },
+    });
+  };
+  const link = (
+    <a
+      href={href}
+      rel="noreferrer"
+      onClick={(event) => {
+        event.preventDefault();
+        if (!isWeb) return;
+        webLink.openWebLink(href, { event, onError: reportFailure });
+      }}
+    >
+      {children}
+    </a>
+  );
+  if (!isWeb) return link;
+  if (webLink.hasMainObject && webLink.browserSupported) {
+    return (
+      <ExternalLinkMenu
+        href={href}
+        onOpenInApp={() => webLink.openInApp(href, reportFailure)}
+        onOpenExternal={() => webLink.openExternal(href, reportFailure)}
+      >
+        {link}
+      </ExternalLinkMenu>
+    );
+  }
+  return (
+    <ExternalLinkMenu
+      href={href}
+      onOpen={() => webLink.openExternal(href, reportFailure)}
+    >
+      {link}
+    </ExternalLinkMenu>
+  );
+}
+
 export function TicketMarkdown({
   content,
   select,
@@ -49,13 +117,13 @@ export function TicketMarkdown({
         url.startsWith("ticketd:") ? url : defaultUrlTransform(url)
       }
       components={{
-        a: ({ href, children, ...props }) =>
+        a: ({ href, children }) =>
           href?.startsWith("ticketd:") && select ? (
             <TicketReference reference={href.slice(8)} select={select} />
+          ) : href ? (
+            <TicketWebLink href={href}>{children}</TicketWebLink>
           ) : (
-            <a href={href} {...props}>
-              {children}
-            </a>
+            <span>{children}</span>
           ),
       }}
     >

@@ -58,7 +58,10 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { workspaceClient } from "@/lib/api/workspace";
+import {
+  isHttpWebUrl,
+  useWebLinkNavigation,
+} from "@/features/tabs/web-link-routing";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
@@ -746,6 +749,7 @@ function StepDetail({
   harness: string;
 }) {
   const client = useChatClient();
+  const webLink = useWebLinkNavigation();
   const targets = step.targets ?? [];
   const words = stepWords(step);
   // Opened, a command shows exactly what ran.
@@ -857,11 +861,12 @@ function StepDetail({
                   type="button"
                   role="listitem"
                   className="web-source-pill"
-                  onClick={() => {
-                    if (target.text.startsWith("https://")) {
-                      void workspaceClient
-                        .openLink(target.text)
-                        .catch(() => {});
+                  onClick={(event) => {
+                    if (isHttpWebUrl(target.text)) {
+                      webLink.openWebLink(target.text, {
+                        event,
+                        isAgentMessage: true,
+                      });
                     }
                   }}
                 >

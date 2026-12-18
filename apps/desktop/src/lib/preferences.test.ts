@@ -41,20 +41,28 @@ test("choices persist and unknown stored values fall back to defaults", () => {
     setupHidden: false,
     setupFinished: false,
     settingsPage: "appearance",
+    browserOpenLinks: "ask",
   });
   expect(setPreference("theme", "dark")).toBe(true);
   expect(setPreference("openTickets", "expanded")).toBe(true);
+  expect(setPreference("browserOpenLinks", "in-app")).toBe(true);
   expect(loadPreferences()).toMatchObject({
     theme: "dark",
     openTickets: "expanded",
+    browserOpenLinks: "in-app",
   });
   localStorage.setItem(
     "ticketd.preferences",
-    JSON.stringify({ theme: "neon", openTickets: "expanded" }),
+    JSON.stringify({
+      theme: "neon",
+      openTickets: "expanded",
+      browserOpenLinks: "everywhere",
+    }),
   );
   expect(loadPreferences()).toMatchObject({
     theme: "system",
     openTickets: "expanded",
+    browserOpenLinks: "ask",
   });
 });
 

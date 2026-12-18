@@ -63,7 +63,7 @@ export const SETTINGS_SECTIONS = [
     label: "Browser",
     group: "Preferences",
     icon: Globe,
-    job: "What the Browser remembers on this computer.",
+    job: "How links open, and what the Browser remembers on this computer.",
   },
   {
     id: "quick-capture",

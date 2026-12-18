@@ -21,6 +21,7 @@ import { browserClient } from "@/lib/api/browser";
 import { cliClient } from "@/lib/api/cli";
 import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
+import { loadPreferences } from "@/lib/preferences";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -226,6 +227,41 @@ test("clear failure stays in the confirm popover with inline error and retry", a
   expect(screen.getByRole("status").textContent).toContain("Cleared");
 });
 
+test("Open links radio group defaults to Ask each time and persists changes per computer", () => {
+  const clearBrowsingData = vi.fn(async () => {});
+  const { unmount } = render(<BrowserPage client={{ clearBrowsingData }} />);
+
+  const group = screen.getByRole("radiogroup", { name: "Open links" });
+  const ask = within(group).getByRole("radio", { name: /Ask each time/ });
+  const inApp = within(group).getByRole("radio", { name: /In ticketd/ });
+  const external = within(group).getByRole("radio", {
+    name: /In your browser/,
+  });
+
+  expect(ask.getAttribute("aria-checked")).toBe("true");
+  expect(inApp.getAttribute("aria-checked")).toBe("false");
+  expect(external.getAttribute("aria-checked")).toBe("false");
+  expect(loadPreferences().browserOpenLinks).toBe("ask");
+
+  fireEvent.click(inApp);
+  expect(inApp.getAttribute("aria-checked")).toBe("true");
+  expect(loadPreferences().browserOpenLinks).toBe("in-app");
+
+  fireEvent.click(external);
+  expect(external.getAttribute("aria-checked")).toBe("true");
+  expect(loadPreferences().browserOpenLinks).toBe("external");
+
+  // Persisted across remount.
+  unmount();
+  render(<BrowserPage client={{ clearBrowsingData }} />);
+  const remounted = screen.getByRole("radiogroup", { name: "Open links" });
+  expect(
+    within(remounted)
+      .getByRole("radio", { name: /In your browser/ })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
 test("Settings shows Browser in Preferences and Search when supported", async () => {
   vi.spyOn(browserClient, "isSupported").mockResolvedValue(true);
   render(<SettingsHarness />);
@@ -243,6 +279,9 @@ test("Settings shows Browser in Preferences and Search when supported", async ()
   expect(
     await screen.findByRole("link", { name: /Clear browsing data/i }),
   ).toBeTruthy();
+
+  fireEvent.change(search, { target: { value: "open links" } });
+  expect(await screen.findByRole("link", { name: /Open links/i })).toBeTruthy();
 });
 
 test("Settings hides Browser from nav, search, and routing on Linux", async () => {
@@ -264,12 +303,17 @@ test("Settings hides Browser from nav, search, and routing on Linux", async () =
     screen.queryByRole("heading", { level: 1, name: "Browser" }),
   ).toBeNull();
 
-  // Searching Browser keywords yields no Browser result on Linux.
+  // Searching Browser keywords yields no Browser results on Linux.
   const search = screen.getByRole("searchbox", { name: "Search settings" });
   fireEvent.change(search, { target: { value: "clear browsing data" } });
   await waitFor(() => {
     expect(
       screen.queryByRole("link", { name: /Clear browsing data/i }),
     ).toBeNull();
+  });
+
+  fireEvent.change(search, { target: { value: "open links" } });
+  await waitFor(() => {
+    expect(screen.queryByRole("link", { name: /Open links/i })).toBeNull();
   });
 });
