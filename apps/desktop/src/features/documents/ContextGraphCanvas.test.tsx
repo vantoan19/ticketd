@@ -333,15 +333,15 @@ test("a resize refits after Fit, even when the viewport syncs back, but not afte
     );
     fireEvent.click(screen.getByRole("button", { name: "Fit to view" }));
     // The controlled viewport syncing back starts a move with a marker object.
-    flow.onMoveStart?.({ sync: true } as unknown as MouseEvent);
-    flow.onMoveStart?.(null);
+    flow.onMoveStart?.({ sync: true } as unknown as MouseEvent, flow.viewport!);
+    flow.onMoveStart?.(null, flow.viewport!);
     instance.fitView.mockClear();
     notify();
     act(() => vi.advanceTimersByTime(200));
     expect(instance.fitView).toHaveBeenCalledTimes(1);
 
     // A real wheel or pointer move is the person's: later resizes keep their view.
-    flow.onMoveStart?.(new WheelEvent("wheel"));
+    flow.onMoveStart?.(new WheelEvent("wheel"), flow.viewport!);
     instance.fitView.mockClear();
     notify();
     act(() => vi.advanceTimersByTime(200));
