@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ViewRegion } from "@/components/layout/ViewRegion";
+import { leave } from "@/components/layout/arrive";
 import { launch } from "@/components/layout/launch";
 import {
   applyTokens,
@@ -685,4 +686,36 @@ it("staticShell handoff animates nothing under reduced motion", () => {
   launch(root, { staticShell: true });
   expect(animate).not.toHaveBeenCalled();
   expect(root.querySelector("[data-arriving]")).toBeNull();
+});
+
+it("skips WAAPI arrive and leave animations when document is hidden so occluded elements do not stall at opacity 0", () => {
+  const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+    Document.prototype,
+    "visibilityState",
+  );
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => "hidden" as DocumentVisibilityState,
+  });
+  try {
+    const root = workspace(2);
+    launch(root, { staticShell: true });
+    expect(animate).not.toHaveBeenCalled();
+    expect(root.querySelector("[data-arriving]")).toBeNull();
+
+    const done = vi.fn();
+    leave(root, done);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(animate).not.toHaveBeenCalled();
+  } finally {
+    if (visibilityDescriptor) {
+      Object.defineProperty(
+        Document.prototype,
+        "visibilityState",
+        visibilityDescriptor,
+      );
+    } else {
+      Reflect.deleteProperty(document, "visibilityState");
+    }
+  }
 });

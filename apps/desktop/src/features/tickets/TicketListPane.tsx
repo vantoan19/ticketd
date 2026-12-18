@@ -206,8 +206,13 @@ function TicketListBody({
   ]);
   // Wait for placeholders only once the current list has been replaced: kept
   // rows stay visible without filtering during the 300 ms grace period, then
-  // placeholders take their place.
-  const waiting = (loading || holdColdSkeleton) && !queryError;
+  // placeholders take their place. An occluded cold start (document hidden
+  // while listKnown === false) also keeps waiting rather than clearing into empty.
+  const waiting =
+    (loading ||
+      holdColdSkeleton ||
+      (coldStartSkeleton && workspace.listKnown === false)) &&
+    !queryError;
   const initialViewKey = useRef(viewKey);
   useEffect(() => {
     if (coldStartSkeleton && (!waiting || viewKey !== initialViewKey.current)) {
@@ -215,7 +220,8 @@ function TicketListBody({
     }
   }, [coldStartSkeleton, waiting, viewKey, onColdStartSkeletonDone]);
   const listFailed = queryError || (refreshFailed && tickets.length === 0);
-  const listReadyForEmpty = !waiting && !listFailed && !refreshFailed;
+  const listReadyForEmpty =
+    !waiting && !listFailed && !refreshFailed && workspace.listKnown !== false;
   const {
     cascade,
     done: cascaded,

@@ -27,7 +27,10 @@ type Options = {
 const seconds = (value: number) => value * 1000;
 
 function canAnimate(element: Element): boolean {
-  return typeof element.animate === "function";
+  return (
+    typeof element.animate === "function" &&
+    document.visibilityState !== "hidden"
+  );
 }
 
 /** Fade up from a soft blur and settle into place. Returns the animations. */

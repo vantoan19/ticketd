@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import {
   act,
   cleanup,
@@ -1498,4 +1498,89 @@ test("patchTicket updates ticketListRead cache directly and survives a failed re
       "Authoritative server title",
     ),
   );
+});
+
+test("occluded cold start keeps continuous skeleton instead of flashing No tickets yet while document is hidden", async () => {
+  const signal = fakeChangeSignal();
+  const ticket = listTicket("t-vis-1", "T-KQ1", "Visible ticket", null);
+  let visibility: DocumentVisibilityState = "hidden";
+  const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+    Document.prototype,
+    "visibilityState",
+  );
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => visibility,
+  });
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "find_tickets_with_updates") {
+      return [{ ticket, latest_update: null }];
+    }
+    if (command === "count_tickets") {
+      return {
+        total: 1,
+        todo: 1,
+        in_progress: 0,
+        in_review: 0,
+        done: 0,
+        canceled: 0,
+        duplicate: 0,
+      };
+    }
+    return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
+  });
+
+  try {
+    function OccludedHost() {
+      const listRef = useRef<HTMLElement>(null);
+      const [coldStartSkeleton, setColdStartSkeleton] = useState(true);
+      const workspace = useTicketWorkspace(vi.fn(), vi.fn());
+      const bulk = useBulkEdit(vi.fn());
+      return (
+        <TicketListPane
+          workspace={workspace}
+          bulk={bulk}
+          listRef={listRef}
+          planState={{ pending: false, apply: vi.fn() } as never}
+          coldStartSkeleton={coldStartSkeleton}
+          onColdStartSkeletonDone={() => setColdStartSkeleton(false)}
+          onOpen={vi.fn()}
+          onCreate={vi.fn()}
+        />
+      );
+    }
+
+    render(
+      <MotionProvider>
+        <TestReads signal={signal}>
+          <OccludedHost />
+        </TestReads>
+      </MotionProvider>,
+    );
+
+    await act(async () => {});
+    expect(
+      document.querySelector('[aria-label="Loading tickets"]'),
+    ).toBeTruthy();
+    expect(screen.queryByText("No tickets yet")).toBeNull();
+
+    // Once the window becomes visible, declared reads run and replace the skeleton.
+    visibility = "visible";
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(await screen.findByText("Visible ticket")).toBeTruthy();
+    expect(screen.queryByText("No tickets yet")).toBeNull();
+    expect(document.querySelector('[aria-label="Loading tickets"]')).toBeNull();
+  } finally {
+    if (visibilityDescriptor) {
+      Object.defineProperty(
+        Document.prototype,
+        "visibilityState",
+        visibilityDescriptor,
+      );
+    } else {
+      Reflect.deleteProperty(document, "visibilityState");
+    }
+  }
 });
