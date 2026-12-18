@@ -559,11 +559,13 @@ test("a one line row names blockers without repeating Ready", () => {
 
 test("the list is one Tab stop and arrows, J/K, Home and End move within it", () => {
   // list R-08: every row used to be its own Tab stop.
+  const onOpen = vi.fn();
+  const onSelectMany = vi.fn();
   renderList(
     [1, 2, 3].map((n) =>
       ticket({ id: String(n), reference: `T-KQ${n}`, title: `Ticket ${n}` }),
     ),
-    { selected: "T-KQ2" },
+    { selected: "T-KQ2", onOpen, onSelectMany },
   );
   const rows = () =>
     Array.from(document.querySelectorAll<HTMLButtonElement>(".ticket-row"));
@@ -581,6 +583,81 @@ test("the list is one Tab stop and arrows, J/K, Home and End move within it", ()
   fireEvent.keyDown(rows()[0]!, { key: "End" });
   expect(document.activeElement).toBe(rows()[2]);
   expect(stops()).toHaveLength(1);
+  fireEvent.keyDown(rows()[2]!, { key: "ArrowUp", shiftKey: true });
+  expect(document.activeElement).toBe(rows()[1]);
+  expect(stops()).toEqual([rows()[1]]);
+  expect(onSelectMany).toHaveBeenCalledExactlyOnceWith(["T-KQ2", "T-KQ3"]);
+  expect(onOpen.mock.calls).toEqual([["T-KQ3"], ["T-KQ2"]]);
+});
+
+test("focus-only arrows move the Tab stop without rebuilding the list", async () => {
+  const user = userEvent.setup();
+  const onOpen = vi.fn();
+  const rowAction = vi.fn(() => null);
+  const { container } = renderList(
+    [1, 2, 3].map((n) =>
+      ticket({ id: String(n), reference: `T-KQ${n}`, title: `Ticket ${n}` }),
+    ),
+    { rowAction, onOpen },
+  );
+  const first = screen.getByRole("button", { name: /Ticket 1/ });
+  const second = screen.getByRole("button", { name: /Ticket 2/ });
+  const stops = () => [
+    ...container.querySelectorAll('.ticket-row[tabindex="0"]'),
+  ];
+
+  await user.tab();
+  expect(document.activeElement).toBe(first);
+  rowAction.mockClear();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(second);
+  expect(stops()).toEqual([second]);
+  await user.keyboard("{ArrowUp}");
+  expect(document.activeElement).toBe(first);
+  expect(stops()).toEqual([first]);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(rowAction).not.toHaveBeenCalled();
+});
+
+test("closing Done and filtering restore the one row in the Tab order", async () => {
+  const user = userEvent.setup();
+  const active = inStatus(1, "In progress");
+  const open = inStatus(2, "Todo");
+  const done = inStatus(3, "Done");
+  const tickets = [active, open, done];
+  const view = (tickets: Ticket[], doneOpen: boolean, scopeKey = "all") => (
+    <TestReads>
+      <TicketList
+        tickets={tickets}
+        scopeKey={scopeKey}
+        grouping={{
+          counts: { ...counts, in_progress: 1, todo: 1, done: 1 },
+          done: { open: doneOpen, onOpenChange: () => {} },
+        }}
+        selected={open.reference}
+        onOpen={vi.fn()}
+        bulkSelection={[]}
+        onToggle={vi.fn()}
+        selectable
+        scope={scope}
+      />
+    </TestReads>
+  );
+  const { container, rerender } = render(view(tickets, true));
+  const stops = () =>
+    [
+      ...container.querySelectorAll<HTMLElement>('.ticket-row[tabindex="0"]'),
+    ].map((row) => row.dataset.ticketReference);
+
+  await user.tab();
+  await user.keyboard("{End}");
+  expect(stops()).toEqual([done.reference]);
+
+  rerender(view(tickets, false));
+  expect(stops()).toEqual([open.reference]);
+
+  rerender(view([active], false, "filtered"));
+  expect(stops()).toEqual([active.reference]);
 });
 
 test("a grouped Todo list says Ready once in its header and flags only Blocked rows", () => {
