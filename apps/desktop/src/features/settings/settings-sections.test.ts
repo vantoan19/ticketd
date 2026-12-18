@@ -11,6 +11,7 @@ test("the pages are the decided ones, each with a job line of its own", () => {
     "setup",
     "appearance",
     "attention",
+    "browser",
     "quick-capture",
     "workspace-sync",
     "files",
@@ -123,4 +124,20 @@ test("with nothing to fix, Settings opens on the page last used, once Set up tic
 test("Set up ticketd is a page of its own, selected in the sidebar by its own row", () => {
   expect(resolveSettingsPage("setup")).toBe("setup");
   expect(navSectionOf("setup")).toBe("setup");
+});
+
+test("Browser falls back to Appearance when unsupported on Linux", () => {
+  expect(resolveSettingsPage("browser", { browserSupported: true })).toBe(
+    "browser",
+  );
+  expect(resolveSettingsPage("browser", { browserSupported: false })).toBe(
+    "appearance",
+  );
+  expect(
+    initialSettingsPage({
+      setupPending: false,
+      last: "browser",
+      browserSupported: false,
+    }),
+  ).toBe("appearance");
 });

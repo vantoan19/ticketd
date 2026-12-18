@@ -1,0 +1,275 @@
+// @vitest-environment jsdom
+import { useState } from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
+import { BrowserPage } from "@/features/settings/pages/BrowserPage";
+import { SettingsNav } from "@/features/settings/SettingsNav";
+import { SettingsStateProvider } from "@/features/settings/settings-state";
+import { SettingsView } from "@/features/settings/SettingsView";
+import type { SettingsPageId } from "@/features/settings/settings-sections";
+import { agentSkillsClient } from "@/lib/api/agent-skills";
+import { browserClient } from "@/lib/api/browser";
+import { cliClient } from "@/lib/api/cli";
+import { sourcesClient } from "@/lib/api/sources";
+import { workspaceClient } from "@/lib/api/workspace";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string) => {
+    if (command === "browser_is_supported") return true;
+    if (command === "workspace_instructions")
+      return {
+        active_guide_id: null,
+        guides: [],
+        trashed_guide: null,
+        topics: [],
+      };
+    return 104857600;
+  }),
+}));
+vi.mock("@/lib/api/workspace", () => ({
+  workspaceClient: {
+    info: vi.fn(),
+    reveal: vi.fn(),
+    openLink: vi.fn(),
+    restorePoints: vi.fn(),
+    saveRestorePoint: vi.fn(),
+    chooseSavePath: vi.fn(),
+    chooseBackupFile: vi.fn(),
+    inspectBackup: vi.fn(),
+  },
+}));
+vi.mock("@/lib/api/cli", () => ({ cliClient: { check: vi.fn() } }));
+vi.mock("@/lib/api/agent-skills", () => ({
+  agentSkillsClient: { list: vi.fn(), install: vi.fn() },
+}));
+vi.mock("@/lib/api/notifications", () => ({
+  notificationClient: {
+    permission: vi.fn(async () => ({
+      state: "allowed",
+      reported: true,
+      settings: true,
+    })),
+    notify: vi.fn(),
+  },
+}));
+vi.mock("@/lib/api/client", () => ({
+  client: { exportWorkspace: vi.fn() },
+}));
+vi.mock("@/lib/api/sources", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/sources")>()),
+  sourcesClient: {
+    list: vi.fn(),
+    checkConnection: vi.fn(),
+    configurationSummary: vi.fn(),
+    repositoryRoutes: vi.fn().mockResolvedValue([]),
+    options: vi.fn(),
+    preview: vi.fn(),
+    save: vi.fn(),
+  },
+}));
+
+beforeEach(() => {
+  vi.mocked(cliClient.check).mockResolvedValue({
+    found: true,
+    on_path: true,
+    path: "/usr/local/bin/ticketd",
+    version: "0.1.0",
+    version_matches: true,
+    workspace_path: "/w",
+    workspace_matches: true,
+    app_version: "0.1.0",
+    app_workspace_path: "/w",
+    suggested_directory: "~/.local/bin",
+  });
+  vi.mocked(agentSkillsClient.list).mockResolvedValue([]);
+  vi.mocked(sourcesClient.list).mockResolvedValue([]);
+  vi.mocked(workspaceClient.info).mockResolvedValue({
+    path: "/w/workspace.sqlite3",
+    tickets: 1,
+    projects: 1,
+    active_plans: 0,
+    documents: 0,
+    size_bytes: 10,
+    format_version: 20,
+  });
+  vi.mocked(workspaceClient.restorePoints).mockResolvedValue({
+    points: [],
+    total_bytes: 0,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+function SettingsHarness({
+  initial = "appearance",
+}: {
+  initial?: SettingsPageId;
+}) {
+  const [selected, setSelected] = useState<SettingsPageId>(initial);
+  return (
+    <TestReads>
+      <RestorePointsProvider>
+        <SettingsStateProvider onOpenPage={setSelected}>
+          <SettingsNav
+            selected={selected}
+            onSelect={setSelected}
+            onBack={() => {}}
+          />
+          <SettingsView
+            selected={selected}
+            onSelect={setSelected}
+            onRestore={async () => {}}
+          />
+        </SettingsStateProvider>
+      </RestorePointsProvider>
+    </TestReads>
+  );
+}
+
+test("Clear… asks once; Cancel and Escape preserve sessions without calling clearBrowsingData", async () => {
+  const clearBrowsingData = vi.fn(async () => {});
+  render(<BrowserPage client={{ clearBrowsingData }} />);
+
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Browser" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(
+      /Shared by every Browser tab on this computer, kept apart from ticketd’s own data\./,
+    ),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear…" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Clear browsing data?",
+  });
+  expect(
+    within(dialog).getByText(
+      "You’ll be signed out of every site in the Browser.",
+    ),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(
+    within(dialog).getByRole("button", { name: "Cancel" }),
+  );
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(clearBrowsingData).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear…" }));
+  await screen.findByRole("alertdialog", { name: "Clear browsing data?" });
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(clearBrowsingData).not.toHaveBeenCalled();
+});
+
+test("Confirm clears browsing data and reports concise status feedback", async () => {
+  let resolveClear!: () => void;
+  const clearBrowsingData = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveClear = resolve;
+      }),
+  );
+  render(<BrowserPage client={{ clearBrowsingData }} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear…" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Clear browsing data?",
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+  expect(clearBrowsingData).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    resolveClear();
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.getByRole("status").textContent).toContain("Cleared");
+});
+
+test("clear failure stays in the confirm popover with inline error and retry", async () => {
+  const clearBrowsingData = vi
+    .fn<() => Promise<void>>()
+    .mockRejectedValueOnce(new Error("store locked"))
+    .mockResolvedValueOnce(undefined);
+  render(<BrowserPage client={{ clearBrowsingData }} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear…" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Clear browsing data?",
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't clear browsing data");
+  expect(clearBrowsingData).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(clearBrowsingData).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("status").textContent).toContain("Cleared");
+});
+
+test("Settings shows Browser in Preferences and Search when supported", async () => {
+  vi.spyOn(browserClient, "isSupported").mockResolvedValue(true);
+  render(<SettingsHarness />);
+  await act(async () => {});
+
+  const nav = screen.getByRole("navigation", { name: "Settings sections" });
+  const browserButton = within(nav).getByRole("button", { name: /^Browser/ });
+  fireEvent.click(browserButton);
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Browser" }),
+  ).toBeTruthy();
+
+  const search = screen.getByRole("searchbox", { name: "Search settings" });
+  fireEvent.change(search, { target: { value: "clear browsing data" } });
+  expect(
+    await screen.findByRole("link", { name: /Clear browsing data/i }),
+  ).toBeTruthy();
+});
+
+test("Settings hides Browser from nav, search, and routing on Linux", async () => {
+  vi.spyOn(browserClient, "isSupported").mockResolvedValue(false);
+  render(<SettingsHarness initial="browser" />);
+
+  await waitFor(() => {
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).queryByRole("button", { name: /^Browser/ })).toBeNull();
+  });
+
+  // Attempting to open Browser directly falls back to Appearance.
+  await waitFor(() => {
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Appearance" }),
+    ).toBeTruthy();
+  });
+  expect(
+    screen.queryByRole("heading", { level: 1, name: "Browser" }),
+  ).toBeNull();
+
+  // Searching Browser keywords yields no Browser result on Linux.
+  const search = screen.getByRole("searchbox", { name: "Search settings" });
+  fireEvent.change(search, { target: { value: "clear browsing data" } });
+  await waitFor(() => {
+    expect(
+      screen.queryByRole("link", { name: /Clear browsing data/i }),
+    ).toBeNull();
+  });
+});

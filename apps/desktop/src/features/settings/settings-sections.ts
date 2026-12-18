@@ -6,6 +6,7 @@ import {
   CircleDot,
   Contrast,
   GitBranch,
+  Globe,
   HardDrive,
   Info,
   Keyboard,
@@ -56,6 +57,13 @@ export const SETTINGS_SECTIONS = [
     group: "Preferences",
     icon: Bell,
     job: "What reaches your Inbox, and when ticketd notifies you.",
+  },
+  {
+    id: "browser",
+    label: "Browser",
+    group: "Preferences",
+    icon: Globe,
+    job: "What the Browser remembers on this computer.",
   },
   {
     id: "quick-capture",
@@ -188,6 +196,16 @@ export interface SettingsOpening {
   needs?: SettingsSectionId | null;
   /** The page the person last used, as stored: an old name, or one that no longer exists, is tolerated. */
   last?: string | null;
+  /** False on Linux where the embedded Browser setting is hidden. */
+  browserSupported?: boolean;
+}
+
+/** Whether a section is available on this platform. */
+export function isSettingsSectionAvailable(
+  id: SettingsSectionId,
+  options?: { browserSupported?: boolean },
+): boolean {
+  return id !== "browser" || options?.browserSupported !== false;
 }
 
 /**
@@ -196,9 +214,16 @@ export interface SettingsOpening {
  * Appearance. This is the one place the rule lives.
  */
 export function initialSettingsPage(opening: SettingsOpening): SettingsPageId {
-  if (opening.needs) return opening.needs;
+  const availability =
+    opening.browserSupported === undefined
+      ? undefined
+      : { browserSupported: opening.browserSupported };
+  if (opening.needs && isSettingsSectionAvailable(opening.needs, availability))
+    return opening.needs;
   if (opening.setupPending) return "setup";
-  const last = opening.last ? resolveSettingsPage(opening.last) : null;
+  const last = opening.last
+    ? resolveSettingsPage(opening.last, availability)
+    : null;
   // Set up ticketd has left the sidebar by now; Search and a thing opened in place are not pages to come back to.
   if (last && navSectionOf(last) === last && last !== "setup") return last;
   return "appearance";
@@ -237,8 +262,11 @@ const LEGACY_PAGES = {
 
 export type LegacySettingsPageId = keyof typeof LEGACY_PAGES;
 
-/** The current page for an id that may be an old name; an unknown id opens Appearance. */
-export function resolveSettingsPage(page: string): SettingsPageId {
+/** The current page for an id that may be an old name; an unknown or unavailable id opens Appearance. */
+export function resolveSettingsPage(
+  page: string,
+  options?: { browserSupported?: boolean },
+): SettingsPageId {
   if (Object.hasOwn(LEGACY_PAGES, page))
     return LEGACY_PAGES[page as LegacySettingsPageId];
   if (
@@ -247,9 +275,10 @@ export function resolveSettingsPage(page: string): SettingsPageId {
     page.startsWith("agent:")
   )
     return page as SettingsPageId;
-  return SETTINGS_SECTIONS.some((section) => section.id === page)
-    ? (page as SettingsSectionId)
-    : "appearance";
+  const matched = SETTINGS_SECTIONS.find((section) => section.id === page);
+  if (matched && isSettingsSectionAvailable(matched.id, options))
+    return matched.id;
+  return "appearance";
 }
 
 /** The sidebar entry a page belongs to: a connection opens under Ticket sources, an agent under Agents, Search under none. */

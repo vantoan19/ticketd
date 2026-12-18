@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
+import { useBrowserSupported } from "@/lib/api/browser";
 import { client, type AgentUpdate } from "@/lib/api/client";
 import { cliClient, type CliStatus } from "@/lib/api/cli";
 import { useNotificationPermission } from "@/lib/notification-permission";
@@ -229,6 +230,7 @@ export function SettingsStateProvider({
   // Hiding it works the same way: the sidebar does not jump under the person.
   const setupRow = !hiddenOnOpen && !finishedOnOpen;
   const hideSetup = useCallback(() => setPreference("setupHidden", true), []);
+  const browserSupported = useBrowserSupported();
 
   const value = useMemo(
     () => ({
@@ -246,6 +248,7 @@ export function SettingsStateProvider({
       hideSetup,
       navOpen,
       setNavOpen,
+      browserSupported,
     }),
     [
       query,
@@ -260,6 +263,7 @@ export function SettingsStateProvider({
       setupRow,
       hideSetup,
       navOpen,
+      browserSupported,
     ],
   );
   return (
