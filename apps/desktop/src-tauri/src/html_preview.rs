@@ -41,12 +41,12 @@ const RETIRED_TIMEOUT: Duration = Duration::from_secs(60);
 
 const EXTERNAL_LINK_INTERVAL: Duration = Duration::from_secs(1);
 
-type EntryReader = Arc<dyn Fn(&str) -> Result<AttachmentHtmlEntry, Error> + Send + Sync>;
+pub(crate) type EntryReader = Arc<dyn Fn(&str) -> Result<AttachmentHtmlEntry, Error> + Send + Sync>;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PreviewSession {
-    url: String,
+    pub(crate) url: String,
     origin: String,
     token: String,
     nonce: String,
@@ -94,7 +94,7 @@ impl Default for PreviewHost {
 }
 
 impl PreviewHost {
-    async fn open(
+    pub(crate) async fn open(
         &self,
         authorize: impl FnOnce() -> Result<(String, Vec<String>), Error> + Send + 'static,
         read: EntryReader,
@@ -240,7 +240,6 @@ impl PreviewHost {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(crate) fn recognizes_origin(&self, url: &tauri::Url) -> bool {
         url.scheme() == "http"
             && url.host_str() == Some("127.0.0.1")
