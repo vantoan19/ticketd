@@ -1,15 +1,11 @@
-// Exposed so fake_source.rs (also included from lib unit tests with `use crate as ticketd_core`)
-// can resolve `super::ticketd_core` identically from both compilation units.
-#[allow(clippy::single_component_path_imports)]
-use ticketd_core;
+pub use ticketd_test_support::{fake_source, workspace::worktree_git};
 
 pub mod drive_sim;
-pub mod fake_source;
 pub mod old_workspace;
 pub mod s3_live;
+#[path = "../../../ticketd-s3/tests/support/s3_sim.rs"]
 pub mod s3_sim;
 pub mod sync_desks;
-pub mod worktree_git;
 
 // Graph read tests need a dense DAG, independent of the history of each edge.
 #[allow(clippy::unwrap_used)]

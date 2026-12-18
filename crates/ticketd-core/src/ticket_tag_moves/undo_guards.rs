@@ -1,5 +1,20 @@
 //! Retire an Undo as soon as a relevant membership or assignment changes.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "scoped_tag_move_guards",
+        "device-local Undo checks for scoped tag changes",
+        Unchanged,
+    ),
+    Table::omitted(
+        "ticket_tag_move_guards",
+        "device-local records of tag moves that are still eligible for Undo",
+        Unchanged,
+    ),
+]);
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, params};

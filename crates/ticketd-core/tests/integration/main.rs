@@ -86,7 +86,6 @@ mod remote_removal;
 mod restore_points;
 mod s3_bucket_check;
 mod s3_live;
-mod s3_remote;
 mod scoped_tag_groups;
 mod scoped_tag_sync;
 mod source_connections;

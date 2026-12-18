@@ -1,8 +1,35 @@
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "document_fts",
+        "a search index derived from Documents",
+        Unchanged,
+    ),
+    Table::exported("document_opens", "sequence, document_id", Unchanged).legacy_export_order(16),
+    Table::exported("document_pins", "document_id", Moves).legacy_export_order(17),
+    Table::exported("document_tags", "document_id, tag_name", Moves).legacy_export_order(18),
+    Table::exported_with_omissions(
+        "documents",
+        "id, title, body, created_at, updated_at, trashed, originating_activity_id, originating_plan_update_id, kept, summary, role, project_id, instruction_mode",
+        &[
+            ("body_heading", "derived from the body"),
+            ("kind", "always 'document'"),
+        ],
+        Moves,
+    ).legacy_export_order(11),
+    Table::exported("entities", "id, kind", Moves).legacy_export_order(10),
+]);
+
 use crate::{DocumentRole, Error, InstructionMode, LibraryTagFilter, TagCollection, Workspace};
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Document {
     pub id: String,
@@ -23,16 +50,20 @@ pub struct Document {
     /// The author's one-line plain-text summary. ticketd never writes one.
     #[serde(default)]
     pub summary: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Present only on Project-scoped topic instruction Documents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Present only on Project-scoped topic instruction Documents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_mode: Option<InstructionMode>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The Project a Project-scoped topic instruction Document belongs to, as a list row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentInstructionProject {
@@ -41,6 +72,7 @@ pub struct DocumentInstructionProject {
     pub archived: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSummary {
     pub id: String,
@@ -68,16 +100,21 @@ pub struct DocumentSummary {
     pub pinned: bool,
     #[serde(default)]
     pub summary: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub active_workflow_guide: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_project: Option<DocumentInstructionProject>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_mode: Option<InstructionMode>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A Plan a Document is attached to, as a list row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentPlanContext {
@@ -88,6 +125,7 @@ pub struct DocumentPlanContext {
     pub spec: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A ticket whose Documents include this one, as a list row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentTicketContext {
@@ -99,6 +137,7 @@ pub struct DocumentTicketContext {
     pub open: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSearchResult {
     pub id: String,
@@ -120,12 +159,16 @@ pub struct DocumentSearchResult {
     pub pinned: bool,
     #[serde(default)]
     pub summary: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub active_workflow_guide: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_project: Option<DocumentInstructionProject>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_mode: Option<InstructionMode>,
 }
@@ -152,8 +195,10 @@ impl From<DocumentSummary> for DocumentSearchResult {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct DocumentPatch {
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Outer None leaves the title unchanged; Some(None) removes it.
     #[serde(
         default,
@@ -162,6 +207,7 @@ pub struct DocumentPatch {
     )]
     pub title: Option<Option<String>>,
     pub body: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Outer None leaves the summary unchanged; Some(None) or an empty value removes it.
     #[serde(
         default,
@@ -169,6 +215,7 @@ pub struct DocumentPatch {
         deserialize_with = "present_field"
     )]
     pub summary: Option<Option<String>>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The `updated_at` the caller last saw. When present and stale the change is rejected, so
     /// an editor's autosave cannot silently overwrite a change made elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -430,21 +477,21 @@ impl Workspace {
     ) -> Result<Document, Error> {
         let summary = summary.and_then(one_line_summary);
         let id = Uuid::new_v4().to_string();
-        self.connection.execute_batch("SAVEPOINT create_document")?;
-        let result = (|| {
-            self.connection.execute(
+        self.in_savepoint(|workspace| {
+            workspace.connection.execute(
                 "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
                 [&id],
             )?;
-            let created_at = self.connection.query_row(
+            let created_at = workspace.connection.query_row(
                 "INSERT INTO documents (id, title, body, summary)
                  VALUES (?1, ?2, ?3, ?4) RETURNING created_at",
                 params![id, title, body, summary],
                 |row| row.get(0),
             )?;
-            let origin = crate::RecordOrigin::capture(&self.connection, created_at, None, None)?;
+            let origin =
+                crate::RecordOrigin::capture(&workspace.connection, created_at, None, None)?;
             crate::provenance::save(
-                &self.connection,
+                &workspace.connection,
                 crate::provenance::Kind::Document,
                 &id,
                 None,
@@ -453,28 +500,16 @@ impl Workspace {
             )?;
             if let Some(role) = role {
                 crate::instructions::assign_document_role(
-                    &self.connection,
+                    &workspace.connection,
                     &id,
                     Some(role),
                     project_id,
                     instruction_mode,
                 )?;
             }
-            crate::document_links::index_body(&self.connection, &id, body)?;
-            self.open_document(&id)
-        })();
-        match result.and_then(|document| {
-            // Releasing the outermost savepoint can fail at commit, too.
-            self.connection.execute_batch("RELEASE create_document")?;
-            Ok(document)
-        }) {
-            Ok(document) => Ok(document),
-            Err(error) => {
-                self.connection
-                    .execute_batch("ROLLBACK TO create_document; RELEASE create_document")?;
-                Err(error)
-            }
-        }
+            crate::document_links::index_body(&workspace.connection, &id, body)?;
+            workspace.open_document(&id)
+        })
     }
 
     pub fn show_document(&self, id: &str) -> Result<Document, Error> {

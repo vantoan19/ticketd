@@ -1538,6 +1538,15 @@ fn an_automation_can_record_only_its_saved_prompt() {
             .record_automation_chat_submission(&chat, &run.id, &queued.id, "attempt")
             .is_err()
     );
+    let ordinary_submit = workspace.try_record_chat_queue_submission(
+        &chat,
+        &prompt.id,
+        "ordinary-attempt",
+        ticketd_core::ChatSubmissionIntent::NewTurn,
+    );
+    assert!(
+        matches!(ordinary_submit, Err(Error::Chat(detail)) if detail.contains("owning Automation run"))
+    );
     assert!(
         workspace
             .chat_queue(&chat)
@@ -1558,8 +1567,23 @@ fn an_automation_can_record_only_its_saved_prompt() {
         submitted
     );
     assert_eq!(submitted.attempts.len(), 1);
+    assert!(matches!(
+        workspace.record_chat_resubmission(&chat, &prompt.id, "ordinary-resend"),
+        Err(Error::Chat(detail)) if detail.contains("owning Automation run")
+    ));
     let queue = workspace.chat_queue(&chat).unwrap();
     assert_eq!(queue, [queued]);
+    assert!(
+        workspace
+            .try_record_chat_queue_submission(
+                &chat,
+                &queue[0].id,
+                "ordinary-queued-attempt",
+                ticketd_core::ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
@@ -1626,7 +1650,18 @@ fn a_legacy_reserved_receipt_replays_without_authorizing_an_automation_prompt() 
     assert!(workspace.chat(&chat).unwrap().queue_paused);
     assert_eq!(
         workspace.chat_queue(&chat).unwrap(),
-        [saved, reply.into_message().unwrap()]
+        [saved.clone(), reply.into_message().unwrap()]
+    );
+    assert!(
+        workspace
+            .try_record_chat_queue_submission(
+                &chat,
+                &saved.id,
+                "legacy-ordinary-attempt",
+                ticketd_core::ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap()
+            .is_some()
     );
 }
 

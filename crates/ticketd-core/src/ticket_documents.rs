@@ -1,6 +1,14 @@
 //! Explicit ticket-to-Document references: the Documents a person attached to a ticket's
 //! context without writing them into its description.
 
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage =
+    Storage::baseline(&[
+        Table::exported("ticket_documents", "ticket_id, document_id", Moves)
+            .legacy_export_order(28),
+    ]);
+
 use rusqlite::{Connection, params};
 
 use crate::{Error, Ticket, Workspace};

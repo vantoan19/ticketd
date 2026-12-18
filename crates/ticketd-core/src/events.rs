@@ -6,6 +6,14 @@
 //! transaction that makes the change without knowing about the log. Who made the
 //! change is the one thing a trigger cannot see; see [`set_actor`].
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "workspace_events",
+    "the device-local event log Automations read; kept 90 days",
+    Unchanged,
+)]);
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +29,7 @@ const RETENTION_DAYS: i64 = 90;
 /// The ticket fields whose change is a `ticket.updated` event.
 const TICKET_FIELDS: [&str; 4] = ["title", "body", "project_id", "plan_id"];
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkspaceEventType {
     #[serde(rename = "ticket.created")]
@@ -39,6 +48,7 @@ pub enum WorkspaceEventType {
     ActivityCreated,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Who made a logged change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +65,7 @@ pub enum WorkspaceActor {
     WorkspaceSync,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceEvent {
     /// Grows with every event and is never reused: the cursor a reader keeps.

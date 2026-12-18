@@ -1,3 +1,23 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "attachment_draft_cutover",
+        "device-local retention of recoverable drafts",
+        Moves,
+    ),
+    Table::omitted(
+        "attachment_draft_references",
+        "device-local retention of recoverable drafts",
+        Moves,
+    ),
+    Table::omitted(
+        "attachment_drafts",
+        "device-local retention of recoverable drafts",
+        Moves,
+    ),
+]);
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 

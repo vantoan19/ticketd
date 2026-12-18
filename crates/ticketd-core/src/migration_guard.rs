@@ -72,10 +72,7 @@ impl MigrationGuard {
 
     #[cfg(debug_assertions)]
     pub(crate) fn check(&self, path: &Path, current_version: i64) -> Result<(), Error> {
-        if self.allow_dev_migration
-            || current_version <= 0
-            || current_version >= crate::FORMAT_VERSION
-        {
+        if self.allow_dev_migration || current_version <= 0 {
             return Ok(());
         }
         let Some(protected) = self.protected_default.as_deref() else {

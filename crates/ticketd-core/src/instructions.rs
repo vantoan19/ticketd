@@ -1,3 +1,12 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "workspace_instructions",
+    "id, active_guide_id, trashed_guide_id",
+    Moves,
+)
+.legacy_export_order(12)]);
+
 use crate::documents::{summary_columns, summary_from_row};
 use crate::format::add_column_if_missing;
 use crate::{Document, DocumentPatch, DocumentSummary, Error, Workspace};
@@ -7,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::str::FromStr;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstructionTopic {
@@ -85,6 +95,7 @@ impl FromStr for InstructionTopic {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How a Project's topic instructions combine with the Workspace's instructions for that topic.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -133,6 +144,7 @@ impl FromSql for InstructionMode {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How a Project selects its Workflow guide.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -204,6 +216,7 @@ impl InstructionDocument {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "topic", rename_all = "snake_case")]
 pub enum DocumentRole {
@@ -310,6 +323,7 @@ pub struct ProjectInstructionsSummary {
     pub trashed_topic_count: u32,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Where an effective Workflow guide decision came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear", "crates/ticketd-macos-notifications", "apps/desktop/src-tauri"]
-default-members = ["crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear"]
+members = ["crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear", "crates/ticketd-macos-notifications", "crates/ticketd-test-support", "apps/desktop/src-tauri"]
+default-members = ["crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear"]
 exclude = ["vendor/wry-0.57.1"]
 resolver = "3"
 
@@ -13,13 +13,18 @@ repository = "https://github.com/vantoan19/ticketd"
 license = "MIT"
 
 [workspace.dependencies]
+ticketd-process = { path = "crates/ticketd-process" }
+ticketd-remote-storage = { path = "crates/ticketd-remote-storage" }
+ticketd-s3 = { path = "crates/ticketd-s3" }
 ticketd-source-sdk = { path = "crates/ticketd-source-sdk" }
 ticketd-core = { path = "crates/ticketd-core" }
 ticketd-chat-host = { path = "crates/ticketd-chat-host" }
 ticketd-automation-runner = { path = "crates/ticketd-automation-runner" }
 ticketd-diagnostics = { path = "crates/ticketd-diagnostics" }
 ticketd-macos-notifications = { path = "crates/ticketd-macos-notifications" }
+ticketd-test-support = { path = "crates/ticketd-test-support" }
 tracing = "0.1"
+ts-rs = { version = "12.0.1", features = ["chrono-impl", "uuid-impl", "serde-json-impl", "no-serde-warnings"] }
 # The ZIP preview reader uses the versioned iterable archive API.
 zip = { version = "=9.7.0", default-features = false, features = ["deflate"] }
 # Only the pieces the two binaries install: the filter, the JSON and text formatters, and

@@ -3,13 +3,13 @@
 //! sync run that ties them together.
 
 mod attachments;
-mod capture;
-mod engine;
+pub(crate) mod capture;
+pub(crate) mod engine;
 #[cfg(feature = "fake-remote")]
 mod fake_remote;
 pub mod merge;
 pub mod remote;
-mod setup;
+pub(crate) mod setup;
 mod shared_pages;
 pub(crate) mod ticket_tags;
 

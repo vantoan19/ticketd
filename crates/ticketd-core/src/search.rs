@@ -1,3 +1,28 @@
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "activity_search_fts",
+        "a search index derived from Activity briefs",
+        Unchanged,
+    ),
+    Table::omitted(
+        "plan_graph_fts",
+        "a search index derived from Plans",
+        Unchanged,
+    ),
+    Table::omitted(
+        "ticket_graph_fts",
+        "a search index derived from tickets",
+        Unchanged,
+    ),
+    Table::omitted(
+        "ticket_search_fts",
+        "a search index derived from tickets",
+        Unchanged,
+    ),
+]);
+
 #[derive(Debug, Serialize)]
 pub struct TicketWithUpdate {
     pub ticket: crate::Ticket,
@@ -9,12 +34,14 @@ use crate::{Status, StatusCounts};
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum Availability {
     Ready,
     Blocked,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How a result set is ordered before paging.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TicketOrder {
@@ -26,6 +53,7 @@ pub enum TicketOrder {
     Workflow,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Match any chosen tag in this group, optionally including tickets with no value.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TicketTagGroupFilter {
@@ -34,6 +62,7 @@ pub struct TicketTagGroupFilter {
     pub include_empty: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TicketFilter {
@@ -92,6 +121,7 @@ pub struct TicketMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prerequisites: Option<Vec<relationships::Prerequisite>>,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A ticket as a list or board row shows it: its own values without the body, and
 /// what the row says about its relationships. The detail pane reads the whole Ticket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -194,6 +224,7 @@ pub(crate) fn suggestion_candidates(
         .collect::<Result<_, _>>()?)
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Who owns an externally owned ticket, as its row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourcePill {
@@ -207,6 +238,7 @@ pub struct SourcePill {
     pub display: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How many blockers a ticket has, and how many of them still have to be Done.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct PrerequisiteCounts {

@@ -10,25 +10,82 @@
 //!   the engine first and write in one short transaction afterwards, so no
 //!   network I/O ever happens while the database is locked.
 
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "publication_connections",
+        "device-local publication connection binding",
+        Unchanged,
+    ),
+    Table::omitted(
+        "source_connection_id_reservations",
+        "device-local connection IDs reserved to isolate credentials",
+        Unchanged,
+    ),
+    Table::omitted(
+        "source_connection_removals",
+        "device-local tickets paused after removing a connection",
+        Moves,
+    ),
+    Table::omitted(
+        "source_connection_status",
+        "device-local refresh scheduling and coverage",
+        Moves,
+    ),
+    Table::omitted(
+        "source_connection_tickets",
+        "device-local discovery affinity",
+        Moves,
+    ),
+    Table::omitted(
+        "source_connections",
+        "device-local settings and credential references",
+        Moves,
+    ),
+    Table::omitted(
+        "source_credential_env_reservations",
+        "device-local reserved credential override names",
+        Unchanged,
+    ),
+    Table::omitted(
+        "source_presentations",
+        "device-local copies of installed ticket source descriptions",
+        Unchanged,
+    ),
+]);
+
+mod configured_storage;
+use configured_storage::{
+    bind_ticket, clear_discovery_matches, configured_source, configured_sources,
+    refresh_sources_configuration, selected_connection,
+};
 mod conformance;
 mod connect_source;
 mod contract;
-mod conversation;
-mod credentials;
+pub(crate) mod conversation;
+pub(crate) mod credentials;
 mod engine;
 mod extension;
-mod freshness;
+pub(crate) mod freshness;
 pub(crate) mod github;
-mod github_integration;
+pub(crate) mod github_integration;
 mod presentation;
-mod publication;
+pub(crate) mod publication;
 mod refresh_activity;
 mod refresh_control;
 mod repository_routes;
 mod schedule;
 mod schema;
 mod takeover;
-mod tracking;
+pub(crate) mod tracking;
+
+fn builtin_connectors() -> Vec<std::sync::Arc<dyn Connector>> {
+    vec![std::sync::Arc::new(github::GithubConnector::ambient())]
+}
 
 use std::borrow::Cow;
 
@@ -99,6 +156,7 @@ use crate::{Error, Workspace};
 
 const REPOSITORIES: &str = "repositories";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A source's validated configuration as saved in the workspace.
 ///
 /// Saving a source records only how to discover issues. It does not import
@@ -112,19 +170,24 @@ pub struct SavedSource {
     /// The account the connection was validated as when the configuration was saved.
     pub account: String,
     pub saved_at: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secret_fields: Vec<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_secret_fields: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Display data from the last verified connection configuration.
 #[derive(Clone, Default, Serialize)]
 pub struct SourceConnectionPresentation {
     pub target_labels: std::collections::BTreeMap<String, String>,
     pub open_url: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_label: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_plural: Option<String>,
 }
@@ -166,11 +229,11 @@ pub(crate) fn migrate_issue_opening(connection: &rusqlite::Connection) -> Result
     tracking::migrate_issue_opening(connection)
 }
 
-pub(crate) use tracking::{migrate_github_issue_hosts, migrate_issue_repository};
+pub(crate) use tracking::provider_refresh::{migrate_github_issue_hosts, migrate_issue_repository};
 
 pub(crate) fn migrate_github_issue_sites(connection: &Connection) -> Result<(), Error> {
-    tracking::migrate_github_issue_sites(connection)?;
-    publication::migrate_github_destination_sites(connection)
+    tracking::provider_refresh::migrate_github_issue_sites(connection)?;
+    publication::migrate_destination_sites(connection)
 }
 
 /// Derive a repository from existing external identity without a connector or network access.
@@ -861,7 +924,7 @@ impl Workspace {
             }
             let sources = configured_sources(transaction)?;
             let now = clock(transaction, None)?;
-            for ticket in tracking::tracked(transaction, None)? {
+            for ticket in configured_storage::tracked(transaction, None)? {
                 if ticket
                     .connection(&sources)
                     .map(|source| source.saved.id.as_str())
@@ -1534,181 +1597,8 @@ fn record_verified_account(
     Ok(())
 }
 
-const CONFIGURED_SOURCE: &str = "SELECT id, name, provider, configuration, account, saved_at, derived_configuration, revision, site, account_key
-     FROM source_connections WHERE (?1 IS NULL OR id = ?1) ORDER BY rowid";
-
-fn configured_source(connection: &Connection, id: &str) -> Result<Option<ConfiguredSource>, Error> {
-    if github_integration::GithubRefreshJob::parse(id).is_some() {
-        return Ok(github_integration::refresh_jobs(connection)?
-            .into_iter()
-            .find(|job| job.saved.id == id));
-    }
-    let mut statement = connection.prepare_cached(CONFIGURED_SOURCE)?;
-    let mut rows = statement.query([id])?;
-    rows.next()?
-        .map(|row| configured_row(connection, row))
-        .transpose()
-}
-
-fn configured_sources(connection: &Connection) -> Result<Vec<ConfiguredSource>, Error> {
-    let mut statement = connection.prepare_cached(CONFIGURED_SOURCE)?;
-    let mut rows = statement.query([None::<&str>])?;
-    let mut sources = Vec::new();
-    while let Some(row) = rows.next()? {
-        sources.push(configured_row(connection, row)?);
-    }
-    Ok(sources)
-}
-
-fn refresh_sources_configuration(connection: &Connection) -> Result<Vec<ConfiguredSource>, Error> {
-    let mut sources = configured_sources(connection)?;
-    sources.extend(github_integration::refresh_jobs(connection)?);
-    Ok(sources)
-}
-
-fn configured_row(
-    connection: &Connection,
-    row: &rusqlite::Row<'_>,
-) -> Result<ConfiguredSource, Error> {
-    let config: String = row.get(3)?;
-    let id: String = row.get(0)?;
-    let credentials = credentials::references(connection, &id)?;
-    let mut names = connection.prepare_cached(
-        "SELECT name FROM source_credential_env_reservations WHERE connection_id = ?1",
-    )?;
-    let permitted_env = names
-        .query_map([&id], |row| row.get::<_, String>(0))?
-        .collect::<Result<_, _>>()?;
-    let saved = SavedSource {
-        id,
-        name: row.get(1)?,
-        provider: row.get(2)?,
-        config: serde_json::from_str(&config)?,
-        account: row.get(4)?,
-        saved_at: row.get(5)?,
-        secret_fields: credentials.keys().cloned().collect(),
-        session_secret_fields: credentials::session_fields(&credentials),
-    };
-    let raw: Option<String> = row.get(6)?;
-    let site: String = row.get(8)?;
-    let derived = match raw {
-        Some(raw) => serde_json::from_str(&raw)?,
-        None => github::legacy_derived_configuration(&saved.provider, &site, &saved.config)
-            .unwrap_or_default(),
-    };
-    Ok(ConfiguredSource {
-        saved,
-        derived,
-        revision: row.get(7)?,
-        site,
-        credentials,
-        permitted_env,
-        account_key: row.get(9)?,
-        github_integration: false,
-    })
-}
-
 fn same_discovery(previous: &DerivedConfiguration, current: &DerivedConfiguration) -> bool {
     previous.partitions == current.partitions && previous.discovery_scope == current.discovery_scope
-}
-
-fn clear_discovery_matches(
-    connection: &Connection,
-    source: &ConfiguredSource,
-) -> Result<(), Error> {
-    let sources = configured_sources(connection)?;
-    for ticket in tracking::tracked(connection, None)? {
-        if ticket
-            .connection(&sources)
-            .is_some_and(|selected| selected.saved.id == source.saved.id)
-        {
-            connection.execute(
-                "UPDATE source_sync SET discovery_matches = NULL WHERE ticket_id = ?1",
-                [ticket.ticket_id],
-            )?;
-        }
-    }
-    Ok(())
-}
-
-fn select_connection<'a>(
-    sources: &'a [ConfiguredSource],
-    affinity: Option<&str>,
-    provider: &str,
-    part: &str,
-) -> Option<&'a ConfiguredSource> {
-    affinity
-        .and_then(|id| {
-            sources
-                .iter()
-                .find(|source| source.saved.id == id && source.saved.provider == provider)
-        })
-        .or_else(|| {
-            sources.iter().find(|source| {
-                source.saved.provider == provider
-                    && source
-                        .derived
-                        .partitions
-                        .iter()
-                        .any(|partition| partition == part)
-            })
-        })
-}
-
-fn selected_connection(
-    connection: &Connection,
-    ticket_id: &str,
-    provider: &str,
-    part: &str,
-) -> Result<Option<String>, Error> {
-    if connection_removed_at(connection, ticket_id)?.is_some() {
-        return Ok(None);
-    }
-    let affinity: Option<String> = connection
-        .query_row(
-            "SELECT connection_id FROM source_connection_tickets WHERE ticket_id = ?1",
-            [ticket_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if provider == GITHUB_INTEGRATION
-        && affinity.is_none()
-        && let Some(job) = github_integration::selected_job(connection, ticket_id, part)?
-    {
-        return Ok(Some(job));
-    }
-    Ok(select_connection(
-        &configured_sources(connection)?,
-        affinity.as_deref(),
-        provider,
-        part,
-    )
-    .map(|source| source.saved.id.clone()))
-}
-
-fn bind_ticket(connection: &Connection, ticket_id: &str, id: &str) -> Result<(), Error> {
-    if let Some(job) = github_integration::GithubRefreshJob::parse(id) {
-        if let github_integration::GithubRefreshJob::Rule(repository) = job {
-            github_integration::bind_ticket(connection, ticket_id, repository)?;
-            connection.execute(
-                "DELETE FROM source_connection_removals WHERE ticket_id = ?1",
-                [ticket_id],
-            )?;
-        }
-        return Ok(());
-    }
-    connection.execute(
-        "INSERT INTO source_connection_tickets (ticket_id, connection_id)
-         SELECT ?1, ?2 FROM external_ownership WHERE ticket_id = ?1 AND authority = 'external'
-         ON CONFLICT(ticket_id) DO NOTHING",
-        params![ticket_id, id],
-    )?;
-    connection.execute(
-        "DELETE FROM source_connection_removals WHERE ticket_id = ?1
-         AND EXISTS(SELECT 1 FROM source_connection_tickets WHERE ticket_id = ?1 AND connection_id = ?2)",
-        params![ticket_id, id],
-    )?;
-    Ok(())
 }
 
 /// Erases device-local routing from a staged copy, including the SQLite pages
@@ -1777,7 +1667,7 @@ pub(crate) fn retain_connections(
         let mut upgraded = Connection::open_in_memory()?;
         crate::backup::copy(current, &mut upgraded)?;
         let version = upgraded.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        crate::format::migrate(&mut upgraded, version)?;
+        crate::workspace_storage::SCHEMA.migrate(&mut upgraded, version)?;
         return retain_connections(restored, &upgraded);
     }
     let has_connections: bool = current.query_row(
@@ -1809,13 +1699,13 @@ pub(crate) fn retain_connections(
     if !has_connections && !has_removals && !has_reservations && !has_github_settings {
         return Ok(());
     }
-    if !crate::backup::table_exists(restored, "github_repository_rules")?
+    if !configured_storage::has_hold_order(restored)?
         || (has_removals && !crate::backup::table_exists(restored, "source_connection_removals")?)
         || (has_secret_references
             && !crate::backup::table_exists(restored, "source_secret_references")?)
     {
         let version = restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        crate::format::migrate(restored, version)?;
+        crate::workspace_storage::SCHEMA.migrate(restored, version)?;
     }
     if has_github_settings {
         github_integration::forget_device_settings(restored)?;
@@ -1888,17 +1778,28 @@ pub(crate) fn retain_connections(
             rusqlite::params_from_iter(values),
         )?;
     }
-    let mut holds = current.prepare(
-        "SELECT connection_id, retry_after FROM source_connection_status WHERE retry_after IS NOT NULL",
-    )?;
+    let retry_attempt = if configured_storage::has_hold_order(current)? {
+        "retry_attempt_at"
+    } else {
+        "NULL"
+    };
+    let mut holds = current.prepare(&format!(
+        "SELECT connection_id, retry_after, {retry_attempt}
+         FROM source_connection_status WHERE retry_after IS NOT NULL"
+    ))?;
     let holds = holds.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
     })?;
     for hold in holds {
-        let (id, retry_after) = hold?;
+        let (id, retry_after, retry_attempt_at) = hold?;
         restored.execute(
-            "INSERT INTO source_connection_status (connection_id, retry_after) VALUES (?1, ?2)",
-            params![id, retry_after],
+            "INSERT INTO source_connection_status (connection_id, retry_after, retry_attempt_at)
+             VALUES (?1, ?2, ?3)",
+            params![id, retry_after, retry_attempt_at],
         )?;
     }
     let mut ticket_bindings = current.prepare(

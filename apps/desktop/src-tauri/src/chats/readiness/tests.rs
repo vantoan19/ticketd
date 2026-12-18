@@ -251,7 +251,7 @@ struct ProfileAdapter {
     fingerprint: AtomicU64,
     logins: mpsc::UnboundedSender<ProfileProbe>,
     usage: mpsc::UnboundedSender<UsageProbe>,
-    runtimes: HashMap<Uuid, ticketd_chat_host::testing::FakeAdapter>,
+    runtimes: HashMap<Uuid, ticketd_test_support::chat::FakeAdapter>,
 }
 
 impl HarnessAdapter for ProfileAdapter {
@@ -411,7 +411,7 @@ async fn named_profiles_refresh_independently_and_force_checks_the_idle_account(
         usage: usage_tx,
         runtimes: [work, personal]
             .into_iter()
-            .map(|id| (id, ticketd_chat_host::testing::FakeAdapter::codex()))
+            .map(|id| (id, ticketd_test_support::chat::FakeAdapter::codex()))
             .collect(),
     });
     let workspace_readable = Arc::new(std::sync::atomic::AtomicBool::new(true));

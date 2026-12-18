@@ -5,6 +5,7 @@ import {
   type HostBridge,
 } from "@/features/chats/host-client";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
 const chat = {
@@ -424,6 +425,21 @@ describe("the desktop Chat client", () => {
     await expect(client.send("c1", "Second message")).rejects.toEqual(
       new ChatError("workspace_locked", "database is locked"),
     );
+  });
+
+  it("does not offer retry for an unrecognized Chat host failure", async () => {
+    const stub = stubBridge({
+      chat_send: { code: "new_failure", message: "host diagnostics" },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(
+      client
+        .send("c1", "Second message")
+        .catch((reason: unknown) =>
+          describeFailure(reason, "send the message"),
+        ),
+    ).resolves.toMatchObject({ action: null, details: "host diagnostics" });
   });
 
   it("keeps the backend's words when a background task Stop is not confirmed", async () => {

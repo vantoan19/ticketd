@@ -2,6 +2,7 @@
 //!
 //! The agent is chosen by its registry id; the destination folder is derived
 //! here, never taken from the webview.
+use crate::command_dispatch::blocking;
 use serde::Serialize;
 use std::ffi::OsString;
 use std::path::Path;
@@ -69,7 +70,7 @@ fn describe(agent: &'static Agent, home: &Path) -> AgentSkill {
 /// leaves an agent with an old skill. Runs once per launch, in the background;
 /// edited copies and agents without a copy are left alone.
 pub fn refresh_at_launch() {
-    tauri::async_runtime::spawn_blocking(|| {
+    blocking(|| {
         let Ok(home) = agent_skills::user_home() else {
             return;
         };
@@ -103,7 +104,7 @@ fn refresh_in(
 /// Reports the ticketd skill's state for every supported agent.
 #[tauri::command]
 pub async fn agent_skills() -> Result<Vec<AgentSkill>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    blocking(|| {
         let home = agent_skills::user_home().map_err(|error| error.to_string())?;
         Ok(AGENTS.iter().map(|agent| describe(agent, &home)).collect())
     })
@@ -118,7 +119,7 @@ pub async fn install_agent_skill(
     agent: String,
     replace: bool,
 ) -> Result<AgentSkillInstall, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let agent = Agent::find(&agent).ok_or_else(|| format!("unknown agent '{agent}'"))?;
         let home = agent_skills::user_home().map_err(|error| error.to_string())?;
         let directory = agent.skill_directory(&home, harness_env);
@@ -184,3 +185,5 @@ mod tests {
         );
     }
 }
+
+command_family![agent_skills, install_agent_skill,];

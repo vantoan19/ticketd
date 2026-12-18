@@ -5,7 +5,10 @@
 //! show. `scripts/regenerate-format-fixtures` makes them through each commit's own
 //! CLI: v55 (#214), v65 (#284), v72 (#375) and v89 (#568).
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use rusqlite::Connection;
 use ticketd_core::{BackupCheck, FORMAT_VERSION, Workspace};
@@ -410,4 +413,216 @@ fn migrating_from_format_122_initializes_project_instructions_defaults() {
         .unwrap();
     assert_eq!(exported_topic["project_id"], serde_json::Value::Null);
     assert_eq!(exported_topic["instruction_mode"], serde_json::Value::Null);
+}
+
+#[test]
+fn a_format_134_backup_restores_into_the_named_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let backup = dir.path().join("format-134.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&backup, 134).unwrap();
+    Connection::open(&backup)
+        .unwrap()
+        .execute(
+            "INSERT INTO tickets (id, reference, title, status) VALUES ('old-ticket', 'T-QZ92', 'Saved before named migrations', 'Todo')",
+            [],
+        )
+        .unwrap();
+
+    let path = dir.path().join("restored.sqlite3");
+    Workspace::restore(&path, &backup).unwrap();
+    let workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.show_ticket("T-QZ92").unwrap().title,
+        "Saved before named migrations"
+    );
+    assert!(matches!(
+        workspace.inspect_backup(&backup).unwrap().check,
+        BackupCheck::Valid {
+            format_version: 134,
+            ..
+        }
+    ));
+    drop(workspace);
+
+    let connection = Connection::open(path).unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, FORMAT_VERSION);
+    let hold_order_applied: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM workspace_migrations WHERE id = 'source.order-rate-limit-holds')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(hold_order_applied);
+}
+
+#[test]
+fn an_unknown_named_migration_blocks_open_and_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("future.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, FORMAT_VERSION).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO workspace_migrations VALUES ('future.change')",
+            [],
+        )
+        .unwrap();
+
+    assert!(matches!(
+        Workspace::open(&path),
+        Err(ticketd_core::Error::UnknownWorkspaceMigration(id)) if id == "future.change"
+    ));
+    let destination = dir.path().join("destination.sqlite3");
+    let workspace = Workspace::open(&destination).unwrap();
+    assert!(matches!(
+        workspace.inspect_backup(&path).unwrap().check,
+        BackupCheck::NewerFormat { backup_version, supported_version }
+            if backup_version == supported_version && i64::from(backup_version) == FORMAT_VERSION
+    ));
+    drop(workspace);
+    let original = fs::read(&destination).unwrap();
+    assert!(Workspace::restore(&destination, &path).is_err());
+    assert_eq!(fs::read(&destination).unwrap(), original);
+    assert!(matches!(
+        Workspace::restore(&path, &destination),
+        Err(ticketd_core::Error::UnknownWorkspaceMigration(_))
+    ));
+}
+
+#[test]
+fn restore_can_replace_a_workspace_with_a_damaged_migration_ledger() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("damaged.sqlite3");
+    let replacement = dir.path().join("good.sqlite3");
+    for database in [&path, &replacement] {
+        ticketd_core::create_workspace_at_format_version(database, FORMAT_VERSION).unwrap();
+    }
+    Connection::open(&path)
+        .unwrap()
+        .execute("DROP TABLE workspace_migrations", [])
+        .unwrap();
+
+    assert!(Workspace::open(&path).is_err());
+    Workspace::restore(&path, &replacement).unwrap();
+    assert!(Workspace::open(&path).is_ok());
+}
+
+#[test]
+fn a_failed_epoch_transition_keeps_a_pre_migration_safety_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("original.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 134).unwrap();
+    let connection = Connection::open(&path).unwrap();
+    connection.execute_batch(
+        "CREATE TABLE workspace_migrations (unexpected INTEGER);
+         INSERT INTO tickets (id, reference, title, status) VALUES ('kept-ticket', 'T-QZ93', 'Keep through failure', 'Todo');",
+    ).unwrap();
+    drop(connection);
+
+    let Err(ticketd_core::Error::Migration { backup, .. }) = Workspace::open(&path) else {
+        panic!("upgrade should fail and report its pre-migration backup");
+    };
+    let connection = Connection::open(&path).unwrap();
+    assert_eq!(
+        connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        134
+    );
+    drop(connection);
+
+    let backup = Connection::open(&backup).unwrap();
+    let title: String = backup
+        .query_row(
+            "SELECT title FROM tickets WHERE id = 'kept-ticket'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(title, "Keep through failure");
+}
+
+/// Opens `path` and checks it ends at the current format with every column and the ledger
+/// that format adds, whichever format it started from.
+#[allow(clippy::unwrap_used)]
+fn assert_upgrades_to_the_current_format(path: &Path) {
+    drop(Workspace::open(path).unwrap());
+    let connection = Connection::open(path).unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, FORMAT_VERSION);
+    assert_eq!(FORMAT_VERSION, 136);
+    for (table, column) in [
+        ("chats", "codex_account"),
+        ("source_connection_status", "retry_attempt_at"),
+        ("github_repository_status", "retry_attempt_at"),
+        ("github_tracked_status", "retry_attempt_at"),
+    ] {
+        let present: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                [table, column],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(present, "{table}.{column} is missing");
+    }
+    let ledger: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM workspace_migrations WHERE id = 'source.order-rate-limit-holds'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ledger, 1);
+    let integrity: String = connection
+        .pragma_query_value(None, "integrity_check", |row| row.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+}
+
+#[test]
+fn a_format_134_workspace_upgrades_to_the_current_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("format-134.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 134).unwrap();
+    assert_upgrades_to_the_current_format(&path);
+}
+
+#[test]
+fn a_format_135_workspace_from_main_upgrades_to_the_current_format() {
+    // Main's 135 added chats.codex_account and had no migration ledger.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main-135.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 135).unwrap();
+    let connection = Connection::open(&path).unwrap();
+    let ledger: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'workspace_migrations')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!ledger);
+    drop(connection);
+    assert_upgrades_to_the_current_format(&path);
+}
+
+#[test]
+fn a_format_135_workspace_from_an_early_build_of_this_change_upgrades_to_the_current_format() {
+    // That build numbered its epoch 135: ledger and retry columns, no chats.codex_account.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("early-135.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, FORMAT_VERSION).unwrap();
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch("ALTER TABLE chats DROP COLUMN codex_account; PRAGMA user_version = 135;")
+        .unwrap();
+    drop(connection);
+    assert_upgrades_to_the_current_format(&path);
 }

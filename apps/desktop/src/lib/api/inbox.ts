@@ -2,6 +2,8 @@ import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { askForNotifications } from "@/lib/notification-permission";
 import { z } from "zod";
+import type { InboxEntry as WireInboxEntry } from "./bindings/InboxEntry";
+import type { ValidatedWire } from "./validated-wire";
 
 const entrySchema = lazySchema(() =>
   z.object({
@@ -21,7 +23,7 @@ const entrySchema = lazySchema(() =>
   }),
 );
 
-export type Entry = z.infer<typeof entrySchema>;
+export type Entry = ValidatedWire<typeof entrySchema, WireInboxEntry>;
 
 export const inboxClient = {
   async list(options: { offset: number; limit: number; unreadOnly: boolean }) {
