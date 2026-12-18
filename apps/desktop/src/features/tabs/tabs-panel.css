@@ -288,3 +288,23 @@
   line-height: var(--text-meta-line);
   text-align: center;
 }
+
+.tabs-empty-copy {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
+
+.tabs-empty-title {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.tabs-empty-hint {
+  margin: 0;
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}

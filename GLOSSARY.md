@@ -183,3 +183,5 @@ ticketd organizes workable outcomes and their supporting context.
 **Main object**: The primary record open in the detail workspace (a Chat, and in subsequent work a Ticket or Plan) that owns its header (`⋯`, `Details`, `Tabs`) and scopes a set of right-hand tabs.
 
 **Tabs panel**: The collapsible right-hand workspace panel toggled beside a Main object (`520px` default width, device-local width and per-object tab state never synced), holding preview and kept tabs—including one italic preview tab per Main object—and folding the Chat list to its rail while open.
+
+**Terminal**: An interactive login shell running in a PTY inside a Main object's Tabs panel, owned by that Chat, ticket, or Plan rather than by a harness Turn; distinct from a **Background task** (agent-launched work in a Chat). Keeps running while the Tabs panel is closed or the person navigates elsewhere, reopens as a fresh shell after app relaunch, and allows scoped read-only CLI inspection (`ticketd terminal list` / `read`) unless marked **Hidden from agents**.
