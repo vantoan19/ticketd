@@ -13,7 +13,7 @@ use ticketd_core as core;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    BridgeFailure, automation_commands, chat_commands, chat_view, chats, drive_commands,
+    BridgeFailure, automation_commands, browser, chat_commands, chat_view, chats, drive_commands,
     folder_probe, quick_capture, quick_capture_prefs, restore_points, review_commands,
     screen_capture, source_commands, sync_commands, ticket_agents, upgrade_progress,
 };
@@ -173,12 +173,19 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         automation_commands::RunsAtOnce,
     );
 
-    // Native capture and the typed Drive picker results.
+    // Native capture, embedded Browser, and the typed Drive picker results.
     export!(
         quick_capture::QuickCaptureContext,
         quick_capture_prefs::QuickCaptureSettings,
         screen_capture::ScreenCaptureResult,
         screen_capture::ScreenCapturePermission,
+        browser::manager::MainObjectOwner,
+        browser::manager::BrowserBounds,
+        browser::manager::BrowserTabInfo,
+        browser::manager::BrowserScreenshotResult,
+        browser::manager::BrowserEvent,
+        browser::policy::BrowserPermissionKind,
+        browser::policy::DownloadNoticeStatus,
         drive_commands::DriveConfiguration,
         drive_commands::DriveFiles,
     );
