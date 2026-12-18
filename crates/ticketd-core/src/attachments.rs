@@ -497,6 +497,11 @@ impl Workspace {
     }
 
     pub fn attachment(&self, id: &str) -> Result<Attachment, Error> {
+        // Scanning the upload folder costs one query per file, so only an ID that is not
+        // recorded (a saved upload whose insertion was abandoned) pays for it.
+        if let Ok(file) = read_attachment(&self.connection, id) {
+            return Ok(file);
+        }
         self.recover_uploads()?;
         read_attachment(&self.connection, id)
     }
