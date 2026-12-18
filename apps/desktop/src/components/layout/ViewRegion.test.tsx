@@ -231,8 +231,10 @@ it.each([50, 500])(
     expect(
       vi
         .mocked(HTMLElement.prototype.getBoundingClientRect)
-        .mock.contexts.filter((element: HTMLElement) =>
-          element.hasAttribute("data-ticket"),
+        .mock.contexts.filter(
+          (element) =>
+            element instanceof HTMLElement &&
+            element.hasAttribute("data-ticket"),
         ).length,
     ).toBeLessThan(25);
     expect(retained.scrollTop).toBe(200);
