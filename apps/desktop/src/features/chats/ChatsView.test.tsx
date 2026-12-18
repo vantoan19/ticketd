@@ -8566,3 +8566,44 @@ test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairl
   expect(railEl?.className).toContain("border-r");
   wideWidth.mockRestore();
 });
+
+test("ChatsView reads single-scope lists through listChats without calling listAttentionChats", async () => {
+  const client = createMockChatClient({
+    chats: [
+      { chat: chatState({ id: "c-active", title: "Active Chat" }) },
+      {
+        chat: chatState({
+          id: "c-archived",
+          title: "Archived Chat",
+          retention: "archived",
+        }),
+      },
+    ],
+  });
+  const listChats = vi.spyOn(client, "listChats");
+  const listAttentionChats = vi.spyOn(client, "listAttentionChats");
+
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+
+  await screen.findByRole("button", { name: /^Active Chat/ });
+  expect(listChats).toHaveBeenCalledWith("active");
+  expect(listAttentionChats).not.toHaveBeenCalled();
+
+  openMenu("Chats");
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Archived Chats" }),
+  );
+  await screen.findByRole("button", { name: /^Archived Chat/ });
+  expect(listChats).toHaveBeenCalledWith("archived");
+  expect(listAttentionChats).not.toHaveBeenCalled();
+});

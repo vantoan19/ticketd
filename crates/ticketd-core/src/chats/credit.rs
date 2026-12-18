@@ -17,6 +17,14 @@
 //! Credit is read when asked for, from what is stored, so it needs no turn and does not
 //! depend on when the host noticed anything.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "chat_step_windows",
+    "bookkeeping for crediting CLI writes to the sub-agent whose shell Step was running",
+    Unchanged,
+)]);
+
 use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, params};

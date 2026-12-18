@@ -112,7 +112,7 @@ impl Workspace {
         filter: &LibraryTagFilter,
     ) -> Result<Vec<AttachmentSearchResult>, Error> {
         self.recover_uploads()?;
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = crate::read_scope::begin_snapshot(&self.connection)?;
         let ticket = query
             .ticket
             .as_deref()

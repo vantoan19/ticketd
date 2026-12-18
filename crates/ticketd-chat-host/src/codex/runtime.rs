@@ -23,9 +23,8 @@ use crate::{
 };
 
 use crate::attachment_input::AttachmentFiles;
-use crate::json_rpc::{
-    self, CallOutcome, Connection, Incoming, MAX_FRAME_BYTES, Peer, Reply, Response, RpcError,
-};
+use crate::connection::MAX_FRAME_BYTES;
+use crate::json_rpc::{self, CallOutcome, Connection, Incoming, Peer, Reply, Response, RpcError};
 use crate::stdio::Io;
 
 use super::discovery;

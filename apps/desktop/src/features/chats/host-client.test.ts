@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { ChatError, type ChatChange } from "@/features/chats/client";
+import {
+  ChatError,
+  unavailableChatClient,
+  type ChatChange,
+} from "@/features/chats/client";
 import {
   createHostChatClient,
   type HostBridge,
 } from "@/features/chats/host-client";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
 const chat = {
@@ -426,6 +431,21 @@ describe("the desktop Chat client", () => {
     );
   });
 
+  it("does not offer retry for an unrecognized Chat host failure", async () => {
+    const stub = stubBridge({
+      chat_send: { code: "new_failure", message: "host diagnostics" },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(
+      client
+        .send("c1", "Second message")
+        .catch((reason: unknown) =>
+          describeFailure(reason, "send the message"),
+        ),
+    ).resolves.toMatchObject({ action: null, details: "host diagnostics" });
+  });
+
   it("keeps the backend's words when a background task Stop is not confirmed", async () => {
     const stub = stubBridge({
       chat_stop_background_task: {
@@ -706,5 +726,55 @@ describe("the desktop Chat client", () => {
     await expect(
       createHostChatClient(malformed.bridge).gitStatus("c1"),
     ).rejects.toThrow();
+  });
+
+  it("reads and validates combined attention chats via chat_list_attention", async () => {
+    const summary = {
+      id: "c1",
+      title: "Run tests",
+      harness_id: "codex",
+      harness_name: "Codex",
+      retention: "active",
+      activity: "waiting",
+      needs_you: true,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      status: {
+        rank: "approval",
+        unseen: true,
+        word: "Approval needed",
+      },
+      muted: false,
+    };
+    const archivedSummary = {
+      ...summary,
+      id: "c2",
+      retention: "archived",
+    };
+    const valid = stubBridge({
+      chat_list_attention: {
+        active: [summary, archivedSummary],
+        archived: [archivedSummary],
+      },
+    });
+    const client = createHostChatClient(valid.bridge);
+    const attention = await client.listAttentionChats();
+    expect(attention.active.map((row) => row.id)).toEqual(["c1", "c2"]);
+    expect(attention.archived.map((row) => row.id)).toEqual(["c2"]);
+    expect(valid.invoke).toHaveBeenCalledWith("chat_list_attention", undefined);
+
+    const malformed = stubBridge({
+      chat_list_attention: {
+        active: [summary],
+        archived: [{ id: "bad" }],
+      },
+    });
+    await expect(
+      createHostChatClient(malformed.bridge).listAttentionChats(),
+    ).rejects.toThrow();
+
+    await expect(
+      unavailableChatClient.listAttentionChats(),
+    ).rejects.toThrowError("Chat is not available in this build.");
   });
 });

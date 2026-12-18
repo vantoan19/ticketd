@@ -1,5 +1,23 @@
 //! Files of Current work, Finished work, Unused, and the ordered files of one home.
 
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "attachment_opens",
+        "device-local file viewing history",
+        Unchanged,
+    ),
+    Table::omitted(
+        "attachment_pdf_pages",
+        "page counts derived from local PDF previews",
+        Moves,
+    ),
+]);
+
 use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
@@ -11,7 +29,7 @@ use crate::{
     attachment_home::{home_ctes, home_from_row},
     attachment_library::{ATTACHMENT_TAGS_COLUMN, USED_ATTACHMENTS, attachment_tags_from_row},
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
-    document_links::DOCUMENT_MENTIONS,
+    document_links::document_linked_tickets_from,
     documents::OPEN_TICKET_STATUSES,
     embedded_attachments::destinations_in_order,
 };
@@ -590,26 +608,36 @@ const ORDER_JOINS: &str = "LEFT JOIN documents d ON d.id = w.source_id AND w.pri
 
 pub(crate) fn classified(tags: &str) -> String {
     let homes = home_ctes();
+    let linked_tickets = document_linked_tickets_from("hd.document_id", "t");
     format!(
         "attachment_ids AS (
              SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
               AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
-         ), {homes}, open_ticket_documents AS (
-             SELECT DISTINCT m.target_id
-             FROM {DOCUMENT_MENTIONS} m JOIN tickets t ON t.id = m.source_id
-             WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
+         ), {homes}, document_home_open_tickets AS MATERIALIZED (
+             SELECT hd.document_id
+             FROM (
+                 SELECT DISTINCT h.document_id
+                 FROM attachment_homes h
+                 WHERE h.document_id IS NOT NULL
+                   AND coalesce(h.plan_archived, 1) != 0
+             ) hd
+             WHERE EXISTS (
+                 SELECT 1 {linked_tickets}
+                 WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
+             )
          ), classified_work AS (
              SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title, h.status,
                     h.plan_id, h.plan_name, h.plan_archived, h.spec,
                     h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
                     CASE WHEN h.attachment_id IS NULL THEN 'unused'
                          WHEN h.plan_archived = 0 OR h.status IN ({OPEN_TICKET_STATUSES})
-                              OR o.target_id IS NOT NULL THEN 'current'
+                              OR o.document_id IS NOT NULL THEN 'current'
                          ELSE 'finished'
                     END AS bucket
-             FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id
-             LEFT JOIN open_ticket_documents o ON o.target_id = h.document_id
+             FROM attachment_ids f
+             LEFT JOIN attachment_homes h ON h.attachment_id = f.id
+             LEFT JOIN document_home_open_tickets o ON o.document_id = h.document_id
          )"
     )
 }
@@ -767,4 +795,89 @@ fn group_work(rows: Vec<OrderedFile>, positions: &SourcePositions) -> Vec<Attach
             files: homes.into_iter().flatten().map(|file| file.row).collect(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        AttachmentBrowseType, AttachmentStackScope, LibraryTagFilter,
+        document_links::query_plan_tests::{
+            CONTEXT_MENTIONS_TARGET_SEARCHES, FORBIDDEN_ATTACHMENT_LINK_PLAN_DETAILS,
+            QueryPlanReport, TICKET_DOCUMENTS_TARGET_SEARCH, TICKETS_PK_SEARCH,
+            append_embedded_file, inspect_query_plans, seed_query_plan_fixture,
+        },
+    };
+
+    #[test]
+    fn current_work_and_finished_attachments_use_target_first_document_links() {
+        let mut fixture = seed_query_plan_fixture();
+        // Exercise multiple files sharing both an open non-Plan Document home and a finished
+        // Document home so `document_home_open_tickets` evaluates each distinct Document once.
+        append_embedded_file(
+            &mut fixture.workspace,
+            &fixture.open_doc_id,
+            "open-1.png",
+            b"open-1",
+            "Open 1",
+        );
+        append_embedded_file(
+            &mut fixture.workspace,
+            &fixture.open_doc_id,
+            "open-2.png",
+            b"open-2",
+            "Open 2",
+        );
+        append_embedded_file(
+            &mut fixture.workspace,
+            &fixture.finished_doc_id,
+            "done-2.png",
+            b"done-2",
+            "Done 2",
+        );
+
+        let (work, work_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.current_work_attachments()).unwrap();
+        assert_eq!((work.current, work.finished, work.unused), (3, 2, 0));
+        assert_attachment_work_plan("current_work_attachments", &work_plan);
+
+        let (finished_page, finished_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.attachment_stack_page(
+                AttachmentStackScope::Finished,
+                AttachmentBrowseType::All,
+                50,
+                0,
+                &LibraryTagFilter::default(),
+            )
+        })
+        .unwrap();
+        assert_eq!(finished_page.rows.len(), 2);
+        assert_attachment_work_plan("attachment_stack_page(Finished)", &finished_plan);
+    }
+
+    fn assert_attachment_work_plan(label: &str, report: &QueryPlanReport) {
+        // Pre-existing non-document-link CTEs in `attachment_home::home_ctes()` (`home_candidates`
+        // using `tickets_recent` before ANALYZE) and `attachment_retention::protection_cte()`
+        // (`attachment_protections` using `SCAN t` after ANALYZE when `ticket_attachments` is
+        // empty) share this statement, so whole-statement `"tickets_recent"` and `SCAN t` checks
+        // would fail on those unrelated CTEs. Verify the materialized deduplicated Document-home
+        // lookup in `document_home_open_tickets` directly via `assert_target_first_subquery_join`,
+        // indexed target-equality searches, and forbidden `numeric_mentions` / scan checks.
+        report.assert_matching_statements(
+            label,
+            |sql| sql.contains("classified_work"),
+            &[
+                "MATERIALIZE document_home_open_tickets",
+                TICKET_DOCUMENTS_TARGET_SEARCH,
+                TICKETS_PK_SEARCH,
+            ],
+            FORBIDDEN_ATTACHMENT_LINK_PLAN_DETAILS,
+            &["numeric_mentions", "open_ticket_documents"],
+        );
+        report.assert_target_first_subquery_join(label, |sql| sql.contains("classified_work"));
+        report.assert_matching_statements_use_any_detail(
+            label,
+            |sql| sql.contains("classified_work"),
+            CONTEXT_MENTIONS_TARGET_SEARCHES,
+        );
+    }
 }

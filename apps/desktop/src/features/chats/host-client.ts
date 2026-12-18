@@ -3,10 +3,13 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
 import { rawBytes } from "@/lib/api/attachments";
+import { chatFailureCodes } from "@/lib/api/bridge-failure";
+import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
+  attentionChatsSchema,
   backgroundTaskOutputSchema,
   chatAttachmentPreviewSchema,
   chatChangeSchema,
@@ -76,7 +79,10 @@ function referenceFirst(
  * client's validation and feed handling run without a window.
  */
 export type HostBridge = {
-  invoke(command: string, args?: Record<string, unknown>): Promise<unknown>;
+  invoke(
+    command: BridgeCommand,
+    args?: Record<string, unknown>,
+  ): Promise<unknown>;
   /** Resolves to a function that stops listening. */
   listen(
     event: string,
@@ -108,16 +114,9 @@ export function tauriBridge(): HostBridge {
 }
 
 const failureSchema = z.object({
-  code: z.enum([
-    "stale",
-    "gone",
-    "failed",
-    "workspace_locked",
-    "project_archived",
-    "worktree_selection_required",
-    "document_source_not_saved",
-    "contact_lost",
-    "unconfirmed",
+  code: z.union([
+    z.enum(chatFailureCodes),
+    z.string().transform(() => "unrecognized" as const),
   ]),
   message: z.string(),
   prepared_worktree: worktreeFolderSchema
@@ -165,7 +164,7 @@ type Feed = {
 export function createHostChatClient(
   bridge: HostBridge = tauriBridge(),
 ): ChatClient {
-  async function call(command: string, args?: Record<string, unknown>) {
+  async function call(command: BridgeCommand, args?: Record<string, unknown>) {
     try {
       return await bridge.invoke(command, args);
     } catch (reason) {
@@ -183,7 +182,10 @@ export function createHostChatClient(
           );
     }
   }
-  const run = async (command: string, args?: Record<string, unknown>) => {
+  const run = async (
+    command: BridgeCommand,
+    args?: Record<string, unknown>,
+  ) => {
     await call(command, args);
   };
   const listProjects = async () =>
@@ -250,6 +252,8 @@ export function createHostChatClient(
       subscribeTo("chat-overview", chatOverviewSchema, listener),
     listChats: async (scope) =>
       z.array(chatSummarySchema).parse(await call("chat_list", { scope })),
+    listAttentionChats: async () =>
+      attentionChatsSchema.parse(await call("chat_list_attention")),
     harnesses: async (force, readinessOnly) =>
       z
         .array(harnessStatusSchema)

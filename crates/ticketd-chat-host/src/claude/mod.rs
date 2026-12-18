@@ -454,7 +454,13 @@ pub(crate) fn scripted() -> crate::host_script::Runtime {
                     io,
                     &request,
                     Path::new("/opt/claude/bin/claude"),
-                    Options::default(),
+                    Options {
+                        // No script plays a `task_output` exchange. The default 1 s poll would
+                        // fall due on the paused clock, which `HostScript::drain_saved` moves
+                        // forward while SQLite is slow, and write a frame no fixture expects.
+                        output_poll: std::time::Duration::from_secs(60 * 60),
+                        ..Options::default()
+                    },
                 )
                 .await
             })

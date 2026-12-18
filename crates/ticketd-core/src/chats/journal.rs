@@ -1,5 +1,20 @@
 //! The independent, device-local store for accepted Chat observations.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "chat_observation_receipts",
+        "device-local receipts for replaying accepted Chat observations",
+        Unchanged,
+    ),
+    Table::omitted(
+        "chat_workspace_generation",
+        "device-local identity for the independent Chat journal",
+        Unchanged,
+    ),
+]);
+
 use std::{
     borrow::Borrow,
     fs::{File, OpenOptions},
@@ -12,6 +27,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use uuid::Uuid;
 
 use super::{ChatObservationBatch, observation_batch};
+use crate::workspace_lock;
 use crate::{
     Error, FailureKind, Workspace, backup,
     session::{FileIdentity, file_identity},
@@ -51,7 +67,7 @@ fn workspace_path(workspace: &Workspace) -> Result<PathBuf, Error> {
         .path()
         .filter(|path| !path.is_empty())
         .ok_or_else(|| journal_error("The Workspace does not have a journal path."))?;
-    backup::resolve(Path::new(path))
+    workspace_lock::resolve(Path::new(path))
 }
 
 fn journal_error(detail: impl Into<String>) -> Error {
@@ -346,7 +362,7 @@ pub(crate) fn with_pending_chat_ids<T>(
     action: impl FnOnce(&mut Workspace, &[String]) -> Result<T, Error>,
 ) -> Result<T, UpkeepJournalError> {
     let journal = match workspace.connection.path().filter(|path| !path.is_empty()) {
-        Some(path) => match backup::resolve(Path::new(path)) {
+        Some(path) => match workspace_lock::resolve(Path::new(path)) {
             Ok(resolved) => Some(journal_path(&resolved)),
             Err(error) => return Err(UpkeepJournalError::Journal(error)),
         },
@@ -427,7 +443,7 @@ impl ChatJournalCutoff {
     }
 
     fn capture_at(path: &Path) -> Result<Self, Error> {
-        let path = backup::resolve(path)?;
+        let path = workspace_lock::resolve(path)?;
         let file = file_identity(&path)?;
         let mut cutoff = Self {
             path,
@@ -462,7 +478,7 @@ impl ChatJournalCutoff {
     }
 
     fn recover_workspace_rollback(&self) -> Result<(), Error> {
-        let lock = backup::lock_file(&self.path)?;
+        let lock = workspace_lock::lock_file(&self.path)?;
         FileExt::try_lock_shared(&lock).map_err(|source| {
             if source.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
                 Error::RestoreLock { source }
@@ -507,7 +523,7 @@ impl ChatJournalCutoff {
             tracing::info!(
                 accepted_position = self.accepted,
                 wait_ms = started.elapsed().as_millis(),
-                error_kind = result.as_ref().err().map(|error| error.kind().code()),
+                error_kind = result.as_ref().err().map(|error| error.diagnostic_name()),
                 "backup finished waiting for Chat history"
             );
         }
@@ -589,7 +605,7 @@ impl ChatJournalCutoff {
 
     /// Checks the captured Workspace path under an already-held replacement lock.
     pub fn verify_path(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        let path = backup::resolve(path.as_ref())?;
+        let path = workspace_lock::resolve(path.as_ref())?;
         self.verify_file(&path)?;
         if let Some(generation) = &self.generation {
             let database = open_sqlite(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -654,6 +670,15 @@ impl JournalWorkspace {
 impl Workspace {
     /// Records the batch, the Chat changes and the replay receipt in one transaction.
     pub fn apply_journaled_chat_batch(&mut self, entry: &JournaledChatBatch) -> Result<i64, Error> {
+        self.apply_journaled_chat_batch_with_replies(entry)
+            .map(|result| result.position)
+    }
+
+    /// Applies or replays the batch with its original settlement replies.
+    pub fn apply_journaled_chat_batch_with_replies(
+        &mut self,
+        entry: &JournaledChatBatch,
+    ) -> Result<observation_batch::AppliedChatObservations, Error> {
         if workspace_path(self)? != entry.workspace.path || !entry.workspace.still_at_path()? {
             return Err(journal_error(WORKSPACE_REPLACED));
         }
@@ -670,14 +695,14 @@ impl Workspace {
                     )
                     .optional()?;
                 if let Some(previous) = previous {
-                    return Ok(previous);
+                    return observation_batch::applied(connection, &entry.batch, previous);
                 }
                 let position = observation_batch::apply(connection, &entry.batch)?;
                 connection.execute(
                     "INSERT INTO chat_observation_receipts VALUES (?1, ?2)",
                     params![entry.id, position],
                 )?;
-                Ok(position)
+                observation_batch::applied(connection, &entry.batch, position)
             })
         })
     }
@@ -1070,6 +1095,90 @@ mod tests {
         )
     }
 
+    #[test]
+    fn a_sub_agent_settlement_replays_its_own_reply_after_a_later_acceptance() {
+        use crate::{ChatItem, ChatSubAgentInputOutcome, ChatSubmissionIntent};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut workspace, chat) = workspace_with_chat(&dir.path().join("workspace.sqlite3"));
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::SubAgentStarted {
+                    native_id: "child".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: None,
+                    native_run_id: Some("run".into()),
+                    background: true,
+                    payload: "{}".into(),
+                }],
+            )
+            .unwrap();
+        workspace
+            .begin_chat_sub_agent_input(
+                &chat.id,
+                "child",
+                "attempt",
+                "Check the result",
+                ChatSubmissionIntent::Steer,
+            )
+            .unwrap();
+        let settlement = |outcome, reply_id| {
+            ChatObservationBatch::new(
+                chat.id.clone(),
+                vec![ChatObservation::SubAgentInputSettled {
+                    native_id: "child".into(),
+                    attempt_id: "attempt".into(),
+                    outcome,
+                    reply_id,
+                }],
+            )
+        };
+        let mut journal = ChatJournal::open(&workspace, 1024 * 1024).unwrap();
+        let first = journal
+            .accept(settlement(
+                ChatSubAgentInputOutcome::Uncertain,
+                Some("first-reply".into()),
+            ))
+            .unwrap();
+        let entry = journal.first().unwrap().unwrap();
+        let result = workspace
+            .apply_journaled_chat_batch_with_replies(&entry)
+            .unwrap();
+        assert_eq!(result.sub_agent_replies, [("first-reply".into(), false)]);
+        journal.confirm(first).unwrap();
+
+        journal
+            .accept(settlement(
+                ChatSubAgentInputOutcome::Accepted {
+                    native_run_id: "run".into(),
+                },
+                None,
+            ))
+            .unwrap();
+        let later = journal.first().unwrap().unwrap();
+        let accepted = workspace
+            .apply_journaled_chat_batch_with_replies(&later)
+            .unwrap();
+        assert!(accepted.sub_agent_replies.is_empty());
+        assert!(
+            workspace
+                .chat_snapshot(&chat.id, 50)
+                .unwrap()
+                .items
+                .iter()
+                .any(|item| matches!(item, ChatItem::Message(message)
+                if message.native_sub_agent_run_id.as_deref() == Some("run")))
+        );
+
+        let replayed = workspace
+            .apply_journaled_chat_batch_with_replies(&entry)
+            .unwrap();
+        assert_eq!(replayed.sub_agent_replies, result.sub_agent_replies);
+        assert_eq!(replayed.position, result.position);
+    }
+
     fn restore_development_schema(connection: &Connection) {
         connection
             .execute_batch(
@@ -1223,7 +1332,7 @@ mod tests {
         assert!(rollback.is_file());
         drop(replacement);
 
-        let idle_holder = backup::lock_file(&path).unwrap();
+        let idle_holder = workspace_lock::lock_file(&path).unwrap();
         FileExt::try_lock_shared(&idle_holder).unwrap();
         let cutoff = ChatJournalCutoff::capture(&path).unwrap();
         assert_eq!(cutoff.accepted(), position);

@@ -1,3 +1,18 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "attachment_workspace",
+        "the identity of this installation's attachment storage, not content",
+        Moves,
+    ),
+    Table::omitted(
+        "embedded_attachments",
+        "an index derived from the files linked in Markdown",
+        Moves,
+    ),
+]);
+
 use std::collections::BTreeSet;
 
 use pulldown_cmark::{Event, Options, Parser, Tag};

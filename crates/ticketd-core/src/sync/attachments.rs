@@ -102,6 +102,7 @@ pub struct AttachmentAvailability {
     pub failure: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Attachment bytes this device is still to fetch.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentDownloads {

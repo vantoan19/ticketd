@@ -24,6 +24,7 @@ use crate::{
     },
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorktreeRemovalBlocker {
@@ -43,6 +44,7 @@ pub enum WorktreeRemovalBlocker {
     GitUnavailable,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct WorktreeRemovalPreview {
     pub path: PathBuf,
@@ -56,6 +58,7 @@ pub struct WorktreeRemovalPreview {
     pub review: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorktreeRemovalOutcome {

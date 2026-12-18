@@ -918,18 +918,25 @@ impl HostScript {
     /// nothing the fixture did not expect, and no call to the host is still waiting.
     pub async fn finish(&mut self) {
         self.settle().await;
-        let mut peer = self.peer().await;
         assert!(
-            peer.exhausted(),
+            self.peer().await.exhausted(),
             "the test ended before the fixture did: play() on to its end"
         );
-        let extra = peer
+        // A Stop can still be waiting for journal work after its last frame.
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            while !self.calls.is_empty() {
+                self.settle().await;
+            }
+        })
+        .await;
+        let extra = self
+            .peer()
+            .await
             .try_written_within(Duration::from_secs(1))
             .await
             .unwrap_or_else(|why| {
                 panic!("the adapter wrote a frame the fixture does not expect: {why}")
             });
-        drop(peer);
         assert!(
             extra.is_none(),
             "the adapter wrote a frame the fixture does not expect: {}",

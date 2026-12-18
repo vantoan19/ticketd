@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{Error, Project, Workspace, projects, read_scope, write_scope};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceRepositoryProject {
     pub id: String,

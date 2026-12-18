@@ -1,0 +1,47 @@
+{
+  "ticketPatch": {
+    "omitted": {
+      "title": null,
+      "body": null,
+      "expected_status_history_number": 4294967296,
+      "status": null,
+      "editing_agent": null
+    },
+    "cleared": {
+      "title": null,
+      "body": null,
+      "expected_status_history_number": 4294967296,
+      "status": null,
+      "editing_agent": null,
+      "project_id": null
+    },
+    "set": {
+      "title": null,
+      "body": null,
+      "expected_status_history_number": 4294967296,
+      "status": null,
+      "editing_agent": null,
+      "project_id": "project-id"
+    }
+  },
+  "planEvent": {
+    "type": "automatic",
+    "event": {
+      "id": "event-id",
+      "plan_id": "plan-id",
+      "occurred_at": "2026-12-15T12:00:00Z",
+      "editing_agent": null,
+      "kind": "plan_spec_changed",
+      "from": "original-spec-id",
+      "to": null,
+      "to_heading": null
+    }
+  },
+  "newChat": {
+    "command_id": "00000000-0000-0000-0000-000000000001",
+    "harness_id": "codex",
+    "folder": null,
+    "links": [],
+    "message": "Start here"
+  }
+}

@@ -4,6 +4,31 @@
 //! The rules (blank briefs, evidence validation, Details Documents) are shared with tickets.
 //! These writes never check whether the Plan is archived: an archived Plan stays writable.
 
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("plan_attachments", "plan_id, attachment_id", Moves).legacy_export_order(26),
+    Table::exported(
+        "plan_events",
+        "number, id, plan_id, kind, from_value, to_value, evidence_kind, occurred_at, editing_agent",
+        Moves,
+    ).legacy_export_order(25),
+    Table::exported(
+        "plan_evidence",
+        "number, id, plan_id, kind, name, value, created_at, updated_at, editing_agent, versions",
+        Moves,
+    ).legacy_export_order(24),
+    Table::exported("plan_update_reads", "plan_id, seen_through", Unchanged).legacy_export_order(27),
+    Table::exported(
+        "plan_updates",
+        "number, id, plan_id, brief, reported_at, updated_at, editing_agent, supporting_document_id",
+        Moves,
+    ).legacy_export_order(23),
+]);
+
 use crate::{
     ActivityPatch, Attachment, ChatLinkKind, Error, Evidence, EvidenceInput, EvidenceKind,
     EvidenceViewPage, GithubPullRequest, LatestUpdate, Plan, UpdateBrief, Workspace,
@@ -18,6 +43,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A Plan update a person or agent wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanUpdate {
@@ -31,6 +57,7 @@ pub struct PlanUpdate {
     pub details: Option<UpdateDetails>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The supporting Document as the chip shows it. `attached`: an existing Document was
 /// linked, not created by this update.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +67,7 @@ pub struct UpdateDetails {
     pub attached: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A change to the Plan itself that the Plan's Activity records on its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanEvent {
@@ -51,6 +79,7 @@ pub struct PlanEvent {
     pub change: PlanEventChange,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlanEventChange {
@@ -75,6 +104,7 @@ pub enum PlanEventChange {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PlanFeedEntry {
@@ -82,6 +112,7 @@ pub enum PlanFeedEntry {
     Automatic { event: PlanEvent },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Everything the Plan Record column needs except the feed, read in one snapshot.
 #[derive(Debug, Serialize)]
 pub struct PlanRecord {
@@ -441,6 +472,15 @@ fn seen_through(conn: &Connection, plan_id: &str) -> Result<Option<String>, Erro
         .optional()?)
 }
 
+fn advance_read_marker(conn: &Connection, plan_id: &str, through: &str) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO plan_update_reads (plan_id, seen_through) VALUES (?1, ?2)
+         ON CONFLICT(plan_id) DO UPDATE SET seen_through = max(seen_through, excluded.seen_through)",
+        params![plan_id, through],
+    )?;
+    Ok(())
+}
+
 fn count(conn: &Connection, table: &str, plan_id: &str) -> Result<u32, Error> {
     Ok(conn.query_row(
         &format!("SELECT COUNT(*) FROM {table} WHERE plan_id = ?1"),
@@ -634,7 +674,11 @@ impl Workspace {
                 false,
                 None,
             )?;
-            get_update(tx, plan_id, &id)
+            let update = get_update(tx, plan_id, &id)?;
+            if agent.is_none() && crate::inbox::is_acting_local_person(tx)? {
+                advance_read_marker(tx, plan_id, &update.reported_at)?;
+            }
+            Ok(update)
         })
     }
 
@@ -878,12 +922,7 @@ impl Workspace {
     pub fn mark_plan_updates_read(&mut self, plan_id: &str, through: &str) -> Result<(), Error> {
         write_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
-            tx.execute(
-                "INSERT INTO plan_update_reads (plan_id, seen_through) VALUES (?1, ?2)
-                 ON CONFLICT(plan_id) DO UPDATE SET seen_through = max(seen_through, excluded.seen_through)",
-                params![plan_id, through],
-            )?;
-            Ok(())
+            advance_read_marker(tx, plan_id, through)
         })
     }
 }

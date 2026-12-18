@@ -8,7 +8,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Workspace**: The local boundary containing tickets, Documents, Activities, Projects, Plans, Attachments, Chats, Automations, and their shared tag vocabulary.
 
-**Format version**: The Workspace storage shape a ticketd build can read. Backups restore on the same or newer format version. _Avoid_: schema version.
+**Format version**: The compatibility boundary for the Workspace database. A backup also needs a ticketd build that recognizes all of its applied migrations. _Avoid_: schema version.
 
 **Ticket reference**: A workspace-unique, immutable ticket label (`T-` + 2-letter creating device code + counter, e.g. `T-KQ43`). The ticket's internal UUID, not the reference, is its identity.
 
