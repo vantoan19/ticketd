@@ -3576,6 +3576,7 @@ struct HistoricalDownloadHook<'a> {
     historical_seen: std::sync::atomic::AtomicUsize,
     historical_downloaded: std::sync::Mutex<std::collections::BTreeSet<String>>,
     on_first_historical: Box<dyn Fn() + Send + Sync + 'a>,
+    corrupt_historical: bool,
 }
 
 impl RemoteStorage for HistoricalDownloadHook<'_> {
@@ -3630,6 +3631,17 @@ impl RemoteStorage for HistoricalDownloadHook<'_> {
                     (self.on_first_historical)();
                 }
             }
+        }
+        if self.corrupt_historical
+            && key.kind == RemoteKind::Attachment
+            && key.id != self.current_payload_id
+        {
+            let mut bytes = Vec::new();
+            self.remote.download(folder, key, version, &mut bytes)?;
+            if let Some(first) = bytes.first_mut() {
+                *first ^= 0xff;
+            }
+            return output.write_all(&bytes).map_err(|_| RemoteError::NotFound);
         }
         self.remote.download(folder, key, version, output)
     }
@@ -3789,6 +3801,7 @@ fn historical_sync_downloads_all_three_versions_alongside_interrupted_concurrent
                 let published = publish_concurrent_interrupted_upload(&b_path, &b_root, damage);
                 *concurrent_id.lock().unwrap() = Some(published);
             }),
+            corrupt_historical: false,
         };
 
         let status = b.sync_now(&remote).unwrap();
@@ -3884,4 +3897,405 @@ fn historical_sync_downloads_all_three_versions_alongside_interrupted_concurrent
             assert_eq!(retried.id, uploaded_id, "{case:?}");
         }
     }
+}
+
+const HISTORY_VERSIONS: [&[u8]; 3] = [
+    b"historical version two",
+    b"historical version three",
+    b"current version four",
+];
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// A File on Desk A with three replacements, synced, and a fresh reader B ready to download.
+struct HistoryFixture {
+    desks: Desks,
+    id: String,
+    current_payload_id: String,
+    /// Original revision first, then the two replaced ones, with their bytes.
+    historical: Vec<(String, Vec<u8>)>,
+    a_root: PathBuf,
+    b: Workspace,
+    b_path: PathBuf,
+    b_root: PathBuf,
+}
+
+fn history_fixture() -> HistoryFixture {
+    let desks = desks();
+    let (mut a, _, id) = desks.uploaded("Desk A");
+    let base_time = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
+        .unwrap()
+        .to_utc();
+    let source = desks.directory.path().join("replacement.txt");
+    for (hours, bytes) in (1..).zip(HISTORY_VERSIONS) {
+        std::fs::write(&source, bytes).unwrap();
+        a.update_attachment_content_at(
+            &id,
+            &source,
+            Some("codex"),
+            base_time + chrono::Duration::hours(hours),
+        )
+        .unwrap();
+    }
+    a.sync_now(&desks.remote).unwrap();
+    let expected = a.attachment_history(&id).unwrap();
+    assert_eq!(expected.len(), 4);
+    let current_payload_id = expected
+        .iter()
+        .find(|revision| revision.current)
+        .unwrap()
+        .id
+        .clone();
+    let historical = vec![
+        (expected[3].id.clone(), BYTES.to_vec()),
+        (expected[2].id.clone(), HISTORY_VERSIONS[0].to_vec()),
+        (expected[1].id.clone(), HISTORY_VERSIONS[1].to_vec()),
+    ];
+    let a_path = desks.directory.path().join("Desk A");
+    let b = fresh_automatic_reader(&desks, "Desk B");
+    let b_path = desks.directory.path().join("Desk B");
+    HistoryFixture {
+        a_root: PathBuf::from(format!("{}.attachments", a_path.display())),
+        b_root: PathBuf::from(format!("{}.attachments", b_path.display())),
+        desks,
+        id,
+        current_payload_id,
+        historical,
+        b,
+        b_path,
+    }
+}
+
+impl HistoryFixture {
+    fn hook<'a>(
+        &self,
+        corrupt_historical: bool,
+        on_first_historical: impl Fn() + Send + Sync + 'a,
+    ) -> HistoricalDownloadHook<'a> {
+        HistoricalDownloadHook {
+            remote: self.desks.remote.clone(),
+            current_payload_id: self.current_payload_id.clone(),
+            current_downloaded: std::sync::atomic::AtomicBool::new(false),
+            current_downloaded_before_first_historical: std::sync::atomic::AtomicBool::new(false),
+            historical_seen: std::sync::atomic::AtomicUsize::new(0),
+            historical_downloaded: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            on_first_historical: Box::new(on_first_historical),
+            corrupt_historical,
+        }
+    }
+
+    fn payload_directory(&self, revision_id: &str) -> PathBuf {
+        if revision_id == self.id {
+            self.b_root.join(&self.id)
+        } else {
+            self.b_root
+                .join(format!("revision-{}-{revision_id}", self.id))
+        }
+    }
+
+    /// Reopens B and checks IDs, sizes and digests of the current and historical payloads.
+    fn assert_all_payloads_intact(&mut self, case: &str) {
+        let reopened = Workspace::open(&self.b_path).unwrap();
+        let ids: Vec<String> = reopened
+            .attachment_history(&self.id)
+            .unwrap()
+            .into_iter()
+            .map(|revision| revision.id)
+            .collect();
+        assert_eq!(ids.len(), 4, "{case}");
+        let current = reopened
+            .attachment_revision_path(&self.id, &self.current_payload_id)
+            .unwrap();
+        let current_bytes = std::fs::read(current).unwrap();
+        assert_eq!(
+            (current_bytes.len(), sha256_hex(&current_bytes)),
+            (HISTORY_VERSIONS[2].len(), sha256_hex(HISTORY_VERSIONS[2])),
+            "{case}"
+        );
+        for (revision_id, expected) in &self.historical {
+            assert!(ids.contains(revision_id), "{case}");
+            let bytes = std::fs::read(
+                reopened
+                    .attachment_revision_path(&self.id, revision_id)
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                (bytes.len(), sha256_hex(&bytes)),
+                (expected.len(), sha256_hex(expected)),
+                "{case}"
+            );
+        }
+        self.b = reopened;
+    }
+}
+
+fn staged_uploads(root: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".upload-"))
+        .collect()
+}
+
+#[test]
+fn a_paused_historical_download_does_not_hold_the_upload_lock_or_register_uploads() {
+    use fs2::FileExt;
+    for damage in [false, true] {
+        let case = format!("damaged={damage}");
+        let mut fixture = history_fixture();
+        let lock_path = fixture.b_root.join(".uploads.lock");
+        let lock_was_free = std::sync::atomic::AtomicBool::new(false);
+        let published = std::sync::Mutex::new(None);
+        let remote = fixture.hook(false, || {
+            // The transfer is paused here: another handle must be able to take the lock.
+            let other = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&lock_path)
+                .unwrap();
+            other.try_lock_exclusive().unwrap();
+            other.unlock().unwrap();
+            lock_was_free.store(true, std::sync::atomic::Ordering::SeqCst);
+            *published.lock().unwrap() = Some(publish_concurrent_interrupted_upload(
+                &fixture.b_path,
+                &fixture.b_root,
+                damage,
+            ));
+        });
+        let status = fixture.b.sync_now(&remote).unwrap();
+        assert_eq!(status.recovery, None, "{case}");
+        assert!(
+            lock_was_free.load(std::sync::atomic::Ordering::SeqCst),
+            "{case}"
+        );
+        drop(remote);
+        let uploaded_id = published.lock().unwrap().clone().unwrap();
+        // Observe registration independently, before any Workspace read can recover.
+        let db = rusqlite::Connection::open_with_flags(
+            &fixture.b_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let registered: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
+                [&uploaded_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        drop(db);
+        assert!(!registered, "{case}");
+        assert!(staged_uploads(&fixture.b_root).is_empty(), "{case}");
+
+        fixture.assert_all_payloads_intact(&case);
+        if damage {
+            assert!(fixture.b.attachment_history(&uploaded_id).is_err());
+            assert_eq!(
+                std::fs::read(
+                    fixture
+                        .b_root
+                        .join(&uploaded_id)
+                        .join("bytes/concurrent.txt")
+                )
+                .unwrap(),
+                b"concurrent payload"
+            );
+        } else {
+            // The later read recovers it once, under its original request identity.
+            let history = fixture.b.attachment_history(&uploaded_id).unwrap();
+            assert_eq!(history.len(), 1);
+            let retried = fixture
+                .b
+                .import_attachment_bytes(
+                    "concurrent-retry",
+                    "concurrent.txt",
+                    b"concurrent payload",
+                    |_, _| true,
+                )
+                .unwrap();
+            assert_eq!(retried.id, uploaded_id);
+            let count: i64 = rusqlite::Connection::open(&fixture.b_path)
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM attachments WHERE id = ?1",
+                    [&uploaded_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1);
+        }
+    }
+}
+
+/// The File is referenced, so the public quarantine and purge commands refuse it.
+fn set_attachment_state(workspace: &std::path::Path, id: &str, assignments: &str) {
+    rusqlite::Connection::open(workspace)
+        .unwrap()
+        .execute(
+            &format!("UPDATE attachments SET {assignments} WHERE id = ?1"),
+            [id],
+        )
+        .unwrap();
+}
+
+#[derive(Debug, Clone, Copy)]
+enum LocalChange {
+    Obsolete,
+    Expired,
+    Quarantined,
+    Purged,
+}
+
+#[test]
+fn a_paused_historical_download_skips_a_target_that_became_invalid() {
+    for change in [
+        LocalChange::Obsolete,
+        LocalChange::Expired,
+        LocalChange::Quarantined,
+        LocalChange::Purged,
+    ] {
+        let case = format!("{change:?}");
+        let mut fixture = history_fixture();
+        let revision_ids: Vec<String> = fixture
+            .historical
+            .iter()
+            .map(|(revision_id, _)| revision_id.clone())
+            .collect();
+        let id = fixture.id.clone();
+        let b_path = fixture.b_path.clone();
+        let new_payload = uuid::Uuid::new_v4().to_string();
+        let remote = fixture.hook(false, || {
+            match change {
+                LocalChange::Obsolete | LocalChange::Expired => {
+                    let sql = rusqlite::Connection::open(&b_path).unwrap();
+                    let statement = if matches!(change, LocalChange::Obsolete) {
+                        format!("UPDATE attachment_revisions SET payload_id = '{new_payload}' WHERE attachment_id = ?1 AND id = ?2")
+                    } else {
+                        "UPDATE attachment_revisions SET expired_at = '2000-01-01T00:00:00Z' WHERE attachment_id = ?1 AND id = ?2".to_owned()
+                    };
+                    for revision_id in &revision_ids {
+                        sql.execute(&statement, [&id, revision_id]).unwrap();
+                    }
+                }
+                LocalChange::Quarantined => {
+                    set_attachment_state(&b_path, &id, "quarantined = 1");
+                }
+                LocalChange::Purged => {
+                    // A purge that has started but not finished.
+                    set_attachment_state(&b_path, &id, "quarantined = 1, purge_state = 'pending'");
+                }
+            }
+        });
+        fixture.b.sync_now(&remote).unwrap();
+        drop(remote);
+
+        for (revision_id, _) in &fixture.historical {
+            assert!(
+                !fixture.payload_directory(revision_id).exists(),
+                "{case}: {revision_id}"
+            );
+        }
+        assert!(
+            !fixture
+                .b_root
+                .join(format!("revision-{id}-{new_payload}"))
+                .exists(),
+            "{case}"
+        );
+        assert!(staged_uploads(&fixture.b_root).is_empty(), "{case}");
+        let local = Workspace::open(&fixture.b_path).unwrap();
+        let file = local.attachment(&id).unwrap();
+        match change {
+            LocalChange::Quarantined => assert!(file.quarantined, "{case}"),
+            LocalChange::Purged => assert_eq!(
+                file.purge_state,
+                ticketd_core::AttachmentPurgeState::Pending,
+                "{case}"
+            ),
+            LocalChange::Obsolete | LocalChange::Expired => {
+                assert!(!file.quarantined, "{case}");
+                let revisions = local.attachment_history(&id).unwrap();
+                assert_eq!(revisions.len(), 4, "{case}");
+                if matches!(change, LocalChange::Expired) {
+                    assert_eq!(
+                        revisions.iter().filter(|r| r.expired_at.is_some()).count(),
+                        3,
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_paused_historical_download_never_overwrites_a_valid_local_payload() {
+    let mut fixture = history_fixture();
+    let ids: Vec<String> = fixture.historical.iter().map(|(r, _)| r.clone()).collect();
+    let a_root = fixture.a_root.clone();
+    let b_root = fixture.b_root.clone();
+    let id = fixture.id.clone();
+    let installed = std::sync::Mutex::new(Vec::new());
+    let remote = fixture.hook(false, || {
+        // A valid copy of every historical payload appears while the transfer is paused.
+        for revision_id in &ids {
+            let name = if revision_id == &id {
+                id.clone()
+            } else {
+                format!("revision-{id}-{revision_id}")
+            };
+            let target = b_root.join(&name);
+            std::fs::create_dir_all(target.join("bytes")).unwrap();
+            for entry in std::fs::read_dir(a_root.join(&name).join("bytes")).unwrap() {
+                let entry = entry.unwrap();
+                let copy = target.join("bytes").join(entry.file_name());
+                std::fs::copy(entry.path(), &copy).unwrap();
+                let modified = std::fs::metadata(&copy).unwrap().modified().unwrap();
+                installed.lock().unwrap().push((copy, modified));
+            }
+        }
+    });
+    let status = fixture.b.sync_now(&remote).unwrap();
+    assert_eq!(status.recovery, None);
+    drop(remote);
+    assert!(staged_uploads(&fixture.b_root).is_empty());
+    let installed = installed.into_inner().unwrap();
+    assert_eq!(installed.len(), 3);
+    for (copy, modified) in installed {
+        assert_eq!(
+            std::fs::metadata(copy).unwrap().modified().unwrap(),
+            modified
+        );
+    }
+    fixture.assert_all_payloads_intact("valid local copy");
+}
+
+#[test]
+fn corrupt_remote_bytes_fail_the_integrity_check_without_installing_a_payload() {
+    let mut fixture = history_fixture();
+    let remote = fixture.hook(true, || {});
+    fixture.b.sync_now(&remote).unwrap();
+    drop(remote);
+    for (revision_id, _) in &fixture.historical {
+        assert!(
+            !fixture.payload_directory(revision_id).exists(),
+            "{revision_id}"
+        );
+    }
+    assert!(staged_uploads(&fixture.b_root).is_empty());
+    assert_eq!(unreadable(&fixture.b).len(), 3);
+    let reopened = Workspace::open(&fixture.b_path).unwrap();
+    let current = reopened
+        .attachment_revision_path(&fixture.id, &fixture.current_payload_id)
+        .unwrap();
+    assert_eq!(std::fs::read(current).unwrap(), HISTORY_VERSIONS[2]);
 }

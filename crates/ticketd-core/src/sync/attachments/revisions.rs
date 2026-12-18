@@ -463,6 +463,25 @@ impl Workspace {
         )
     }
 
+    /// The recorded state of one revision, read directly. Unlike `revision_snapshot` it never
+    /// recovers interrupted uploads, so a sync download cannot register an unrelated upload
+    /// or take the upload lock.
+    fn recorded_revision_snapshot(
+        &self,
+        id: &str,
+        revision_id: &str,
+    ) -> Result<crate::Attachment, Error> {
+        self.read(|_| {
+            let file = attachments::read_attachment(&self.connection, id)?;
+            let revision = attachment_revisions::history(&self.connection, &file)?
+                .into_iter()
+                .find(|revision| revision.entry.id == revision_id)
+                .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
+            revision.ensure_available()?;
+            Ok(revision.snapshot(file))
+        })
+    }
+
     fn fetch_historical_payload(
         &self,
         remote: &dyn RemoteStorage,
@@ -470,7 +489,7 @@ impl Workspace {
         id: &str,
         stored: &StoredRevision,
     ) -> Result<(), Error> {
-        let snapshot = self.revision_snapshot(id, &stored.revision.entry.id)?;
+        let snapshot = self.recorded_revision_snapshot(id, &stored.revision.entry.id)?;
         let object = stored
             .object
             .as_ref()
@@ -504,23 +523,22 @@ impl Workspace {
                 "The retrieved file revision failed its integrity check.".into(),
             ));
         }
+        // Nothing below may start upload recovery or take this lock again, and the lock is
+        // never held across the transfer above.
         let _lock = attachments::lock_uploads(&root)?;
-        // Public attachment reads recover uploads and take this same lock.
-        let latest = attachments::read_attachment(&self.connection, id)?;
-        if latest.quarantined || latest.purge_state != crate::AttachmentPurgeState::Retained {
+        let latest = match self.recorded_revision_snapshot(id, &stored.revision.entry.id) {
+            Ok(latest) => latest,
+            // The File or revision is gone, or the revision expired, while downloading.
+            Err(Error::NotFound(_) | Error::Attachment(_)) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if latest.locator != snapshot.locator
+            || latest.quarantined
+            || latest.purge_state != crate::AttachmentPurgeState::Retained
+        {
             return Ok(());
         }
-        let unchanged = attachment_revisions::history(&self.connection, &latest)?
-            .iter()
-            .any(|revision| {
-                revision.entry.id == stored.revision.entry.id
-                    && revision.locator(id) == snapshot.locator
-                    && !revision.expired()
-            });
-        if !unchanged {
-            return Ok(());
-        }
-        if attachments::validate_attachment_bytes(&self.connection, &snapshot).is_err() {
+        if attachments::validate_attachment_bytes(&self.connection, &latest).is_err() {
             let target = root.join(attachment_revisions::payload_directory(
                 id,
                 &stored.revision.payload_id,
