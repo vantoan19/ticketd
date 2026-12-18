@@ -16,6 +16,7 @@ use crate::{
     BridgeFailure, automation_commands, browser, chat_commands, chat_view, chats, drive_commands,
     folder_probe, quick_capture, quick_capture_prefs, restore_points, review_commands,
     screen_capture, source_commands, sync_commands, terminal, ticket_agents, upgrade_progress,
+    worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -158,6 +159,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::WorktreeStorageMeasurement,
         core::WorktreeRemovalPreview,
         core::WorktreeRemovalOutcome,
+        worktree_storage_commands::WorktreeRunningTerminal,
+        worktree_storage_commands::StorageWorktreeRemovalPreview,
     );
 
     // Automation definitions, settings, and run summaries/details.
