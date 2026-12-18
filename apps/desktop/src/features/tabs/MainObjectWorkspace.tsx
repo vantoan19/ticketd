@@ -9,6 +9,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
+import {
+  readDetailsSectionOpen,
+  useMainObjectOwnerKey,
+  writeDetailsSectionOpen,
+} from "./record-tab-navigation";
 
 const MENU_OR_DIALOG_SELECTOR =
   '[role="menu"], [data-radix-popper-content-wrapper], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"], [role="alertdialog"]';
@@ -92,16 +97,40 @@ export function MainObjectDetailsSection({
   title,
   count,
   defaultOpen = true,
+  ownerKey: ownerKeyProp,
   actions,
   children,
 }: {
   title: string;
   count?: number | undefined;
   defaultOpen?: boolean | undefined;
+  ownerKey?: string | null | undefined;
   actions?: ReactNode | undefined;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const contextOwnerKey = useMainObjectOwnerKey();
+  const ownerKey = ownerKeyProp ?? contextOwnerKey;
+  const [state, setState] = useState<{
+    ownerKey: string | null;
+    open: boolean;
+  }>(() => ({
+    ownerKey,
+    open: readDetailsSectionOpen(ownerKey, title) ?? defaultOpen,
+  }));
+  if (state.ownerKey !== ownerKey) {
+    setState({
+      ownerKey,
+      open: readDetailsSectionOpen(ownerKey, title) ?? defaultOpen,
+    });
+  }
+  const open = state.open;
+  const toggle = () => {
+    setState((current) => {
+      const next = !current.open;
+      writeDetailsSectionOpen(ownerKey, title, next);
+      return { ownerKey, open: next };
+    });
+  };
   return (
     <section
       className="main-details-section"
@@ -113,7 +142,7 @@ export function MainObjectDetailsSection({
           type="button"
           className="main-details-section-toggle"
           aria-expanded={open}
-          onClick={() => setOpen((current) => !current)}
+          onClick={toggle}
         >
           {open ? (
             <ChevronDown size={13} aria-hidden="true" />

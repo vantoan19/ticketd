@@ -233,7 +233,10 @@ type ActivityProps = {
   projects: Project[];
   active: boolean;
   trashed: boolean;
-  select?: (reference: string) => void;
+  select?: (
+    reference: string,
+    options?: import("@/features/tabs/record-tab-navigation").RecordClickOptions,
+  ) => void;
   target?: { id: string; key: number } | null;
   plans?: Plan[];
 };

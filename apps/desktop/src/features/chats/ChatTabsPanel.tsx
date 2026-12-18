@@ -1,4 +1,11 @@
-import { FileDiff, FileText, Image, Terminal, Ticket } from "lucide-react";
+import {
+  FileDiff,
+  FileText,
+  Image,
+  Layers,
+  Terminal,
+  Ticket,
+} from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -31,6 +38,7 @@ import {
   focusChatFilePreview,
   type ChatFileTab,
   type ChatFileTabStore,
+  type ChatFileTarget,
   type ChatTerminalTab,
 } from "@/features/chats/chat-file-tabs";
 import { PathRows } from "@/features/chats/chat-menus";
@@ -47,6 +55,9 @@ import {
 import { draftOf } from "@/features/chats/drafts";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { TabsPlusMenu } from "@/features/tabs/TabsPlusMenu";
+import { RecordTabStage } from "@/features/tabs/RecordTabStage";
+import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
+import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
 import {
   TerminalTabIcon,
   TerminalTabMenuRows,
@@ -81,8 +92,8 @@ function isEditablePanelTarget(target: EventTarget | null): boolean {
   );
 }
 
-function tabIcon(kind: Exclude<ChatFileTab["kind"], "terminal">) {
-  switch (kind) {
+function tabIcon(tab: Exclude<ChatFileTab, { kind: "terminal" }>) {
+  switch (tab.kind) {
     case "diff":
       return <FileDiff size={13} />;
     case "image":
@@ -90,10 +101,34 @@ function tabIcon(kind: Exclude<ChatFileTab["kind"], "terminal">) {
     case "output":
     case "background-task":
       return <Terminal size={13} />;
+    case "record":
+      if (tab.recordKind === "ticket") return <Ticket size={13} />;
+      if (tab.recordKind === "plan") return <Layers size={13} />;
+      return <FileText size={13} />;
     case "attachment":
     case "sent":
       return <FileText size={13} />;
   }
+}
+
+function toChatRecordTarget(
+  target: RecordTabTarget,
+): Extract<ChatFileTarget, { kind: "record" }> {
+  if (target.recordKind === "ticket") {
+    return {
+      kind: "record",
+      recordKind: "ticket",
+      id: target.reference,
+      reference: target.reference,
+      title: target.title ?? target.reference,
+    };
+  }
+  return {
+    kind: "record",
+    recordKind: "plan",
+    id: target.id,
+    title: target.title ?? "Plan",
+  };
 }
 
 type TerminalRuntime = {
@@ -153,6 +188,8 @@ export function ChatTabsPanel({
   const client = useChatClient();
   const terminalClient = useTerminalClient();
   const menuActions = useChatMenuActions();
+  const mainTabs = useOptionalMainObjectTabs();
+  const recordContext = mainTabs?.extensions.recordContext;
   const { chat } = snapshot;
   const owner = useMemo<MainObjectOwner>(
     () => ({ kind: "chat", id: chat.id }),
@@ -324,7 +361,7 @@ export function ChatTabsPanel({
         key: tab.key,
         title: tab.title,
         preview: tab.preview,
-        icon: tabIcon(tab.kind),
+        icon: tabIcon(tab),
         ...(diskPath && {
           tooltip: diskPath,
           extraContextMenu: () => (
@@ -413,7 +450,7 @@ export function ChatTabsPanel({
   const saveCurrentScroll = useCallback(() => {
     if (!activeKey || !stageRef.current) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .chat-stage-scroll",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .chat-stage-scroll, [data-tab-stage-active] .record-tab-scroll",
     );
     if (scroller) {
       scrollPositions.current.set(activeKey, scroller.scrollTop);
@@ -425,7 +462,7 @@ export function ChatTabsPanel({
     const saved = scrollPositions.current.get(activeKey);
     if (saved === undefined) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .chat-stage-scroll",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .chat-stage-scroll, [data-tab-stage-active] .record-tab-scroll",
     );
     if (scroller) scroller.scrollTop = saved;
   }, [open, activeKey, scrollPositions]);
@@ -436,7 +473,7 @@ export function ChatTabsPanel({
       lastFocusedTab.current = null;
       return;
     }
-    if (activeFileTab.kind === "terminal") {
+    if (activeFileTab.kind === "terminal" || activeFileTab.kind === "record") {
       return;
     }
     const token = `${activeFileTab.key}:${tabState.selectionVersion}`;
@@ -639,6 +676,30 @@ export function ChatTabsPanel({
                       onAutoClose={(terminalId) =>
                         handleTerminalAutoClose(tab.key, terminalId)
                       }
+                    />
+                  ) : tab.kind === "record" ? (
+                    <RecordTabStage
+                      recordKind={tab.recordKind}
+                      id={tab.id}
+                      reference={tab.reference}
+                      title={tab.title}
+                      active={isTabActive}
+                      preview={tab.preview}
+                      projects={recordContext?.projects ?? []}
+                      plans={recordContext?.plans ?? []}
+                      onKeepPreview={() => store.keep(tab.key)}
+                      onOpenRecordTab={(target, options) =>
+                        store.open(
+                          toChatRecordTarget(target),
+                          undefined,
+                          options?.keep ? { keep: true } : undefined,
+                        )
+                      }
+                      onPromoteRecord={recordContext?.onPromoteRecord}
+                      onUpdateTitle={(title) =>
+                        store.updateTitle(tab.key, title)
+                      }
+                      onCloseTab={() => store.close(tab.key)}
                     />
                   ) : (
                     <ChatFileStage

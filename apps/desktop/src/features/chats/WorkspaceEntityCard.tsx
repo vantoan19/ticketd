@@ -7,6 +7,10 @@ import type { Gone } from "@/features/chats/client";
 import { goneWords } from "@/features/chats/model";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { TicketNavigation } from "@/features/tickets/navigation";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 import { useTicket } from "@/features/tickets/open-ticket/use-ticket";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import "./rich-blocks.css";
@@ -18,7 +22,8 @@ export type WorkspaceEntityCardProps = {
   project?: string | undefined;
   summary?: string | undefined;
   gone?: Gone | null | undefined;
-  onOpen?: ((reference: string) => void) | undefined;
+  onOpen?:
+    ((reference: string, options?: RecordClickOptions) => void) | undefined;
   className?: string | undefined;
 };
 
@@ -65,7 +70,9 @@ function WorkspaceEntityCardView({
             variant="ghost"
             size="compact-caption"
             aria-label={`Open ${reference}`}
-            onClick={() => open?.(reference)}
+            onClick={(event) =>
+              open?.(reference, { promote: isPromoteClick(event) })
+            }
           >
             <span>Open</span>
             <span aria-hidden="true">▸</span>

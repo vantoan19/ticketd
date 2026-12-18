@@ -248,7 +248,7 @@ export function MainObjectTabsPanel({
   const saveCurrentScroll = useCallback(() => {
     if (!activeKey || !stageRef.current) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .record-tab-scroll",
     );
     if (scroller) scrollPositions.current.set(activeKey, scroller.scrollTop);
   }, [activeKey]);
@@ -258,7 +258,7 @@ export function MainObjectTabsPanel({
     const saved = scrollPositions.current.get(activeKey);
     if (saved === undefined) return;
     const scroller = stageRef.current.querySelector<HTMLElement>(
-      "[data-tab-stage-active] .attachment-preview-stage",
+      "[data-tab-stage-active] .attachment-preview-stage, [data-tab-stage-active] .record-tab-scroll",
     );
     if (scroller) scroller.scrollTop = saved;
   }, [open, activeKey]);

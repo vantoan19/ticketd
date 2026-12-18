@@ -63,6 +63,7 @@ import { noun, plural } from "@/lib/format";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Plan } from "@/lib/api/plans";
 import type { LatestUpdate } from "@/lib/api/progress";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import { onTicketUpdate } from "./activity-composer-request";
 
 type NoteTarget = { id: string; key: number };
@@ -98,7 +99,7 @@ export function TicketPage({
   readReviewQueue?: ReadReviewQueue | undefined;
   projects: Project[];
   plans: Plan[];
-  select: (reference: string | null) => void;
+  select: (reference: string | null, options?: RecordClickOptions) => void;
   noteTarget: NoteTarget | null;
   /** The description mention being followed, once the ticket has been fetched. */
   mention: (MentionTarget & { key: number }) | null;

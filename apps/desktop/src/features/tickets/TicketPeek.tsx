@@ -17,7 +17,10 @@ export function TicketPeek({
   properties?: ReactNode;
   beforeTitle?: ReactNode;
   onOpen: () => void;
-  select: (reference: string) => void;
+  select: (
+    reference: string,
+    options?: import("@/features/tabs/record-tab-navigation").RecordClickOptions,
+  ) => void;
   revision: number;
 }) {
   const { record: ticket } = useOpenTicket();

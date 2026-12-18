@@ -38,11 +38,19 @@ import type { PlanTicketFiles, View } from "@/lib/api/plans";
 import { firstSentence } from "@/lib/plain-text";
 import type { PlanOverviewWork } from "./plan-overview-work";
 import { PlanTicketMenu } from "./PlanTicketMenu";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 import "./plan-overview-work.css";
 
 type WorkSections = PlanOverviewWork["sections"];
 type WorkItem = WorkSections[keyof WorkSections][number];
-type OpenTicket = (reference: string, trigger?: HTMLElement) => void;
+type OpenTicket = (
+  reference: string,
+  trigger?: HTMLElement,
+  options?: RecordClickOptions,
+) => void;
 type AIWork = { agents: TicketAgent[]; requests: TicketAgentRequest[] };
 
 export function PlanOverviewSections({
@@ -355,7 +363,11 @@ function PlanOverviewRow({
           aria-current={selected || undefined}
           data-overview-reference={ticket.reference}
           className="plan-overview-row-open plan-overview-ticket-row-button"
-          onClick={(event) => onOpen(ticket.reference, event.currentTarget)}
+          onClick={(event) =>
+            onOpen(ticket.reference, event.currentTarget, {
+              promote: isPromoteClick(event),
+            })
+          }
         >
           <StatusIcon
             status={ticket.status}

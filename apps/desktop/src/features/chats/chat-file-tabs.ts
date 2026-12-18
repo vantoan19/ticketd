@@ -24,6 +24,12 @@ export type ChatFileTarget = { title: string } & (
   | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
   | { kind: "background-task"; taskId: string }
   | {
+      kind: "record";
+      recordKind: "ticket" | "plan" | "document";
+      id: string;
+      reference?: string | undefined;
+    }
+  | {
       kind: "terminal";
       tabId: string;
       terminalId?: string;
@@ -34,6 +40,7 @@ export type ChatFileTarget = { title: string } & (
     }
 );
 
+export type ChatRecordTab = Extract<ChatFileTab, { kind: "record" }>;
 export type ChatTerminalTab = Extract<ChatFileTab, { kind: "terminal" }>;
 
 let nextFallbackTerminalTabId = 0;
@@ -142,6 +149,8 @@ function fileIdentity(file: ChatFileTarget) {
       return JSON.stringify([file.kind, file.id]);
     case "background-task":
       return JSON.stringify([file.kind, file.taskId]);
+    case "record":
+      return JSON.stringify([file.kind, file.recordKind, file.id]);
     case "terminal":
       return JSON.stringify([file.kind, file.tabId]);
   }
@@ -269,6 +278,26 @@ function parseChatFileTarget(raw: unknown): ChatFileTarget | null {
     case "background-task": {
       if (typeof candidate.taskId !== "string") return null;
       return { kind: "background-task", title, taskId: candidate.taskId };
+    }
+    case "record": {
+      if (
+        (candidate.recordKind !== "ticket" &&
+          candidate.recordKind !== "plan" &&
+          candidate.recordKind !== "document") ||
+        typeof candidate.id !== "string" ||
+        candidate.id.length === 0
+      ) {
+        return null;
+      }
+      return {
+        kind: "record",
+        recordKind: candidate.recordKind,
+        id: candidate.id,
+        title,
+        ...(typeof candidate.reference === "string" && {
+          reference: candidate.reference,
+        }),
+      };
     }
     case "terminal": {
       if (typeof candidate.tabId !== "string" || candidate.tabId.length === 0) {
@@ -426,6 +455,14 @@ function createTabStore(objectKey: string, storage?: Storage) {
       if (!target || !target.preview) return;
       const open = state.open.map((tab) =>
         tab.key === key ? { ...tab, preview: false } : tab,
+      );
+      publish({ ...state, open });
+    },
+    updateTitle(key: string, title: string) {
+      const target = state.open.find((tab) => tab.key === key);
+      if (!target || target.title === title) return;
+      const open = state.open.map((tab) =>
+        tab.key === key ? { ...tab, title } : tab,
       );
       publish({ ...state, open });
     },
