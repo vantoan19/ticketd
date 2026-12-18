@@ -43,6 +43,18 @@ fn unreadable(workspace: &Workspace) -> Vec<String> {
         .collect()
 }
 
+fn unreadable_reasons(workspace: &Workspace) -> Vec<String> {
+    workspace
+        .sync_notices()
+        .unwrap()
+        .into_iter()
+        .map(|notice| match notice.notice {
+            SyncNoticeKind::UnreadableFile { reason, .. } => reason,
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
 fn titles(workspace: &Workspace) -> Vec<String> {
     workspace
         .list_tickets()
@@ -3641,7 +3653,9 @@ impl RemoteStorage for HistoricalDownloadHook<'_> {
             if let Some(first) = bytes.first_mut() {
                 *first ^= 0xff;
             }
-            return output.write_all(&bytes).map_err(|_| RemoteError::NotFound);
+            return output
+                .write_all(&bytes)
+                .map_err(|error| RemoteError::Other(error.to_string()));
         }
         self.remote.download(folder, key, version, output)
     }
@@ -4137,13 +4151,10 @@ fn a_paused_historical_download_does_not_hold_the_upload_lock_or_register_upload
 }
 
 /// The File is referenced, so the public quarantine and purge commands refuse it.
-fn set_attachment_state(workspace: &std::path::Path, id: &str, assignments: &str) {
+fn set_attachment_state(workspace: &std::path::Path, id: &str, statement: &str) {
     rusqlite::Connection::open(workspace)
         .unwrap()
-        .execute(
-            &format!("UPDATE attachments SET {assignments} WHERE id = ?1"),
-            [id],
-        )
+        .execute(statement, [id])
         .unwrap();
 }
 
@@ -4177,21 +4188,32 @@ fn a_paused_historical_download_skips_a_target_that_became_invalid() {
             match change {
                 LocalChange::Obsolete | LocalChange::Expired => {
                     let sql = rusqlite::Connection::open(&b_path).unwrap();
-                    let statement = if matches!(change, LocalChange::Obsolete) {
-                        format!("UPDATE attachment_revisions SET payload_id = '{new_payload}' WHERE attachment_id = ?1 AND id = ?2")
-                    } else {
-                        "UPDATE attachment_revisions SET expired_at = '2000-01-01T00:00:00Z' WHERE attachment_id = ?1 AND id = ?2".to_owned()
-                    };
                     for revision_id in &revision_ids {
-                        sql.execute(&statement, [&id, revision_id]).unwrap();
+                        if matches!(change, LocalChange::Obsolete) {
+                            sql.execute(
+                                "UPDATE attachment_revisions SET payload_id = ?3 WHERE attachment_id = ?1 AND id = ?2",
+                                rusqlite::params![id, revision_id, new_payload],
+                            )
+                            .unwrap();
+                        } else {
+                            sql.execute(
+                                "UPDATE attachment_revisions SET expired_at = '2000-01-01T00:00:00Z' WHERE attachment_id = ?1 AND id = ?2",
+                                [&id, revision_id],
+                            )
+                            .unwrap();
+                        }
                     }
                 }
                 LocalChange::Quarantined => {
-                    set_attachment_state(&b_path, &id, "quarantined = 1");
+                    set_attachment_state(&b_path, &id, "UPDATE attachments SET quarantined = 1 WHERE id = ?1");
                 }
                 LocalChange::Purged => {
                     // A purge that has started but not finished.
-                    set_attachment_state(&b_path, &id, "quarantined = 1, purge_state = 'pending'");
+                    set_attachment_state(
+                        &b_path,
+                        &id,
+                        "UPDATE attachments SET quarantined = 1, purge_state = 'pending' WHERE id = ?1",
+                    );
                 }
             }
         });
@@ -4267,6 +4289,8 @@ fn a_paused_historical_download_never_overwrites_a_valid_local_payload() {
     let status = fixture.b.sync_now(&remote).unwrap();
     assert_eq!(status.recovery, None);
     drop(remote);
+    // A clean skip leaves no notice; a failed install attempt would.
+    assert_eq!(unreadable(&fixture.b), [] as [&str; 0]);
     assert!(staged_uploads(&fixture.b_root).is_empty());
     let installed = installed.into_inner().unwrap();
     assert_eq!(installed.len(), 3);
@@ -4292,7 +4316,14 @@ fn corrupt_remote_bytes_fail_the_integrity_check_without_installing_a_payload() 
         );
     }
     assert!(staged_uploads(&fixture.b_root).is_empty());
-    assert_eq!(unreadable(&fixture.b).len(), 3);
+    let reasons = unreadable_reasons(&fixture.b);
+    assert_eq!(reasons.len(), 3);
+    for reason in &reasons {
+        assert!(
+            reason.contains("The retrieved file revision failed its integrity check."),
+            "{reason}"
+        );
+    }
     let reopened = Workspace::open(&fixture.b_path).unwrap();
     let current = reopened
         .attachment_revision_path(&fixture.id, &fixture.current_payload_id)
