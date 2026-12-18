@@ -3570,8 +3570,11 @@ fn reconnecting_after_a_restore_from_before_sync_sends_differing_records_to_revi
 
 struct HistoricalDownloadHook<'a> {
     remote: FakeRemote,
-    current_id: String,
+    current_payload_id: String,
+    current_downloaded: std::sync::atomic::AtomicBool,
+    current_downloaded_before_first_historical: std::sync::atomic::AtomicBool,
     historical_seen: std::sync::atomic::AtomicUsize,
+    historical_downloaded: std::sync::Mutex<std::collections::BTreeSet<String>>,
     on_first_historical: Box<dyn Fn() + Send + Sync + 'a>,
 }
 
@@ -3606,14 +3609,27 @@ impl RemoteStorage for HistoricalDownloadHook<'_> {
         version: &str,
         output: &mut dyn std::io::Write,
     ) -> Result<(), RemoteError> {
-        if key.kind == RemoteKind::Attachment
-            && key.id != self.current_id
-            && self
-                .historical_seen
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                == 0
-        {
-            (self.on_first_historical)();
+        if key.kind == RemoteKind::Attachment {
+            if key.id == self.current_payload_id {
+                self.current_downloaded
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            } else {
+                if let Ok(mut seen) = self.historical_downloaded.lock() {
+                    seen.insert(key.id.clone());
+                }
+                if self
+                    .historical_seen
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    == 0
+                {
+                    let saw_current = self
+                        .current_downloaded
+                        .load(std::sync::atomic::Ordering::SeqCst);
+                    self.current_downloaded_before_first_historical
+                        .store(saw_current, std::sync::atomic::Ordering::SeqCst);
+                    (self.on_first_historical)();
+                }
+            }
         }
         self.remote.download(folder, key, version, output)
     }
@@ -3732,12 +3748,30 @@ fn historical_sync_downloads_all_three_versions_alongside_interrupted_concurrent
         a.sync_now(&desks.remote).unwrap();
 
         let expected = a.attachment_history(&id).unwrap();
+        assert_eq!(expected.len(), 4, "{case:?}");
+        let current_payload_id = expected
+            .iter()
+            .find(|revision| revision.current)
+            .unwrap()
+            .id
+            .clone();
+        assert_ne!(current_payload_id, id, "{case:?}");
+        assert!(
+            a.attachment(&id)
+                .unwrap()
+                .locator
+                .starts_with(&format!("revision-{id}-{current_payload_id}/bytes/")),
+            "{case:?}"
+        );
         let historical_ids: Vec<(&str, &[u8])> = vec![
             (&expected[3].id, BYTES),
             (&expected[2].id, b"historical version two"),
             (&expected[1].id, b"historical version three"),
         ];
-        assert_eq!(expected.len(), 4, "{case:?}");
+        let expected_historical: std::collections::BTreeSet<String> = historical_ids
+            .iter()
+            .map(|(rev_id, _)| (*rev_id).to_owned())
+            .collect();
 
         let mut b = fresh_automatic_reader(&desks, "Desk B");
         let b_path = desks.directory.path().join("Desk B");
@@ -3746,8 +3780,11 @@ fn historical_sync_downloads_all_three_versions_alongside_interrupted_concurrent
         let damage = case == ConcurrentUploadCase::DamagedManifest;
         let remote = HistoricalDownloadHook {
             remote: desks.remote.clone(),
-            current_id: id.clone(),
+            current_payload_id,
+            current_downloaded: std::sync::atomic::AtomicBool::new(false),
+            current_downloaded_before_first_historical: std::sync::atomic::AtomicBool::new(false),
             historical_seen: std::sync::atomic::AtomicUsize::new(0),
+            historical_downloaded: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             on_first_historical: Box::new(|| {
                 let published = publish_concurrent_interrupted_upload(&b_path, &b_root, damage);
                 *concurrent_id.lock().unwrap() = Some(published);
@@ -3760,11 +3797,28 @@ fn historical_sync_downloads_all_three_versions_alongside_interrupted_concurrent
             "{case:?}: {:?}",
             status.recovery_message
         );
+        assert!(
+            remote
+                .current_downloaded
+                .load(std::sync::atomic::Ordering::SeqCst),
+            "{case:?}"
+        );
+        assert!(
+            remote
+                .current_downloaded_before_first_historical
+                .load(std::sync::atomic::Ordering::SeqCst),
+            "{case:?}"
+        );
         assert_eq!(
             remote
                 .historical_seen
                 .load(std::sync::atomic::Ordering::SeqCst),
             3,
+            "{case:?}"
+        );
+        assert_eq!(
+            *remote.historical_downloaded.lock().unwrap(),
+            expected_historical,
             "{case:?}"
         );
         for (rev_id, expected_bytes) in historical_ids {

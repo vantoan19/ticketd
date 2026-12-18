@@ -373,20 +373,6 @@ fn keep_revision(
     Ok(kept.entry)
 }
 
-fn revision_snapshot_in_scope(
-    connection: &Connection,
-    id: &str,
-    revision_id: &str,
-) -> Result<Attachment, Error> {
-    let file = attachments::read_attachment(connection, id)?;
-    let revision = history(connection, &file)?
-        .into_iter()
-        .find(|revision| revision.entry.id == revision_id)
-        .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
-    revision.ensure_available()?;
-    Ok(revision.snapshot(file))
-}
-
 impl Workspace {
     /// Recover pending uploads outside `read_scope` only when `id` is not yet recorded,
     /// avoiding full-folder scans on recorded files while keeping `read_scope` read-only.
@@ -428,11 +414,8 @@ impl Workspace {
     }
 
     pub fn attachment_revision_path(&self, id: &str, revision_id: &str) -> Result<PathBuf, Error> {
-        self.recover_uploads_if_unrecorded(id)?;
-        self.read(|_| {
-            let snapshot = revision_snapshot_in_scope(&self.connection, id, revision_id)?;
-            attachments::validate_attachment_bytes(&self.connection, &snapshot)
-        })
+        let snapshot = self.revision_snapshot(id, revision_id)?;
+        attachments::validate_attachment_bytes(&self.connection, &snapshot)
     }
 
     /// Keep a separate immutable payload without moving the file's current pointer.
@@ -461,7 +444,15 @@ impl Workspace {
         revision_id: &str,
     ) -> Result<Attachment, Error> {
         self.recover_uploads_if_unrecorded(id)?;
-        self.read(|_| revision_snapshot_in_scope(&self.connection, id, revision_id))
+        self.read(|_| {
+            let file = attachments::read_attachment(&self.connection, id)?;
+            let revision = history(&self.connection, &file)?
+                .into_iter()
+                .find(|revision| revision.entry.id == revision_id)
+                .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
+            revision.ensure_available()?;
+            Ok(revision.snapshot(file))
+        })
     }
 
     pub fn update_attachment_content(
