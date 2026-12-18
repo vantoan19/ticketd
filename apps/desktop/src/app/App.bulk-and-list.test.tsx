@@ -336,6 +336,201 @@ test("a bulk change reloads the list once: its write report already moves the sh
   expect(lists - before).toBe(1);
 });
 
+/** A List read that answers only when the test releases it. */
+function heldListReads() {
+  let release: ((tickets: unknown[]) => void) | null = null;
+  let held = false;
+  let lists = 0;
+  return {
+    get lists() {
+      return lists;
+    },
+    hold: () => {
+      held = true;
+    },
+    get isHeld() {
+      return held;
+    },
+    answer(current: () => unknown[]) {
+      return (args?: { references?: string[] }) => {
+        if (args?.references) return current();
+        lists += 1;
+        if (!held) return current();
+        return new Promise<unknown[]>((resolve) => {
+          release = () => resolve(current());
+        });
+      };
+    },
+    release: async () => {
+      held = false;
+      release?.(null as never);
+      await settleTurns();
+    },
+  };
+}
+
+/** The mock bridge's change token moves on every read; this one stands still. */
+function unchangedWorkspace() {
+  const spy = vi.spyOn(bridge.token, "next").mockReturnValue(7);
+  return () => spy.mockRestore();
+}
+
+async function settleTurns() {
+  for (let turn = 0; turn < 5; turn += 1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+}
+
+/** The core's batch: stores the change and returns only the batch's rows. */
+function commit(
+  stored: { reference: string }[],
+  references: string[],
+  to: object,
+) {
+  const batch: unknown[] = [];
+  stored.forEach((ticket, index) => {
+    if (!references.includes(ticket.reference)) return;
+    stored[index] = { ...ticket, ...to } as never;
+    batch.push(stored[index]);
+  });
+  return batch;
+}
+
+const rowStatus = (name: RegExp) =>
+  screen.getByRole("button", { name }).getAttribute("data-status");
+
+test("a bulk status change shows every returned row before the List read answers, with one refresh", async () => {
+  const restoreToken = unchangedWorkspace();
+  const stored = [bulkTicket(1), bulkTicket(2), bulkTicket(3)];
+  const reads = heldListReads();
+  await renderBulk({
+    find_tickets: reads.answer(() => stored),
+    bulk_status: (args: { references: string[]; status: string }) => {
+      reads.hold();
+      return commit(stored, args.references, { status: args.status });
+    },
+  });
+  const before = reads.lists;
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await settleTurns();
+  // The refresh is still held, yet both confirmed rows already agree.
+  expect(reads.lists - before).toBe(1);
+  expect(rowStatus(/First/)).toBe("Done");
+  expect(rowStatus(/Second/)).toBe("Done");
+  expect(rowStatus(/Third/)).toBe("Todo");
+  await reads.release();
+  expect(rowStatus(/First/)).toBe("Done");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(reads.lists - before).toBe(1);
+  restoreToken();
+});
+
+test.each([
+  ["the rows", false],
+  ["the matching Open Ticket", true],
+])(
+  "a bulk tag change shows %s before the List read answers",
+  async (_, opened) => {
+    const restoreToken = unchangedWorkspace();
+    const stored = [bulkTicket(1), bulkTicket(2), bulkTicket(3)];
+    const reads = heldListReads();
+    await renderBulk({
+      find_tickets: reads.answer(() => stored),
+      // A re-read of the Open Ticket is held too, so only the report can show the tag.
+      show_ticket: (args: { reference: string }) =>
+        reads.isHeld
+          ? new Promise(() => {})
+          : stored.find((ticket) => ticket.reference === args.reference),
+      search_tags: ["bug"],
+      ticket_tag_vocabulary: {
+        groups: [{ id: "type", name: "Type" }],
+        tags: [{ id: "bug", name: "bug", group_id: "type" }],
+        read_only: false,
+      },
+      bulk_change: (args: { references: string[]; change: unknown }) => {
+        reads.hold();
+        return commit(stored, args.references, { tags: ["bug"] });
+      },
+    });
+    const before = reads.lists;
+    if (opened) {
+      fireEvent.click(screen.getByRole("button", { name: /First/ }));
+      await settleTurns();
+    }
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
+    openMenu("Tags of selected tickets");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add tag…" }));
+    await settleTurns();
+    const dialog = screen.getByRole("dialog", { name: "Add tag" });
+    fireEvent.click(within(dialog).getByRole("option", { name: "bug" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add tag" }));
+    await settleTurns();
+    expect(reads.lists - before).toBe(1);
+    if (opened) {
+      // The List narrows to a navigator beside the Open Ticket, which shows it.
+      expect(screen.getAllByText("bug").length).toBeGreaterThan(0);
+    } else {
+      const rowText = (name: RegExp) =>
+        screen.getByRole("button", { name }).closest("li")?.textContent;
+      expect(rowText(/First/)).toContain("bug");
+      expect(rowText(/Second/)).toContain("bug");
+      expect(rowText(/Third/)).not.toContain("bug");
+    }
+    await reads.release();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(reads.lists - before).toBe(1);
+    restoreToken();
+  },
+);
+
+test("a failed refresh after a bulk edit keeps the confirmed rows and offers Retry", async () => {
+  const stored = [bulkTicket(1), bulkTicket(2)];
+  let failing = false;
+  await renderBulk({
+    find_tickets: (args?: { references?: string[] }) => {
+      if (!args?.references && failing) throw new Error("offline");
+      return stored;
+    },
+    bulk_status: (args: { references: string[]; status: string }) => {
+      failing = true;
+      return commit(stored, args.references, { status: args.status });
+    },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await settleTurns();
+  expect(rowStatus(/First/)).toBe("Done");
+  expect(rowStatus(/Second/)).toBe("Todo");
+  expect(screen.getByRole("button", { name: /Retry/ })).toBeTruthy();
+});
+
+test("a rejected batch changes no row and keeps the selection", async () => {
+  await renderBulk({
+    find_tickets: () => [bulkTicket(1), bulkTicket(2)],
+    bulk_status: () => {
+      throw { code: "batch_operation", index: 1, message: "T-KQ2 is trashed" };
+    },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await settleTurns();
+  expect(rowStatus(/First/)).toBe("Todo");
+  expect(rowStatus(/Second/)).toBe("Todo");
+  expect(screen.getByText("2 selected")).toBeTruthy();
+});
+
 test("a Drive download that replaces the Workspace drops the old selection and a failed bulk change", async () => {
   const sent: string[] = [];
   let downloaded = false;
