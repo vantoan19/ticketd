@@ -27,6 +27,7 @@ import { codexSkillSearch } from "@/features/chats/composer-skills";
 import { draftOf, type SaveResult } from "@/features/chats/drafts";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
+  asStarting,
   composerControls,
   composerPlaceholder,
   isLive,
@@ -88,7 +89,13 @@ export function FloatingComposerPill({
   bridgeStore?: InspectorComposerBridgeStore | undefined;
 }) {
   const client = useChatClient();
-  const { chat, items } = snapshot;
+  const { items } = snapshot;
+  // The same effective Turn state the inline composer uses: a saved message
+  // still sending means the Turn is starting, so Enter queues in both layouts.
+  const chat = useMemo(
+    () => asStarting(snapshot.chat, items),
+    [snapshot.chat, items],
+  );
   const bridge = useSyncExternalStore(
     bridgeStore?.subscribe ?? noopSubscribe,
     bridgeStore?.snapshot ?? nullSnapshot,
