@@ -45,6 +45,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { Appear, Presence } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
 import { type BesideTicketProps } from "@/features/chats/ChatArtifactInspector";
+import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
 import type {
   InspectorComposerBridge,
   InspectorComposerBridgeStore,
@@ -2929,15 +2930,20 @@ export function ChatDetail({
       )}
     </section>
   );
+  const presentationRegionVisible = useContext(ChatPresentationVisible);
+  const presentationVisible = visible && presentationRegionVisible;
   const body = (
     <>
       <ChatSearchContext value={canFind ? find.search : null}>
-        {pane}
+        <ChatPresentationVisible value={presentationVisible}>
+          {pane}
+        </ChatPresentationVisible>
       </ChatSearchContext>
       {snapshot && (
         <RightChatSidebar
           id={sidebarId}
           snapshot={snapshot}
+          visible={presentationVisible}
           tabStore={tabs}
           besideTicket={besideTicket}
           onPreview={openPreview}
