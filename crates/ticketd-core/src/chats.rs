@@ -1901,16 +1901,31 @@ fn read_history(
     before: i64,
     limit: Option<usize>,
 ) -> Result<ChatHistoryPage, Error> {
+    // Each table is limited on its own: SQLite does not push this outer ORDER BY and LIMIT
+    // into the UNION ALL, so the latest page would read and sort every item of the Chat.
     let mut statement = connection.prepare(
         "SELECT kind, id FROM (
-             SELECT position, 'session' AS kind, id, chat_id FROM chat_sessions
-             UNION ALL SELECT position, 'message', id, chat_id FROM chat_messages
-             UNION ALL SELECT position, 'turn', id, chat_id FROM chat_turns
-             UNION ALL SELECT position, 'tool', id, chat_id FROM chat_tools
-             UNION ALL SELECT position, 'interaction', id, chat_id FROM chat_interactions
-             UNION ALL SELECT position, 'notice', id, chat_id FROM chat_notices
-             UNION ALL SELECT position, 'sub_agent_run', id, chat_id FROM chat_sub_agent_runs)
-         WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+             SELECT * FROM (SELECT position, 'session' AS kind, id FROM chat_sessions
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'message', id FROM chat_messages
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'turn', id FROM chat_turns
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'tool', id FROM chat_tools
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'interaction', id FROM chat_interactions
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'notice', id FROM chat_notices
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'sub_agent_run', id FROM chat_sub_agent_runs
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4))
          ORDER BY position DESC LIMIT ?4",
     )?;
     let sql_limit = limit.map_or(-1, |limit| {
