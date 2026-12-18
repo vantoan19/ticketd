@@ -93,6 +93,8 @@ it.each([12, 55, 215])(
     const scroller = container.querySelector(".document-main")!;
     const lookup = vi.spyOn(scroller, "querySelector");
     const parse = vi.spyOn(markdownOutline, "outlineOf");
+    const estimate = screen.getByText(/^\d+ min read$/).textContent!;
+    const added = `\nz ${"word ".repeat(459).trimEnd()}`;
     const headingLookups = () =>
       lookup.mock.calls.filter(([selector]) =>
         selector.startsWith('[id="step-'),
@@ -102,11 +104,11 @@ it.each([12, 55, 215])(
     const keydown = headingLookups();
     act(() =>
       editor.dispatch({
-        changes: { from: editor.state.doc.length, insert: "z" },
+        changes: { from: editor.state.doc.length, insert: added },
       }),
     );
 
-    expect(editor.state.doc.toString()).toBe(body + "z");
+    expect(editor.state.doc.toString()).toBe(body + added);
     expect({
       keydown,
       insertion: headingLookups() - keydown,
@@ -116,9 +118,11 @@ it.each([12, 55, 215])(
       insertion: 0,
       parses: 0,
     });
+    const nextEstimate = `${Number.parseInt(estimate, 10) + 2} min read`;
+    expect(screen.getByText(nextEstimate)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Done editing" }));
-    expect(parse).toHaveBeenCalledExactlyOnceWith(body + "z");
-    expect(screen.getByText("z")).toBeTruthy();
+    expect(parse).toHaveBeenCalledExactlyOnceWith(body + added);
+    expect(screen.getByText(nextEstimate)).toBeTruthy();
   },
 );
 

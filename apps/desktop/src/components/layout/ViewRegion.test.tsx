@@ -248,6 +248,99 @@ it("does not animate when the page stays the same", () => {
   expect(animate).not.toHaveBeenCalled();
 });
 
+it("captures painted Tickets in DOM order during a cross-group glide", () => {
+  layOut();
+  const moving = new Map([
+    [22, 200],
+    [249, -20],
+    [250, -20],
+    [251, -20],
+    [430, 25],
+  ]);
+  const { container, rerender } = render(
+    <Panel page="tickets">
+      <ul className="ticket-rows">
+        {Array.from({ length: 500 }, (_, row) => {
+          const position = (row - 20) * 10;
+          if (row === 20 || row === 300)
+            return (
+              <li key={row} className="ticket-group-header" data-y={position}>
+                Group
+              </li>
+            );
+          const painted = moving.get(row);
+          return (
+            <li
+              key={row}
+              data-y={painted ?? position}
+              style={{
+                transform:
+                  painted === undefined
+                    ? "none"
+                    : `translate3d(0px, ${painted - position}px, 0px)`,
+              }}
+            >
+              Ticket {row}
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>,
+  );
+  rerender(<Panel page="plans" />);
+  const picture = container.querySelector(".view-departing")!;
+  expect(
+    [...picture.querySelectorAll<HTMLElement>(".ticket-rows > li")].map(
+      (row) => [row.textContent, row.style.top],
+    ),
+  ).toEqual([
+    ["Group", "0px"],
+    ["Ticket 21", "10px"],
+    ["Ticket 23", "30px"],
+    ["Ticket 24", "40px"],
+    ["Ticket 25", "50px"],
+    ["Ticket 26", "60px"],
+    ["Ticket 27", "70px"],
+    ["Ticket 28", "80px"],
+    ["Ticket 29", "90px"],
+    ["Ticket 430", "25px"],
+  ]);
+  expect(
+    vi
+      .mocked(HTMLElement.prototype.getBoundingClientRect)
+      .mock.contexts.filter((element) => element instanceof HTMLLIElement)
+      .length,
+  ).toBeLessThan(32);
+});
+
+it.each([true, false])(
+  "keeps checkbox visibility when the offscreen Ticket is checked=%s",
+  (checked) => {
+    layOut();
+    const { container, rerender } = render(
+      <Panel page="tickets">
+        <ul className="ticket-rows">
+          <li data-y={0}>
+            <label className="ticket-select">
+              <input type="checkbox" />
+            </label>
+          </li>
+          <li data-y={200}>
+            <label className="ticket-select">
+              <input type="checkbox" defaultChecked={checked} />
+            </label>
+          </li>
+        </ul>
+      </Panel>,
+    );
+    rerender(<Panel page="plans" />);
+    const picture = container.querySelector(".view-departing .ticket-rows")!;
+    expect(picture.querySelectorAll("input")).toHaveLength(1);
+    expect(picture.querySelector("input:checked")).toBeNull();
+    expect(picture.hasAttribute("data-departing-selection")).toBe(checked);
+  },
+);
+
 it.each([
   ["reduced motion", reducedTokens],
   ["a held key or rapid clicks", instantTokens],

@@ -1164,12 +1164,12 @@ function RecoveredDocumentEditor({
         )
       : "",
   );
-  const readSource = writing
-    ? sourceAtEdit
-    : withoutOpeningTitle(body, title, savedDocument?.heading);
+  const readSource = withoutOpeningTitle(body, title, savedDocument?.heading);
+  const minutes = useMemo(() => readingMinutes(readSource), [readSource]);
+  const outlineSource = writing ? sourceAtEdit : readSource;
   const outline = useMemo(
-    () => (readSource ? outlineOf(readSource) : NO_OUTLINE),
-    [readSource],
+    () => (outlineSource ? outlineOf(outlineSource) : NO_OUTLINE),
+    [outlineSource],
   );
   const readingOutline = writing ? NO_OUTLINE : outline;
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
@@ -2189,7 +2189,7 @@ function RecoveredDocumentEditor({
               row={row}
               role={roleMetadata}
               updatedAt={updatedAt}
-              minutes={readingMinutes(readSource)}
+              minutes={minutes}
               storage={(isSaved || reviewRequired) && statusLine}
               tags={tagDisplay.tagsFor(row?.tags ?? [])}
               tagsLocked={locked}

@@ -114,8 +114,47 @@ function copyTicketRows(
   });
   if (bottom <= top) return;
 
-  const copyRow = (row: Element, box: DOMRectReadOnly) => {
-    if (box.bottom <= top || box.top >= bottom) return;
+  // Clipping can leave every checked Ticket outside the picture.
+  image.toggleAttribute(
+    "data-departing-selection",
+    !!list.querySelector("input:checked"),
+  );
+
+  const visible: { row: Element; box: DOMRectReadOnly }[] = [];
+  const keepVisible = (row: Element, box: DOMRectReadOnly) => {
+    if (box.bottom > top && box.top < bottom) visible.push({ row, box });
+  };
+  // Motion writes in-flight translations inline. Like sticky headers, these
+  // rows can paint outside their DOM order and need their own visibility check.
+  const displaced = new Set(
+    list.querySelectorAll(
+      `:scope > :is(${STICKY_GROUP}, [style*="transform:"]:not([style*="transform: none"]))`,
+    ),
+  );
+  const rows = list.children;
+  let start = 0;
+  let end = rows.length;
+  while (start < end) {
+    const mid = (start + end) >>> 1;
+    let probe = mid;
+    while (probe < end && displaced.has(rows[probe]!)) probe++;
+    if (probe < end && rows[probe]!.getBoundingClientRect().bottom <= top)
+      start = probe + 1;
+    else end = mid;
+  }
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (displaced.has(row)) continue;
+    const box = row.getBoundingClientRect();
+    if (box.top >= bottom) break;
+    keepVisible(row, box);
+  }
+  for (const row of displaced) keepVisible(row, row.getBoundingClientRect());
+  visible.sort(({ row: a }, { row: b }) =>
+    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+  );
+
+  for (const { row, box } of visible) {
     const copy = copyNode(row) as HTMLElement;
     Object.assign(copy.style, {
       position: "absolute",
@@ -128,28 +167,5 @@ function copyTicketRows(
       transform: "none",
     });
     image.append(copy);
-  };
-
-  const rows = list.children;
-  let start = 0;
-  let end = rows.length;
-  // The list's ordinary rows are in vertical order. Sticky groups can be
-  // visually outside that order, so seek using the next ordinary row.
-  while (start < end) {
-    const mid = (start + end) >>> 1;
-    let row = rows.item(mid);
-    while (row?.matches(STICKY_GROUP)) row = row.nextElementSibling;
-    if (row && row.getBoundingClientRect().bottom <= top) start = mid + 1;
-    else end = mid;
   }
-  for (let i = start; i < rows.length; i++) {
-    const row = rows[i]!;
-    if (row.matches(STICKY_GROUP)) continue;
-    const box = row.getBoundingClientRect();
-    if (box.top >= bottom) break;
-    copyRow(row, box);
-  }
-  // The groups are a bounded set of statuses, independent of the row count.
-  for (const row of list.querySelectorAll(`:scope > ${STICKY_GROUP}`))
-    copyRow(row, row.getBoundingClientRect());
 }
