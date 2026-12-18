@@ -5,12 +5,20 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactFlowInstance, ReactFlowProps } from "@xyflow/react";
+import { useEffect } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { client, type ContextGraph as Graph } from "@/lib/api/client";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { ContextGraph } from "./ContextGraph";
 import { ContextGraphCanvas } from "./ContextGraphCanvas";
+import { layoutContextGraph, type LayoutRequest } from "./context-layout";
+import * as routing from "./edge-routing";
 
-const flow: { onMoveStart?: ((event: unknown) => void) | undefined } = {};
+let flow: ReactFlowProps;
 const instance = {
   fitView: vi.fn(),
   zoomTo: vi.fn(),
@@ -20,12 +28,12 @@ const instance = {
   getZoom: () => 1,
 };
 vi.mock("@xyflow/react", () => ({
-  ReactFlow: (props: {
-    onInit: (value: unknown) => void;
-    onMoveStart?: (event: unknown) => void;
-  }) => {
-    flow.onMoveStart = props.onMoveStart;
-    props.onInit(instance);
+  ReactFlow: (props: ReactFlowProps) => {
+    flow = props;
+    const { onInit } = props;
+    useEffect(() => {
+      onInit?.(instance as unknown as ReactFlowInstance);
+    }, [onInit]);
     return <div>Canvas</div>;
   },
   Background: () => null,
@@ -33,6 +41,129 @@ vi.mock("@xyflow/react", () => ({
   Handle: () => null,
   MarkerType: { ArrowClosed: "arrowclosed" },
 }));
+vi.mock("@/lib/api/client", () => ({
+  client: { contextGraphExpanded: vi.fn() },
+}));
+
+test.each([11, 31])(
+  "panning and selecting in a %i-ticket item graph reuse the existing paths",
+  async (count) => {
+    const nodes: Graph["nodes"] = Array.from({ length: count }, (_, i) => ({
+      id: `item-${i}`,
+      kind: "ticket",
+      label: `Ticket ${i}`,
+      state: "Todo",
+      trashed: false,
+      activity_detail: false,
+    }));
+    const edges: Graph["edges"] = nodes.slice(1).map(({ id }) => ({
+      source: "item-0",
+      target: id,
+      kind: "related",
+      explanation: null,
+    }));
+    const graph: Graph = {
+      center: "item-0",
+      nodes,
+      edges,
+      omitted: false,
+      omitted_groups: [],
+      continuations: [],
+      hidden_details: false,
+      max_nodes: 100,
+      max_edges: 300,
+      max_work: 800,
+    };
+    vi.mocked(client.contextGraphExpanded).mockResolvedValue(graph);
+    const layout = vi.fn(layoutContextGraph);
+    vi.stubGlobal(
+      "Worker",
+      class {
+        onmessage?: (event: {
+          data: {
+            id: number;
+            positions: ReturnType<typeof layoutContextGraph>;
+          };
+        }) => void;
+        postMessage({ id, request }: { id: number; request: LayoutRequest }) {
+          this.onmessage?.({ data: { id, positions: layout(request) } });
+        }
+        terminate() {}
+      },
+    );
+    const route = vi.spyOn(routing, "routePaths");
+    render(
+      <TestReads>
+        <ContextGraph origin="item-0" onBack={vi.fn()} onOpen={vi.fn()} />
+      </TestReads>,
+    );
+    if (count > 12) {
+      await screen.findByRole("radio", { name: "List", checked: true });
+      fireEvent.click(screen.getByRole("radio", { name: "Graph" }));
+    }
+    const paths = () =>
+      flow.edges?.map(
+        (edge) => (edge.data?.route as routing.Route | undefined)?.points,
+      );
+    await waitFor(() =>
+      expect(paths()?.filter(Boolean)).toHaveLength(edges.length),
+    );
+    const initial = paths();
+    route.mockClear();
+    layout.mockClear();
+    for (let step = 1; step <= 20; step++) {
+      const viewport = { x: -step * 15, y: step * 5, zoom: 1 };
+      act(() => flow.onViewportChange?.(viewport));
+      expect(flow.viewport).toEqual(viewport);
+      expect(paths()).toEqual(initial);
+    }
+    act(() => flow.onNodeClick?.({} as React.MouseEvent, flow.nodes![1]!));
+    expect(
+      flow.nodes?.filter((node) => node.selected).map((node) => node.id),
+    ).toEqual(["item-1"]);
+    expect(flow.edges?.flatMap((edge) => edge.label ?? [])).toEqual([
+      "related",
+    ]);
+    expect(paths()).toEqual(initial);
+    expect(layout).not.toHaveBeenCalled();
+    expect(route.mock.calls.length).toBe(0);
+
+    act(() =>
+      flow.onNodesChange?.([
+        {
+          id: "item-1",
+          type: "dimensions",
+          dimensions: { width: 280, height: 160 },
+        },
+      ]),
+    );
+    expect(paths()?.[0]).not.toEqual(initial?.[0]);
+    expect(layout).not.toHaveBeenCalled();
+
+    // The 31-ticket star is already at the map limit. Its expansion
+    // adds a relationship between existing cards.
+    const added =
+      count === 11
+        ? { ...nodes[0]!, id: "added", label: "New ticket" }
+        : nodes[2]!;
+    vi.mocked(client.contextGraphExpanded).mockResolvedValue({
+      ...graph,
+      nodes: count === 11 ? [...nodes, added] : nodes,
+      edges: [...edges, { ...edges[0]!, source: "item-1", target: added.id }],
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show its connections here" }),
+    );
+    await waitFor(() =>
+      expect(paths()?.filter(Boolean)).toHaveLength(edges.length + 1),
+    );
+    expect(layout).toHaveBeenCalledTimes(1);
+    expect(flow.edges?.at(-1)).toMatchObject({
+      target: added.id,
+      label: "related",
+    });
+  },
+);
 
 test("metadata refresh keeps layout and stale worker results are ignored", () => {
   const workers: {
@@ -96,6 +227,7 @@ test("metadata refresh keeps layout and stale worker results are ignored", () =>
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -201,7 +333,7 @@ test("a resize refits after Fit, even when the viewport syncs back, but not afte
     );
     fireEvent.click(screen.getByRole("button", { name: "Fit to view" }));
     // The controlled viewport syncing back starts a move with a marker object.
-    flow.onMoveStart?.({ sync: true });
+    flow.onMoveStart?.({ sync: true } as unknown as MouseEvent);
     flow.onMoveStart?.(null);
     instance.fitView.mockClear();
     notify();
