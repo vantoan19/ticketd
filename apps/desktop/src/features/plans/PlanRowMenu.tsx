@@ -14,6 +14,7 @@ import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
+import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 import { DocumentPicker } from "@/features/tickets/DocumentPicker";
 import {
   describeFailure,
@@ -50,6 +51,7 @@ export function PlanRowMenu({
   const wrote = useWrote();
   const openGraph = useContext(ContextGraphNavigation);
   const { requestChat } = useChatFeature();
+  const ownerEnding = useOwnerEndingGuard();
   // The record the menu opened on; dialogs and pickers return focus to it.
   const anchor = useRef<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -81,8 +83,25 @@ export function PlanRowMenu({
           await wrote();
           statusLine.show({
             message: `${archived ? "Archived" : "Reactivated"} ${plan.name}`,
-            undo: () =>
-              plansClient.change(plan.id, null, !archived).then(() => wrote()),
+            undo: () => {
+              const undoChange = () =>
+                plansClient
+                  .change(plan.id, null, !archived)
+                  .then(() => wrote());
+              if (!archived) {
+                return ownerEnding
+                  .guard(
+                    {
+                      owner: { kind: "plan", id: plan.id },
+                      name: plan.name,
+                      action: "archive",
+                    },
+                    undoChange,
+                  )
+                  .then(() => undefined);
+              }
+              return undoChange();
+            },
           });
         },
         (reason: unknown) =>
@@ -92,6 +111,19 @@ export function PlanRowMenu({
             reason,
           ),
       );
+    if (archived) {
+      anchor.current = openRecordTarget();
+      void ownerEnding.guard(
+        {
+          owner: { kind: "plan", id: plan.id },
+          name: plan.name,
+          action: "archive",
+          resolveReturnFocus: () => focusableRecordTarget(anchor.current),
+        },
+        change,
+      );
+      return;
+    }
     void change();
   };
   const startChat = () => {
@@ -247,6 +279,7 @@ export function PlanRowMenu({
           />
         </PopoverContent>
       </Popover>
+      {ownerEnding.dialog}
     </>
   );
 }
