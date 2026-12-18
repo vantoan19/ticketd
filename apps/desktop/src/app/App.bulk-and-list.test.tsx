@@ -473,16 +473,21 @@ test.each([
     fireEvent.click(within(dialog).getByRole("button", { name: "Add tag" }));
     await settleTurns();
     expect(reads.lists - before).toBe(1);
+    const rowText = (name: RegExp) =>
+      screen.getByRole("button", { name }).closest("li")?.textContent;
     if (opened) {
-      // The List narrows to a navigator beside the Open Ticket, which shows it.
-      expect(screen.getAllByText("bug").length).toBeGreaterThan(0);
+      // The Open Ticket itself shows the tag, not just the navigator beside it.
+      const detail = document.querySelector<HTMLElement>(
+        "section.ticket-detail",
+      );
+      expect(within(detail as HTMLElement).getByText("bug")).toBeTruthy();
+      expect(rowText(/Second/)).toContain("bug");
     } else {
-      const rowText = (name: RegExp) =>
-        screen.getByRole("button", { name }).closest("li")?.textContent;
       expect(rowText(/First/)).toContain("bug");
       expect(rowText(/Second/)).toContain("bug");
-      expect(rowText(/Third/)).not.toContain("bug");
     }
+    // The unselected row is left alone either way.
+    expect(rowText(/Third/)).not.toContain("bug");
     await reads.release();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
@@ -511,7 +516,45 @@ test("a failed refresh after a bulk edit keeps the confirmed rows and offers Ret
   await settleTurns();
   expect(rowStatus(/First/)).toBe("Done");
   expect(rowStatus(/Second/)).toBe("Todo");
-  expect(screen.getByRole("button", { name: /Retry/ })).toBeTruthy();
+  // Retry belongs to the List's refresh failure, not to any other button.
+  const failure = screen.getByText(/Can’t refresh/).closest("[role=status]");
+  expect(
+    within(failure as HTMLElement).getByRole("button", { name: "Retry" }),
+  ).toBeTruthy();
+});
+
+test("a bulk status change leaves an unrelated Open Ticket's draft and row alone", async () => {
+  const restoreToken = unchangedWorkspace();
+  const stored = [bulkTicket(1), bulkTicket(2), bulkTicket(3)];
+  const reads = heldListReads();
+  await renderBulk({
+    find_tickets: reads.answer(() => stored),
+    show_ticket: (args: { reference: string }) =>
+      stored.find((ticket) => ticket.reference === args.reference),
+    bulk_status: (args: { references: string[]; status: string }) => {
+      reads.hold();
+      return commit(stored, args.references, { status: args.status });
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Third/ }));
+  await settleTurns();
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+    target: { value: "Keep my draft" },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await settleTurns();
+  expect(rowStatus(/First/)).toBe("Done");
+  expect(rowStatus(/Second/)).toBe("Done");
+  expect(rowStatus(/Third/)).toBe("Todo");
+  const title = () => screen.getByRole("textbox", { name: "Title" });
+  expect(title()).toHaveProperty("value", "Keep my draft");
+  await reads.release();
+  expect(title()).toHaveProperty("value", "Keep my draft");
+  expect(rowStatus(/Third/)).toBe("Todo");
+  restoreToken();
 });
 
 test("a rejected batch changes no row and keeps the selection", async () => {

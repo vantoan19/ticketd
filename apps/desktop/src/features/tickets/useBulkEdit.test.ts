@@ -93,3 +93,20 @@ test("a rejected batch reports nothing", async () => {
   await act(() => result.current.applyStatus("Done", "Updated"));
   expect(report).not.toHaveBeenCalled();
 });
+
+test("a different change, or the same change after it succeeded, gets a new request ID", async () => {
+  const bulkStatus = vi
+    .spyOn(client, "bulkStatus")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue([] as never);
+  const { result } = renderHook(() => useBulkEdit(async () => {}));
+  act(() => result.current.selectAll(["T-KQ1", "T-KQ2"]));
+  await act(() => result.current.applyStatus("Done", "Updated"));
+  // Same selection, another status: not a retry of the failed request.
+  await act(() => result.current.applyStatus("Canceled", "Updated"));
+  expect(bulkStatus.mock.calls[1]?.[2]).not.toBe(bulkStatus.mock.calls[0]?.[2]);
+  // The first success ended that request; the same change again is a new one.
+  act(() => result.current.selectAll(["T-KQ1", "T-KQ2"]));
+  await act(() => result.current.applyStatus("Canceled", "Updated"));
+  expect(bulkStatus.mock.calls[2]?.[2]).not.toBe(bulkStatus.mock.calls[1]?.[2]);
+});

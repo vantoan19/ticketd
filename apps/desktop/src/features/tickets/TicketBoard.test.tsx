@@ -1524,7 +1524,27 @@ test("a lost reply followed by an external change keeps In review everywhere and
   expect(
     screen.getByText(/T-KQ1 is now In review.*already saved/),
   ).toBeTruthy();
+  // Column counts follow the saved status.
+  const count = (column: string, tickets: number) =>
+    within(
+      screen.getByRole("region", { name: `${column} column` }),
+    ).getByLabelText(`${tickets} matching tickets`);
+  expect(count("Todo", 0)).toBeTruthy();
+  expect(count("In review", 2)).toBeTruthy();
+  await settle(20);
+  // Focus stays on the card's status action, not lost to the page.
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(
+    /^Change status of T-KQ1/,
+  );
   await expectEverywhere("In review");
+  // The status filter matches the reconciled Ticket: both In review rows, no Todo.
+  await chooseFilter("Status", "In review");
+  await settle();
+  expect(
+    [...document.querySelectorAll("[data-ticket-reference]")].map((row) =>
+      row.getAttribute("data-ticket-reference"),
+    ),
+  ).toEqual(["T-KQ1", "T-KQ2"]);
 });
 
 test("a refused move followed by an external change keeps In review everywhere and offers no stale Undo", async () => {

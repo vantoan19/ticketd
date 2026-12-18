@@ -201,6 +201,42 @@ test("a confirmed edit shows in the loaded row and the Open Ticket before the he
   expect(rows()).toBe("T-KQ1:Done:-T-KQ2:Todo:-");
 });
 
+test("a row that no longer matches the status filter stays, updated in place, until the re-read removes it", async () => {
+  const stored = [ticket(1), ticket(2)];
+  const held = deferred<unknown>();
+  let holding = false;
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "find_tickets_with_updates") {
+      const { status } = (args as { filter: { status?: string } }).filter;
+      const answer = stored
+        .filter((item) => !status || item.status === status)
+        .map((item) => ({ ticket: item, latest_update: null }));
+      return holding ? held.promise.then(() => answer) : answer;
+    }
+    if (command === "show_ticket") return stored[0];
+    return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
+  });
+  const { api } = mount();
+  await waitFor(() => expect(rows()).toBe("T-KQ1:Todo:-T-KQ2:Todo:-"));
+  await act(async () => api.workspace.setStatus("Todo"));
+  await waitFor(() => expect(rows()).toBe("T-KQ1:Todo:-T-KQ2:Todo:-"));
+
+  stored[0] = ticket(1, { status: "Done" });
+  holding = true;
+  let reported!: Promise<void>;
+  await act(async () => {
+    reported = api.changed(asTicket(stored[0]));
+  });
+  // Membership is left to the re-read: the row stays, already Done.
+  expect(rows()).toBe("T-KQ1:Done:-T-KQ2:Todo:-");
+
+  await act(async () => {
+    held.resolve(undefined);
+    await reported;
+  });
+  await waitFor(() => expect(rows()).toBe("T-KQ2:Todo:-"));
+});
+
 test("the progress summary survives only while the latest Activity ID is the same", async () => {
   let latest = summary("a-1", "Working on it");
   let row: Record<string, unknown> = ticket(1);
