@@ -49,6 +49,12 @@ import {
   isDetailsDockedPopover,
   readTabsPanelWidth,
 } from "@/features/tabs/tabs-storage";
+import {
+  notifyOwnerTerminalsChanged,
+  useOwnerTerminals,
+} from "@/features/tabs/terminal";
+import { useTabsShortcuts } from "@/features/tabs/use-tabs-shortcuts";
+import { useTerminalClient, type MainObjectOwner } from "@/lib/api/terminal";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
 import { useSlowSave } from "@/features/chats/use-slow-save";
@@ -104,6 +110,7 @@ import {
 } from "./background-task-context";
 import {
   createChatFileTabs,
+  createChatTerminalTarget,
   focusChatFilePreview,
   type OpenChatFile,
 } from "./chat-file-tabs";
@@ -2070,8 +2077,76 @@ export function ChatDetail({
 
   const besideContext = useContext(BesideTicket) !== null;
   const beside = besideContext && !besideTicket;
+  const terminalClient = useTerminalClient();
+  const terminalOwner = useMemo<MainObjectOwner>(
+    () => ({ kind: "chat", id }),
+    [id],
+  );
+  const { runningCount: runningTerminals } = useOwnerTerminals(
+    terminalOwner,
+    visible && !beside,
+  );
   const [composerBridge] = useState(createInspectorComposerBridge);
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
+
+  useTabsShortcuts({
+    enabled: visible && !beside && Boolean(snapshot),
+    panelOpen: tabsPanelOpen,
+    hasActiveTab:
+      tabsSnapshot.open.length > 0 || Boolean(besideTicket?.reference),
+    tabCount: tabsSnapshot.open.length + (besideTicket?.reference ? 1 : 0),
+    onOpenTerminal: () => {
+      const current = tabs.snapshot();
+      const activeTerminal = current.open.find(
+        (tab) => tab.key === current.active && tab.kind === "terminal",
+      );
+      const lastTerminal = [...current.open]
+        .reverse()
+        .find((tab) => tab.kind === "terminal");
+      const target = activeTerminal ?? lastTerminal;
+      if (target) {
+        tabs.select(target.key);
+        return;
+      }
+      tabs.open(
+        createChatTerminalTarget({ folder: snapshot?.chat.folder.path }),
+        undefined,
+        { keep: true },
+      );
+    },
+    onNewTerminal: () => {
+      tabs.open(
+        createChatTerminalTarget({ folder: snapshot?.chat.folder.path }),
+        undefined,
+        { keep: true },
+      );
+    },
+    onCloseActiveTab: () => {
+      const current = tabs.snapshot();
+      const activeKey = current.active ?? current.open[0]?.key ?? null;
+      if (!activeKey) {
+        if (besideTicket?.reference) {
+          besideTicket.onClose("dismiss");
+        }
+        return;
+      }
+      const closing = current.open.find((tab) => tab.key === activeKey);
+      if (closing?.kind === "terminal" && closing.terminalId) {
+        void terminalClient
+          .close(closing.terminalId)
+          .then(() => notifyOwnerTerminalsChanged(terminalOwner))
+          .catch(() => {});
+      }
+      tabs.close(activeKey);
+    },
+    onSelectTabIndex: (index) => {
+      const current = tabs.snapshot();
+      const target = current.open[index];
+      if (target) {
+        tabs.select(target.key);
+      }
+    },
+  });
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
   );
@@ -2829,11 +2904,32 @@ export function ChatDetail({
                   <span>Details</span>
                 </Button>
               </Tooltip>
-              <Tooltip content={tabsPanelOpen ? "Hide Tabs" : "Show Tabs"}>
+              <Tooltip
+                content={
+                  runningTerminals > 0
+                    ? `${tabsPanelOpen ? "Hide Tabs" : "Show Tabs"} · ${
+                        runningTerminals === 1
+                          ? "1 terminal running"
+                          : `${runningTerminals} terminals running`
+                      }`
+                    : tabsPanelOpen
+                      ? "Hide Tabs"
+                      : "Show Tabs"
+                }
+              >
                 <Button
                   data-tabs-toggle=""
                   variant={tabsPanelOpen ? "secondary" : "ghost"}
                   size="compact"
+                  aria-label={
+                    runningTerminals > 0
+                      ? `Tabs, ${
+                          runningTerminals === 1
+                            ? "1 terminal running"
+                            : `${runningTerminals} terminals running`
+                        }`
+                      : "Tabs"
+                  }
                   aria-pressed={tabsPanelOpen}
                   aria-expanded={tabsPanelOpen}
                   onClick={() => {
@@ -2843,6 +2939,9 @@ export function ChatDetail({
                     tabs.togglePanel();
                   }}
                 >
+                  {runningTerminals > 0 && (
+                    <StatusDot tone="monitoring" size={6} />
+                  )}
                   <span>Tabs</span>
                 </Button>
               </Tooltip>

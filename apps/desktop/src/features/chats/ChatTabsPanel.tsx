@@ -26,9 +26,11 @@ import { ChatGitInspectorBar } from "@/features/chats/ChatGitInspectorBar";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import { conversationFiles } from "@/features/chats/files";
 import {
+  createChatTerminalTarget,
   focusChatFilePreview,
   type ChatFileTab,
   type ChatFileTabStore,
+  type ChatTerminalTab,
 } from "@/features/chats/chat-file-tabs";
 import { PathRows } from "@/features/chats/chat-menus";
 import {
@@ -43,6 +45,22 @@ import {
 } from "@/features/chats/diff-review-drafts";
 import { draftOf } from "@/features/chats/drafts";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
+import { TabsPlusMenu } from "@/features/tabs/TabsPlusMenu";
+import {
+  TerminalTabIcon,
+  TerminalTabMenuRows,
+  TerminalTabView,
+  notifyOwnerTerminalsChanged,
+  terminalTabTooltip,
+  type XtermHandleFactory,
+} from "@/features/tabs/terminal";
+import {
+  useTerminalClient,
+  type MainObjectOwner,
+  type TerminalInfo,
+  type TerminalStatus,
+} from "@/lib/api/terminal";
+import { shortcutLabel } from "@/lib/shortcuts";
 
 const TICKET_TAB_KEY = "__ticket__";
 
@@ -62,7 +80,7 @@ function isEditablePanelTarget(target: EventTarget | null): boolean {
   );
 }
 
-function tabIcon(kind: ChatFileTab["kind"]) {
+function tabIcon(kind: Exclude<ChatFileTab["kind"], "terminal">) {
   switch (kind) {
     case "diff":
       return <FileDiff size={13} />;
@@ -77,6 +95,11 @@ function tabIcon(kind: ChatFileTab["kind"]) {
   }
 }
 
+type TerminalRuntime = {
+  status: TerminalStatus;
+  commandFailed: boolean;
+};
+
 function diskPathForTab(tab: ChatFileTab, folder?: string): string | undefined {
   if (tab.kind === "diff" || tab.kind === "image") {
     return folder ? absolutePath(folder, tab.path) : tab.path;
@@ -86,7 +109,8 @@ function diskPathForTab(tab: ChatFileTab, folder?: string): string | undefined {
 
 /**
  * Right-hand Tabs panel for one Chat: hosts file previews, diffs, command
- * output, background task logs, and an optional beside-Chat ticket tab.
+ * output, background task logs, interactive Terminals, and an optional
+ * beside-Chat ticket tab.
  */
 export function ChatTabsPanel({
   open,
@@ -102,6 +126,8 @@ export function ChatTabsPanel({
   canReview: canReviewProp,
   composerBridge,
   scrollPositionsRef: externalScrollPositionsRef,
+  chooseTerminalFolder,
+  createTerminalHandle,
 }: {
   open: boolean;
   snapshot: ChatSnapshot;
@@ -116,12 +142,22 @@ export function ChatTabsPanel({
   canReview?: boolean | undefined;
   composerBridge?: InspectorComposerBridgeStore | undefined;
   scrollPositionsRef?: RefObject<Map<string, number>> | undefined;
+  chooseTerminalFolder?: (() => Promise<string | null>) | undefined;
+  createTerminalHandle?: XtermHandleFactory | undefined;
 }) {
   const client = useChatClient();
+  const terminalClient = useTerminalClient();
   const menuActions = useChatMenuActions();
   const { chat } = snapshot;
+  const owner = useMemo<MainObjectOwner>(
+    () => ({ kind: "chat", id: chat.id }),
+    [chat.id],
+  );
   const tabState = useSyncExternalStore(store.subscribe, store.snapshot);
   const [panelEl, setPanelEl] = useState<HTMLElement | null>(null);
+  const [terminalRuntime, setTerminalRuntime] = useState<
+    Record<string, TerminalRuntime>
+  >({});
   const stageRef = useRef<HTMLDivElement>(null);
   const fallbackScrollPositions = useRef(new Map<string, number>());
   const scrollPositions = externalScrollPositionsRef ?? fallbackScrollPositions;
@@ -145,6 +181,93 @@ export function ChatTabsPanel({
     }
   }
 
+  const closeBackendTerminals = useCallback(
+    (closingTabs: readonly ChatFileTab[]) => {
+      for (const tab of closingTabs) {
+        if (tab.kind === "terminal" && tab.terminalId) {
+          void terminalClient
+            .close(tab.terminalId)
+            .then(() => notifyOwnerTerminalsChanged(owner))
+            .catch(() => {});
+        }
+      }
+    },
+    [terminalClient, owner],
+  );
+
+  const openNewTerminal = useCallback(
+    (folderOverride?: string) => {
+      const target = createChatTerminalTarget({
+        folderOverride,
+        folder: folderOverride ?? chat.folder.path,
+      });
+      setTicketSelected(false);
+      store.open(target, undefined, { keep: true });
+    },
+    [chat.folder.path, store],
+  );
+
+  const handleToggleTerminalHidden = useCallback(
+    (tab: ChatTerminalTab) => {
+      const nextHidden = !tab.hiddenFromAgents;
+      store.updateTerminal(tab.key, { hiddenFromAgents: nextHidden });
+      if (!tab.terminalId) return;
+      void terminalClient
+        .setHidden(tab.terminalId, nextHidden)
+        .then((updated) => {
+          store.updateTerminal(tab.key, {
+            hiddenFromAgents: updated.hidden_from_agents,
+          });
+          notifyOwnerTerminalsChanged(owner);
+        })
+        .catch(() => {
+          store.updateTerminal(tab.key, {
+            hiddenFromAgents: Boolean(tab.hiddenFromAgents),
+          });
+        });
+    },
+    [owner, store, terminalClient],
+  );
+
+  const handleTerminalInfoChange = useCallback(
+    (tabKey: string, info: TerminalInfo, commandFailed: boolean) => {
+      store.updateTerminal(tabKey, {
+        terminalId: info.id,
+        title: info.title,
+        folder: info.folder,
+        shellName: info.shell_name,
+        hiddenFromAgents: info.hidden_from_agents,
+      });
+      setTerminalRuntime((previous) => {
+        const current = previous[tabKey];
+        const sameStatus =
+          current?.status.kind === info.status.kind &&
+          (current.status.kind !== "exited" ||
+            info.status.kind !== "exited" ||
+            current.status.code === info.status.code);
+        if (sameStatus && current?.commandFailed === commandFailed) {
+          return previous;
+        }
+        return {
+          ...previous,
+          [tabKey]: { status: info.status, commandFailed },
+        };
+      });
+    },
+    [store],
+  );
+
+  const handleTerminalAutoClose = useCallback(
+    (tabKey: string, terminalId: string) => {
+      store.close(tabKey);
+      void terminalClient
+        .close(terminalId)
+        .then(() => notifyOwnerTerminalsChanged(owner))
+        .catch(() => {});
+    },
+    [owner, store, terminalClient],
+  );
+
   const canReview =
     canReviewProp ?? (chat.has_composer && chat.retention !== "trashed");
   const reviewComments = useDiffReviewComments(canReview ? chat.id : undefined);
@@ -155,6 +278,42 @@ export function ChatTabsPanel({
   const besideReference = besideTicket?.reference;
   const items = useMemo<TabsPanelItem[]>(() => {
     const list: TabsPanelItem[] = tabState.open.map((tab) => {
+      if (tab.kind === "terminal") {
+        const runtime = terminalRuntime[tab.key];
+        const status = runtime?.status ?? { kind: "running" as const };
+        const running = status.kind === "running";
+        const failed =
+          (status.kind === "exited" && status.code !== 0) ||
+          Boolean(runtime?.commandFailed);
+        const hidden = Boolean(tab.hiddenFromAgents);
+        const folder = tab.folder ?? tab.folderOverride ?? chat.folder.path;
+        return {
+          key: tab.key,
+          title: tab.title,
+          preview: false,
+          icon: (
+            <TerminalTabIcon
+              running={running}
+              failed={failed}
+              hidden={hidden}
+            />
+          ),
+          tooltip: terminalTabTooltip({
+            title: tab.title,
+            folder,
+            hiddenFromAgents: hidden,
+            running,
+            failed,
+          }),
+          tooltipAlways: true,
+          leadingContextMenu: () => (
+            <TerminalTabMenuRows
+              hidden={hidden}
+              onToggleHidden={() => handleToggleTerminalHidden(tab)}
+            />
+          ),
+        };
+      }
       const diskPath = diskPathForTab(tab, chat.folder.path);
       return {
         key: tab.key,
@@ -178,7 +337,14 @@ export function ChatTabsPanel({
       });
     }
     return list;
-  }, [tabState.open, besideReference, chat.folder.path, menuActions]);
+  }, [
+    tabState.open,
+    terminalRuntime,
+    besideReference,
+    chat.folder.path,
+    menuActions,
+    handleToggleTerminalHidden,
+  ]);
 
   const activeKey =
     ticketSelected && besideReference
@@ -265,6 +431,9 @@ export function ChatTabsPanel({
       lastFocusedTab.current = null;
       return;
     }
+    if (activeFileTab.kind === "terminal") {
+      return;
+    }
     const token = `${activeFileTab.key}:${tabState.selectionVersion}`;
     if (lastFocusedTab.current === token) return;
     lastFocusedTab.current = token;
@@ -344,6 +513,21 @@ export function ChatTabsPanel({
         expanded={expanded}
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
+        newTabControl={
+          <TabsPlusMenu
+            defaultFolder={chat.folder.path}
+            chooseFolder={chooseTerminalFolder}
+            onNewTerminal={openNewTerminal}
+          />
+        }
+        emptyState={
+          <div className="tabs-empty-copy">
+            <p className="tabs-empty-title">No tabs yet</p>
+            <p className="tabs-empty-hint">
+              {shortcutLabel("tabs-open-terminal")} opens a Terminal
+            </p>
+          </div>
+        }
         onSelectTab={(key) => {
           saveCurrentScroll();
           if (key === TICKET_TAB_KEY) {
@@ -362,19 +546,28 @@ export function ChatTabsPanel({
             besideTicket?.onClose("dismiss");
             return;
           }
+          const closing = tabState.open.filter((tab) => tab.key === key);
+          closeBackendTerminals(closing);
           store.close(key);
         }}
         onCloseOtherTabs={(key) => {
           if (key === TICKET_TAB_KEY) {
+            closeBackendTerminals(tabState.open);
             store.closeOthers(null);
             return;
           }
           if (besideTicket?.reference) besideTicket.onClose("dismiss");
+          const closing = tabState.open.filter((tab) => tab.key !== key);
+          closeBackendTerminals(closing);
           store.closeOthers(key);
         }}
         onCloseTabsToRight={(key) => {
           if (key === TICKET_TAB_KEY) return;
           if (besideTicket?.reference) besideTicket.onClose("dismiss");
+          const index = tabState.open.findIndex((tab) => tab.key === key);
+          if (index >= 0) {
+            closeBackendTerminals(tabState.open.slice(index + 1));
+          }
           store.closeToRight(key);
         }}
       >
@@ -420,12 +613,32 @@ export function ChatTabsPanel({
                       "aria-label": tab.title,
                     })}
                 >
-                  <ChatFileStage
-                    chatId={chat.id}
-                    tab={tab}
-                    active={isTabActive}
-                    canReview={canReview}
-                  />
+                  {tab.kind === "terminal" ? (
+                    <TerminalTabView
+                      owner={owner}
+                      terminalId={tab.terminalId}
+                      folderOverride={tab.folderOverride}
+                      initialFolder={tab.folder ?? chat.folder.path}
+                      initialShellName={tab.shellName}
+                      initialHidden={tab.hiddenFromAgents}
+                      hiddenFromAgents={tab.hiddenFromAgents}
+                      active={isTabActive}
+                      createHandle={createTerminalHandle}
+                      onInfoChange={(info, commandFailed) =>
+                        handleTerminalInfoChange(tab.key, info, commandFailed)
+                      }
+                      onAutoClose={(terminalId) =>
+                        handleTerminalAutoClose(tab.key, terminalId)
+                      }
+                    />
+                  ) : (
+                    <ChatFileStage
+                      chatId={chat.id}
+                      tab={tab}
+                      active={isTabActive}
+                      canReview={canReview}
+                    />
+                  )}
                 </div>
               );
             })}

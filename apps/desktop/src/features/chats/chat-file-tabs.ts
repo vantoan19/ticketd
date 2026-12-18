@@ -23,7 +23,47 @@ export type ChatFileTarget = { title: string } & (
     }
   | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
   | { kind: "background-task"; taskId: string }
+  | {
+      kind: "terminal";
+      tabId: string;
+      terminalId?: string;
+      folderOverride?: string;
+      folder?: string;
+      shellName?: string;
+      hiddenFromAgents?: boolean;
+    }
 );
+
+export type ChatTerminalTab = Extract<ChatFileTab, { kind: "terminal" }>;
+
+let nextFallbackTerminalTabId = 0;
+
+/** Creates a fresh kept terminal tab target for a Chat. */
+export function createChatTerminalTarget(options?: {
+  folderOverride?: string | undefined;
+  folder?: string | undefined;
+  terminalId?: string | undefined;
+  title?: string | undefined;
+  shellName?: string | undefined;
+  hiddenFromAgents?: boolean | undefined;
+}): Extract<ChatFileTarget, { kind: "terminal" }> {
+  const tabId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `term-${Date.now()}-${++nextFallbackTerminalTabId}`;
+  return {
+    kind: "terminal",
+    tabId,
+    title: options?.title ?? options?.shellName ?? "Terminal",
+    ...(options?.terminalId && { terminalId: options.terminalId }),
+    ...(options?.folderOverride && { folderOverride: options.folderOverride }),
+    ...(options?.folder && { folder: options.folder }),
+    ...(options?.shellName && { shellName: options.shellName }),
+    ...(options?.hiddenFromAgents !== undefined && {
+      hiddenFromAgents: options.hiddenFromAgents,
+    }),
+  };
+}
 
 export type OpenChatFile = (
   file: ChatFileTarget,
@@ -102,6 +142,8 @@ function fileIdentity(file: ChatFileTarget) {
       return JSON.stringify([file.kind, file.id]);
     case "background-task":
       return JSON.stringify([file.kind, file.taskId]);
+    case "terminal":
+      return JSON.stringify([file.kind, file.tabId]);
   }
 }
 
@@ -109,6 +151,10 @@ function stripTabFields(tab: ChatFileTab): ChatFileTarget {
   const target: Record<string, unknown> = { ...tab };
   delete target.key;
   delete target.preview;
+  // Terminal tabs reopen as fresh shells after app relaunch rather than reattaching dead PTY IDs.
+  if (tab.kind === "terminal") {
+    delete target.terminalId;
+  }
   return target as ChatFileTarget;
 }
 
@@ -223,6 +269,28 @@ function parseChatFileTarget(raw: unknown): ChatFileTarget | null {
     case "background-task": {
       if (typeof candidate.taskId !== "string") return null;
       return { kind: "background-task", title, taskId: candidate.taskId };
+    }
+    case "terminal": {
+      if (typeof candidate.tabId !== "string" || candidate.tabId.length === 0) {
+        return null;
+      }
+      return {
+        kind: "terminal",
+        tabId: candidate.tabId,
+        title,
+        ...(typeof candidate.folderOverride === "string" && {
+          folderOverride: candidate.folderOverride,
+        }),
+        ...(typeof candidate.folder === "string" && {
+          folder: candidate.folder,
+        }),
+        ...(typeof candidate.shellName === "string" && {
+          shellName: candidate.shellName,
+        }),
+        ...(typeof candidate.hiddenFromAgents === "boolean" && {
+          hiddenFromAgents: candidate.hiddenFromAgents,
+        }),
+      };
     }
     default:
       return null;
@@ -359,6 +427,43 @@ function createTabStore(objectKey: string, storage?: Storage) {
       const open = state.open.map((tab) =>
         tab.key === key ? { ...tab, preview: false } : tab,
       );
+      publish({ ...state, open });
+    },
+    updateTerminal(
+      key: string,
+      patch: {
+        title?: string | undefined;
+        terminalId?: string | undefined;
+        folder?: string | undefined;
+        shellName?: string | undefined;
+        hiddenFromAgents?: boolean | undefined;
+      },
+    ) {
+      const index = state.open.findIndex(
+        (tab) => tab.key === key && tab.kind === "terminal",
+      );
+      if (index === -1) return;
+      const current = state.open[index] as ChatTerminalTab;
+      const next: ChatTerminalTab = {
+        ...current,
+        ...(patch.title !== undefined && { title: patch.title }),
+        ...(patch.terminalId !== undefined && { terminalId: patch.terminalId }),
+        ...(patch.folder !== undefined && { folder: patch.folder }),
+        ...(patch.shellName !== undefined && { shellName: patch.shellName }),
+        ...(patch.hiddenFromAgents !== undefined && {
+          hiddenFromAgents: patch.hiddenFromAgents,
+        }),
+      };
+      if (
+        next.title === current.title &&
+        next.terminalId === current.terminalId &&
+        next.folder === current.folder &&
+        next.shellName === current.shellName &&
+        next.hiddenFromAgents === current.hiddenFromAgents
+      ) {
+        return;
+      }
+      const open = state.open.map((tab, i) => (i === index ? next : tab));
       publish({ ...state, open });
     },
     select(key: string | null) {

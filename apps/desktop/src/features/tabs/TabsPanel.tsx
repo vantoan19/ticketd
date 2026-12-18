@@ -1,5 +1,12 @@
 import { cn } from "cn";
-import { Maximize2, Minimize2, Plus, X } from "lucide-react";
+import {
+  ArrowRightToLine,
+  ListX,
+  Maximize2,
+  Minimize2,
+  Plus,
+  X,
+} from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -31,6 +38,11 @@ export type TabsPanelItem = {
   preview: boolean;
   icon?: ReactNode;
   tooltip?: string;
+  /** Show tooltip on hover even when the label is not truncated (e.g. Terminal folder/status). */
+  tooltipAlways?: boolean | undefined;
+  /** Context menu rows shown before Close actions (e.g. `Hide from agents`). */
+  leadingContextMenu?: (() => ReactNode) | undefined;
+  /** Context menu rows shown after Close actions (e.g. file path actions). */
   extraContextMenu?: (() => ReactNode) | undefined;
 };
 
@@ -52,6 +64,7 @@ function TabContextMenu({
   onClose,
   onCloseOthers,
   onCloseToRight,
+  leading,
   extra,
 }: {
   preview: boolean;
@@ -61,26 +74,38 @@ function TabContextMenu({
   onClose: () => void;
   onCloseOthers?: (() => void) | undefined;
   onCloseToRight?: (() => void) | undefined;
+  leading?: (() => ReactNode) | undefined;
   extra?: (() => ReactNode) | undefined;
 }) {
   const { Item, Separator } = useMenuParts();
   return (
     <>
+      {leading && (
+        <>
+          {leading()}
+          <Separator />
+        </>
+      )}
       {preview && onKeep && (
         <>
           <Item onSelect={onKeep}>Keep tab</Item>
           <Separator />
         </>
       )}
-      <Item onSelect={onClose}>Close</Item>
+      <Item onSelect={onClose}>
+        <X aria-hidden="true" />
+        Close tab
+      </Item>
       {onCloseOthers && (
         <Item disabled={!hasOthers} onSelect={onCloseOthers}>
-          Close others
+          <ListX aria-hidden="true" />
+          Close other tabs
         </Item>
       )}
       {onCloseToRight && (
         <Item disabled={!hasRight} onSelect={onCloseToRight}>
-          Close to the right
+          <ArrowRightToLine aria-hidden="true" />
+          Close tabs to the right
         </Item>
       )}
       {extra && (
@@ -415,6 +440,7 @@ export function TabsPanel({
                         ? () => onCloseTabsToRight(tab.key)
                         : undefined
                     }
+                    leading={tab.leadingContextMenu}
                     extra={tab.extraContextMenu}
                   />
                 )}
@@ -430,7 +456,10 @@ export function TabsPanel({
                   data-preview={tab.preview ? "" : undefined}
                 >
                   {tab.tooltip ? (
-                    <Tooltip content={tab.tooltip} overflowOnly>
+                    <Tooltip
+                      content={tab.tooltip}
+                      overflowOnly={!tab.tooltipAlways}
+                    >
                       {tabTrigger}
                     </Tooltip>
                   ) : (
