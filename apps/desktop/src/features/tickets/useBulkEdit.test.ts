@@ -61,3 +61,35 @@ test("changing the selection after a failure uses a new request ID", async () =>
   await act(() => result.current.applyOrganization({ plan_id: null }, "ok"));
   expect(bulkChange.mock.calls[1]?.[2]).not.toBe(bulkChange.mock.calls[0]?.[2]);
 });
+
+test("a successful batch reports every returned ticket once, and a retry reports no rows", async () => {
+  const rows = [{ id: "1" }, { id: "2" }] as never[];
+  vi.spyOn(client, "bulkStatus")
+    .mockResolvedValueOnce(rows)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(rows);
+  const report = vi.fn(async () => {});
+  const { result } = renderHook(() => useBulkEdit(report));
+  act(() => result.current.selectAll(["T-KQ1", "T-KQ2"]));
+  await act(() => result.current.applyStatus("Done", "Updated"));
+  expect(report).toHaveBeenCalledTimes(1);
+  expect(report).toHaveBeenLastCalledWith(rows);
+  // A reused request ID may replay the first outcome, so it carries no rows.
+  act(() => result.current.selectAll(["T-KQ1", "T-KQ2"]));
+  await act(() => result.current.applyStatus("Done", "Updated"));
+  expect(report).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await result.current.retry();
+  });
+  expect(report).toHaveBeenCalledTimes(2);
+  expect(report).toHaveBeenLastCalledWith(undefined);
+});
+
+test("a rejected batch reports nothing", async () => {
+  vi.spyOn(client, "bulkStatus").mockRejectedValue(new Error("offline"));
+  const report = vi.fn(async () => {});
+  const { result } = renderHook(() => useBulkEdit(report));
+  act(() => result.current.toggle("T-KQ1"));
+  await act(() => result.current.applyStatus("Done", "Updated"));
+  expect(report).not.toHaveBeenCalled();
+});
