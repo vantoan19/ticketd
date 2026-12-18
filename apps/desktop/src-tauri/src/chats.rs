@@ -473,6 +473,14 @@ pub struct Overview {
     pub working: usize,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+/// Fresh Active and Archived Chat lists from a single workspace pass for Inbox attention.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttentionChats {
+    pub active: Vec<Summary>,
+    pub archived: Vec<Summary>,
+}
+
 /// What turning Chat off, quitting or closing would stop: Chats with work in progress
 /// or a request waiting, and runs that are going. A run's own Chat is counted as its
 /// run, not as a Chat, since it is not in the Chat list.
@@ -791,16 +799,45 @@ fn project_title(project: &Project) -> String {
     }
 }
 
+fn linked_ticket(
+    workspace: &Workspace,
+    id: String,
+    reference: String,
+    title: String,
+) -> Result<LinkedRecord, ticketd_core::Error> {
+    Ok(LinkedRecord::Ticket {
+        status: status_name(workspace.show_ticket(&reference)?.status)?,
+        id,
+        reference,
+        title,
+    })
+}
+
+fn ticket_links(
+    workspace: &Workspace,
+    chat_id: &str,
+) -> Result<Vec<LinkedRecord>, ticketd_core::Error> {
+    let mut links = Vec::new();
+    for record in workspace.chat_linked_records(chat_id)? {
+        if let (ChatLinkKind::Ticket, Some(reference)) = (record.kind, record.reference) {
+            links.push(linked_ticket(
+                workspace,
+                record.id,
+                reference,
+                record.title,
+            )?);
+        }
+    }
+    Ok(links)
+}
+
 fn links(workspace: &Workspace, chat_id: &str) -> Result<Vec<LinkedRecord>, ticketd_core::Error> {
     let mut links = Vec::new();
     for record in workspace.chat_linked_records(chat_id)? {
         links.push(match (record.kind, record.reference) {
-            (ChatLinkKind::Ticket, Some(reference)) => LinkedRecord::Ticket {
-                status: status_name(workspace.show_ticket(&reference)?.status)?,
-                id: record.id,
-                reference,
-                title: record.title,
-            },
+            (ChatLinkKind::Ticket, Some(reference)) => {
+                linked_ticket(workspace, record.id, reference, record.title)?
+            }
             // A ticket always has a reference; without one there is nothing to open.
             (ChatLinkKind::Ticket, None) => continue,
             (ChatLinkKind::Document, _) => LinkedRecord::Document {
@@ -903,6 +940,58 @@ fn folder_users(workspace: &Workspace) -> Result<Vec<Chat>, ticketd_core::Error>
     Ok(chats)
 }
 
+fn first_line_if_cut(
+    workspace: &Workspace,
+    chat: &Chat,
+) -> Result<Option<String>, ticketd_core::Error> {
+    if !chat_view::title_may_be_cut(chat) {
+        return Ok(None);
+    }
+    Ok(workspace
+        .chat_first_input_text(&chat.id)?
+        .and_then(|text| chat_view::first_line_of(&text)))
+}
+
+fn base_surroundings(
+    workspace: &Workspace,
+    chat: &Chat,
+    projects: &[Project],
+    checked_turn: Option<String>,
+    missing_folders: &Mutex<HashSet<String>>,
+) -> Result<Surroundings, ticketd_core::Error> {
+    let folder_missing = !workspace.chat_execution_folder_available(chat)?;
+    note_folder(missing_folders, &chat.id, folder_missing);
+    Ok(Surroundings {
+        checked_turn,
+        folder_missing,
+        first_line: first_line_if_cut(workspace, chat)?,
+        project: chat_project(chat, projects),
+        ..Surroundings::default()
+    })
+}
+
+fn list_surroundings(
+    workspace: &Workspace,
+    chat: &Chat,
+    projects: &[Project],
+    checked_turn: Option<String>,
+    live: &ChatLive,
+    missing_folders: &Mutex<HashSet<String>>,
+) -> Result<Surroundings, ticketd_core::Error> {
+    let base = base_surroundings(workspace, chat, projects, checked_turn, missing_folders)?;
+    let links = ticket_links(workspace, &chat.id)?;
+    let queue = if matches!(live.problem, Some(ChatProblem::DispatchRefused { .. })) {
+        visible_queue(workspace.chat_queue(&chat.id)?, live)
+    } else {
+        Vec::new()
+    };
+    Ok(Surroundings {
+        links,
+        queue,
+        ..base
+    })
+}
+
 fn surroundings(
     workspace: &Workspace,
     chat: &Chat,
@@ -911,8 +1000,8 @@ fn surroundings(
     live: &ChatLive,
     missing_folders: &Mutex<HashSet<String>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
-    let folder_missing = !workspace.chat_execution_folder_available(chat)?;
-    note_folder(missing_folders, &chat.id, folder_missing);
+    let projects = workspace.list_projects()?;
+    let base = base_surroundings(workspace, chat, &projects, checked_turn, missing_folders)?;
     let shared_with = folder_users
         .iter()
         .filter(|other| other.id != chat.id && other.execution_folder == chat.execution_folder)
@@ -923,13 +1012,6 @@ fn surroundings(
         })
         .collect();
     let links = links(workspace, &chat.id)?;
-    let first_line = if chat_view::title_may_be_cut(chat) {
-        workspace
-            .chat_first_input_text(&chat.id)?
-            .and_then(|text| chat_view::first_line_of(&text))
-    } else {
-        None
-    };
     let trashed_links = workspace
         .chat_linked_records(&chat.id)?
         .into_iter()
@@ -955,12 +1037,12 @@ fn surroundings(
         trashed_links,
         sub_agent_links,
         frozen_workflow_guide: workspace.chat_workflow_guide_view(&chat.id)?,
-        checked_turn,
-        folder_missing,
+        checked_turn: base.checked_turn,
+        folder_missing: base.folder_missing,
         automation_ended_without_work: workspace.automation_chat_ended_without_work(&chat.id)?,
         shared_with,
-        first_line,
-        project: chat_project(chat, &workspace.list_projects()?),
+        first_line: base.first_line,
+        project: base.project,
         branch: None,
         links,
         queue: visible_queue(workspace.chat_queue(&chat.id)?, live),
@@ -1408,17 +1490,22 @@ impl Chats {
         lock(&self.host).clone()
     }
 
-    pub(crate) fn live(&self, chat_id: &str) -> ChatLive {
+    fn live_states(&self) -> HashMap<String, ChatLive> {
         self.started_host()
-            .and_then(|host| host.live().remove(chat_id))
+            .map(|host| host.live())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn live(&self, chat_id: &str) -> ChatLive {
+        self.live_states()
+            .remove(chat_id)
             .unwrap_or_else(ChatLive::idle)
     }
 
     /// Chats with work in progress or a request waiting, which Quit or closing would affect.
     pub fn working(&self) -> usize {
-        let live = self.started_host().map(|host| host.live());
-        live.into_iter()
-            .flat_map(HashMap::into_values)
+        self.live_states()
+            .into_values()
             .filter(|live| live.activity != Activity::Idle)
             .count()
     }
@@ -1427,10 +1514,7 @@ impl Chats {
     /// Runs are read from the Workspace, so one between agents counts too; when it
     /// cannot be read, every live Chat counts as a Chat rather than nothing at all.
     pub fn stopping(&self) -> Stopping {
-        let mut live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let mut live = self.live_states();
         // A background task keeps running with the Chat idle; Quit stops it, so it counts.
         live.retain(|_, live| live.activity != Activity::Idle || live.background_tasks > 0);
         let going = self
@@ -1806,29 +1890,27 @@ impl Chats {
         if chats.is_empty() {
             return Ok(Vec::new());
         }
-        let folder_users = folder_users(&workspace)?;
-        self.summaries_for(&workspace, &chats, &folder_users)
+        let live = self.live_states();
+        let projects = workspace.list_projects()?;
+        self.summaries_for(&workspace, &chats, &projects, &live)
     }
 
     fn summaries_for(
         &self,
         workspace: &Workspace,
         chats: &[Chat],
-        folder_users: &[Chat],
+        projects: &[Project],
+        live: &HashMap<String, ChatLive>,
     ) -> Outcome<Vec<Summary>> {
         if chats.is_empty() {
             return Ok(Vec::new());
         }
-        let live = self.started_host().map(|host| host.live());
         // ponytail: one bounded history read per relevant Chat; add a core summary query when a
         // workspace holds enough Chats for the list to feel slow.
         let mut summaries = Vec::with_capacity(chats.len());
         for chat in chats {
-            let live = live
-                .as_ref()
-                .and_then(|live| live.get(&chat.id).cloned())
-                .unwrap_or_else(ChatLive::idle);
-            summaries.push(self.summary(workspace, chat, folder_users, &live)?);
+            let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
+            summaries.push(self.summary(workspace, chat, projects, &live)?);
         }
         Ok(summaries)
     }
@@ -1838,7 +1920,7 @@ impl Chats {
         &self,
         workspace: &Workspace,
         chat: &Chat,
-        folder_users: &[Chat],
+        projects: &[Project],
         live: &ChatLive,
     ) -> Outcome<Summary> {
         #[cfg(test)]
@@ -1864,10 +1946,10 @@ impl Chats {
             chat,
             live,
             &tracker,
-            &surroundings(
+            &list_surroundings(
                 workspace,
                 chat,
-                folder_users,
+                projects,
                 self.checked(&chat.id),
                 live,
                 &self.missing_folders,
@@ -1890,10 +1972,7 @@ impl Chats {
     /// such as a linked ticket's status, until its Chat next changes.
     pub fn overview_digest(&self) -> Outcome<(Overview, Vec<Summary>, Vec<Summary>)> {
         let workspace = self.workspace()?;
-        let live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let live = self.live_states();
         let mut built = lock(&self.built_rows);
         let projects = self.projects.borrow().clone();
         let projects_changed = !Arc::ptr_eq(&built.projects, &projects);
@@ -1921,7 +2000,7 @@ impl Chats {
                     }
                     row.summary
                 }
-                _ => self.summary(&workspace, chat, &users, &live)?,
+                _ => self.summary(&workspace, chat, &projects, &live)?,
             };
             kept.insert(
                 chat.id.clone(),
@@ -1972,28 +2051,48 @@ impl Chats {
         workspace: &Workspace,
         read: impl FnOnce(&mut ticket_agents::Reader<'_>) -> Outcome<T>,
     ) -> Outcome<T> {
-        let live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let live = self.live_states();
         let chats = folder_users(workspace)?;
-        let summarize = |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &chats, live);
+        let projects = workspace.list_projects()?;
+        let summarize =
+            |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &projects, live);
         read(&mut ticket_agents::Reader::new(
             workspace, &chats, &live, &summarize,
         )?)
     }
 
-    pub fn list(&self, scope: ChatListFilter) -> Outcome<Vec<Summary>> {
+    /// Fresh Active and Archived Chat lists from a single summary pass per distinct Chat.
+    pub fn list_attention(&self) -> Outcome<AttentionChats> {
         self.host()?;
-        let mut rows = self.summaries(scope)?;
-        // An archived Chat that asks the person something shows in Active until answered.
-        if scope == ChatListFilter::Active {
-            let asking = self.summaries(ChatListFilter::Archived)?.into_iter();
-            rows.extend(
-                asking.filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question)),
-            );
+        let workspace = self.workspace()?;
+        let active_chats = workspace.list_chats(ChatListFilter::Active)?;
+        let archived_chats = workspace.list_chats(ChatListFilter::Archived)?;
+        if active_chats.is_empty() && archived_chats.is_empty() {
+            return Ok(AttentionChats {
+                active: Vec::new(),
+                archived: Vec::new(),
+            });
         }
-        Ok(rows)
+        let live = self.live_states();
+        let projects = workspace.list_projects()?;
+        let mut active = self.summaries_for(&workspace, &active_chats, &projects, &live)?;
+        let archived = self.summaries_for(&workspace, &archived_chats, &projects, &live)?;
+        // An archived Chat that asks the person something shows in Active until answered.
+        active.extend(
+            archived
+                .iter()
+                .filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question))
+                .cloned(),
+        );
+        Ok(AttentionChats { active, archived })
+    }
+
+    pub fn list(&self, scope: ChatListFilter) -> Outcome<Vec<Summary>> {
+        if scope == ChatListFilter::Active {
+            return Ok(self.list_attention()?.active);
+        }
+        self.host()?;
+        self.summaries(scope)
     }
 
     pub fn overview(&self) -> Outcome<Overview> {
@@ -3298,7 +3397,12 @@ impl Chats {
         if relevant_chats.is_empty() {
             return Ok(Vec::new());
         }
-        let summaries = self.summaries_for(&workspace, &relevant_chats, &all_chats)?;
+        let live_map = self
+            .started_host()
+            .map(|host| host.live())
+            .unwrap_or_default();
+        let projects = workspace.list_projects()?;
+        let summaries = self.summaries_for(&workspace, &relevant_chats, &projects, &live_map)?;
         let by_id: HashMap<String, Summary> = summaries
             .iter()
             .map(|row| (row.id.clone(), row.clone()))
@@ -3309,10 +3413,6 @@ impl Chats {
             .collect();
 
         if !linked_subs.is_empty() {
-            let live_map = self
-                .started_host()
-                .map(|host| host.live())
-                .unwrap_or_default();
             let mut snapshots = HashMap::new();
             for linked_sub in linked_subs {
                 let Some(parent) = by_id.get(&linked_sub.chat_id) else {

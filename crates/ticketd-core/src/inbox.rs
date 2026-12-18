@@ -46,24 +46,12 @@ pub struct InboxEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InboxAttention {
     /// Every entry, newest first.
-    pub entries: Vec<AttentionEntry>,
+    pub entries: Vec<InboxEntry>,
     /// Each ticket that an agent moved to In review in an entry: where it stands now, so
     /// an Undo of the review can be checked and restored.
     pub reviews: Vec<ReviewState>,
     /// The reminder each ticket with a reminder entry has now.
     pub reminders: Vec<ReminderState>,
-}
-
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AttentionEntry {
-    #[serde(flatten)]
-    pub entry: InboxEntry,
-    /// The entry still asks the person to act: an agent's move to In review that is
-    /// still the ticket's latest status change, or a reminder that is due and not
-    /// rescheduled. A review the person restored with Undo needs them again too; the
-    /// desktop keeps those restorations and adds them.
-    pub needs_you: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -101,11 +89,6 @@ fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
 
 /// An entry where an agent, not the person, moved the ticket to In review.
 const AGENT_REVIEW: &str = "i.kind = 'status' AND i.to_value = 'In review' AND i.editing_agent IS NOT NULL AND i.editing_agent <> 'local-person'";
-
-/// The `ticket_history` row of the latest status change of the ticket `id`.
-fn latest_status_change(id: &str) -> String {
-    format!("(SELECT MAX(number) FROM ticket_history WHERE ticket_id = {id} AND kind = 'status')")
-}
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     tx.execute_batch("CREATE TABLE ticket_follows (person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), PRIMARY KEY(person, ticket_id)); CREATE TABLE inbox_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), kind TEXT NOT NULL, from_value TEXT NOT NULL, to_value TEXT NOT NULL, timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), read INTEGER NOT NULL DEFAULT 0); CREATE INDEX inbox_person_id ON inbox_entries(person, id DESC);")?;
@@ -371,29 +354,15 @@ impl Workspace {
         Ok(entries)
     }
 
-    /// Every Inbox entry, newest first, with whether it still needs the person, and what
-    /// an Undo of a review checks. Three queries, however long the Inbox is.
+    /// Every Inbox entry, newest first, along with review state and active reminders.
+    /// Three queries, however long the Inbox is.
     pub fn inbox_attention(&self) -> Result<InboxAttention, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            let latest = latest_status_change("t.id");
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT {ENTRY_COLUMNS}, CASE
-                   WHEN {AGENT_REVIEW} THEN t.status = 'In review' AND EXISTS (
-                     SELECT 1 FROM ticket_history h WHERE h.number = {latest} AND h.to_value = 'In review'
-                       AND h.editing_agent = i.editing_agent AND julianday(i.timestamp) >= julianday(h.timestamp))
-                   WHEN i.kind = 'reminder' THEN EXISTS (
-                     SELECT 1 FROM ticket_reminders r WHERE r.person = i.person AND r.ticket_id = i.ticket_id
-                       AND r.due_at = i.to_value AND julianday(r.due_at) <= julianday('now'))
-                   ELSE 0 END
-                 FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id WHERE i.person = ?1 ORDER BY i.id DESC"
+                "SELECT {ENTRY_COLUMNS} FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id WHERE i.person = ?1 ORDER BY i.id DESC"
             ))?;
             let entries = statement
-                .query_map([LOCAL_PERSON], |row| {
-                    Ok(AttentionEntry {
-                        entry: entry_from_row(row)?,
-                        needs_you: row.get(10)?,
-                    })
-                })?
+                .query_map([LOCAL_PERSON], entry_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             let origin = crate::provenance::projection(
                 crate::provenance::Kind::Status,
@@ -401,9 +370,26 @@ impl Workspace {
                 "h.ticket_id",
             );
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, {origin}
-                   FROM tickets t LEFT JOIN ticket_history h ON h.number = {latest}
-                  WHERE t.id IN (SELECT i.ticket_id FROM inbox_entries i WHERE i.person = ?1 AND {AGENT_REVIEW})
+                "WITH review_tickets AS (
+                     SELECT DISTINCT t.id, t.reference, t.status, t.number
+                       FROM tickets t
+                       JOIN inbox_entries i ON i.ticket_id = t.id
+                      WHERE i.person = ?1 AND {AGENT_REVIEW}
+                 ),
+                 latest_status AS (
+                     SELECT ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id
+                       FROM (
+                         SELECT h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.origin_id,
+                                ROW_NUMBER() OVER (PARTITION BY h.ticket_id ORDER BY h.timestamp DESC, h.number DESC) AS rn
+                           FROM visible_ticket_history h
+                          WHERE h.ticket_id IN (SELECT id FROM review_tickets)
+                            AND h.kind = 'status'
+                       )
+                      WHERE rn = 1
+                 )
+                 SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, {origin}
+                   FROM review_tickets t
+                   LEFT JOIN latest_status h ON h.ticket_id = t.id
                   ORDER BY t.number DESC"
             ))?;
             let reviews = statement

@@ -83,7 +83,7 @@ fn set_inbox_read(ids: Vec<i64>, read: bool, request_id: String) -> Result<(), B
         .map_err(BridgeFailure::from)
 }
 
-/// Every Inbox entry with whether it still needs the person, in one read.
+/// Every Inbox entry, newest first, along with review state and active reminders, in one read.
 #[tauri::command]
 fn inbox_attention() -> Result<ticketd_core::InboxAttention, BridgeFailure> {
     open_workspace()

@@ -32,7 +32,11 @@ const hours = (n: number) => new Date(Date.now() - n * 3600000).toISOString();
 let ordinary: unknown[] = [];
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string) =>
-    command === "inbox" ? ordinary : undefined,
+    command === "inbox_attention"
+      ? { entries: ordinary, reviews: [], reminders: [] }
+      : command === "inbox"
+        ? ordinary
+        : undefined,
   ),
 }));
 vi.mock("@/lib/sync-review-api", () => ({
@@ -437,7 +441,13 @@ test("a failed mark as read says what the host reported", async () => {
   vi.mocked(invoke).mockImplementation((command: string) =>
     command === "set_sync_read"
       ? Promise.reject(hostFailure("the Workspace is busy"))
-      : Promise.resolve(command === "inbox" ? ordinary : undefined),
+      : Promise.resolve(
+          command === "inbox_attention"
+            ? { entries: ordinary, reviews: [], reminders: [] }
+            : command === "inbox"
+              ? ordinary
+              : undefined,
+        ),
   );
   open();
   await screen.findByText(/^Needs review/);

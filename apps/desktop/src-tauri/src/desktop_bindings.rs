@@ -132,6 +132,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         chat_view::Item,
         chat_view::ChatState,
         chat_view::Summary,
+        chats::AttentionChats,
         chats::Overview,
         chats::LinkRef,
         chats::QueueEditSave,

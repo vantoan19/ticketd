@@ -9,6 +9,7 @@ import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
+  attentionChatsSchema,
   backgroundTaskOutputSchema,
   chatAttachmentPreviewSchema,
   chatChangeSchema,
@@ -251,6 +252,8 @@ export function createHostChatClient(
       subscribeTo("chat-overview", chatOverviewSchema, listener),
     listChats: async (scope) =>
       z.array(chatSummarySchema).parse(await call("chat_list", { scope })),
+    listAttentionChats: async () =>
+      attentionChatsSchema.parse(await call("chat_list_attention")),
     harnesses: async (force, readinessOnly) =>
       z
         .array(harnessStatusSchema)

@@ -337,7 +337,9 @@ test("the Inbox keeps its selected entry across a visit to Files", async () => {
     ],
   });
   bridge.invoke.mockImplementation((command: string, args?: object) =>
-    command === "inbox" ? [] : bridgeDefault(command, args),
+    command === "inbox_attention"
+      ? { entries: [], reviews: [], reminders: [] }
+      : bridgeDefault(command, args),
   );
   render(
     <ChatClientContext value={client}>

@@ -22,9 +22,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
-    Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, DocumentSelection,
-    FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened, Overview,
-    QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
+    Answer, AttachmentInput, AttentionChats, ChatFailure, Chats, CloseAction, Created,
+    DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened,
+    Overview, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
     UncertainDecision, close_action, quit_action,
 };
 use crate::quick_capture_prefs::QuickCaptureSettings;
@@ -614,6 +614,11 @@ fn overview_for_window(chats: &Chats) -> Outcome<ChatOverview<LabelDigest>> {
 #[tauri::command]
 pub fn chat_list(bridge: State<'_, ChatBridge>, scope: ChatListFilter) -> Outcome<Vec<Summary>> {
     bridge.chats.list(scope)
+}
+
+#[tauri::command]
+pub fn chat_list_attention(bridge: State<'_, ChatBridge>) -> Outcome<AttentionChats> {
+    bridge.chats.list_attention()
 }
 
 #[tauri::command]
@@ -1626,6 +1631,7 @@ command_family![
     chat_set_muted,
     chat_set_pinned,
     chat_list: blocking,
+    chat_list_attention: blocking,
     chat_harnesses,
     chat_harness_usage,
     chat_harness_usage_cached,

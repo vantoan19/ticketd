@@ -166,7 +166,7 @@ mod history;
 mod readiness;
 pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
-pub use inbox::{AttentionEntry, InboxAttention, InboxEntry, ReminderState, ReviewState};
+pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewState};
 mod activities;
 mod attachment_browse;
 pub use attachment_browse::{AttachmentBrowseCounts, AttachmentBrowseSort, AttachmentBrowseType};

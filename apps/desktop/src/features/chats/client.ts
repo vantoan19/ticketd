@@ -236,6 +236,12 @@ export const chatSummarySchema = z.object({
 });
 export type ChatSummary = z.infer<typeof chatSummarySchema>;
 
+export const attentionChatsSchema = z.object({
+  active: z.array(chatSummarySchema),
+  archived: z.array(chatSummarySchema),
+});
+export type AttentionChats = z.infer<typeof attentionChatsSchema>;
+
 export const harnessStatusSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -1324,6 +1330,7 @@ export interface ChatClient {
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
   subscribeOverview(listener: (overview: ChatOverview) => void): Unsubscribe;
   listChats(scope: Retention): Promise<ChatSummary[]>;
+  listAttentionChats(): Promise<AttentionChats>;
   /** Reads shared installation and sign-in readiness, forcing a fresh check when requested. */
   harnesses(force?: boolean, readinessOnly?: boolean): Promise<HarnessStatus[]>;
   onHarnessReadiness?(
