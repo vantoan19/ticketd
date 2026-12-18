@@ -9373,7 +9373,7 @@ async fn confidence_two_decisions_stay_reachable() {
     assert!(waiting().is_empty());
     let (done, _) = f.open(&id).await;
     assert!(done.snapshot.chat.problem.is_none());
-
+}
 
 #[tokio::test(start_paused = true)]
 async fn both_main_chat_composers_queue_while_a_setting_is_pending() {
