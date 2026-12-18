@@ -27,6 +27,7 @@ import {
   type TranscriptItem,
   type WorktreeFolder,
 } from "@/features/chats/client";
+import { ChatContext } from "@/features/chats/ChatContext";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { notificationClient } from "@/lib/api/notifications";
 import { resetNotificationPermission } from "@/lib/notification-permission";
@@ -2750,10 +2751,16 @@ test.each(["Checkout", "Choose a folder…"])(
     );
     expect(screen.getAllByText("Drafted the copy.").length).toBeGreaterThan(0);
     expect(screen.queryByLabelText("Message Codex")).toBeNull();
-    // The FolderX icon says missing; the accessible name says it in words.
-    expect(button("Folder reset-email, missing").textContent).toBe(
-      "reset-email",
-    );
+    // Missing folder shows in Details > Context with Missing metadata.
+    fireEvent.click(button(/^Details/));
+    const details = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    expect(
+      within(details).getByRole("button", {
+        name: "reset-email, Missing, copy path",
+      }),
+    ).toBeTruthy();
     // The path reads like the folder popover's: one line, not a code block.
     const notice = screen.getByRole("alert");
     expect(notice.querySelector('[data-slot="path-text"]')?.textContent).toBe(
@@ -2783,7 +2790,11 @@ test.each(["Checkout", "Choose a folder…"])(
     fireEvent.click(replacement);
     expect(browse).toHaveBeenCalledTimes(choice === "Checkout" ? 0 : 1);
     expect(await screen.findByLabelText("Message Codex")).toBeTruthy();
-    expect(button("Folder emails").textContent).toBe("emails");
+    expect(
+      within(details).getByRole("button", {
+        name: "emails, Local, copy path",
+      }),
+    ).toBeTruthy();
   },
 );
 
@@ -2865,7 +2876,7 @@ test("a fresh session preserves focus moved elsewhere while recovery is pending"
   vi.spyOn(client, "resume").mockReturnValueOnce(pendingResume);
   act(() => button("Start fresh").focus());
   await user.keyboard("{Enter}");
-  const other = button("Expand Chat");
+  const other = button("Chat actions");
   act(() => other.focus());
 
   await act(() => publishFreshSession("c1", { kind: "none" }));
@@ -3277,6 +3288,11 @@ const demoTicket = {
 };
 
 test("a linked ticket whose title is the Chat's title shows its reference alone", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 560px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   await open(
     one({
       id: "c1",
@@ -3284,21 +3300,21 @@ test("a linked ticket whose title is the Chat's title shows its reference alone"
       links: [demoTicket],
     }),
   );
-  fireEvent.click(button(/^T-12/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
-  const linked = within(
-    within(popover).getByRole("group", { name: "Linked records" }),
-  );
-  const chip = linked.getByRole("button", { name: /^Open T-12/ });
+  const chip = within(
+    screen.getByRole("group", { name: "Linked records" }),
+  ).getByRole("button", { name: /^Open T-12/ });
   expect(chip.textContent).toBe("T-12");
 });
 
 test("a linked ticket with another title keeps its title on the chip", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 560px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   await open(one({ id: "c1", title: "Limiter", links: [demoTicket] }));
-  fireEvent.click(button(/^T-12/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const chip = within(
-    within(popover).getByRole("group", { name: "Linked records" }),
+    screen.getByRole("group", { name: "Linked records" }),
   ).getByRole("button", { name: /^Open T-12/ });
   expect(chip.textContent).toBe("T-12Design the attachment review");
 });
@@ -4540,7 +4556,10 @@ test("what arrived while the Chat was not open is marked New, never your own mes
     const client = await open(
       one({ id: "c1", title: "Limiter" }, [youSaid, inTurn(reply("r1", "Hi"))]),
     );
-    fireEvent.click(button("Close Chat"));
+    openMenu("Chat actions");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Close Chat" }),
+    );
     client.push("c1", { ...youSaid, id: "u2", text: "And the IPs?" });
     client.push("c1", reply("r2", "Done for IPs too."));
     fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
@@ -4651,17 +4670,19 @@ test("the link picker can attach a Plan to an existing Chat and open it", async 
     { target: { value: "release check" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: "Release check" }));
-  fireEvent.click(button(/^Release check/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  fireEvent.click(button(/^Details/));
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
   fireEvent.click(
-    await within(popover).findByRole("button", {
+    await within(details).findByRole("button", {
       name: "Open the Plan Release check",
     }),
   );
   expect(openPlan).toHaveBeenCalledWith("plan1");
 });
 
-test("records are linked by title and unlinked from their chip", async () => {
+test("records are linked by title and unlinked from Details", async () => {
   await open(one({ id: "c1", title: "Limiter" }));
   expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
   await linkFromMenu();
@@ -4672,38 +4693,53 @@ test("records are linked by title and unlinked from their chip", async () => {
     { target: { value: "wait" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: /T-14/ }));
-  fireEvent.click(button(/^T-14/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  fireEvent.click(button(/^Details/));
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
   const links = within(
-    await within(popover).findByRole("group", { name: "Linked records" }),
+    await within(details).findByRole("group", { name: "Linked records" }),
   );
-  expect(
-    await links.findByRole("button", {
-      name: "Open T-14 Show the remaining wait time",
-    }),
-  ).toBeTruthy();
-  fireEvent.click(
-    links.getByRole("button", {
-      name: "Remove the link to T-14 Show the remaining wait time",
-    }),
-  );
+  const row = await links.findByRole("button", {
+    name: "Open T-14 Show the remaining wait time",
+  });
+  fireEvent.contextMenu(row);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove link" }));
   await waitFor(() =>
     expect(
-      within(popover).queryByRole("button", {
-        name: "Remove the link to T-14 Show the remaining wait time",
+      within(details).queryByRole("button", {
+        name: "Open T-14 Show the remaining wait time",
       }),
     ).toBeNull(),
   );
 });
 
-test("the context button carries no native title; its path is the shared tooltip", async () => {
-  await open(one({ id: "c1", title: "Limiter" }));
+const contextSample = {
+  used: 124_000,
+  window: 200_000,
+  categories: [],
+  at: Date.now(),
+};
+
+test("the context button carries no native title; its path is the shared tooltip", () => {
+  const client = createMockChatClient({});
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <StatusLineRegion>
+          <ChatContext chat={chatState({ id: "c1", title: "Limiter" })} />
+        </StatusLineRegion>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
   expect(button(/^Folder web-app/).hasAttribute("title")).toBe(false);
 });
 
 test("Check again shows only while the harness isn't ready, and a failed recheck says so", async () => {
-  const client = await open(one({ id: "c1", title: "Limiter" }));
-  fireEvent.click(button(/^Folder web-app/));
+  const client = await open(
+    one({ id: "c1", title: "Limiter", context: contextSample }),
+  );
+  fireEvent.click(button(/^Context window:/));
   let popover = await screen.findByRole("dialog", { name: "Chat context" });
   expect(await within(popover).findByText("Signed in")).toBeTruthy();
   expect(
@@ -4711,13 +4747,13 @@ test("Check again shows only while the harness isn't ready, and a failed recheck
   ).toBeNull();
   fireEvent.keyDown(popover, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  // Esc returns focus to the button that opened it.
-  expect(document.activeElement).toBe(button(/^Folder web-app/));
+  // Esc from the composer context counter returns focus to the message box.
+  expect(document.activeElement).toBe(composer());
 
   client.setHarnesses([
     { id: "codex", name: "Codex", status: "not_signed_in" },
   ]);
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   popover = await screen.findByRole("dialog", { name: "Chat context" });
   expect(await within(popover).findByText("Not signed in")).toBeTruthy();
   client.harnesses = () => Promise.reject(new Error("probe failed"));
@@ -4729,7 +4765,12 @@ test("Check again shows only while the harness isn't ready, and a failed recheck
 test("Chat context shows its named login when System login is signed out", async () => {
   const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
   await open(
-    one({ id: "c1", title: "Work Chat", codex_account: work }),
+    one({
+      id: "c1",
+      title: "Work Chat",
+      codex_account: work,
+      context: contextSample,
+    }),
     undefined,
     {
       wrapClient: (client) => ({
@@ -4756,22 +4797,26 @@ test("Chat context shows its named login when System login is signed out", async
       }),
     },
   );
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   const context = await screen.findByRole("dialog", { name: "Chat context" });
   expect(await within(context).findByText("Signed in")).toBeTruthy();
   expect(within(context).queryByText("Not signed in")).toBeNull();
 });
 
 test("a check that never answers reads as Couldn't check after a while", async () => {
-  await open(one({ id: "c1", title: "Limiter" }), undefined, {
-    wrapClient: (client) => ({
-      ...client,
-      harnesses: () => new Promise(() => {}),
-    }),
-  });
+  await open(
+    one({ id: "c1", title: "Limiter", context: contextSample }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        harnesses: () => new Promise(() => {}),
+      }),
+    },
+  );
   vi.useFakeTimers();
   try {
-    fireEvent.click(button(/^Folder web-app/));
+    fireEvent.click(button(/^Context window:/));
     const popover = screen.getByRole("dialog", { name: "Chat context" });
     expect(within(popover).getByText("Checking…")).toBeTruthy();
     act(() => vi.advanceTimersByTime(8_000));
@@ -4787,7 +4832,12 @@ test("a check that never answers reads as Couldn't check after a while", async (
 test("each named account check times out if readiness stays unknown", async () => {
   const work = { id: "8a816453-4463-48ae-83da-3d2c52234f4a", name: "Work" };
   await open(
-    one({ id: "c1", title: "Work Chat", codex_account: work }),
+    one({
+      id: "c1",
+      title: "Work Chat",
+      codex_account: work,
+      context: contextSample,
+    }),
     undefined,
     {
       wrapClient: (client) => ({
@@ -4797,7 +4847,7 @@ test("each named account check times out if readiness stays unknown", async () =
     },
   );
   vi.useFakeTimers();
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   const popover = within(screen.getByRole("dialog", { name: "Chat context" }));
   act(() => vi.advanceTimersByTime(8_000));
   fireEvent.click(popover.getByRole("button", { name: "Check again" }));
@@ -4813,6 +4863,7 @@ test("the header's Chat context names the guide it got and orders its action aft
     one({
       id: "c1",
       title: "Limiter",
+      context: contextSample,
       workflow_guide: {
         document_id: "guide-1",
         title: "Everyday workflow",
@@ -4826,7 +4877,7 @@ test("the header's Chat context names the guide it got and orders its action aft
       },
     }),
   );
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   const panel = within(
     await screen.findByRole("dialog", { name: "Chat context" }),
   );
@@ -4961,11 +5012,12 @@ test.each([
       one({
         id: "c1",
         title: "Limiter",
+        context: contextSample,
         workflow_guide: guide,
         ...(source && { workflow_guide_source: source }),
       }),
     );
-    fireEvent.click(button(/^Folder web-app/));
+    fireEvent.click(button(/^Context window:/));
     const panel = within(
       await screen.findByRole("dialog", { name: "Chat context" }),
     );
@@ -4983,6 +5035,7 @@ test("the Chat context labels a frozen Project workflow guide with its Project",
     one({
       id: "c1",
       title: "Limiter",
+      context: contextSample,
       workflow_guide: {
         document_id: "guide-2",
         title: "Billing workflow",
@@ -4998,7 +5051,7 @@ test("the Chat context labels a frozen Project workflow guide with its Project",
       },
     }),
   );
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   const panel = within(
     await screen.findByRole("dialog", { name: "Chat context" }),
   );
@@ -5016,6 +5069,7 @@ test("the context popover opens the other Chats here and the Project's tickets",
       ...one({
         id: "c1",
         title: "Limiter",
+        context: contextSample,
         folder: {
           shared_with: [
             { id: "c2", title: "Alert on-call", retention: "active" },
@@ -5029,7 +5083,7 @@ test("the context popover opens the other Chats here and the Project's tickets",
     { openProject },
   );
   void client;
-  fireEvent.click(button(/^Folder web-app/));
+  fireEvent.click(button(/^Context window:/));
   let popover = await screen.findByRole("dialog", { name: "Chat context" });
   fireEvent.click(
     within(popover).getByRole("button", { name: "Open tickets of Web App" }),
@@ -5054,20 +5108,17 @@ test("the context popover opens the other Chats here and the Project's tickets",
 test("the context popover holds the harness, folder, branch and the other Chats sharing the folder", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const user = userEvent.setup();
-  const client = await open(
-    one({
-      id: "c1",
-      title: "Limiter",
-      harness: { permissions: "Uses your Codex settings." },
-      folder: {
-        shared_with: [
-          { id: "c9", title: "Alert on-call", retention: "active" },
-        ],
-        branch: { kind: "branch", name: "rate-limit-logins" },
-        project: { id: "p1", title: "Web App" },
-      },
-    }),
-  );
+  const chat = chatState({
+    id: "c1",
+    title: "Limiter",
+    harness: { permissions: "Uses your Codex settings." },
+    folder: {
+      shared_with: [{ id: "c9", title: "Alert on-call", retention: "active" }],
+      branch: { kind: "branch", name: "rate-limit-logins" },
+      project: { id: "p1", title: "Web App" },
+    },
+  });
+  const client = createMockChatClient({ chats: [{ chat, items: [] }] });
   client.setHarnesses([
     {
       id: "codex",
@@ -5077,6 +5128,15 @@ test("the context popover holds the harness, folder, branch and the other Chats 
       path: "/usr/local/bin/codex",
     },
   ]);
+  render(
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <StatusLineRegion>
+          <ChatContext chat={chat} />
+        </StatusLineRegion>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
   const context = button(
     "Folder web-app, branch rate-limit-logins, Project Web App, used by 1 other Chat",
   );
@@ -5452,30 +5512,27 @@ test("a linked Project opens its ticket scope and can still be unlinked", async 
     { target: { value: "store" } },
   );
   fireEvent.click(await screen.findByRole("option", { name: /Storefront/ }));
-  fireEvent.click(button(/^Storefront/));
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
+  fireEvent.click(button(/^Details/));
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
   const links = within(
-    await within(popover).findByRole("group", { name: "Linked records" }),
+    await within(details).findByRole("group", { name: "Linked records" }),
   );
   expect(await links.findByText("Storefront")).toBeTruthy();
-  fireEvent.click(
+  const row = links.getByRole("button", {
+    name: "Open the Project Storefront",
+  });
+  fireEvent.click(row);
+  expect(openProject).toHaveBeenCalledWith("p1");
+  fireEvent.contextMenu(
     links.getByRole("button", { name: "Open the Project Storefront" }),
   );
-  expect(openProject).toHaveBeenCalledWith("p1");
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
-  );
-  fireEvent.click(button(/^Storefront/));
-  const reopened = await screen.findByRole("dialog", { name: "Chat context" });
-  fireEvent.click(
-    within(reopened).getByRole("button", {
-      name: "Remove the link to the Project Storefront",
-    }),
-  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove link" }));
   await waitFor(() =>
     expect(
-      within(reopened).queryByRole("button", {
-        name: "Remove the link to the Project Storefront",
+      within(details).queryByRole("button", {
+        name: "Open the Project Storefront",
       }),
     ).toBeNull(),
   );
@@ -5526,21 +5583,29 @@ test("a late Chat link search cannot replace the current archived-only explanati
 });
 
 test("a managed folder reads as the Scratch folder, and its popover says ticketd keeps it", async () => {
-  await open(
-    one({
-      id: "c1",
-      title: "Limiter",
-      folder: {
-        managed: true,
-        name: "f4f684bc-abfa-4335-a59d-4700c27c520e",
-        path: String.raw`\\?\C:\ws\workspace.sqlite3.chats\f4f684bc-abfa-4335-a59d-4700c27c520e`,
-      },
-    }),
-  );
-  expect(button("Folder Scratch folder").textContent).toBe("Scratch folder");
+  const scratchChat = chatState({
+    id: "c1",
+    title: "Limiter",
+    folder: {
+      managed: true,
+      name: "f4f684bc-abfa-4335-a59d-4700c27c520e",
+      path: String.raw`\\?\C:\ws\workspace.sqlite3.chats\f4f684bc-abfa-4335-a59d-4700c27c520e`,
+    },
+  });
+  await open([{ chat: scratchChat, items: [] }]);
   expect(screen.getByRole("list", { name: "Chats" }).textContent).not.toContain(
     "f4f684bc",
   );
+  render(
+    <ChatClientContext value={createMockChatClient({})}>
+      <ChatProvider>
+        <StatusLineRegion>
+          <ChatContext chat={scratchChat} />
+        </StatusLineRegion>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  expect(button("Folder Scratch folder").textContent).toBe("Scratch folder");
   fireEvent.click(button("Folder Scratch folder"));
   const popover = await screen.findByRole("dialog", { name: "Chat context" });
   // LIVE2-6: the scratch path means nothing to read; Copy path still gives it.
@@ -7249,7 +7314,8 @@ test("the New Chat guide popover opens Instructions in Settings", async () => {
 
 test("with no Chat open the detail pane is New Chat, and the pencil keeps its draft", async () => {
   await open(one({ id: "c1", title: "Limiter" }));
-  fireEvent.click(button("Close Chat"));
+  openMenu("Chat actions");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Close Chat" }));
   expect(
     await screen.findByRole("heading", { name: "What should we work on?" }),
   ).toBeTruthy();
@@ -7562,7 +7628,8 @@ test("the stretches you open stay as you left them for the session", async () =>
   fireEvent.click(button("Read 1 file"));
   expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("true");
   // Away and back: the Chat's rows are drawn again, the toggles are kept.
-  fireEvent.click(button("Close Chat"));
+  openMenu("Chat actions");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Close Chat" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
   await screen.findByRole("heading", { name: "Limiter" });
   expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("true");
@@ -7915,8 +7982,11 @@ test("finds and marks visible Step wording instead of tooltip-only path segments
       reply("answer", "Checked the project"),
     ]),
   );
-  fireEvent.click(button("Find in Chat"));
-  const find = screen.getByRole("searchbox", { name: "Find in Chat" });
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const find = await screen.findByRole("searchbox", { name: "Find in Chat" });
   fireEvent.change(find, { target: { value: "tooltip-only-prefix" } });
   expect(screen.getByText("No matches")).toBeTruthy();
   fireEvent.change(find, { target: { value: "sample.txt · No matches" } });
@@ -7926,7 +7996,7 @@ test("finds and marks visible Step wording instead of tooltip-only path segments
   ).toBeTruthy();
 });
 
-test("preserves the conversation search side-by-side when a preview opens in the Artifact inspector", async () => {
+test("preserves the conversation search side-by-side when a preview opens in the Tabs panel", async () => {
   await open(
     one({ id: "c1", title: "Searchable Chat" }, [
       {
@@ -7957,16 +8027,19 @@ test("preserves the conversation search side-by-side when a preview opens in the
     ctrlKey: true,
   });
   expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
-  fireEvent.click(button("Find in Chat"));
-  const input = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.keyDown(button("Chat actions"), { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const input = await screen.findByRole("searchbox", { name: "Find in Chat" });
   fireEvent.change(input, { target: { value: "release" } });
   expect(screen.getByText("1 of 1")).toBeTruthy();
 
   fireEvent.click(button("notes.txt"));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
-  const preview = await within(inspector).findByRole("region", {
+  const preview = await within(panel).findByRole("region", {
     name: "notes.txt",
   });
   expect(screen.getByRole("searchbox", { name: "Find in Chat" })).toBeTruthy();
@@ -7974,18 +8047,16 @@ test("preserves the conversation search side-by-side when a preview opens in the
   preview.focus();
   const user = userEvent.setup();
   await user.keyboard("{Control>}f{/Control}");
-  const fileSearch = await within(inspector).findByRole("textbox", {
+  const fileSearch = await within(panel).findByRole("textbox", {
     name: "Find in the text",
   });
   fireEvent.keyDown(fileSearch, { key: "Escape" });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "notes.txt", selected: true }),
   ).toBeTruthy();
-  fireEvent.keyDown(preview, { key: "Escape" });
+  fireEvent.click(button("Tabs"));
 
-  expect(
-    screen.queryByRole("complementary", { name: "Artifact inspector" }),
-  ).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
   const search = screen.getByRole("searchbox", { name: "Find in Chat" });
   expect(search).toHaveProperty("value", "release");
   expect(screen.getByText("1 of 1")).toBeTruthy();

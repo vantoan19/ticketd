@@ -34,7 +34,10 @@ window.ResizeObserver = class {
   disconnect() {}
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 const at = "2026-11-10T10:00:00Z";
 const you: TranscriptItem = {
@@ -430,8 +433,13 @@ test("Find in Chat locates and highlights turn failure StopMarker text (T-UB710)
     ],
   });
 
-  fireEvent.click(screen.getByRole("button", { name: "Find in Chat" }));
-  const search = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+    key: "Enter",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const search = await screen.findByRole("searchbox", { name: "Find in Chat" });
   fireEvent.change(search, { target: { value: "spend cap" } });
 
   expect(screen.getByText("1 of 1")).toBeTruthy();
@@ -701,19 +709,14 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
 
   const fullDiffBtn = screen.getByRole("button", { name: /Open full diff/ });
   fireEvent.click(fullDiffBtn);
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Changes", selected: true }),
+    within(panel).getByRole("tab", { name: "storage.rs", selected: true }),
   ).toBeTruthy();
   expect(
-    within(inspector)
-      .getByRole("button", { name: "storage.rs" })
-      .getAttribute("aria-current"),
-  ).toBe("true");
-  expect(
-    await within(inspector).findByRole("region", {
+    await within(panel).findByRole("region", {
       name: "Unified diff for src/storage.rs",
     }),
   ).toBeTruthy();
@@ -838,8 +841,15 @@ test("Find in Chat reaches ReceiptRow and sub_agents_stopped marker anchors", as
     ],
   });
   expect(client).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Find in Chat" }));
-  const searchInput = screen.getByRole("searchbox", { name: "Find in Chat" });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+    key: "Enter",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const searchInput = await screen.findByRole("searchbox", {
+    name: "Find in Chat",
+  });
   fireEvent.change(searchInput, { target: { value: "Created Reset guide" } });
   expect(
     document.querySelector('[data-chat-search^="receipt-change:"]'),
@@ -1030,11 +1040,11 @@ test("renders compact WorkspaceEntityCard alongside ReceiptRow and opens ChatTic
   ).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Open T-UB692" }));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "T-UB692", selected: true }),
+    within(panel).getByRole("tab", { name: "T-UB692", selected: true }),
   ).toBeTruthy();
 });
 
@@ -1150,11 +1160,11 @@ test("2-up PNG and PDF proof grid in assistant response opens Preview tab in Art
   });
 
   fireEvent.click(screen.getByRole("button", { name: "Open Audit PDF" }));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "Audit PDF", selected: true }),
   ).toBeTruthy();
 });
 
@@ -1279,8 +1289,8 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
   });
 
   fireEvent.click(within(card).getByRole("button", { name: "View diff" }));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
-  expect(within(inspector).getByRole("tab", { name: "Changes" })).toBeTruthy();
+  expect(within(panel).getByRole("tab", { name: "storage.rs" })).toBeTruthy();
 });

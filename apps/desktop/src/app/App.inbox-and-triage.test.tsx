@@ -48,8 +48,6 @@ import { applyTokens } from "@/test/motion-tokens";
 import {
   bridge,
   bulkTicket,
-  findChatContextTrigger,
-  openChatContext,
   openLinkedTicketFromHeader,
   renderBulk,
   setupAppTestLifecycle,
@@ -2414,20 +2412,10 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
       .querySelector(".ticket-workspace")
       ?.hasAttribute("data-chat-beside"),
   ).toBe(true);
-  // The Chat never moves, so its transcript scroll, sub-agent views and
-  // pending state stay: the header context trigger stays mounted and its
-  // linked chip marks T-KQ1 as current.
-  expect(await findChatContextTrigger()).toBe(trigger);
-  const contextDialog = await openChatContext();
-  expect(
-    within(contextDialog)
-      .getByRole("button", { name: "Open T-KQ1 First" })
-      .getAttribute("aria-current"),
-  ).toBe("true");
-  fireEvent.keyDown(contextDialog, { key: "Escape" });
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
-  );
+  // The Chat stays mounted with its pending approval and hides beside-inapplicable header toggles.
+  expect(trigger).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Details/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Tabs/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
   expect(
@@ -2442,5 +2430,10 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
   expect(
     screen.getByRole("heading", { name: "Approve the first ticket" }),
   ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+    key: "Enter",
+  });
+  expect(
+    await screen.findByRole("menuitem", { name: "Close Chat" }),
+  ).toBeTruthy();
 });

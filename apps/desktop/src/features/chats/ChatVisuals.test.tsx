@@ -47,6 +47,7 @@ const css = readFileSync(join(__dirname, "chats.css"), "utf8").replace(
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   watching.clear();
 });
 
@@ -141,35 +142,36 @@ test("an attachment export failure pauses with its tab while another export fini
     );
   const list = within(screen.getByRole("list", { name: "Sent attachments" }));
   fireEvent.click(list.getByRole("button", { name: "notes.txt" }));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
-  expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
-  ).toBeTruthy();
-  const save = () => within(inspector).getByRole("button", { name: "Export…" });
+  const notesTab = within(panel).getByRole("tab", {
+    name: "notes.txt",
+    selected: true,
+  });
+  expect(notesTab).toBeTruthy();
+  const save = () => within(panel).getByRole("button", { name: "Export…" });
   fireEvent.click(save());
+  // Keep notes.txt so opening summary.txt keeps both tabs concurrently.
+  fireEvent.doubleClick(notesTab);
   fireEvent.click(list.getByRole("button", { name: "summary.txt" }));
   fireEvent.click(save());
   await act(async () => failNotes(new Error("Writing failed")));
   expect(save()).toHaveProperty("disabled", true);
-  expect(within(inspector).queryByRole("alert")).toBeNull();
+  expect(within(panel).queryByRole("alert")).toBeNull();
   await act(async () => finishSummary());
   expect(save()).toHaveProperty("disabled", false);
-  fireEvent.click(within(inspector).getByRole("button", { name: "notes.txt" }));
-  expect(within(inspector).getByRole("alert").textContent).toContain(
+  fireEvent.click(within(panel).getByRole("tab", { name: "notes.txt" }));
+  expect(within(panel).getByRole("alert").textContent).toContain(
     "export “notes.txt”",
   );
-  // Close to Chat details via Back crumb / Close and re-open preserves the failure state.
+  // Close the tab and re-open it to verify the failure state persists.
   fireEvent.click(
-    within(inspector).getByRole("button", { name: "Back to Chat details" }),
+    within(panel).getByRole("button", { name: "Close notes.txt" }),
   );
-  expect(
-    await screen.findByRole("complementary", { name: "Chat details" }),
-  ).toBeTruthy();
   fireEvent.click(list.getByRole("button", { name: "notes.txt" }));
   const reopened = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   expect(within(reopened).getByRole("alert").textContent).toContain(
     "export “notes.txt”",
@@ -254,7 +256,7 @@ test("sent HTML and text use passive previews once near the transcript viewport"
     expect(still?.getAttribute("srcdoc")).not.toMatch(/<script|href=/);
     fireEvent.click(fallback);
     expect(
-      await screen.findByRole("complementary", { name: "Artifact inspector" }),
+      await screen.findByRole("complementary", { name: "Tabs" }),
     ).toBeTruthy();
   } finally {
     vi.unstubAllGlobals();
@@ -661,18 +663,16 @@ test("a bounded patch shows omitted paths and qualifies its line counts", async 
   expect(screen.getByText("+3")).toBeTruthy();
   const diff = vi.spyOn(client, "fileDiff");
   fireEvent.click(button("Open src/a.ts"));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Changes", selected: true }),
+    within(panel).getByRole("tab", { name: "a.ts", selected: true }),
   ).toBeTruthy();
+  expect(within(panel).getByText("src/a.ts")).toBeTruthy();
   expect(
-    within(inspector)
-      .getByRole("button", { name: "a.ts" })
-      .getAttribute("aria-current"),
-  ).toBe("true");
-  expect(within(inspector).getByRole("region", { name: "a.ts" })).toBeTruthy();
+    within(panel).getByRole("button", { name: "Open externally" }),
+  ).toBeTruthy();
   expect(diff).toHaveBeenCalledWith("c1", "src/a.ts", "s1");
   expect(client.openedFiles).toEqual([]);
 });
@@ -784,13 +784,13 @@ test("your message offers Copy and opens each of its images in a file tab", asyn
   for (const image of ["a", "b", "c", "d", "e"])
     expect(button(`Open image ${image}.png`)).toBeTruthy();
   fireEvent.click(button("Open image e.png"));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "e.png", selected: true }),
   ).toBeTruthy();
-  expect(within(inspector).getByRole("region", { name: "e.png" })).toBeTruthy();
+  expect(within(panel).getByRole("tabpanel")).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -1101,10 +1101,10 @@ test("groups 2+ image and PDF sent attachments into .rich-media-grid and opens P
   expect(within(list).getByText("PDF")).toBeTruthy();
 
   fireEvent.click(button("Open audit.pdf"));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "audit.pdf", selected: true }),
   ).toBeTruthy();
 });

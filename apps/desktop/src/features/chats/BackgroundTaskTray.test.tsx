@@ -29,7 +29,10 @@ window.ResizeObserver = class {
   disconnect() {}
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 const started = new Date(Date.now() - 125_000).toISOString();
 
@@ -114,14 +117,14 @@ test("one running task is a pill that names itself and opens its log tab", async
   expect(pill.className).toContain("chat-plan-pill");
   expect(pill.textContent).toMatch(/^Run the API tests·2m \d+s$/);
   fireEvent.click(pill);
-  const inspector = within(
-    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  const panel = within(
+    await screen.findByRole("complementary", { name: "Tabs" }),
   );
   expect(
-    inspector.getByRole("tab", { name: "Task log", selected: true }),
+    panel.getByRole("tab", { name: "Run the API tests", selected: true }),
   ).toBeTruthy();
   expect(
-    inspector.getByRole("heading", { name: "Run the API tests" }),
+    panel.getByRole("heading", { name: "Run the API tests" }),
   ).toBeTruthy();
 });
 
@@ -161,14 +164,14 @@ test("several tasks count by kind and list per row with Open and Stop", async ()
   await user.click(
     screen.getByRole("button", { name: /^Open Shell Run the API tests/ }),
   );
-  const inspector = within(
-    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+  const panel = within(
+    await screen.findByRole("complementary", { name: "Tabs" }),
   );
   expect(
-    inspector.getByRole("tab", { name: "Task log", selected: true }),
+    panel.getByRole("tab", { name: "Run the API tests", selected: true }),
   ).toBeTruthy();
   expect(
-    inspector.getByRole("heading", { name: "Run the API tests" }),
+    panel.getByRole("heading", { name: "Run the API tests" }),
   ).toBeTruthy();
 });
 
@@ -231,14 +234,10 @@ test("the Chats row reads Monitoring with a teal dot and a short detail, under A
 
 test("the header toggle carries Monitoring and the count while Chat details is hidden", async () => {
   await open(chatOf([shell, second]));
-  const toggle = screen.getByRole("button", { name: /^Show Chat details/ });
+  const toggle = screen.getByRole("button", { name: /^Details/ });
   expect(toggle.getAttribute("aria-label")).toBe(
-    "Show Chat details. Monitoring · 2 background tasks running",
+    "Details. Monitoring · 2 background tasks running",
   );
-  expect(toggle.textContent).toBe("2");
-  expect(
-    toggle.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
-  ).toBe("monitoring");
 });
 
 test("Failed stays unmasked while tasks run", async () => {
@@ -247,9 +246,9 @@ test("Failed stays unmasked while tasks run", async () => {
   const status = row.querySelector<HTMLElement>(".chat-status")!;
   expect(status.textContent).toMatch(/^Failed/);
   expect(status.textContent).not.toMatch(/Monitoring/);
-  const toggle = screen.getByRole("button", { name: /^Show Chat details/ });
+  const toggle = screen.getByRole("button", { name: /^Details/ });
   expect(toggle.getAttribute("aria-label")).toBe(
-    "Show Chat details. Failed · 2 background tasks still running",
+    "Details. Failed · 2 background tasks still running",
   );
   expect(
     toggle.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
@@ -258,9 +257,9 @@ test("Failed stays unmasked while tasks run", async () => {
 
 test("an interrupted Turn is not masked by its running tasks on the header toggle", async () => {
   await open(chatOf([shell, second], { activity: "interrupted" }));
-  const toggle = screen.getByRole("button", { name: /^Show Chat details/ });
+  const toggle = screen.getByRole("button", { name: /^Details/ });
   expect(toggle.getAttribute("aria-label")).toBe(
-    "Show Chat details. Interrupted · 2 background tasks still running",
+    "Details. Interrupted · 2 background tasks still running",
   );
   expect(
     toggle.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),

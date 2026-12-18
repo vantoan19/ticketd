@@ -15,21 +15,14 @@ import {
   type Ref,
 } from "react";
 import {
-  ArrowRight,
   ArrowUpRight,
   Check,
   ChevronDown,
   Copy,
-  Maximize2,
-  Minimize2,
   LoaderCircle,
-  PanelRight,
-  Search,
   Trash2,
   UserRound,
-  X,
 } from "lucide-react";
-import { cn } from "cn";
 import {
   Alert,
   AlertActions,
@@ -40,16 +33,22 @@ import { Button } from "@/components/ui/button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
 import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
-import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Appear, Presence } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
 import { type BesideTicketProps } from "@/features/chats/ChatArtifactInspector";
+import { ChatTabsPanel } from "@/features/chats/ChatTabsPanel";
 import type {
   InspectorComposerBridge,
   InspectorComposerBridgeStore,
 } from "@/features/chats/ChatFloatingComposer";
 import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
+import type { AgentTreeState } from "@/features/chats/SubAgentTree";
+import {
+  clampTabsPanelWidth,
+  isDetailsDockedPopover,
+  readTabsPanelWidth,
+} from "@/features/tabs/tabs-storage";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
 import { useSlowSave } from "@/features/chats/use-slow-save";
@@ -63,11 +62,7 @@ import {
   useChatSearch,
 } from "@/features/chats/use-chat-search";
 import { useChatFileDrop } from "@/features/chats/use-chat-file-drop";
-import {
-  ariaKeyShortcuts,
-  matchesShortcut,
-  shortcutLabel,
-} from "@/lib/shortcuts";
+import { matchesShortcut } from "@/lib/shortcuts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -107,9 +102,16 @@ import {
   BackgroundTasksContext,
   type BackgroundTasks,
 } from "./background-task-context";
-import { createChatFileTabs, type OpenChatFile } from "./chat-file-tabs";
+import {
+  createChatFileTabs,
+  focusChatFilePreview,
+  type OpenChatFile,
+} from "./chat-file-tabs";
 import { ChatBreadcrumbs } from "@/features/chats/ChatBreadcrumbs";
-import { ChatActionsMenu } from "@/features/chats/ChatActionsMenu";
+import {
+  ChatActionsMenu,
+  ChatPaneMenu,
+} from "@/features/chats/ChatActionsMenu";
 import { ChatFolderChoices } from "@/features/chats/ChatFolderChoices";
 import { ChatContext, ContextCount } from "@/features/chats/ChatContext";
 import { SubAgentHeaderContext } from "@/features/chats/SubAgentHeaderContext";
@@ -2011,7 +2013,6 @@ export function ChatDetail({
   returnLabel = "Chats",
   visible = true,
   besideTicket,
-  onToggleTicket,
   onInspectingChange,
   onNewChat,
 }: {
@@ -2052,12 +2053,11 @@ export function ChatDetail({
     () => (fileTabs ?? localFileTabs).forChat(id),
     [fileTabs, localFileTabs, id],
   );
-  const previewActive = useSyncExternalStore(
-    tabs.subscribe,
-    () => tabs.snapshot().active !== null,
-  );
-  const inspecting =
-    visible && (previewActive || Boolean(besideTicket?.reference));
+  const tabsSnapshot = useSyncExternalStore(tabs.subscribe, tabs.snapshot);
+  const previewActive = tabsSnapshot.active !== null;
+  const tabsPanelOpen =
+    visible && (tabsSnapshot.panelOpen || Boolean(besideTicket?.reference));
+  const inspecting = tabsPanelOpen;
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
   }, [inspecting, onInspectingChange]);
@@ -2099,15 +2099,44 @@ export function ChatDetail({
   );
   const sidebarId = useId();
   const layout = useRef<HTMLDivElement>(null);
-  const workspace = useRef<HTMLElement | null>(null);
+  const [layoutElement, setLayoutElement] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const [preferredPanelWidth, setPreferredPanelWidth] =
+    useState<number>(readTabsPanelWidth);
   const sidebarToggle = useRef<HTMLButtonElement>(null);
-  const [drawerHost, setDrawerHost] = useState<HTMLDivElement | null>(null);
   const connectLayout = useCallback((element: HTMLDivElement | null) => {
     layout.current = element;
-    workspace.current =
-      element?.closest<HTMLElement>(".plan-workspace") ?? element;
-    setDrawerHost(element);
+    setLayoutElement(element);
+    if (element) {
+      const measured = Math.round(
+        element.clientWidth || element.getBoundingClientRect().width,
+      );
+      setLayoutWidth(measured);
+    }
   }, []);
+  useLayoutEffect(() => {
+    if (!layoutElement) return;
+    const sync = (next?: number) => {
+      const measured = Math.round(
+        next ||
+          layoutElement.clientWidth ||
+          layoutElement.getBoundingClientRect().width,
+      );
+      setLayoutWidth((previous) =>
+        previous === measured ? previous : measured,
+      );
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      sync(entry?.contentRect.width);
+    });
+    observer.observe(layoutElement);
+    return () => observer.disconnect();
+  }, [layoutElement]);
   const fileOpener = useRef<{
     chatId: string;
     element?: HTMLElement;
@@ -2149,9 +2178,31 @@ export function ChatDetail({
     });
     return false;
   }, [id]);
+  const panelWidth = clampTabsPanelWidth(preferredPanelWidth, layoutWidth);
+  const detailsDocked = isDetailsDockedPopover(
+    layoutWidth,
+    tabsPanelOpen,
+    panelWidth,
+  );
   const [openedByDetails, setOpenedByDetails] = useState(false);
   if (!inspecting && openedByDetails) {
     setOpenedByDetails(false);
+  }
+  const [sidebarPreference, setSidebarPreference] = useState<boolean>();
+  const [dockedPreference, setDockedPreference] = useState<boolean>();
+  const [treeStateChatId, setTreeStateChatId] = useState(id);
+  const [treeState, setTreeState] = useState<AgentTreeState>(() => ({
+    filter: "all",
+    showEarlier: false,
+    earlierTasks: new Set(),
+  }));
+  if (treeStateChatId !== id) {
+    setTreeStateChatId(id);
+    setTreeState({
+      filter: "all",
+      showEarlier: false,
+      earlierTasks: new Set(),
+    });
   }
   const openPreview = useCallback<OpenChatFile>(
     (file, opener, messageFiles = []) => {
@@ -2171,41 +2222,77 @@ export function ChatDetail({
             taskId: file.taskId,
           }),
       };
+      const fromDetails = Boolean(
+        opener?.closest("[data-chat-sidebar], [data-details-popover]"),
+      );
       if (!opener?.closest(".chat-inspector")) {
-        setOpenedByDetails(Boolean(opener?.closest("[data-chat-sidebar]")));
+        setOpenedByDetails(fromDetails);
       }
       tabs.open(file, messageFiles);
+      if (
+        fromDetails &&
+        isDetailsDockedPopover(layoutWidth, true, panelWidth)
+      ) {
+        setDockedPreference(false);
+        if (detailsDocked) setSidebarPreference(false);
+        requestAnimationFrame(() =>
+          focusChatFilePreview(
+            layout.current?.querySelector<HTMLElement>(
+              "[data-chat-file-preview]",
+            ) ?? null,
+          ),
+        );
+      }
     },
-    [id, tabs],
+    [id, tabs, layoutWidth, panelWidth, detailsDocked],
   );
 
-  // The workspace width includes the Chats list; drawer switches below 840px
-  // (1080px less the 240px workspace rail) or below 820px (inspecting) / 688px (details).
-  const compactWorkspace = useNarrowPane(workspace, 840);
-  const compactChat = useNarrowPane(layout, inspecting ? 820 : 688);
   const compactLinks = useNarrowPane(layout, 561);
   const narrowLinksViewport = useNarrowLinksViewport();
   const showLinkedStrip = compactLinks || narrowLinksViewport;
-  const compact = compactWorkspace || compactChat;
-  const [sidebarPreference, setSidebarPreference] = useState<boolean>();
+  const compact = detailsDocked;
+  const [prevDetailsDocked, setPrevDetailsDocked] = useState(detailsDocked);
+  const [prevTabsPanelOpen, setPrevTabsPanelOpen] = useState(tabsPanelOpen);
+  const ticketRef = besideTicket?.reference;
+  const [prevTicketRef, setPrevTicketRef] = useState(ticketRef);
+  const tabsJustOpened = !prevTabsPanelOpen && tabsPanelOpen;
+  const ticketJustOpened = Boolean(ticketRef) && prevTicketRef !== ticketRef;
+  if (
+    prevDetailsDocked !== detailsDocked ||
+    prevTabsPanelOpen !== tabsPanelOpen ||
+    prevTicketRef !== ticketRef
+  ) {
+    setPrevDetailsDocked(detailsDocked);
+    setPrevTabsPanelOpen(tabsPanelOpen);
+    setPrevTicketRef(ticketRef);
+    if (!detailsDocked) {
+      setDockedPreference(undefined);
+    } else if (tabsJustOpened || ticketJustOpened) {
+      // Opening Tabs or a linked ticket must not ambush narrow layouts with a dialog.
+      setDockedPreference(false);
+    }
+  }
   const [knownAgents, setKnownAgents] = useState<ReadonlySet<string>>();
   if (!knownAgents && agents)
     setKnownAgents(new Set(agents.map((agent) => agent.id)));
   const startedHere = agents?.some(
     (agent) => knownAgents && !knownAgents.has(agent.id),
   );
-  const autoOpen = compact ? startedHere : branches.length > 0;
   const detailsOpen =
-    !beside && visible && Boolean(sidebarPreference ?? autoOpen);
-  const panelOpen = !beside && visible && (detailsOpen || inspecting);
+    !beside &&
+    visible &&
+    Boolean(
+      detailsDocked
+        ? (dockedPreference ?? sidebarPreference ?? startedHere)
+        : (sidebarPreference ?? branches.length > 0),
+    );
   const sidebarOpen = detailsOpen;
-  const drawerOpen = compact && panelOpen;
+  const drawerOpen = detailsOpen && detailsDocked;
   const [inspectorMaximized, setInspectorMaximized] = useState(false);
-  if (!inspecting && inspectorMaximized) {
+  if (!tabsPanelOpen && inspectorMaximized) {
     setInspectorMaximized(false);
   }
-  const maximized = visible && inspecting && !compact && inspectorMaximized;
-  const openedFromDetails = inspecting && openedByDetails;
+  const maximized = visible && tabsPanelOpen && inspectorMaximized;
   const pendingRestoreRef = useRef<"back" | "close" | null>(null);
   useLayoutEffect(() => {
     if (inspecting) return;
@@ -2254,12 +2341,13 @@ export function ChatDetail({
     pendingRestoreRef.current = null;
     restoreFileFocus();
   }, [id, compact, inspecting, restoreFileFocus]);
-  const toggleSignal = useMemo(
-    () => (chat && !panelOpen ? detailsSignal(chat, approvalCount) : null),
-    [chat, panelOpen, approvalCount],
+  const rawToggleSignal = useMemo(
+    () => (chat ? detailsSignal(chat, approvalCount) : null),
+    [chat, approvalCount],
   );
+  const toggleSignal = !detailsOpen ? rawToggleSignal : null;
   const anyNeedsAttention = Boolean(
-    !panelOpen &&
+    !detailsOpen &&
     chat &&
     (approvalCount > 0 ||
       toggleSignal?.signal === "attention" ||
@@ -2275,6 +2363,7 @@ export function ChatDetail({
       backgroundTasks?.some((task) => task.state === "failed")),
   );
   function closeSidebar() {
+    if (detailsDocked) setDockedPreference(false);
     setSidebarPreference(false);
     if (!compact) sidebarToggle.current?.focus({ preventScroll: true });
   }
@@ -2282,6 +2371,7 @@ export function ChatDetail({
     pendingRestoreRef.current = "back";
     setInspectorMaximized(false);
     setSidebarPreference(true);
+    setDockedPreference(true);
     setOpenedByDetails(false);
     tabs.select(null);
     besideTicket?.onClose("back");
@@ -2293,7 +2383,10 @@ export function ChatDetail({
         Boolean(document.activeElement?.closest("[data-chat-file-preview]")));
     pendingRestoreRef.current = shouldRestoreFile ? "close" : null;
     setInspectorMaximized(false);
-    if (hideSidebar) setSidebarPreference(false);
+    if (hideSidebar) {
+      if (detailsDocked) setDockedPreference(false);
+      else setSidebarPreference(false);
+    }
     setOpenedByDetails(false);
     tabs.select(null);
     besideTicket?.onClose("dismiss");
@@ -2323,43 +2416,12 @@ export function ChatDetail({
     chat && snapshot && current
       ? subAgentView(chat, snapshot.items, current.id, undefined, path)
       : undefined;
-  const compactHeader = showLinkedStrip;
-  const headerTicket =
-    !view && !compactHeader && onToggleTicket && chat?.retention !== "trashed"
-      ? (besideTicket?.reference ??
-        chat?.links.find((link) => link.kind === "ticket")?.reference)
-      : undefined;
-  const setTicketToggleRef = useCallback((button: HTMLButtonElement | null) => {
-    if (!button) return;
-    return () => {
-      if (document.activeElement !== button) return;
-      // The wide action unmounts when its compact linked-record control takes over.
-      queueMicrotask(() => {
-        if (button.isConnected || document.activeElement !== document.body)
-          return;
-        const chatLayout = layout.current;
-        const fallback =
-          chatLayout?.querySelector<HTMLElement>(
-            ".chat-linked [data-chat-ticket-link]",
-          ) ??
-          chatLayout?.querySelector<HTMLElement>(
-            ".chat-linked [data-context], [data-header-context]",
-          );
-        if (!fallback?.closest("[hidden], [inert]")) {
-          fallback?.focus({ preventScroll: true });
-        }
-      });
-    };
-  }, []);
-  const findInActions =
-    compactHeader && !view && chat && chat.retention !== "trashed";
-  const contextInStrip =
-    compactHeader &&
+  const headerWorking = Boolean(
     !view &&
     chat &&
-    chat.retention !== "trashed" &&
-    chat.links.length > 0;
-  const searchButton = useRef<HTMLButtonElement>(null);
+    (chat.activity === "working" || rawToggleSignal?.signal === "working"),
+  );
+  const compactHeader = showLinkedStrip;
   const main = useMemo(() => {
     if (!chat || !items) return undefined;
     // The transcript and Find share the active Main Chat's loaded turns.
@@ -2379,10 +2441,7 @@ export function ChatDetail({
   const closeFind = () => {
     searchClosedAt.current = performance.now();
     find.close(
-      searchButton.current ??
-        layout.current?.querySelector<HTMLButtonElement>(
-          "[data-chat-actions]",
-        ) ??
+      layout.current?.querySelector<HTMLButtonElement>("[data-chat-actions]") ??
         null,
     );
   };
@@ -2410,10 +2469,12 @@ export function ChatDetail({
       document.querySelector(LAYER)
     )
       return;
-    // Keep Artifact inspector (TextStage find / ticket preview) keyboard handling isolated from center Find in Chat.
+    // Keep Tabs panel (TextStage find / diff review) and Details popover keyboard handling isolated from center Find in Chat.
     if (
       event.target instanceof Element &&
-      event.target.closest("[data-chat-sidebar]")
+      event.target.closest(
+        "[data-chat-sidebar], [data-tabs-panel], [data-details-popover]",
+      )
     ) {
       return;
     }
@@ -2468,24 +2529,23 @@ export function ChatDetail({
     setSelected(agent);
   }
   const parent = path.at(-2)?.id ?? null;
-  // When a linked ticket is open in window history, only maximized inspector intercepts closeBackLayer so Back/Forward owns the ticket step.
+  // When a linked ticket is open in window history, only maximized Tabs panel intercepts closeBackLayer so Back/Forward owns the ticket step.
   useBackLayer(
     besideContext
       ? !beside && visible && maximized
-      : drawerOpen || (visible && (inspecting || Boolean(current))),
+      : visible && (maximized || drawerOpen || Boolean(current)),
     () => {
-      if (drawerOpen) {
-        if (inspecting && openedFromDetails) backToDetails();
-        else if (inspecting) closeInspector(true);
-        else closeSidebar();
-      } else if (maximized) setInspectorMaximized(false);
-      else if (inspecting) {
-        if (openedFromDetails) backToDetails();
-        else closeInspector(false);
-      } else goToAncestor(parent);
+      if (maximized) {
+        if (dispatchInspectorEscape(layout.current)) return;
+        setInspectorMaximized(false);
+      } else if (drawerOpen) {
+        closeSidebar();
+      } else {
+        goToAncestor(parent);
+      }
     },
   );
-  // In WebKit/WKWebView clicking an inspector button leaves focus on document.body; handle unfocused Escape locally without stealing focus from inputs outside .chat-layout.
+  // In WebKit/WKWebView clicking a Tabs panel control can leave focus on document.body; handle unfocused Escape to restore expanded panel cleanly.
   const handleWindowInspectorEscape = useEffectEvent(
     (event: globalThis.KeyboardEvent) => {
       if (
@@ -2505,21 +2565,13 @@ export function ChatDetail({
       if (maximized) {
         if (dispatchInspectorEscape(layout.current)) return;
         setInspectorMaximized(false);
-        return;
-      }
-      if (inspecting) {
-        if (dispatchInspectorEscape(layout.current)) return;
-        if (find.search) {
-          closeFind();
-          return;
-        }
-        if (openedFromDetails) backToDetails();
-        else closeInspector(false);
+      } else if (find.search !== null) {
+        closeFind();
       }
     },
   );
   const windowInspectorEscapeActive =
-    visible && !beside && !drawerOpen && (maximized || inspecting);
+    visible && !beside && (maximized || find.search !== null);
   useEffect(() => {
     if (!windowInspectorEscapeActive) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) =>
@@ -2606,6 +2658,20 @@ export function ChatDetail({
                   {chat?.title ?? (title || "Chat")}
                 </h2>
               </Tooltip>
+              {headerWorking && (
+                <span
+                  className="chat-head-status"
+                  role="status"
+                  data-working=""
+                >
+                  <LoaderCircle
+                    size={12}
+                    className="chat-spin"
+                    aria-hidden="true"
+                  />
+                  <span>Working</span>
+                </span>
+              )}
               {/* A slow history save, beside the title where nothing moves;
                 quick saves never show. */}
               <Presence>
@@ -2644,43 +2710,6 @@ export function ChatDetail({
               }
             />
           )}
-          {headerTicket && onToggleTicket && (
-            <button
-              ref={setTicketToggleRef}
-              type="button"
-              className="chat-beside-ticket-toggle"
-              data-chat-ticket-toggle={headerTicket}
-              data-beside-open={besideTicket ? "" : undefined}
-              aria-label={"Open " + headerTicket}
-              aria-pressed={besideTicket?.reference !== undefined}
-              onClick={() => onToggleTicket(headerTicket)}
-            >
-              {headerTicket}
-              {!besideTicket && <ArrowRight aria-hidden />}
-            </button>
-          )}
-          {!view && chat && !contextInStrip && (
-            <ChatContext
-              chat={chat}
-              asOf={lastAsk(snapshot?.items ?? [])}
-              onFailure={setFailure}
-              compact={showLinkedStrip}
-              ticketShown={headerTicket}
-            />
-          )}
-          {snapshot && !findInActions && (
-            <IconButton
-              ref={searchButton}
-              label="Find in Chat"
-              shortcut={shortcutLabel("chat-find")}
-              aria-keyshortcuts={ariaKeyShortcuts("chat-find")}
-              aria-expanded={canFind && find.search !== null}
-              disabled={!canFind}
-              onClick={find.open}
-            >
-              <Search aria-hidden />
-            </IconButton>
-          )}
           {/* Bringing a Chat back is the pane's one primary, archived or
             trashed alike (CH-07). */}
           {!view && chat?.retention === "archived" && (
@@ -2703,130 +2732,121 @@ export function ChatDetail({
               Restore
             </Button>
           )}
-          {!view && chat && chat.retention !== "trashed" && (
+          {!view && chat ? (
             <>
               <ChatActionsMenu
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
-                onLink={() => setLinking(true)}
-                {...(findInActions && canFind && { onFind: find.open })}
+                {...(chat.retention !== "trashed" && {
+                  onLink: () => setLinking(true),
+                })}
+                {...(canFind && { onFind: find.open })}
+                {...(!beside && {
+                  expanded,
+                  single,
+                  onExpand,
+                  onReturn,
+                  onClose,
+                })}
               />
-              <LinkPicker
-                linked={chat.links}
-                anchorClassName="chat-link-anchor"
-                open={linking}
-                onOpenChange={setLinking}
-                onPick={(record) =>
-                  retain(`link ${record.title}`, () =>
-                    client.addLink(id, { kind: record.kind, id: record.id }),
-                  )
-                }
-              />
+              {chat.retention !== "trashed" && (
+                <LinkPicker
+                  linked={chat.links}
+                  anchorClassName="chat-link-anchor"
+                  open={linking}
+                  onOpenChange={setLinking}
+                  onPick={(record) =>
+                    retain(`link ${record.title}`, () =>
+                      client.addLink(id, { kind: record.kind, id: record.id }),
+                    )
+                  }
+                />
+              )}
             </>
+          ) : (
+            <ChatPaneMenu
+              {...(canFind && { onFind: find.open })}
+              {...(!beside && {
+                expanded,
+                single,
+                onExpand,
+                onReturn,
+                onClose,
+              })}
+            />
           )}
           {!beside && snapshot && (
-            <Tooltip
-              content={
-                panelOpen
-                  ? "Hide Chat details"
-                  : toggleSignal
-                    ? anyNeedsAttention && toggleSignal.signal !== "attention"
-                      ? `${toggleSignal.words} · Needs attention`
-                      : toggleSignal.words
-                    : anyNeedsAttention
-                      ? approvalCount > 0
-                        ? "Show Chat details · Approval needed"
-                        : "Show Chat details · Needs attention"
-                      : "Show Chat details"
-              }
-            >
-              <Button
-                ref={sidebarToggle}
-                data-details-toggle=""
-                variant={
-                  compactHeader ||
-                  panelOpen ||
-                  !(toggleSignal || agents?.length)
-                    ? "ghost"
-                    : "outline"
-                }
-                size={
-                  compactHeader ||
-                  panelOpen ||
-                  !(toggleSignal || agents?.length)
-                    ? "icon-sm"
-                    : "compact"
-                }
-                aria-label={
-                  panelOpen
+            <>
+              <Tooltip
+                content={
+                  detailsOpen
                     ? "Hide Chat details"
                     : toggleSignal
-                      ? `Show Chat details. ${
-                          anyNeedsAttention &&
-                          toggleSignal.signal !== "attention"
-                            ? `${toggleSignal.words}, needs attention`
-                            : toggleSignal.words
-                        }`
+                      ? anyNeedsAttention && toggleSignal.signal !== "attention"
+                        ? `${toggleSignal.words} · Needs attention`
+                        : toggleSignal.words
                       : anyNeedsAttention
-                        ? `Show Chat details, ${
-                            approvalCount > 0
-                              ? "approval needed"
-                              : "needs attention"
-                          }`
+                        ? approvalCount > 0
+                          ? "Details · Approval needed"
+                          : "Details · Needs attention"
                         : "Show Chat details"
                 }
-                aria-controls={panelOpen ? sidebarId : undefined}
-                aria-expanded={panelOpen}
-                onClick={() => {
-                  if (inspecting) closeInspector();
-                  else setSidebarPreference(!detailsOpen);
-                }}
               >
-                {toggleSignal?.signal === "working" &&
-                  !anyNeedsAttention &&
-                  !compactHeader && (
-                    <LoaderCircle className="chat-spin" aria-hidden />
-                  )}
-                {toggleSignal?.signal === "monitoring" &&
-                  !anyNeedsAttention && (
-                    <StatusDot tone="monitoring" size={8} />
-                  )}
-                {anyNeedsAttention && <StatusDot tone="attention" size={6} />}
-                <PanelRight aria-hidden />
-                {!compactHeader &&
-                  Boolean(toggleSignal || agents?.length) &&
-                  !panelOpen && (
-                    <span
-                      data-details-count=""
-                      className={cn(
-                        "text-xs tabular-nums",
-                        toggleSignal && "font-mono",
-                      )}
-                      aria-hidden
-                    >
-                      {toggleSignal?.count ?? agents?.length}
-                    </span>
-                  )}
-              </Button>
-            </Tooltip>
-          )}
-          {!beside &&
-            (expanded ? (
-              <IconButton label="Show beside the list" onClick={onReturn}>
-                <Minimize2 aria-hidden />
-              </IconButton>
-            ) : (
-              !single && (
-                <IconButton label="Expand Chat" onClick={onExpand}>
-                  <Maximize2 aria-hidden />
-                </IconButton>
-              )
-            ))}
-          {!beside && (!view || !compactHeader) && (
-            <IconButton data-chat-close="" label="Close Chat" onClick={onClose}>
-              <X aria-hidden />
-            </IconButton>
+                <Button
+                  ref={sidebarToggle}
+                  data-details-toggle=""
+                  variant={detailsOpen ? "secondary" : "ghost"}
+                  size="compact"
+                  aria-label={
+                    detailsOpen
+                      ? "Details"
+                      : toggleSignal
+                        ? `Details. ${
+                            anyNeedsAttention &&
+                            toggleSignal.signal !== "attention"
+                              ? `${toggleSignal.words}, needs attention`
+                              : toggleSignal.words
+                          }`
+                        : anyNeedsAttention
+                          ? `Details, ${
+                              approvalCount > 0
+                                ? "approval needed"
+                                : "needs attention"
+                            }`
+                          : "Details"
+                  }
+                  aria-pressed={detailsOpen}
+                  aria-controls={detailsOpen ? sidebarId : undefined}
+                  aria-expanded={detailsOpen}
+                  onClick={() =>
+                    detailsDocked
+                      ? setDockedPreference(!detailsOpen)
+                      : setSidebarPreference(!detailsOpen)
+                  }
+                >
+                  {anyNeedsAttention && <StatusDot tone="attention" size={6} />}
+                  <span>Details</span>
+                </Button>
+              </Tooltip>
+              <Tooltip content={tabsPanelOpen ? "Hide Tabs" : "Show Tabs"}>
+                <Button
+                  data-tabs-toggle=""
+                  variant={tabsPanelOpen ? "secondary" : "ghost"}
+                  size="compact"
+                  aria-pressed={tabsPanelOpen}
+                  aria-expanded={tabsPanelOpen}
+                  onClick={() => {
+                    if (besideTicket && tabsPanelOpen) {
+                      besideTicket.onClose("dismiss");
+                    }
+                    tabs.togglePanel();
+                  }}
+                >
+                  <span>Tabs</span>
+                </Button>
+              </Tooltip>
+            </>
           )}
         </div>
         {failure && (
@@ -2927,6 +2947,37 @@ export function ChatDetail({
           Drop files to attach
         </div>
       )}
+      {snapshot && !beside && detailsOpen && detailsDocked && (
+        <RightChatSidebar
+          id={sidebarId}
+          snapshot={snapshot}
+          tabStore={tabs}
+          onPreview={openPreview}
+          branches={branches}
+          selected={from}
+          select={(agent) => {
+            if (agent === null) goToAncestor(null);
+            else showSubAgent(agent, `tree:${agent}`);
+            closeSidebar();
+          }}
+          open
+          detailsMode="popover"
+          beside={beside || Boolean(besideTicket?.reference)}
+          inspecting={false}
+          openedFromDetails={false}
+          compact
+          maximized={false}
+          drawerHost={null}
+          returnFocus={sidebarToggle}
+          close={closeSidebar}
+          onTicketFromDetails={() => setDockedPreference(false)}
+          onBackToDetails={backToDetails}
+          onToggleMaximize={() => setInspectorMaximized((current) => !current)}
+          onCloseInspector={() => closeInspector(true)}
+          treeState={treeState}
+          onTreeStateChange={setTreeState}
+        />
+      )}
     </section>
   );
   const body = (
@@ -2939,21 +2990,42 @@ export function ChatDetail({
           id={sidebarId}
           snapshot={snapshot}
           tabStore={tabs}
-          besideTicket={besideTicket}
           onPreview={openPreview}
           branches={branches}
           selected={from}
           select={(agent) => {
             if (agent === null) goToAncestor(null);
             else showSubAgent(agent, `tree:${agent}`);
-            if (compact) closeSidebar();
           }}
-          open={panelOpen}
+          open={detailsOpen && !detailsDocked}
+          detailsMode="column"
           beside={beside || Boolean(besideTicket?.reference)}
-          inspecting={inspecting}
-          openedFromDetails={openedFromDetails}
-          compact={compact}
-          maximized={maximized}
+          inspecting={false}
+          openedFromDetails={false}
+          compact={false}
+          maximized={false}
+          drawerHost={null}
+          returnFocus={sidebarToggle}
+          close={closeSidebar}
+          onTicketFromDetails={() => setDockedPreference(false)}
+          onBackToDetails={backToDetails}
+          onToggleMaximize={() => setInspectorMaximized((current) => !current)}
+          onCloseInspector={() => closeInspector(true)}
+          treeState={treeState}
+          onTreeStateChange={setTreeState}
+        />
+      )}
+      {snapshot && !beside && (
+        <ChatTabsPanel
+          open={tabsPanelOpen}
+          snapshot={snapshot}
+          store={tabs}
+          width={panelWidth}
+          canvasWidth={layoutWidth}
+          expanded={maximized}
+          onWidthChange={setPreferredPanelWidth}
+          onToggleExpand={() => setInspectorMaximized((current) => !current)}
+          besideTicket={besideTicket}
           allowFloatingComposer={
             !view &&
             Boolean(chat?.has_composer) &&
@@ -2965,13 +3037,6 @@ export function ChatDetail({
             chat?.retention !== "trashed"
           }
           composerBridge={composerBridge.store}
-          drawerHost={compact ? drawerHost : null}
-          returnFocus={sidebarToggle}
-          close={closeSidebar}
-          onTicketFromDetails={() => setOpenedByDetails(true)}
-          onBackToDetails={backToDetails}
-          onToggleMaximize={() => setInspectorMaximized((current) => !current)}
-          onCloseInspector={() => closeInspector(true)}
         />
       )}
     </>
@@ -2984,13 +3049,12 @@ export function ChatDetail({
       {...drop.props}
       onKeyDownCapture={searchKey}
       onKeyDown={
-        !beside && !drawerOpen && (view || inspecting || maximized)
+        !beside && !drawerOpen && (view || maximized)
           ? (event) => {
               if (
                 event.key === "Escape" &&
                 (event.defaultPrevented ||
-                  ((maximized || inspecting) &&
-                    isInspectorEditableTarget(event.target)))
+                  (maximized && isInspectorEditableTarget(event.target)))
               ) {
                 return;
               }
@@ -3007,24 +3071,6 @@ export function ChatDetail({
                   }
                   setInspectorMaximized(false);
                 }
-                return;
-              }
-              if (inspecting) {
-                backKey(event, () => {
-                  if (
-                    event.key === "Escape" &&
-                    dispatchInspectorEscape(layout.current)
-                  ) {
-                    return;
-                  }
-                  if (event.key !== "Escape" && view) {
-                    goToAncestor(parent);
-                  } else if (openedFromDetails) {
-                    backToDetails();
-                  } else {
-                    closeInspector(false);
-                  }
-                });
                 return;
               }
               backKey(event, () =>

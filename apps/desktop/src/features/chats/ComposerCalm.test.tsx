@@ -255,9 +255,11 @@ test("PlanPill, SubAgentStrip, and BackgroundTaskPill sit in one borderless .cha
     },
   });
   const hideDetails = screen.queryAllByRole("button", {
-    name: /^Hide Chat details/,
+    name: /^Details/,
   })[0];
-  if (hideDetails) fireEvent.click(hideDetails);
+  if (hideDetails?.getAttribute("aria-pressed") === "true") {
+    fireEvent.click(hideDetails);
+  }
   const tray = document.querySelector<HTMLElement>(".chat-tray")!;
   const form = tray.querySelector<HTMLFormElement>("form.chat-composer")!;
   const whisper = tray.querySelector<HTMLElement>(".chat-tray-whisper")!;

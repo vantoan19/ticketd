@@ -537,10 +537,9 @@ export function ChatsView({
   const now = useNow();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
-  const autoCollapseNarrow = useNarrowPane(workspaceRef, 1200);
   const [inspecting, setInspecting] = useState(false);
   const effectiveInspecting = open?.kind === "chat" && inspecting;
-  const shouldAutoCollapse = effectiveInspecting && autoCollapseNarrow;
+  const shouldAutoCollapse = effectiveInspecting;
   const [inspectCollapseOverride, setInspectCollapseOverride] = useState<
     boolean | null
   >(null);

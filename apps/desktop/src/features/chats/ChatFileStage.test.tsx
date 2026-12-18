@@ -46,7 +46,7 @@ test("sent HTML opens as a static sandboxed snapshot and can be exported", async
     .fn<ChatClient["exportAttachment"]>()
     .mockResolvedValue(undefined);
   show(
-    { key: "1", kind: "sent", title: file.name, file },
+    { key: "1", kind: "sent", title: file.name, file, preview: false },
     { attachmentPreview, exportAttachment },
   );
   const report = await screen.findByLabelText("Report: report.html");
@@ -90,6 +90,7 @@ test("a changed file displays an in-app unified diff with external open secondar
       title: "app.ts",
       path: "src/app.ts",
       toolId: "tool-edit",
+      preview: false,
     },
     { fileDiff, openFile },
   );
@@ -134,6 +135,7 @@ test("reports a failed full command-output read and retries it", async () => {
       title: "Build output",
       toolId: "tool-run",
       output: { command: "npm run build", text: "last line", wrap: false },
+      preview: false,
     },
     { stepOutput },
   );
@@ -188,6 +190,7 @@ test("marks and scrolls to target diff line across hunks and re-scrolls on repea
           path: "src/app.ts",
           line: 11,
           jumpId: 1,
+          preview: false,
         }}
       />
     </ChatClientContext>,
@@ -231,6 +234,7 @@ test("marks and scrolls to target diff line across hunks and re-scrolls on repea
           path: "src/app.ts",
           line: 20,
           jumpId: 2,
+          preview: false,
         }}
       />
     </ChatClientContext>,
@@ -277,6 +281,7 @@ test("falls back to oldLine when targetLine only exists on a removed line", asyn
           path: "src/old.ts",
           line: 6,
           jumpId: 1,
+          preview: false,
         }}
       />
     </ChatClientContext>,
@@ -329,6 +334,7 @@ test("the inspector diff shows line numbers and keeps added and removed lines se
       kind: "diff",
       title: "storage.rs",
       path: "src/storage.rs",
+      preview: false,
     },
     { fileDiff },
   );
@@ -428,6 +434,7 @@ test("InlineDiffView supports one-click Quote in composer without typing a comme
             kind: "diff",
             title: "app.ts",
             path: "src/app.ts",
+            preview: false,
           }}
         />
       </ChatClientContext>
@@ -495,6 +502,7 @@ test("DiffStage re-fetches fileDiff immediately when a git commit is recorded", 
           kind: "diff",
           title: "app.ts",
           path: "src/app.ts",
+          preview: false,
         }}
       />
     </ChatClientContext>,
