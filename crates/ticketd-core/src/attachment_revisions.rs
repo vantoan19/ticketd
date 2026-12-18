@@ -374,20 +374,6 @@ fn keep_revision(
 }
 
 impl Workspace {
-    /// Recover pending uploads outside `read_scope` only when `id` is not yet recorded,
-    /// avoiding full-folder scans on recorded files while keeping `read_scope` read-only.
-    fn recover_uploads_if_unrecorded(&self, id: &str) -> Result<(), Error> {
-        let recorded: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
-            [id],
-            |row| row.get(0),
-        )?;
-        if !recorded {
-            self.recover_uploads()?;
-        }
-        Ok(())
-    }
-
     /// Resolve a viewer byte target against the file's recorded history.
     pub(crate) fn attachment_content(&self, id: &str) -> Result<Attachment, Error> {
         if id.starts_with("ticketd://attachment/") {
@@ -400,7 +386,7 @@ impl Workspace {
     }
 
     pub fn attachment_history(&self, id: &str) -> Result<Vec<AttachmentRevision>, Error> {
-        self.recover_uploads_if_unrecorded(id)?;
+        self.prepare_known_file(id)?;
         self.read(|_| {
             let file = attachments::read_attachment(&self.connection, id)?;
             let mut history = merge::visible_history(&self.connection, &file)?;
@@ -443,7 +429,7 @@ impl Workspace {
         id: &str,
         revision_id: &str,
     ) -> Result<Attachment, Error> {
-        self.recover_uploads_if_unrecorded(id)?;
+        self.prepare_known_file(id)?;
         self.read(|_| {
             let file = attachments::read_attachment(&self.connection, id)?;
             let revision = history(&self.connection, &file)?

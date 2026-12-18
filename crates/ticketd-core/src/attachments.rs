@@ -394,7 +394,7 @@ impl Workspace {
             attachment: attachment.clone(),
             origin: Some(origin),
         };
-        let mut manifest = File::create(staged.path().join(".ticketd-upload.json"))?;
+        let mut manifest = File::create(staged.path().join(UPLOAD_MANIFEST))?;
         manifest.write_all(&serde_json::to_vec(&completed)?)?;
         manifest.sync_all()?;
         drop(manifest);
@@ -456,28 +456,64 @@ impl Workspace {
         for entry in fs::read_dir(root)? {
             let entry = entry?;
             // Incomplete staging directories have no published identity.
-            if Uuid::parse_str(&entry.file_name().to_string_lossy()).is_err() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if Uuid::parse_str(&name).is_err() {
                 continue;
             }
-            let recorded: bool = self.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
-                [entry.file_name().to_string_lossy().as_ref()],
-                |r| r.get(0),
-            )?;
-            if recorded {
-                continue;
-            }
-            let manifest = entry.path().join(".ticketd-upload.json");
-            let completed: CompletedUpload = serde_json::from_slice(&fs::read(manifest)?)?;
-            if completed.attachment.id != entry.file_name().to_string_lossy() {
-                return Err(Error::Attachment("upload recovery identity does not match its directory; preserve the snapshot and repair its recovery record".into()));
-            }
-            match self.record_completed_upload(&completed) {
-                Ok(()) | Err(Error::RequestConflict(_)) => {}
-                Err(error) => return Err(error),
-            }
+            self.recover_upload_locked(root, &name)?;
         }
         Ok(())
+    }
+
+    /// Registers one published upload directory if SQLite does not know it yet. The caller
+    /// holds the upload lock. A damaged manifest is an error and its bytes stay untouched.
+    fn recover_upload_locked(&self, root: &Path, name: &str) -> Result<(), Error> {
+        if self.attachment_registered(name)? {
+            return Ok(());
+        }
+        let manifest = root.join(name).join(UPLOAD_MANIFEST);
+        let completed: CompletedUpload = serde_json::from_slice(&fs::read(manifest)?)?;
+        if completed.attachment.id != name {
+            return Err(Error::Attachment("upload recovery identity does not match its directory; preserve the snapshot and repair its recovery record".into()));
+        }
+        match self.record_completed_upload(&completed) {
+            Ok(()) | Err(Error::RequestConflict(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn attachment_registered(&self, id: &str) -> Result<bool, Error> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The one rule for a caller that already holds a File ID (history, revision access,
+    /// plain lookup). A registered ID needs nothing. Inside a read snapshot nothing is
+    /// locked or written. Otherwise only that ID's published directory is recovered, so an
+    /// unrelated damaged upload cannot block it.
+    pub(crate) fn prepare_known_file(&self, id: &str) -> Result<(), Error> {
+        if self.attachment_registered(id)? {
+            return Ok(());
+        }
+        // Only a canonical upload directory name can name a published upload.
+        match Uuid::parse_str(id) {
+            Ok(parsed) if parsed.hyphenated().to_string() == id => {}
+            _ => return Ok(()),
+        }
+        let root = self.attachment_directory()?;
+        if !root.join(id).is_dir() {
+            return Ok(());
+        }
+        if !self.connection.is_autocommit() {
+            return Err(Error::Attachment(format!(
+                "'{id}' is a completed upload that is not registered yet, and a readonly snapshot cannot register it; read it outside this snapshot to recover it"
+            )));
+        }
+        let _lock = lock_uploads(&root)?;
+        self.recover_upload_locked(&root, id)
     }
 
     pub(crate) fn recover_uploads(&self) -> Result<(), Error> {
@@ -513,7 +549,7 @@ impl Workspace {
     }
 
     pub fn attachment(&self, id: &str) -> Result<Attachment, Error> {
-        self.recover_uploads()?;
+        self.prepare_known_file(id)?;
         read_attachment(&self.connection, id)
     }
 
@@ -898,6 +934,8 @@ pub(crate) fn replay_attachment(
     file.uploaded_copy = current.uploaded_copy;
     Ok(file)
 }
+
+const UPLOAD_MANIFEST: &str = ".ticketd-upload.json";
 
 pub(crate) const ATTACHMENT_COLUMNS: &str =
     "a.id, a.display_name, a.original_filename, a.size_bytes, a.locator, a.kind, a.quarantined,
