@@ -195,7 +195,9 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
 
   const applyFills = (fills: readonly Fill[]) => {
     for (const fill of fills) {
-      client.setQueryData(fill.key, (cached: unknown) => fill.apply(cached));
+      const apply = (cached: unknown) => fill.apply(cached);
+      if (fill.partial) client.setQueriesData({ queryKey: fill.key }, apply);
+      else client.setQueryData(fill.key, apply);
     }
   };
 
