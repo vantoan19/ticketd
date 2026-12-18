@@ -59,6 +59,13 @@ export const SETTINGS_SECTIONS = [
     job: "What reaches your Inbox, and when ticketd notifies you.",
   },
   {
+    id: "terminal",
+    label: "Terminal",
+    group: "Preferences",
+    icon: Terminal,
+    job: "Choose where a shell starts when the Chat, ticket or Plan has no folder on this computer.",
+  },
+  {
     id: "browser",
     label: "Browser",
     group: "Preferences",

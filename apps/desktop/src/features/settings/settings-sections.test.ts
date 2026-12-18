@@ -11,6 +11,7 @@ test("the pages are the decided ones, each with a job line of its own", () => {
     "setup",
     "appearance",
     "attention",
+    "terminal",
     "browser",
     "quick-capture",
     "workspace-sync",
@@ -140,4 +141,17 @@ test("Browser falls back to Appearance when unsupported on Linux", () => {
       browserSupported: false,
     }),
   ).toBe("appearance");
+});
+
+test("Terminal stays available on Linux when Browser is unsupported", () => {
+  expect(resolveSettingsPage("terminal", { browserSupported: false })).toBe(
+    "terminal",
+  );
+  expect(
+    initialSettingsPage({
+      setupPending: false,
+      last: "terminal",
+      browserSupported: false,
+    }),
+  ).toBe("terminal");
 });
