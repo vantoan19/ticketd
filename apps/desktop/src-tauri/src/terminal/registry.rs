@@ -270,6 +270,14 @@ struct LivePty {
 }
 
 impl LivePty {
+    fn worktree_marker_id(&self) -> Option<Uuid> {
+        self.worktree_claim
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|claim| claim.marker.as_ref().map(ManagedWorktreeChild::marker_id))
+    }
+
     fn release_worktree_claim(&self) {
         let mut guard = self
             .worktree_claim
@@ -337,6 +345,7 @@ struct CoordinatorState {
     next_id: u64,
     inflight_spawns: HashMap<u64, InflightSpawn>,
     closing_folders: HashMap<u64, PathBuf>,
+    removing_folders: HashMap<u64, PathBuf>,
     closing_owners: HashMap<u64, MainObjectOwner>,
 }
 
@@ -396,6 +405,26 @@ impl Drop for FolderTeardownGuard {
     }
 }
 
+/// Active per-worktree barrier that rejects new terminal spawns into the
+/// worktree while running terminals are stopped and `git worktree remove` runs.
+pub struct WorktreeRemovalBarrier {
+    id: u64,
+    coordinator: Coordinator,
+}
+
+impl Drop for WorktreeRemovalBarrier {
+    fn drop(&mut self) {
+        let mut state = self
+            .coordinator
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.removing_folders.remove(&self.id);
+        drop(state);
+        self.coordinator.notify.notify_waiters();
+    }
+}
+
 struct OwnerTeardownGuard {
     id: u64,
     coordinator: Coordinator,
@@ -440,11 +469,24 @@ impl Coordinator {
         }
     }
 
-    async fn wait_for_folder_gate(&self, guard: &SpawnGuard, folder: &Path) {
+    async fn wait_for_folder_gate(
+        &self,
+        guard: &SpawnGuard,
+        folder: &Path,
+    ) -> Result<(), BridgeFailure> {
         loop {
             let notified = self.notify.notified();
             {
                 let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                if state
+                    .removing_folders
+                    .values()
+                    .any(|removing| folder.starts_with(removing))
+                {
+                    return Err(BridgeFailure::plain(
+                        "This worktree is being removed. Try again, or pick another folder.",
+                    ));
+                }
                 let owner_blocked = state
                     .inflight_spawns
                     .get(&guard.id)
@@ -457,7 +499,35 @@ impl Coordinator {
                     if let Some(entry) = state.inflight_spawns.get_mut(&guard.id) {
                         entry.folder = Some(folder.to_path_buf());
                     }
-                    return;
+                    return Ok(());
+                }
+            }
+            notified.await;
+        }
+    }
+
+    async fn begin_worktree_removal(&self, folder: PathBuf) -> WorktreeRemovalBarrier {
+        let id = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.next_id = state.next_id.saturating_add(1);
+            let id = state.next_id;
+            state.removing_folders.insert(id, folder.clone());
+            id
+        };
+        let barrier = WorktreeRemovalBarrier {
+            id,
+            coordinator: self.clone(),
+        };
+        loop {
+            let notified = self.notify.notified();
+            {
+                let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let busy = state
+                    .inflight_spawns
+                    .values()
+                    .any(|spawn| spawn.folder.as_ref().is_none_or(|f| f.starts_with(&folder)));
+                if !busy {
+                    return barrier;
                 }
             }
             notified.await;
@@ -580,7 +650,7 @@ impl TerminalRegistry {
         let canonical_target = canonicalize_best_effort(Path::new(&resolved.folder));
         self.coordinator
             .wait_for_folder_gate(&spawn_guard, &canonical_target)
-            .await;
+            .await?;
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(BridgeFailure::plain("ticketd is shutting down."));
         }
@@ -757,7 +827,7 @@ impl TerminalRegistry {
         let spawn_guard = self.coordinator.begin_owner_spawn(&owner).await;
         self.coordinator
             .wait_for_folder_gate(&spawn_guard, &canonical_folder)
-            .await;
+            .await?;
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(BridgeFailure::plain("ticketd is shutting down."));
         }
@@ -895,23 +965,56 @@ impl TerminalRegistry {
     }
 
     pub fn running_in_folder(&self, folder: &str) -> Vec<TerminalInfo> {
+        self.running_in_folder_with_markers(folder).0
+    }
+
+    pub fn running_in_folder_with_markers(&self, folder: &str) -> (Vec<TerminalInfo>, Vec<Uuid>) {
         let target = canonicalize_best_effort(Path::new(folder));
         let raw_target = strip_windows_verbatim_prefix(PathBuf::from(folder));
         let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut items: Vec<TerminalInfo> = sessions
-            .values()
-            .filter_map(|session| {
-                let inner = session.inner.lock().unwrap_or_else(PoisonError::into_inner);
-                if inner.status != TerminalStatus::Running {
-                    return None;
-                }
-                let matches = inner.canonical_folder.starts_with(&target)
-                    || Path::new(&inner.folder).starts_with(&raw_target);
-                matches.then(|| inner.info())
-            })
-            .collect();
+        let mut items = Vec::new();
+        let mut marker_ids = Vec::new();
+        for session in sessions.values() {
+            let inner = session.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            let matches = inner.canonical_folder.starts_with(&target)
+                || Path::new(&inner.folder).starts_with(&raw_target);
+            if !matches {
+                continue;
+            }
+            if let Some(marker_id) = inner.live.worktree_marker_id() {
+                marker_ids.push(marker_id);
+            }
+            if inner.status == TerminalStatus::Running {
+                items.push(inner.info());
+            }
+        }
         items.sort_by_key(|info| info.order);
-        items
+        (items, marker_ids)
+    }
+
+    pub async fn begin_worktree_removal(&self, folder: &str) -> WorktreeRemovalBarrier {
+        let target = canonicalize_best_effort(Path::new(folder));
+        self.coordinator.begin_worktree_removal(target).await
+    }
+
+    pub async fn stop_terminals_in_folder_during_removal(
+        &self,
+        folder: &str,
+        _barrier: &WorktreeRemovalBarrier,
+    ) -> Result<usize, BridgeFailure> {
+        let target = canonicalize_best_effort(Path::new(folder));
+        let raw_target = strip_windows_verbatim_prefix(PathBuf::from(folder));
+        let removed = self.remove_sessions_in_folder(&target, &raw_target)?;
+        let count = removed.len();
+        for session in &removed {
+            stop_and_wait_session(session).await;
+        }
+        tracing::info!(
+            closed_count = count,
+            folder = %ticketd_diagnostics::display_path(&target),
+            "closed terminal sessions for worktree removal"
+        );
+        Ok(count)
     }
 
     pub async fn close_terminals_in_folder(&self, folder: &str) -> Result<usize, BridgeFailure> {
@@ -927,25 +1030,7 @@ impl TerminalRegistry {
         let raw_target = strip_windows_verbatim_prefix(PathBuf::from(folder));
         let guard = self.coordinator.begin_folder_teardown(target.clone()).await;
 
-        let removed: Vec<Arc<TerminalSession>> = {
-            let mut sessions = self
-                .sessions
-                .lock()
-                .map_err(|_| BridgeFailure::plain("Terminal registry state was poisoned"))?;
-            let matching: Vec<String> = sessions
-                .iter()
-                .filter_map(|(id, session)| {
-                    let inner = session.inner.lock().unwrap_or_else(PoisonError::into_inner);
-                    let matches = inner.canonical_folder.starts_with(&target)
-                        || Path::new(&inner.folder).starts_with(&raw_target);
-                    matches.then(|| id.clone())
-                })
-                .collect();
-            matching
-                .into_iter()
-                .filter_map(|id| sessions.remove(&id))
-                .collect()
-        };
+        let removed = self.remove_sessions_in_folder(&target, &raw_target)?;
         let count = removed.len();
         for session in &removed {
             stop_and_wait_session(session).await;
@@ -956,6 +1041,30 @@ impl TerminalRegistry {
             "closed terminal sessions inside folder"
         );
         Ok((count, guard))
+    }
+
+    fn remove_sessions_in_folder(
+        &self,
+        target: &Path,
+        raw_target: &Path,
+    ) -> Result<Vec<Arc<TerminalSession>>, BridgeFailure> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| BridgeFailure::plain("Terminal registry state was poisoned"))?;
+        let matching: Vec<String> = sessions
+            .iter()
+            .filter_map(|(id, session)| {
+                let inner = session.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                let matches = inner.canonical_folder.starts_with(target)
+                    || Path::new(&inner.folder).starts_with(raw_target);
+                matches.then(|| id.clone())
+            })
+            .collect();
+        Ok(matching
+            .into_iter()
+            .filter_map(|id| sessions.remove(&id))
+            .collect())
     }
 
     pub fn read_output_paged(
@@ -1091,11 +1200,11 @@ fn spawn_claimed_pty(
     rows: u16,
 ) -> Result<LaunchedPty, BridgeFailure> {
     let (admitted_folder, worktree_use) = workspace
-        .admit_managed_worktree_runtime(folder)
+        .admit_managed_worktree_terminal(folder)
         .map_err(BridgeFailure::from)?;
     let marker = worktree_use
         .as_ref()
-        .map(ManagedWorktreeUse::prepare_child)
+        .map(ManagedWorktreeUse::prepare_terminal_child)
         .transpose()
         .map_err(BridgeFailure::from)?;
 

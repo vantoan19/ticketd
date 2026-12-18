@@ -74,6 +74,18 @@ impl Workspace {
         &self,
         id: Uuid,
     ) -> Result<WorktreeRemovalPreview, Error> {
+        self.preview_managed_worktree_removal_excluding_terminals(id, &[])
+    }
+
+    /// Advisory preview that ignores only the caller's known running terminal
+    /// markers when deciding whether `ActiveUse` blocks removal. Any unrelated
+    /// active claim (such as a Chat harness, Automation, external process, or
+    /// unowned terminal marker) still produces `WorktreeRemovalBlocker::ActiveUse`.
+    pub fn preview_managed_worktree_removal_excluding_terminals(
+        &self,
+        id: Uuid,
+        owned_terminal_markers: &[Uuid],
+    ) -> Result<WorktreeRemovalPreview, Error> {
         let mut stored = self.removal_record(id)?;
         self.reconcile_interrupted_removal(&mut stored)?;
         let (mut preview, git_review) = self.inspect_removal(&stored)?;
@@ -87,7 +99,7 @@ impl Workspace {
             }
         }
         if preview.blocker.is_none() {
-            match self.managed_worktree_in_use(id) {
+            match self.managed_worktree_unrelated_use(id, owned_terminal_markers) {
                 Ok(false) => {}
                 Ok(true) => preview.blocker = Some(WorktreeRemovalBlocker::ActiveUse),
                 Err(_) => preview.blocker = Some(WorktreeRemovalBlocker::Unverified),

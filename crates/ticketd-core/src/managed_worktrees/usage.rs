@@ -12,7 +12,10 @@ use uuid::Uuid;
 use super::{FileIdentity, RECORDS, StoredWorktree, error};
 use crate::{Error, Workspace};
 
+const CLAIM_LOCK: &str = "claim.lock";
+const TERMINAL_LOCK: &str = "terminal.lock";
 const CHILD: &str = "child-";
+const TERMINAL_CHILD: &str = "terminal-child-";
 const REMOVAL_CHILD: &str = "removal-child-";
 
 /// Holds a shared lock for the lifetime of each admitted runtime and its children.
@@ -36,6 +39,7 @@ impl Drop for UsageLock {
 /// Evidence for a child which could outlive the ticketd process that started it.
 #[derive(Debug)]
 pub struct ManagedWorktreeChild {
+    id: Uuid,
     _locks: Arc<[UsageLock]>,
     markers: Vec<PathBuf>,
 }
@@ -47,20 +51,28 @@ impl ManagedWorktreeUse {
         ManagedWorktreeChild::prepare(&self.0, CHILD)
     }
 
+    /// Writes a terminal-scoped marker so worktree removal can distinguish
+    /// ticketd-owned PTY shells from unrelated runtime claims.
+    pub fn prepare_terminal_child(&self) -> Result<ManagedWorktreeChild, Error> {
+        ManagedWorktreeChild::prepare(&self.0, TERMINAL_CHILD)
+    }
+
     /// Plans paths for a supervised launcher to reserve before it spawns its own
     /// child. The launcher needs its own marker until it exits.
     pub fn plan_supervised_child_markers(&self) -> Vec<PathBuf> {
-        child_marker_paths(&self.0, CHILD).collect()
+        child_marker_paths(&self.0, CHILD, Uuid::new_v4()).collect()
     }
 }
 
 impl ManagedWorktreeChild {
     fn prepare(locks: &Arc<[UsageLock]>, prefix: &str) -> Result<Self, Error> {
+        let id = Uuid::new_v4();
         let mut child = Self {
+            id,
             _locks: Arc::clone(locks),
             markers: Vec::new(),
         };
-        for marker in child_marker_paths(locks, prefix) {
+        for marker in child_marker_paths(locks, prefix, id) {
             if let Err(cause) = File::options().write(true).create_new(true).open(&marker) {
                 child.confirm_exit();
                 return Err(error(format!(
@@ -70,6 +82,11 @@ impl ManagedWorktreeChild {
             child.markers.push(marker);
         }
         Ok(child)
+    }
+
+    /// Stable identifier embedded in this child's marker filename.
+    pub fn marker_id(&self) -> Uuid {
+        self.id
     }
 
     /// Records the PID before starting protocol setup. Four fixed bytes let
@@ -106,6 +123,7 @@ impl ManagedWorktreeChild {
 #[derive(Debug)]
 pub struct ManagedWorktreeRemovalClaim {
     locks: Arc<[UsageLock]>,
+    _terminal_locks: Arc<[UsageLock]>,
 }
 
 impl ManagedWorktreeRemovalClaim {
@@ -123,10 +141,44 @@ impl Workspace {
         let Some(root) = self.local_usage_root(&stored)? else {
             return Ok(false);
         };
-        let Some(lock) = try_usage_lock(&root, id, fs2::FileExt::try_lock_exclusive)? else {
+        let Some(_terminal_lock) =
+            try_usage_lock(&root, id, TERMINAL_LOCK, fs2::FileExt::try_lock_exclusive)?
+        else {
             return Ok(true);
         };
-        child_may_be_live(&lock.directory, true)
+        let Some(lock) = try_usage_lock(&root, id, CLAIM_LOCK, fs2::FileExt::try_lock_exclusive)?
+        else {
+            return Ok(true);
+        };
+        child_may_be_live(&lock.directory, ChildCheck::All)
+    }
+
+    /// Reports whether any claim outside the caller's known running terminal markers
+    /// is actively using this managed worktree (such as a Chat harness, Automation,
+    /// external process, or an orphaned terminal marker from another process).
+    pub fn managed_worktree_unrelated_use(
+        &self,
+        id: Uuid,
+        owned_terminal_markers: &[Uuid],
+    ) -> Result<bool, Error> {
+        if owned_terminal_markers.is_empty() {
+            return self.managed_worktree_in_use(id);
+        }
+        let Some(stored) = self.stored_worktree(id)?.filter(|stored| stored.ready) else {
+            return Ok(false);
+        };
+        let Some(root) = self.local_usage_root(&stored)? else {
+            return Ok(false);
+        };
+        let Some(claim_lock) =
+            try_usage_lock(&root, id, CLAIM_LOCK, fs2::FileExt::try_lock_exclusive)?
+        else {
+            return Ok(true);
+        };
+        child_may_be_live(
+            &claim_lock.directory,
+            ChildCheck::ExcludingTerminals(owned_terminal_markers),
+        )
     }
 
     /// Rechecks the checkout's identity after gaining sole access. Callers keep the
@@ -156,18 +208,27 @@ impl Workspace {
             .local_usage_root(&stored)?
             .filter(|_| stored.ready)
             .ok_or_else(|| error("the worktree does not belong to this Workspace folder"))?;
-        let Some(lock) = try_usage_lock(&root, id, fs2::FileExt::try_lock_exclusive)? else {
+        let Some(terminal_lock) =
+            try_usage_lock(&root, id, TERMINAL_LOCK, fs2::FileExt::try_lock_exclusive)?
+        else {
+            return Err(error(
+                "a terminal is using this worktree, or removal is already in progress",
+            ));
+        };
+        let Some(lock) = try_usage_lock(&root, id, CLAIM_LOCK, fs2::FileExt::try_lock_exclusive)?
+        else {
             return Err(error(
                 "a Chat or Automation is using this worktree, or removal is already in progress",
             ));
         };
-        if child_may_be_live(&lock.directory, true)? {
+        if child_may_be_live(&lock.directory, ChildCheck::All)? {
             return Err(error(
                 "ticketd could not confirm that a worktree process exited",
             ));
         }
         Ok(ManagedWorktreeRemovalClaim {
             locks: Arc::from([lock]),
+            _terminal_locks: Arc::from([terminal_lock]),
         })
     }
 
@@ -178,7 +239,7 @@ impl Workspace {
         folder: &Path,
     ) -> Result<Option<ManagedWorktreeUse>, Error> {
         let canonical = folder.canonicalize().ok();
-        self.acquire_managed_worktree_use_at(folder, canonical.as_deref())
+        self.acquire_managed_worktree_use_at(folder, canonical.as_deref(), CLAIM_LOCK)
     }
 
     /// Returns the same resolved directory used for admission, even when it is
@@ -188,6 +249,24 @@ impl Workspace {
         &self,
         folder: &Path,
     ) -> Result<(PathBuf, Option<ManagedWorktreeUse>), Error> {
+        self.admit_managed_worktree_with_lock(folder, CLAIM_LOCK)
+    }
+
+    /// Admits an interactive terminal shell inside a managed worktree using the
+    /// terminal-scoped shared lock so removal preview can distinguish owned
+    /// terminals from unrelated active claims.
+    pub fn admit_managed_worktree_terminal(
+        &self,
+        folder: &Path,
+    ) -> Result<(PathBuf, Option<ManagedWorktreeUse>), Error> {
+        self.admit_managed_worktree_with_lock(folder, TERMINAL_LOCK)
+    }
+
+    fn admit_managed_worktree_with_lock(
+        &self,
+        folder: &Path,
+        lock_name: &str,
+    ) -> Result<(PathBuf, Option<ManagedWorktreeUse>), Error> {
         let canonical = folder
             .canonicalize()
             .ok()
@@ -195,7 +274,7 @@ impl Workspace {
             .ok_or_else(|| {
                 error("the Chat's folder is unavailable. Restore it, or pick another folder")
             })?;
-        let usage = self.acquire_managed_worktree_use_at(folder, Some(&canonical))?;
+        let usage = self.acquire_managed_worktree_use_at(folder, Some(&canonical), lock_name)?;
         Ok((crate::restore::reported_path(canonical), usage))
     }
 
@@ -203,6 +282,7 @@ impl Workspace {
         &self,
         folder: &Path,
         canonical: Option<&Path>,
+        lock_name: &str,
     ) -> Result<Option<ManagedWorktreeUse>, Error> {
         let mut query = self.connection.prepare(RECORDS)?;
         let records = query
@@ -244,14 +324,18 @@ impl Workspace {
                     "this worktree is still being prepared. Finish the original New Chat retry, or pick another folder",
                 ));
             }
-            let Some(lock) =
-                try_usage_lock(&root, stored.worktree.id, fs2::FileExt::try_lock_shared)?
+            let Some(lock) = try_usage_lock(
+                &root,
+                stored.worktree.id,
+                lock_name,
+                fs2::FileExt::try_lock_shared,
+            )?
             else {
                 return Err(error(
                     "this worktree is being removed. Try again, or pick another folder",
                 ));
             };
-            if child_may_be_live(&lock.directory, false)? {
+            if child_may_be_live(&lock.directory, ChildCheck::RemovalOnly)? {
                 return Err(error(
                     "ticketd could not confirm that Git finished removing this worktree",
                 ));
@@ -282,6 +366,7 @@ impl Workspace {
 fn try_usage_lock(
     root: &Path,
     id: Uuid,
+    lock_name: &str,
     acquire: fn(&File) -> io::Result<()>,
 ) -> Result<Option<UsageLock>, Error> {
     let directory = root.join(format!(".use-{id}"));
@@ -301,7 +386,7 @@ fn try_usage_lock(
         .write(true)
         .create(true)
         .truncate(false)
-        .open(directory.join("claim.lock"))
+        .open(directory.join(lock_name))
         .map_err(|cause| error(format!("could not open the worktree usage lock: {cause}")))?;
     match acquire(&file) {
         Ok(()) => Ok(Some(UsageLock { file, directory })),
@@ -312,8 +397,11 @@ fn try_usage_lock(
     }
 }
 
-fn child_marker_paths(locks: &[UsageLock], prefix: &str) -> impl Iterator<Item = PathBuf> {
-    let id = Uuid::new_v4();
+fn child_marker_paths(
+    locks: &[UsageLock],
+    prefix: &str,
+    id: Uuid,
+) -> impl Iterator<Item = PathBuf> {
     let mut name = format!("{prefix}{id}");
     if let Some(boot) = boot_session() {
         name.push_str(&format!(".{}.{}", boot.machine, boot.id.simple()));
@@ -321,19 +409,51 @@ fn child_marker_paths(locks: &[UsageLock], prefix: &str) -> impl Iterator<Item =
     locks.iter().map(move |lock| lock.directory.join(&name))
 }
 
-// Exclusive callers can check both types and retire stale evidence. A shared
-// admission only needs to check for Git and leaves disk cleanup to removal.
-fn child_may_be_live(directory: &Path, exclusive: bool) -> Result<bool, Error> {
+#[derive(Clone, Copy)]
+enum ChildCheck<'a> {
+    RemovalOnly,
+    All,
+    ExcludingTerminals(&'a [Uuid]),
+}
+
+fn marker_uuid(suffix: &str) -> Option<Uuid> {
+    let id_part = suffix.split_once('.').map_or(suffix, |(id, _)| id);
+    Uuid::parse_str(id_part).ok()
+}
+
+// Exclusive callers can check all marker types and retire stale evidence.
+// A shared admission only checks for Git removal markers and leaves disk
+// cleanup to removal.
+fn child_may_be_live(directory: &Path, mode: ChildCheck<'_>) -> Result<bool, Error> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
             continue;
         };
-        let Some(suffix) = name
-            .strip_prefix(REMOVAL_CHILD)
-            .or_else(|| exclusive.then(|| name.strip_prefix(CHILD)).flatten())
-        else {
+        let (suffix, retire_if_gone) = if let Some(suffix) = name.strip_prefix(REMOVAL_CHILD) {
+            (
+                suffix,
+                matches!(mode, ChildCheck::All | ChildCheck::ExcludingTerminals(_)),
+            )
+        } else if let Some(suffix) = name.strip_prefix(CHILD) {
+            if matches!(mode, ChildCheck::RemovalOnly) {
+                continue;
+            }
+            (suffix, true)
+        } else if let Some(suffix) = name.strip_prefix(TERMINAL_CHILD) {
+            match mode {
+                ChildCheck::RemovalOnly => continue,
+                ChildCheck::All => (suffix, true),
+                ChildCheck::ExcludingTerminals(owned) => {
+                    if marker_uuid(suffix).is_some_and(|id| owned.contains(&id)) {
+                        continue;
+                    }
+                    // Do not delete unowned terminal markers without holding `terminal.lock` exclusively.
+                    (suffix, false)
+                }
+            }
+        } else {
             continue;
         };
         if !entry.file_type()?.is_file() {
@@ -342,7 +462,7 @@ fn child_may_be_live(directory: &Path, exclusive: bool) -> Result<bool, Error> {
         if !child_is_gone(suffix, boot_session(), || fs::read(entry.path()))? {
             return Ok(true);
         }
-        if exclusive {
+        if retire_if_gone {
             fs::remove_file(entry.path())?;
         }
     }
@@ -479,14 +599,21 @@ mod tests {
     fn final_use_releases_the_lock_while_an_inherited_descriptor_is_open() {
         let root = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
-        let lock = try_usage_lock(root.path(), id, fs2::FileExt::try_lock_shared)
+        let lock = try_usage_lock(root.path(), id, CLAIM_LOCK, fs2::FileExt::try_lock_shared)
             .unwrap()
             .unwrap();
         // A process between fork and exec can still hold the same open file.
         let inherited = lock.file.try_clone().unwrap();
         let usage = ManagedWorktreeUse(Arc::from([lock]));
         let runtime = usage.clone();
-        let try_removal = || try_usage_lock(root.path(), id, fs2::FileExt::try_lock_exclusive);
+        let try_removal = || {
+            try_usage_lock(
+                root.path(),
+                id,
+                CLAIM_LOCK,
+                fs2::FileExt::try_lock_exclusive,
+            )
+        };
 
         drop(usage);
         assert!(try_removal().unwrap().is_none());
@@ -520,19 +647,74 @@ mod tests {
     fn removal_reservation_blocks_admission_when_its_caller_releases_the_lock() {
         let root = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
-        let lock = try_usage_lock(root.path(), id, fs2::FileExt::try_lock_exclusive)
-            .unwrap()
-            .unwrap();
+        let lock = try_usage_lock(
+            root.path(),
+            id,
+            CLAIM_LOCK,
+            fs2::FileExt::try_lock_exclusive,
+        )
+        .unwrap()
+        .unwrap();
+        let terminal_lock = try_usage_lock(
+            root.path(),
+            id,
+            TERMINAL_LOCK,
+            fs2::FileExt::try_lock_exclusive,
+        )
+        .unwrap()
+        .unwrap();
         let claim = ManagedWorktreeRemovalClaim {
             locks: Arc::from([lock]),
+            _terminal_locks: Arc::from([terminal_lock]),
         };
         let marker = claim.prepare_child().unwrap();
         marker.record_pid(std::process::id()).unwrap();
         drop(claim);
         drop(marker);
-        let shared = try_usage_lock(root.path(), id, fs2::FileExt::try_lock_shared)
+        let shared = try_usage_lock(root.path(), id, CLAIM_LOCK, fs2::FileExt::try_lock_shared)
             .unwrap()
             .unwrap();
-        assert!(child_may_be_live(&shared.directory, false).unwrap());
+        assert!(child_may_be_live(&shared.directory, ChildCheck::RemovalOnly).unwrap());
+    }
+
+    #[test]
+    fn excluding_owned_terminal_markers_still_flags_unrelated_children() {
+        let root = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let term_lock = try_usage_lock(
+            root.path(),
+            id,
+            TERMINAL_LOCK,
+            fs2::FileExt::try_lock_shared,
+        )
+        .unwrap()
+        .unwrap();
+        let term_dir = term_lock.directory.clone();
+        let term_use = ManagedWorktreeUse(Arc::from([term_lock]));
+        let owned = term_use.prepare_terminal_child().unwrap();
+        owned.record_pid(std::process::id()).unwrap();
+        let owned_id = owned.marker_id();
+
+        assert!(child_may_be_live(&term_dir, ChildCheck::All).unwrap());
+        assert!(
+            !child_may_be_live(&term_dir, ChildCheck::ExcludingTerminals(&[owned_id])).unwrap()
+        );
+
+        // An unowned terminal marker (e.g. from another process) must still count as active use.
+        let unowned_term = term_use.prepare_terminal_child().unwrap();
+        unowned_term.record_pid(std::process::id()).unwrap();
+        assert!(child_may_be_live(&term_dir, ChildCheck::ExcludingTerminals(&[owned_id])).unwrap());
+        unowned_term.confirm_exit();
+        assert!(
+            !child_may_be_live(&term_dir, ChildCheck::ExcludingTerminals(&[owned_id])).unwrap()
+        );
+
+        // A non-terminal child marker must also count as active use.
+        let other = term_use.prepare_child().unwrap();
+        other.record_pid(std::process::id()).unwrap();
+        assert!(child_may_be_live(&term_dir, ChildCheck::ExcludingTerminals(&[owned_id])).unwrap());
+        other.confirm_exit();
+        owned.confirm_exit();
+        assert!(!child_may_be_live(&term_dir, ChildCheck::All).unwrap());
     }
 }
