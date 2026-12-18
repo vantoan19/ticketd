@@ -91,6 +91,9 @@ function TicketListBody({
   planHeader,
   hidden,
   visible = true,
+  coldStartSkeleton = false,
+  holdColdSkeleton = false,
+  onColdStartSkeletonDone,
   projectNotice,
 }: {
   workspace: TicketWorkspace;
@@ -107,6 +110,12 @@ function TicketListBody({
   hidden?: boolean;
   /** False when covered by another view, expanded detail, or stacked narrow detail. */
   visible?: boolean;
+  /** True when booted from a static Frame 1 skeleton shell before initial tickets settle. */
+  coldStartSkeleton?: boolean;
+  /** Keeps cold-start skeletons waiting while initial workspace-info classification settles. */
+  holdColdSkeleton?: boolean;
+  /** Clears the one-shot cold-start skeleton flag once initial load or navigation settles. */
+  onColdStartSkeletonDone?: () => void;
   projectNotice?: ReactNode;
 }) {
   const { ticketRows, planListDone } = usePreferences();
@@ -198,14 +207,23 @@ function TicketListBody({
   // Wait for placeholders only once the current list has been replaced: kept
   // rows stay visible without filtering during the 300 ms grace period, then
   // placeholders take their place.
-  const waiting = loading && !queryError;
+  const waiting = (loading || holdColdSkeleton) && !queryError;
+  const initialViewKey = useRef(viewKey);
+  useEffect(() => {
+    if (coldStartSkeleton && (!waiting || viewKey !== initialViewKey.current)) {
+      onColdStartSkeletonDone?.();
+    }
+  }, [coldStartSkeleton, waiting, viewKey, onColdStartSkeletonDone]);
   const listFailed = queryError || (refreshFailed && tickets.length === 0);
   const listReadyForEmpty = !waiting && !listFailed && !refreshFailed;
   const {
     cascade,
     done: cascaded,
     showPlaceholders,
-  } = useListCascade(workspace.layout, waiting, viewKey);
+    continuousPlaceholders,
+  } = useListCascade(workspace.layout, waiting, viewKey, {
+    immediateInitial: coldStartSkeleton,
+  });
   const [settledList, setSettledList] = useState({
     scopeKey: listScopeKey,
     grouped,
@@ -691,7 +709,11 @@ function TicketListBody({
                   />
                 ) : waiting && (showPlaceholders || tickets.length === 0) ? (
                   <WaitingGate when={showPlaceholders}>
-                    <TicketRowsSkeleton detailed={ticketRows === "detailed"} />
+                    <TicketRowsSkeleton
+                      count={continuousPlaceholders ? 7 : 6}
+                      continuous={continuousPlaceholders}
+                      detailed={ticketRows === "detailed"}
+                    />
                   </WaitingGate>
                 ) : (
                   <>

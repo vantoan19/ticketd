@@ -5,7 +5,7 @@
 //! runs, and a page that subscribes late still finds the current state.
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use ticketd_core::{Error, UpgradeState};
+use ticketd_core::{Error, UpgradeState, Workspace, WorkspaceUpgradeCheck};
 
 use crate::BridgeFailure;
 
@@ -110,6 +110,14 @@ impl UpgradeStore {
                 failure: BridgeFailure::coded(error.kind().code(), error.to_string()),
                 backup_path: None,
             }),
+            Ok(_)
+                if matches!(
+                    self.snapshot().progress,
+                    UpgradeProgress::NeedsUpgrade | UpgradeProgress::Waiting
+                ) =>
+            {
+                self.set(UpgradeProgress::Idle);
+            }
             Err(_) if !matches!(self.snapshot().progress, UpgradeProgress::Idle) => {
                 self.set(UpgradeProgress::Idle);
             }
@@ -123,11 +131,76 @@ impl UpgradeStore {
             self.set(UpgradeProgress::Idle);
         }
     }
+
+    /// Seeds the initial startup upgrade state before `SESSION.open` observes the workspace
+    /// so `workspace_upgrade_state` does not transiently report `Idle` on first mount.
+    pub(crate) fn prime_startup(&self, mode: StartupUpgradeMode) {
+        let progress = match mode {
+            StartupUpgradeMode::None => return,
+            StartupUpgradeMode::Upgrade => UpgradeProgress::NeedsUpgrade,
+            StartupUpgradeMode::Waiting => UpgradeProgress::Waiting,
+        };
+        let next = {
+            let mut current = self.lock();
+            if current.revision != 0 || !matches!(current.progress, UpgradeProgress::Idle) {
+                return;
+            }
+            current.revision += 1;
+            current.progress = progress;
+            current.clone()
+        };
+        if let Some(emit) = self.emit.get() {
+            emit(next);
+        }
+    }
+}
+
+/// First-frame mode chosen synchronously from disk and active upgrade state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StartupUpgradeMode {
+    None,
+    Upgrade,
+    Waiting,
+}
+
+/// Combines the in-memory upgrade store with a read-only workspace check for startup routing.
+pub(crate) fn startup_upgrade_mode(
+    snapshot: &UpgradeSnapshot,
+    check: impl FnOnce() -> WorkspaceUpgradeCheck,
+) -> StartupUpgradeMode {
+    match snapshot.progress {
+        UpgradeProgress::Waiting => StartupUpgradeMode::Waiting,
+        UpgradeProgress::NeedsUpgrade
+        | UpgradeProgress::PreparingBackup
+        | UpgradeProgress::BackingUp { .. }
+        | UpgradeProgress::Upgrading => StartupUpgradeMode::Upgrade,
+        UpgradeProgress::Done | UpgradeProgress::Failed { .. } => StartupUpgradeMode::None,
+        UpgradeProgress::Idle => match check() {
+            WorkspaceUpgradeCheck::None => StartupUpgradeMode::None,
+            WorkspaceUpgradeCheck::NeedsUpgrade => StartupUpgradeMode::Upgrade,
+            WorkspaceUpgradeCheck::Waiting => StartupUpgradeMode::Waiting,
+        },
+    }
 }
 
 #[tauri::command]
 pub(crate) fn workspace_upgrade_state() -> UpgradeSnapshot {
     crate::UPGRADE.snapshot()
+}
+
+/// Returns whether launching the desktop window should paint an immediate Upgrade screen,
+/// priming the in-memory store so early React polls stay synchronized until `SESSION.open` runs.
+#[tauri::command(async)]
+pub(crate) async fn workspace_needs_upgrade() -> StartupUpgradeMode {
+    let snapshot = crate::UPGRADE.snapshot();
+    let mode = tokio::task::spawn_blocking(move || {
+        startup_upgrade_mode(&snapshot, Workspace::check_default_upgrade_needed)
+    })
+    .await
+    .unwrap_or(StartupUpgradeMode::None);
+    crate::UPGRADE.prime_startup(mode);
+    mode
 }
 
 #[cfg(test)]
@@ -219,5 +292,91 @@ mod tests {
                 .contains("upload"),
             "{failed}"
         );
+    }
+
+    #[test]
+    fn startup_upgrade_mode_covers_every_progress_and_check_branch() {
+        let snap = |progress| UpgradeSnapshot {
+            revision: 1,
+            progress,
+        };
+        assert_eq!(
+            startup_upgrade_mode(&snap(UpgradeProgress::Waiting), || {
+                unreachable!("should not inspect disk when Waiting")
+            }),
+            StartupUpgradeMode::Waiting
+        );
+        for progress in [
+            UpgradeProgress::NeedsUpgrade,
+            UpgradeProgress::PreparingBackup,
+            UpgradeProgress::BackingUp { percent: 50 },
+            UpgradeProgress::Upgrading,
+        ] {
+            assert_eq!(
+                startup_upgrade_mode(&snap(progress), || {
+                    unreachable!("should not inspect disk during active upgrade")
+                }),
+                StartupUpgradeMode::Upgrade
+            );
+        }
+        assert_eq!(
+            startup_upgrade_mode(&snap(UpgradeProgress::Done), || {
+                WorkspaceUpgradeCheck::NeedsUpgrade
+            }),
+            StartupUpgradeMode::None
+        );
+        assert_eq!(
+            startup_upgrade_mode(
+                &snap(UpgradeProgress::Failed {
+                    failure: BridgeFailure::coded("failed", "err".to_string()),
+                    backup_path: None,
+                }),
+                || WorkspaceUpgradeCheck::NeedsUpgrade,
+            ),
+            StartupUpgradeMode::None
+        );
+        assert_eq!(
+            startup_upgrade_mode(&snap(UpgradeProgress::Idle), || {
+                WorkspaceUpgradeCheck::None
+            }),
+            StartupUpgradeMode::None
+        );
+        assert_eq!(
+            startup_upgrade_mode(&snap(UpgradeProgress::Idle), || {
+                WorkspaceUpgradeCheck::NeedsUpgrade
+            }),
+            StartupUpgradeMode::Upgrade
+        );
+        assert_eq!(
+            startup_upgrade_mode(&snap(UpgradeProgress::Idle), || {
+                WorkspaceUpgradeCheck::Waiting
+            }),
+            StartupUpgradeMode::Waiting
+        );
+    }
+
+    #[test]
+    fn prime_startup_prevents_idle_gap_and_clears_only_when_no_upgrade_ran() {
+        let store = UpgradeStore::new();
+        store.prime_startup(StartupUpgradeMode::Upgrade);
+        assert_eq!(shown(&store)["state"], "needs_upgrade");
+        assert_eq!(shown(&store)["revision"], 1);
+
+        // Once revision > 0, prime_startup is a no-op.
+        store.prime_startup(StartupUpgradeMode::Waiting);
+        assert_eq!(shown(&store)["state"], "needs_upgrade");
+        assert_eq!(shown(&store)["revision"], 1);
+
+        // If another process upgraded first, Ok(()) clears primed state to Idle.
+        store.opened(&Ok(()));
+        assert_eq!(shown(&store)["state"], "idle");
+        assert_eq!(shown(&store)["revision"], 2);
+
+        // If an upgrade ran in this process, Ok(()) keeps Done intact.
+        let upgraded = UpgradeStore::new();
+        upgraded.prime_startup(StartupUpgradeMode::Upgrade);
+        upgraded.observe(UpgradeState::Done);
+        upgraded.opened(&Ok(()));
+        assert_eq!(shown(&upgraded)["state"], "done");
     }
 }

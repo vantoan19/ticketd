@@ -93,6 +93,9 @@ export function TicketWorkspaceView({
   bulk,
   fullWidthRequest = 0,
   hidden,
+  coldStartSkeleton,
+  holdColdSkeleton,
+  onColdStartSkeletonDone,
   inboxTarget,
   onCreate,
   inbox,
@@ -105,6 +108,12 @@ export function TicketWorkspaceView({
   bulk: BulkEdit;
   fullWidthRequest?: number;
   hidden: boolean;
+  /** True when booted from a static Frame 1 skeleton shell before initial tickets settle. */
+  coldStartSkeleton?: boolean;
+  /** Keeps cold-start skeletons waiting while initial workspace-info classification settles. */
+  holdColdSkeleton?: boolean;
+  /** Clears the one-shot cold-start skeleton flag once initial load or navigation settles. */
+  onColdStartSkeletonDone?: () => void;
   inboxTarget: { reference: string; id: string; key: number } | null;
   onCreate: (trigger: HTMLButtonElement, status?: string) => void;
   /**
@@ -966,6 +975,15 @@ export function TicketWorkspaceView({
                           !expanded &&
                           !narrowTicket
                         }
+                        {...(coldStartSkeleton !== undefined && {
+                          coldStartSkeleton,
+                        })}
+                        {...(holdColdSkeleton !== undefined && {
+                          holdColdSkeleton,
+                        })}
+                        {...(onColdStartSkeletonDone && {
+                          onColdStartSkeletonDone,
+                        })}
                         workspace={workspace}
                         bulk={bulk}
                         listRef={listRef}

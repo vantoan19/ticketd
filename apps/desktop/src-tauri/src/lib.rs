@@ -3501,6 +3501,7 @@ pub fn run() -> Result<(), tauri::Error> {
             restore_points::restore_points,
             restore_points::daily_restore_point_status,
             upgrade_progress::workspace_upgrade_state,
+            upgrade_progress::workspace_needs_upgrade,
             restore_points::save_restore_point,
             list_sources,
             source_extension_prepare,

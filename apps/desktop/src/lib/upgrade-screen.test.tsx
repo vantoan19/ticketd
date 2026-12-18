@@ -60,6 +60,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  delete document.documentElement.dataset.startupFrame;
+  delete window.ticketdStartupMode;
   vi.useRealTimers();
   vi.resetAllMocks();
 });
@@ -283,4 +285,66 @@ test("a startup failure with no upgrade involved still shows the recovery screen
   startupFails = true;
   await start();
   expect(screen.getByText("ticketd can't open this workspace")).toBeTruthy();
+});
+
+test("static upgrade launch shows UpgradeScreen immediately without 300 ms blank delay or app flash", async () => {
+  document.documentElement.dataset.startupFrame = "upgrade";
+  window.ticketdStartupMode = "upgrade";
+  let resolveState: (value: Upgrade) => void = () => {};
+  vi.mocked(invoke).mockImplementation((command) => {
+    if (command === "workspace_upgrade_state") {
+      return new Promise((resolve) => {
+        resolveState = resolve;
+      });
+    }
+    if (command === "workspace_location")
+      return Promise.resolve("C:\\data\\up.db");
+    if (command === "draft_cutover_pending") return Promise.resolve(false);
+    if (command === "draft_retentions") return Promise.resolve([]);
+    return Promise.resolve(null);
+  });
+
+  render(
+    <DraftRecoveryProvider>
+      <p>App content</p>
+    </DraftRecoveryProvider>,
+  );
+
+  // Before workspace_upgrade_state even settles (0 ms), UpgradeScreen renders immediately.
+  expect(screen.getByText("Upgrading your workspace")).toBeTruthy();
+  expect(screen.getByText("Preparing backup…")).toBeTruthy();
+  expect(screen.queryByText("App content")).toBeNull();
+
+  await settle();
+  expect(screen.getByText("Preparing backup…")).toBeTruthy();
+
+  await act(async () => {
+    resolveState({ revision: 2, state: "backing_up", percent: 42 });
+  });
+  expect(screen.getByText("42%")).toBeTruthy();
+  expect(screen.queryByText("App content")).toBeNull();
+
+  // Completing the upgrade holds 600 ms + exit duration, then hands off cleanly to the app.
+  await send({ revision: 3, state: "done" }, 1000);
+  expect(screen.queryByText("Upgrading your workspace")).toBeNull();
+  expect(screen.getByText("App content")).toBeTruthy();
+});
+
+test("static waiting launch shows Waiting for it to finish immediately without 300 ms blank delay", async () => {
+  document.documentElement.dataset.startupFrame = "waiting";
+  window.ticketdStartupMode = "waiting";
+  render(
+    <DraftRecoveryProvider>
+      <p>App content</p>
+    </DraftRecoveryProvider>,
+  );
+  // Synchronous first render before initial command resolves.
+  expect(screen.getByText("Upgrading your workspace")).toBeTruthy();
+  expect(screen.getByText("Waiting for it to finish")).toBeTruthy();
+  expect(screen.queryByText("App content")).toBeNull();
+
+  // Once state resolves to idle (CLI finished before React settled), app mounts cleanly.
+  await settle();
+  expect(screen.queryByText("Upgrading your workspace")).toBeNull();
+  expect(screen.getByText("App content")).toBeTruthy();
 });

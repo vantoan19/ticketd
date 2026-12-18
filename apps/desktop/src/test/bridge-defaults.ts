@@ -53,6 +53,8 @@ export function bridgeDefault(
       return null;
     case "workspace_upgrade_state":
       return { revision: 0, state: "idle" };
+    case "workspace_needs_upgrade":
+      return "none";
     case "workspace_location":
       return "/tmp/ticketd-test/workspace.sqlite3";
     case "attachment_workspace_id":

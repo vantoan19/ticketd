@@ -322,6 +322,32 @@ mod dev_tests {
             Some(PathBuf::from("/tmp/dev.sqlite3"))
         );
     }
+
+    #[test]
+    fn upgrade_check_returns_none_when_migration_is_blocked_for_default_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let older = FORMAT_VERSION - 1;
+        create_workspace_at_format_version(&path, older).unwrap();
+
+        let guard = MigrationGuard {
+            protected_default: Some(path.clone()),
+            allow_dev_migration: false,
+        };
+        assert_eq!(
+            Workspace::check_upgrade_needed_with_guard(&path, &guard),
+            crate::WorkspaceUpgradeCheck::None
+        );
+
+        let allowed = MigrationGuard {
+            protected_default: Some(path.clone()),
+            allow_dev_migration: true,
+        };
+        assert_eq!(
+            Workspace::check_upgrade_needed_with_guard(&path, &allowed),
+            crate::WorkspaceUpgradeCheck::NeedsUpgrade
+        );
+    }
 }
 
 #[cfg(all(test, not(debug_assertions)))]

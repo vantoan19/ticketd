@@ -13,16 +13,32 @@ export function useListCascade(
   layout: "list" | "board",
   waiting: boolean,
   resetKey?: unknown,
+  { immediateInitial = false }: { immediateInitial?: boolean } = {},
 ) {
-  const [seen, setSeen] = useState({ layout, waiting, shown: false });
+  const [coldInitial, setColdInitial] = useState(
+    () => immediateInitial && waiting,
+  );
+  const [seen, setSeen] = useState({
+    layout,
+    waiting,
+    shown: immediateInitial && waiting,
+    resetKey,
+  });
   const [cascade, setCascade] = useState(false);
   const shown = useWaitingDelay(waiting, resetKey);
+  const activeColdInitial =
+    coldInitial && waiting && seen.resetKey === resetKey;
+  if (coldInitial && !activeColdInitial) {
+    setColdInitial(false);
+  }
+  const showPlaceholders = activeColdInitial || shown;
   if (
     seen.layout !== layout ||
     seen.waiting !== waiting ||
-    seen.shown !== shown
+    seen.shown !== showPlaceholders ||
+    seen.resetKey !== resetKey
   ) {
-    setSeen({ layout, waiting, shown });
+    setSeen({ layout, waiting, shown: showPlaceholders, resetKey });
     if (
       (seen.layout === "board" && layout === "list") ||
       (seen.waiting && !waiting && seen.shown)
@@ -30,5 +46,10 @@ export function useListCascade(
       setCascade(true);
   }
   const done = useCallback(() => setCascade(false), []);
-  return { cascade, done, showPlaceholders: shown };
+  return {
+    cascade,
+    done,
+    showPlaceholders,
+    continuousPlaceholders: activeColdInitial,
+  };
 }

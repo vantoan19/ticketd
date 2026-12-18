@@ -4,7 +4,7 @@
 
 use std::{cell::RefCell, path::Path, time::Duration};
 
-use ticketd_core::{Error, FailureKind, UpgradeState, Workspace};
+use ticketd_core::{Error, FailureKind, UpgradeState, Workspace, WorkspaceUpgradeCheck};
 
 fn fixture(version: i64) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -251,4 +251,124 @@ fn an_upload_lock_contended_past_the_wait_fails_the_pre_migration_backup_as_work
         .unwrap();
     assert_eq!(version, 55);
     Workspace::open(&path).unwrap();
+}
+
+#[test]
+fn fast_startup_upgrade_check_handles_missing_current_old_wal_locked_legacy_and_backup_dbs() {
+    // 1. Missing workspace: returns None without creating files or parent directories.
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing-parent/workspace.sqlite3");
+    assert_eq!(
+        Workspace::check_upgrade_needed(&missing),
+        WorkspaceUpgradeCheck::None
+    );
+    assert!(!missing.parent().unwrap().exists());
+
+    // 2. Current-format workspace -> None.
+    let current = dir.path().join("current.sqlite3");
+    Workspace::open(&current).unwrap();
+    assert_eq!(
+        Workspace::check_upgrade_needed(&current),
+        WorkspaceUpgradeCheck::None
+    );
+
+    // 3. Old-format workspace (both standard and WAL journal mode) -> NeedsUpgrade.
+    let old = dir.path().join("old.sqlite3");
+    std::fs::copy(fixture(89), &old).unwrap();
+    unpack_fixture(&old);
+    assert_eq!(
+        Workspace::check_upgrade_needed(&old),
+        WorkspaceUpgradeCheck::NeedsUpgrade
+    );
+
+    let old_wal = dir.path().join("old-wal.sqlite3");
+    std::fs::copy(&old, &old_wal).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&old_wal).unwrap();
+        let mode: String = conn
+            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+    }
+    assert_eq!(
+        Workspace::check_upgrade_needed(&old_wal),
+        WorkspaceUpgradeCheck::NeedsUpgrade
+    );
+
+    // 4. Exclusively locked .lock -> Waiting immediately (does not block).
+    let mut lock_name = old.canonicalize().unwrap().into_os_string();
+    lock_name.push(".lock");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_name)
+        .unwrap();
+    fs2::FileExt::lock_exclusive(&lock).unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(
+        Workspace::check_upgrade_needed(&old),
+        WorkspaceUpgradeCheck::Waiting
+    );
+    assert!(start.elapsed() < Duration::from_secs(1));
+    drop(lock);
+
+    // 5. Legacy efforts DB -> None.
+    let legacy = dir.path().join("legacy.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&legacy).unwrap();
+        conn.execute_batch("PRAGMA user_version = 10; CREATE TABLE efforts (id TEXT PRIMARY KEY);")
+            .unwrap();
+    }
+    assert_eq!(
+        Workspace::check_upgrade_needed(&legacy),
+        WorkspaceUpgradeCheck::None
+    );
+
+    // 6. Backup container -> None.
+    let backup = dir.path().join("backup-container.sqlite3");
+    std::fs::copy(fixture(89), &backup).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&backup).unwrap();
+        conn.pragma_update(None, "user_version", 89i64).unwrap();
+    }
+    assert_eq!(
+        Workspace::check_upgrade_needed(&backup),
+        WorkspaceUpgradeCheck::None
+    );
+
+    // 7. version == 0, version > FORMAT_VERSION, and corrupt non-SQLite files -> None.
+    let uninitialized = dir.path().join("uninitialized.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&uninitialized).unwrap();
+        conn.pragma_update(None, "user_version", 0i64).unwrap();
+    }
+    assert_eq!(
+        Workspace::check_upgrade_needed(&uninitialized),
+        WorkspaceUpgradeCheck::None
+    );
+
+    let current_version: i64 = rusqlite::Connection::open(&current)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    let future = dir.path().join("future.sqlite3");
+    std::fs::copy(&current, &future).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&future).unwrap();
+        conn.pragma_update(None, "user_version", current_version + 1)
+            .unwrap();
+    }
+    assert_eq!(
+        Workspace::check_upgrade_needed(&future),
+        WorkspaceUpgradeCheck::None
+    );
+
+    let corrupt = dir.path().join("corrupt.sqlite3");
+    std::fs::write(&corrupt, b"not a sqlite file").unwrap();
+    assert_eq!(
+        Workspace::check_upgrade_needed(&corrupt),
+        WorkspaceUpgradeCheck::None
+    );
 }

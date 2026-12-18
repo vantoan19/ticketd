@@ -201,7 +201,20 @@ export function arrivePage(page: HTMLElement, delay = 0): void {
 export function arriveWorkspace(
   sidebar: Element | null,
   pane: HTMLElement | null,
+  { staticShell = false }: { staticShell?: boolean } = {},
 ): void {
+  if (staticShell) {
+    if (sidebar) {
+      for (const part of sidebar.querySelectorAll(
+        ".sidebar-top > :not(.sidebar-wordmark), .sidebar-jump, .sidebar-body, .sidebar-footer",
+      )) {
+        arrive(part, { fade: true, index: 0 });
+      }
+    }
+    if (pane && !shownPages(pane).some(ownsEntrance))
+      holdArriving(pane, cascade(pane, 1, 0));
+    return;
+  }
   if (sidebar) arrive(sidebar, { fade: true });
   if (pane && !shownPages(pane).some(ownsEntrance))
     holdArriving(pane, [...arrive(pane, { index: 1 }), ...cascade(pane, 2, 0)]);

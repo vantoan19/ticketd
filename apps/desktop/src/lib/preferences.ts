@@ -109,6 +109,7 @@ export function applyTheme(resolved: "light" | "dark") {
   const root = document.documentElement;
   root.dataset.theme = resolved;
   root.classList.toggle("dark", resolved === "dark");
+  root.style.colorScheme = resolved;
 }
 
 const FADING_ATTRIBUTE = "data-theme-fading";
@@ -269,6 +270,6 @@ function syncWindowTheme(theme: ThemePreference) {
 /** The transparent macOS title bar shows the window color: the canvas. */
 function syncWindowColor(resolved: "light" | "dark") {
   void windowClient.setBackgroundColor(
-    resolved === "dark" ? "#0A0A0A" : "#FAFAFA",
+    resolved === "dark" ? "#111111" : "#FAFAFA",
   );
 }

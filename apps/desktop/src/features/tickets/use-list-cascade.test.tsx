@@ -105,3 +105,80 @@ test("placeholders appearing later ask for nothing", () => {
   rerender({ layout: "list", waiting: true });
   expect(result.current.cascade).toBe(false);
 });
+
+test("cold-start immediateInitial shows continuous placeholders at 0 ms and cascades when settled", () => {
+  type ColdProps = Props & { resetKey: string; immediateInitial: boolean };
+  const coldStart = renderHook(
+    (now: ColdProps) =>
+      useListCascade(now.layout, now.waiting, now.resetKey, {
+        immediateInitial: now.immediateInitial,
+      }),
+    {
+      initialProps: {
+        layout: "list",
+        waiting: true,
+        resetKey: "all",
+        immediateInitial: true,
+      },
+    },
+  );
+  expect(coldStart.result.current.showPlaceholders).toBe(true);
+  expect(coldStart.result.current.continuousPlaceholders).toBe(true);
+  expect(coldStart.result.current.cascade).toBe(false);
+
+  // Even a fast read (< 300 ms) cascades real rows over the continuous skeletons.
+  act(() => vi.advanceTimersByTime(50));
+  coldStart.rerender({
+    layout: "list",
+    waiting: false,
+    resetKey: "all",
+    immediateInitial: true,
+  });
+  expect(coldStart.result.current.showPlaceholders).toBe(false);
+  expect(coldStart.result.current.continuousPlaceholders).toBe(false);
+  expect(coldStart.result.current.cascade).toBe(true);
+
+  act(() => coldStart.result.current.done());
+  // Subsequent waits revert to the 300 ms waiting delay.
+  coldStart.rerender({
+    layout: "list",
+    waiting: true,
+    resetKey: "ready",
+    immediateInitial: true,
+  });
+  expect(coldStart.result.current.showPlaceholders).toBe(false);
+  expect(coldStart.result.current.continuousPlaceholders).toBe(false);
+});
+
+test("immediateInitial resets to 300 ms delay if scope changes while waiting or when not waiting at mount", () => {
+  type ColdProps = Props & { resetKey: string; immediateInitial: boolean };
+  const coldReset = renderHook(
+    (now: ColdProps) =>
+      useListCascade(now.layout, now.waiting, now.resetKey, {
+        immediateInitial: now.immediateInitial,
+      }),
+    {
+      initialProps: {
+        layout: "list",
+        waiting: true,
+        resetKey: "all",
+        immediateInitial: true,
+      },
+    },
+  );
+  expect(coldReset.result.current.showPlaceholders).toBe(true);
+  coldReset.rerender({
+    layout: "list",
+    waiting: true,
+    resetKey: "ready",
+    immediateInitial: true,
+  });
+  expect(coldReset.result.current.showPlaceholders).toBe(false);
+  expect(coldReset.result.current.continuousPlaceholders).toBe(false);
+
+  const notWaiting = renderHook(() =>
+    useListCascade("list", false, "all", { immediateInitial: true }),
+  );
+  expect(notWaiting.result.current.showPlaceholders).toBe(false);
+  expect(notWaiting.result.current.continuousPlaceholders).toBe(false);
+});

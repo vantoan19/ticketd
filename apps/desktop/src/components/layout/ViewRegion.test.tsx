@@ -638,3 +638,51 @@ it("the launch does not start rows that are already animating again (the list's 
     delete Element.prototype.getAnimations;
   }
 });
+
+it("staticShell handoff keeps outer sidebar, wordmark, and content-panel steady while fading interior controls and pane cascade", async () => {
+  layOut();
+  const root = document.createElement("div");
+  root.innerHTML = `<nav class="sidebar">
+      <div class="sidebar-top">
+        <strong class="sidebar-wordmark">ticketd_</strong>
+        <button type="button" class="collapse"></button>
+        <button type="button" class="new"></button>
+      </div>
+      <div class="sidebar-jump"></div>
+      <div class="sidebar-body"></div>
+      <div class="sidebar-footer"></div>
+    </nav>
+    <main class="content-panel"><div class="ticket-list">
+      <header data-arrive="header"></header>
+      <ul class="ticket-rows">${'<li data-arrive="row"></li>'.repeat(3)}</ul>
+    </div></main>`;
+  launch(root, { staticShell: true });
+
+  const animatedElements = new Set(played.map((one) => one.element));
+  expect(animatedElements.has(root.querySelector(".sidebar")!)).toBe(false);
+  expect(animatedElements.has(root.querySelector(".sidebar-wordmark")!)).toBe(
+    false,
+  );
+  expect(animatedElements.has(root.querySelector(".content-panel")!)).toBe(
+    false,
+  );
+
+  // Interior sidebar controls (2 buttons + jump + body + footer) fade at 0 ms;
+  // header starts at step 1 (24 ms), then rows at 48, 72, 96 ms.
+  expect(arrivals().map(delayOf)).toEqual([0, 0, 0, 0, 0, 24, 48, 72, 96]);
+
+  const pane = root.querySelector(".content-panel");
+  expect(pane?.hasAttribute("data-arriving")).toBe(true);
+  await act(async () => {
+    for (const one of played) one.settle();
+  });
+  expect(pane?.hasAttribute("data-arriving")).toBe(false);
+});
+
+it("staticShell handoff animates nothing under reduced motion", () => {
+  useTokens(reducedTokens);
+  const root = workspace();
+  launch(root, { staticShell: true });
+  expect(animate).not.toHaveBeenCalled();
+  expect(root.querySelector("[data-arriving]")).toBeNull();
+});

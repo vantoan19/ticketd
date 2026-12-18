@@ -68,26 +68,32 @@ export function useWorkspaceUpgrade(): {
 
 /**
  * Whether the upgrade screen is up, and whether it is fading out. It shows once
- * an upgrade state has lasted 300 ms, and only a screen that showed fades when
- * the upgrade is done; a quick upgrade never shows it.
+ * an upgrade state has lasted 300 ms (or immediately when Frame 1 already opened
+ * in Upgrade mode), and only a screen that showed fades when the upgrade is
+ * done; a quick upgrade never shows it.
  */
-export function useUpgradeScreen(upgrade: WorkspaceUpgrade | null): {
+export function useUpgradeScreen(
+  upgrade: WorkspaceUpgrade | null,
+  { immediate = false }: { immediate?: boolean } = {},
+): {
   shown: boolean;
   leaving: boolean;
 } {
   const state = upgrade?.state;
   const running = upgrade !== null && isRunning(upgrade) && state !== "done";
   const done = state === "done";
-  const [shown, setShown] = useState(false);
+  const [shown, setShown] = useState(immediate);
   const [leaving, setLeaving] = useState(false);
   // Neither running nor finishing: whatever showed is over.
   if (!running && !done && (shown || leaving)) {
     setShown(false);
     setLeaving(false);
   }
+  if (immediate && running && !shown) setShown(true);
   if (running && leaving) setLeaving(false);
   useEffect(() => {
     if (running && !shown) {
+      if (immediate) return;
       const timer = setTimeout(() => setShown(true), showAfterMs);
       return () => clearTimeout(timer);
     }
@@ -105,6 +111,6 @@ export function useUpgradeScreen(upgrade: WorkspaceUpgrade | null): {
         clearTimeout(gone);
       };
     }
-  }, [running, done, shown]);
+  }, [running, done, shown, immediate]);
   return { shown, leaving };
 }

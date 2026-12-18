@@ -75,3 +75,24 @@ it("fades up even where the pane's own Presence skips initial animations", async
   await testbed.advance(SETTLED_MS);
   expect(rows().map((row) => row.style.opacity)).toEqual(["1", "1", "1"]);
 });
+
+it("continuous cold-start skeletons render immediately without fade-from-zero or blur styles", () => {
+  render(
+    <MotionProvider>
+      <TicketRowsSkeleton count={7} continuous />
+    </MotionProvider>,
+  );
+  const rendered = rows();
+  expect(rendered).toHaveLength(7);
+  for (const row of rendered) {
+    expect(row.style.opacity).toBe("");
+    expect(row.style.transform).toBe("");
+    expect(row.style.filter).toBe("");
+    expect(row.hasAttribute("data-arrive")).toBe(false);
+  }
+  const skeletons = document.querySelectorAll('[data-slot="skeleton"]');
+  expect(skeletons.length).toBeGreaterThan(0);
+  for (const skeleton of skeletons) {
+    expect(skeleton.hasAttribute("data-immediate")).toBe(true);
+  }
+});

@@ -949,6 +949,15 @@ fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
     Ok(())
 }
 
+/// Result of a fast startup check for whether opening a Workspace will run an
+/// upgrade or wait on another process upgrading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceUpgradeCheck {
+    None,
+    NeedsUpgrade,
+    Waiting,
+}
+
 /// Where opening an old Workspace stands. A failed upgrade is the error `open` returns:
 /// [`Error::Migration`] carries the backup path, [`Error::PreMigrationBackup`] the cause. Opening a
 /// current-format Workspace reports nothing.
@@ -999,6 +1008,86 @@ pub struct Workspace {
 impl Workspace {
     pub fn open_default() -> Result<Self, Error> {
         Self::open(default_path()?)
+    }
+
+    /// Fast pre-reveal check of whether opening the default Workspace will upgrade
+    /// or wait on another process upgrading it, without creating files or blocking.
+    pub fn check_default_upgrade_needed() -> WorkspaceUpgradeCheck {
+        let Ok(path) = default_path_unchecked() else {
+            return WorkspaceUpgradeCheck::None;
+        };
+        Self::check_upgrade_needed(path)
+    }
+
+    /// Fast non-blocking check of whether opening `path` will run a schema upgrade
+    /// or wait on an existing migration lock.
+    pub fn check_upgrade_needed(path: impl AsRef<Path>) -> WorkspaceUpgradeCheck {
+        let guard = MigrationGuard::from_environment();
+        Self::check_upgrade_needed_with_guard(path.as_ref(), &guard)
+    }
+
+    pub(crate) fn check_upgrade_needed_with_guard(
+        path: &Path,
+        guard: &MigrationGuard,
+    ) -> WorkspaceUpgradeCheck {
+        if !path.exists() {
+            return WorkspaceUpgradeCheck::None;
+        }
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let lock_path = backup::lock_path(&resolved);
+        if lock_path.exists()
+            && let Ok(lock) = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&lock_path)
+        {
+            use fs2::FileExt;
+            if let Err(error) = FileExt::try_lock_shared(&lock)
+                && error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+            {
+                return WorkspaceUpgradeCheck::Waiting;
+            }
+        }
+        // Fast path: when no uncheckpointed WAL or hot rollback journal exists,
+        // bytes 60..64 of SQLite's 100-byte database header hold `user_version`
+        // directly, avoiding opening SQLite or parsing `sqlite_master` on normal launches.
+        if let Some(header_version) = read_clean_sqlite_user_version(&resolved)
+            && (header_version <= 0
+                || header_version >= FORMAT_VERSION
+                || guard.check(&resolved, header_version).is_err())
+        {
+            return WorkspaceUpgradeCheck::None;
+        }
+        let read_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let rw_flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let read_state = |flags| -> rusqlite::Result<(i64, bool)> {
+            let connection = Connection::open_with_flags(&resolved, flags)?;
+            connection.busy_timeout(Duration::ZERO)?;
+            let version: i64 =
+                connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if version <= 0 || version >= FORMAT_VERSION {
+                return Ok((version, false));
+            }
+            let excluded: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('efforts', 'ticketd_backup_container', 'ticketd_backup_files'))",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok((version, excluded))
+        };
+        let Ok((version, excluded)) = read_state(read_flags).or_else(|_| read_state(rw_flags))
+        else {
+            return WorkspaceUpgradeCheck::None;
+        };
+        if version > 0
+            && version < FORMAT_VERSION
+            && !excluded
+            && guard.check(&resolved, version).is_ok()
+        {
+            WorkspaceUpgradeCheck::NeedsUpgrade
+        } else {
+            WorkspaceUpgradeCheck::None
+        }
     }
 
     /// [`Workspace::open_default`] telling `observer` how an upgrade goes.
@@ -1668,6 +1757,31 @@ pub(crate) fn path_error(role: &str, path: &std::path::Path, error: std::io::Err
             io_reason(&error)
         )),
     }
+}
+
+/// Reads `PRAGMA user_version` straight from bytes 60..64 of SQLite's 100-byte
+/// database header when neither a non-empty `-wal` nor a non-empty `-journal`
+/// sidecar exists, keeping the normal-launch startup probe well under 1 ms.
+fn read_clean_sqlite_user_version(path: &Path) -> Option<i64> {
+    use std::io::Read;
+
+    for suffix in ["-wal", "-journal"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        if let Ok(meta) = std::fs::metadata(sidecar)
+            && meta.len() > 0
+        {
+            return None;
+        }
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 100];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..16] != b"SQLite format 3\0" {
+        return None;
+    }
+    let version = i32::from_be_bytes([header[60], header[61], header[62], header[63]]);
+    Some(i64::from(version))
 }
 
 /// The cause of an I/O error in plain words, without the operating system's code or
