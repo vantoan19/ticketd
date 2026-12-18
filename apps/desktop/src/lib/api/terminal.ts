@@ -1,25 +1,145 @@
 import { Channel } from "@tauri-apps/api/core";
 import { createContext, useContext } from "react";
+import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
-import type { MainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
-import type { ResolvedTerminalFolder } from "@/lib/api/bindings/ResolvedTerminalFolder";
-import type { TerminalFolderSource } from "@/lib/api/bindings/TerminalFolderSource";
-import type { TerminalInfo } from "@/lib/api/bindings/TerminalInfo";
-import type { TerminalOutputPage } from "@/lib/api/bindings/TerminalOutputPage";
-import type { TerminalSettings } from "@/lib/api/bindings/TerminalSettings";
-import type { TerminalStatus } from "@/lib/api/bindings/TerminalStatus";
-import type { TerminalStreamEvent } from "@/lib/api/bindings/TerminalStreamEvent";
+import { lazySchema } from "@/lib/api/lazy-schema";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
+import type { MainObjectOwner as WireMainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
+import type { ResolvedTerminalFolder as WireResolvedTerminalFolder } from "@/lib/api/bindings/ResolvedTerminalFolder";
+import type { TerminalFolderSource as WireTerminalFolderSource } from "@/lib/api/bindings/TerminalFolderSource";
+import type { TerminalInfo as WireTerminalInfo } from "@/lib/api/bindings/TerminalInfo";
+import type { TerminalOutputPage as WireTerminalOutputPage } from "@/lib/api/bindings/TerminalOutputPage";
+import type { TerminalSettings as WireTerminalSettings } from "@/lib/api/bindings/TerminalSettings";
+import type { TerminalStatus as WireTerminalStatus } from "@/lib/api/bindings/TerminalStatus";
+import type { TerminalStreamEvent as WireTerminalStreamEvent } from "@/lib/api/bindings/TerminalStreamEvent";
 
-export type {
-  MainObjectOwner,
-  ResolvedTerminalFolder,
-  TerminalFolderSource,
-  TerminalInfo,
-  TerminalOutputPage,
-  TerminalSettings,
-  TerminalStatus,
-  TerminalStreamEvent,
-};
+const mainObjectOwnerSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("chat"), id: z.string() }),
+    z.object({ kind: z.literal("ticket"), id: z.string() }),
+    z.object({ kind: z.literal("plan"), id: z.string() }),
+  ]),
+);
+
+const terminalFolderSourceSchema = lazySchema(() =>
+  z.enum([
+    "override",
+    "chat",
+    "ticket_project",
+    "plan_project",
+    "default_setting",
+    "home",
+  ]),
+);
+
+const resolvedTerminalFolderSchema = lazySchema(() =>
+  z.object({
+    folder: z.string(),
+    source: terminalFolderSourceSchema,
+  }),
+);
+
+const terminalStatusSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("running") }),
+    z.object({ kind: z.literal("exited"), code: z.number().int() }),
+  ]),
+);
+
+const terminalInfoSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    owner: mainObjectOwnerSchema,
+    folder: z.string(),
+    shell_name: z.string(),
+    title: z.string(),
+    status: terminalStatusSchema,
+    hidden_from_agents: z.boolean(),
+    order: z.number().int().nonnegative(),
+  }),
+);
+
+const terminalInfoListSchema = lazySchema(() => z.array(terminalInfoSchema));
+
+const terminalOutputPageSchema = lazySchema(() =>
+  z.object({
+    terminal_id: z.string(),
+    lines: z.array(z.string()),
+    offset: z.number().int().nonnegative(),
+    next_offset: z.number().int().nonnegative(),
+    total_lines: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+    has_more: z.boolean(),
+    status: terminalStatusSchema,
+  }),
+);
+
+const terminalSettingsSchema = lazySchema(() =>
+  z.object({
+    default_folder: z.string().nullable(),
+  }),
+);
+
+const terminalStreamEventSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("output"),
+      id: z.string(),
+      data_base64: z.string(),
+    }),
+    z.object({
+      kind: z.literal("title"),
+      id: z.string(),
+      title: z.string(),
+    }),
+    z.object({
+      kind: z.literal("status"),
+      id: z.string(),
+      status: terminalStatusSchema,
+    }),
+    z.object({
+      kind: z.literal("exit"),
+      id: z.string(),
+      code: z.number().int(),
+    }),
+  ]),
+);
+
+const closedCountSchema = lazySchema(() => z.number().int().nonnegative());
+const closedFlagSchema = lazySchema(() => z.boolean());
+
+export type MainObjectOwner = ValidatedWire<
+  typeof mainObjectOwnerSchema,
+  WireMainObjectOwner
+>;
+export type TerminalFolderSource = ValidatedWire<
+  typeof terminalFolderSourceSchema,
+  WireTerminalFolderSource
+>;
+export type ResolvedTerminalFolder = ValidatedWire<
+  typeof resolvedTerminalFolderSchema,
+  WireResolvedTerminalFolder
+>;
+export type TerminalStatus = ValidatedWire<
+  typeof terminalStatusSchema,
+  WireTerminalStatus
+>;
+export type TerminalInfo = ValidatedWire<
+  typeof terminalInfoSchema,
+  WireTerminalInfo
+>;
+export type TerminalOutputPage = ValidatedWire<
+  typeof terminalOutputPageSchema,
+  WireTerminalOutputPage
+>;
+export type TerminalSettings = ValidatedWire<
+  typeof terminalSettingsSchema,
+  WireTerminalSettings
+>;
+export type TerminalStreamEvent = ValidatedWire<
+  typeof terminalStreamEventSchema,
+  WireTerminalStreamEvent
+>;
 
 export type TerminalEventHandler = (event: TerminalStreamEvent) => void;
 
@@ -79,94 +199,120 @@ export function decodeTerminalBase64(dataBase64: string): Uint8Array {
   return bytes;
 }
 
-function createEventChannel(
-  onEvent: TerminalEventHandler,
-): Channel<TerminalStreamEvent> {
-  const channel = new Channel<TerminalStreamEvent>();
-  channel.onmessage = onEvent;
+function createEventChannel(onEvent: TerminalEventHandler): Channel<unknown> {
+  const channel = new Channel<unknown>();
+  channel.onmessage = (payload) => {
+    const parsed = terminalStreamEventSchema.safeParse(payload);
+    if (parsed.success) {
+      onEvent(parsed.data);
+    }
+  };
   return channel;
 }
 
 export const terminalClient: TerminalClient = {
-  resolveFolder(owner, folderOverride = null) {
-    return invoke<ResolvedTerminalFolder>("terminal_resolve_folder", {
-      owner,
-      folderOverride,
-    });
+  async resolveFolder(owner, folderOverride = null) {
+    return resolvedTerminalFolderSchema.parse(
+      await invoke("terminal_resolve_folder", {
+        owner,
+        folderOverride,
+      }),
+    );
   },
-  spawn(owner, options, onEvent) {
-    return invoke<TerminalInfo>("terminal_spawn", {
-      owner,
-      folderOverride: options.folderOverride ?? null,
-      cols: options.cols,
-      rows: options.rows,
-      onEvent: createEventChannel(onEvent),
-    });
+  async spawn(owner, options, onEvent) {
+    return terminalInfoSchema.parse(
+      await invoke("terminal_spawn", {
+        owner,
+        folderOverride: options.folderOverride ?? null,
+        cols: options.cols,
+        rows: options.rows,
+        onEvent: createEventChannel(onEvent),
+      }),
+    );
   },
-  attach(id, onEvent) {
-    return invoke<TerminalInfo>("terminal_attach", {
-      id,
-      onEvent: createEventChannel(onEvent),
-    });
+  async attach(id, onEvent) {
+    return terminalInfoSchema.parse(
+      await invoke("terminal_attach", {
+        id,
+        onEvent: createEventChannel(onEvent),
+      }),
+    );
   },
-  write(id, data, base64 = false) {
-    return invoke<void>("terminal_write", {
+  async write(id, data, base64 = false) {
+    await invoke("terminal_write", {
       id,
       data,
       base64,
     });
   },
-  resize(id, cols, rows) {
-    return invoke<void>("terminal_resize", {
+  async resize(id, cols, rows) {
+    await invoke("terminal_resize", {
       id,
       cols,
       rows,
     });
   },
-  close(id) {
-    return invoke<boolean>("terminal_close", { id });
+  async close(id) {
+    return closedFlagSchema.parse(await invoke("terminal_close", { id }));
   },
-  restart(id, cols, rows, onEvent) {
-    return invoke<TerminalInfo>("terminal_restart", {
-      id,
-      cols,
-      rows,
-      onEvent: createEventChannel(onEvent),
-    });
+  async restart(id, cols, rows, onEvent) {
+    return terminalInfoSchema.parse(
+      await invoke("terminal_restart", {
+        id,
+        cols,
+        rows,
+        onEvent: createEventChannel(onEvent),
+      }),
+    );
   },
   async list(owner = null) {
-    const items = await invoke<TerminalInfo[] | undefined>("terminal_list", {
+    const raw = await invoke("terminal_list", {
       owner,
     });
-    return Array.isArray(items) ? items : [];
+    if (raw === undefined) return [];
+    return terminalInfoListSchema.parse(raw);
   },
-  setHidden(id, hidden) {
-    return invoke<TerminalInfo>("terminal_set_hidden", { id, hidden });
+  async setHidden(id, hidden) {
+    return terminalInfoSchema.parse(
+      await invoke("terminal_set_hidden", { id, hidden }),
+    );
   },
-  runningForOwner(owner) {
-    return invoke<TerminalInfo[]>("terminal_running_for_owner", { owner });
+  async runningForOwner(owner) {
+    return terminalInfoListSchema.parse(
+      await invoke("terminal_running_for_owner", { owner }),
+    );
   },
-  closeOwner(owner) {
-    return invoke<number>("terminal_close_owner", { owner });
+  async closeOwner(owner) {
+    return closedCountSchema.parse(
+      await invoke("terminal_close_owner", { owner }),
+    );
   },
-  runningInFolder(folder) {
-    return invoke<TerminalInfo[]>("terminal_running_in_folder", { folder });
+  async runningInFolder(folder) {
+    return terminalInfoListSchema.parse(
+      await invoke("terminal_running_in_folder", { folder }),
+    );
   },
-  closeInFolder(folder) {
-    return invoke<number>("terminal_close_in_folder", { folder });
+  async closeInFolder(folder) {
+    return closedCountSchema.parse(
+      await invoke("terminal_close_in_folder", { folder }),
+    );
   },
-  readOutput(id, options) {
-    return invoke<TerminalOutputPage>("terminal_read_output", {
-      id,
-      offset: options?.offset ?? null,
-      limit: options?.limit ?? null,
-    });
+  async readOutput(id, options) {
+    return terminalOutputPageSchema.parse(
+      await invoke("terminal_read_output", {
+        id,
+        offset: options?.offset ?? null,
+        limit: options?.limit ?? null,
+      }),
+    );
   },
-  settings() {
-    return invoke<TerminalSettings>("terminal_settings");
+  async settings() {
+    return terminalSettingsSchema.parse(await invoke("terminal_settings"));
   },
-  setSettings(settings) {
-    return invoke<TerminalSettings>("set_terminal_settings", { settings });
+  async setSettings(settings) {
+    return terminalSettingsSchema.parse(
+      await invoke("set_terminal_settings", { settings }),
+    );
   },
 };
 

@@ -1084,29 +1084,6 @@ impl TerminalRegistry {
         Ok(page_from_session(&inner, offset, limit))
     }
 
-    /// Agent-scoped paged output reader for the local IPC endpoint (`T-UB766`).
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn read_output_paged_for_owners(
-        &self,
-        id: &str,
-        owners: &[MainObjectOwner],
-        offset: Option<u64>,
-        limit: Option<u32>,
-    ) -> Result<TerminalOutputPage, BridgeFailure> {
-        let session = self.get_session(id)?;
-        let inner = session
-            .inner
-            .lock()
-            .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
-        if inner.hidden_from_agents || !owners.contains(&inner.owner) {
-            return Err(BridgeFailure::coded(
-                "not_found",
-                "That terminal could not be found.".into(),
-            ));
-        }
-        Ok(page_from_session(&inner, offset, limit))
-    }
-
     /// Agent-scoped paged output reader returning the IPC wire page atomically under the
     /// session lock so `title`, `owner`, `status`, and paged lines stay consistent.
     pub fn read_agent_output_paged_for_owners(

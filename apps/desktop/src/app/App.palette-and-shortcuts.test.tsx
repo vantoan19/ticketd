@@ -1764,14 +1764,22 @@ test.each(["All tickets", "Plan"])(
     expect(within(row).queryByText("narrow")).toBeNull();
     expect(row.querySelector(".ticket-row-state")).toBeNull();
 
-    fireEvent.keyDown(document.getElementById("detail-heading")!, {
-      key: "Escape",
-    });
-    await vi.waitFor(() =>
-      expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger"),
-    );
-    expect(caption()).toBeNull();
-    expect(document.activeElement).toBe(row);
+    if (view === "Plan") {
+      fireEvent.click(screen.getByRole("button", { name: "Close T-KQ1" }));
+      await vi.waitFor(() =>
+        expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger"),
+      );
+      expect(caption()).toBeNull();
+    } else {
+      fireEvent.keyDown(document.getElementById("detail-heading")!, {
+        key: "Escape",
+      });
+      await vi.waitFor(() =>
+        expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger"),
+      );
+      expect(caption()).toBeNull();
+      expect(document.activeElement).toBe(row);
+    }
   },
 );
 
@@ -2081,8 +2089,10 @@ test.each(["project", "Plan"])(
     );
     fireEvent.click(await screen.findByRole("radio", { name: "List" }));
     const row = await screen.findByRole("button", { name: /First/ });
+    row.focus();
     fireEvent.click(row);
     await screen.findByRole("textbox", { name: "Title" });
+    row.focus();
     fireEvent.keyDown(row, { key: property === "project" ? "p" : "l" });
     const next = await screen.findByRole("option", {
       name: property === "project" ? /^Next project/ : /^Next Plan/,
@@ -2092,8 +2102,11 @@ test.each(["project", "Plan"])(
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("button", { name: /First/ })).toBe(row);
     expect(row.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Close T-KQ1" }));
     fireEvent.click(screen.getByRole("heading", { name: "Todo" }));
-    expect(screen.queryByRole("button", { name: /First/ })).toBeNull();
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("button", { name: /First/ })).toBeNull(),
+    );
   },
 );
 

@@ -169,4 +169,37 @@ describe("browserClient", () => {
     dispose();
     expect(unlisten).toHaveBeenCalledTimes(1);
   });
+
+  it("validates invoke responses and event payloads at runtime with Zod", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ invalid: true });
+    await expect(
+      browserClient.openTab({
+        owner: { kind: "chat", id: "chat-1" },
+        tabId: "tab-bad",
+        url: "https://example.com/",
+        bounds: { x: 0, y: 0, width: 400, height: 300 },
+        visible: true,
+      }),
+    ).rejects.toThrow();
+
+    vi.mocked(invoke).mockResolvedValueOnce({ status: "bogus" });
+    await expect(browserClient.captureScreenshot("tab-1")).rejects.toThrow();
+
+    const capturedCallbacks: Array<(ev: { payload: unknown }) => void> = [];
+    vi.mocked(listen).mockImplementationOnce(async (_event, cb) => {
+      capturedCallbacks.push(cb as (ev: { payload: unknown }) => void);
+      return () => {};
+    });
+
+    const received: BrowserEvent[] = [];
+    await browserClient.listenEvents((ev) => received.push(ev));
+
+    capturedCallbacks[0]?.({ payload: { kind: "not-a-real-event" } });
+    capturedCallbacks[0]?.({ payload: { kind: "title-changed", tabId: 42 } });
+    expect(received).toEqual([]);
+
+    const valid: BrowserEvent = { kind: "browsing-data-cleared" };
+    capturedCallbacks[0]?.({ payload: valid });
+    expect(received).toEqual([valid]);
+  });
 });

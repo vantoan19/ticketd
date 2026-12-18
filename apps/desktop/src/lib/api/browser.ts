@@ -1,24 +1,194 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
+import { lazySchema } from "@/lib/api/lazy-schema";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 import { workspaceClient } from "@/lib/api/workspace";
-import type { BrowserBounds } from "@/lib/api/bindings/BrowserBounds";
-import type { BrowserEvent } from "@/lib/api/bindings/BrowserEvent";
-import type { BrowserPermissionKind } from "@/lib/api/bindings/BrowserPermissionKind";
-import type { BrowserScreenshotResult } from "@/lib/api/bindings/BrowserScreenshotResult";
-import type { BrowserTabInfo } from "@/lib/api/bindings/BrowserTabInfo";
-import type { DownloadNoticeStatus } from "@/lib/api/bindings/DownloadNoticeStatus";
-import type { MainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
+import type { BrowserBounds as WireBrowserBounds } from "@/lib/api/bindings/BrowserBounds";
+import type { BrowserEvent as WireBrowserEvent } from "@/lib/api/bindings/BrowserEvent";
+import type { BrowserPermissionKind as WireBrowserPermissionKind } from "@/lib/api/bindings/BrowserPermissionKind";
+import type { BrowserScreenshotResult as WireBrowserScreenshotResult } from "@/lib/api/bindings/BrowserScreenshotResult";
+import type { BrowserTabInfo as WireBrowserTabInfo } from "@/lib/api/bindings/BrowserTabInfo";
+import type { DownloadNoticeStatus as WireDownloadNoticeStatus } from "@/lib/api/bindings/DownloadNoticeStatus";
+import type { MainObjectOwner as WireMainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
 
-export type {
-  BrowserBounds,
-  BrowserEvent,
-  BrowserPermissionKind,
-  BrowserScreenshotResult,
-  BrowserTabInfo,
-  DownloadNoticeStatus,
-  MainObjectOwner,
-};
+const mainObjectOwnerSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("chat"), id: z.string() }),
+    z.object({ kind: z.literal("ticket"), id: z.string() }),
+    z.object({ kind: z.literal("plan"), id: z.string() }),
+  ]),
+);
+
+const browserBoundsSchema = lazySchema(() =>
+  z.object({
+    x: z.number(),
+    y: z.number(),
+    width: z.number(),
+    height: z.number(),
+  }),
+);
+
+const browserTabInfoSchema = lazySchema(() =>
+  z.object({
+    tabId: z.string(),
+    webviewLabel: z.string(),
+    owner: mainObjectOwnerSchema,
+    url: z.string(),
+    title: z.string(),
+    loading: z.boolean(),
+    visible: z.boolean(),
+    canGoBack: z.boolean(),
+    canGoForward: z.boolean(),
+  }),
+);
+
+const browserScreenshotResultSchema = lazySchema(() =>
+  z.discriminatedUnion("status", [
+    z.object({
+      status: z.literal("captured"),
+      dataUrl: z.string(),
+      width: z.number().int().nonnegative(),
+      height: z.number().int().nonnegative(),
+    }),
+    z.object({ status: z.literal("permission-denied") }),
+    z.object({ status: z.literal("unsupported") }),
+    z.object({ status: z.literal("unavailable"), message: z.string() }),
+  ]),
+);
+
+const downloadNoticeStatusSchema = lazySchema(() =>
+  z.enum(["in-progress", "completed", "failed"]),
+);
+
+const browserPermissionKindSchema = lazySchema(() =>
+  z.enum([
+    "camera",
+    "microphone",
+    "geolocation",
+    "notifications",
+    "clipboard-read",
+    "display-capture",
+    "midi",
+    "sensors",
+    "media-key-system-access",
+    "local-fonts",
+    "window-management",
+    "pointer-lock",
+    "automatic-downloads",
+    "file-system-access",
+    "autoplay",
+    "other",
+  ]),
+);
+
+const browserEventSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("navigation-state"),
+      tabId: z.string(),
+      owner: mainObjectOwnerSchema,
+      url: z.string(),
+      loading: z.boolean(),
+      canGoBack: z.boolean(),
+      canGoForward: z.boolean(),
+    }),
+    z.object({
+      kind: z.literal("title-changed"),
+      tabId: z.string(),
+      owner: mainObjectOwnerSchema,
+      title: z.string(),
+    }),
+    z.object({
+      kind: z.literal("load-failed"),
+      tabId: z.string(),
+      owner: mainObjectOwnerSchema,
+      url: z.string(),
+      message: z.string(),
+    }),
+    z.object({
+      kind: z.literal("popup-tab-requested"),
+      sourceTabId: z.string(),
+      owner: mainObjectOwnerSchema,
+      url: z.string(),
+    }),
+    z.object({
+      kind: z.literal("popup-blocked"),
+      tabId: z.string(),
+      owner: mainObjectOwnerSchema,
+      url: z.string(),
+    }),
+    z.object({
+      kind: z.literal("sign-in-window-opened"),
+      windowLabel: z.string(),
+      sourceTabId: z.string(),
+      owner: mainObjectOwnerSchema,
+      url: z.string(),
+    }),
+    z.object({
+      kind: z.literal("sign-in-window-closed"),
+      windowLabel: z.string(),
+      sourceTabId: z.string(),
+      owner: mainObjectOwnerSchema,
+    }),
+    z.object({
+      kind: z.literal("download-notice"),
+      tabId: z.string(),
+      owner: mainObjectOwnerSchema,
+      filename: z.string(),
+      path: z.string(),
+      status: downloadNoticeStatusSchema,
+    }),
+    z.object({
+      kind: z.literal("permission-denied"),
+      tabId: z.string(),
+      owner: mainObjectOwnerSchema,
+      permission: browserPermissionKindSchema,
+      offerExternal: z.boolean(),
+      url: z.string(),
+    }),
+    z.object({
+      kind: z.literal("notices-cleared"),
+      tabId: z.string(),
+      owner: mainObjectOwnerSchema,
+    }),
+    z.object({ kind: z.literal("browsing-data-cleared") }),
+  ]),
+);
+
+const supportedSchema = lazySchema(() => z.boolean());
+const closedTabsCountSchema = lazySchema(() => z.number().int().nonnegative());
+const unsolicitedPopupUrlSchema = lazySchema(() => z.string().nullable());
+
+export type MainObjectOwner = ValidatedWire<
+  typeof mainObjectOwnerSchema,
+  WireMainObjectOwner
+>;
+export type BrowserBounds = ValidatedWire<
+  typeof browserBoundsSchema,
+  WireBrowserBounds
+>;
+export type BrowserTabInfo = ValidatedWire<
+  typeof browserTabInfoSchema,
+  WireBrowserTabInfo
+>;
+export type BrowserScreenshotResult = ValidatedWire<
+  typeof browserScreenshotResultSchema,
+  WireBrowserScreenshotResult
+>;
+export type DownloadNoticeStatus = ValidatedWire<
+  typeof downloadNoticeStatusSchema,
+  WireDownloadNoticeStatus
+>;
+export type BrowserPermissionKind = ValidatedWire<
+  typeof browserPermissionKindSchema,
+  WireBrowserPermissionKind
+>;
+export type BrowserEvent = ValidatedWire<
+  typeof browserEventSchema,
+  WireBrowserEvent
+>;
 
 export const BROWSER_EVENT = "ticketd://browser-event";
 
@@ -77,62 +247,76 @@ export function isWindowsPlatform(): boolean {
 export const browserClient: BrowserClient = {
   async isSupported(): Promise<boolean> {
     try {
-      const value = await invoke<unknown>("browser_is_supported");
-      return typeof value === "boolean" ? value : isBrowserSupportedPlatform();
+      const value = await invoke("browser_is_supported");
+      const parsed = supportedSchema.safeParse(value);
+      return parsed.success ? parsed.data : isBrowserSupportedPlatform();
     } catch {
       return isBrowserSupportedPlatform();
     }
   },
   async openTab(params: OpenBrowserTabParams): Promise<BrowserTabInfo> {
-    return invoke<BrowserTabInfo>("browser_open_tab", {
-      owner: params.owner,
-      tabId: params.tabId,
-      url: params.url,
-      bounds: params.bounds,
-      visible: params.visible,
-    });
+    return browserTabInfoSchema.parse(
+      await invoke("browser_open_tab", {
+        owner: params.owner,
+        tabId: params.tabId,
+        url: params.url,
+        bounds: browserBoundsSchema.parse(params.bounds),
+        visible: params.visible,
+      }),
+    );
   },
   async navigate(tabId: string, url: string): Promise<BrowserTabInfo> {
-    return invoke<BrowserTabInfo>("browser_navigate", { tabId, url });
+    return browserTabInfoSchema.parse(
+      await invoke("browser_navigate", { tabId, url }),
+    );
   },
   async goBack(tabId: string): Promise<void> {
-    await invoke<void>("browser_go_back", { tabId });
+    await invoke("browser_go_back", { tabId });
   },
   async goForward(tabId: string): Promise<void> {
-    await invoke<void>("browser_go_forward", { tabId });
+    await invoke("browser_go_forward", { tabId });
   },
   async reload(tabId: string): Promise<void> {
-    await invoke<void>("browser_reload", { tabId });
+    await invoke("browser_reload", { tabId });
   },
   async stop(tabId: string): Promise<void> {
-    await invoke<void>("browser_stop", { tabId });
+    await invoke("browser_stop", { tabId });
   },
   async setBounds(tabId: string, bounds: BrowserBounds): Promise<void> {
-    await invoke<void>("browser_set_bounds", { tabId, bounds });
-  },
-  async setVisible(tabId: string, visible: boolean): Promise<void> {
-    await invoke<void>("browser_set_visible", { tabId, visible });
-  },
-  async captureScreenshot(tabId: string): Promise<BrowserScreenshotResult> {
-    return invoke<BrowserScreenshotResult>("browser_capture_screenshot", {
+    await invoke("browser_set_bounds", {
       tabId,
+      bounds: browserBoundsSchema.parse(bounds),
     });
   },
+  async setVisible(tabId: string, visible: boolean): Promise<void> {
+    await invoke("browser_set_visible", { tabId, visible });
+  },
+  async captureScreenshot(tabId: string): Promise<BrowserScreenshotResult> {
+    return browserScreenshotResultSchema.parse(
+      await invoke("browser_capture_screenshot", {
+        tabId,
+      }),
+    );
+  },
   async closeTab(tabId: string): Promise<void> {
-    await invoke<void>("browser_close_tab", { tabId });
+    await invoke("browser_close_tab", { tabId });
   },
   async closeOwnerTabs(owner: MainObjectOwner): Promise<number> {
-    return invoke<number>("browser_close_owner_tabs", { owner });
+    return closedTabsCountSchema.parse(
+      await invoke("browser_close_owner_tabs", { owner }),
+    );
   },
   async openUnsolicitedPopup(tabId: string): Promise<string | null> {
-    return invoke<string | null>("browser_open_unsolicited_popup", { tabId });
+    return unsolicitedPopupUrlSchema.parse(
+      await invoke("browser_open_unsolicited_popup", { tabId }),
+    );
   },
   async clearBrowsingData(): Promise<void> {
-    await invoke<void>("browser_clear_browsing_data");
+    await invoke("browser_clear_browsing_data");
   },
   async openExternalUrl(url: string): Promise<void> {
     try {
-      await invoke<void>("browser_open_external_url", { url });
+      await invoke("browser_open_external_url", { url });
     } catch (reason) {
       if (url.startsWith("https://")) {
         await workspaceClient.openLink(url);
@@ -145,8 +329,11 @@ export const browserClient: BrowserClient = {
     handler: (event: BrowserEvent) => void,
   ): Promise<BrowserEventUnlisten> {
     try {
-      return await listen<BrowserEvent>(BROWSER_EVENT, (event) => {
-        handler(event.payload);
+      return await listen<unknown>(BROWSER_EVENT, (event) => {
+        const parsed = browserEventSchema.safeParse(event.payload);
+        if (parsed.success) {
+          handler(parsed.data);
+        }
       });
     } catch {
       return () => {};

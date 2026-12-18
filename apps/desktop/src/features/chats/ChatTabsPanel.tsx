@@ -253,6 +253,9 @@ export function ChatTabsPanel({
     }
   }
 
+  const closedBrowserKeysRef = useRef(new Set<string>());
+  const prevBrowserTabsRef = useRef<readonly ChatFileTab[]>([]);
+
   const closeBackendTabs = useCallback(
     (closingTabs: readonly ChatFileTab[]) => {
       for (const tab of closingTabs) {
@@ -265,12 +268,40 @@ export function ChatTabsPanel({
               .catch(() => {});
           }
         } else if (tab.kind === "browser") {
+          closedBrowserKeysRef.current.add(tab.key);
           void browserClient.closeTab(tab.browserId).catch(() => {});
         }
       }
     },
     [browserClient, owner, terminalClient, terminalStorage],
   );
+
+  // Close native child webviews for preview Browser tabs replaced by another clicked reference.
+  useEffect(() => {
+    const currentBrowserKeys = new Set(
+      tabState.open
+        .filter((tab) => tab.kind === "browser")
+        .map((tab) => tab.key),
+    );
+    const evicted = prevBrowserTabsRef.current.filter(
+      (tab) =>
+        !currentBrowserKeys.has(tab.key) &&
+        !closedBrowserKeysRef.current.has(tab.key),
+    );
+    for (const key of closedBrowserKeysRef.current) {
+      if (!currentBrowserKeys.has(key)) {
+        closedBrowserKeysRef.current.delete(key);
+      }
+    }
+    prevBrowserTabsRef.current = tabState.open.filter(
+      (tab) => tab.kind === "browser",
+    );
+    for (const tab of evicted) {
+      if (tab.kind === "browser") {
+        void browserClient.closeTab(tab.browserId).catch(() => {});
+      }
+    }
+  }, [browserClient, tabState.open]);
 
   const openNewTerminal = useCallback(
     (folderOverride?: string) => {
@@ -860,6 +891,7 @@ export function ChatTabsPanel({
                       browserSupported={browserSupported}
                       client={browserClient}
                       onOpenNewTab={(url) => openNewBrowser(url)}
+                      onKeepPreview={() => store.keep(tab.key)}
                       onTabChange={(change) =>
                         handleBrowserTabChange(tab.key, change)
                       }

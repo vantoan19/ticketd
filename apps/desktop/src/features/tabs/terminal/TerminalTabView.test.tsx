@@ -333,4 +333,29 @@ describe("TerminalTabView", () => {
       }),
     ).toBe("psql · Hidden from agents · Running · /Users/dev/project");
   });
+
+  test("preserves describeFailure details behind FailureDetails when spawn fails", async () => {
+    const fakeXterm = createFakeXterm();
+    const mock = createMockTerminalClient(baseInfo);
+    vi.mocked(mock.client.spawn).mockRejectedValueOnce({
+      code: "failed",
+      message: "PTY spawn failed: ENOENT /bin/missing-shell",
+    });
+
+    render(
+      <TerminalTabView
+        owner={owner}
+        active
+        client={mock.client}
+        createHandle={fakeXterm.factory}
+      />,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toContain("ENOENT /bin/missing-shell");
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(
+      await screen.findByText("PTY spawn failed: ENOENT /bin/missing-shell"),
+    ).toBeTruthy();
+  });
 });

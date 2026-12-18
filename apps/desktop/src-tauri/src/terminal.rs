@@ -14,15 +14,10 @@ use tauri::ipc::Channel;
 
 use crate::BridgeFailure;
 
-#[allow(unused_imports)]
-pub use ipc::TerminalIpcServer;
-#[allow(unused_imports)]
-pub use registry::{
-    MainObjectOwner, ResolvedTerminalFolder, TerminalFolderSource, TerminalInfo,
-    TerminalOutputPage, TerminalRegistry, TerminalStatus, TerminalStreamEvent,
-};
-#[allow(unused_imports)]
-pub use settings::{TerminalPrefs, TerminalSettings};
+pub(crate) use ipc::TerminalIpcServer;
+pub(crate) use registry::{MainObjectOwner, TerminalInfo, TerminalRegistry};
+use registry::{ResolvedTerminalFolder, TerminalOutputPage, TerminalStreamEvent};
+use settings::{TerminalPrefs, TerminalSettings};
 
 pub fn shutdown(app: &tauri::AppHandle) {
     use tauri::Manager;

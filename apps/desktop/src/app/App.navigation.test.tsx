@@ -2029,18 +2029,25 @@ test("narrow windows: a ticket opened from a Plan's Flow replaces it and names t
   fireEvent.click(await screen.findByRole("radio", { name: "Flow" }));
   const card = await screen.findByRole("button", { name: "T-KQ2 Second" });
   fireEvent.keyDown(card, { key: "Enter" });
-  await screen.findByRole("heading", { name: "T-KQ2" });
-  const back = screen.getByRole("button", { name: "Back to Flow" });
-  expect(back.textContent).toBe("Flow");
-  expect(container.querySelector(".narrow-detail")).not.toBeNull();
-  fireEvent.click(back);
-  // The Flow is the pane again, with the card still selected.
-  expect(container.querySelector(".narrow-detail")).toBeNull();
+  await screen.findByRole("button", { name: "Open T-KQ2 as main view" });
+  // Closing the tab returns to the Flow with the card still highlighted.
+  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ2" }));
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Open T-KQ2 as main view" }),
+    ).toBeNull(),
+  );
   expect(
     screen
       .getByRole("button", { name: "T-KQ2 Second" })
       .getAttribute("aria-pressed"),
   ).toBe("true");
+  // ⌘-click promotes the ticket to full view in narrow mode.
+  fireEvent.click(screen.getByRole("button", { name: "T-KQ2 Second" }), {
+    metaKey: true,
+  });
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(container.querySelector(".narrow-detail")).not.toBeNull();
 });
 
 test("narrow windows: a linked ticket opens in the Chat inspector and closing it restores the draft and opener", async () => {

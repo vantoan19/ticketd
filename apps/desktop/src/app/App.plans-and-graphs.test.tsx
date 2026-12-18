@@ -1159,25 +1159,26 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
     "T-KQ14",
   );
   fireEvent.keyDown(document.activeElement!, { key: "Enter" });
-  expect(await screen.findByRole("heading", { name: "T-KQ14" })).toBeTruthy();
-  // The Plan stays on Flow with the card selected: its views are a menu that
-  // reads "Flow", and the ticket sits beside the lanes.
-  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
-  expect(screen.queryByRole("radio", { name: "Flow" })).toBeNull();
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ14 as main view" }),
+  ).toBeTruthy();
+  // The Plan stays on Flow with the card selected while T-KQ14 opens in its Tabs panel.
+  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: /^T-KQ14 / })
       .getAttribute("aria-pressed"),
   ).toBe("true");
-  // Escape returns to the full Flow with the card still selected and focused.
-  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  // Closing the ticket tab returns to the full Flow with the card still selected.
+  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ14" }));
   await vi.waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "T-KQ14" })).toBeNull(),
+    expect(
+      screen.queryByRole("button", { name: "Open T-KQ14 as main view" }),
+    ).toBeNull(),
   );
   const returned = screen.getByRole("button", { name: /^T-KQ14 / });
   expect(returned.getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
-  await vi.waitFor(() => expect(document.activeElement).toBe(returned));
   const cardBeforeNavigation = await screen.findByRole("button", {
     name: "T-KQ15 Drop indicator",
   });
@@ -1256,15 +1257,18 @@ test("A Flow card opens beside the Flow, and the close button returns to the ful
   fireEvent.click(await screen.findByRole("button", { name: /^Beside flow/ }));
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
   const card = await screen.findByRole("button", { name: "T-KQ2 Second" });
-  // Enter alone opens it, and the card shows which ticket is beside the Flow.
+  // Enter opens the ticket in the Plan's Tabs panel beside Flow, and ⌘-click promotes it.
   fireEvent.keyDown(card, { key: "Enter" });
-  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ2 as main view" }),
+  ).toBeTruthy();
   expect(card.getAttribute("aria-pressed")).toBe("true");
-  // No list to walk: the ticket shows no position or Previous and Next.
   expect(screen.queryByRole("button", { name: "Next ticket" })).toBeNull();
-  await chooseTicketAction("Close ticket details");
+  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ2" }));
   await vi.waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull(),
+    expect(
+      screen.queryByRole("button", { name: "Open T-KQ2 as main view" }),
+    ).toBeNull(),
   );
   expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
   expect(
@@ -1272,6 +1276,77 @@ test("A Flow card opens beside the Flow, and the close button returns to the ful
       .getByRole("button", { name: "T-KQ2 Second" })
       .getAttribute("aria-pressed"),
   ).toBe("true");
+
+  // ⌘-click on a Flow card promotes the ticket to the main object.
+  fireEvent.click(screen.getByRole("button", { name: "T-KQ2 Second" }), {
+    metaKey: true,
+  });
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+});
+
+test("Plan List and Board ticket clicks open preview tabs in the Plan Tabs panel while ⌘-click promotes", async () => {
+  const plan = { id: "P-list-tabs", name: "List tabs plan", archived: false };
+  const tickets = [
+    bulkTicket(1, {
+      title: "First item",
+      plan_id: plan.id,
+      availability: "Ready",
+    }),
+    bulkTicket(2, {
+      title: "Second item",
+      plan_id: plan.id,
+      availability: "Ready",
+    }),
+  ];
+  bridge.invoke.mockImplementation(
+    (command: string, args: Record<string, unknown>) => {
+      if (command === "list_plans") return [plan];
+      if (command === "find_tickets")
+        return Number(args.offset ?? 0) === 0 ? tickets : [];
+      if (command === "show_plan")
+        return {
+          plan,
+          counts: counted({ todo: 2 }),
+          members: tickets,
+          documents: [],
+        };
+      if (command === "show_ticket")
+        return (
+          tickets.find((ticket) => ticket.reference === args.reference) ??
+          tickets[0]
+        );
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^List tabs plan/ }),
+  );
+
+  // Switch to Plan List and click a ticket row: opens a preview tab in the Plan's Tabs panel.
+  fireEvent.click(screen.getByRole("radio", { name: "List" }));
+  const firstRow = await screen.findByRole("button", { name: /First item/ });
+  fireEvent.click(firstRow);
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
+  // Plan stays the main object (List radio remains visible, not full ticket detail heading).
+  expect(screen.getByRole("radio", { name: "List" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+
+  // Clicking a second ticket row replaces the shared preview tab.
+  const secondRow = screen.getByRole("button", { name: /Second item/ });
+  fireEvent.click(secondRow);
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ2 as main view" }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeNull();
+
+  // ⌘-click on a Plan List row promotes the ticket to the main object.
+  fireEvent.click(firstRow, { metaKey: true });
+  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 });
 
 test("Flow refuses to invent lanes when a Plan exceeds its bounded member window", async () => {

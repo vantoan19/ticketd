@@ -2175,7 +2175,7 @@ export function ChatDetail({
 
   const openBrowserTabForChat = useCallback(
     (url: string) => {
-      tabs.open(createChatBrowserTarget({ url }), undefined, { keep: true });
+      tabs.open(createChatBrowserTarget({ url }));
       mainTabs?.registry.setPanelOpen(true);
     },
     [mainTabs, tabs],

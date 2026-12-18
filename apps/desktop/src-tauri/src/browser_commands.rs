@@ -28,11 +28,12 @@ fn browser_open_tab(
 
 #[tauri::command]
 fn browser_navigate(
+    app: AppHandle,
     manager: State<'_, BrowserManager>,
     tab_id: String,
     url: String,
 ) -> Result<BrowserTabInfo, BridgeFailure> {
-    commands::navigate(&manager, &tab_id, &url)
+    commands::navigate(&app, &manager, &tab_id, &url)
 }
 
 #[tauri::command]

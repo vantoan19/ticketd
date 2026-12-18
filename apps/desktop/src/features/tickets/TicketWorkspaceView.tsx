@@ -1189,7 +1189,7 @@ export function TicketWorkspaceView({
                                   id={scopedPlan.id}
                                   revision={workspace.revision}
                                   active={!hidden}
-                                  openTicket={selected}
+                                  openTicket={selected ?? activePlanTicketRef}
                                   readPlace={workspace.flowPlace}
                                   onPlaceChange={workspace.rememberFlow}
                                   emptyPlan={
@@ -1200,7 +1200,11 @@ export function TicketWorkspaceView({
                                       />
                                     )
                                   }
-                                  onOpen={(reference) => {
+                                  onOpen={(reference, options) => {
+                                    if (planRecordTabsEnabled) {
+                                      openTicketFromPlan(reference, options);
+                                      return;
+                                    }
                                     workspace.open(reference);
                                     setNarrowDetail(true);
                                     focusPane.current = "detail";
@@ -1223,13 +1227,20 @@ export function TicketWorkspaceView({
                               planState={planState}
                               projectNotice={projectNotice}
                               {...(scopedPlan && { filtersMenu })}
+                              {...(planRecordTabsEnabled && {
+                                selectedOverride: activePlanTicketRef,
+                              })}
                               planHeader={
                                 besideList && !dependenciesOpen
                                   ? planHeader
                                   : null
                               }
                               onCreate={onCreate}
-                              onOpen={(reference) => {
+                              onOpen={(reference, options) => {
+                                if (planRecordTabsEnabled) {
+                                  openTicketFromPlan(reference, options);
+                                  return;
+                                }
                                 if (workspace.layout === "board")
                                   boardScrollLeft.current =
                                     listRef.current?.querySelector(

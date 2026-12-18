@@ -262,7 +262,7 @@ fn help(args: &[String]) -> Option<Call> {
 /// Every call as a sentence: a plain one as what it does, any other as "run
 /// `ticketd …`" with its words, so nothing that runs goes unsaid. `None` only when
 /// there are no calls.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn sentences(calls: &[Vec<String>]) -> Option<Vec<Call>> {
     sentences_with_output(calls, None)
 }

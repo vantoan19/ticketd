@@ -139,6 +139,7 @@ import {
   useMainObjectTabs,
   type RecordTabTarget,
 } from "@/features/tabs";
+import { useNativeTabsShortcut } from "@/features/tabs/use-tabs-shortcuts";
 import { RunNavigation } from "@/features/automations/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -893,6 +894,7 @@ function AppContent() {
       return false;
     },
   );
+  useNativeTabsShortcut("command-palette", () => openPalette());
   useEffect(() => loadCounts.current(), [revision]);
   const openGraphItem = (node: GraphData["nodes"][number]) =>
     nav.keepGraph(() => openGraphTarget(node));
@@ -1101,14 +1103,18 @@ function AppContent() {
   const projectsMounted = useVisited(projectsShown);
   const documentsMounted = useVisited(view === "documents" || capture);
   const chatsMounted = useVisited(view === "chats");
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
   // Main objects (Chat, Ticket, Plan) keep an open Tabs panel as you move among
-  // them; navigating from a main object to an ordinary list, Documents library,
-  // or Settings closes the panel cleanly without clearing saved per-object tabs.
+  // them; navigating from a main object to an ordinary list, empty Chats list /
+  // New Chat draft, Documents library, or Settings closes the panel cleanly
+  // without clearing saved per-object tabs.
   const activeMainObjectKind =
     graphOrigin !== null
       ? null
       : view === "chats"
-        ? "chat"
+        ? activeChatId !== null
+          ? "chat"
+          : null
         : view === "tickets"
           ? workspace.selected
             ? "ticket"
@@ -2101,6 +2107,7 @@ function AppContent() {
                                               view === "chats" &&
                                               graphOrigin === null
                                             }
+                                            onOpenChatChange={setActiveChatId}
                                             // A ticket beside a Chat is a step of
                                             // the window history, tied to that Chat.
                                             beside={

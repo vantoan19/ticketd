@@ -492,10 +492,7 @@ function createTabStore(objectKey: string, storage?: Storage) {
         return reopen(open, key, files, true);
       }
 
-      const preview =
-        file.kind === "terminal" || file.kind === "browser"
-          ? false
-          : !options?.keep;
+      const preview = file.kind === "terminal" ? false : !options?.keep;
       const nextTab: ChatFileTab = { ...targetFile, key, preview };
       if (!preview) {
         return reopen([...state.open, nextTab], key, files, true);

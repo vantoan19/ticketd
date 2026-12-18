@@ -204,7 +204,7 @@ async fn process_request(
     let allowed_owners = match owners_result {
         Ok(Ok(owners)) => owners,
         Ok(Err((code, message))) => {
-            tracing::debug!(chat_id = %chat_id, error_code = %code, "denied terminal IPC request");
+            tracing::debug!(chat_id = %chat_id, error_kind = %code, "denied terminal IPC request");
             return TerminalIpcResponse::Error { code, message };
         }
         Err(_) => {
@@ -259,7 +259,7 @@ async fn process_request(
                         chat_id = %chat_id,
                         action = "read",
                         terminal_id = %trimmed_id,
-                        error_code = %failure.code,
+                        error_kind = %failure.code,
                         "denied terminal IPC read"
                     );
                     TerminalIpcResponse::Error {

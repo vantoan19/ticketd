@@ -192,14 +192,21 @@ test("a Plan keeps its Flow view and the ticket open beside it across a visit to
   const card = await screen.findByRole("button", { name: /T-KQ1 Kept card/ });
   card.focus();
   await user.keyboard("{Enter}");
-  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: /^Inbox/ }));
   expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /^Place plan/ }));
 
   expect(await screen.findByRole("region", { name: "Plan Flow" })).toBeTruthy();
-  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  // Inbox closed the Tabs panel cleanly without wiping the Plan's saved ticket tab.
+  const tabsToggle = await screen.findByRole("button", { name: /Tabs/ });
+  await user.click(tabsToggle);
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
 });
 
 test("a Plan keeps its open ticket across a visit to the Inbox", async () => {
@@ -225,13 +232,19 @@ test("a Plan keeps its open ticket across a visit to the Inbox", async () => {
   await user.click(await screen.findByRole("button", { name: /^Open place/ }));
   await user.click(screen.getByRole("radio", { name: "List" }));
   await user.click(await screen.findByRole("button", { name: /Kept card/ }));
-  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: /^Inbox/ }));
   expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /^Open place/ }));
 
-  expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  const tabsToggle = await screen.findByRole("button", { name: /Tabs/ });
+  await user.click(tabsToggle);
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
 });
 
 test("a Plan keeps its Board view across a visit to Files", async () => {
@@ -809,17 +822,19 @@ test("Escape closes a menu over a ticket beside the Flow first, and the ticket s
       key: "Enter",
     },
   );
-  await screen.findByRole("heading", { name: "T-KQ1" });
+  await screen.findByRole("button", { name: "Open T-KQ1 as main view" });
 
-  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for T-KQ1" }), {
     key: "Enter",
   });
   const menu = await screen.findByRole("menu");
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(menu.isConnected).toBe(false));
-  expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
-  // The Plan is still on Flow: its compact header names the view.
-  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
+  // The Plan stays on Flow while the ticket tab remains open beside it.
+  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
 });
 
 test("Back to a Documents step shows the Document that step opened", async () => {

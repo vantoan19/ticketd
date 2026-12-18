@@ -340,6 +340,131 @@ fn traced<R: tauri::Runtime>(
 }
 
 const QUIT_MENU_ID: &str = "quit";
+pub(crate) const TABS_SHORTCUT_EVENT: &str = "ticketd://tabs-shortcut";
+
+const TABS_SHORTCUT_MENU_ITEMS: &[(&str, &str, &str, &str)] = &[
+    (
+        "tabs-shortcut-command-palette",
+        "Command Palette",
+        "CmdOrCtrl+K",
+        "command-palette",
+    ),
+    (
+        "tabs-shortcut-open-terminal",
+        "Open Terminal",
+        "Ctrl+`",
+        "open-terminal",
+    ),
+    (
+        "tabs-shortcut-new-terminal",
+        "New Terminal",
+        "CmdOrCtrl+T",
+        "new-terminal",
+    ),
+    (
+        "tabs-shortcut-close-tab",
+        "Close Tab",
+        "CmdOrCtrl+W",
+        "close-tab",
+    ),
+    (
+        "tabs-shortcut-select-tab-1",
+        "Tab 1",
+        "CmdOrCtrl+1",
+        "select-tab-1",
+    ),
+    (
+        "tabs-shortcut-select-tab-2",
+        "Tab 2",
+        "CmdOrCtrl+2",
+        "select-tab-2",
+    ),
+    (
+        "tabs-shortcut-select-tab-3",
+        "Tab 3",
+        "CmdOrCtrl+3",
+        "select-tab-3",
+    ),
+    (
+        "tabs-shortcut-select-tab-4",
+        "Tab 4",
+        "CmdOrCtrl+4",
+        "select-tab-4",
+    ),
+    (
+        "tabs-shortcut-select-tab-5",
+        "Tab 5",
+        "CmdOrCtrl+5",
+        "select-tab-5",
+    ),
+    (
+        "tabs-shortcut-select-tab-6",
+        "Tab 6",
+        "CmdOrCtrl+6",
+        "select-tab-6",
+    ),
+    (
+        "tabs-shortcut-select-tab-7",
+        "Tab 7",
+        "CmdOrCtrl+7",
+        "select-tab-7",
+    ),
+    (
+        "tabs-shortcut-select-tab-8",
+        "Tab 8",
+        "CmdOrCtrl+8",
+        "select-tab-8",
+    ),
+    (
+        "tabs-shortcut-select-tab-9",
+        "Tab 9",
+        "CmdOrCtrl+9",
+        "select-tab-9",
+    ),
+];
+
+pub(crate) fn tabs_shortcut_for_menu_id(id: &str) -> Option<&'static str> {
+    TABS_SHORTCUT_MENU_ITEMS
+        .iter()
+        .find_map(|(menu_id, _, _, shortcut)| (*menu_id == id).then_some(*shortcut))
+}
+
+fn dispatch_tabs_shortcut_menu(app: &tauri::AppHandle, shortcut: &'static str) {
+    use tauri::{Emitter, Manager};
+
+    let main_focused = app
+        .get_window("main")
+        .and_then(|win| win.is_focused().ok())
+        .unwrap_or(false);
+
+    if !main_focused {
+        // Keep Cmd+W working for secondary windows (Quick Capture, Browser sign-in).
+        if shortcut == "close-tab" {
+            for (label, win) in app.webview_windows() {
+                if label != "main" && win.is_focused().ok() == Some(true) {
+                    let _ = win.close();
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    // When an isolated Browser child webview is visible and holds OS focus, return
+    // keyboard focus to `main` so palette/terminal shortcuts land on ticketd UI without
+    // ever granting IPC capabilities to Browser webviews (ADR 0053).
+    if app
+        .try_state::<browser::BrowserManager>()
+        .is_some_and(|manager| manager.has_visible_tab())
+        && let Some(main_webview) = app.get_webview("main")
+    {
+        let _ = main_webview.set_focus();
+    }
+
+    if let Err(error) = app.emit_to("main", TABS_SHORTCUT_EVENT, shortcut) {
+        tracing::warn!(%error, shortcut, "could not forward tabs shortcut to main webview");
+    }
+}
 
 /// Whether a request to exit the app must first go through the window's close
 /// guard, which finishes uploads and shows what did not upload. With no window
@@ -370,9 +495,12 @@ fn request_quit(app: &tauri::AppHandle) {
 }
 
 /// macOS quits from the application menu without asking any window, so its Quit
-/// item is replaced by one this app answers itself.
+/// item is replaced by one this app answers itself. Also registers host-level
+/// menu accelerators for reserved ticketd shortcuts (`⌘K`, `⌃\``, `⌘T`, `⌘W`,
+/// `⌘1–9`) so they remain reachable when an isolated Browser child webview holds
+/// OS focus without granting IPC capabilities to Browser webviews.
 fn guard_menu_quit(app: &tauri::AppHandle) -> tauri::Result<()> {
-    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+    use tauri::menu::{Menu, MenuItem, MenuItemKind, Submenu};
     let menu = Menu::default(app)?;
     // The default application menu comes first and ends with the native Quit.
     if let Some(MenuItemKind::Submenu(application)) = menu.items()?.first() {
@@ -387,6 +515,32 @@ fn guard_menu_quit(app: &tauri::AppHandle) -> tauri::Result<()> {
             Some("Cmd+Q"),
         )?)?;
     }
+    // Remove default Close Window (Cmd+W) so Close Tab owns Cmd+W cleanly.
+    for item in menu.items()? {
+        if let MenuItemKind::Submenu(submenu) = item {
+            for entry in submenu.items()? {
+                if let MenuItemKind::Predefined(predefined) = entry
+                    && predefined
+                        .text()
+                        .ok()
+                        .is_some_and(|title| title.eq_ignore_ascii_case("Close Window"))
+                {
+                    let _ = submenu.remove(&predefined);
+                }
+            }
+        }
+    }
+    let tabs_menu = Submenu::new(app, "Tabs", true)?;
+    for (menu_id, label, accelerator, _) in TABS_SHORTCUT_MENU_ITEMS {
+        tabs_menu.append(&MenuItem::with_id(
+            app,
+            *menu_id,
+            *label,
+            true,
+            Some(*accelerator),
+        )?)?;
+    }
+    menu.append(&tabs_menu)?;
     app.set_menu(menu)?;
     Ok(())
 }
@@ -657,8 +811,11 @@ pub fn run() -> Result<(), tauri::Error> {
             }
         })
         .on_menu_event(|app, event| {
-            if event.id() == QUIT_MENU_ID {
+            let id = event.id().as_ref();
+            if id == QUIT_MENU_ID {
                 request_quit(app);
+            } else if let Some(shortcut) = tabs_shortcut_for_menu_id(id) {
+                dispatch_tabs_shortcut_menu(app, shortcut);
             }
         })
         .plugin(tauri_plugin_opener::init())

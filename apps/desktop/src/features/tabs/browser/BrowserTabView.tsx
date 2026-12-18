@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
+import { describeFailure } from "@/lib/api/describe-failure";
 import {
   useBrowserClient,
   useBrowserSupported,
@@ -74,6 +75,8 @@ export interface BrowserTabViewProps {
   onOpenNewTab?: (url: string) => void;
   /** Called when URL, title, loading, or navigation history changes. */
   onTabChange?: (change: BrowserTabMetadataChange) => void;
+  /** Called when the user navigates via the address bar so a preview Browser tab is kept. */
+  onKeepPreview?: () => void;
   /** Called when an isolated sign-in pop-up window opens or all sign-in windows for this tab close. */
   onSignInWindowChange?: (open: boolean) => void;
   /** Injectable Browser API client (defaults to `browserClient`). */
@@ -90,8 +93,12 @@ export interface BrowserTabViewProps {
 
 interface LoadFailure {
   url: string;
-  message: string;
+  description: string;
+  details: string;
 }
+
+const DEFAULT_LOAD_FAILURE_DESCRIPTION =
+  "The page couldn’t be loaded. Check the address or server, then try again.";
 
 const POPUP_DEDUP_WINDOW_MS = 500;
 
@@ -128,25 +135,6 @@ function isConflictError(reason: unknown): boolean {
   return false;
 }
 
-function errorMessage(reason: unknown, fallback: string): string {
-  if (reason instanceof Error && reason.message.trim()) {
-    return reason.message;
-  }
-  if (typeof reason === "string" && reason.trim()) {
-    return reason;
-  }
-  if (
-    typeof reason === "object" &&
-    reason !== null &&
-    "message" in reason &&
-    typeof (reason as { message?: unknown }).message === "string"
-  ) {
-    const msg = (reason as { message: string }).message.trim();
-    if (msg) return msg;
-  }
-  return fallback;
-}
-
 /**
  * Isolated embedded Browser tab view (`.bt` toolbar, native viewport container with
  * overlay screenshot-swap protection, loading/error states, and docked `.bn` notices).
@@ -162,6 +150,7 @@ export function BrowserTabView({
   closeOnUnmount = false,
   onOpenNewTab,
   onTabChange,
+  onKeepPreview,
   onSignInWindowChange,
   client: clientOverride,
   revealDownload,
@@ -202,16 +191,22 @@ export function BrowserTabView({
   const [signInWindowLabels, setSignInWindowLabels] = useState<string[]>([]);
 
   const activeRef = useRef(active);
+  const initialUrlRef = useRef(initialUrl);
   const openedRef = useRef(opened);
   const loadErrorRef = useRef(loadError);
   const editingUrlRef = useRef(editingUrl);
   const onOpenNewTabRef = useRef(onOpenNewTab);
   const onTabChangeRef = useRef(onTabChange);
+  const onKeepPreviewRef = useRef(onKeepPreview);
   const onSignInWindowChangeRef = useRef(onSignInWindowChange);
 
   useEffect(() => {
     activeRef.current = active;
   }, [active]);
+
+  useEffect(() => {
+    initialUrlRef.current = initialUrl;
+  }, [initialUrl]);
 
   useEffect(() => {
     openedRef.current = opened;
@@ -234,6 +229,10 @@ export function BrowserTabView({
   }, [onTabChange]);
 
   useEffect(() => {
+    onKeepPreviewRef.current = onKeepPreview;
+  }, [onKeepPreview]);
+
+  useEffect(() => {
     onSignInWindowChangeRef.current = onSignInWindowChange;
   }, [onSignInWindowChange]);
 
@@ -249,9 +248,11 @@ export function BrowserTabView({
   }, [supported, client, tabId]);
 
   // Open the native child webview once per tabId when supported and an initial URL is present.
+  // Subsequent navigations update parent `tab.url` without re-opening or hiding the live view.
   useEffect(() => {
     if (!supported) return;
-    if (!initialUrl.trim()) {
+    const startUrl = initialUrlRef.current;
+    if (!startUrl.trim()) {
       return () => {
         const wasOpened = openedRef.current;
         openedRef.current = false;
@@ -276,7 +277,7 @@ export function BrowserTabView({
       .openTab({
         owner: initialOwner,
         tabId,
-        url: initialUrl,
+        url: startUrl,
         bounds: initialBounds,
         visible: startVisible,
       })
@@ -309,10 +310,12 @@ export function BrowserTabView({
             void client.setBounds(tabId, bounds).catch(() => {});
             return;
           }
+          const described = describeFailure(reason, "open this page");
           setLoading(false);
           setLoadError({
-            url: initialUrl,
-            message: errorMessage(reason, "Could not open Browser tab."),
+            url: startUrl,
+            description: described.sentence,
+            details: described.details,
           });
         },
       );
@@ -327,15 +330,7 @@ export function BrowserTabView({
         void client.setVisible(tabId, false).catch(() => {});
       }
     };
-  }, [
-    supported,
-    client,
-    tabId,
-    ownerKind,
-    ownerId,
-    initialUrl,
-    closeOnUnmount,
-  ]);
+  }, [supported, client, tabId, ownerKind, ownerId, closeOnUnmount]);
 
   // Sync native visibility for tab switching and failed-load overlay without
   // fighting the overlay screenshot-swap coordinator.
@@ -466,7 +461,11 @@ export function BrowserTabView({
         case "load-failed": {
           if (event.tabId !== tabId) return;
           setLoading(false);
-          setLoadError({ url: event.url, message: event.message });
+          setLoadError({
+            url: event.url,
+            description: DEFAULT_LOAD_FAILURE_DESCRIPTION,
+            details: event.message,
+          });
           onTabChangeRef.current?.({ loading: false });
           return;
         }
@@ -596,10 +595,12 @@ export function BrowserTabView({
           canGoForward: info.canGoForward,
         });
       } catch (reason: unknown) {
+        const described = describeFailure(reason, "open this address");
         setLoading(false);
         setLoadError({
           url: trimmed,
-          message: errorMessage(reason, "Could not navigate to this address."),
+          description: described.sentence,
+          details: described.details,
         });
       }
     },
@@ -610,6 +611,9 @@ export function BrowserTabView({
     event.preventDefault();
     const target = draftUrl;
     setEditingUrl(false);
+    if (target.trim()) {
+      onKeepPreviewRef.current?.();
+    }
     void navigateTo(target);
   };
 
@@ -634,10 +638,12 @@ export function BrowserTabView({
     }
     setLoading(true);
     void client.reload(tabId).catch((reason: unknown) => {
+      const described = describeFailure(reason, "reload this page");
       setLoading(false);
       setLoadError({
         url,
-        message: errorMessage(reason, "Could not reload this page."),
+        description: described.sentence,
+        details: described.details,
       });
     });
   };
@@ -824,7 +830,7 @@ export function BrowserTabView({
             role="alert"
             icon={<TriangleAlert aria-hidden="true" />}
             title={`Couldn’t open ${failedHost}`}
-            description="The page couldn’t be loaded. Check the address or server, then try again."
+            description={loadError.description}
             action={
               <>
                 <Button
@@ -838,7 +844,7 @@ export function BrowserTabView({
                   <RotateCw aria-hidden="true" />
                   Try again
                 </Button>
-                <FailureDetails details={loadError.message} />
+                <FailureDetails details={loadError.details} />
               </>
             }
           />

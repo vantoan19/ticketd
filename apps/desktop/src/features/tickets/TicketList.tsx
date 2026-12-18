@@ -43,6 +43,10 @@ import {
   pageArriving,
   rowTokens,
 } from "@/components/ui/row-motion";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 import { HiddenContext } from "@/lib/workspace-reads/visibility-context";
 import { StatusIcon } from "./StatusIcon";
 import { RowTags } from "./RowTags";
@@ -215,7 +219,7 @@ export function TicketList({
   reveal?: string | null;
   onRevealed?: () => void;
   selected: string | null;
-  onOpen: (reference: string) => void;
+  onOpen: (reference: string, options?: RecordClickOptions) => void;
   bulkSelection: string[];
   onToggle: (reference: string) => void;
   /**
@@ -660,7 +664,16 @@ export function TicketList({
                       }
                       tabIndex={ticket.id === tabStop ? 0 : -1}
                       onClick={(event) => {
-                        if (event.detail <= 1) onOpen(ticket.reference);
+                        if (event.detail <= 1) {
+                          if (isPromoteClick(event)) {
+                            onOpen(ticket.reference, {
+                              promote: true,
+                              title: ticket.title,
+                            });
+                          } else {
+                            onOpen(ticket.reference);
+                          }
+                        }
                       }}
                       onFocus={(event) => {
                         event.currentTarget.scrollIntoView?.({

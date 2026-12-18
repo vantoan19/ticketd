@@ -270,13 +270,46 @@ export function MainObjectTabsPanel({
     });
   }, [onRestoreOwner, ownerKind, ownerId, ownerLabel, store]);
 
+  const closedBrowserKeysRef = useRef(new Set<string>());
+  const prevBrowserTabsRef = useRef<readonly MainObjectTab[]>([]);
+
   const closeTabsWithCleanup = useCallback(
     (closing: readonly MainObjectTab[]) => {
       if (closing.length === 0) return;
+      for (const tab of closing) {
+        if (tab.kind === "browser") {
+          closedBrowserKeysRef.current.add(tab.key);
+        }
+      }
       extensions.onTabsClosed?.({ owner, tabs: closing, store });
     },
     [extensions, owner, store],
   );
+
+  // Close native child webviews for preview Browser tabs replaced by another clicked reference.
+  useEffect(() => {
+    const currentBrowserKeys = new Set(
+      tabState.open
+        .filter((tab) => tab.kind === "browser")
+        .map((tab) => tab.key),
+    );
+    const evicted = prevBrowserTabsRef.current.filter(
+      (tab) =>
+        !currentBrowserKeys.has(tab.key) &&
+        !closedBrowserKeysRef.current.has(tab.key),
+    );
+    for (const key of closedBrowserKeysRef.current) {
+      if (!currentBrowserKeys.has(key)) {
+        closedBrowserKeysRef.current.delete(key);
+      }
+    }
+    prevBrowserTabsRef.current = tabState.open.filter(
+      (tab) => tab.kind === "browser",
+    );
+    if (evicted.length > 0) {
+      extensions.onTabsClosed?.({ owner, tabs: evicted, store });
+    }
+  }, [extensions, owner, store, tabState.open]);
 
   useTabsShortcuts({
     enabled: true,

@@ -394,10 +394,7 @@ function createObjectTabStore(
         return key;
       }
 
-      const preview =
-        target.kind === "terminal" || target.kind === "browser"
-          ? false
-          : !options?.keep;
+      const preview = target.kind === "terminal" ? false : !options?.keep;
       const nextTab: MainObjectTab = { ...nextTarget, key, preview };
       if (!preview) {
         publish({

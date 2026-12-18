@@ -526,7 +526,7 @@ async fn ownership_isolation_and_hide_from_agents() {
     assert_eq!(agent_ids, vec![t_chat.id.as_str(), t_ticket_2.id.as_str()]);
     assert!(
         registry
-            .read_output_paged_for_owners(
+            .read_agent_output_paged_for_owners(
                 &t_ticket_1.id,
                 std::slice::from_ref(&ticket_owner),
                 None,
@@ -536,7 +536,7 @@ async fn ownership_isolation_and_hide_from_agents() {
     );
     assert!(
         registry
-            .read_output_paged_for_owners(
+            .read_agent_output_paged_for_owners(
                 &t_plan.id,
                 std::slice::from_ref(&chat_owner),
                 None,

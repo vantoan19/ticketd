@@ -26,11 +26,12 @@ pub(crate) fn open_tab(
 }
 
 pub(crate) fn navigate(
+    app: &AppHandle,
     manager: &BrowserManager,
     tab_id: &str,
     url: &str,
 ) -> Result<BrowserTabInfo, BridgeFailure> {
-    manager.navigate(tab_id, url)
+    manager.navigate(app, tab_id, url)
 }
 
 pub(crate) fn go_back(manager: &BrowserManager, tab_id: &str) -> Result<(), BridgeFailure> {

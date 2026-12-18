@@ -703,4 +703,94 @@ describe("BrowserTabView", () => {
       "https://docs.example.com/linux",
     );
   });
+
+  it("does not re-open or hide the native webview when initialUrl prop updates after navigation", async () => {
+    const { client } = createMockBrowserClient();
+    const onKeepPreview = vi.fn();
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-stable"
+          owner={OWNER}
+          initialUrl="https://example.com/page-1"
+          active
+          browserSupported
+          onKeepPreview={onKeepPreview}
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(client.openTab).toHaveBeenCalledTimes(1);
+    });
+    vi.mocked(client.setVisible).mockClear();
+
+    // Parent updates tab.url -> initialUrl prop changes while tabId stays the same.
+    rerender(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-stable"
+          owner={OWNER}
+          initialUrl="https://example.com/page-2"
+          active
+          browserSupported
+          onKeepPreview={onKeepPreview}
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+
+    await Promise.resolve();
+    expect(client.openTab).toHaveBeenCalledTimes(1);
+    expect(client.setVisible).not.toHaveBeenCalledWith("browser-stable", false);
+
+    // Submitting a URL in the address bar calls onKeepPreview to keep a preview Browser tab.
+    fireEvent.click(screen.getByRole("button", { name: "Address" }));
+    const input = screen.getByRole("textbox", { name: "Address" });
+    fireEvent.change(input, {
+      target: { value: "https://example.com/page-3" },
+    });
+    fireEvent.submit(input.closest("form")!);
+
+    expect(onKeepPreview).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(client.navigate).toHaveBeenCalledWith(
+        "browser-stable",
+        "https://example.com/page-3",
+      );
+    });
+  });
+
+  it("formats bridge failures through describeFailure and exposes raw error text under Details", async () => {
+    const { client } = createMockBrowserClient();
+    vi.mocked(client.openTab).mockRejectedValueOnce({
+      code: "rejected",
+      message: "Internal ticketd preview addresses cannot open in the Browser.",
+    });
+
+    render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-err"
+          owner={OWNER}
+          initialUrl="http://127.0.0.1:41234/"
+          active
+          browserSupported
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(
+      await screen.findByText("Couldn’t open 127.0.0.1:41234"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(
+      screen.getByText(
+        "Internal ticketd preview addresses cannot open in the Browser.",
+      ),
+    ).toBeTruthy();
+  });
 });

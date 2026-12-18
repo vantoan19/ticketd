@@ -23,6 +23,10 @@ import { Appear, DrawnPath } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { FlowPlace } from "@/features/tickets/tickets-place";
 import { plansClient, type PlanFlowSnapshot } from "@/lib/api/plans";
@@ -112,7 +116,7 @@ export function PlanFlow({
   readPlace?: () => FlowPlace | undefined;
   onPlaceChange?: (place: FlowPlace) => void;
   emptyPlan?: ReactNode;
-  onOpen: (reference: string) => void;
+  onOpen: (reference: string, options?: RecordClickOptions) => void;
 }) {
   const [snapshot, setSnapshot] = useState<PlanFlowSnapshot | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -393,7 +397,19 @@ export function PlanFlow({
                       aria-description={ticket.reason}
                       reason={ticket.reason}
                       selected={shownSelected === ticket.reference}
-                      onClick={() => selectCard(ticket.reference)}
+                      onClick={(event) => {
+                        selectCard(ticket.reference);
+                        if (isPromoteClick(event)) {
+                          onOpen(ticket.reference, {
+                            promote: true,
+                            title: ticket.title,
+                          });
+                        }
+                      }}
+                      onDoubleClick={() => {
+                        selectCard(ticket.reference);
+                        onOpen(ticket.reference, { title: ticket.title });
+                      }}
                       onKeyDown={(event) => {
                         if (event.metaKey || event.ctrlKey || event.altKey)
                           return;

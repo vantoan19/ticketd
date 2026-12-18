@@ -4,8 +4,12 @@ import "@xterm/xterm/css/xterm.css";
 import { CircleAlert, EyeOff, Folder, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { FailureDetails } from "@/components/ui/failure-alert";
 import { Tooltip } from "@/components/ui/tooltip";
-import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import {
   decodeTerminalBase64,
   useTerminalClient,
@@ -55,6 +59,7 @@ function createBrowserXtermHandle(
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
   terminal.open(container);
+  container.querySelector(".xterm-viewport")?.classList.add("q-scroll");
   try {
     fitAddon.fit();
   } catch {
@@ -188,7 +193,7 @@ export function TerminalTabView({
   const generationRef = useRef(0);
 
   const [info, setInfo] = useState<TerminalInfo | null>(null);
-  const [spawnError, setSpawnError] = useState<string | null>(null);
+  const [spawnError, setSpawnError] = useState<FailureDescription | null>(null);
   const [restarting, setRestarting] = useState(false);
 
   const ownerKind = owner.kind;
@@ -343,7 +348,7 @@ export function TerminalTabView({
           );
         } catch (reason) {
           if (generation !== generationRef.current) return;
-          setSpawnError(describeFailure(reason, "start the terminal").sentence);
+          setSpawnError(describeFailure(reason, "start the terminal"));
           return;
         }
       }
@@ -551,7 +556,7 @@ export function TerminalTabView({
       xterm?.focus();
     } catch (reason) {
       if (generation !== generationRef.current) return;
-      setSpawnError(describeFailure(reason, "restart the terminal").sentence);
+      setSpawnError(describeFailure(reason, "restart the terminal"));
     } finally {
       if (generation === generationRef.current) {
         setRestarting(false);
@@ -579,8 +584,13 @@ export function TerminalTabView({
       {spawnError ? (
         <div className="term-end" role="alert">
           <CircleAlert size={15} aria-hidden="true" />
-          <span>{spawnError}</span>
+          <span>{spawnError.sentence}</span>
           <span className="term-end-spacer" />
+          <FailureDetails
+            details={spawnError.details}
+            small
+            variant="popover"
+          />
           <Button
             type="button"
             variant="outline"

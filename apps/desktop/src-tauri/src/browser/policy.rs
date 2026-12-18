@@ -162,7 +162,7 @@ pub(crate) enum PopupDecision {
     DenyInvalid,
 }
 
-fn is_auth_flow_url(url: &tauri::Url) -> bool {
+pub(crate) fn is_auth_flow_url(url: &tauri::Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };

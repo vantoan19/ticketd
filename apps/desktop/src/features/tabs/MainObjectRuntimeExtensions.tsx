@@ -72,14 +72,19 @@ function terminalOrderInStore(
 }
 
 /**
- * Opens a new kept Browser tab inside a Ticket or Plan `MainObjectTabStore`.
- * Used by `+ → Browser`, pop-up tabs, and `WebLinkNavigationProvider`.
+ * Opens a Browser tab inside a Ticket or Plan `MainObjectTabStore`.
+ * Clicked web links open in the shared italic preview slot by default;
+ * explicit `+ → Browser` and pop-up tabs pass `{ keep: true }`.
  */
 export function openMainObjectBrowserTab(
   store: MainObjectTabStore,
   url?: string,
+  options?: { keep?: boolean },
 ): string {
-  return store.open(createMainObjectBrowserTarget({ url }), { keep: true });
+  return store.open(
+    createMainObjectBrowserTarget({ url }),
+    options?.keep ? { keep: true } : undefined,
+  );
 }
 
 /**
@@ -199,8 +204,8 @@ export function useMainObjectRuntimeExtensions(
   );
 
   const openBrowserTab = useCallback(
-    (store: MainObjectTabStore, url?: string) => {
-      openMainObjectBrowserTab(store, url);
+    (store: MainObjectTabStore, url?: string, options?: { keep?: boolean }) => {
+      openMainObjectBrowserTab(store, url, options);
     },
     [],
   );
@@ -505,7 +510,9 @@ export function useMainObjectRuntimeExtensions(
               openTerminalTab(store, folderOverride)
             }
             onNewBrowser={
-              browserSupported ? () => openBrowserTab(store) : undefined
+              browserSupported
+                ? () => openBrowserTab(store, undefined, { keep: true })
+                : undefined
             }
             browserSupported={browserSupported}
           />
@@ -632,7 +639,8 @@ export function useMainObjectRuntimeExtensions(
               active={active}
               browserSupported={browserSupported}
               client={browserClient}
-              onOpenNewTab={(url) => openBrowserTab(store, url)}
+              onOpenNewTab={(url) => openBrowserTab(store, url, { keep: true })}
+              onKeepPreview={() => store.keep(tab.key)}
               onTabChange={(change) =>
                 handleBrowserTabChange(tab, store, change)
               }

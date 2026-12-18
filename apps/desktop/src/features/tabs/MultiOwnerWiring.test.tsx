@@ -775,4 +775,95 @@ describe("Multi-owner Terminals and Browser wiring", () => {
       "pty-2",
     ]);
   });
+
+  test("Clicked web links open in the shared italic preview tab, replace on next click, keep on double-click or address navigation, and + -> Browser opens kept", async () => {
+    const user = userEvent.setup();
+    const terminal = createMockTerminalClient();
+    const browser = createMockBrowserClient(true);
+    const registry = createMainObjectTabsRegistry();
+    registry.setPanelOpen(true);
+
+    const owner = { kind: "ticket" as const, id: "T-PREVIEW-BROWSER" };
+    const store = registry.forObject(owner.kind, owner.id);
+
+    render(
+      <TooltipProvider>
+        <TerminalClientContext.Provider value={terminal.client}>
+          <BrowserClientContext.Provider value={browser.client}>
+            <RuntimeHarness registry={registry} browserSupported>
+              <MainObjectHost
+                owner={owner}
+                browserSupported
+                linkUrl="http://localhost:3000/first"
+              />
+            </RuntimeHarness>
+          </BrowserClientContext.Provider>
+        </TerminalClientContext.Provider>
+      </TooltipProvider>,
+    );
+
+    // 1. Clicking a web link and choosing "Open in ticketd" opens a preview Browser tab (italic slot).
+    await user.click(screen.getByRole("link", { name: "Docs link" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Open in ticketd" }),
+    );
+    await waitFor(() => {
+      expect(store.snapshot().open).toHaveLength(1);
+    });
+    const firstTab = store.snapshot().open[0]!;
+    expect(firstTab.kind).toBe("browser");
+    expect(firstTab.preview).toBe(true);
+    const firstBrowserId =
+      firstTab.kind === "browser" ? firstTab.browserId : "";
+
+    // 2. Opening another clicked reference replaces the preview Browser tab and closes its webview.
+    act(() => {
+      openMainObjectBrowserTab(store, "http://localhost:3000/second");
+    });
+    await waitFor(() => {
+      expect(store.snapshot().open).toHaveLength(1);
+      expect(browser.client.closeTab).toHaveBeenCalledWith(firstBrowserId);
+    });
+    const secondTab = store.snapshot().open[0]!;
+    expect(secondTab.kind).toBe("browser");
+    expect(secondTab.preview).toBe(true);
+    expect(secondTab.kind === "browser" ? secondTab.url : "").toBe(
+      "http://localhost:3000/second",
+    );
+
+    // 3. Double-clicking the preview Browser tab keeps it (preview -> false).
+    const secondTabButton = screen.getByRole("tab", {
+      name: secondTab.title,
+    });
+    fireEvent.doubleClick(secondTabButton);
+    expect(store.snapshot().open[0]?.preview).toBe(false);
+
+    // 4. Another clicked web link opens a fresh preview tab beside the kept one,
+    // and navigating via its address bar keeps it too.
+    act(() => {
+      openMainObjectBrowserTab(store, "http://localhost:3000/third");
+    });
+    await waitFor(() => {
+      expect(store.snapshot().open).toHaveLength(2);
+    });
+    expect(store.snapshot().open[1]?.preview).toBe(true);
+
+    const addressBtn = await screen.findByRole("button", { name: "Address" });
+    await user.click(addressBtn);
+    const addressInput = screen.getByRole("textbox", { name: "Address" });
+    await user.clear(addressInput);
+    await user.type(addressInput, "http://localhost:3000/kept-by-nav{enter}");
+    await waitFor(() => {
+      expect(store.snapshot().open[1]?.preview).toBe(false);
+    });
+
+    // 5. Explicit + -> Browser opens kept (preview: false).
+    await user.click(screen.getByRole("button", { name: "New tab" }));
+    await user.click(screen.getByRole("menuitem", { name: "Browser" }));
+    await waitFor(() => {
+      expect(store.snapshot().open).toHaveLength(3);
+    });
+    expect(store.snapshot().open[2]?.kind).toBe("browser");
+    expect(store.snapshot().open[2]?.preview).toBe(false);
+  });
 });

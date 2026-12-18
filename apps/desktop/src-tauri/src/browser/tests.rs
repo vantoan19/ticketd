@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tauri::{
@@ -10,19 +11,23 @@ use tauri::{
         INVOKE_KEY, MockRuntime, assert_ipc_response, get_ipc_response, mock_builder, mock_context,
         noop_assets,
     },
-    webview::{InvokeRequest, WebviewBuilder},
+    webview::{InvokeRequest, PageLoadEvent, WebviewBuilder},
 };
 
 use super::manager::{
     BROWSER_DATA_STORE_ID, BROWSER_TAB_LABEL_PREFIX, BrowserBounds, BrowserOwnershipIndex,
-    BrowserScreenshotResult, CaptureRect, CaptureRunnerOutput, MainObjectOwner, NavigationHistory,
-    ScreenshotCapturer, WINDOWS_BROWSER_DATA_DIR_NAME, WindowsDirClearOutcome, capture_region_with,
-    clear_windows_browser_data_dir, compute_capture_rect, tab_webview_label,
+    BrowserScreenshotResult, BrowserTabMeta, CaptureRect, CaptureRunnerOutput, MainObjectOwner,
+    NavigationHistory, PageLoadOutcome, ScreenshotCapturer, USER_GESTURE_WINDOW,
+    WINDOWS_BROWSER_DATA_DIR_NAME, WindowsDirClearOutcome, capture_region_with,
+    classify_page_load_failure, clear_windows_browser_data_dir, compute_capture_rect,
+    is_popup_user_initiated, tab_webview_label, validate_navigation_target,
     windows_browser_data_dir,
 };
+use super::policy::PopupDecision;
 use crate::attachment_media_allows_webview;
 use crate::command_dispatch::{CommandFamily, dispatch, is_trusted_ipc_webview};
 use crate::html_preview::PreviewHost;
+use crate::tabs_shortcut_for_menu_id;
 
 #[test]
 fn capabilities_grant_zero_permissions_to_browser_webviews() {
@@ -688,4 +693,235 @@ async fn controlled_http_server_verifies_shared_store_persistence_isolation_canc
     );
 
     server.abort();
+}
+
+#[tokio::test]
+async fn preview_host_origin_is_rejected_synchronously_without_mutating_tab_state() {
+    let host = PreviewHost::default();
+    let session = host
+        .open(
+            || Ok(("index.html".into(), Vec::new())),
+            std::sync::Arc::new(|_| unreachable!()),
+            "tauri://localhost".into(),
+        )
+        .await
+        .unwrap();
+
+    // open_tab path: validate_navigation_target rejects the live PreviewHost origin synchronously.
+    let err = validate_navigation_target(&session.url, &host)
+        .expect_err("live PreviewHost origin must be rejected synchronously");
+    assert!(
+        err.to_string().contains("preview"),
+        "expected preview rejection message, got: {err}"
+    );
+
+    // navigate path: BrowserTabMeta::prepare_navigate rejects without mutating url, loading, or generation.
+    let mut tab = BrowserTabMeta::new(
+        "tab-1".into(),
+        "browser-tab-tab-1".into(),
+        MainObjectOwner::Chat {
+            id: "chat-1".into(),
+        },
+        "https://example.com/".into(),
+        BrowserBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        },
+        true,
+    );
+    tab.loading = false;
+    let initial_generation = tab.load_generation;
+
+    let nav_err = tab
+        .prepare_navigate(&session.url, &host)
+        .expect_err("navigate must reject live PreviewHost origin synchronously");
+    assert!(nav_err.to_string().contains("preview"));
+    assert_eq!(tab.url, "https://example.com/");
+    assert!(!tab.loading);
+    assert_eq!(tab.load_generation, initial_generation);
+
+    // Normal external URL succeeds and advances state.
+    let (parsed, info, generation) = tab
+        .prepare_navigate("https://docs.example.com/guide", &host)
+        .unwrap();
+    assert_eq!(parsed.as_str(), "https://docs.example.com/guide");
+    assert_eq!(info.url, "https://docs.example.com/guide");
+    assert!(info.loading);
+    assert_eq!(generation, initial_generation + 1);
+}
+
+#[test]
+fn popup_user_initiation_blocks_unsolicited_popups_on_visible_tabs_unless_gesture_or_auth() {
+    let mut tab = BrowserTabMeta::new(
+        "tab-pop".into(),
+        "browser-tab-tab-pop".into(),
+        MainObjectOwner::Ticket { id: "T-1".into() },
+        "https://app.example.com/".into(),
+        BrowserBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 500.0,
+        },
+        true,
+    );
+    let now = Instant::now();
+    let promo_url: tauri::Url = "https://promo.example.com/offer".parse().unwrap();
+    let oauth_url: tauri::Url = "https://accounts.google.com/o/oauth2/v2/auth"
+        .parse()
+        .unwrap();
+
+    // Unsolicited script pop-up on a visible, focused tab without a recent user gesture is blocked once.
+    assert_eq!(
+        tab.classify_popup_request(true, now, &promo_url, false),
+        PopupDecision::BlockedOnce {
+            url: promo_url.clone()
+        }
+    );
+
+    // Recording a recent user gesture permits the pop-up to open as a new tab.
+    tab.record_user_gesture(now);
+    assert_eq!(
+        tab.classify_popup_request(true, now + Duration::from_millis(500), &promo_url, false),
+        PopupDecision::NewTab {
+            url: promo_url.clone()
+        }
+    );
+
+    // Once the gesture window expires, unsolicited pop-ups are blocked again.
+    assert_eq!(
+        tab.classify_popup_request(
+            true,
+            now + USER_GESTURE_WINDOW + Duration::from_millis(100),
+            &promo_url,
+            false
+        ),
+        PopupDecision::BlockedOnce {
+            url: promo_url.clone()
+        }
+    );
+
+    // Explicitly sized OAuth/sign-in pop-up on a visible, focused tab opens an isolated sign-in window.
+    assert_eq!(
+        tab.classify_popup_request(
+            true,
+            now + USER_GESTURE_WINDOW + Duration::from_secs(5),
+            &oauth_url,
+            true
+        ),
+        PopupDecision::OpenerSignInWindow {
+            url: oauth_url.clone()
+        }
+    );
+
+    // Background (hidden) or unfocused window always blocks pop-ups even with gesture or auth features.
+    assert!(!is_popup_user_initiated(
+        false,
+        true,
+        Some(Duration::ZERO),
+        true,
+        &oauth_url
+    ));
+    assert!(!is_popup_user_initiated(
+        true,
+        false,
+        Some(Duration::ZERO),
+        true,
+        &oauth_url
+    ));
+}
+
+#[test]
+fn page_load_failure_detection_handles_windows_and_macos_error_urls() {
+    for err_url in [
+        "chrome-error://chromewebdata/",
+        "edge-error://edgewebdata/",
+        "webkit-error://failed/",
+        "safari-error://failed/",
+    ] {
+        let parsed: tauri::Url = err_url.parse().unwrap();
+        assert!(
+            classify_page_load_failure(&parsed, "https://example.com/", PageLoadEvent::Finished)
+                .is_some(),
+            "expected failure classification for {err_url}"
+        );
+    }
+
+    // macOS WKWebView finishing on about:blank when expecting an http/https URL reports load failure.
+    let mut tab = BrowserTabMeta::new(
+        "tab-err".into(),
+        "browser-tab-tab-err".into(),
+        MainObjectOwner::Plan { id: "P-1".into() },
+        "https://unreachable.example.test/".into(),
+        BrowserBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 400.0,
+        },
+        true,
+    );
+    let blank: tauri::Url = "about:blank".parse().unwrap();
+    match tab.apply_page_load(&blank, PageLoadEvent::Finished) {
+        PageLoadOutcome::Failed {
+            failed_url,
+            message,
+        } => {
+            assert_eq!(failed_url, "https://unreachable.example.test/");
+            assert!(!message.is_empty());
+            assert!(!tab.loading);
+        }
+        PageLoadOutcome::Updated { .. } => panic!("expected Failed outcome for about:blank error"),
+    }
+
+    // Normal Finished on http/https URL updates history and clears loading.
+    let ok_url: tauri::Url = "https://example.com/docs".parse().unwrap();
+    match tab.apply_page_load(&ok_url, PageLoadEvent::Finished) {
+        PageLoadOutcome::Updated { info, .. } => {
+            assert_eq!(info.url, "https://example.com/docs");
+            assert!(!info.loading);
+            assert!(info.can_go_back);
+        }
+        PageLoadOutcome::Failed { .. } => panic!("expected Updated outcome for normal URL"),
+    }
+}
+
+#[test]
+fn native_menu_shortcuts_cover_all_reserved_tabs_shortcuts() {
+    assert_eq!(
+        tabs_shortcut_for_menu_id("tabs-shortcut-command-palette"),
+        Some("command-palette")
+    );
+    assert_eq!(
+        tabs_shortcut_for_menu_id("tabs-shortcut-open-terminal"),
+        Some("open-terminal")
+    );
+    assert_eq!(
+        tabs_shortcut_for_menu_id("tabs-shortcut-new-terminal"),
+        Some("new-terminal")
+    );
+    assert_eq!(
+        tabs_shortcut_for_menu_id("tabs-shortcut-close-tab"),
+        Some("close-tab")
+    );
+    for digit in 1..=9 {
+        assert_eq!(
+            tabs_shortcut_for_menu_id(&format!("tabs-shortcut-select-tab-{digit}")),
+            Some(match digit {
+                1 => "select-tab-1",
+                2 => "select-tab-2",
+                3 => "select-tab-3",
+                4 => "select-tab-4",
+                5 => "select-tab-5",
+                6 => "select-tab-6",
+                7 => "select-tab-7",
+                8 => "select-tab-8",
+                9 => "select-tab-9",
+                _ => unreachable!(),
+            })
+        );
+    }
+    assert_eq!(tabs_shortcut_for_menu_id("unknown-menu-id"), None);
 }

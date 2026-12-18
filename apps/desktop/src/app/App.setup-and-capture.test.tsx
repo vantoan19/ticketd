@@ -2180,30 +2180,24 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
   expect(full.closest(".ticket-list")).toBeNull();
 
   await user.click(await screen.findByRole("button", { name: /First/ }));
-  const list = await screen.findByRole("region", {
-    name: "Beside Plan",
-  });
-  const header = list.querySelector("header") as HTMLElement;
-  expect(screen.queryByRole("radiogroup", { name: "Plan view" })).toBeNull();
-  // The views fold into a menu; Start chat and Add tickets are icon buttons.
-  const views = within(header).getByRole("button", { name: "List" });
-  expect(views.getAttribute("aria-haspopup")).toBe("menu");
-  for (const name of ["Add tickets", "Start chat with this plan"])
-    expect(within(header).getByRole("button", { name }).textContent).toBe("");
+  // Opening a ticket from Plan List opens it in the Plan's Tabs panel while
+  // keeping the Plan header full-width over the List.
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
+  const planViewGroup = screen.getByRole("radiogroup", { name: "Plan view" });
+  const header = planViewGroup.closest("header") as HTMLElement;
   expect(
     within(header).getByRole("button", { name: "Plan actions" }),
   ).toBeTruthy();
   expect(
     within(header).getByRole("heading", { name: "Beside Plan" }),
   ).toBeTruthy();
-  views.focus();
-  await user.keyboard("{Enter}");
-  expect(
-    await screen.findByRole("menuitemradio", { name: "List" }),
-  ).toBeTruthy();
-  await user.click(screen.getByRole("menuitemradio", { name: "Board" }));
+  await user.click(within(header).getByRole("radio", { name: "Board" }));
   await vi.waitFor(() =>
-    expect(screen.getByRole("radiogroup", { name: "Plan view" })).toBeTruthy(),
+    expect(
+      screen.getByRole("radio", { name: "Board" }).getAttribute("aria-checked"),
+    ).toBe("true"),
   );
 });
 

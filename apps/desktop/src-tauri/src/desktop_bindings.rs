@@ -191,13 +191,13 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         browser::policy::DownloadNoticeStatus,
         drive_commands::DriveConfiguration,
         drive_commands::DriveFiles,
-        terminal::TerminalStatus,
-        terminal::TerminalInfo,
-        terminal::TerminalFolderSource,
-        terminal::ResolvedTerminalFolder,
-        terminal::TerminalStreamEvent,
-        terminal::TerminalOutputPage,
-        terminal::TerminalSettings,
+        terminal::registry::TerminalStatus,
+        terminal::registry::TerminalInfo,
+        terminal::registry::TerminalFolderSource,
+        terminal::registry::ResolvedTerminalFolder,
+        terminal::registry::TerminalStreamEvent,
+        terminal::registry::TerminalOutputPage,
+        terminal::settings::TerminalSettings,
     );
     Ok(())
 }
