@@ -9268,3 +9268,109 @@ async fn list_attention_preserves_dispatch_refused_queue_distinction_and_failed_
         .unwrap();
     assert_eq!(cleared_row.problem, None);
 }
+#[tokio::test(start_paused = true)]
+async fn confidence_two_decisions_stay_reachable() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    for (n, text) in ["one", "two"].into_iter().enumerate() {
+        f.fake.script_submit(SubmitReply::Timeout);
+        f.chats.send(&id, text, SendMode::Auto).await.unwrap();
+        wait_until("Steer was written", || f.submitted().len() == n + 2).await;
+        settle().await;
+    }
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![],
+    })
+    .await;
+    let waiting = || {
+        messages(&f.core(), &id)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.awaits_decision())
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    };
+    wait_until("both messages need decisions", || waiting().len() == 2).await;
+    let (before, seen) = f.open(&id).await;
+    let first = before
+        .snapshot
+        .chat
+        .problem
+        .as_ref()
+        .unwrap()
+        .message_id
+        .clone()
+        .unwrap();
+    let other = waiting().into_iter().find(|v| v != &first).unwrap();
+    f.chats
+        .resolve_uncertain(&id, &first, UncertainDecision::Discard)
+        .await
+        .unwrap();
+    wait_until("the open view gets the discard", || {
+        let updates = seen.lock().unwrap();
+        updates
+            .iter()
+            .any(|c| c["kind"] == "chat" && c["chat"]["problem"]["message_id"] != json!(first))
+            || updates.iter().any(|c| c["kind"] == "resync")
+    })
+    .await;
+    settle().await;
+    let changes = seen.lock().unwrap().clone();
+    let live = changes
+        .iter()
+        .rev()
+        .find(|c| c["kind"] == "chat")
+        .map(|c| c["chat"]["problem"]["message_id"].clone());
+    let resync = changes.iter().any(|c| c["kind"] == "resync");
+    let (after, _) = f.open(&id).await;
+    let reopened = after
+        .snapshot
+        .chat
+        .problem
+        .as_ref()
+        .and_then(|p| p.message_id.as_ref());
+    eprintln!(
+        "DECISIONS before={:?} left={} live_offered={} resync={} reopened_offered={} after={:?} submissions={}",
+        user_deliveries(&before),
+        waiting().len(),
+        live == Some(json!(other)),
+        resync,
+        reopened == Some(&other),
+        user_deliveries(&after),
+        f.submitted().len()
+    );
+    assert_eq!(waiting(), [other.clone()]);
+    assert_eq!(f.submitted(), ["first", "one", "two"]);
+    assert_eq!(reopened, Some(&other));
+    assert!(
+        live == Some(json!(other)) || resync,
+        "the open Chat must still offer the other decision"
+    );
+    // Sending the remaining one again submits only that message, once, and clears the prompt.
+    let other_text = messages(&f.core(), &id)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == other)
+        .unwrap()
+        .text;
+    f.chats
+        .resolve_uncertain(&id, &first, UncertainDecision::Resend)
+        .await
+        .expect_err("a settled message cannot be decided again");
+    f.chats
+        .resolve_uncertain(&id, &other, UncertainDecision::Resend)
+        .await
+        .unwrap();
+    wait_until("only the chosen message is sent again", || {
+        f.submitted().len() == 4
+    })
+    .await;
+    settle().await;
+    assert_eq!(f.submitted(), ["first", "one", "two", other_text.as_str()]);
+    assert!(waiting().is_empty());
+    let (done, _) = f.open(&id).await;
+    assert!(done.snapshot.chat.problem.is_none());
+}
