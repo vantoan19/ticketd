@@ -1,0 +1,706 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type {
+  BrowserClient,
+  BrowserEvent,
+  BrowserTabInfo,
+  MainObjectOwner,
+} from "@/lib/api/browser";
+import { BrowserTabView } from "./BrowserTabView";
+
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  revealItemInDir: vi.fn(),
+}));
+
+const OWNER: MainObjectOwner = { kind: "chat", id: "chat-42" };
+
+function mockRect(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): DOMRect {
+  return {
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+    width,
+    height,
+    x: left,
+    y: top,
+    toJSON() {
+      return {};
+    },
+  } as DOMRect;
+}
+
+function createMockBrowserClient() {
+  const listeners = new Set<(event: BrowserEvent) => void>();
+
+  const makeTabInfo = (
+    overrides: Partial<BrowserTabInfo> = {},
+  ): BrowserTabInfo => ({
+    tabId: "browser-1",
+    webviewLabel: "browser-tab-browser-1",
+    owner: OWNER,
+    url: "http://localhost:5174/tickets",
+    title: "ticketd web",
+    loading: false,
+    visible: true,
+    canGoBack: false,
+    canGoForward: false,
+    ...overrides,
+  });
+
+  const client: BrowserClient = {
+    isSupported: vi.fn(async () => true),
+    openTab: vi.fn(async (params) =>
+      makeTabInfo({
+        tabId: params.tabId,
+        owner: params.owner,
+        url: params.url,
+        visible: params.visible,
+        loading: true,
+      }),
+    ),
+    navigate: vi.fn(async (tabId, rawUrl) => {
+      const normalized = rawUrl.includes("://")
+        ? rawUrl
+        : rawUrl.startsWith("localhost")
+          ? `http://${rawUrl}`
+          : `https://${rawUrl}`;
+      return makeTabInfo({
+        tabId,
+        url: normalized,
+        loading: true,
+        canGoBack: true,
+      });
+    }),
+    goBack: vi.fn(async () => {}),
+    goForward: vi.fn(async () => {}),
+    reload: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+    setBounds: vi.fn(async () => {}),
+    setVisible: vi.fn(async () => {}),
+    captureScreenshot: vi.fn(async () => ({
+      status: "captured" as const,
+      dataUrl: "data:image/png;base64,SHOT",
+      width: 500,
+      height: 600,
+    })),
+    closeTab: vi.fn(async () => {}),
+    closeOwnerTabs: vi.fn(async () => 1),
+    openUnsolicitedPopup: vi.fn(async () => "https://pay.example.com/checkout"),
+    clearBrowsingData: vi.fn(async () => {}),
+    openExternalUrl: vi.fn(async () => {}),
+    listenEvents: vi.fn(async (handler) => {
+      listeners.add(handler);
+      return () => {
+        listeners.delete(handler);
+      };
+    }),
+  };
+
+  const emit = (event: BrowserEvent) => {
+    act(() => {
+      for (const listener of listeners) {
+        listener(event);
+      }
+    });
+  };
+
+  return { client, emit };
+}
+
+function createManualFrames() {
+  let nextId = 1;
+  const pending = new Map<number, () => void>();
+  return {
+    scheduleFrame: (callback: () => void) => {
+      const id = nextId++;
+      pending.set(id, callback);
+      return id;
+    },
+    cancelFrame: (id: number) => {
+      pending.delete(id);
+    },
+    flushAll: () => {
+      act(() => {
+        const callbacks = Array.from(pending.values());
+        pending.clear();
+        for (const callback of callbacks) callback();
+      });
+    },
+  };
+}
+
+class FakeResizeObserver {
+  static instances: FakeResizeObserver[] = [];
+  callback: ResizeObserverCallback;
+  targets: Element[] = [];
+
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    FakeResizeObserver.instances.push(this);
+  }
+
+  observe(target: Element) {
+    this.targets.push(target);
+  }
+
+  unobserve() {}
+  disconnect() {}
+
+  trigger() {
+    this.callback([], this as unknown as ResizeObserver);
+  }
+}
+
+describe("BrowserTabView", () => {
+  const originalResizeObserver = globalThis.ResizeObserver;
+
+  beforeEach(() => {
+    FakeResizeObserver.instances = [];
+    globalThis.ResizeObserver =
+      FakeResizeObserver as unknown as typeof ResizeObserver;
+  });
+
+  afterEach(() => {
+    cleanup();
+    globalThis.ResizeObserver = originalResizeObserver;
+    document.body.innerHTML = "";
+  });
+
+  it("handles toolbar navigation, URL editing, loading Stop/Reload, external open, and failed-load Retry + Details", async () => {
+    const { client, emit } = createMockBrowserClient();
+    const onTabChange = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-1"
+          owner={OWNER}
+          initialUrl="http://localhost:5174/tickets"
+          active
+          browserSupported
+          client={client}
+          onTabChange={onTabChange}
+        />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(client.openTab).toHaveBeenCalledTimes(1);
+    });
+
+    // Initially loading: progress bar visible and Reload button swaps to Stop.
+    expect(
+      screen.getByRole("progressbar", { name: "Loading page" }),
+    ).toBeTruthy();
+    const stopButton = screen.getByRole("button", { name: "Stop" });
+    fireEvent.click(stopButton);
+    expect(client.stop).toHaveBeenCalledWith("browser-1");
+
+    // Backend reports navigation finished with Back/Forward enabled.
+    emit({
+      kind: "navigation-state",
+      tabId: "browser-1",
+      owner: OWNER,
+      url: "http://localhost:5174/tickets/T-1",
+      loading: false,
+      canGoBack: true,
+      canGoForward: true,
+    });
+    emit({
+      kind: "title-changed",
+      tabId: "browser-1",
+      owner: OWNER,
+      title: "T-1 · ticketd web",
+    });
+
+    expect(
+      screen.queryByRole("progressbar", { name: "Loading page" }),
+    ).toBeNull();
+    expect(onTabChange).toHaveBeenCalledWith({ title: "T-1 · ticketd web" });
+
+    // Back, Forward, Reload, and Open in your browser buttons.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(client.goBack).toHaveBeenCalledWith("browser-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    expect(client.goForward).toHaveBeenCalledWith("browser-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(client.reload).toHaveBeenCalledWith("browser-1");
+
+    emit({
+      kind: "navigation-state",
+      tabId: "browser-1",
+      owner: OWNER,
+      url: "http://localhost:5174/tickets/T-1",
+      loading: false,
+      canGoBack: true,
+      canGoForward: false,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open in your browser" }),
+    );
+    expect(client.openExternalUrl).toHaveBeenCalledWith(
+      "http://localhost:5174/tickets/T-1",
+    );
+
+    // Address bar: blurred shows bold host + muted path; Escape restores; Enter navigates.
+    const addressDisplay = screen.getByRole("button", { name: "Address" });
+    expect(addressDisplay.querySelector("b")?.textContent).toBe(
+      "localhost:5174",
+    );
+    expect(addressDisplay.textContent).toBe("localhost:5174/tickets/T-1");
+
+    fireEvent.click(addressDisplay);
+    const input = screen.getByRole("textbox", { name: "Address" });
+    fireEvent.change(input, { target: { value: "example.com/discard" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Address" }).textContent).toBe(
+      "localhost:5174/tickets/T-1",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Address" }));
+    const editInput = screen.getByRole("textbox", { name: "Address" });
+    fireEvent.change(editInput, { target: { value: "vite.dev/guide" } });
+    fireEvent.submit(editInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(client.navigate).toHaveBeenCalledWith(
+        "browser-1",
+        "vite.dev/guide",
+      );
+    });
+
+    // Failed load renders .es state with host, Try again, and collapsible Details.
+    emit({
+      kind: "load-failed",
+      tabId: "browser-1",
+      owner: OWNER,
+      url: "http://localhost:5174/settings",
+      message: "ERR_CONNECTION_REFUSED on 127.0.0.1:5174",
+    });
+
+    expect(screen.getByText("Couldn’t open localhost:5174")).toBeTruthy();
+    // Native webview is hidden so the React failed-load card is visible.
+    expect(client.setVisible).toHaveBeenCalledWith("browser-1", false);
+
+    // Raw error is hidden behind Details until clicked.
+    expect(
+      screen.queryByText("ERR_CONNECTION_REFUSED on 127.0.0.1:5174"),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(
+      screen.getByText("ERR_CONNECTION_REFUSED on 127.0.0.1:5174"),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => {
+      expect(client.navigate).toHaveBeenCalledWith(
+        "browser-1",
+        "http://localhost:5174/settings",
+      );
+    });
+  });
+
+  it("syncs viewport bounds on ResizeObserver and visibility on active prop changes", async () => {
+    const { client } = createMockBrowserClient();
+    let currentRect = mockRect(520, 88, 480, 620);
+
+    const { rerender, container } = render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-bounds"
+          owner={OWNER}
+          initialUrl="https://example.com/"
+          active
+          browserSupported
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+
+    const viewport = container.querySelector<HTMLElement>(
+      '[data-slot="browser-viewport"]',
+    )!;
+    viewport.getBoundingClientRect = () => currentRect;
+
+    await waitFor(() => {
+      expect(client.openTab).toHaveBeenCalledTimes(1);
+      expect(FakeResizeObserver.instances.length).toBeGreaterThan(0);
+    });
+
+    // Resize updates native webview bounds.
+    currentRect = mockRect(460, 88, 540, 680);
+    act(() => {
+      for (const observer of FakeResizeObserver.instances) {
+        observer.trigger();
+      }
+    });
+
+    await waitFor(() => {
+      expect(client.setBounds).toHaveBeenCalledWith("browser-bounds", {
+        x: 460,
+        y: 88,
+        width: 540,
+        height: 680,
+      });
+    });
+
+    // Switching away hides the native webview; switching back restores it.
+    rerender(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-bounds"
+          owner={OWNER}
+          initialUrl="https://example.com/"
+          active={false}
+          browserSupported
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+    await waitFor(() => {
+      expect(client.setVisible).toHaveBeenCalledWith("browser-bounds", false);
+    });
+
+    rerender(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-bounds"
+          owner={OWNER}
+          initialUrl="https://example.com/"
+          active
+          browserSupported
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+    await waitFor(() => {
+      expect(client.setVisible).toHaveBeenLastCalledWith(
+        "browser-bounds",
+        true,
+      );
+    });
+  });
+
+  it("integrates overlay screenshot-swap coordinator when ticketd dialogs and nested menus overlap", async () => {
+    const { client } = createMockBrowserClient();
+    const frames = createManualFrames();
+
+    const { container } = render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-overlay"
+          owner={OWNER}
+          initialUrl="https://example.com/"
+          active
+          browserSupported
+          client={client}
+          scheduleFrame={frames.scheduleFrame}
+          cancelFrame={frames.cancelFrame}
+        />
+      </TooltipProvider>,
+    );
+
+    const viewport = container.querySelector<HTMLElement>(
+      '[data-slot="browser-viewport"]',
+    )!;
+    viewport.getBoundingClientRect = () => mockRect(600, 88, 500, 600);
+
+    await waitFor(() => {
+      expect(client.openTab).toHaveBeenCalledTimes(1);
+    });
+
+    // Mount overlapping dialog -> screenshot captured + placeholder image rendered.
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.getBoundingClientRect = () => mockRect(650, 120, 320, 300);
+    document.body.appendChild(dialog);
+
+    await waitFor(() => {
+      expect(client.captureScreenshot).toHaveBeenCalledWith("browser-overlay");
+      const img = container.querySelector<HTMLImageElement>(
+        ".browser-placeholder-img",
+      );
+      expect(img?.getAttribute("src")).toBe("data:image/png;base64,SHOT");
+    });
+
+    frames.flushAll();
+    expect(client.setVisible).toHaveBeenCalledWith("browser-overlay", false);
+
+    // Mount nested menu -> live view stays hidden without re-capturing.
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    menu.getBoundingClientRect = () => mockRect(700, 180, 200, 140);
+    document.body.appendChild(menu);
+
+    menu.remove();
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      container.querySelector('[data-slot="browser-placeholder"]'),
+    ).not.toBeNull();
+
+    // Closing final dialog restores live view and clears placeholder.
+    dialog.remove();
+    await waitFor(() => {
+      expect(client.setVisible).toHaveBeenLastCalledWith(
+        "browser-overlay",
+        true,
+      );
+      expect(
+        container.querySelector('[data-slot="browser-placeholder"]'),
+      ).toBeNull();
+    });
+  });
+
+  it("opens clicked pop-ups in a new tab and handles one-time unsolicited pop-ups without duplicates", async () => {
+    const { client, emit } = createMockBrowserClient();
+    const onOpenNewTab = vi.fn();
+    const onSignInWindowChange = vi.fn();
+
+    // Simulate real Rust backend: openUnsolicitedPopup emits popup-tab-requested AND returns the URL.
+    vi.mocked(client.openUnsolicitedPopup).mockImplementation(async (id) => {
+      emit({
+        kind: "notices-cleared",
+        tabId: id,
+        owner: OWNER,
+      });
+      emit({
+        kind: "popup-tab-requested",
+        sourceTabId: id,
+        owner: OWNER,
+        url: "https://pay.example.com/checkout",
+      });
+      return "https://pay.example.com/checkout";
+    });
+
+    const { container } = render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-pop"
+          owner={OWNER}
+          initialUrl="https://shop.example.com/"
+          active
+          browserSupported
+          client={client}
+          onOpenNewTab={onOpenNewTab}
+          onSignInWindowChange={onSignInWindowChange}
+        />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(client.openTab).toHaveBeenCalledTimes(1);
+    });
+
+    // User-initiated popup opens new tab; events from other tabs are ignored.
+    emit({
+      kind: "popup-tab-requested",
+      sourceTabId: "other-tab",
+      owner: OWNER,
+      url: "https://ignored.example.com/",
+    });
+    emit({
+      kind: "popup-tab-requested",
+      sourceTabId: "browser-pop",
+      owner: OWNER,
+      url: "https://docs.example.com/guide",
+    });
+    expect(onOpenNewTab).toHaveBeenCalledTimes(1);
+    expect(onOpenNewTab).toHaveBeenCalledWith("https://docs.example.com/guide");
+
+    // Unsolicited popup shows docked notice below .page and opens once on click.
+    emit({
+      kind: "popup-blocked",
+      tabId: "browser-pop",
+      owner: OWNER,
+      url: "https://pay.example.com/checkout",
+    });
+    expect(screen.getByText(/Pop-up blocked/)).toBeTruthy();
+    expect(screen.getByText(/pay\.example\.com/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open in a tab" }));
+    await waitFor(() => {
+      expect(client.openUnsolicitedPopup).toHaveBeenCalledWith("browser-pop");
+    });
+    expect(onOpenNewTab).toHaveBeenCalledTimes(2);
+    expect(onOpenNewTab).toHaveBeenLastCalledWith(
+      "https://pay.example.com/checkout",
+    );
+    expect(screen.queryByText(/Pop-up blocked/)).toBeNull();
+
+    // Sign-in window lifecycle updates attribute & callback.
+    emit({
+      kind: "sign-in-window-opened",
+      windowLabel: "browser-signin-1",
+      sourceTabId: "browser-pop",
+      owner: OWNER,
+      url: "https://accounts.example.com/oauth",
+    });
+    expect(onSignInWindowChange).toHaveBeenCalledWith(true);
+    expect(
+      container
+        .querySelector('[data-slot="browser-tab"]')
+        ?.hasAttribute("data-signin-open"),
+    ).toBe(true);
+
+    emit({
+      kind: "sign-in-window-closed",
+      windowLabel: "browser-signin-1",
+      sourceTabId: "browser-pop",
+      owner: OWNER,
+    });
+    expect(onSignInWindowChange).toHaveBeenLastCalledWith(false);
+    expect(
+      container
+        .querySelector('[data-slot="browser-tab"]')
+        ?.hasAttribute("data-signin-open"),
+    ).toBe(false);
+  });
+
+  it("handles one-row download replacement, Show in Finder, clear on navigation, device permissions, and silent notifications", async () => {
+    const { client, emit } = createMockBrowserClient();
+    const revealDownload = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-notices"
+          owner={OWNER}
+          initialUrl="https://app.example.com/"
+          active
+          browserSupported
+          client={client}
+          revealDownload={revealDownload}
+          isWindows={false}
+        />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(client.openTab).toHaveBeenCalledTimes(1);
+    });
+
+    // First download completed.
+    emit({
+      kind: "download-notice",
+      tabId: "browser-notices",
+      owner: OWNER,
+      filename: "first.csv",
+      path: "/Users/tester/Downloads/first.csv",
+      status: "completed",
+    });
+    expect(screen.getByText("Downloaded first.csv")).toBeTruthy();
+
+    // Second download replaces the single notice row (never stacks two rows).
+    emit({
+      kind: "download-notice",
+      tabId: "browser-notices",
+      owner: OWNER,
+      filename: "second.csv",
+      path: "/Users/tester/Downloads/second.csv",
+      status: "completed",
+    });
+    expect(screen.queryByText("Downloaded first.csv")).toBeNull();
+    expect(screen.getByText("Downloaded second.csv")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show in Finder" }));
+    expect(revealDownload).toHaveBeenCalledWith(
+      "/Users/tester/Downloads/second.csv",
+    );
+
+    // Silent notification denial does NOT show a notice or replace the current notice.
+    emit({
+      kind: "permission-denied",
+      tabId: "browser-notices",
+      owner: OWNER,
+      permission: "notifications",
+      offerExternal: false,
+      url: "https://app.example.com/",
+    });
+    expect(screen.getByText("Downloaded second.csv")).toBeTruthy();
+    expect(screen.queryByText(/blocked in ticketd/)).toBeNull();
+
+    // Navigating away clears the notice.
+    emit({
+      kind: "notices-cleared",
+      tabId: "browser-notices",
+      owner: OWNER,
+    });
+    expect(screen.queryByText("Downloaded second.csv")).toBeNull();
+
+    // Camera denial shows external offer and invokes browser_open_external_url.
+    emit({
+      kind: "permission-denied",
+      tabId: "browser-notices",
+      owner: OWNER,
+      permission: "camera",
+      offerExternal: true,
+      url: "https://huddle.example.com/standup",
+    });
+    const noticeRow = screen.getByRole("status");
+    expect(
+      within(noticeRow).getByText("Camera blocked in ticketd"),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(noticeRow).getByRole("button", { name: "Open in your browser" }),
+    );
+    expect(client.openExternalUrl).toHaveBeenCalledWith(
+      "https://huddle.example.com/standup",
+    );
+  });
+
+  it("renders external-open fallback card on Linux without invoking embedded commands", () => {
+    const { client } = createMockBrowserClient();
+
+    render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-linux"
+          owner={OWNER}
+          initialUrl="https://docs.example.com/linux"
+          active
+          browserSupported={false}
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(
+      screen.getByText("Browser tabs aren’t available on Linux yet"),
+    ).toBeTruthy();
+    expect(screen.getByText("https://docs.example.com/linux")).toBeTruthy();
+
+    expect(client.openTab).not.toHaveBeenCalled();
+    expect(client.setBounds).not.toHaveBeenCalled();
+    expect(client.setVisible).not.toHaveBeenCalled();
+    expect(client.captureScreenshot).not.toHaveBeenCalled();
+    expect(client.listenEvents).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open in your browser" }),
+    );
+    expect(client.openExternalUrl).toHaveBeenCalledWith(
+      "https://docs.example.com/linux",
+    );
+  });
+});

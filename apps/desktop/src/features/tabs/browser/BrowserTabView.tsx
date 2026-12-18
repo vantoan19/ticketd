@@ -1,0 +1,834 @@
+import { cn } from "cn";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Globe,
+  RotateCw,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { FailureDetails } from "@/components/ui/failure-alert";
+import { IconButton } from "@/components/ui/icon-button";
+import {
+  browserClient,
+  useBrowserSupported,
+  type BrowserBounds,
+  type BrowserClient,
+  type BrowserEvent,
+  type MainObjectOwner,
+} from "@/lib/api/browser";
+import { BrowserNoticeBar } from "./BrowserNoticeBar";
+import {
+  extractNoticeHost,
+  formatAddressParts,
+  permissionEventToNotice,
+  type BrowserNotice,
+} from "./browser-helpers";
+import {
+  createBrowserOverlayCoordinator,
+  type BrowserOverlayCoordinator,
+  type BrowserOverlayPlaceholder,
+} from "./overlay-coordinator";
+import "./browser-tab.css";
+
+export interface BrowserTabMetadataChange {
+  url?: string;
+  title?: string;
+  loading?: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+}
+
+export interface BrowserTabViewProps {
+  /** Stable identifier for this Browser tab in the native host. */
+  tabId: string;
+  /** Main object (Chat, Ticket, or Plan) that owns this Browser tab. */
+  owner: MainObjectOwner;
+  /** Initial web address to load when creating the native Browser view. */
+  initialUrl: string;
+  /** Whether this tab is currently the active visible tab inside TabsPanel. */
+  active: boolean;
+  /**
+   * Override whether embedded Browser tabs are supported on this OS
+   * (`true` on macOS/Windows, `false` on Linux). Defaults to `useBrowserSupported(client)`.
+   */
+  browserSupported?: boolean;
+  /**
+   * When `true`, unmounting closes the native webview via `browser_close_tab`.
+   * Defaults to `false` (hides the native view on unmount so tab switching preserves page state).
+   */
+  closeOnUnmount?: boolean;
+  /** Called when a user-initiated pop-up or one-time blocked pop-up opens in a new Browser tab. */
+  onOpenNewTab?: (url: string) => void;
+  /** Called when URL, title, loading, or navigation history changes. */
+  onTabChange?: (change: BrowserTabMetadataChange) => void;
+  /** Called when an isolated sign-in pop-up window opens or all sign-in windows for this tab close. */
+  onSignInWindowChange?: (open: boolean) => void;
+  /** Injectable Browser API client (defaults to `browserClient`). */
+  client?: BrowserClient;
+  /** Injectable file-reveal callback for downloaded files (defaults to `revealItemInDir`). */
+  revealDownload?: (path: string) => void | Promise<void>;
+  /** Override Windows platform detection for download reveal label in tests. */
+  isWindows?: boolean;
+  /** Injectable frame scheduler forwarded to the overlay coordinator for tests. */
+  scheduleFrame?: (callback: () => void) => number;
+  /** Injectable frame canceller forwarded to the overlay coordinator for tests. */
+  cancelFrame?: (handle: number) => void;
+}
+
+interface LoadFailure {
+  url: string;
+  message: string;
+}
+
+const POPUP_DEDUP_WINDOW_MS = 500;
+
+function readViewportBounds(element: HTMLElement | null): BrowserBounds {
+  if (!element) {
+    return { x: 0, y: 0, width: 1, height: 1 };
+  }
+  const rect = element.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.round(rect.left)),
+    y: Math.max(0, Math.round(rect.top)),
+    width: Math.max(0, Math.round(rect.width)),
+    height: Math.max(0, Math.round(rect.height)),
+  };
+}
+
+function boundsEqual(a: BrowserBounds | null, b: BrowserBounds): boolean {
+  return (
+    a !== null &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height
+  );
+}
+
+function isConflictError(reason: unknown): boolean {
+  if (typeof reason === "object" && reason !== null && "code" in reason) {
+    return (reason as { code?: unknown }).code === "conflict";
+  }
+  if (reason instanceof Error) {
+    return /already exists/i.test(reason.message);
+  }
+  return false;
+}
+
+function errorMessage(reason: unknown, fallback: string): string {
+  if (reason instanceof Error && reason.message.trim()) {
+    return reason.message;
+  }
+  if (typeof reason === "string" && reason.trim()) {
+    return reason;
+  }
+  if (
+    typeof reason === "object" &&
+    reason !== null &&
+    "message" in reason &&
+    typeof (reason as { message?: unknown }).message === "string"
+  ) {
+    const msg = (reason as { message: string }).message.trim();
+    if (msg) return msg;
+  }
+  return fallback;
+}
+
+/**
+ * Isolated embedded Browser tab view (`.bt` toolbar, native viewport container with
+ * overlay screenshot-swap protection, loading/error states, and docked `.bn` notices).
+ * On Linux (`!browserSupported`), renders an external-open fallback card without
+ * calling embedded Browser commands.
+ */
+export function BrowserTabView({
+  tabId,
+  owner,
+  initialUrl,
+  active,
+  browserSupported,
+  closeOnUnmount = false,
+  onOpenNewTab,
+  onTabChange,
+  onSignInWindowChange,
+  client = browserClient,
+  revealDownload,
+  isWindows,
+  scheduleFrame,
+  cancelFrame,
+}: BrowserTabViewProps) {
+  const detectedSupported = useBrowserSupported(
+    client,
+    browserSupported === undefined,
+  );
+  const supported = browserSupported ?? detectedSupported;
+
+  const hostRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const addressInputRef = useRef<HTMLInputElement>(null);
+  const coordinatorRef = useRef<BrowserOverlayCoordinator | null>(null);
+  const lastBoundsRef = useRef<BrowserBounds | null>(null);
+  const pendingUnsolicitedRef = useRef<{ handledUrls: Set<string> } | null>(
+    null,
+  );
+  const recentPopupRef = useRef<{ url: string; at: number } | null>(null);
+
+  const [opened, setOpened] = useState(false);
+  const [url, setUrl] = useState(initialUrl);
+  const [draftUrl, setDraftUrl] = useState(initialUrl);
+  const [editingUrl, setEditingUrl] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [canGoBack, setCanGoBack] = useState(false);
+  const [canGoForward, setCanGoForward] = useState(false);
+  const [loadError, setLoadError] = useState<LoadFailure | null>(null);
+  const [notice, setNotice] = useState<BrowserNotice | null>(null);
+  const [placeholder, setPlaceholder] =
+    useState<BrowserOverlayPlaceholder | null>(null);
+  const [signInWindowLabels, setSignInWindowLabels] = useState<string[]>([]);
+
+  const activeRef = useRef(active);
+  const openedRef = useRef(opened);
+  const loadErrorRef = useRef(loadError);
+  const editingUrlRef = useRef(editingUrl);
+  const onOpenNewTabRef = useRef(onOpenNewTab);
+  const onTabChangeRef = useRef(onTabChange);
+  const onSignInWindowChangeRef = useRef(onSignInWindowChange);
+
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+
+  useEffect(() => {
+    openedRef.current = opened;
+  }, [opened]);
+
+  useEffect(() => {
+    loadErrorRef.current = loadError;
+  }, [loadError]);
+
+  useEffect(() => {
+    editingUrlRef.current = editingUrl;
+  }, [editingUrl]);
+
+  useEffect(() => {
+    onOpenNewTabRef.current = onOpenNewTab;
+  }, [onOpenNewTab]);
+
+  useEffect(() => {
+    onTabChangeRef.current = onTabChange;
+  }, [onTabChange]);
+
+  useEffect(() => {
+    onSignInWindowChangeRef.current = onSignInWindowChange;
+  }, [onSignInWindowChange]);
+
+  const ownerKind = owner.kind;
+  const ownerId = owner.id;
+
+  const syncBounds = useCallback(() => {
+    if (!supported || !openedRef.current) return;
+    const next = readViewportBounds(viewportRef.current);
+    if (boundsEqual(lastBoundsRef.current, next)) return;
+    lastBoundsRef.current = next;
+    void client.setBounds(tabId, next).catch(() => {});
+  }, [supported, client, tabId]);
+
+  // Open the native child webview once per tabId when supported.
+  useEffect(() => {
+    if (!supported) return;
+    let cancelled = false;
+    lastBoundsRef.current = null;
+
+    const initialBounds = readViewportBounds(viewportRef.current);
+    lastBoundsRef.current = initialBounds;
+    const initialOwner: MainObjectOwner = { kind: ownerKind, id: ownerId };
+    const startVisible = activeRef.current && loadErrorRef.current === null;
+
+    void client
+      .openTab({
+        owner: initialOwner,
+        tabId,
+        url: initialUrl,
+        bounds: initialBounds,
+        visible: startVisible,
+      })
+      .then(
+        (info) => {
+          if (cancelled) return;
+          openedRef.current = true;
+          setOpened(true);
+          setUrl(info.url);
+          if (!editingUrlRef.current) setDraftUrl(info.url);
+          setLoading(info.loading);
+          setCanGoBack(info.canGoBack);
+          setCanGoForward(info.canGoForward);
+          setLoadError(null);
+          onTabChangeRef.current?.({
+            url: info.url,
+            ...(info.title ? { title: info.title } : {}),
+            loading: info.loading,
+            canGoBack: info.canGoBack,
+            canGoForward: info.canGoForward,
+          });
+        },
+        (reason: unknown) => {
+          if (cancelled) return;
+          if (isConflictError(reason)) {
+            openedRef.current = true;
+            setOpened(true);
+            const bounds = readViewportBounds(viewportRef.current);
+            lastBoundsRef.current = bounds;
+            void client.setBounds(tabId, bounds).catch(() => {});
+            return;
+          }
+          setLoading(false);
+          setLoadError({
+            url: initialUrl,
+            message: errorMessage(reason, "Could not open Browser tab."),
+          });
+        },
+      );
+
+    return () => {
+      cancelled = true;
+      openedRef.current = false;
+      setOpened(false);
+      if (closeOnUnmount) {
+        void client.closeTab(tabId).catch(() => {});
+      } else {
+        void client.setVisible(tabId, false).catch(() => {});
+      }
+    };
+  }, [
+    supported,
+    client,
+    tabId,
+    ownerKind,
+    ownerId,
+    initialUrl,
+    closeOnUnmount,
+  ]);
+
+  // Sync native visibility for tab switching and failed-load overlay without
+  // fighting the overlay screenshot-swap coordinator.
+  useEffect(() => {
+    if (!supported || !opened) return;
+    const baseVisible = active && loadError === null;
+    if (!baseVisible) {
+      void client.setVisible(tabId, false).catch(() => {});
+      return;
+    }
+    if (!coordinatorRef.current?.isOverlapped()) {
+      void client.setVisible(tabId, true).catch(() => {});
+    }
+  }, [supported, opened, active, loadError, tabId, client]);
+
+  // Keep native bounds synchronized with viewport resize, scroll, and notice changes.
+  useLayoutEffect(() => {
+    if (!supported || !opened) return;
+    syncBounds();
+  }, [supported, opened, active, notice, loadError, syncBounds]);
+
+  useEffect(() => {
+    if (!supported || !opened) return;
+    const viewport = viewportRef.current;
+    const observer =
+      viewport && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => syncBounds())
+        : null;
+    if (viewport && observer) {
+      observer.observe(viewport);
+    }
+    window.addEventListener("resize", syncBounds);
+    window.addEventListener("scroll", syncBounds, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", syncBounds);
+      window.removeEventListener("scroll", syncBounds, true);
+    };
+  }, [supported, opened, syncBounds]);
+
+  // Coordinate overlay screenshot-swaps whenever ticketd overlays intersect the live view.
+  useEffect(() => {
+    if (!supported || !opened) {
+      return;
+    }
+
+    const coordinator = createBrowserOverlayCoordinator({
+      getTargetRect: () => {
+        if (!activeRef.current || loadErrorRef.current !== null) return null;
+        return viewportRef.current?.getBoundingClientRect() ?? null;
+      },
+      captureScreenshot: () => client.captureScreenshot(tabId),
+      setVisible: (visible) => {
+        if (!openedRef.current) return;
+        if (visible && (!activeRef.current || loadErrorRef.current !== null)) {
+          return;
+        }
+        return client.setVisible(tabId, visible);
+      },
+      onPlaceholderChange: setPlaceholder,
+      ignoreContainer: () => hostRef.current,
+      ...(scheduleFrame ? { scheduleFrame } : {}),
+      ...(cancelFrame ? { cancelFrame } : {}),
+    });
+
+    coordinatorRef.current = coordinator;
+    return () => {
+      coordinator.dispose();
+      if (coordinatorRef.current === coordinator) {
+        coordinatorRef.current = null;
+      }
+    };
+  }, [supported, opened, client, tabId, scheduleFrame, cancelFrame]);
+
+  // Re-evaluate overlay state when active/loadError flips.
+  useEffect(() => {
+    coordinatorRef.current?.checkNow();
+  }, [active, loadError]);
+
+  // Subscribe to backend browser events for this tab.
+  useEffect(() => {
+    if (!supported) return;
+    let live = true;
+    let unlisten: (() => void) | null = null;
+
+    const dispatchPopupTab = (popupUrl: string) => {
+      const recent = recentPopupRef.current;
+      if (
+        recent &&
+        recent.url === popupUrl &&
+        Date.now() - recent.at < POPUP_DEDUP_WINDOW_MS
+      ) {
+        recentPopupRef.current = null;
+        return;
+      }
+      pendingUnsolicitedRef.current?.handledUrls.add(popupUrl);
+      onOpenNewTabRef.current?.(popupUrl);
+    };
+
+    const handleEvent = (event: BrowserEvent) => {
+      if (!live) return;
+      switch (event.kind) {
+        case "navigation-state": {
+          if (event.tabId !== tabId) return;
+          setUrl(event.url);
+          if (!editingUrlRef.current) {
+            setDraftUrl(event.url);
+          }
+          setLoading(event.loading);
+          setCanGoBack(event.canGoBack);
+          setCanGoForward(event.canGoForward);
+          if (event.loading) {
+            setLoadError(null);
+          }
+          onTabChangeRef.current?.({
+            url: event.url,
+            loading: event.loading,
+            canGoBack: event.canGoBack,
+            canGoForward: event.canGoForward,
+          });
+          return;
+        }
+        case "title-changed": {
+          if (event.tabId !== tabId) return;
+          onTabChangeRef.current?.({ title: event.title });
+          return;
+        }
+        case "load-failed": {
+          if (event.tabId !== tabId) return;
+          setLoading(false);
+          setLoadError({ url: event.url, message: event.message });
+          onTabChangeRef.current?.({ loading: false });
+          return;
+        }
+        case "popup-tab-requested": {
+          if (event.sourceTabId !== tabId) return;
+          dispatchPopupTab(event.url);
+          return;
+        }
+        case "popup-blocked": {
+          if (event.tabId !== tabId) return;
+          setNotice({ kind: "popup-blocked", url: event.url });
+          return;
+        }
+        case "download-notice": {
+          if (event.tabId !== tabId) return;
+          setNotice({
+            kind: "download",
+            filename: event.filename,
+            path: event.path,
+            status: event.status,
+          });
+          return;
+        }
+        case "permission-denied": {
+          if (event.tabId !== tabId) return;
+          const next = permissionEventToNotice(event);
+          if (next) setNotice(next);
+          return;
+        }
+        case "notices-cleared": {
+          if (event.tabId !== tabId) return;
+          setNotice(null);
+          return;
+        }
+        case "sign-in-window-opened": {
+          if (event.sourceTabId !== tabId) return;
+          setSignInWindowLabels((prev) => {
+            const next = prev.includes(event.windowLabel)
+              ? prev
+              : [...prev, event.windowLabel];
+            if (prev.length === 0 && next.length > 0) {
+              onSignInWindowChangeRef.current?.(true);
+            }
+            return next;
+          });
+          return;
+        }
+        case "sign-in-window-closed": {
+          if (event.sourceTabId !== tabId) return;
+          setSignInWindowLabels((prev) => {
+            const next = prev.filter((label) => label !== event.windowLabel);
+            if (prev.length > 0 && next.length === 0) {
+              onSignInWindowChangeRef.current?.(false);
+            }
+            return next;
+          });
+          return;
+        }
+        case "browsing-data-cleared": {
+          setNotice(null);
+          return;
+        }
+      }
+    };
+
+    void client.listenEvents(handleEvent).then((fn) => {
+      if (!live) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    });
+
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+  }, [supported, client, tabId]);
+
+  // Select the address bar contents when entering edit mode.
+  useEffect(() => {
+    if (!editingUrl) return;
+    const input = addressInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [editingUrl]);
+
+  const navigateTo = useCallback(
+    async (rawInput: string) => {
+      const trimmed = rawInput.trim();
+      if (!trimmed) {
+        setDraftUrl(url);
+        return;
+      }
+      setNotice(null);
+      setLoadError(null);
+      setLoading(true);
+      try {
+        const info = await client.navigate(tabId, trimmed);
+        setUrl(info.url);
+        setDraftUrl(info.url);
+        setLoading(info.loading);
+        setCanGoBack(info.canGoBack);
+        setCanGoForward(info.canGoForward);
+        onTabChangeRef.current?.({
+          url: info.url,
+          loading: info.loading,
+          canGoBack: info.canGoBack,
+          canGoForward: info.canGoForward,
+        });
+      } catch (reason: unknown) {
+        setLoading(false);
+        setLoadError({
+          url: trimmed,
+          message: errorMessage(reason, "Could not navigate to this address."),
+        });
+      }
+    },
+    [client, tabId, url],
+  );
+
+  const handleAddressSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const target = draftUrl;
+    setEditingUrl(false);
+    void navigateTo(target);
+  };
+
+  const handleAddressKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setDraftUrl(url);
+      setEditingUrl(false);
+    }
+  };
+
+  const handleReloadOrStop = () => {
+    if (loading) {
+      setLoading(false);
+      void client.stop(tabId).catch(() => {});
+      return;
+    }
+    if (loadError) {
+      void navigateTo(loadError.url);
+      return;
+    }
+    setLoading(true);
+    void client.reload(tabId).catch((reason: unknown) => {
+      setLoading(false);
+      setLoadError({
+        url,
+        message: errorMessage(reason, "Could not reload this page."),
+      });
+    });
+  };
+
+  const handleOpenExternal = useCallback(
+    (targetUrl: string) => {
+      void client.openExternalUrl(targetUrl).catch(() => {});
+    },
+    [client],
+  );
+
+  const handleOpenBlockedPopup = useCallback(async () => {
+    setNotice(null);
+    const tracker = { handledUrls: new Set<string>() };
+    pendingUnsolicitedRef.current = tracker;
+    try {
+      const popupUrl = await client.openUnsolicitedPopup(tabId);
+      if (pendingUnsolicitedRef.current === tracker) {
+        pendingUnsolicitedRef.current = null;
+      }
+      if (popupUrl && !tracker.handledUrls.has(popupUrl)) {
+        recentPopupRef.current = { url: popupUrl, at: Date.now() };
+        onOpenNewTabRef.current?.(popupUrl);
+      }
+    } catch {
+      if (pendingUnsolicitedRef.current === tracker) {
+        pendingUnsolicitedRef.current = null;
+      }
+      // Blocked pop-up already consumed or tab closed.
+    }
+  }, [client, tabId]);
+
+  if (!supported) {
+    return (
+      <div
+        ref={hostRef}
+        className="browser-tab"
+        data-slot="browser-tab"
+        data-browser-fallback=""
+      >
+        <div className="browser-fallback">
+          <EmptyState
+            icon={<Globe aria-hidden="true" />}
+            title="Browser tabs aren’t available on Linux yet"
+            description="Web links open in your default browser on Linux."
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleOpenExternal(url)}
+              >
+                <ArrowUpRight aria-hidden="true" />
+                Open in your browser
+              </Button>
+            }
+            footnote={<span className="browser-fallback-url">{url}</span>}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const { host, path } = formatAddressParts(url);
+  const failedHost = loadError ? extractNoticeHost(loadError.url) : "";
+  const activePlaceholder =
+    supported && opened && loadError === null ? placeholder : null;
+
+  return (
+    <div
+      ref={hostRef}
+      className="browser-tab"
+      data-slot="browser-tab"
+      data-tab-id={tabId}
+      data-loading={loading ? "" : undefined}
+      data-signin-open={signInWindowLabels.length > 0 ? "" : undefined}
+    >
+      <div className="bt" role="toolbar" aria-label="Browser navigation">
+        <IconButton
+          type="button"
+          label="Back"
+          size="icon-compact"
+          disabled={!canGoBack}
+          onClick={() => {
+            void client.goBack(tabId).catch(() => {});
+          }}
+        >
+          <ArrowLeft aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          type="button"
+          label="Forward"
+          size="icon-compact"
+          disabled={!canGoForward}
+          onClick={() => {
+            void client.goForward(tabId).catch(() => {});
+          }}
+        >
+          <ArrowRight aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          type="button"
+          label={loading ? "Stop" : "Reload"}
+          size="icon-compact"
+          onClick={handleReloadOrStop}
+        >
+          {loading ? <X aria-hidden="true" /> : <RotateCw aria-hidden="true" />}
+        </IconButton>
+
+        <form className="browser-url" onSubmit={handleAddressSubmit}>
+          {editingUrl ? (
+            <input
+              ref={addressInputRef}
+              type="text"
+              className="browser-url-input"
+              aria-label="Address"
+              value={draftUrl}
+              spellCheck={false}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              onChange={(event) => setDraftUrl(event.target.value)}
+              onKeyDown={handleAddressKeyDown}
+              onBlur={() => {
+                setDraftUrl(url);
+                setEditingUrl(false);
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="browser-url-display"
+              aria-label="Address"
+              onClick={() => {
+                setDraftUrl(url);
+                setEditingUrl(true);
+              }}
+              onFocus={() => {
+                setDraftUrl(url);
+                setEditingUrl(true);
+              }}
+            >
+              <b className="browser-url-host">{host}</b>
+              {path && <span className="browser-url-path">{path}</span>}
+            </button>
+          )}
+        </form>
+
+        <IconButton
+          type="button"
+          label="Open in your browser"
+          size="icon-compact"
+          disabled={!url}
+          onClick={() => handleOpenExternal(url)}
+        >
+          <ArrowUpRight aria-hidden="true" />
+        </IconButton>
+      </div>
+
+      <div
+        ref={viewportRef}
+        className={cn("browser-page", loadError !== null && "blank")}
+        data-slot="browser-viewport"
+      >
+        {loading && (
+          <div
+            className="browser-progress"
+            role="progressbar"
+            aria-label="Loading page"
+          />
+        )}
+
+        {loadError ? (
+          <EmptyState
+            role="alert"
+            icon={<TriangleAlert aria-hidden="true" />}
+            title={`Couldn’t open ${failedHost}`}
+            description="The page couldn’t be loaded. Check the address or server, then try again."
+            action={
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    void navigateTo(loadError.url);
+                  }}
+                >
+                  <RotateCw aria-hidden="true" />
+                  Try again
+                </Button>
+                <FailureDetails details={loadError.message} />
+              </>
+            }
+          />
+        ) : (
+          activePlaceholder && (
+            <div
+              className="browser-placeholder"
+              data-slot="browser-placeholder"
+              aria-hidden="true"
+            >
+              {activePlaceholder.dataUrl && (
+                <img
+                  src={activePlaceholder.dataUrl}
+                  alt=""
+                  className="browser-placeholder-img"
+                  draggable={false}
+                />
+              )}
+            </div>
+          )
+        )}
+      </div>
+
+      <BrowserNoticeBar
+        notice={notice}
+        onDismiss={() => setNotice(null)}
+        onOpenExternal={handleOpenExternal}
+        onOpenBlockedPopup={handleOpenBlockedPopup}
+        {...(revealDownload ? { revealDownload } : {})}
+        {...(isWindows !== undefined ? { isWindows } : {})}
+      />
+    </div>
+  );
+}
