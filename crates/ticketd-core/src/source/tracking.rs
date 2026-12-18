@@ -22,7 +22,56 @@
 //! short savepoint afterwards, so no network call happens while the database
 //! is locked.
 
-use super::github_integration::{GithubRefreshJob, repository_for_partition, tracked_job};
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported_with_omissions(
+        "external_duplicate_targets",
+        "ticket_id, provider, external_id, locator, display",
+        &[
+            (
+                "url",
+                "the target's viewer address, as documented in docs/contracts/export.md",
+            ),
+            (
+                "last_known",
+                "its last-known flag, as documented in docs/contracts/export.md",
+            ),
+        ],
+        Moves,
+    ).legacy_export_order(49),
+    Table::exported(
+        "external_identities",
+        "ticket_id, provider, external_id, locator, display, url, origin, linked_at, partition, provider_name, provider_icon_svg, repository",
+        Moves,
+    ).legacy_export_order(46),
+    Table::exported(
+        "external_ownership",
+        "ticket_id, authority, changed_at",
+        Moves,
+    ).legacy_export_order(47),
+    Table::exported_with_omissions(
+        "source_sync",
+        "ticket_id, state_category, state_name, external_updated_at, last_refreshed_at, last_attempt_at, last_error_code, last_error_message, conversation_updated_at, failing_since, external_author, external_created_at",
+        &[
+            (
+                "discovery_matches",
+                "membership depends on the local connection's settings",
+            ),
+            (
+                "conversation_error_code",
+                "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
+            ),
+            (
+                "conversation_error_message",
+                "the latest failed read of an issue's comments, as documented in docs/contracts/export.md",
+            ),
+        ],
+        Moves,
+    ).legacy_export_order(48),
+]);
+
+use super::configured_storage::{self, Tracked, tracked};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::ControlFlow,
@@ -38,10 +87,14 @@ use super::{
     contract::FailureCode,
     conversation,
     freshness::{self, ProviderRun, SourceUnavailable},
-    github,
 };
 use crate::{Error, Status, Ticket, Workspace, duplicates, history};
 
+#[path = "configured_storage/refresh.rs"]
+pub(super) mod provider_refresh;
+use provider_refresh::{apply_transfer, suppress_unconfirmed_transfers, unverified_identity_match};
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Who may change a ticket's content now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,6 +105,7 @@ pub enum Ownership {
     Local,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How a ticket came to have an external identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,6 +114,7 @@ pub enum Origin {
     Published,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A failed refresh as recorded for freshness. Never contains a credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceFailure {
@@ -67,6 +122,7 @@ pub struct SourceFailure {
     pub message: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The canonical issue of an externally closed duplicate. It is information, not
 /// a local relationship: nothing here points at a local ticket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +153,7 @@ pub enum DuplicateTarget {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why an external duplicate target was not resolved to a local ticket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,20 +162,24 @@ pub enum TargetProblem {
     Cycle,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The external side of a ticket, as the clients see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketSource {
     pub provider: String,
-    /// What people call the provider, such as "GitHub".
+    /// What people call the provider, as shown in settings.
     pub provider_name: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// An optional provider mark, cached with the ticket for other desktops.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_icon_svg: Option<String>,
     /// Where the issue lives, such as "owner/repo" (empty when the locator has no place).
     pub place: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     /// Formatted place label for the state line.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub place_label: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// A duplicate's short number when its target is in the same place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicate_number: Option<String>,
@@ -252,6 +313,7 @@ pub(crate) fn availability_projection(
     Ok(Some(SourceAvailability { unavailable }))
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Restricts a ticket list to externally owned or local tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceFilter {
@@ -287,6 +349,7 @@ pub struct RefreshOptions {
     pub now: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What a refresh failure is about, which decides what it may affect.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -302,9 +365,11 @@ pub enum FailureScope {
     Conversation,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefreshFailure {
     pub provider: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
     /// The ticket that could not be refreshed; absent when discovery itself failed
@@ -319,6 +384,7 @@ pub struct RefreshFailure {
     pub retry_after_secs: Option<u64>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefreshReport {
     /// References of tickets created by this refresh.
@@ -338,7 +404,7 @@ impl RefreshReport {
             if failure
                 .connection_id
                 .as_deref()
-                .and_then(GithubRefreshJob::parse)
+                .filter(|id| configured_storage::is_internal_job(id))
                 .is_some()
             {
                 failure.connection_id = None;
@@ -399,233 +465,6 @@ pub(crate) fn migrate_issue_opening(connection: &Connection) -> Result<(), Error
         if !present {
             connection
                 .execute_batch(&format!("ALTER TABLE source_sync ADD COLUMN {column} TEXT"))?;
-        }
-    }
-    Ok(())
-}
-
-/// Format version 87: repository identity for import routing and offline backfill.
-/// Legacy GitHub rows can supply it immediately when their saved location is consistent.
-pub(crate) fn migrate_issue_repository(connection: &Connection) -> Result<(), Error> {
-    let present: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('external_identities') WHERE name = 'repository')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !present {
-        connection.execute_batch(
-            "ALTER TABLE external_identities ADD COLUMN repository TEXT COLLATE NOCASE",
-        )?;
-    }
-    let mut pending = connection.prepare(
-        "SELECT ticket_id, locator, url FROM external_identities WHERE provider = ?1 AND repository IS NULL",
-    )?;
-    let rows = pending
-        .query_map([super::github::PROVIDER], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut update = connection
-        .prepare("UPDATE external_identities SET repository = ?2 WHERE ticket_id = ?1")?;
-    for (id, locator, url) in rows {
-        if let Some(repository) = super::github::repository_from_issue_url(&locator, &url) {
-            update.execute(params![id, repository])?;
-        }
-    }
-    connection.execute_batch(
-        "CREATE INDEX IF NOT EXISTS external_identities_repository ON external_identities(provider, repository) WHERE repository IS NOT NULL",
-    )?;
-    Ok(())
-}
-
-/// Format version 88: GitHub Enterprise identities need the host as well as the
-/// database ID. This covers local takeover provenance and saved duplicate targets.
-pub(crate) fn migrate_github_issue_hosts(connection: &Connection) -> Result<(), Error> {
-    use super::github::{
-        PROVIDER, issue_id_host, repository_from_issue_url, scope_legacy_issue_id, web_host_for_api,
-    };
-
-    let mut identities = connection.prepare(
-        "SELECT ticket_id, external_id, repository, locator, url FROM external_identities WHERE provider = ?1",
-    )?;
-    let rows = identities
-        .query_map([PROVIDER], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    for (ticket, id, repository, locator, url) in rows {
-        let canonical_repository = match repository.as_deref() {
-            Some(remote) => remote.split_once('/').and_then(|(host, name)| {
-                let web_host = web_host_for_api(host);
-                (web_host != host).then(|| format!("{web_host}/{name}"))
-            }),
-            None => repository_from_issue_url(&locator, &url),
-        };
-        let host = canonical_repository
-            .as_deref()
-            .or(repository.as_deref())
-            .and_then(|remote| remote.split_once('/'))
-            .map(|(host, _)| host);
-        let scoped = scope_legacy_issue_id(&id, host).filter(|scoped| scoped != &id);
-        if canonical_repository.is_some() || scoped.is_some() {
-            connection.execute(
-                "UPDATE external_identities SET external_id = COALESCE(?2, external_id), repository = COALESCE(?3, repository) WHERE ticket_id = ?1",
-                params![ticket, scoped, canonical_repository],
-            )?;
-        }
-    }
-
-    // Both records can retain an issue ID even after it is no longer fetchable.
-    for (select, update) in [
-        (
-            "SELECT r.ticket_id, r.external_id, r.locator, r.url, i.external_id
-             FROM external_duplicate_targets r LEFT JOIN external_identities i ON i.ticket_id = r.ticket_id AND i.provider = r.provider
-             WHERE r.provider = ?1 AND r.external_id IS NOT NULL",
-            "UPDATE external_duplicate_targets SET external_id = ?2 WHERE ticket_id = ?1",
-        ),
-        (
-            "SELECT r.id, r.external_id, r.locator, r.url, i.external_id
-             FROM publication_attempts r LEFT JOIN external_identities i ON i.ticket_id = r.ticket_id AND i.provider = r.provider
-             WHERE r.provider = ?1 AND r.external_id IS NOT NULL",
-            "UPDATE publication_attempts SET external_id = ?2 WHERE id = ?1",
-        ),
-    ] {
-        let mut related = connection.prepare(select)?;
-        let rows = related
-            .query_map([PROVIDER], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        for (record, id, locator, url, owner) in rows {
-            let repository = locator
-                .zip(url)
-                .and_then(|(locator, url)| repository_from_issue_url(&locator, &url));
-            let host = repository
-                .as_deref()
-                .and_then(|remote| remote.split_once('/'))
-                .map(|(host, _)| host)
-                .or_else(|| owner.as_deref().and_then(issue_id_host));
-            if let Some(scoped) = scope_legacy_issue_id(&id, host).filter(|scoped| scoped != &id) {
-                connection.execute(update, params![record, scoped])?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Format 97. Previous GitHub identities excluded the port. Upgrade only an
-/// identity whose stored issue URL corroborates the locator and the new site.
-pub(crate) fn migrate_github_issue_sites(connection: &Connection) -> Result<(), Error> {
-    let mut select = connection.prepare(
-        "SELECT ticket_id, external_id, locator, url FROM external_identities WHERE provider = 'github'",
-    )?;
-    let rows = select
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    for (ticket_id, old, locator, url) in rows {
-        let Some(site) = github::issue_site_from_url(&locator, &url) else {
-            continue;
-        };
-        let Some(scoped) = github::scope_host_only_issue_id(&old, &site) else {
-            continue;
-        };
-        let partition = github::legacy_reference_partition(github::PROVIDER, &scoped, &locator);
-        connection.execute(
-            "UPDATE external_identities SET external_id = ?2, partition = ?3 WHERE ticket_id = ?1
-               AND NOT EXISTS(SELECT 1 FROM external_identities WHERE provider = 'github' AND external_id = ?2)",
-            params![ticket_id, scoped, partition],
-        )?;
-    }
-    for (select, update) in [
-        (
-            "SELECT ticket_id, external_id, locator, url FROM external_duplicate_targets
-             WHERE provider = 'github' AND external_id IS NOT NULL AND locator IS NOT NULL AND url IS NOT NULL",
-            "UPDATE external_duplicate_targets SET external_id = ?2 WHERE ticket_id = ?1",
-        ),
-        (
-            "SELECT id, external_id, locator, url FROM publication_attempts
-             WHERE provider = 'github' AND external_id IS NOT NULL AND locator IS NOT NULL AND url IS NOT NULL",
-            "UPDATE publication_attempts SET external_id = ?2 WHERE id = ?1",
-        ),
-    ] {
-        let mut statement = connection.prepare(select)?;
-        let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?, row.get::<_, String>(3)?))
-        })?.collect::<Result<Vec<_>, _>>()?;
-        for (row, old, locator, url) in rows {
-            if let Some(scoped) = github::issue_site_from_url(&locator, &url)
-                .and_then(|site| github::scope_host_only_issue_id(&old, &site))
-            {
-                connection.execute(update, params![row, scoped])?;
-            }
-        }
-    }
-
-    let mut statement = connection.prepare(
-        "SELECT c.id, c.site, c.derived_configuration, s.read_partitions
-         FROM source_connections c LEFT JOIN source_connection_status s ON c.id = s.connection_id
-         WHERE c.provider = 'github'",
-    )?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    for (id, site, derived, read) in rows {
-        let host = github::site_host(&site);
-        if host == site {
-            continue;
-        }
-        let old_prefix = format!("@{host}/");
-        let scope_partition = |part: &mut String| {
-            if let Some(repository) = part.strip_prefix(&old_prefix) {
-                *part = format!("@{site}/{repository}");
-            }
-        };
-        if let Some(derived) = derived {
-            let mut derived: super::DerivedConfiguration = serde_json::from_str(&derived)?;
-            derived.partitions.iter_mut().for_each(scope_partition);
-            connection.execute(
-                "UPDATE source_connections SET derived_configuration = ?2 WHERE id = ?1",
-                params![id, serde_json::to_string(&derived)?],
-            )?;
-        }
-        if let Some(read) = read {
-            let mut read: Vec<String> = serde_json::from_str(&read)?;
-            read.iter_mut().for_each(scope_partition);
-            connection.execute(
-                "UPDATE source_connection_status SET read_partitions = ?2 WHERE connection_id = ?1",
-                params![id, serde_json::to_string(&read)?],
-            )?;
         }
     }
     Ok(())
@@ -1057,73 +896,6 @@ pub(crate) fn status_for(
     }
 }
 
-/// A legacy issue and a discovery result may describe the same issue. Hold
-/// imports until a person confirms the host, including for tickets now local.
-/// The issue may have moved while retaining its database ID.
-fn unverified_github_match(
-    connection: &Connection,
-    identity: &ExternalIdentity,
-) -> Result<Option<String>, Error> {
-    let Some(site) =
-        github::issue_id_site(&identity.id).filter(|_| identity.provider == github::PROVIDER)
-    else {
-        return Ok(None);
-    };
-    let host = github::site_host(site);
-    let database_id = identity.id.rsplit(':').next().unwrap_or(&identity.id);
-    let host_only = (host != site).then(|| format!("@{host}:{database_id}"));
-    let mut statement = connection.prepare_cached(
-        "SELECT t.reference, i.external_id, i.locator, i.url FROM external_identities i
-         JOIN tickets t ON t.id = i.ticket_id
-         WHERE i.provider = ?1 AND i.external_id IN (?2, ?3)
-         AND NOT EXISTS (SELECT 1 FROM external_identities WHERE provider = ?1 AND external_id = ?4)",
-    )?;
-    let candidates = statement.query_map(
-        params![
-            github::PROVIDER,
-            format!("@:{database_id}"),
-            host_only,
-            identity.id
-        ],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        },
-    )?;
-    for candidate in candidates {
-        let (reference, id, locator, url) = candidate?;
-        if reconcilable_github_id(&id, &locator, &url).is_some() {
-            return Ok(Some(reference));
-        }
-    }
-    Ok(None)
-}
-
-fn reconcilable_github_id<'a>(id: &'a str, locator: &str, url: &str) -> Option<&'a str> {
-    github::unverified_issue_id(id).or_else(|| {
-        let (scope, number) = id.strip_prefix('@')?.rsplit_once(':')?;
-        (github::issue_id_site(id)? == github::site_host(scope)
-            && github::issue_site_from_url(locator, url).is_none())
-        .then_some(number)
-    })
-}
-
-fn github_host_confirmation(reference: &str) -> String {
-    format!(
-        "Confirm the GitHub issue URL for {reference} with `ticketd source reconcile-github {reference} --issue URL`"
-    )
-}
-
-fn issue_opened_at(time: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(time)
-        .ok()
-        .map(|time| time.to_utc())
-}
-
 /// One thing a refresh could not do, before it is applied.
 struct Found {
     scope: FailureScope,
@@ -1137,7 +909,7 @@ struct Found {
 
 struct DiscoveryMembership {
     provider: String,
-    github_host: Option<String>,
+    site: Option<String>,
     seen: HashSet<String>,
 }
 
@@ -1194,56 +966,7 @@ struct CheckedConfiguration {
     verified: Option<ConnectionCheck>,
 }
 
-#[derive(Clone)]
-pub(super) struct Tracked {
-    pub(super) ticket_id: String,
-    reference: String,
-    pub(super) provider: String,
-    external_id: String,
-    locator: String,
-    opened_at: Option<String>,
-    pub(super) partition: String,
-    affinity: Option<String>,
-    github_repository: Option<String>,
-    github_legacy_account: Option<String>,
-    pub(super) error_code: Option<String>,
-    removed: bool,
-}
-
 type TrackedIdentities<'a> = HashMap<(&'a str, &'a str), &'a Tracked>;
-
-impl Tracked {
-    pub(super) fn connection<'a>(
-        &self,
-        sources: &'a [super::ConfiguredSource],
-    ) -> Option<&'a super::ConfiguredSource> {
-        if self.removed {
-            return None;
-        }
-        if self.provider == github::PROVIDER && self.affinity.is_none() {
-            let repository = repository_for_partition(&self.partition);
-            let rule = GithubRefreshJob::Rule(&repository);
-            let tracked = tracked_job(
-                self.github_repository.as_deref(),
-                self.github_legacy_account.as_deref(),
-            );
-            let find = |job| {
-                sources
-                    .iter()
-                    .find(|source| GithubRefreshJob::parse(&source.saved.id) == Some(job))
-            };
-            if let Some(source) = find(rule).or_else(|| tracked.and_then(find)) {
-                return Some(source);
-            }
-        }
-        super::select_connection(
-            sources,
-            self.affinity.as_deref(),
-            &self.provider,
-            &self.partition,
-        )
-    }
-}
 
 pub(crate) fn failure_of(error: &SourceError) -> SourceFailure {
     SourceFailure {
@@ -1281,178 +1004,6 @@ struct Applied {
 }
 
 impl Workspace {
-    /// Verifies a legacy GitHub issue's host and current location with its saved
-    /// stable ID and a person-supplied URL. Only provenance is repaired.
-    pub fn reconcile_github_issue(
-        &mut self,
-        engine: &Engine,
-        reference: &str,
-        issue_url: &str,
-    ) -> Result<Ticket, Error> {
-        let invalid = |message: String| {
-            SourceError::InvalidConfiguration(vec![super::FieldIssue::for_field("issue", message)])
-        };
-        let ticket = self.show_ticket(reference)?;
-        if ticket.trashed {
-            return Err(Error::Trashed(reference.to_owned()));
-        }
-        let (source, database_id) = ticket
-            .source
-            .as_ref()
-            .filter(|source| source.provider == github::PROVIDER)
-            .and_then(|source| {
-                reconcilable_github_id(&source.id, &source.locator, &source.url)
-                    .map(|id| (source, id))
-            })
-            .ok_or_else(|| {
-                invalid(format!(
-                    "{reference} has no GitHub issue with an unverified host"
-                ))
-            })?;
-        let issue_url = issue_url.trim();
-        let (locator, repository) =
-            github::issue_location_from_url(issue_url).ok_or_else(|| {
-                invalid(format!(
-                    "use the full current GitHub issue URL for {reference}"
-                ))
-            })?;
-        let (_, destination) = repository
-            .split_once('/')
-            .ok_or_else(|| invalid("the GitHub issue URL has no repository".into()))?;
-        let host = github::issue_site_from_url(&locator, issue_url)
-            .ok_or_else(|| invalid("the GitHub issue URL has no site".into()))?;
-        if github::issue_id_host(&source.id)
-            .is_some_and(|stored| stored != github::site_host(&host))
-        {
-            return Err(invalid("use a URL on the saved GitHub host".into()).into());
-        }
-        let expected = github::scope_legacy_issue_id(database_id, Some(&host))
-            .ok_or_else(|| invalid(format!("{reference} has an invalid saved GitHub issue ID")))?;
-        let partition = github::partition_name(Some(&host), destination);
-        let sources = super::configured_sources(&self.connection)?;
-        let mut candidates = Vec::new();
-        for source in sources
-            .iter()
-            .filter(|source| source.saved.provider == github::PROVIDER)
-        {
-            let scoped = source.bind(engine);
-            if source.verify_effective_site(&scoped).is_ok()
-                && scoped.issue_site(github::PROVIDER)? == Some(host.as_str())
-            {
-                candidates.push(source);
-            }
-        }
-        let integration;
-        let saved = if let Some(source) = candidates
-            .iter()
-            .copied()
-            .find(|source| source.derived.partitions.contains(&partition))
-            .or_else(|| candidates.first().copied())
-        {
-            source
-        } else {
-            integration = super::github_integration::workflow_target(
-                &self.connection,
-                &host,
-                ticket.project_id.as_deref(),
-                &[destination.to_owned()],
-            )?;
-            &integration
-        };
-        let (scoped, _) = saved.check(engine)?;
-        let issue = scoped.locate(
-            github::PROVIDER,
-            &saved.saved.config,
-            destination,
-            issue_url,
-        )?;
-        if issue.reference.identity.id != expected
-            || !issue.reference.locator.eq_ignore_ascii_case(&locator)
-        {
-            return Err(invalid(format!(
-                "GitHub did not confirm the saved issue ID at the supplied URL for {reference}"
-            ))
-            .into());
-        }
-
-        crate::write_scope::run(&self.connection, |transaction| {
-            let id = transaction.editable(reference)?;
-            if if super::github_integration::is_integration_target(saved) {
-                let current = crate::read_ticket(transaction, reference)?;
-                super::github_integration::workflow_target(
-                    transaction,
-                    &host,
-                    current.project_id.as_deref(),
-                    &[],
-                )?
-                .revision
-                    != saved.revision
-            } else {
-                !super::configured_source(transaction, &saved.saved.id)?
-                    .is_some_and(|current| current.revision == saved.revision)
-            } {
-                return Err(super::stale_source());
-            }
-            if let Some(owner) = ticket_for_identity(transaction, &issue.reference.identity)? {
-                if owner == id && id == ticket.id {
-                    // A second confirmation of the same issue finished first.
-                    return crate::read_ticket(transaction, reference);
-                }
-                let owner_ref: String = transaction.query_row(
-                    "SELECT reference FROM tickets WHERE id = ?1",
-                    [&owner],
-                    |row| row.get(0),
-                )?;
-                return Err(invalid(format!("this issue is already linked to {owner_ref}")).into());
-            }
-            if id != ticket.id
-                || transaction.execute(
-                    "UPDATE external_identities SET external_id = ?2, locator = ?3, display = ?4, url = ?5, repository = ?6, partition = ?7
-                     WHERE ticket_id = ?1 AND provider = ?8 AND external_id = ?9 AND locator = ?10",
-                    params![
-                        id,
-                        expected,
-                        issue.reference.locator,
-                        issue.display,
-                        issue_url,
-                        repository,
-                        issue.reference.partition,
-                        github::PROVIDER,
-                        source.id,
-                        source.locator
-                    ],
-                )? == 0
-            {
-                return Err(invalid(format!(
-                    "{reference} changed while GitHub was being checked"
-                ))
-                .into());
-            }
-            transaction.execute(
-                "UPDATE source_sync SET discovery_matches = NULL WHERE ticket_id = ?1",
-                [&id],
-            )?;
-            // GitHub returned a canonical target on the same host as its duplicate.
-            // The confirmed host is evidence for this ticket's saved target only.
-            let target: Option<String> = transaction.query_row(
-                "SELECT external_id FROM external_duplicate_targets WHERE ticket_id = ?1 AND provider = ?2",
-                params![id, github::PROVIDER],
-                |row| row.get(0),
-            ).optional()?;
-            if let Some(scoped) = target
-                .as_deref()
-                .and_then(github::unverified_issue_id)
-                .and_then(|id| github::scope_legacy_issue_id(id, Some(&host)))
-            {
-                transaction.execute(
-                    "UPDATE external_duplicate_targets SET external_id = ?2 WHERE ticket_id = ?1",
-                    params![id, scoped],
-                )?;
-            }
-            crate::read_ticket(transaction, reference)
-        })
-    }
-
     /// Imports issues matching each saved source's discovery rules and refreshes
     /// every externally owned ticket, whether or not it still matches them.
     ///
@@ -1485,13 +1036,7 @@ impl Workspace {
             &ticket.provider,
             &ticket.partition,
         )?
-        .map(|id| {
-            if GithubRefreshJob::parse(&id).is_some() {
-                super::GITHUB_INTEGRATION.into()
-            } else {
-                id
-            }
-        }))
+        .map(configured_storage::client_source))
     }
 
     /// Refreshes a single connection and the tickets routed to it.
@@ -1501,7 +1046,7 @@ impl Workspace {
         id: &str,
         options: &RefreshOptions,
     ) -> Result<RefreshReport, Error> {
-        if id == super::GITHUB_INTEGRATION
+        if configured_storage::is_aggregate_source(id)
             && super::configured_source(&self.connection, id)?.is_none()
         {
             return self.refresh_selected(engine, options, Some(&[id.to_owned()]));
@@ -1531,12 +1076,7 @@ impl Workspace {
         engine.check_refresh_canceled()?;
         let started = super::clock(&self.connection, options.now.as_deref())?;
         let tracked = tracked(&self.connection, options.ticket.as_deref())?;
-        if selected.is_none_or(|ids| {
-            ids.iter()
-                .any(|id| id == super::GITHUB_INTEGRATION || GithubRefreshJob::parse(id).is_some())
-        }) {
-            self.reconcile_github_with_engine(engine)?;
-        }
+        configured_storage::reconcile_selected(self, engine, selected)?;
         let sources = super::refresh_sources_configuration(&self.connection)?;
         let routed = |ticket: &Tracked| {
             ticket
@@ -1545,8 +1085,11 @@ impl Workspace {
         };
         if let (Some(selected), Some(ticket)) = (selected, tracked.first())
             && options.ticket.is_some()
-            && !routed(ticket)
-                .is_some_and(|id| selected.iter().any(|selection| job_selected(selection, id)))
+            && !routed(ticket).is_some_and(|id| {
+                selected
+                    .iter()
+                    .any(|selection| configured_storage::selection_matches(selection, id))
+            })
         {
             return Err(
                 SourceError::InvalidConfiguration(vec![super::FieldIssue::for_field(
@@ -1582,11 +1125,13 @@ impl Workspace {
         let jobs: Vec<_> = sources
             .iter()
             .filter(|source| {
-                selected.is_none_or(|ids| ids.iter().any(|id| job_selected(id, &source.saved.id)))
-                    && (options.ticket.is_none()
-                        || tracked
-                            .iter()
-                            .any(|ticket| routed(ticket) == Some(&source.saved.id)))
+                selected.is_none_or(|ids| {
+                    ids.iter()
+                        .any(|id| configured_storage::selection_matches(id, &source.saved.id))
+                }) && (options.ticket.is_none()
+                    || tracked
+                        .iter()
+                        .any(|ticket| routed(ticket) == Some(&source.saved.id)))
             })
             .collect();
         let active = activity
@@ -1635,26 +1180,8 @@ impl Workspace {
             }
         }
 
-        // The two sides of a GitHub transfer can appear in repository lists
-        // read by different connections in the same refresh.
-        let github_discovered: Vec<_> = discovered
-            .iter()
-            .filter(|(_, provider, _)| *provider == github::PROVIDER)
-            .flat_map(|(_, _, batch)| &batch.gathered.issues)
-            .collect();
-        let rechecks = if !github_discovered.is_empty()
-            && tracked
-                .iter()
-                .any(|ticket| ticket.provider == github::PROVIDER)
-        {
-            github_transfer_rechecks(
-                &github_discovered,
-                &tracked,
-                &github_identities(&self.connection)?,
-            )
-        } else {
-            HashMap::new()
-        };
+        let rechecks =
+            provider_refresh::transfer_rechecks(&self.connection, &discovered, &tracked)?;
         let mut gathered = gather_pairs(discovered.into_iter(), |(source, provider, batch)| {
             let batch = gather_tracked(
                 batch,
@@ -1667,8 +1194,7 @@ impl Workspace {
             )?;
             Ok((source, batch))
         })?;
-        let mut transfers = RefreshTransfers::default();
-        let mut held = hold_transfers_from_inactive_origins(
+        let (transfers, held) = provider_refresh::collect_transfers(
             &tracked,
             &jobs,
             &sources,
@@ -1676,27 +1202,6 @@ impl Workspace {
             &mut gathered,
             received_at,
         )?;
-        for (_, batch) in &mut gathered {
-            for (destination, transfer) in &batch.transfers {
-                transfers.retired.extend(
-                    transfer
-                        .origins
-                        .iter()
-                        .map(|origin| (origin.provider.clone(), origin.external_id.clone())),
-                );
-                transfers
-                    .origins_by_destination
-                    .entry(destination.clone())
-                    .or_default()
-                    .extend(transfer.origins.iter().cloned());
-            }
-            held.extend(batch.held_transfers.drain());
-        }
-        held.retain(|id| {
-            !transfers
-                .origins_by_destination
-                .contains_key(&(github::PROVIDER.into(), id.clone()))
-        });
         for (source, batch) in &mut gathered {
             if !held.is_empty() {
                 suppress_unconfirmed_transfers(batch, &held);
@@ -1746,18 +1251,6 @@ impl Workspace {
             connections: jobs.iter().map(|source| source.saved.id.clone()).collect(),
         })
     }
-}
-
-fn job_selected(selection: &str, id: &str) -> bool {
-    selection == id
-        || (selection == super::GITHUB_INTEGRATION && GithubRefreshJob::parse(id).is_some())
-}
-
-fn github_identities(connection: &Connection) -> Result<HashSet<String>, Error> {
-    Ok(connection
-        .prepare_cached("SELECT external_id FROM external_identities WHERE provider = ?1")?
-        .query_map([github::PROVIDER], |row| row.get(0))?
-        .collect::<Result<_, _>>()?)
 }
 
 // Limit simultaneous connector work while preserving the saved connection order.
@@ -1852,14 +1345,12 @@ fn gather_discovery(
             .and_then(|checked| checked.verified.as_ref())
             .map(|checked| &checked.derived),
         engine,
-    ) && source_id
-        .and_then(GithubRefreshJob::parse)
-        .is_none_or(GithubRefreshJob::discover)
+    ) && source_id.is_none_or(configured_storage::runs_discovery)
     {
         // A part read under narrower rules is new to a broader discovery.
         let scope = &derived.discovery_scope;
         let scoped = |part: &str| freshness::scoped_partition(part, scope);
-        let discovery_config = super::github_integration::resolve_assignee(
+        let discovery_config = configured_storage::discovery_configuration(
             &provider,
             config,
             checked
@@ -1903,7 +1394,7 @@ fn gather_discovery(
                 if summary.complete && summary.skipped.is_empty() {
                     gathered.discovery.push(DiscoveryMembership {
                         provider: provider.clone(),
-                        github_host: engine.issue_site(&provider)?.map(str::to_owned),
+                        site: engine.issue_site(&provider)?.map(str::to_owned),
                         seen: seen.clone(),
                     });
                 }
@@ -2000,9 +1491,8 @@ fn gather_tracked(
                 .map(|source| source.saved.id.as_str())
                 == source_id
     }) {
-        let possible_transfers = rechecks
-            .get(&ticket.external_id)
-            .filter(|_| provider == github::PROVIDER);
+        let possible_transfers =
+            provider_refresh::transfer_candidates(rechecks, &provider, &ticket.external_id);
         if listed.contains(&ticket.external_id) && possible_transfers.is_none() {
             continue;
         }
@@ -2064,38 +1554,22 @@ fn gather_tracked(
         // Count an issue once whether it was discovered or fetched, and
         // include attempted reads that returned a ticket-level failure.
         seen.insert(ticket.external_id.clone());
-        let read = if provider == github::PROVIDER
-            && github::unverified_issue_id(&ticket.external_id).is_some()
-        {
-            Err(SourceError::NotFound(github_host_confirmation(
-                &ticket.reference,
-            )))
-        } else {
-            engine.fetch_tracked(&provider, config, &external)
-        };
+        let read = provider_refresh::fetch_tracked_issue(engine, config, ticket, &external);
         match read {
             Ok(fetched) => {
-                let issue = fetched.issue;
-                let id = &issue.reference.identity.id;
-                let key = (provider.clone(), id.clone());
                 let index = *issue_indexes
-                    .entry(id.clone())
+                    .entry(fetched.issue.reference.identity.id.clone())
                     .or_insert(gathered.issues.len());
-                if fetched.transferred_from.is_some() {
-                    seen.remove(&ticket.external_id);
-                    seen.insert(id.clone());
-                    retired.insert(ticket.external_id.clone());
-                    let transfer = gathered.transfers.entry(key).or_default();
-                    if transfer.origins.is_empty() {
-                        transfer.independent = gathered.issues.get(index).cloned();
-                    }
-                    transfer.origins.push(ticket.clone());
-                } else if let Some(transfer) = gathered.transfers.get_mut(&key) {
-                    transfer.independent = Some(issue);
+                let Some(issue) = provider_refresh::record_tracked_read(
+                    &mut gathered,
+                    ticket,
+                    fetched,
+                    index,
+                    &mut seen,
+                    &mut retired,
+                ) else {
                     continue;
-                }
-                // Discovery may have seen the destination before the
-                // tracked read supplied proof that it is the same issue.
+                };
                 if let Some(existing) = gathered.issues.get_mut(index) {
                     *existing = issue;
                 } else {
@@ -2161,200 +1635,6 @@ fn gather_tracked(
     Ok(gathered)
 }
 
-// Keep a repository's first read incomplete while it contains a potential
-// transfer whose comparison could not be completed.
-fn suppress_unconfirmed_transfers(gathered: &mut Gathered, held: &HashSet<String>) {
-    let mut suppressed = false;
-    gathered.issues.retain(|issue| {
-        let identity = &issue.reference.identity;
-        let keep = identity.provider != github::PROVIDER || !held.contains(&identity.id);
-        suppressed |= !keep;
-        keep
-    });
-    if !suppressed {
-        return;
-    }
-    gathered.discovery.clear();
-    for run in &mut gathered.runs {
-        let skipped_before = run.skipped_partitions.len();
-        for id in held {
-            if let Some(part) = gathered
-                .partitions
-                .get(&(github::PROVIDER.into(), id.clone()))
-                && run.read_partitions.contains(part)
-            {
-                run.read_partitions.retain(|read| read != part);
-                run.skipped_partitions.push(part.clone());
-            }
-        }
-        if run.skipped.is_empty() && run.skipped_partitions.len() > skipped_before {
-            run.skipped.push(
-                "a possible GitHub issue transfer is waiting for its original connection".into(),
-            );
-        }
-    }
-}
-
-/// Compare new IDs with same-host origins whose saved or discovered opening
-/// time matches. The matching date only identifies candidates for a direct read.
-fn github_transfer_rechecks(
-    discovered: &[&ExternalIssue],
-    tracked: &[Tracked],
-    known: &HashSet<String>,
-) -> HashMap<String, Vec<String>> {
-    let observations: HashMap<_, _> = discovered
-        .iter()
-        .map(|issue| (issue.reference.identity.id.as_str(), *issue))
-        .collect();
-    let mut origins_by_opened: HashMap<_, Vec<_>> = HashMap::new();
-    for ticket in tracked
-        .iter()
-        .filter(|ticket| ticket.provider == github::PROVIDER)
-    {
-        let id = ticket.external_id.as_str();
-        let Some(host) = github::issue_id_site(id) else {
-            continue;
-        };
-        let Ok((repository, _)) = github::split_locator(&ticket.locator) else {
-            continue;
-        };
-        let opened = ticket
-            .opened_at
-            .as_deref()
-            .and_then(issue_opened_at)
-            .or_else(|| {
-                observations
-                    .get(id)
-                    .and_then(|issue| issue_opened_at(&issue.created_at))
-            });
-        if let Some(opened) = opened {
-            origins_by_opened
-                .entry((host, opened))
-                .or_default()
-                .push((repository, id));
-        }
-    }
-
-    let mut rechecks: HashMap<String, Vec<String>> = HashMap::new();
-    for issue in discovered {
-        let id = &issue.reference.identity.id;
-        if known.contains(id) {
-            continue;
-        }
-        let Some((_, repository)) = issue
-            .repository
-            .as_deref()
-            .and_then(|remote| remote.split_once('/'))
-        else {
-            continue;
-        };
-        let Some(opening) = github::issue_id_site(id).zip(issue_opened_at(&issue.created_at))
-        else {
-            continue;
-        };
-        if let Some(origins) = origins_by_opened.get(&opening) {
-            for (_, origin) in origins
-                .iter()
-                .filter(|(other, _)| !other.eq_ignore_ascii_case(repository))
-            {
-                rechecks
-                    .entry((*origin).to_owned())
-                    .or_default()
-                    .push(id.clone());
-            }
-        }
-    }
-    rechecks
-}
-
-/// A selected destination can rule out a transfer by reading the saved
-/// origin with its own credential. Keep a possible transfer for the origin's
-/// connection to apply, preserving its route and its refresh schedule.
-fn hold_transfers_from_inactive_origins(
-    tracked: &[Tracked],
-    jobs: &[&super::ConfiguredSource],
-    sources: &[super::ConfiguredSource],
-    rechecks: &HashMap<String, Vec<String>>,
-    gathered: &mut [(Option<&super::ConfiguredSource>, Gathered)],
-    received_at: &dyn Fn() -> Option<String>,
-) -> Result<HashSet<String>, Error> {
-    let mut held = HashSet::new();
-    for origin in tracked
-        .iter()
-        .filter(|ticket| ticket.provider == github::PROVIDER)
-    {
-        let Some(destinations) = rechecks.get(&origin.external_id) else {
-            continue;
-        };
-        if origin
-            .connection(sources)
-            .is_some_and(|source| jobs.iter().any(|job| job.saved.id == source.saved.id))
-        {
-            continue;
-        }
-        // Respect an explicit pause after removing the origin's connection.
-        let destination_source = (!origin.removed)
-            .then(|| {
-                gathered.iter_mut().find(|(source, batch)| {
-                    source.is_some()
-                        && batch.conversation_engine.is_some()
-                        && batch.retry_limit.is_none()
-                        && batch.issues.iter().any(|issue| {
-                            issue.reference.identity.provider == github::PROVIDER
-                                && destinations.contains(&issue.reference.identity.id)
-                        })
-                })
-            })
-            .flatten();
-        if let Some((Some(source), batch)) = destination_source
-            && let Some(engine) = &batch.conversation_engine
-        {
-            engine.check_refresh_canceled()?;
-            let reference = ExternalRef {
-                identity: ExternalIdentity {
-                    provider: origin.provider.clone(),
-                    id: origin.external_id.clone(),
-                },
-                locator: origin.locator.clone(),
-                partition: origin.partition.clone(),
-            };
-            match engine.fetch_tracked(github::PROVIDER, &source.saved.config, &reference) {
-                Ok(read) if read.transferred_from.is_none() => continue,
-                Ok(read) => {
-                    let id = &read.issue.reference.identity.id;
-                    let matching_opening = origin
-                        .opened_at
-                        .as_deref()
-                        .and_then(issue_opened_at)
-                        .zip(issue_opened_at(&read.issue.created_at))
-                        .is_some_and(|(saved, observed)| saved == observed);
-                    if matching_opening && destinations.contains(id) {
-                        held.insert(id.clone());
-                        continue;
-                    }
-                    // The saved path may have been reused. Keep the actual
-                    // candidates pending without suppressing the redirect target.
-                }
-                Err(error) => {
-                    let failure = refresh_failure(&error, &mut batch.retry_limit, received_at);
-                    batch.failures.push(Found {
-                        scope: FailureScope::Partition,
-                        reference: Some(origin.reference.clone()),
-                        conversation_of: None,
-                        provider: github::PROVIDER.into(),
-                        failure,
-                    });
-                    if error.failure_code().interrupts_source() {
-                        batch.conversation_engine = None;
-                    }
-                }
-            }
-        }
-        held.extend(destinations.iter().cloned());
-    }
-    Ok(held)
-}
-
 /// Reads the conversation of each gathered issue whose
 /// stored conversation is older than the issue itself. A failure keeps what
 /// was stored and leaves the issue due again next time. It is recorded as a
@@ -2388,7 +1668,7 @@ fn gather_conversations(
             || (transfers.origins_by_destination.contains_key(&key)
                 && !gathered.transfers.contains_key(&key)
                 && ticket_for_identity(connection, identity)?.is_none())
-            || unverified_github_match(connection, identity)?.is_some()
+            || unverified_identity_match(connection, identity)?.is_some()
             || !issue_can_refresh(
                 connection,
                 issue,
@@ -2505,59 +1785,6 @@ fn gather_conversations(
         }
     }
     Ok(())
-}
-
-pub(super) fn tracked(connection: &Connection, only: Option<&str>) -> Result<Vec<Tracked>, Error> {
-    let mut statement = connection.prepare(
-            "SELECT t.id, t.reference, i.provider, i.external_id, i.locator, i.partition, c.connection_id, s.last_error_code, r.ticket_id IS NOT NULL, s.external_created_at, b.repository, l.connection_id FROM external_identities i \
-             LEFT JOIN source_connection_tickets c ON c.ticket_id = i.ticket_id \
-             LEFT JOIN github_ticket_bindings b ON b.ticket_id = i.ticket_id \
-             LEFT JOIN github_legacy_ticket_bindings l ON l.ticket_id = i.ticket_id \
-             LEFT JOIN source_sync s ON s.ticket_id = i.ticket_id \
-             LEFT JOIN source_connection_removals r ON r.ticket_id = i.ticket_id \
-             JOIN external_ownership o ON o.ticket_id = i.ticket_id AND o.authority = 'external' \
-             JOIN tickets t ON t.id = i.ticket_id \
-             WHERE (?1 IS NULL OR t.reference = ?1) ORDER BY t.number",
-        )?;
-    let rows = statement
-        .query_map([only], |row| {
-            let provider: String = row.get(2)?;
-            let external_id: String = row.get(3)?;
-            let locator: String = row.get(4)?;
-            let stored_partition: Option<String> = row.get(5)?;
-            Ok(Tracked {
-                ticket_id: row.get(0)?,
-                reference: row.get(1)?,
-                partition: stored_partition
-                    .or_else(|| {
-                        super::legacy_reference_partition(&provider, &external_id, &locator)
-                    })
-                    .unwrap_or_default(),
-                provider,
-                external_id,
-                locator,
-                opened_at: row.get(9)?,
-                affinity: row.get(6)?,
-                github_repository: row.get(10)?,
-                github_legacy_account: row.get(11)?,
-                error_code: row.get(7)?,
-                removed: row.get(8)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    if let (Some(reference), true) = (only, rows.is_empty()) {
-        let exists: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tickets WHERE reference = ?1)",
-            [reference],
-            |row| row.get(0),
-        )?;
-        return Err(if exists {
-            Error::NotSynchronized(reference.to_owned())
-        } else {
-            Error::NotFound(reference.to_owned())
-        });
-    }
-    Ok(rows)
 }
 
 /// The route is checked again inside the write, after a possible removal or
@@ -2688,15 +1915,16 @@ impl Workspace {
                             refreshed_at: now.to_owned(),
                         });
                     }
-                    if GithubRefreshJob::parse(&current.saved.id).is_some() {
+                    if configured_storage::is_internal_job(&current.saved.id) {
                         continue;
                     }
                     let derived = &verified.derived;
-                    let changed = transaction.execute(
-                        "UPDATE source_connections SET derived_configuration = ?2, derived_checked_at = ?3,
-                         account = CASE WHEN provider = 'github' THEN ?4 ELSE account END
-                         WHERE id = ?1 AND (derived_checked_at IS NULL OR julianday(derived_checked_at) <= julianday(?3))",
-                        params![current.saved.id, serde_json::to_string(derived)?, now, verified.connection.account],
+                    let changed = configured_storage::save_derived_check(
+                        transaction,
+                        &current.saved.id,
+                        derived,
+                        now,
+                        &verified.connection.account,
                     )?;
                     if !super::same_discovery(&current.derived, derived) {
                         if changed != 0 {
@@ -2711,7 +1939,7 @@ impl Workspace {
             let mut applied = Applied::default();
             // Workspace events: what a source brings in is logged with actor `sync`, and a
             // first import logs nothing. That is every issue new to this Workspace that
-            // comes from a part of its source (for GitHub, a repository) no run has read
+            // comes from a part of its source no run has read
             // yet under the discovery rules it is read with now: the backlog of a new
             // source, of a repository added to one, or shown by a loosened filter is not
             // news. An issue that arrives in the same refresh as such a change cannot be
@@ -2808,39 +2036,13 @@ impl Workspace {
                 {
                     continue;
                 }
-                if let Some(reference) =
-                    unverified_github_match(transaction, &issue.reference.identity)?
-                {
-                    let message = github_host_confirmation(&reference);
-                    if let Some(run) = gathered
-                        .runs
-                        .iter_mut()
-                        .find(|run| run.provider == issue.reference.identity.provider)
-                    {
-                        run.skipped.push(message.clone());
-                        // A held issue leaves the repository's first read incomplete.
-                        if let Some(part) = gathered.partitions.get(&key)
-                            && run.read_partitions.contains(part)
-                        {
-                            run.read_partitions.retain(|read| read != part);
-                            run.skipped_partitions.push(part.clone());
-                        }
-                    }
-                    if !gathered.failures.iter().any(|found| {
-                        found.reference.as_deref() == Some(&reference)
-                            && found.failure.message == message
-                    }) {
-                        gathered.failures.push(Found {
-                            provider: issue.reference.identity.provider.clone(),
-                            reference: Some(reference),
-                            conversation_of: None,
-                            scope: FailureScope::Partition,
-                            failure: SourceFailure {
-                                code: "github_host_unverified".into(),
-                                message,
-                            },
-                        });
-                    }
+                if provider_refresh::hold_unverified_identity(
+                    transaction,
+                    issue,
+                    gathered.partitions.get(&key),
+                    &mut gathered.runs,
+                    &mut gathered.failures,
+                )? {
                     continue;
                 }
                 // Only discovery brings in an issue that is not here yet.
@@ -2877,7 +2079,7 @@ impl Workspace {
             crate::events::set_actor(transaction, own_actor)?;
             for DiscoveryMembership {
                 provider,
-                github_host,
+                site,
                 seen,
             } in &gathered.discovery
             {
@@ -2896,11 +2098,11 @@ impl Workspace {
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
                 for (id, external_id, locator, part) in identities {
-                    if provider == github::PROVIDER
-                        && github_host
-                            .as_deref()
-                            .is_none_or(|host| github::issue_id_site(&external_id) != Some(host))
-                    {
+                    if !provider_refresh::discovery_can_update(
+                        provider,
+                        site.as_deref(),
+                        &external_id,
+                    ) {
                         continue;
                     }
                     let part = part
@@ -3021,7 +2223,7 @@ impl Workspace {
             if let (Some(id), Some(hold)) = (source_id, gathered.retry_limit.as_ref())
                 && replaced.is_empty()
             {
-                freshness::record_hold(transaction, id, hold)?;
+                freshness::record_hold(transaction, id, hold, now)?;
             }
             Ok(RefreshReport {
                 imported: applied.imported,
@@ -3032,135 +2234,6 @@ impl Workspace {
             })
         })
     }
-}
-
-/// Reuses the original ticket's identity row. If ownership or provenance changed
-/// while the transfer was being verified, suppress the stale discovery result.
-fn apply_transfer(
-    connection: &Connection,
-    claimed: &[Tracked],
-    issue: &ExternalIssue,
-    now: &str,
-    source_id: Option<&str>,
-    failures: &mut Vec<Found>,
-) -> Result<bool, Error> {
-    let identity = &issue.reference.identity;
-    let mut report_collision = |ticket: &Tracked, message: String| {
-        failures.push(Found {
-            scope: FailureScope::Ticket,
-            reference: Some(ticket.reference.clone()),
-            conversation_of: None,
-            provider: ticket.provider.clone(),
-            failure: failure_of(&SourceError::Protocol(message)),
-        });
-    };
-    let [ticket] = claimed else {
-        for ticket in claimed {
-            report_collision(
-                ticket,
-                format!(
-                    "GitHub redirected several tracked issues to {}",
-                    issue.display
-                ),
-            );
-        }
-        return Ok(false);
-    };
-    let Some(source_id) = source_id else {
-        return Ok(false);
-    };
-    let current = connection
-        .query_row(
-            "SELECT i.external_id, i.locator, s.external_created_at, s.external_updated_at, s.last_refreshed_at, i.partition
-             FROM external_identities i
-             JOIN external_ownership o ON o.ticket_id = i.ticket_id AND o.authority = 'external'
-             JOIN source_sync s ON s.ticket_id = i.ticket_id
-             WHERE i.ticket_id = ?1 AND i.provider = ?2",
-            params![ticket.ticket_id, identity.provider],
-            |row| Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-            )),
-        )
-        .optional()?;
-    let Some((id, locator, opened_at, updated_at, last_refreshed, partition)) = current else {
-        return Ok(false);
-    };
-    if older_observation(&issue.updated_at, &updated_at)
-        || last_refreshed
-            .as_deref()
-            .is_some_and(|confirmed| older_observation(now, confirmed))
-        || super::selected_connection(
-            connection,
-            &ticket.ticket_id,
-            &ticket.provider,
-            partition.as_deref().unwrap_or(&ticket.partition),
-        )?
-        .as_deref()
-            != Some(source_id)
-    {
-        return Ok(false);
-    }
-    if id == identity.id {
-        // An overlapping refresh already followed this transfer.
-        return Ok(locator.eq_ignore_ascii_case(&issue.reference.locator));
-    }
-    if id != ticket.external_id || locator != ticket.locator {
-        return Ok(false);
-    }
-    // The old repository path may have been claimed by a different repository.
-    // A new issue at the reused path can have its own valid transfer redirect.
-    let matching_creation = opened_at
-        .as_deref()
-        .and_then(issue_opened_at)
-        .zip(issue_opened_at(&issue.created_at))
-        .is_some_and(|(saved, observed)| saved == observed);
-    if !matching_creation {
-        report_collision(
-            ticket,
-            format!(
-                "GitHub redirected this issue to {}, but its creation time could not be matched to the saved issue",
-                issue.display,
-            ),
-        );
-        return Ok(false);
-    }
-    if let Some(owner) = ticket_for_identity(connection, identity)? {
-        let owner_ref: String = connection.query_row(
-            "SELECT reference FROM tickets WHERE id = ?1",
-            [&owner],
-            |row| row.get(0),
-        )?;
-        report_collision(
-            ticket,
-            format!(
-                "GitHub moved this issue to {}, already linked to {owner_ref}",
-                issue.display
-            ),
-        );
-        return Ok(false);
-    }
-    connection.execute(
-        "UPDATE external_identities SET external_id = ?2 WHERE ticket_id = ?1",
-        params![ticket.ticket_id, identity.id],
-    )?;
-    connection.execute(
-        "UPDATE external_duplicate_targets SET external_id = ?3, locator = ?4, display = ?5, url = ?6
-         WHERE provider = ?1 AND external_id = ?2",
-        params![identity.provider, id, identity.id, issue.reference.locator, issue.display, issue.url],
-    )?;
-    super::bind_ticket(connection, &ticket.ticket_id, source_id)?;
-    // A failed destination conversation read retains the old entries, but must
-    // be retried even if the transfer reused the same source update time.
-    connection.execute(
-        "UPDATE source_sync SET discovery_matches = NULL, conversation_updated_at = NULL WHERE ticket_id = ?1",
-        [&ticket.ticket_id],
-    )?;
-    Ok(true)
 }
 
 fn older_observation(incoming: &str, saved: &str) -> bool {

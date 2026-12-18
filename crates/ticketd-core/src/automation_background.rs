@@ -2,6 +2,14 @@
 //! whether any Automation is on (the desktop stays in the tray while one is), and
 //! switching one off together with its active runs. None of it synchronizes.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "automation_settings",
+    "device-local: how many runs execute at once",
+    Unchanged,
+)]);
+
 use rusqlite::Connection;
 
 use crate::automation_endings::{Cause, end_each};

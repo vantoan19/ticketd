@@ -1,5 +1,23 @@
 //! Files of Current work, Finished work, Unused, and the ordered files of one home.
 
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "attachment_opens",
+        "device-local file viewing history",
+        Unchanged,
+    ),
+    Table::omitted(
+        "attachment_pdf_pages",
+        "page counts derived from local PDF previews",
+        Moves,
+    ),
+]);
+
 use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};

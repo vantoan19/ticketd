@@ -11,6 +11,7 @@ const MAX_WORK: usize = 3000;
 /// Outside tickets a Plan graph adds beyond its members, so a dense Plan still shows them.
 const MAX_OUTSIDE: usize = 20;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct GraphNode {
     pub id: String,
@@ -22,11 +23,13 @@ pub struct GraphNode {
     pub boundary: bool,
     pub project_id: Option<String>,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct GraphEdge {
     pub blocker: String,
     pub dependent: String,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct DependencyGraph {
     pub nodes: Vec<GraphNode>,

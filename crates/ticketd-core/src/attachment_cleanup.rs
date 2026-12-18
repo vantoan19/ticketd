@@ -221,7 +221,7 @@ impl Workspace {
         offset: u32,
     ) -> Result<Vec<AttachmentCleanupReview>, Error> {
         self.recover_uploads()?;
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = crate::read_scope::begin_snapshot(&self.connection)?;
         let mut statement =
             tx.prepare("SELECT id FROM attachments ORDER BY rowid DESC LIMIT ?1 OFFSET ?2")?;
         let ids = statement
@@ -240,7 +240,7 @@ impl Workspace {
 
     pub fn attachment_cleanup_review(&self, id: &str) -> Result<AttachmentCleanupReview, Error> {
         self.recover_uploads()?;
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = crate::read_scope::begin_snapshot(&self.connection)?;
         let result = review(&tx, id)?;
         tx.commit()?;
         Ok(result)

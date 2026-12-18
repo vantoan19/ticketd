@@ -1,6 +1,14 @@
 //! Local version history of tickets and Documents: the previous row is saved whenever a
 //! field a person would compare changes, whichever write path or incoming sync changed it.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
+    "record_versions",
+    "device-local earlier versions, kept for 30 days",
+    Unchanged,
+)]);
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 

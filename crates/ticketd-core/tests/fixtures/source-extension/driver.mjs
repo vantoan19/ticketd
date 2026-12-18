@@ -281,6 +281,9 @@ async function dispatch({ id, method, params }, signal) {
           );
     }
     case "conversation": {
+      if (mode === "rate_limited_conversation") {
+        return problem("rate_limited", "conversation read paused", "transient");
+      }
       const comment = (id, body) => ({
         id,
         author: "alice",

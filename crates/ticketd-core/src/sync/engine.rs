@@ -4,6 +4,22 @@
 //! Nothing here deletes a record, and a failing storage call ends the run with
 //! everything still marked for the next one.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "sync_conflicts",
+        "device-local Workspace sync state",
+        Unchanged,
+    ),
+    Table::omitted("sync_files", "device-local Workspace sync state", Unchanged),
+    Table::omitted(
+        "sync_notices",
+        "device-local Workspace sync state",
+        Unchanged,
+    ),
+]);
+
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -161,6 +177,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// One field that needs review because concurrent changes to a record do not
 /// combine safely.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +206,7 @@ impl SyncConflictField {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A record that needs review, with every field still in conflict.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncConflict {
@@ -202,6 +220,7 @@ pub struct SyncConflict {
     pub fields: Vec<SyncConflictField>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncChoice {
@@ -210,6 +229,7 @@ pub enum SyncChoice {
     Edited(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncResolution {
     pub field: String,
@@ -220,6 +240,7 @@ pub struct SyncResolution {
     pub detected_at: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Something sync did or needs help completing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -260,11 +281,13 @@ pub enum SyncNoticeKind {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncNotice {
     pub id: String,
     pub timestamp: String,
     pub read: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// For a notice about a Ticket's file, that Ticket's reference while the
     /// Ticket is in this Workspace, so the notice can open it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1546,6 +1569,7 @@ fn winning_layout(
     Ok(record.filter(|record| record.kind == SyncKind::TicketTagLayout && record.id == key.id))
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Progress through the fixed cohort of changed records a pass checks for
 /// upload. A processed record may have been written, already match the remote,
 /// or need another pass. Attachment and download phases are indeterminate.
@@ -1967,7 +1991,7 @@ impl Workspace {
         collision: Option<&CollisionHolder>,
     ) -> Result<(), Error> {
         let id = file.key.id.as_str();
-        let transaction = self.connection.savepoint()?;
+        let transaction = crate::write_scope::begin_savepoint(&mut self.connection)?;
         let mut seen = stored(&transaction, kind, id)?;
         seen.newer = state != UnreadableRecord::Invalid;
         // Which file was last synced stays as it was: nothing of this one
@@ -2498,7 +2522,7 @@ impl Workspace {
     /// The removal is an ordinary change, so it uploads; every device holding the
     /// same edges removes the same ones.
     fn drop_loops(&mut self) -> Result<(), Error> {
-        let transaction = self.connection.savepoint()?;
+        let transaction = crate::write_scope::begin_savepoint(&mut self.connection)?;
         let edges = |sql: &str| -> Result<Vec<BlockedBy>, Error> {
             let mut statement = transaction.prepare(sql)?;
             let edges = statement

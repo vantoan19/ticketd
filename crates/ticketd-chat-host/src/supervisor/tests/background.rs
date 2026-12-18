@@ -37,42 +37,20 @@ fn send(supervisor: &mut Supervisor, generation: RuntimeGeneration, kind: EventK
     supervisor.on_event(Some(RuntimeEvent { generation, kind }));
 }
 
-/// The stored task, once the Chat's journal has applied it: polls (bounded) until `ready`
-/// holds, since the journal is applied on another thread and elapsed time proves nothing.
-async fn task_when(
+/// These fixtures drive the supervisor directly. Complete the journal's
+/// admission and Workspace drain before checking the stored task.
+async fn task(
+    supervisor: &mut Supervisor,
     path: &Path,
     chat: &Chat,
     native: &str,
-    ready: impl Fn(&ticketd_core::ChatBackgroundTask) -> bool,
 ) -> ticketd_core::ChatBackgroundTask {
-    let mut last = None;
-    for _ in 0..500 {
-        tokio::task::yield_now().await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        last = Workspace::open(path)
-            .unwrap()
-            .chat_background_task(&chat.id, native)
-            .unwrap();
-        if last.as_ref().is_some_and(&ready) {
-            break;
-        }
-        // Real time for the blocking apply to finish.
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    last.unwrap()
-}
-
-async fn task(path: &Path, chat: &Chat, native: &str) -> ticketd_core::ChatBackgroundTask {
-    task_when(path, chat, native, |_| true).await
-}
-
-async fn task_in(
-    path: &Path,
-    chat: &Chat,
-    native: &str,
-    state: BackgroundTaskState,
-) -> ticketd_core::ChatBackgroundTask {
-    task_when(path, chat, native, |task| task.state == state).await
+    supervisor.wait_for_save().await.unwrap();
+    Workspace::open(path)
+        .unwrap()
+        .chat_background_task(&chat.id, native)
+        .unwrap()
+        .unwrap()
 }
 
 fn stop_requests(fake: &FakeAdapter) -> Vec<(String, Option<String>)> {
@@ -108,9 +86,7 @@ async fn stopping_one_task_asks_the_harness_and_records_the_person_when_it_ends(
     );
     // Asked is not stopped: the record changes with the harness's report.
     assert_eq!(
-        task_in(&path, &chat, "t1", BackgroundTaskState::Running)
-            .await
-            .state,
+        task(&mut supervisor, &path, &chat, "t1").await.state,
         BackgroundTaskState::Running
     );
     send(
@@ -118,7 +94,7 @@ async fn stopping_one_task_asks_the_harness_and_records_the_person_when_it_ends(
         generation,
         EventKind::BackgroundTaskEnded(end("t1", BackgroundTaskOutcome::Stopped(Who::Harness))),
     );
-    let stored = task_in(&path, &chat, "t1", BackgroundTaskState::Stopped).await;
+    let stored = task(&mut supervisor, &path, &chat, "t1").await;
     assert_eq!(stored.state, BackgroundTaskState::Stopped);
     assert_eq!(stored.stopped_by, Some(BackgroundTaskStopper::Person));
     assert!(supervisor.background_tasks.is_empty());
@@ -194,6 +170,108 @@ fn started_event(task: &str, run: Option<&str>) -> EventKind {
     EventKind::BackgroundTaskStarted(started)
 }
 
+#[tokio::test]
+async fn input_buffered_before_a_background_only_stop_waits_for_explicit_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let fake = FakeAdapter::codex();
+    let (mut supervisor, chat) = supervisor_with(path.clone(), fake.clone());
+    let generation = open(&mut supervisor, &chat).await;
+    send(
+        &mut supervisor,
+        generation,
+        started_event("background", None),
+    );
+    supervisor.wait_for_save().await.unwrap();
+    let mut confirmations = supervisor.persistence.confirmations();
+    let before_stop = confirmations.borrow().committed;
+
+    let (commands, receiver) = CommandSender::channel(1);
+    supervisor.commands = receiver;
+    let (reply, saved) = oneshot::channel();
+    commands
+        .send(Command::Send {
+            command_id: Some("buffered-before-stop".into()),
+            text: "Held input".into(),
+            mode: SendMode::Auto,
+            attachments: Vec::new(),
+            change: None,
+            reply,
+        })
+        .await
+        .unwrap();
+    let (reply, stopped) = oneshot::channel();
+    commands.send(Command::Stop(reply)).await.unwrap();
+    let actor = tokio::spawn(supervisor.run());
+
+    timeout(Duration::from_secs(5), stopped)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let receipt = timeout(Duration::from_secs(5), saved)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let workspace = Workspace::open(&path).unwrap();
+    let replay = workspace
+        .replay_chat_input_replacing("buffered-before-stop", &chat.id, "Held input", &[], &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt, replay);
+    timeout(Duration::from_secs(5), async {
+        while !workspace.chat(&chat.id).unwrap().queue_paused {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    timeout(Duration::from_secs(5), async {
+        drop(
+            confirmations
+                .wait_for(|save| save.committed > before_stop)
+                .await
+                .unwrap(),
+        );
+    })
+    .await
+    .unwrap();
+    assert!(
+        fake.written()
+            .iter()
+            .all(|entry| !matches!(entry, Written::Submit(_) | Written::Close(_)))
+    );
+
+    let (reply, resumed) = oneshot::channel();
+    commands.send(Command::ResumeQueue(reply)).await.unwrap();
+    timeout(Duration::from_secs(5), resumed)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let submitted: Vec<_> = fake
+                .written()
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    Written::Submit(submission) => Some(submission.text),
+                    _ => None,
+                })
+                .collect();
+            if !submitted.is_empty() {
+                assert_eq!(submitted, ["Held input"]);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    actor.abort();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_refused_chat_stop_of_a_task_is_reported_and_asked_again_next_time() {
     let dir = tempfile::tempdir().unwrap();
@@ -222,7 +300,7 @@ async fn a_list_taken_before_an_unwritten_end_does_not_reopen_the_task() {
     let (mut supervisor, chat) = supervisor_with(path.clone(), FakeAdapter::codex());
     let generation = open(&mut supervisor, &chat).await;
     send(&mut supervisor, generation, started_event("t1", None));
-    task(&path, &chat, "t1").await;
+    task(&mut supervisor, &path, &chat, "t1").await;
 
     // The end and the older list arrive before the store has applied the end.
     send(
@@ -239,9 +317,7 @@ async fn a_list_taken_before_an_unwritten_end_does_not_reopen_the_task() {
     );
     assert!(supervisor.background_tasks.is_empty());
     assert_eq!(
-        task_in(&path, &chat, "t1", BackgroundTaskState::Failed)
-            .await
-            .state,
+        task(&mut supervisor, &path, &chat, "t1").await.state,
         BackgroundTaskState::Failed
     );
 
@@ -263,18 +339,14 @@ async fn an_unnamed_restart_of_an_ended_task_stays_live_before_the_store_applies
         EventKind::BackgroundTaskEnded(end("t1", BackgroundTaskOutcome::Completed)),
     );
     assert_eq!(
-        task_in(&path, &chat, "t1", BackgroundTaskState::Completed)
-            .await
-            .state,
+        task(&mut supervisor, &path, &chat, "t1").await.state,
         BackgroundTaskState::Completed
     );
 
     send(&mut supervisor, generation, started_event("t1", None));
     assert!(supervisor.background_tasks.contains_key("t1"));
     assert_eq!(
-        task_in(&path, &chat, "t1", BackgroundTaskState::Running)
-            .await
-            .state,
+        task(&mut supervisor, &path, &chat, "t1").await.state,
         BackgroundTaskState::Running
     );
 }
@@ -392,4 +464,65 @@ async fn an_unanswered_chat_stop_of_a_task_is_reported_and_may_be_asked_again() 
     assert!(supervisor.background_tasks["t1"].stop.is_some());
     assert!(supervisor.stop_sub_agents_or_pending_start().await.is_ok());
     assert_eq!(stop_requests(&fake).len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn reopened_chat_ignores_task_frames_for_previous_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let (mut supervisor, chat) = supervisor(path.clone());
+    let generation = open(&mut supervisor, &chat).await;
+    let started = |run: &str| BackgroundTaskStart {
+        run: Some(run.to_owned()),
+        ..start("task", BackgroundTaskKind::Command, None)
+    };
+    for run in ["prior", "ended"] {
+        send(
+            &mut supervisor,
+            generation,
+            EventKind::BackgroundTaskStarted(started(run)),
+        );
+    }
+    send(
+        &mut supervisor,
+        generation,
+        EventKind::BackgroundTaskEnded(BackgroundTaskEnd {
+            run: Some("ended".to_owned()),
+            ..end("task", BackgroundTaskOutcome::Completed)
+        }),
+    );
+    assert_eq!(
+        task(&mut supervisor, &path, &chat, "task").await.state,
+        BackgroundTaskState::Completed,
+    );
+
+    supervisor
+        .close_runtime(StopReason::ExplicitResume, false)
+        .await;
+    supervisor.wait_for_save().await.unwrap();
+    let reopened = open(&mut supervisor, &chat).await;
+    send(
+        &mut supervisor,
+        reopened,
+        EventKind::BackgroundTasksSnapshot(crate::BackgroundTasksSnapshot {
+            running: vec![started("prior"), started("ended")],
+        }),
+    );
+    assert_eq!(supervisor.live().background_tasks, 0);
+
+    send(
+        &mut supervisor,
+        reopened,
+        EventKind::BackgroundTaskStarted(started("current")),
+    );
+    send(
+        &mut supervisor,
+        reopened,
+        EventKind::BackgroundTaskStarted(started("prior")),
+    );
+    assert_eq!(supervisor.live().background_tasks, 1);
+    assert_eq!(
+        supervisor.background_tasks["task"].run.as_deref(),
+        Some("current")
+    );
 }

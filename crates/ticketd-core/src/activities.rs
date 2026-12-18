@@ -1,3 +1,12 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "activities",
+    "number, id, ticket_id, brief, reported_at, updated_at, editing_agent, supporting_document_id",
+    Moves,
+)
+.legacy_export_order(30)]);
+
 use crate::{
     Error, RecordOrigin, TicketWorkAction,
     provenance::{self, Kind},
@@ -6,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Activity {
     pub id: String,
@@ -16,6 +26,7 @@ pub struct Activity {
     pub editing_agent: Option<String>,
     #[serde(default)]
     pub supporting_document_id: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<RecordOrigin>,
 }
@@ -238,6 +249,7 @@ pub(crate) fn read(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Bounded latest authored progress. Fetch the Activity by ID for the full brief.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LatestUpdate {
@@ -247,10 +259,12 @@ pub struct LatestUpdate {
     pub reported_at: String,
     pub updated_at: String,
     pub editing_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<RecordOrigin>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateBrief {
     pub text: String,
@@ -321,6 +335,7 @@ pub(crate) fn latest_review_report(
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A note's reporting time and attribution for list and rail summaries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportedUpdate {
@@ -401,6 +416,7 @@ pub(crate) fn count(conn: &Connection, ticket: &str) -> Result<u32, Error> {
     )?)
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// One item in a ticket's chronological activity feed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -460,6 +476,7 @@ pub(crate) fn feed(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The first update an agent wrote, for Set up ticketd's "An agent has picked
 /// up a ticket" step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

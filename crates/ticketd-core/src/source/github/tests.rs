@@ -4412,7 +4412,12 @@ fn recovering_without_the_original_github_login_tracks_the_issue_and_allows_repl
     assert!(!recovered.replayed);
     assert_eq!(recovered.ticket.source.unwrap().id, "107");
     assert_eq!(
-        workspace.source_schedule().unwrap(),
+        workspace
+            .source_schedule()
+            .unwrap()
+            .into_iter()
+            .map(|source| (source.id, source.hold_until))
+            .collect::<Vec<_>>(),
         [("github-tracked:github.com/o/r".into(), 0)]
     );
 

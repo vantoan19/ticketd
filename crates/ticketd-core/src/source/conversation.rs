@@ -7,6 +7,14 @@
 //! by a client: only refresh replaces them, and a failed refresh keeps what was
 //! retrieved earlier.
 
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "source_conversation",
+    "ticket_id, kind, entry_id, position, actor, event, state_category, subject, body, url, created_at, edited_at",
+    Moves,
+).legacy_export_order(50)]);
+
 use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, params};

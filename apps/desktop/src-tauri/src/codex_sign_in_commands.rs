@@ -249,3 +249,16 @@ fn provider_login_url(url: &Url) -> bool {
         && url.password().is_none()
         && url.port().is_none()
 }
+
+command_family![
+    codex_accounts: blocking,
+    codex_default_account: blocking,
+    codex_set_default_account: blocking,
+    codex_remove_account: blocking,
+    codex_pending_cleanup: blocking,
+    codex_retry_cleanup: blocking,
+    codex_account_ready,
+    codex_track_accounts,
+    codex_sign_in,
+    codex_cancel_sign_in,
+];

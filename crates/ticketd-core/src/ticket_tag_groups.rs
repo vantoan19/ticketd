@@ -1,3 +1,22 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("ticket_tag_appearance", "singleton, other_look", Moves)
+        .legacy_export_order(40),
+    Table::exported(
+        "ticket_tag_definitions",
+        "tag_name, id, group_id, color, description, icon",
+        Moves,
+    )
+    .legacy_export_order(39),
+    Table::exported(
+        "ticket_tag_groups",
+        "position, id, name, name_key, look, scope",
+        Moves,
+    )
+    .legacy_export_order(38),
+]);
+
 use std::collections::BTreeSet;
 
 use rusqlite::{

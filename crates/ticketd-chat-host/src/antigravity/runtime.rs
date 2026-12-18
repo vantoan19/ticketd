@@ -18,9 +18,8 @@ use tokio::time::{Instant, sleep_until, timeout};
 use tracing::Instrument;
 
 use crate::attachment_input::AttachmentFiles;
-use crate::json_rpc::{
-    self, CallOutcome, Connection, Incoming, Peer, Reply, Response, WriteFailure,
-};
+use crate::connection::WriteFailure;
+use crate::json_rpc::{self, CallOutcome, Connection, Incoming, Peer, Reply, Response};
 use crate::runtime::RuntimeState;
 use crate::stdio::Io;
 use crate::{
