@@ -6,8 +6,8 @@ import "./patterns.css";
  * A still placeholder in the final geometry of what is loading. It appears
  * only after 300ms, so a fast read never flashes it; size it with layout
  * classes (`h-3 w-24`). Announce loading once around a group of skeletons.
- * Inside a `WaitingGate` / `WaitingRegion` (where the 300ms delay already
- * elapsed in JS), `data-immediate` avoids a second CSS delay.
+ * Inside a `WaitingGate` (where the 300ms delay already elapsed in JS),
+ * `data-immediate` avoids a second CSS delay.
  */
 function Skeleton({
   className,

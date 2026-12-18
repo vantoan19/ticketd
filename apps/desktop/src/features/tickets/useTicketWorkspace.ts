@@ -37,6 +37,7 @@ import {
   ticketTagVocabularyRead,
   updateRead,
   usePagedRead,
+  usePrime,
   useRead,
   useWrote,
   type Fill,
@@ -44,6 +45,7 @@ import {
 import {
   PAGE_SIZE,
   githubRepositoriesRead,
+  patchTicketListFill,
   plansRead,
   projectsRead,
   sourceCatalogRead,
@@ -883,39 +885,18 @@ export function useTicketWorkspace(
     trash || scoped ? skip : unfiltered,
     { active, keepPreviousData: true },
   );
-  const [ticketPatches, setTicketPatches] = useState<{
-    at: readonly Ticket[] | undefined;
-    byId: ReadonlyMap<string, Ticket>;
-  }>({ at: undefined, byId: new Map() });
-  const rawTickets = ticketListState.value?.tickets ?? EMPTY_TICKETS;
-  const rawTicketsNow = useRef(rawTickets);
+  const prime = usePrime();
+  const listArgsRef = useRef(listArgs);
   useLayoutEffect(() => {
-    rawTicketsNow.current = rawTickets;
-  }, [rawTickets]);
-  const patchTicket = useCallback((updated: Ticket) => {
-    const base = rawTicketsNow.current;
-    setTicketPatches((current) => {
-      const next =
-        current.at === base ? new Map(current.byId) : new Map<string, Ticket>();
-      next.set(updated.id, updated);
-      return { at: base, byId: next };
-    });
-  }, []);
-  const listTickets = useMemo(() => {
-    if (ticketPatches.at !== rawTickets || ticketPatches.byId.size === 0)
-      return rawTickets;
-    return rawTickets.map((item) => {
-      const patched = ticketPatches.byId.get(item.id);
-      if (!patched) return item;
-      // Detail mutations return a Ticket without the page-only summary.
-      // Retain it while it still identifies the same latest Activity.
-      return item.progress_summary !== undefined &&
-        item.progress_summary?.activity_id ===
-          patched.latest_update?.activity_id
-        ? { ...patched, progress_summary: item.progress_summary }
-        : patched;
-    });
-  }, [rawTickets, ticketPatches]);
+    listArgsRef.current = listArgs;
+  }, [listArgs]);
+  const patchTicket = useCallback(
+    (updated: Ticket) => {
+      prime({ fills: [patchTicketListFill(listArgsRef.current, updated)] });
+    },
+    [prime],
+  );
+  const listTickets = ticketListState.value?.tickets ?? EMPTY_TICKETS;
   const boardTickets = useMemo(
     () =>
       layout === "board"
@@ -1234,11 +1215,12 @@ export function useTicketWorkspace(
   );
   // The write report for the workspace's own writes (see `useTicketChanged`).
   const changed = useCallback(
-    (updated: Ticket) => {
-      patchTicket(updated);
-      return wrote({ ticket: updated });
-    },
-    [patchTicket, wrote],
+    (updated: Ticket) =>
+      wrote({
+        ticket: updated,
+        fills: [patchTicketListFill(listArgsRef.current, updated)],
+      }),
+    [wrote],
   );
   const statusAction = useBoardStatus({
     board,

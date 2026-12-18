@@ -3,31 +3,61 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FindFilter, Ticket } from "@/lib/api/client";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
-import { wrap } from "@/lib/workspace-reads/test-support";
+import { deferred, wrap } from "@/lib/workspace-reads/test-support";
 import { useTicketBoard } from "./useTicketBoard";
 
 // A card the board has not shown before, arriving once it has settled, is
 // fresh and enters; a card that moved, a page the person asked for, and the
 // first read are not.
 
-const read = vi.hoisted(() => ({ tickets: [] as Ticket[] }));
+const read = vi.hoisted(() => ({
+  tickets: [] as Ticket[],
+  failNext: false,
+  pending: null as (() => Promise<void>) | null,
+}));
 vi.mock("@/lib/api/client", () => ({
   client: {
-    findTickets: async (filter: FindFilter) =>
-      read.tickets.filter((item) => item.status === filter.status),
-    countTickets: async (filter: FindFilter) => ({
-      total: read.tickets.filter((item) => item.status === filter.status)
-        .length,
-    }),
+    findTickets: async (filter: FindFilter) => {
+      if (read.pending) await read.pending();
+      if (read.failNext) throw new Error("read failed");
+      return read.tickets.filter(
+        (item) =>
+          item.status === filter.status &&
+          (!filter.project || item.project_id === filter.project),
+      );
+    },
+    countTickets: async (filter: FindFilter) => {
+      if (read.pending) await read.pending();
+      if (read.failNext) throw new Error("read failed");
+      return {
+        total: read.tickets.filter(
+          (item) =>
+            item.status === filter.status &&
+            (!filter.project || item.project_id === filter.project),
+        ).length,
+      };
+    },
   },
 }));
 
-const ticket = (n: number, status = "Todo"): Ticket =>
-  ({ id: String(n), local_number: n, reference: `T-${n}`, status }) as Ticket;
-const filter = { tags: [] } as unknown as FindFilter;
+const ticket = (
+  n: number,
+  status = "Todo",
+  project_id: string | null = null,
+): Ticket =>
+  ({
+    id: String(n),
+    local_number: n,
+    reference: `T-${n}`,
+    status,
+    project_id,
+  }) as Ticket;
+const filter = { tags: [], project: null } as unknown as FindFilter;
 
 beforeEach(() => {
   read.tickets = [ticket(1), ticket(2, "In review")];
+  read.failNext = false;
+  read.pending = null;
 });
 
 afterEach(() => {
@@ -179,4 +209,91 @@ it("older payloads without local order remain movable without guessing from refe
     result.current.placeTicket({ ...legacy, status: "Done" });
   });
   expect(done(result)).toEqual(["T-5", "T-10", "T-2"]);
+});
+
+it("switching filters retains previous cards while loading and does not treat settled switch results as fresh", async () => {
+  read.tickets = [ticket(1, "Todo", "proj-a"), ticket(2, "Todo", "proj-b")];
+  const { result, rerender } = renderHook(
+    ({ activeFilter }: { activeFilter: FindFilter }) =>
+      useTicketBoard(activeFilter, true),
+    {
+      initialProps: {
+        activeFilter: { tags: [], project: "proj-a" } as unknown as FindFilter,
+      },
+      wrapper: wrap(),
+    },
+  );
+  await settled(result);
+  expect(
+    result.current.columns
+      .find((c) => c.status === "Todo")
+      ?.tickets.map((t) => t.reference),
+  ).toEqual(["T-1"]);
+
+  const gate = deferred<void>();
+  read.pending = () => gate.promise;
+  rerender({
+    activeFilter: { tags: [], project: "proj-b" } as unknown as FindFilter,
+  });
+
+  // While proj-b is loading, proj-a's cards stay rendered instead of dropping to empty.
+  const todoWhileLoading = result.current.columns.find(
+    (c) => c.status === "Todo",
+  )!;
+  expect(todoWhileLoading.loading).toBe(true);
+  expect(todoWhileLoading.tickets.map((t) => t.reference)).toEqual(["T-1"]);
+  expect(todoWhileLoading.total).toBe(1);
+
+  read.pending = null;
+  await act(async () => {
+    gate.resolve();
+  });
+  await settled(result);
+  expect(
+    result.current.columns
+      .find((c) => c.status === "Todo")
+      ?.tickets.map((t) => t.reference),
+  ).toEqual(["T-2"]);
+  expect(result.current.fresh.size).toBe(0);
+});
+
+it("confirmTicket updates declared column reads and totals directly and survives a failed refresh", async () => {
+  read.tickets = [ticket(1, "Todo"), ticket(2, "Done")];
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
+  await settled(result);
+
+  await act(async () => {
+    result.current.confirmTicket({ ...ticket(1, "Done") });
+  });
+
+  const todoAfterConfirm = result.current.columns.find(
+    (c) => c.status === "Todo",
+  )!;
+  const doneAfterConfirm = result.current.columns.find(
+    (c) => c.status === "Done",
+  )!;
+  expect(todoAfterConfirm.tickets.map((t) => t.reference)).toEqual([]);
+  expect(todoAfterConfirm.total).toBe(0);
+  expect(doneAfterConfirm.tickets.map((t) => t.reference)).toEqual([
+    "T-2",
+    "T-1",
+  ]);
+  expect(doneAfterConfirm.total).toBe(2);
+
+  // Even when a subsequent re-read fails, the declared-read fills remain intact.
+  read.failNext = true;
+  await act(async () => {
+    await result.current.refresh();
+  });
+  const todoAfterFail = result.current.columns.find(
+    (c) => c.status === "Todo",
+  )!;
+  const doneAfterFail = result.current.columns.find(
+    (c) => c.status === "Done",
+  )!;
+  expect(todoAfterFail.failed).toBe(true);
+  expect(todoAfterFail.tickets).toEqual([]);
+  expect(doneAfterFail.tickets.map((t) => t.reference)).toEqual(["T-2", "T-1"]);
 });

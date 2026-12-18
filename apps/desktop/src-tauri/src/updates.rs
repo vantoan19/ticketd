@@ -129,7 +129,7 @@ impl DownloadProgress {
         chunk_length: usize,
         content_length: Option<u64>,
         now: std::time::Instant,
-    ) -> Option<Option<u8>> {
+    ) -> Option<u8> {
         self.downloaded = self
             .downloaded
             .saturating_add(u64::try_from(chunk_length).unwrap_or(u64::MAX));
@@ -149,16 +149,16 @@ impl DownloadProgress {
         if should_emit {
             self.last_percent = Some(percent);
             self.last_reported_at = Some(now);
-            Some(Some(percent))
+            Some(percent)
         } else {
             None
         }
     }
 
-    fn finish(&mut self) -> Option<Option<u8>> {
+    fn finish(&mut self) -> Option<u8> {
         if self.last_percent.is_some_and(|last| last < 100) {
             self.last_percent = Some(100);
-            Some(Some(100))
+            Some(100)
         } else {
             None
         }
@@ -558,8 +558,6 @@ fn record_download_result(
                     "update download failed"
                 );
                 *download_error = Some(error_kind);
-            } else {
-                tracing::info!(version, error_kind, elapsed_ms, "update download failed");
             }
             Err((error_kind, message))
         }
@@ -698,11 +696,11 @@ fn report_and_publish_download_progress(
     app: &AppHandle,
     updates: &Updates,
     sequence: u64,
-    next: Option<Option<u8>>,
+    next: Option<u8>,
 ) {
     if let Some(percent) = next {
         let mut session = updates.lock();
-        if session.report_download_progress(sequence, percent) {
+        if session.report_download_progress(sequence, Some(percent)) {
             session.publish(app);
         }
     }
@@ -860,10 +858,7 @@ fn install(app: &AppHandle, requested_version: Option<&str>) -> Result<(), Strin
             #[cfg(windows)]
             let result = install_windows(ready, restart);
             #[cfg(not(windows))]
-            let result = {
-                let _ = restart;
-                install_package(ready)
-            };
+            let result = install_package(ready, restart);
             result.map_err(|error| {
                 let (error_kind, summary) = install_failure(&error);
                 tracing::warn!(
@@ -1050,8 +1045,8 @@ fn can_install() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn install_package(ready: &ReadyUpdate) -> tauri_plugin_updater::Result<()> {
-    run_installer_handoff(&ready.info.version, false, || {
+fn install_package(ready: &ReadyUpdate, restart: bool) -> tauri_plugin_updater::Result<()> {
+    run_installer_handoff(&ready.info.version, restart, || {
         // The plugin's Linux installer falls back to sudo (including after an
         // admin prompt is cancelled). Only the system admin prompt is used here.
         ready.offer.verify(&ready.bytes)?;
@@ -1071,8 +1066,8 @@ fn install_package(ready: &ReadyUpdate) -> tauri_plugin_updater::Result<()> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn install_package(ready: &ReadyUpdate) -> tauri_plugin_updater::Result<()> {
-    run_installer_handoff(&ready.info.version, false, || {
+fn install_package(ready: &ReadyUpdate, restart: bool) -> tauri_plugin_updater::Result<()> {
+    run_installer_handoff(&ready.info.version, restart, || {
         ready.offer.install(&ready.bytes)
     })
 }
@@ -1360,7 +1355,7 @@ mod tests {
 
         let mut known = DownloadProgress::new(Duration::from_millis(100));
         // First chunk emits immediately.
-        assert_eq!(known.on_chunk(50, Some(1000), t0), Some(Some(5)));
+        assert_eq!(known.on_chunk(50, Some(1000), t0), Some(5));
         // Intermediate progress within 100ms is throttled.
         assert_eq!(
             known.on_chunk(50, Some(1000), t0 + Duration::from_millis(20)),
@@ -1369,7 +1364,7 @@ mod tests {
         // Once the throttle window elapses and percentage rises, emit.
         assert_eq!(
             known.on_chunk(100, Some(1000), t0 + Duration::from_millis(100)),
-            Some(Some(20))
+            Some(20)
         );
         // Same integer percent is skipped even after the throttle interval.
         assert_eq!(
@@ -1379,18 +1374,83 @@ mod tests {
         // Completion (100%) emits immediately without waiting for the throttle interval.
         assert_eq!(
             known.on_chunk(800, Some(1000), t0 + Duration::from_millis(110)),
-            Some(Some(100))
+            Some(100)
         );
         assert_eq!(known.finish(), None);
 
         // If the final chunk landed below 100% within the throttle window, finish reports 100%.
         let mut finishing = DownloadProgress::new(Duration::from_millis(100));
-        assert_eq!(finishing.on_chunk(100, Some(1000), t0), Some(Some(10)));
+        assert_eq!(finishing.on_chunk(100, Some(1000), t0), Some(10));
         assert_eq!(
             finishing.on_chunk(890, Some(1000), t0 + Duration::from_millis(20)),
             None
         );
-        assert_eq!(finishing.finish(), Some(Some(100)));
+        assert_eq!(finishing.finish(), Some(100));
+    }
+
+    #[test]
+    fn repeated_identical_download_failures_log_once_until_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = ticketd_diagnostics::DesktopLogs::open(dir.path(), Default::default());
+        logs.with_default(|| {
+            let mut download_error = None;
+            assert!(
+                record_download_result(
+                    &mut download_error,
+                    "0.3.1",
+                    Err(Error::InsecureTransportProtocol),
+                    10
+                )
+                .is_err()
+            );
+            // Same failure kind on repeat check must not emit another log entry.
+            assert!(
+                record_download_result(
+                    &mut download_error,
+                    "0.3.1",
+                    Err(Error::InsecureTransportProtocol),
+                    12
+                )
+                .is_err()
+            );
+            // Different failure kind emits once, then recovery resets state.
+            assert!(
+                record_download_result(
+                    &mut download_error,
+                    "0.3.1",
+                    Err(Error::MissingSignedVersion),
+                    14
+                )
+                .is_err()
+            );
+            assert!(record_download_result(&mut download_error, "0.3.1", Ok(vec![1]), 16).is_ok());
+            assert!(
+                record_download_result(
+                    &mut download_error,
+                    "0.3.1",
+                    Err(Error::InsecureTransportProtocol),
+                    18
+                )
+                .is_err()
+            );
+        });
+
+        let mut failed_kinds = Vec::new();
+        for entry in std::fs::read_dir(dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    let v = serde_json::from_str::<serde_json::Value>(line).unwrap();
+                    if v["message"] == "update download failed" {
+                        failed_kinds.push(v["error_kind"].as_str().unwrap().to_owned());
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            failed_kinds,
+            vec!["insecure_url", "signature", "insecure_url"]
+        );
     }
 
     #[test]

@@ -127,7 +127,7 @@ function flow() {
     <TestReads>
       <MotionProvider>
         <TooltipProvider>
-          <PlanFlow id="p1" revision={0} onOpen={() => {}} />
+          <PlanFlow id="p1" onOpen={() => {}} />
         </TooltipProvider>
       </MotionProvider>
     </TestReads>,

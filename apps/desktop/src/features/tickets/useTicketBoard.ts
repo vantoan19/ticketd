@@ -8,11 +8,20 @@ import {
 } from "react";
 import { client, type FindFilter, type Ticket } from "@/lib/api/client";
 import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
-import { skip, usePagedRead, useRead } from "@/lib/workspace-reads";
+import {
+  skip,
+  updatePagedRead,
+  updateRead,
+  usePagedRead,
+  usePrime,
+  useRead,
+  type Fill,
+} from "@/lib/workspace-reads";
 import {
   PAGE_SIZE,
   boardColumnCardsRead,
   boardColumnCountRead,
+  mergeTicketPreservingSummary,
 } from "./ticket-workspace-reads";
 
 const EMPTY_TICKETS: Ticket[] = [];
@@ -51,16 +60,14 @@ type ColumnHookResult = {
   retry: () => Promise<void>;
 };
 
-type CardPatch = {
+type PendingPlacement = {
   ticket: Ticket;
-  /** Null removes a trashed ticket during confirmTicket. */
-  status: TicketStatus | null;
+  status: TicketStatus;
   at?: number;
-  confirmed: boolean;
   atSignature: string;
 };
 
-const EMPTY_PATCHES: ReadonlyMap<string, CardPatch> = new Map();
+const EMPTY_PATCHES: ReadonlyMap<string, PendingPlacement> = new Map();
 
 type FreshTracker = {
   key: string;
@@ -163,8 +170,14 @@ function useBoardColumnRead(
     () => (skipped ? skip : { status, filter }),
     [skipped, status, filter],
   );
-  const cardsState = usePagedRead(boardColumnCardsRead, args, { active });
-  const countState = useRead(boardColumnCountRead, args, { active });
+  const cardsState = usePagedRead(boardColumnCardsRead, args, {
+    active,
+    keepPreviousData: true,
+  });
+  const countState = useRead(boardColumnCountRead, args, {
+    active,
+    keepPreviousData: true,
+  });
 
   const loadedTickets = cardsState.value?.tickets ?? EMPTY_TICKETS;
   const pageCount = cardsState.value?.pageCount ?? 0;
@@ -317,8 +330,8 @@ function useBoardColumnRead(
     total,
     loading,
     initialSettled:
-      (cardsState.value !== undefined &&
-        countState.value !== undefined &&
+      (cardsState.status === "ready" &&
+        countState.status === "ready" &&
         !hydratingLimit &&
         !cardsState.loadingMore) ||
       failure !== null,
@@ -337,11 +350,11 @@ function useBoardColumnRead(
 
 function applyColumnPatches(
   baseColumns: readonly ColumnHookResult[],
-  patches: ReadonlyMap<string, CardPatch>,
+  patches: ReadonlyMap<string, PendingPlacement>,
   baseSignature: string,
 ): BoardColumn[] {
   const allSettled = baseColumns.every((column) => !column.loading);
-  const activePatches = new Map<string, CardPatch>();
+  const activePatches = new Map<string, PendingPlacement>();
   for (const [id, patch] of patches) {
     if (allSettled && patch.atSignature !== baseSignature) {
       const presentInOtherColumn = baseColumns.some(
@@ -349,15 +362,12 @@ function applyColumnPatches(
           col.status !== patch.status &&
           col.tickets.some((item) => item.id === id),
       );
-      const matchesTarget =
-        patch.status === null
-          ? true
-          : Boolean(
-              baseColumns
-                .find((col) => col.status === patch.status)
-                ?.tickets.some((item) => item.id === id),
-            );
-      if ((patch.confirmed || matchesTarget) && !presentInOtherColumn) continue;
+      const matchesTarget = Boolean(
+        baseColumns
+          .find((col) => col.status === patch.status)
+          ?.tickets.some((item) => item.id === id),
+      );
+      if (matchesTarget && !presentInOtherColumn) continue;
     }
     activePatches.set(id, patch);
   }
@@ -377,7 +387,6 @@ function applyColumnPatches(
 
   const inTargetBeforePatch = new Set<string>();
   for (const [, patch] of activePatches) {
-    if (!patch.status) continue;
     const existsInTarget = baseColumns
       .find((col) => col.status === patch.status)
       ?.tickets.some((item) => item.id === patch.ticket.id);
@@ -410,7 +419,6 @@ function applyColumnPatches(
   });
 
   for (const [, patch] of activePatches) {
-    if (!patch.status) continue;
     const target = result.find((column) => column.status === patch.status);
     if (!target) continue;
     const slot = patch.at ?? slotOf(target.tickets, patch.ticket);
@@ -485,9 +493,10 @@ export function useTicketBoard(
     [col0, col1, col2, col3, col4, col5],
   );
 
+  const prime = usePrime();
   const [patchState, setPatchState] = useState<{
     key: string;
-    byId: ReadonlyMap<string, CardPatch>;
+    byId: ReadonlyMap<string, PendingPlacement>;
   }>({ key, byId: EMPTY_PATCHES });
   const patchGeneration = useRef(0);
   const patches = useMemo(
@@ -514,10 +523,10 @@ export function useTicketBoard(
     [rawColumns, patches, baseSignature],
   );
 
-  const latestRef = useRef({ rawColumns, displayed, baseSignature });
+  const latestRef = useRef({ rawColumns, displayed, baseSignature, patches });
   useLayoutEffect(() => {
-    latestRef.current = { rawColumns, displayed, baseSignature };
-  }, [rawColumns, displayed, baseSignature]);
+    latestRef.current = { rawColumns, displayed, baseSignature, patches };
+  }, [rawColumns, displayed, baseSignature, patches]);
 
   const refresh = useCallback(async () => {
     if (!active) return;
@@ -585,24 +594,79 @@ export function useTicketBoard(
         ids.add(ticket.id);
         return { ...current, ids, fresh: NO_FRESH };
       });
-      const atSignature = latestRef.current.baseSignature;
+      const targetStatus = ticket.trashed
+        ? null
+        : (ticket.status as TicketStatus);
+      const existingAt = latestRef.current.patches.get(ticket.id)?.at;
+      const fills: Fill[] = [];
+      for (const col of latestRef.current.rawColumns) {
+        if (col.skipped) continue;
+        const colArgs = { status: col.status, filter: requestFilter };
+        const inCol = col.tickets.some((item) => item.id === ticket.id);
+        if (col.status !== targetStatus) {
+          if (!inCol) continue;
+          fills.push(
+            updatePagedRead(boardColumnCardsRead, colArgs, (page) => {
+              const rows = page.rows.filter((item) => item.id !== ticket.id);
+              return rows.length === page.rows.length
+                ? page
+                : { ...page, rows };
+            }),
+            updateRead(boardColumnCountRead, colArgs, (counts) => ({
+              ...counts,
+              total: Math.max(0, counts.total - 1),
+            })),
+          );
+        } else if (inCol) {
+          fills.push(
+            updatePagedRead(boardColumnCardsRead, colArgs, (page) => {
+              let changed = false;
+              const rows = page.rows.map((item) => {
+                if (item.id !== ticket.id) return item;
+                changed = true;
+                return mergeTicketPreservingSummary(item, ticket);
+              });
+              return changed ? { ...page, rows } : page;
+            }),
+          );
+        } else {
+          const insertAt = existingAt ?? slotOf(col.tickets, ticket);
+          let remaining = insertAt;
+          let inserted = false;
+          fills.push(
+            updatePagedRead(boardColumnCardsRead, colArgs, (page) => {
+              if (inserted) return page;
+              if (remaining <= page.rows.length || page.nextOffset === null) {
+                const index = Math.min(remaining, page.rows.length);
+                inserted = true;
+                return {
+                  ...page,
+                  rows: [
+                    ...page.rows.slice(0, index),
+                    ticket,
+                    ...page.rows.slice(index),
+                  ],
+                };
+              }
+              remaining -= page.rows.length;
+              return page;
+            }),
+            updateRead(boardColumnCountRead, colArgs, (counts) => ({
+              ...counts,
+              total: counts.total + 1,
+            })),
+          );
+        }
+      }
+      if (fills.length > 0) prime({ fills });
       setPatchState((current) => {
-        const base =
-          current.key === key
-            ? new Map(current.byId)
-            : new Map<string, CardPatch>();
-        const existing = base.get(ticket.id);
-        base.set(ticket.id, {
-          ticket,
-          status: ticket.trashed ? null : (ticket.status as TicketStatus),
-          ...(existing?.at !== undefined && { at: existing.at }),
-          confirmed: true,
-          atSignature,
-        });
-        return { key, byId: base };
+        if (current.key !== key || !current.byId.has(ticket.id)) return current;
+        const next = new Map(current.byId);
+        next.delete(ticket.id);
+        return { key, byId: next };
       });
     },
-    [key],
+    [key, prime, requestFilter],
   );
 
   const placeTicket = useCallback(
@@ -626,12 +690,11 @@ export function useTicketBoard(
         const base =
           current.key === key
             ? new Map(current.byId)
-            : new Map<string, CardPatch>();
+            : new Map<string, PendingPlacement>();
         base.set(ticket.id, {
           ticket,
           status: ticket.status as TicketStatus,
           ...(at !== undefined && { at }),
-          confirmed: false,
           atSignature,
         });
         return { key, byId: base };

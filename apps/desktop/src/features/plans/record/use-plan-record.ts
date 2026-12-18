@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback } from "react";
 import { skip, usePagedRead, useRead } from "@/lib/workspace-reads";
 import { FEED_PAGE, planFeedRead, planRecordRead } from "../plan-reads";
 
@@ -10,13 +10,10 @@ export { FEED_PAGE };
  */
 export function usePlanRecord(planId: string, active = true) {
   const result = useRead(planRecordRead, planId ? planId : skip, { active });
-  const retryRef = useRef(result.retry);
-  useLayoutEffect(() => {
-    retryRef.current = result.retry;
-  });
+  const retryRecord = result.retry;
   const reload = useCallback(() => {
-    void retryRef.current();
-  }, []);
+    void retryRecord();
+  }, [retryRecord]);
   return {
     record: planId ? (result.value ?? null) : null,
     failure: planId ? result.failure : null,
@@ -42,18 +39,14 @@ export function usePlanFeed(
     planId ? { planId, updatesOnly } : skip,
     { active },
   );
-  const retryRef = useRef(result.retry);
-  const moreRef = useRef(result.showMore);
-  useLayoutEffect(() => {
-    retryRef.current = result.retry;
-    moreRef.current = result.showMore;
-  });
+  const retryFeed = result.retry;
+  const showMoreFeed = result.showMore;
   const reload = useCallback(() => {
-    void retryRef.current();
-  }, []);
+    void retryFeed();
+  }, [retryFeed]);
   const showMore = useCallback(() => {
-    void moreRef.current();
-  }, []);
+    void showMoreFeed();
+  }, [showMoreFeed]);
   return {
     entries: planId ? (result.value ?? null) : null,
     failure: planId ? result.failure : null,

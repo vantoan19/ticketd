@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   describeFailure,
   type FailureDescription,
@@ -40,10 +40,7 @@ export function usePlanView(planId: string) {
     setActionError(null);
     setAdding(false);
   }
-  const retryRef = useRef(read.retry);
-  useLayoutEffect(() => {
-    retryRef.current = read.retry;
-  });
+  const readRetry = read.retry;
   /**
    * Runs a change, reports the write, and waits for shared reads to settle, so
    * the view shows the change when this resolves. A failure rejects, so the
@@ -89,8 +86,8 @@ export function usePlanView(planId: string) {
     return last ? run(last.change, last.action) : Promise.resolve(false);
   }, [run]);
   const reload = useCallback(() => {
-    void retryRef.current();
-  }, []);
+    void readRetry();
+  }, [readRetry]);
   return {
     view: planId ? (read.value ?? null) : null,
     loadError: planId ? read.failure : null,

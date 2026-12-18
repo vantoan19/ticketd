@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { TicketPicker } from "@/features/tickets/TicketPicker";
@@ -14,6 +20,7 @@ window.ResizeObserver = class {
 Element.prototype.scrollIntoView = () => {};
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
@@ -77,4 +84,22 @@ test("partial reference without a prefix uses the same global search as the pale
     limit: 50,
     offset: 0,
   });
+});
+
+test("waits 300 ms before showing Searching tickets", async () => {
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockImplementation(() => new Promise(() => {}));
+  render(<TicketPicker onPick={() => {}} />);
+
+  fireEvent.change(
+    screen.getByLabelText("Search tickets by title or reference"),
+    { target: { value: "slow" } },
+  );
+
+  act(() => void vi.advanceTimersByTime(299));
+  expect(screen.queryByText("Searching tickets…")).toBeNull();
+  expect(screen.queryByText(/No tickets match/)).toBeNull();
+
+  act(() => void vi.advanceTimersByTime(1));
+  expect(screen.getByText("Searching tickets…")).toBeTruthy();
 });

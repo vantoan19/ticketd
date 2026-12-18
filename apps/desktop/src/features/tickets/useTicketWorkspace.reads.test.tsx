@@ -1411,3 +1411,91 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
     setPreference("ticketLayout", "list");
   }
 });
+
+test("patchTicket updates ticketListRead cache directly and survives a failed refresh until a succeeding read replaces it", async () => {
+  const signal = fakeChangeSignal();
+  let mode: "initial" | "fail" | "serverUpdated" = "initial";
+  const initialRow = {
+    id: "t-1",
+    local_number: 1,
+    trashed: false,
+    reference: "T-KQ1",
+    title: "Initial title",
+    status: "Todo",
+    body: "",
+    tags: [],
+    project_id: null,
+    plan_id: null,
+    availability: null,
+    parent: null,
+    children: [],
+    prerequisites: [],
+  };
+
+  bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "find_tickets_with_updates") {
+      if (mode === "fail") throw new Error("read locked");
+      const title =
+        mode === "serverUpdated"
+          ? "Authoritative server title"
+          : "Initial title";
+      return [
+        {
+          ticket: { ...initialRow, title },
+          latest_update: null,
+        },
+      ];
+    }
+    return bridgeDefault(command, args as Parameters<typeof bridgeDefault>[1]);
+  });
+
+  let workspaceRef!: ReturnType<typeof useTicketWorkspace>;
+  function Host() {
+    const workspace = useTicketWorkspace(vi.fn(), vi.fn(), {
+      places: memoryPlaces(),
+      active: true,
+    });
+    workspaceRef = workspace;
+    return (
+      <output aria-label="row-title">
+        {workspace.tickets[0]?.title ?? "none"}
+      </output>
+    );
+  }
+
+  render(
+    <TestReads signal={signal}>
+      <Host />
+    </TestReads>,
+  );
+
+  await waitFor(() =>
+    expect(screen.getByLabelText("row-title").textContent).toBe(
+      "Initial title",
+    ),
+  );
+
+  // patchTicket updates ticketListRead directly in cache.
+  await act(async () => {
+    workspaceRef.patchTicket({ ...initialRow, title: "Patched title" });
+  });
+  expect(screen.getByLabelText("row-title").textContent).toBe("Patched title");
+
+  // A failed refresh keeps the filled value in the declared read cache.
+  mode = "fail";
+  await act(async () => {
+    await workspaceRef.refresh();
+  });
+  expect(screen.getByLabelText("row-title").textContent).toBe("Patched title");
+
+  // The next successful read replaces it cleanly.
+  mode = "serverUpdated";
+  await act(async () => {
+    await workspaceRef.refresh();
+  });
+  await waitFor(() =>
+    expect(screen.getByLabelText("row-title").textContent).toBe(
+      "Authoritative server title",
+    ),
+  );
+});

@@ -103,7 +103,6 @@ export function PlanFlow({
   onOpen,
 }: {
   id: string;
-  revision?: number;
   active?: boolean;
   /** The ticket currently open beside Flow, if any; keeps its card highlighted. */
   openTicket?: string | null;

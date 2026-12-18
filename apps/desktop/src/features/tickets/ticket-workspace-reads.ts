@@ -2,7 +2,12 @@ import { client, type FindFilter, type Ticket } from "@/lib/api/client";
 import { getGithubRepositories } from "@/lib/api/github";
 import { sourcesClient } from "@/lib/api/sources";
 import type { TicketStatus } from "@/lib/statuses";
-import { pagedRead, read } from "@/lib/workspace-reads";
+import {
+  pagedRead,
+  read,
+  updatePagedRead,
+  type Fill,
+} from "@/lib/workspace-reads";
 
 export const PAGE_SIZE = 50;
 
@@ -141,3 +146,34 @@ export const sourceHealthRead = read({
   call: sourcesClient.health,
   failure: "check sync health",
 });
+
+/**
+ * Merges a freshly returned Ticket over a list/board row, keeping the
+ * row-only `progress_summary` while it still names the same latest Activity.
+ */
+export function mergeTicketPreservingSummary(
+  existing: Ticket,
+  updated: Ticket,
+): Ticket {
+  return existing.progress_summary !== undefined &&
+    existing.progress_summary?.activity_id ===
+      updated.latest_update?.activity_id
+    ? { ...updated, progress_summary: existing.progress_summary }
+    : updated;
+}
+
+/** Updates a matching Ticket row inside cached `ticketListRead` pages. */
+export function patchTicketListFill(
+  args: TicketListArgs,
+  updated: Ticket,
+): Fill {
+  return updatePagedRead(ticketListRead, args, (page) => {
+    let changed = false;
+    const rows = page.rows.map((item) => {
+      if (item.id !== updated.id) return item;
+      changed = true;
+      return mergeTicketPreservingSummary(item, updated);
+    });
+    return changed ? { ...page, rows } : page;
+  });
+}

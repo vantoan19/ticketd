@@ -675,3 +675,94 @@ test("Board card reveal confirms visibility inside its column body after layout 
   expect(settledRect.bottom).toBeLessThanOrEqual(200);
   expect(onRevealed).toHaveBeenCalledTimes(1);
 });
+
+test("does not render No tickets in an unsettled Board column whose total is null", () => {
+  const mockWorkspace = {
+    layout: "board" as const,
+    selected: null,
+    tags: "",
+    tagVocabulary: undefined,
+    plans: [],
+    projects: [],
+    navigation: { kind: "all" as const, project: "all", plan: "" },
+    filter: "all",
+    query: "",
+    plan: "",
+    status: "",
+    tagGroups: [],
+    availability: "",
+    family: "",
+    source: "all",
+    trash: false,
+    rememberBoard: vi.fn(),
+    boardScroll: () => undefined,
+    loading: false,
+    error: "",
+    tickets: [],
+    counts: null,
+    refresh: vi.fn(),
+    settleScroll: () => 0,
+    setSelected: vi.fn(),
+    statusAction: {
+      choose: vi.fn(),
+      pending: new Set(),
+      moves: new Map(),
+      failures: {},
+      notice: "",
+      noticeUndo: undefined,
+      dismissNotice: vi.fn(),
+      review: null,
+      returnFocus: vi.fn(),
+      cancelReview: vi.fn(),
+      confirmLeave: vi.fn(),
+      completeDuplicate: vi.fn(),
+      reconcileDuplicate: vi.fn(),
+      retry: vi.fn(),
+      dismissFailure: vi.fn(),
+    },
+    board: {
+      key: "all",
+      fresh: new Set<string>(),
+      refresh: vi.fn(),
+      loadMore: vi.fn(),
+      matches: vi.fn(),
+      confirmTicket: vi.fn(),
+      placeTicket: vi.fn(),
+      columns: [
+        "In progress",
+        "In review",
+        "Todo",
+        "Done",
+        "Canceled",
+        "Duplicate",
+      ].map((status) => ({
+        status,
+        tickets: [],
+        total: status === "Todo" ? null : 0,
+        loading: false,
+        error: "",
+      })),
+    },
+  } as unknown as ReturnType<typeof useTicketWorkspace>;
+
+  render(
+    <MotionProvider>
+      <TestReads>
+        <TicketBoard
+          workspace={mockWorkspace}
+          onOpen={vi.fn()}
+          visible
+          reveal={null}
+          onRevealed={vi.fn()}
+        />
+      </TestReads>
+    </MotionProvider>,
+  );
+
+  const todoCol = screen.getByRole("region", { name: "Todo column" });
+  expect(todoCol.textContent).not.toContain("No tickets");
+  const inProgressCol = screen.getByRole("region", {
+    name: "In progress column",
+  });
+  expect(inProgressCol.textContent).toContain("No tickets");
+});

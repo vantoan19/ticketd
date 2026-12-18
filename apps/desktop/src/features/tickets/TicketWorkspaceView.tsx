@@ -945,7 +945,6 @@ export function TicketWorkspaceView({
                           <PlanFlow
                             key={`flow:${scopedPlan.id}`}
                             id={scopedPlan.id}
-                            revision={workspace.revision}
                             active={!hidden}
                             openTicket={selected}
                             readPlace={workspace.flowPlace}

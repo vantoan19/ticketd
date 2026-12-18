@@ -79,6 +79,7 @@ import {
 } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import { WaitingGate } from "@/components/ui/waiting";
 import {
   describeFailure,
   type FailureDescription,
@@ -86,7 +87,7 @@ import {
 import { documents, type Document, type DocumentSummary } from "./api";
 import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
 import { skip, updateRead, useRead, useWrote } from "@/lib/workspace-reads";
-import { useWaiting } from "@/lib/waiting";
+import { useWaiting, useWaitingDelay } from "@/lib/waiting";
 import {
   useDocumentAll,
   useDocumentPins,
@@ -255,6 +256,10 @@ export function Documents({
     id: string;
     failure: FailureDescription | null;
   } | null>(null);
+  const slowOpening = useWaitingDelay(
+    opening !== null && !opening.failure,
+    opening?.id ?? null,
+  );
   const openGeneration = useRef(0);
   const onOpenedNow = useRef(onOpened);
   useEffect(() => {
@@ -1929,7 +1934,9 @@ export function Documents({
               onRetry={() => open(opening.id)}
             />
           ) : (
-            <EmptyState role="status" description="Opening Document…" />
+            <WaitingGate when={slowOpening}>
+              <EmptyState role="status" description="Opening Document…" />
+            </WaitingGate>
           )}
         </article>
       )}

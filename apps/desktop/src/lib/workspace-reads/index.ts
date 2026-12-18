@@ -21,6 +21,7 @@ export type { PagedState } from "./use-paged-read";
 export type { ReadOptions, ReadState, ReadStatus } from "./read-state";
 export { withCurrent } from "./read-state";
 export { useWrote } from "./use-wrote";
+export { usePrime } from "./use-prime";
 export { useReplaced } from "./use-replaced";
 export { ticketRead, ticketTagVocabularyRead } from "./reads";
 export { pollWorkspaceChanges } from "./change-signal";

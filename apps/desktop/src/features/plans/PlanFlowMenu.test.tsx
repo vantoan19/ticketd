@@ -59,7 +59,7 @@ test("right-clicking a Flow card offers Open and the Copy rows, keeping the card
     <TestReads>
       <MotionProvider>
         <TooltipProvider>
-          <PlanFlow id="p1" revision={0} onOpen={onOpen} />
+          <PlanFlow id="p1" onOpen={onOpen} />
         </TooltipProvider>
       </MotionProvider>
     </TestReads>,
@@ -115,7 +115,7 @@ test("keeps Flow cards on screen with Retry when a background refresh fails", as
     <TestReads signal={signal}>
       <MotionProvider>
         <TooltipProvider>
-          <PlanFlow id="p1" revision={0} onOpen={vi.fn()} />
+          <PlanFlow id="p1" onOpen={vi.fn()} />
         </TooltipProvider>
       </MotionProvider>
     </TestReads>,
@@ -141,7 +141,7 @@ test("PlanFlow waits 300 ms before showing Loading Flow and its placeholder skel
       <TestReads>
         <MotionProvider>
           <TooltipProvider>
-            <PlanFlow id="p1" revision={0} onOpen={vi.fn()} />
+            <PlanFlow id="p1" onOpen={vi.fn()} />
           </TooltipProvider>
         </MotionProvider>
       </TestReads>,

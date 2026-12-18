@@ -220,12 +220,12 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
   );
   const stylesCss = readFileSync(join(desktop, "src", "styles.css"), "utf8");
 
-  const normalizeHex = (raw: string) => {
-    const hex = raw.trim().toLowerCase();
-    if (/^#[0-9a-f]{3}$/.test(hex)) {
-      return `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`;
+  const normalizeValue = (raw: string) => {
+    const clean = raw.trim().toLowerCase().replace(/\s+/g, " ");
+    if (/^#[0-9a-f]{3}$/.test(clean)) {
+      return `#${clean[1]}${clean[1]}${clean[2]}${clean[2]}${clean[3]}${clean[3]}`;
     }
-    return hex;
+    return clean;
   };
   const extractBlock = (css: string, selector: string) => {
     const index = css.indexOf(selector);
@@ -234,10 +234,10 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
     const close = css.indexOf("}", open);
     return css.slice(open + 1, close);
   };
-  const extractVar = (block: string, name: string) => {
-    const match = new RegExp(`${name}:\\s*([^;]+);`).exec(block);
+  const extractProp = (block: string, name: string) => {
+    const match = new RegExp(`(?:^|[;\\s])${name}:\\s*([^;]+);`).exec(block);
     expect(match?.[1], `${name} in block`).toBeTruthy();
-    return normalizeHex(match![1]!);
+    return normalizeValue(match![1]!);
   };
 
   const sfLight = extractBlock(startupCss, "#startup-frame {");
@@ -258,12 +258,49 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
     ["--sf-hover", "--hover"],
     ["--sf-primary", "--primary"],
     ["--sf-primary-fg", "--primary-foreground"],
+    ["--sf-border", "--border"],
+    ["--sf-group-hairline", "--group-hairline"],
+    ["--sf-header-boundary", "--header-boundary"],
+    ["--sf-shadow-panel", "--shadow-panel"],
+    ["--sf-shadow-border-base", "--shadow-border-base"],
   ] as const) {
-    expect(extractVar(sfLight, sfVar), `light ${sfVar}`).toBe(
-      extractVar(appLight, appVar),
+    expect(extractProp(sfLight, sfVar), `light ${sfVar}`).toBe(
+      extractProp(appLight, appVar),
     );
-    expect(extractVar(sfDark, sfVar), `dark ${sfVar}`).toBe(
-      extractVar(appDark, appVar),
+    expect(extractProp(sfDark, sfVar), `dark ${sfVar}`).toBe(
+      extractProp(appDark, appVar),
     );
   }
+
+  // Pre-frame :where(...) html/body rules must also match --background and --foreground.
+  const preframeLight = extractBlock(
+    startupCss,
+    ':where(\n  html:not([data-startup-frame="none"]):not(.qc-window),',
+  );
+  const preframeDark = extractBlock(
+    startupCss,
+    ':where(\n  html[data-theme="dark"]:not([data-startup-frame="none"]):not(.qc-window)',
+  );
+  expect(extractProp(preframeLight, "background")).toBe(
+    extractProp(appLight, "--background"),
+  );
+  expect(extractProp(preframeLight, "color")).toBe(
+    extractProp(appLight, "--foreground"),
+  );
+  expect(extractProp(preframeDark, "background")).toBe(
+    extractProp(appDark, "--background"),
+  );
+  expect(extractProp(preframeDark, "color")).toBe(
+    extractProp(appDark, "--foreground"),
+  );
+});
+
+it("awaits ticketdThemePainted before mounting React in main.tsx", () => {
+  const mainTsx = readFileSync(join(desktop, "src", "main.tsx"), "utf8");
+  const awaitIdx = mainTsx.indexOf(
+    "Promise.resolve(window.ticketdThemePainted)",
+  );
+  const rootIdx = mainTsx.indexOf("applicationRoot = createRoot(root");
+  expect(awaitIdx).toBeGreaterThan(-1);
+  expect(rootIdx).toBeGreaterThan(awaitIdx);
 });

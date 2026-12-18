@@ -3,10 +3,8 @@ import {
   workspaceUpgradeClient,
   type WorkspaceUpgrade,
 } from "@/lib/api/workspace-upgrade";
-import { exitDuration } from "@/lib/motion-tokens";
+import { exitDuration, loadingDelayMs } from "@/lib/motion-tokens";
 
-/** An upgrade must last this long before its screen shows, so a quick one never flashes. */
-const showAfterMs = 300;
 /** How long a finished upgrade stays on screen so the second check can draw. */
 const doneHoldMs = 600;
 
@@ -94,7 +92,7 @@ export function useUpgradeScreen(
   useEffect(() => {
     if (running && !shown) {
       if (immediate) return;
-      const timer = setTimeout(() => setShown(true), showAfterMs);
+      const timer = setTimeout(() => setShown(true), loadingDelayMs());
       return () => clearTimeout(timer);
     }
     if (done && shown) {

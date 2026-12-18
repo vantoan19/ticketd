@@ -8,7 +8,7 @@ import { StatusLabel } from "./status-label";
 import { StatusDot, type StatusDotTone } from "./status-dot";
 import { Count } from "./count";
 import { EmptyState } from "./empty-state";
-import { WaitingGate, WaitingRegion } from "./waiting";
+import { WaitingGate } from "./waiting";
 import type { WaitingState } from "@/lib/waiting";
 
 function ReviewProgress({
@@ -66,7 +66,6 @@ const meta = {
     StatusDot,
     Count,
     WaitingGate,
-    WaitingRegion,
   },
   tags: ["autodocs"],
   parameters: {
@@ -162,37 +161,32 @@ function WaitingStates() {
   };
   return (
     <div className="grid w-72 max-w-full gap-3">
-      <WaitingRegion
-        state={state}
-        loadingLabel="Loading reports"
-        loading={
-          <div className="flex items-center gap-3 text-sm">
-            <Skeleton shape="circle" className="size-8" />
-            <div className="grid gap-1">
-              Loading reports…
-              <Skeleton className="h-3 w-32" />
-            </div>
+      <WaitingGate when={state.placeholder} label="Loading reports">
+        <div className="flex items-center gap-3 text-sm">
+          <Skeleton shape="circle" className="size-8" />
+          <div className="grid gap-1">
+            Loading reports…
+            <Skeleton className="h-3 w-32" />
           </div>
-        }
-        empty={
-          <EmptyState
-            role="status"
-            size="inline"
-            title="No reports yet"
-            description="Reports appear here once published."
-          />
-        }
-      >
-        {(items) => (
-          <WaitingGate when={false} label="Hidden gate">
-            <span>{items.join(", ")}</span>
-          </WaitingGate>
-        )}
-      </WaitingRegion>
-      <WaitingGate when={phase === "ready"}>
-        <div role="status" className="text-sm">
-          {state.value?.[0]}
         </div>
+      </WaitingGate>
+      {state.empty && (
+        <EmptyState
+          role="status"
+          size="inline"
+          title="No reports yet"
+          description="Reports appear here once published."
+        />
+      )}
+      {state.ready && state.value && state.value.length > 0 && (
+        <WaitingGate when>
+          <div role="status" className="text-sm">
+            {state.value.join(", ")}
+          </div>
+        </WaitingGate>
+      )}
+      <WaitingGate when={false} label="Hidden gate">
+        <span>Hidden placeholder</span>
       </WaitingGate>
       <div className="flex flex-wrap gap-2">
         <Button

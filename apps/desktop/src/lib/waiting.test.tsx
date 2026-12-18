@@ -6,9 +6,11 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
-import { WaitingRegion } from "@/components/ui/waiting";
+import { WaitingGate } from "@/components/ui/waiting";
 import {
   byOffset,
   pagedRead,
@@ -20,7 +22,7 @@ import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { applyTokens, reducedTokens, rootTokens } from "@/test/motion-tokens";
-import { useWaiting, useWaitingDelay } from "@/lib/waiting";
+import { useWaiting, useWaitingDelay, type WaitingState } from "@/lib/waiting";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -31,11 +33,57 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function ProbeRegion<V>({
+  state,
+  loadingLabel,
+  loading,
+  empty,
+  children,
+}: {
+  state: WaitingState<V>;
+  loadingLabel: string;
+  loading: ReactNode;
+  empty?: ReactNode;
+  children: (value: V) => ReactNode;
+}) {
+  if (!state.ready && state.failure) {
+    return (
+      <FailureState
+        failure={state.failure}
+        onRetry={() => void state.retry()}
+      />
+    );
+  }
+  if (state.placeholder) {
+    return (
+      <WaitingGate when label={loadingLabel}>
+        {loading}
+      </WaitingGate>
+    );
+  }
+  if (state.empty && empty !== undefined) return <>{empty}</>;
+  if (state.value !== undefined) {
+    return (
+      <>
+        {state.failure && (
+          <FailureAlert
+            size="compact"
+            failure={state.failure}
+            onRetry={() => void state.retry()}
+          />
+        )}
+        {children(state.value)}
+      </>
+    );
+  }
+  return null;
+}
+
 function Probe({ call }: { call: () => Promise<string[]> }) {
   const spec = read({ key: "probe", call, failure: "load items" });
   const state = useWaiting(useRead(spec, null));
   return (
-    <WaitingRegion
+    <ProbeRegion
       state={state}
       loadingLabel="Loading items"
       loading={<Skeleton className="h-4 w-24" />}
@@ -48,7 +96,7 @@ function Probe({ call }: { call: () => Promise<string[]> }) {
           ))}
         </ul>
       )}
-    </WaitingRegion>
+    </ProbeRegion>
   );
 }
 
@@ -102,14 +150,14 @@ test("empty state appears only after a successful empty answer, never before or 
   function View() {
     const state = useWaiting(useRead(spec, null));
     return (
-      <WaitingRegion
+      <ProbeRegion
         state={state}
         loadingLabel="Loading items"
         loading={<Skeleton className="h-4 w-24" />}
         empty={<p>No items yet</p>}
       >
         {(items) => <p>{items.join(",")}</p>}
-      </WaitingRegion>
+      </ProbeRegion>
     );
   }
   const signal = fakeChangeSignal();
@@ -153,13 +201,13 @@ test("failed refresh keeps the last value and offers Retry via describeFailure",
   function View() {
     const state = useWaiting(useRead(spec, null));
     return (
-      <WaitingRegion
+      <ProbeRegion
         state={state}
         loadingLabel="Loading items"
         loading={<Skeleton className="h-4 w-24" />}
       >
         {(items) => <p>{items.join(",")}</p>}
-      </WaitingRegion>
+      </ProbeRegion>
     );
   }
   render(
@@ -223,14 +271,14 @@ test("works over usePagedRead with keepPreviousData, holding empty states until 
       { resetKey: scope },
     );
     return (
-      <WaitingRegion
+      <ProbeRegion
         state={state}
         loadingLabel="Loading rows"
         loading={<Skeleton className="h-4 w-24" />}
         empty={<p>Nothing here</p>}
       >
         {(rows) => <p>{rows.join(",")}</p>}
-      </WaitingRegion>
+      </ProbeRegion>
     );
   }
   const { rerender } = render(

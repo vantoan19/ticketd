@@ -1019,7 +1019,7 @@ impl Workspace {
         Self::check_upgrade_needed(path)
     }
 
-    /// Fast non-blocking check of whether opening `path` will run a schema upgrade
+    /// Fast non-blocking check of whether opening `path` will run a format upgrade
     /// or wait on an existing migration lock.
     pub fn check_upgrade_needed(path: impl AsRef<Path>) -> WorkspaceUpgradeCheck {
         let guard = MigrationGuard::from_environment();

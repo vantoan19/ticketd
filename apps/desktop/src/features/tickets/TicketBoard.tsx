@@ -798,18 +798,21 @@ export function TicketBoard({
                             Loading tickets…
                           </p>
                         )}
-                        {!loading && !error && items.length === 0 && (
-                          // One muted line; the header holds Add (BD-06).
-                          <p className="board-column-note">
-                            {
-                              emptyCopy(
-                                narrowed
-                                  ? "board-column-filtered"
-                                  : "board-column",
-                              ).title
-                            }
-                          </p>
-                        )}
+                        {!loading &&
+                          !error &&
+                          total !== null &&
+                          items.length === 0 && (
+                            // One muted line; the header holds Add (BD-06).
+                            <p className="board-column-note">
+                              {
+                                emptyCopy(
+                                  narrowed
+                                    ? "board-column-filtered"
+                                    : "board-column",
+                                ).title
+                              }
+                            </p>
+                          )}
                         {total !== null && items.length < total && (
                           <Pager
                             more={Math.min(BOARD_PAGE, total - items.length)}
