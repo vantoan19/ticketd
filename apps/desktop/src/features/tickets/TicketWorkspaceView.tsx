@@ -44,13 +44,17 @@ import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overv
 import {
   MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
+  MainObjectDocumentNavigationProvider,
   MainObjectTabsPanel,
   clampTabsPanelWidth,
+  openDocumentInMainObjectTab,
+  useActiveTabDocumentId,
   useContainerWidth,
   useMainObjectDetailsState,
   useMainObjectPanelState,
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
+  type MainObjectDocumentOpener,
 } from "@/features/tabs";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import { setLayoutWhenReady } from "@/features/tickets/set-layout-when-ready";
@@ -784,6 +788,23 @@ export function TicketWorkspaceView({
     },
     [planTabStore],
   );
+  const openPlanDocumentInTabs = useCallback<MainObjectDocumentOpener>(
+    (documentId, options) => {
+      if (!planTabStore) return;
+      const knownHeading = planState.view?.documents.find(
+        (doc) => doc.id === documentId,
+      )?.heading;
+      openDocumentInMainObjectTab(planTabStore, documentId, {
+        title: options?.title?.trim() || knownHeading || "Document",
+        keep: options?.keep,
+      });
+    },
+    [planTabStore, planState.view?.documents],
+  );
+  const activePlanDocumentId = useActiveTabDocumentId(
+    planTabStore,
+    planTabsPanelOpen,
+  );
   const planTabsRunningTerminal = Boolean(
     scopedPlan &&
     mainTabs.extensions.hasRunningTerminal?.({
@@ -917,6 +938,12 @@ export function TicketWorkspaceView({
             className="main-object-workspace"
             data-tabs-expanded={planTabsExpanded ? "" : undefined}
           >
+            <MainObjectDocumentNavigationProvider
+              openDocument={
+                planMainObjectActive ? openPlanDocumentInTabs : null
+              }
+              activeDocumentId={activePlanDocumentId}
+            >
             <div
               ref={planMainRef}
               className="main-object-main"
@@ -1261,6 +1288,7 @@ export function TicketWorkspaceView({
                 onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
               />
             )}
+            </MainObjectDocumentNavigationProvider>
           </div>
         </div>
       </Visibility>

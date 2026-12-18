@@ -81,6 +81,10 @@ import {
   PlanNavigation,
   ProjectNavigation,
 } from "@/features/documents/navigation";
+import {
+  useActiveMainObjectDocumentId,
+  useMainObjectDocumentOpener,
+} from "@/features/tabs/document-tab-opener";
 import { PlanSplitBar } from "@/features/plans/PlanProgress";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import {
@@ -153,17 +157,22 @@ function RailRecordRow({
   beside,
   backLabel,
   beforeOpenTicket,
+  beforeOpenDocument,
   onRemove,
 }: {
   record: LinkedRecord;
   beside: string | null;
   backLabel: string;
   beforeOpenTicket: (reference: string) => void;
+  beforeOpenDocument?: (() => void) | undefined;
   onRemove?: (() => void) | undefined;
 }) {
   const openTicket = useContext(TicketNavigation);
   const openInAll = useContext(AllTicketsNavigation);
   const openDocument = useContext(DocumentNavigation);
+  const openDocumentInTabs = useMainObjectDocumentOpener();
+  const activeDocumentId = useActiveMainObjectDocumentId();
+  const activeChatTabKey = useContext(ActiveChatTabContext);
   const openPlan = useContext(PlanNavigation);
   const openProject = useContext(ProjectNavigation);
   const menu = useChatMenuActions();
@@ -184,7 +193,7 @@ function RailRecordRow({
         ? "Project"
         : record.kind === "plan"
           ? "Plan"
-          : "Document";
+          : record.origin_ticket?.trim() || "Document";
   const name =
     record.kind === "ticket"
       ? `${record.reference} ${record.title}`
@@ -220,7 +229,13 @@ function RailRecordRow({
         openPlan?.(record.id);
         return;
       case "document":
-        openDocument?.(record.id, backLabel);
+        // Always open the Document itself — even when the row also displays its source ticket ID.
+        beforeOpenDocument?.();
+        if (openDocumentInTabs) {
+          openDocumentInTabs(record.id, { title: record.title });
+        } else {
+          openDocument?.(record.id, backLabel);
+        }
         return;
     }
   };
@@ -231,12 +246,20 @@ function RailRecordRow({
         ? !!openProject
         : record.kind === "plan"
           ? !!openPlan
-          : !!openDocument;
+          : !!(openDocumentInTabs || openDocument);
+  const isSelectedDocument =
+    record.kind === "document" &&
+    (activeDocumentId === record.id ||
+      activeChatTabKey ===
+        chatFileKey({ kind: "document", id: record.id, title: record.title }));
+  const isSelected =
+    (record.kind === "ticket" && record.reference === beside) ||
+    isSelectedDocument;
   return (
     <ContextMenuTarget
       label={`${record.kind === "ticket" ? record.reference : record.title} actions`}
       ring="row"
-      selected={record.kind === "ticket" && record.reference === beside}
+      selected={isSelected}
       menu={() => (
         <LinkChipRows
           openLabel={
@@ -262,11 +285,10 @@ function RailRecordRow({
         data-chat-ticket-link={
           record.kind === "ticket" ? record.reference : undefined
         }
-        aria-current={
-          record.kind === "ticket" && record.reference === beside
-            ? "true"
-            : undefined
+        data-chat-document-link={
+          record.kind === "document" ? record.id : undefined
         }
+        aria-current={isSelected ? "true" : undefined}
         onClick={open}
       >
         <span className="rail-row-icon" aria-hidden="true">
@@ -275,7 +297,12 @@ function RailRecordRow({
         <span className="rail-row-label truncate">{record.title}</span>
         <span
           className="rail-row-meta"
-          data-mono={record.kind === "ticket" ? "" : undefined}
+          data-mono={
+            record.kind === "ticket" ||
+            (record.kind === "document" && Boolean(record.origin_ticket?.trim()))
+              ? ""
+              : undefined
+          }
         >
           {rightMeta}
         </span>
@@ -999,6 +1026,9 @@ export function RightChatSidebar({
                             ticketOpener.current = { reference, beside: false };
                             onTicketFromDetails?.();
                           }}
+                          beforeOpenDocument={
+                            detailsMode === "popover" ? close : undefined
+                          }
                           onRemove={
                             chat.retention === "trashed"
                               ? undefined

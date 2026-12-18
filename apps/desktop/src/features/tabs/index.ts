@@ -66,5 +66,22 @@ export {
 export { useMainObjectDetailsState } from "./use-main-object-details-state";
 
 export { MainObjectTabsPanel } from "./MainObjectTabsPanel";
+export {
+  DocumentTabStage,
+  type DocumentTabStageProps,
+} from "./DocumentTabStage";
+export {
+  ActiveMainObjectDocumentContext,
+  MainObjectDocumentNavigationProvider,
+  MainObjectDocumentOpenerContext,
+  activeDocumentIdFromMainObjectTabs,
+  createMainObjectDocumentOpener,
+  openDocumentInMainObjectTab,
+  useActiveMainObjectDocumentId,
+  useActiveTabDocumentId,
+  useMainObjectDocumentOpener,
+  type MainObjectDocumentOpenOptions,
+  type MainObjectDocumentOpener,
+} from "./document-tab-opener";
 export { TabsPanel, type TabsPanelItem } from "./TabsPanel";
 export { useContainerWidth } from "./use-container-width";

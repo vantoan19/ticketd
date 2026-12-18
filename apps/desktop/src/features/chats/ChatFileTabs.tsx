@@ -5,7 +5,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { File, FileDiff, Image, LoaderCircle, Terminal, X } from "lucide-react";
+import { File, FileDiff, FileText, Image, LoaderCircle, Terminal, X } from "lucide-react";
 import { Tabs } from "radix-ui";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
@@ -28,6 +28,7 @@ const icons = {
   image: Image,
   output: Terminal,
   "background-task": Terminal,
+  document: FileText,
   terminal: Terminal,
 } satisfies Record<ChatFileTarget["kind"], typeof File>;
 // The tab bar is 40px with a 2px underline under the current tab (T-UB609 r2).

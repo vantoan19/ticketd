@@ -2,6 +2,10 @@ import { Clock, FileText } from "lucide-react";
 import { useContext } from "react";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { MainObjectDetailsSection } from "@/features/tabs/MainObjectWorkspace";
+import {
+  useActiveMainObjectDocumentId,
+  useMainObjectDocumentOpener,
+} from "@/features/tabs/document-tab-opener";
 import { progressBrief } from "@/features/tickets/progress-brief";
 import type { PlanFeedEntry } from "@/lib/api/plan-records";
 import type { Plan, View } from "@/lib/api/plans";
@@ -50,8 +54,19 @@ export function PlanDetailsSidebar({
   onNavigate?: (() => void) | undefined;
 }) {
   const openDocument = useContext(DocumentNavigation);
+  const openDocumentInTabs = useMainObjectDocumentOpener();
+  const activeDocumentId = useActiveMainObjectDocumentId();
   const now = useNow();
   const feed = usePlanFeed(plan.id, false);
+
+  const openDoc = (id: string, heading: string) => {
+    onNavigate?.();
+    if (openDocumentInTabs) {
+      openDocumentInTabs(id, { title: heading });
+    } else {
+      openDocument?.(id, `Back to ${plan.name}`);
+    }
+  };
 
   const counts = view?.counts ?? null;
   const countable = counts
@@ -126,16 +141,17 @@ export function PlanDetailsSidebar({
                 <button
                   type="button"
                   className="main-details-row"
-                  onClick={() => {
-                    onNavigate?.();
-                    openDocument?.(spec.id, `Back to ${plan.name}`);
-                  }}
+                  data-document-id={spec.id}
+                  aria-current={activeDocumentId === spec.id ? "true" : undefined}
+                  onClick={() => openDoc(spec.id, spec.heading)}
                 >
                   <span className="main-details-row-icon" aria-hidden="true">
                     <FileText size={14} />
                   </span>
                   <span className="main-details-row-label">{spec.heading}</span>
-                  <span className="main-details-row-meta">Spec</span>
+                  <span className="main-details-row-meta">
+                    {spec.origin_ticket?.trim() || "Spec"}
+                  </span>
                 </button>
               </li>
             )}
@@ -144,16 +160,17 @@ export function PlanDetailsSidebar({
                 <button
                   type="button"
                   className="main-details-row"
-                  onClick={() => {
-                    onNavigate?.();
-                    openDocument?.(doc.id, `Back to ${plan.name}`);
-                  }}
+                  data-document-id={doc.id}
+                  aria-current={activeDocumentId === doc.id ? "true" : undefined}
+                  onClick={() => openDoc(doc.id, doc.heading)}
                 >
                   <span className="main-details-row-icon" aria-hidden="true">
                     <FileText size={14} />
                   </span>
                   <span className="main-details-row-label">{doc.heading}</span>
-                  <span className="main-details-row-meta">Document</span>
+                  <span className="main-details-row-meta">
+                    {doc.origin_ticket?.trim() || "Document"}
+                  </span>
                 </button>
               </li>
             ))}

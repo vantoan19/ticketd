@@ -19,13 +19,17 @@ import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import {
   MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
+  MainObjectDocumentNavigationProvider,
   MainObjectTabsPanel,
   clampTabsPanelWidth,
+  openDocumentInMainObjectTab,
+  useActiveTabDocumentId,
   useContainerWidth,
   useMainObjectDetailsState,
   useMainObjectPanelState,
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
+  type MainObjectDocumentOpener,
 } from "@/features/tabs";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
 import { TicketDetailsSidebar } from "@/features/tickets/TicketDetailsSidebar";
@@ -221,6 +225,17 @@ export function TicketDetails({
     },
     [ticketTabStore],
   );
+  const openDocumentInTabs = useCallback<MainObjectDocumentOpener>(
+    (documentId, options) => {
+      if (!ticketTabStore) return;
+      openDocumentInMainObjectTab(ticketTabStore, documentId, options);
+    },
+    [ticketTabStore],
+  );
+  const activeTicketDocumentId = useActiveTabDocumentId(
+    ticketTabStore,
+    tabsPanelOpen,
+  );
   const tabsRunningTerminal = Boolean(
     selected &&
     mainTabs.extensions.hasRunningTerminal?.({ kind: "ticket", id: selected }),
@@ -333,9 +348,13 @@ export function TicketDetails({
       data-tabs-expanded={tabsExpanded ? "" : undefined}
     >
       <OverlayBoundary element={boundary}>
-        <MainObjectAttachmentOpenerContext.Provider
-          value={ticketMainActive ? openAttachmentInTabs : null}
+        <MainObjectDocumentNavigationProvider
+          openDocument={ticketMainActive ? openDocumentInTabs : null}
+          activeDocumentId={activeTicketDocumentId}
         >
+          <MainObjectAttachmentOpenerContext.Provider
+            value={ticketMainActive ? openAttachmentInTabs : null}
+          >
           <AttachmentOpenInPane.Provider
             value={ticketMainActive ? openAttachmentUriInTabs : null}
           >
@@ -519,6 +538,7 @@ export function TicketDetails({
             )}
           </AttachmentOpenInPane.Provider>
         </MainObjectAttachmentOpenerContext.Provider>
+        </MainObjectDocumentNavigationProvider>
       </OverlayBoundary>
     </div>
   );

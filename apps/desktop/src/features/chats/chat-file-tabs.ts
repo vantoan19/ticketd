@@ -23,6 +23,7 @@ export type ChatFileTarget = { title: string } & (
     }
   | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
   | { kind: "background-task"; taskId: string }
+  | { kind: "document"; id: string }
   | {
       kind: "terminal";
       tabId: string;
@@ -142,6 +143,8 @@ function fileIdentity(file: ChatFileTarget) {
       return JSON.stringify([file.kind, file.id]);
     case "background-task":
       return JSON.stringify([file.kind, file.taskId]);
+    case "document":
+      return JSON.stringify([file.kind, file.id]);
     case "terminal":
       return JSON.stringify([file.kind, file.tabId]);
   }
@@ -269,6 +272,12 @@ function parseChatFileTarget(raw: unknown): ChatFileTarget | null {
     case "background-task": {
       if (typeof candidate.taskId !== "string") return null;
       return { kind: "background-task", title, taskId: candidate.taskId };
+    }
+    case "document": {
+      if (typeof candidate.id !== "string" || candidate.id.length === 0) {
+        return null;
+      }
+      return { kind: "document", title, id: candidate.id };
     }
     case "terminal": {
       if (typeof candidate.tabId !== "string" || candidate.tabId.length === 0) {
@@ -426,6 +435,16 @@ function createTabStore(objectKey: string, storage?: Storage) {
       if (!target || !target.preview) return;
       const open = state.open.map((tab) =>
         tab.key === key ? { ...tab, preview: false } : tab,
+      );
+      publish({ ...state, open });
+    },
+    updateTitle(key: string, title: string) {
+      const index = state.open.findIndex((tab) => tab.key === key);
+      if (index === -1) return;
+      const current = state.open[index]!;
+      if (current.title === title) return;
+      const open = state.open.map((tab, i) =>
+        i === index ? { ...tab, title } : tab,
       );
       publish({ ...state, open });
     },
