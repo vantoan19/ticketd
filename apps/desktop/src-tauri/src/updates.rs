@@ -1,5 +1,6 @@
 //! Desktop-only updater. The WebView can request a check or confirm installation
 //! of the current verified package, but cannot supply an endpoint or installer.
+use crate::command_dispatch::blocking;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -768,7 +769,7 @@ pub async fn updates_restart_details(app: AppHandle, version: String) -> Result<
     if !ready_for(&app.state::<Updates>().lock(), &version) {
         return Err("This update is no longer ready. Check for updates again.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || app.state::<ChatBridge>().chats().stopping())
+    blocking(move || app.state::<ChatBridge>().chats().stopping())
         .await
         .map_err(|error| error.to_string())
 }
@@ -783,10 +784,9 @@ pub async fn updates_install(app: AppHandle, version: String) -> Result<(), Stri
     let started = Instant::now();
     let install_app = app.clone();
     let install_version = version.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || install(&install_app, Some(&install_version)))
-            .await
-            .map_err(|error| error.to_string())?;
+    let result = blocking(move || install(&install_app, Some(&install_version)))
+        .await
+        .map_err(|error| error.to_string())?;
     result?;
     #[cfg(not(target_os = "windows"))]
     request_restart_with(&version, crate::elapsed_ms(started), || {
@@ -1638,3 +1638,12 @@ mod tests {
         assert_eq!(*events.lock().unwrap(), vec!["install:false"]);
     }
 }
+
+command_family![
+    updates_state,
+    updates_set_automatic,
+    updates_check,
+    updates_dismiss,
+    updates_restart_details,
+    updates_install,
+];

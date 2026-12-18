@@ -11,6 +11,7 @@ use crate::BridgeFailure;
 
 pub(crate) const UPGRADE_EVENT: &str = "workspace-upgrade";
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// The state the interface sees. `Failed` carries the failure the bridge reports for
 /// every other command, and for an upgrade failure the backup made before it.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -32,6 +33,7 @@ pub(crate) enum UpgradeProgress {
     },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// A state with its place in the order of changes, so a page that gets an event and the
 /// command's answer in either order keeps the later one.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -380,3 +382,5 @@ mod tests {
         assert_eq!(shown(&upgraded)["state"], "done");
     }
 }
+
+command_family![workspace_upgrade_state, workspace_needs_upgrade,];

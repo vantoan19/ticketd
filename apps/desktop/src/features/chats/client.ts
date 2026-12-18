@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import { z } from "zod";
 import { guideSourceSchema } from "@/features/instructions/guide-source";
 import { attachmentSchema } from "@/lib/api/attachments";
+import type { ChatFailureCode } from "@/lib/api/bridge-failure";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import type { ChatOverview } from "./chat-overview";
@@ -234,6 +235,12 @@ export const chatSummarySchema = z.object({
   pinned: z.boolean().optional(),
 });
 export type ChatSummary = z.infer<typeof chatSummarySchema>;
+
+export const attentionChatsSchema = z.object({
+  active: z.array(chatSummarySchema),
+  archived: z.array(chatSummarySchema),
+});
+export type AttentionChats = z.infer<typeof attentionChatsSchema>;
 
 export const harnessStatusSchema = z.object({
   id: z.string(),
@@ -1278,16 +1285,7 @@ export interface Stopping {
  */
 export class ChatError extends Error {
   constructor(
-    readonly code:
-      | "stale"
-      | "gone"
-      | "failed"
-      | "workspace_locked"
-      | "project_archived"
-      | "worktree_selection_required"
-      | "document_source_not_saved"
-      | "contact_lost"
-      | "unconfirmed",
+    readonly code: ChatFailureCode,
     message: string,
     readonly preparedWorktree?: PreparedWorktree,
   ) {
@@ -1332,6 +1330,7 @@ export interface ChatClient {
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
   subscribeOverview(listener: (overview: ChatOverview) => void): Unsubscribe;
   listChats(scope: Retention): Promise<ChatSummary[]>;
+  listAttentionChats(): Promise<AttentionChats>;
   /** Reads shared installation and sign-in readiness, forcing a fresh check when requested. */
   harnesses(force?: boolean, readinessOnly?: boolean): Promise<HarnessStatus[]>;
   onHarnessReadiness?(

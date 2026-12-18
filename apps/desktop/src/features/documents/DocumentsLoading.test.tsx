@@ -146,6 +146,55 @@ it("keeps Recent and Pinned when Current work cannot be read, and offers Retry",
   await waitFor(() => expect(documents.currentWork).toHaveBeenCalledTimes(2));
 });
 
+it.each(["recent", "pins"] as const)(
+  "offers Retry and recovers when %s cannot be read on initial load",
+  async (failing) => {
+    preferences({ documentsView: "recent" });
+    vi.mocked(documents.recent).mockResolvedValue([row("r1", "Recent note")]);
+    vi.mocked(documents.pins).mockResolvedValue([row("p1", "Pinned note")]);
+    vi.mocked(documents[failing]).mockRejectedValueOnce(new Error("busy"));
+    renderDocuments();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByText("Loading Documents…")).toBeNull();
+    fireEvent.click(retry);
+    expect(
+      await screen.findByRole("button", { name: "Recent note" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pinned note" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  },
+);
+
+it.each(["recent", "pins"] as const)(
+  "keeps loaded rows intact when %s fails on refresh, and recovers on Retry",
+  async (failing) => {
+    preferences({ documentsView: "recent" });
+    vi.mocked(documents.recent).mockResolvedValue([row("r1", "Recent note")]);
+    vi.mocked(documents.pins).mockResolvedValue([row("p1", "Pinned note")]);
+    const { rerender } = renderDocuments();
+    expect(
+      await screen.findByRole("button", { name: "Recent note" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pinned note" })).toBeTruthy();
+
+    vi.mocked(documents[failing]).mockRejectedValueOnce(new Error("busy"));
+    vi.mocked(documents[failing]).mockResolvedValueOnce([
+      row("r2", "Recovered note"),
+    ]);
+    rerender(page(1));
+
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByRole("button", { name: "Recent note" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pinned note" })).toBeTruthy();
+
+    fireEvent.click(retry);
+    expect(
+      await screen.findByRole("button", { name: "Recovered note" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  },
+);
+
 it("ignores a sorted list that answers after the sort changed", async () => {
   preferences({ documentsView: "recent", documentsSort: "updated" });
   const slow = later<DocumentSummary[]>();

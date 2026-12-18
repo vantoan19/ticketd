@@ -1,18 +1,20 @@
 //! Accept Chat observations independently of the Workspace, then apply them in order.
 
+use std::collections::HashMap;
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::time::Duration;
 
 use ticketd_core::{
     ChatJournal, ChatObservationBatch, ChatReceiptReader, Error, FailureKind, JournaledChatBatch,
     Workspace,
 };
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, sleep};
 use tracing::Instrument;
 
-use crate::host::HostLifecycle;
+use crate::host::{HostError, HostLifecycle};
 use crate::{TurnEnding, WorkspaceOpener};
 
 const MAX_PENDING_BATCHES: usize = 4096;
@@ -23,6 +25,7 @@ const LIMIT_REACHED: &str = "Chat history waiting to save reached its local limi
 
 #[derive(Clone)]
 pub(crate) enum PendingObservation {
+    #[cfg(any(test, feature = "test-support"))]
     Memory {
         position: u64,
         generation: u64,
@@ -34,6 +37,7 @@ pub(crate) enum PendingObservation {
 impl PendingObservation {
     fn position(&self) -> u64 {
         match self {
+            #[cfg(any(test, feature = "test-support"))]
             Self::Memory { position, .. } => *position,
             Self::Durable(entry) => entry.position(),
         }
@@ -41,30 +45,39 @@ impl PendingObservation {
 
     fn batch(&self) -> &ChatObservationBatch {
         match self {
+            #[cfg(any(test, feature = "test-support"))]
             Self::Memory { batch, .. } => batch,
             Self::Durable(entry) => entry.batch(),
         }
     }
 
-    fn apply(&self, workspace: &mut Workspace, lifecycle: &HostLifecycle) -> Result<(), Error> {
-        match self {
+    fn apply(
+        &self,
+        workspace: &mut Workspace,
+        _lifecycle: &HostLifecycle,
+    ) -> Result<Vec<(String, bool)>, Error> {
+        let applied = match self {
+            #[cfg(any(test, feature = "test-support"))]
             Self::Memory {
                 generation, batch, ..
             } => {
-                if lifecycle.workspace_generation() == *generation {
-                    workspace.apply_chat_observation_batch(batch)?;
+                if _lifecycle.workspace_generation() == *generation {
+                    workspace.apply_chat_observation_batch_with_replies(batch)?
+                } else {
+                    return Ok(Vec::new());
                 }
             }
-            Self::Durable(entry) => {
-                workspace.apply_journaled_chat_batch(entry)?;
-            }
-        }
-        Ok(())
+            Self::Durable(entry) => workspace.apply_journaled_chat_batch_with_replies(entry)?,
+        };
+        Ok(applied.sub_agent_replies)
     }
 }
 
 pub(crate) trait PendingStore: Send {
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error>;
+    fn max_batch_bytes(&self) -> usize {
+        MAX_PENDING_BYTES
+    }
     fn first(&self) -> Result<Option<PendingObservation>, Error>;
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error>;
 
@@ -89,10 +102,13 @@ pub(crate) trait PendingStore: Send {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) type BeforeCleanup = Box<dyn Fn(&ChatObservationBatch) + Send>;
 
 pub(crate) struct DurableStore {
     journal: ChatJournal,
+    max_bytes: usize,
+    #[cfg(any(test, feature = "test-support"))]
     before_cleanup: Option<BeforeCleanup>,
 }
 
@@ -100,16 +116,22 @@ impl DurableStore {
     pub(crate) fn open(
         workspace: &Workspace,
         max_bytes: usize,
-        before_cleanup: Option<BeforeCleanup>,
+        #[cfg(any(test, feature = "test-support"))] before_cleanup: Option<BeforeCleanup>,
     ) -> Result<Self, Error> {
         Ok(Self {
             journal: ChatJournal::open_without_busy_wait(workspace, max_bytes)?,
+            max_bytes,
+            #[cfg(any(test, feature = "test-support"))]
             before_cleanup,
         })
     }
 }
 
 impl PendingStore for DurableStore {
+    fn max_batch_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
     fn accept(&mut self, _generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
         self.journal.accept(batch)
     }
@@ -121,6 +143,7 @@ impl PendingStore for DurableStore {
     }
 
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(before_cleanup) = &self.before_cleanup {
             before_cleanup(entry.batch());
         }
@@ -185,6 +208,7 @@ fn replay_with_retry<T>(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) struct MemoryStore {
     latest: u64,
     max_bytes: usize,
@@ -192,12 +216,14 @@ pub(crate) struct MemoryStore {
     pending: VecDeque<(PendingObservation, usize)>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Default for MemoryStore {
     fn default() -> Self {
         Self::with_bytes(MAX_PENDING_BYTES)
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl MemoryStore {
     pub(crate) fn with_bytes(max_bytes: usize) -> Self {
         Self {
@@ -209,7 +235,12 @@ impl MemoryStore {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl PendingStore for MemoryStore {
+    fn max_batch_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
         let bytes = batch_bytes(batch)?;
         if self.pending.len() >= MAX_PENDING_BATCHES || bytes > self.max_bytes - self.bytes {
@@ -291,6 +322,26 @@ struct State {
     accepted: u64,
     deferred_batches: usize,
     deferred_bytes: usize,
+    sub_agent_replies: HashMap<String, SubAgentReply>,
+}
+
+struct SubAgentReply {
+    owner: u64,
+    admitted: bool,
+    reply: oneshot::Sender<Result<bool, HostError>>,
+}
+
+pub(crate) struct SubAgentReplyLifetime {
+    persistence: Weak<Persistence>,
+    owner: u64,
+}
+
+impl Drop for SubAgentReplyLifetime {
+    fn drop(&mut self) {
+        if let Some(persistence) = self.persistence.upgrade() {
+            persistence.stop_sub_agent_replies(self.owner);
+        }
+    }
 }
 
 struct DrainWorker {
@@ -311,6 +362,7 @@ pub(crate) struct Persistence {
     // Take the store before state when an operation needs both. SQLite calls keep
     // the journal binding serialized without holding the drain state lock.
     store: Mutex<Box<dyn PendingStore>>,
+    max_batch_bytes: usize,
     state: Mutex<State>,
     active_drains: watch::Sender<usize>,
     confirmation: watch::Sender<Confirmation>,
@@ -327,6 +379,7 @@ impl Persistence {
         store: Box<dyn PendingStore>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            max_batch_bytes: store.max_batch_bytes(),
             store: Mutex::new(store),
             state: Mutex::new(State {
                 draining: false,
@@ -337,6 +390,7 @@ impl Persistence {
                 accepted: 0,
                 deferred_batches: 0,
                 deferred_bytes: 0,
+                sub_agent_replies: HashMap::new(),
             }),
             active_drains: watch::channel(0).0,
             confirmation: watch::channel(Confirmation::default()).0,
@@ -358,7 +412,86 @@ impl Persistence {
         self.confirmation.subscribe()
     }
 
+    pub(crate) fn sub_agent_reply_lifetime(self: &Arc<Self>, owner: u64) -> SubAgentReplyLifetime {
+        SubAgentReplyLifetime {
+            persistence: Arc::downgrade(self),
+            owner,
+        }
+    }
+
+    pub(crate) fn sub_agent_reply(
+        &self,
+        owner: u64,
+        id: String,
+    ) -> oneshot::Receiver<Result<bool, HostError>> {
+        let (reply, result) = oneshot::channel();
+        let mut state = self.state();
+        let confirmation = self.confirmation.borrow();
+        if let Some(error) = confirmation
+            .failure
+            .as_ref()
+            .or(confirmation.admission_failure.as_ref())
+        {
+            let _ = reply.send(Err(HostError::StorageFailed(error.clone())));
+        } else {
+            state.sub_agent_replies.insert(
+                id,
+                SubAgentReply {
+                    owner,
+                    admitted: false,
+                    reply,
+                },
+            );
+        }
+        result
+    }
+
+    pub(crate) fn discard_sub_agent_reply(&self, id: &str) {
+        self.state().sub_agent_replies.remove(id);
+    }
+
+    pub(crate) fn stop_sub_agent_replies(&self, owner: u64) {
+        for (_, pending) in self
+            .state()
+            .sub_agent_replies
+            .extract_if(|_, pending| pending.owner == owner)
+        {
+            let _ = pending.reply.send(Err(HostError::Quitting));
+        }
+    }
+
+    pub(crate) fn fail_unadmitted_sub_agent_replies(&self, owner: u64, error: &str) {
+        for (_, pending) in self
+            .state()
+            .sub_agent_replies
+            .extract_if(|_, pending| pending.owner == owner && !pending.admitted)
+        {
+            let _ = pending
+                .reply
+                .send(Err(HostError::StorageFailed(error.to_owned())));
+        }
+    }
+
     pub(crate) fn try_accept(
+        self: &Arc<Self>,
+        generation: u64,
+        batch: &ChatObservationBatch,
+    ) -> Result<Admission, String> {
+        let result = self.try_accept_batch(generation, batch);
+        if let Err(error) = &result {
+            let mut replies = self.state();
+            for id in batch.sub_agent_reply_ids() {
+                if let Some(pending) = replies.sub_agent_replies.remove(id) {
+                    let _ = pending
+                        .reply
+                        .send(Err(HostError::StorageFailed(error.clone())));
+                }
+            }
+        }
+        result
+    }
+
+    fn try_accept_batch(
         self: &Arc<Self>,
         generation: u64,
         batch: &ChatObservationBatch,
@@ -399,8 +532,17 @@ impl Persistence {
         };
         let mut state = self.state();
         state.accepted = position;
+        for id in batch.sub_agent_reply_ids() {
+            if let Some(pending) = state.sub_agent_replies.get_mut(id) {
+                pending.admitted = true;
+            }
+        }
         self.start(&mut state);
         Ok(Admission::Accepted(position))
+    }
+
+    pub(crate) fn recovery_batch_limit(&self) -> usize {
+        self.max_batch_bytes.min(MAX_PENDING_BYTES)
     }
 
     pub(crate) fn reserve_deferred(
@@ -412,6 +554,12 @@ impl Persistence {
         let mut state = self.state();
         if generation != self.lifecycle.workspace_generation() {
             return Err(WORKSPACE_CHANGED.into());
+        }
+        // A batch larger than the entire store can never be retried. Refuse
+        // it before it can hold later recovery records behind it.
+        if bytes > self.max_batch_bytes {
+            drop(state);
+            return Err(self.fail_admission(batch, &Error::ChatJournal(LIMIT_REACHED.into())));
         }
         if state.deferred_batches >= MAX_PENDING_BATCHES
             || bytes > MAX_PENDING_BYTES - state.deferred_bytes
@@ -430,7 +578,7 @@ impl Persistence {
     fn fail_admission(&self, batch: &ChatObservationBatch, error: &Error) -> String {
         tracing::error!(
             chat_id = %batch.chat_id,
-            error_kind = error.kind().code(),
+            error_kind = error.diagnostic_name(),
             "chat observation was not accepted"
         );
         let detail = error.to_string();
@@ -513,6 +661,11 @@ impl Persistence {
 
     fn fail(&self, state: &mut State, error: String) {
         state.draining = false;
+        for (_, pending) in state.sub_agent_replies.drain() {
+            let _ = pending
+                .reply
+                .send(Err(HostError::StorageFailed(error.clone())));
+        }
         self.confirmation.send_modify(|report| {
             report.waiting_for_workspace = false;
             report.failure = Some(error);
@@ -555,7 +708,7 @@ impl Persistence {
                 }
                 Ok(Err(error)) => {
                     tracing::error!(
-                        error_kind = error.kind().code(),
+                        error_kind = error.diagnostic_name(),
                         "chat backlog could not be read"
                     );
                     error.to_string()
@@ -607,6 +760,11 @@ impl Persistence {
                 state.accepted = 0;
                 state.deferred_batches = 0;
                 state.deferred_bytes = 0;
+                for (_, pending) in state.sub_agent_replies.drain() {
+                    let _ = pending
+                        .reply
+                        .send(Err(HostError::StorageFailed(WORKSPACE_CHANGED.into())));
+                }
             }
             store.rebind(workspace)?;
         }
@@ -664,7 +822,18 @@ impl Persistence {
             .instrument(span.clone())
             .await;
             match attempt {
-                Ok(Ok(())) => break,
+                Ok(Ok(replies)) => {
+                    let mut state = self.state();
+                    if state.epoch != epoch {
+                        return false;
+                    }
+                    for (id, accepted) in replies {
+                        if let Some(pending) = state.sub_agent_replies.remove(&id) {
+                            let _ = pending.reply.send(Ok(accepted));
+                        }
+                    }
+                    break;
+                }
                 Ok(Err((operation, error))) if error.kind() == FailureKind::WorkspaceLocked => {
                     {
                         let state = self.state();
@@ -679,7 +848,7 @@ impl Persistence {
                     span.in_scope(|| {
                         tracing::error!(
                             operation,
-                            error_kind = error.kind().code(),
+                            error_kind = error.diagnostic_name(),
                             "chat save failed"
                         );
                     });
@@ -746,7 +915,7 @@ impl Persistence {
                     Ok(Some(Err(error))) => {
                         span.in_scope(|| {
                             tracing::error!(
-                                error_kind = error.kind().code(),
+                                error_kind = error.diagnostic_name(),
                                 "chat journal could not confirm the saved batch"
                             )
                         });
@@ -773,6 +942,50 @@ mod tests {
     use ticketd_core::{ChatJournalCutoff, ChatObservation, NewChat, WorkspaceSession};
     use tokio::sync::oneshot;
     use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn pending_sub_agent_replies_end_on_admission_failure_retirement_or_apply_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path).unwrap());
+        let session = WorkspaceSession::for_file(&path).unwrap();
+        let receipt_reader = session.workspace().unwrap().chat_receipt_reader();
+        let persistence = Persistence::new(
+            Arc::new(move || session.workspace()),
+            Arc::new(HostLifecycle::default()),
+            receipt_reader,
+            Box::new(MemoryStore::default()),
+        );
+        let retiring = persistence.sub_agent_reply_lifetime(1);
+        let refused = persistence.sub_agent_reply(1, "not-admitted".into());
+        let mut admitted = persistence.sub_agent_reply(1, "admitted".into());
+        let applying = persistence.sub_agent_reply(2, "applying".into());
+        persistence
+            .state()
+            .sub_agent_replies
+            .get_mut("admitted")
+            .unwrap()
+            .admitted = true;
+
+        persistence.fail_unadmitted_sub_agent_replies(1, "admission failed");
+        assert!(
+            matches!(refused.await.unwrap(), Err(HostError::StorageFailed(reason))
+            if reason == "admission failed")
+        );
+        assert!(matches!(
+            admitted.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+
+        drop(retiring);
+        assert!(matches!(admitted.await.unwrap(), Err(HostError::Quitting)));
+        persistence.fail(&mut persistence.state(), "apply failed".into());
+        assert!(
+            matches!(applying.await.unwrap(), Err(HostError::StorageFailed(reason))
+            if reason == "apply failed")
+        );
+        assert!(persistence.state().sub_agent_replies.is_empty());
+    }
 
     #[tokio::test]
     async fn a_sidecar_reader_delays_confirmation_and_admission_without_losing_either_batch() {

@@ -1,8 +1,35 @@
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "document_fts",
+        "a search index derived from Documents",
+        Unchanged,
+    ),
+    Table::exported("document_opens", "sequence, document_id", Unchanged).legacy_export_order(16),
+    Table::exported("document_pins", "document_id", Moves).legacy_export_order(17),
+    Table::exported("document_tags", "document_id, tag_name", Moves).legacy_export_order(18),
+    Table::exported_with_omissions(
+        "documents",
+        "id, title, body, created_at, updated_at, trashed, originating_activity_id, originating_plan_update_id, kept, summary, role, project_id, instruction_mode",
+        &[
+            ("body_heading", "derived from the body"),
+            ("kind", "always 'document'"),
+        ],
+        Moves,
+    ).legacy_export_order(11),
+    Table::exported("entities", "id, kind", Moves).legacy_export_order(10),
+]);
+
 use crate::{DocumentRole, Error, InstructionMode, LibraryTagFilter, TagCollection, Workspace};
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Document {
     pub id: String,
@@ -23,16 +50,20 @@ pub struct Document {
     /// The author's one-line plain-text summary. ticketd never writes one.
     #[serde(default)]
     pub summary: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Present only on Project-scoped topic instruction Documents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Present only on Project-scoped topic instruction Documents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_mode: Option<InstructionMode>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The Project a Project-scoped topic instruction Document belongs to, as a list row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentInstructionProject {
@@ -41,6 +72,7 @@ pub struct DocumentInstructionProject {
     pub archived: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSummary {
     pub id: String,
@@ -68,16 +100,21 @@ pub struct DocumentSummary {
     pub pinned: bool,
     #[serde(default)]
     pub summary: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub active_workflow_guide: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_project: Option<DocumentInstructionProject>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_mode: Option<InstructionMode>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A Plan a Document is attached to, as a list row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentPlanContext {
@@ -88,6 +125,7 @@ pub struct DocumentPlanContext {
     pub spec: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A ticket whose Documents include this one, as a list row names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentTicketContext {
@@ -99,6 +137,7 @@ pub struct DocumentTicketContext {
     pub open: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSearchResult {
     pub id: String,
@@ -120,12 +159,16 @@ pub struct DocumentSearchResult {
     pub pinned: bool,
     #[serde(default)]
     pub summary: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<DocumentRole>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub active_workflow_guide: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_project: Option<DocumentInstructionProject>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_mode: Option<InstructionMode>,
 }
@@ -152,8 +195,10 @@ impl From<DocumentSummary> for DocumentSearchResult {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct DocumentPatch {
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Outer None leaves the title unchanged; Some(None) removes it.
     #[serde(
         default,
@@ -162,6 +207,7 @@ pub struct DocumentPatch {
     )]
     pub title: Option<Option<String>>,
     pub body: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Outer None leaves the summary unchanged; Some(None) or an empty value removes it.
     #[serde(
         default,
@@ -169,6 +215,7 @@ pub struct DocumentPatch {
         deserialize_with = "present_field"
     )]
     pub summary: Option<Option<String>>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The `updated_at` the caller last saw. When present and stale the change is rejected, so
     /// an editor's autosave cannot silently overwrite a change made elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,9 +291,9 @@ pub(crate) const OPEN_TICKET_STATUSES: &str = "'Todo', 'In progress', 'In review
 /// A row's tickets, in Trash excluded, as a JSON array: those whose description mentions the
 /// Document and those it is attached to.
 fn tickets_json() -> String {
+    let from_linked = crate::document_links::document_linked_tickets_from("d.id", "t");
     format!(
-        "(SELECT json_group_array(json_object('reference', reference, 'title', title, 'status', status, 'open', json(CASE open WHEN 0 THEN 'false' ELSE 'true' END))) FROM (SELECT t.reference AS reference, t.title AS title, t.status AS status, t.status IN ({OPEN_TICKET_STATUSES}) AS open FROM tickets t WHERE t.trashed = 0 AND t.id IN (SELECT m.source_id FROM {} m WHERE m.target_id = d.id) ORDER BY t.number))",
-        crate::document_links::DOCUMENT_MENTIONS
+        "(SELECT json_group_array(json_object('reference', reference, 'title', title, 'status', status, 'open', json(CASE open WHEN 0 THEN 'false' ELSE 'true' END))) FROM (SELECT t.reference AS reference, t.title AS title, t.status AS status, t.status IN ({OPEN_TICKET_STATUSES}) AS open {from_linked} WHERE t.trashed = 0 ORDER BY t.number))"
     )
 }
 
@@ -430,21 +477,21 @@ impl Workspace {
     ) -> Result<Document, Error> {
         let summary = summary.and_then(one_line_summary);
         let id = Uuid::new_v4().to_string();
-        self.connection.execute_batch("SAVEPOINT create_document")?;
-        let result = (|| {
-            self.connection.execute(
+        self.in_savepoint(|workspace| {
+            workspace.connection.execute(
                 "INSERT INTO entities (id, kind) VALUES (?1, 'document')",
                 [&id],
             )?;
-            let created_at = self.connection.query_row(
+            let created_at = workspace.connection.query_row(
                 "INSERT INTO documents (id, title, body, summary)
                  VALUES (?1, ?2, ?3, ?4) RETURNING created_at",
                 params![id, title, body, summary],
                 |row| row.get(0),
             )?;
-            let origin = crate::RecordOrigin::capture(&self.connection, created_at, None, None)?;
+            let origin =
+                crate::RecordOrigin::capture(&workspace.connection, created_at, None, None)?;
             crate::provenance::save(
-                &self.connection,
+                &workspace.connection,
                 crate::provenance::Kind::Document,
                 &id,
                 None,
@@ -453,28 +500,16 @@ impl Workspace {
             )?;
             if let Some(role) = role {
                 crate::instructions::assign_document_role(
-                    &self.connection,
+                    &workspace.connection,
                     &id,
                     Some(role),
                     project_id,
                     instruction_mode,
                 )?;
             }
-            crate::document_links::index_body(&self.connection, &id, body)?;
-            self.open_document(&id)
-        })();
-        match result.and_then(|document| {
-            // Releasing the outermost savepoint can fail at commit, too.
-            self.connection.execute_batch("RELEASE create_document")?;
-            Ok(document)
-        }) {
-            Ok(document) => Ok(document),
-            Err(error) => {
-                self.connection
-                    .execute_batch("ROLLBACK TO create_document; RELEASE create_document")?;
-                Err(error)
-            }
-        }
+            crate::document_links::index_body(&workspace.connection, &id, body)?;
+            workspace.open_document(&id)
+        })
     }
 
     pub fn show_document(&self, id: &str) -> Result<Document, Error> {
@@ -885,4 +920,200 @@ pub(crate) fn ensure_document_project_active(
         crate::projects::ensure_active(connection, project_id)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        LibraryTagFilter,
+        document_links::query_plan_tests::{inspect_query_plans, seed_query_plan_fixture},
+    };
+
+    #[test]
+    fn document_summary_queries_use_target_first_document_links() {
+        let mut fixture = seed_query_plan_fixture();
+        fixture
+            .workspace
+            .set_document_pin(&fixture.open_doc_id, true)
+            .unwrap();
+        fixture
+            .workspace
+            .set_document_tag(&fixture.open_doc_id, "focus", true)
+            .unwrap();
+
+        let filter = LibraryTagFilter {
+            tags: vec!["focus".into()],
+            ..Default::default()
+        };
+
+        let (recent, recent_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.recent_documents()).unwrap();
+        assert!(!recent.is_empty());
+        recent_plan.assert_target_first_document_tickets_plan("recent_documents", |sql| {
+            sql.contains("LEFT JOIN document_opens")
+        });
+
+        let (recent_filtered, recent_filtered_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| {
+                ws.recent_documents_filtered(50, 0, false, &filter)
+            })
+            .unwrap();
+        assert_eq!(recent_filtered.len(), 1);
+        assert_eq!(recent_filtered[0].id, fixture.open_doc_id);
+        recent_filtered_plan
+            .assert_target_first_document_tickets_plan("recent_documents_filtered", |sql| {
+                sql.contains("LEFT JOIN document_opens")
+            });
+
+        let (all_docs, all_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.all_documents_page(50, 0, false))
+                .unwrap();
+        assert!(!all_docs.is_empty());
+        all_plan.assert_target_first_document_tickets_plan("all_documents_page", |sql| {
+            sql.contains("ORDER BY d.updated_at DESC, d.id")
+        });
+
+        let (all_filtered, all_filtered_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.all_documents_filtered(50, 0, false, &filter)
+        })
+        .unwrap();
+        assert_eq!(all_filtered.len(), 1);
+        assert_eq!(all_filtered[0].id, fixture.open_doc_id);
+        all_filtered_plan
+            .assert_target_first_document_tickets_plan("all_documents_filtered", |sql| {
+                sql.contains("ORDER BY d.updated_at DESC, d.id")
+            });
+
+        let (pinned, pinned_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.pinned_documents(50, 0)).unwrap();
+        assert_eq!(pinned.len(), 1);
+        assert_eq!(pinned[0].id, fixture.open_doc_id);
+        pinned_plan.assert_target_first_document_tickets_plan("pinned_documents", |sql| {
+            sql.contains("FROM document_pins")
+        });
+
+        let (pinned_filtered, pinned_filtered_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| {
+                ws.pinned_documents_filtered(50, 0, &filter)
+            })
+            .unwrap();
+        assert_eq!(pinned_filtered.len(), 1);
+        assert_eq!(pinned_filtered[0].id, fixture.open_doc_id);
+        pinned_filtered_plan
+            .assert_target_first_document_tickets_plan("pinned_documents_filtered", |sql| {
+                sql.contains("FROM document_pins")
+            });
+
+        let (row, row_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.document_row(&fixture.open_doc_id)
+        })
+        .unwrap();
+        assert_eq!(row.id, fixture.open_doc_id);
+        assert_eq!(row.tickets.len(), 2);
+        row_plan.assert_target_first_document_tickets_plan("document_row", |sql| {
+            sql.contains("FROM documents d WHERE d.id =")
+        });
+
+        let (search_text, search_text_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.search_documents("Open", None, 50, 0)
+        })
+        .unwrap();
+        assert_eq!(search_text.len(), 1);
+        assert_eq!(search_text[0].id, fixture.open_doc_id);
+        assert_eq!(search_text[0].tickets, row.tickets);
+        search_text_plan.assert_target_first_branches(
+            "search_documents (query)",
+            |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
+            2,
+        );
+
+        let (search_tag, search_tag_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.search_documents("", Some("focus"), 50, 0)
+        })
+        .unwrap();
+        assert_eq!(search_tag.len(), 1);
+        assert_eq!(search_tag[0].id, fixture.open_doc_id);
+        search_tag_plan
+            .assert_target_first_document_tickets_plan("search_documents (tag-only)", |sql| {
+                sql.contains("ORDER BY d.id LIMIT")
+            });
+
+        let (_trashed, trashed_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.trashed_documents()).unwrap();
+        trashed_plan.assert_target_first_document_tickets_plan("trashed_documents", |sql| {
+            sql.contains("WHERE d.trashed = 1")
+        });
+
+        let guide = fixture.workspace.create_workflow_guide().unwrap();
+        fixture
+            .workspace
+            .set_ticket_document("T-KQ1", &guide.id, true)
+            .unwrap();
+        let topic_doc = fixture
+            .workspace
+            .create_topic_instructions(crate::InstructionTopic::Documents)
+            .unwrap();
+        fixture
+            .workspace
+            .set_ticket_document("T-KQ2", &topic_doc.id, true)
+            .unwrap();
+        let (instructions, instructions_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.instructions()).unwrap();
+        assert_eq!(instructions.guides.len(), 1);
+        assert_eq!(instructions.guides[0].tickets.len(), 1);
+        assert_eq!(instructions.guides[0].tickets[0].reference, "T-KQ1");
+        assert_eq!(instructions.topics.len(), 1);
+        assert_eq!(instructions.topics[0].document.id, topic_doc.id);
+        assert_eq!(instructions.topics[0].document.tickets.len(), 1);
+        assert_eq!(
+            instructions.topics[0].document.tickets[0].reference,
+            "T-KQ2"
+        );
+        instructions_plan.assert_target_first_document_tickets_plan("instructions guides", |sql| {
+            sql.contains("WHERE d.role = 'workflow_guide'")
+        });
+        instructions_plan
+            .assert_target_first_document_tickets_plan("instructions topic row", |sql| {
+                sql.contains("FROM documents d WHERE d.id =") && sql.contains("json_group_array")
+            });
+
+        let activity = fixture
+            .workspace
+            .add_activity_with_details(
+                "T-KQ2",
+                "BriefFallbackNeedle",
+                None,
+                Some("Plain detail body without search term."),
+                None,
+            )
+            .unwrap();
+        let fallback_doc_id = activity.supporting_document_id.unwrap();
+        fixture.workspace.keep_document(&fallback_doc_id).unwrap();
+        fixture
+            .workspace
+            .set_ticket_document("T-KQ2", &fallback_doc_id, true)
+            .unwrap();
+        fixture
+            .workspace
+            .set_ticket_document("T-KQ1", &fallback_doc_id, true)
+            .unwrap();
+        let (search_fallback, search_fallback_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| {
+                ws.search_documents("BriefFallbackNeedle", None, 50, 0)
+            })
+            .unwrap();
+        assert_eq!(search_fallback.len(), 1);
+        assert_eq!(search_fallback[0].id, fallback_doc_id);
+        let fallback_refs: Vec<&str> = search_fallback[0]
+            .tickets
+            .iter()
+            .map(|ticket| ticket.reference.as_str())
+            .collect();
+        assert_eq!(fallback_refs, ["T-KQ1", "T-KQ2"]);
+        search_fallback_plan.assert_target_first_branches(
+            "search_documents (brief fallback)",
+            |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
+            2,
+        );
+    }
 }

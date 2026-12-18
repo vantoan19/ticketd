@@ -360,7 +360,10 @@ impl Runner {
         {
             return Ok(run);
         }
-        let (run, chats) = (self.inner.open_workspace)()?.stop_automation_run(run_id)?;
+        let run_id = run_id.to_owned();
+        let (run, chats) = self
+            .workspace_task(move |workspace| workspace.stop_automation_run(&run_id))
+            .await?;
         self.interrupt(&chats).await;
         Ok(run)
     }
@@ -368,7 +371,10 @@ impl Runner {
     /// Deletes an Automation: its Queued and Running runs end as Needs attention,
     /// already answered, and the agents they had working are closed.
     pub async fn delete_automation(&self, automation_id: &str) -> Result<(), Error> {
-        let chats = (self.inner.open_workspace)()?.delete_automation(automation_id)?;
+        let automation_id = automation_id.to_owned();
+        let chats = self
+            .workspace_task(move |workspace| workspace.delete_automation(&automation_id))
+            .await?;
         self.interrupt(&chats).await;
         Ok(())
     }
@@ -377,9 +383,30 @@ impl Runner {
     /// active runs as Needs attention and closes the agents they had working. Returns
     /// the Automation as it is then.
     pub async fn stop_and_turn_off(&self, automation_id: &str) -> Result<Automation, Error> {
-        let chats = (self.inner.open_workspace)()?.stop_and_turn_off_automation(automation_id)?;
+        let automation_id = automation_id.to_owned();
+        let id = automation_id.clone();
+        let chats = self
+            .workspace_task(move |workspace| workspace.stop_and_turn_off_automation(&id))
+            .await?;
         self.interrupt(&chats).await;
-        (self.inner.open_workspace)()?.automation(automation_id)
+        self.workspace_task(move |workspace| workspace.automation(&automation_id))
+            .await
+    }
+
+    async fn workspace_task<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        let open = Arc::clone(&self.inner.open_workspace);
+        let span = tracing::Span::current();
+        tokio::task::spawn_blocking(move || {
+            span.in_scope(|| {
+                let mut workspace = open()?;
+                work(&mut workspace)
+            })
+        })
+        .await
+        .map_err(|error| Error::AutomationRun(error.to_string()))?
     }
 
     /// Closes the agents working in `chats`, whose runs have just ended. A harness

@@ -117,6 +117,7 @@ pub fn default_workspace_file() -> Result<WorkspaceFile, Error> {
     workspace_file(crate::default_path_unchecked()?)
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Where the workspace lives and how much it holds, shared by the desktop
 /// Settings page and any other surface that describes the workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

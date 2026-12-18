@@ -196,7 +196,7 @@ const LOGIN_SHELL_VARIABLES: [&str; 3] = ["PATH", "CLAUDE_CONFIG_DIR", "CODEX_HO
 /// `printenv` keeps the shell from expanding an unset variable, which fails
 /// under `set -u` in the user's rc files, and `|| true` keeps `set -e` going.
 /// Unlike `${NAME-}`, both work in fish too.
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 fn login_shell_script() -> String {
     LOGIN_SHELL_VARIABLES
         .iter()

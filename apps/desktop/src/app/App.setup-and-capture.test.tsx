@@ -1025,19 +1025,23 @@ test("Inbox palette actions share selected-entry read, reminder and Activity han
     find_tickets: () => [ticket],
     show_ticket: () => ticket,
     reminder: () => due,
-    inbox: () => [
-      {
-        id: 601,
-        reference: "T-KQ1",
-        title: "First",
-        kind: "reminder",
-        from_value: "",
-        to_value: due,
-        timestamp: "2026-11-16T00:00:00Z",
-        editing_agent: null,
-        read,
-      },
-    ],
+    inbox_attention: () => ({
+      entries: [
+        {
+          id: 601,
+          reference: "T-KQ1",
+          title: "First",
+          kind: "reminder",
+          from_value: "",
+          to_value: due,
+          timestamp: "2026-11-16T00:00:00Z",
+          editing_agent: null,
+          read,
+        },
+      ],
+      reviews: [],
+      reminders: [{ reference: "T-KQ1", due_at: due }],
+    }),
     set_inbox_read: ({ read: value }: { read: boolean }) => {
       read = value;
     },
@@ -1093,7 +1097,7 @@ test("Inbox loading announces its read without guessing urgency, then retains en
   let failRefresh = false;
   const due = "2020-01-01T00:00:00Z";
   bridge.invoke.mockImplementation((command: string, args) => {
-    if (command === "inbox") {
+    if (command === "inbox_attention") {
       if (failRefresh) throw new Error("temporary inbox read failure");
       return pending;
     }
@@ -1118,19 +1122,23 @@ test("Inbox loading announces its read without guessing urgency, then retains en
   expect(screen.queryByRole("heading", { name: /Needs you/ })).toBeNull();
   expect(screen.queryByText("You're all caught up")).toBeNull();
   await act(async () =>
-    finish?.([
-      {
-        id: 1,
-        reference: "T-KQ1",
-        title: "Retained reminder",
-        kind: "reminder",
-        from_value: "",
-        to_value: due,
-        timestamp: due,
-        read: false,
-        editing_agent: null,
-      },
-    ]),
+    finish?.({
+      entries: [
+        {
+          id: 1,
+          reference: "T-KQ1",
+          title: "Retained reminder",
+          kind: "reminder",
+          from_value: "",
+          to_value: due,
+          timestamp: due,
+          read: false,
+          editing_agent: null,
+        },
+      ],
+      reviews: [],
+      reminders: [{ reference: "T-KQ1", due_at: due }],
+    }),
   );
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);

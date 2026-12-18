@@ -16,7 +16,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import type { SourceEntry } from "@/lib/api/sources";
-import { formatTime } from "@/lib/format";
+import { formatTime, pauseDeadline } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { SyncStatusIndicator } from "./SyncStatusParts";
 import type { SyncStatusLink, SyncStatusRow } from "./sync-status-model";
@@ -165,6 +165,10 @@ export function useSourceSyncRows(): SyncStatusRow[] {
           ),
         ].join(", ")
       : saved?.account;
+    const pauseTime =
+      health?.health === "delayed" && !signedOut && !unavailable
+        ? pauseDeadline(health?.retry_after, now)
+        : null;
     const facts = [
       ...(target ? [target] : []),
       ...(health?.tracked_tickets != null
@@ -173,14 +177,16 @@ export function useSourceSyncRows(): SyncStatusRow[] {
       ...(account ? [{ label: "Account", value: account }] : []),
       ...(signedOut
         ? [{ label: "Checks", value: "Paused until you sign in" }]
-        : interval
-          ? [
-              {
-                label: "Checks",
-                value: `Every ${interval % 60 === 0 ? `${interval / 60} min` : `${interval} s`}`,
-              },
-            ]
-          : []),
+        : pauseTime
+          ? [{ label: "Checks", value: `Paused until ${pauseTime}` }]
+          : interval
+            ? [
+                {
+                  label: "Checks",
+                  value: `Every ${interval % 60 === 0 ? `${interval / 60} min` : `${interval} s`}`,
+                },
+              ]
+            : []),
       ...(issueCount && state && !signedOut
         ? [{ label: "Issues", value: String(issueCount) }]
         : []),

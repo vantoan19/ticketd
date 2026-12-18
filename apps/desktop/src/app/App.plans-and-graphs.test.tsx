@@ -412,8 +412,8 @@ test("ticket state lanes join ranked linked Chats without changing unrelated row
     ["approval", "T-KQ1", "claude-code"],
     ["working", "T-KQ2", "codex"],
   ] as const;
-  const list = vi.spyOn(client, "listChats").mockResolvedValue(
-    summaries.map(([rank, reference, harness_id], i) => ({
+  const list = vi.spyOn(client, "listAttentionChats").mockResolvedValue({
+    active: summaries.map(([rank, reference, harness_id], i) => ({
       id: String(i),
       title: "Linked Chat",
       harness_id,
@@ -431,7 +431,8 @@ test("ticket state lanes join ranked linked Chats without changing unrelated row
       },
       muted: false,
     })),
-  );
+    archived: [],
+  });
   bridge.invoke.mockImplementation((command: string, args: unknown) => {
     if (command === "find_tickets")
       return [
@@ -455,20 +456,24 @@ test("ticket state lanes join ranked linked Chats without changing unrelated row
           duplicate_of: "T-KQ9",
         }),
       ];
-    if (command === "inbox")
-      return [
-        {
-          id: 92,
-          reference: "T-KQ3",
-          title: "Unrelated",
-          kind: "reminder",
-          from_value: "",
-          to_value: "2020-01-01T00:00:00Z",
-          timestamp: "2020-01-01T00:00:00Z",
-          read: false,
-          editing_agent: null,
-        },
-      ];
+    if (command === "inbox_attention")
+      return {
+        entries: [
+          {
+            id: 92,
+            reference: "T-KQ3",
+            title: "Unrelated",
+            kind: "reminder",
+            from_value: "",
+            to_value: "2020-01-01T00:00:00Z",
+            timestamp: "2020-01-01T00:00:00Z",
+            read: false,
+            editing_agent: null,
+          },
+        ],
+        reviews: [],
+        reminders: [{ reference: "T-KQ3", due_at: "2020-01-01T00:00:00Z" }],
+      };
     if (command === "reminder") return "2020-01-01T00:00:00Z";
     return bridgeDefault(command, args as undefined);
   });
@@ -496,7 +501,7 @@ test("ticket state lanes join ranked linked Chats without changing unrelated row
       screen.getByRole("button", { name: /Duplicate ticket/ }),
     ).getByLabelText("Duplicate of T-KQ9"),
   ).toBeTruthy();
-  list.mockResolvedValue([]);
+  list.mockResolvedValue({ active: [], archived: [] });
   act(() => notify());
   await vi.waitFor(() =>
     expect(within(first).getByLabelText("Blocked by T-KQ9")).toBeTruthy(),
@@ -535,20 +540,24 @@ test.each([
       if (command === "find_tickets" || command === "show_ticket")
         return command === "find_tickets" ? [ticket] : ticket;
       if (command === "activity_feed") return [{ type: "authored", activity }];
-      if (command === "inbox")
-        return [
-          {
-            id: 91,
-            reference: ticket.reference,
-            title: ticket.title,
-            kind: "activity",
-            from_value: "",
-            to_value: activity.brief,
-            timestamp: at,
-            read: false,
-            editing_agent: agent,
-          },
-        ];
+      if (command === "inbox_attention")
+        return {
+          entries: [
+            {
+              id: 91,
+              reference: ticket.reference,
+              title: ticket.title,
+              kind: "activity",
+              from_value: "",
+              to_value: activity.brief,
+              timestamp: at,
+              read: false,
+              editing_agent: agent,
+            },
+          ],
+          reviews: [],
+          reminders: [],
+        };
       return bridgeDefault(command, args as undefined);
     });
     const publisherMark = (element: Element) =>

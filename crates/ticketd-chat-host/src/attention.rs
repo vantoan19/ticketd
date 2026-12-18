@@ -18,6 +18,11 @@ use ticketd_core::{
 pub const QUIET_WINDOW: Duration = Duration::from_millis(1500);
 
 /// Highest first: a Chat shows only its top status.
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "ChatAttentionRank")
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rank {
@@ -43,6 +48,11 @@ impl Rank {
 
 /// A Chat's ranked status and the words its row's second line says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "ChatAttentionStatus")
+)]
 pub struct Status {
     pub rank: Rank,
     /// The last turn ended after the person last saw the Chat, or they marked it unread.
@@ -57,6 +67,7 @@ pub struct Status {
     /// Running monitors and long-running processes: a quiet count beside Done or Idle,
     /// never a reason to hold Done or to show Monitoring. Zero is omitted when serialised.
     #[serde(skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     pub quiet_tasks: usize,
     /// What a notification says in place of `line()`, when that is something else: a
     /// sub-agent's approval says its card's title, which names it and what it would do.

@@ -1,6 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { z } from "zod";
 import { invoke as bridge, structured } from "@/lib/api/bridge-failure";
+import type { DesktopSyncStatus as WireSyncStatus } from "@/lib/api/bindings/DesktopSyncStatus";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 /**
  * The desktop's contract with the core for Workspace sync through Google Drive.
@@ -151,7 +153,15 @@ const statusSchema = z.object({
     })
     .nullable(),
 });
-export type SyncStatus = z.infer<typeof statusSchema>;
+// The review list carries record conflicts. The shared Rust item also describes Attachments.
+type WireSyncItem = WireSyncStatus["needs_review"][number];
+type WireReviewItem = Omit<WireSyncItem, "kind"> & {
+  kind: Exclude<WireSyncItem["kind"], "attachment">;
+};
+export type SyncStatus = ValidatedWire<
+  typeof statusSchema,
+  Omit<WireSyncStatus, "needs_review"> & { needs_review: WireReviewItem[] }
+>;
 /** The storage a Workspace syncs with. */
 export type SyncProvider = SyncStatus["provider"];
 

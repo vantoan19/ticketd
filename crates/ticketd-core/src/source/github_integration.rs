@@ -1,5 +1,64 @@
 //! Device-local issue-import rules and account choices for the built-in integration.
 
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "github_legacy_accounts",
+        "device-local migration records for GitHub accounts",
+        Unchanged,
+    ),
+    Table::omitted(
+        "github_legacy_repository_rules",
+        "device-local GitHub import rules pending review",
+        Moves,
+    ),
+    Table::omitted(
+        "github_legacy_status",
+        "device-local GitHub refresh status before migration",
+        Unchanged,
+    ),
+    Table::omitted(
+        "github_legacy_ticket_bindings",
+        "device-local GitHub discovery affinity before migration",
+        Unchanged,
+    ),
+    Table::omitted(
+        "github_project_logins",
+        "device-local GitHub login choices for Projects",
+        Moves,
+    ),
+    Table::exported(
+        "github_publication_context",
+        "attempt_id, host, login, account_key, tracker_started_at",
+        Moves,
+    )
+    .legacy_export_order(52),
+    Table::omitted(
+        "github_repository_rules",
+        "device-local GitHub issue import rules",
+        Moves,
+    ),
+    Table::omitted(
+        "github_repository_status",
+        "device-local GitHub repository refresh scheduling and coverage",
+        Moves,
+    ),
+    Table::omitted(
+        "github_ticket_bindings",
+        "device-local GitHub ticket refresh bindings",
+        Moves,
+    ),
+    Table::omitted(
+        "github_tracked_status",
+        "device-local refresh status for GitHub tickets outside import rules",
+        Moves,
+    ),
+]);
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -8,7 +67,8 @@ use serde_json::{Value, json};
 
 use super::{
     ConfigValues, ConfiguredSource, ConnectionInfo, DiscoveryPreview, Engine, FieldIssue,
-    SavedSource, SourceError, SourceFailure, SourceRepositoryProject, github, stale_source,
+    SavedSource, SourceError, SourceFailure, SourceRepositoryProject,
+    configured_storage::GithubRefreshJob, github, stale_source,
 };
 use crate::{
     Error, Workspace, project_remote::normalize_project_remote, projects, read_scope, write_scope,
@@ -17,6 +77,7 @@ use crate::{
 pub const GITHUB_INTEGRATION: &str = "github";
 const PUBLIC_HOST: &str = "github.com";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubRepositoryRule {
     pub repository: String,
@@ -25,6 +86,7 @@ pub struct GithubRepositoryRule {
     pub labels: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubRepository {
     #[serde(flatten)]
@@ -36,12 +98,14 @@ pub struct GithubRepository {
     pub error: Option<SourceFailure>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubMigrationNotice {
     pub repository: String,
     pub message: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubReadiness {
@@ -51,6 +115,7 @@ pub enum GithubReadiness {
     Unavailable,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubHost {
     pub host: String,
@@ -65,6 +130,7 @@ impl GithubHost {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubProjectSite {
     pub project: SourceRepositoryProject,
@@ -72,6 +138,7 @@ pub struct GithubProjectSite {
     pub login: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GithubIntegration {
     pub id: &'static str,
@@ -537,6 +604,8 @@ fn carry_legacy_observations(
                           AND (covered OR (repository_count = 1 AND read_partitions IS NULL))
                           ORDER BY last_refreshed_at DESC, connection_id LIMIT 1)
          INSERT OR REPLACE INTO github_repository_status
+             (repository, last_attempt_at, last_refreshed_at, error_code, error_message,
+              failing_since, retry_after, partial_message, last_checked_tickets, read_partitions)
          SELECT ?2, a.last_attempt_at, s.last_refreshed_at, a.error_code, a.error_message,
                 a.failing_since, a.retry_after, a.partial_message,
                 CASE WHEN s.repository_count = 1 THEN s.last_checked_tickets
@@ -1122,42 +1191,6 @@ fn pending_legacy_failure(
     }))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum GithubRefreshJob<'a> {
-    Rule(&'a str),
-    Tracked(&'a str),
-    Legacy(&'a str),
-}
-
-impl<'a> GithubRefreshJob<'a> {
-    const RULE_PREFIX: &str = "github:";
-    const TRACKED_PREFIX: &str = "github-tracked:";
-    const LEGACY_PREFIX: &str = "github-legacy:";
-
-    pub(super) fn parse(id: &'a str) -> Option<Self> {
-        if let Some(repository) = id.strip_prefix(Self::RULE_PREFIX) {
-            Some(Self::Rule(repository))
-        } else if let Some(repository) = id.strip_prefix(Self::TRACKED_PREFIX) {
-            Some(Self::Tracked(repository))
-        } else {
-            id.strip_prefix(Self::LEGACY_PREFIX).map(Self::Legacy)
-        }
-    }
-
-    pub(super) fn id(self) -> String {
-        let (prefix, subject) = match self {
-            Self::Rule(repository) => (Self::RULE_PREFIX, repository),
-            Self::Tracked(repository) => (Self::TRACKED_PREFIX, repository),
-            Self::Legacy(connection) => (Self::LEGACY_PREFIX, connection),
-        };
-        format!("{prefix}{subject}")
-    }
-
-    pub(super) fn discover(self) -> bool {
-        matches!(self, Self::Rule(_))
-    }
-}
-
 pub(super) fn repository_for_partition(partition: &str) -> String {
     partition
         .strip_prefix('@')
@@ -1447,18 +1480,27 @@ pub(super) fn retain_device_settings(
     restored: &Connection,
     current: &Connection,
 ) -> Result<(), Error> {
+    let hold_order = super::configured_storage::has_hold_order(current)?;
     for (select, copy) in [
         (
             "SELECT * FROM github_repository_rules",
             "INSERT INTO github_repository_rules VALUES (?1,?2,?3,?4,?5,?6)",
         ),
         (
-            "SELECT * FROM github_repository_status",
-            "INSERT INTO github_repository_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            if hold_order {
+                "SELECT * FROM github_repository_status"
+            } else {
+                "SELECT *, NULL FROM github_repository_status"
+            },
+            "INSERT INTO github_repository_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         ),
         (
-            "SELECT * FROM github_tracked_status",
-            "INSERT INTO github_tracked_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            if hold_order {
+                "SELECT * FROM github_tracked_status"
+            } else {
+                "SELECT *, NULL FROM github_tracked_status"
+            },
+            "INSERT INTO github_tracked_status VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         ),
         (
             "SELECT * FROM github_legacy_accounts",

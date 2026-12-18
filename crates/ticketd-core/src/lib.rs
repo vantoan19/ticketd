@@ -123,6 +123,8 @@ pub use sync_files::{MissingTarget, SyncKind, SyncPart, SyncPartKind, SyncRecord
 mod hydrate;
 mod read_scope;
 mod session;
+mod workspace_lock;
+mod workspace_storage;
 pub use session::{WorkspaceGuard, WorkspaceSession};
 mod tag_filters;
 pub use tag_filters::LibraryTagFilter;
@@ -164,7 +166,7 @@ mod history;
 mod readiness;
 pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
-pub use inbox::{AttentionEntry, InboxAttention, InboxEntry, ReminderState, ReviewState};
+pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewState};
 mod activities;
 mod attachment_browse;
 pub use attachment_browse::{AttachmentBrowseCounts, AttachmentBrowseSort, AttachmentBrowseType};
@@ -201,13 +203,13 @@ pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};
 pub mod drive;
 mod embedded_attachments;
-pub mod s3;
 pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftRetention};
 pub use attachments::{
     Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
     DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
     TicketFile,
 };
+pub use ticketd_s3 as s3;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
@@ -249,16 +251,17 @@ pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
 };
 pub use chats::{
-    AGENT_CHANGES_RECORD_NAME, BACKGROUND_TASK_OUTPUT_LIMIT, BACKGROUND_TASK_TEXT_LIMIT,
-    BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper, CHAT_AGENT_CHANGES_LIMIT,
-    CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT,
-    CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment,
-    ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask, ChatCatchUp, ChatChange,
-    ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
-    ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch, ChatGuidePreview,
-    ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding, ChatInstructionProject,
-    ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind,
-    ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
+    AGENT_CHANGES_RECORD_NAME, AppliedChatObservations, BACKGROUND_TASK_OUTPUT_LIMIT,
+    BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper,
+    CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE,
+    CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange,
+    ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
+    ChatBackgroundTaskRuns, ChatCatchUp, ChatChange, ChatContextRecord, ChatCreationReplay,
+    ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff,
+    ChatFileDiffKind, ChatFilePatch, ChatGuidePreview, ChatHistoryPage, ChatInputChange,
+    ChatInputReceipt, ChatInputStanding, ChatInstructionProject, ChatInteraction,
+    ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkScope,
+    ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
     ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch,
     ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit, ChatReceiptReader,
     ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin, ChatSnapshot,
@@ -283,7 +286,7 @@ pub use readiness::Readiness;
 mod format;
 pub use format::FORMAT_VERSION;
 #[cfg(feature = "test-schema")]
-pub use format::create_workspace_at_format_version;
+pub use workspace_storage::create_workspace_at_format_version;
 
 /// What to add to "ticket ... was not found" when the text cannot be a reference.
 /// Identifiers (UUIDs) are left alone: the mistake there is not the format.
@@ -698,6 +701,8 @@ pub enum Error {
         "workspace schema version {0} is newer than this application supports; update ticketd to open it"
     )]
     NewerSchema(i64),
+    #[error("workspace uses unknown migration {0:?}; update ticketd to open it")]
+    UnknownWorkspaceMigration(String),
     #[error(
         "refusing to migrate default workspace {} from format version {current_version} to {target_version} in a development build; set TICKETD_TEST_WORKSPACE to a disposable workspace file, or set TICKETD_ALLOW_DEV_MIGRATION=1 to migrate it",
         workspace.display()
@@ -709,6 +714,7 @@ pub enum Error {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
     pub id: String,
@@ -719,6 +725,7 @@ pub struct Ticket {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Device-local identity of the latest status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_history_number: Option<i64>,
@@ -754,34 +761,41 @@ pub struct Ticket {
     pub children: Vec<hierarchy::RelatedTicket>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TicketPatch {
     pub title: Option<String>,
     pub body: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The title the editor last loaded or saved. When set, a title change is
     /// rejected with `TicketChanged` if the stored title has moved on, so an
     /// editor never overwrites someone else's edit. Omitted by the CLI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_title: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The body the editor last loaded or saved; guards a body change like `expected_title`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_body: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The status a person acted on. Check it in the write transaction so a
     /// decision can never overwrite a different status set elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_status: Option<Status>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The status change a decision or Undo applies to, checked in the same
     /// transaction. Zero expects a ticket with no recorded status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_status_history_number: Option<i64>,
     pub status: Option<Status>,
     pub editing_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_project_patch"
     )]
     pub project_id: Option<Option<String>>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1002,6 +1016,7 @@ impl<'a> OpenOptions<'a> {
 
 pub struct Workspace {
     connection: Connection,
+    chat_write_budget: Option<write_scope::ChatWriteBudget>,
     _lock: std::fs::File,
 }
 
@@ -1034,7 +1049,7 @@ impl Workspace {
             return WorkspaceUpgradeCheck::None;
         }
         let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let lock_path = backup::lock_path(&resolved);
+        let lock_path = workspace_lock::lock_path(&resolved);
         if lock_path.exists()
             && let Ok(lock) = std::fs::OpenOptions::new()
                 .read(true)
@@ -1278,7 +1293,7 @@ impl Workspace {
         // let go (ADR 0016).
         let mut release: Option<session::ReleaseRequest> = None;
         loop {
-            let lock = backup::lock_file(path)?;
+            let lock = workspace_lock::lock_file(path)?;
             if let Err(error) = FileExt::try_lock_shared(&lock) {
                 if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                     return Err(error.into());
@@ -1300,7 +1315,7 @@ impl Workspace {
             }
             if restore::pending(path) {
                 drop(lock);
-                let recovery_lock = backup::lock_file(path)?;
+                let recovery_lock = workspace_lock::lock_file(path)?;
                 if let Err(error) = FileExt::try_lock_exclusive(&recovery_lock) {
                     if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                         return Err(error.into());
@@ -1326,7 +1341,7 @@ impl Workspace {
             {
                 return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
             }
-            session::configure(&connection)?;
+            crate::workspace_storage::configure(&connection)?;
             let version: i64 =
                 connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
             let legacy: bool = connection.query_row(
@@ -1336,27 +1351,27 @@ impl Workspace {
             if legacy {
                 return Err(Error::LegacyEffortWorkspace);
             }
-            if version > FORMAT_VERSION {
-                return Err(Error::NewerSchema(version));
-            }
-            if version > 0 && version < FORMAT_VERSION {
+            let needs_upgrade =
+                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
+            if version > 0 && needs_upgrade {
                 migration_guard.check(path, version)?;
                 trace.note_upgrade_needed(version);
                 tell(UpgradeState::NeedsUpgrade);
             }
-            if version == FORMAT_VERSION {
+            if !needs_upgrade {
                 connection.pragma_update(None, "foreign_keys", "ON")?;
                 if last.get().is_some() {
                     tell(UpgradeState::Done);
                 }
                 return Ok(Self {
                     connection,
+                    chat_write_budget: None,
                     _lock: lock,
                 });
             }
             drop(connection);
             drop(lock);
-            let lock = backup::lock_file(path)?;
+            let lock = workspace_lock::lock_file(path)?;
             if let Err(error) = FileExt::try_lock_exclusive(&lock) {
                 if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                     return Err(error.into());
@@ -1373,7 +1388,7 @@ impl Workspace {
             trace.finish_exclusive_wait();
             release = None;
             let mut connection = Connection::open_with_flags(path, flags)?;
-            session::configure(&connection)?;
+            crate::workspace_storage::configure(&connection)?;
             let version: i64 =
                 connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
             let legacy: bool = connection.query_row(
@@ -1383,15 +1398,14 @@ impl Workspace {
             if legacy {
                 return Err(Error::LegacyEffortWorkspace);
             }
-            if version > FORMAT_VERSION {
-                return Err(Error::NewerSchema(version));
-            }
+            let needs_upgrade =
+                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
             if version == 0 && format::is_empty_database(&connection)? {
                 trace.initialized = true;
                 drop(connection);
                 session::remove_wal_files(path)?;
-                format::clone_empty_workspace(path, flags)?;
-            } else if version < FORMAT_VERSION {
+                crate::workspace_storage::clone_empty_workspace(path, flags)?;
+            } else if needs_upgrade {
                 if version > 0 {
                     migration_guard.check(path, version)?;
                     trace.note_upgrade_needed(version);
@@ -1419,7 +1433,7 @@ impl Workspace {
                 } else {
                     trace.initialized = true;
                 }
-                let result = format::migrate(&mut connection, version);
+                let result = crate::workspace_storage::SCHEMA.migrate(&mut connection, version);
                 if let Err(source) = result {
                     return Err(match backup {
                         Some(backup) => Error::Migration {

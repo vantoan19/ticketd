@@ -26,16 +26,16 @@ use fs2::FileExt;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::{Error, OPEN_WORKSPACES_WAIT, Workspace, backup, document_links};
+use crate::{
+    Error, OPEN_WORKSPACES_WAIT, Workspace,
+    workspace_lock::{lock_file, resolve},
+};
 
 pub(crate) const WORKSPACE_BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Connection setup shared by every connection the core opens: the Workspace's own
 /// opens, and the raw ones that read or write backups and snapshots.
 pub(crate) fn configure(connection: &Connection) -> Result<(), Error> {
-    document_links::register_heading_function(connection)?;
-    crate::attachment_browse::register_attachment_type(connection)?;
-    crate::chats::register_receipt_timestamp(connection)?;
     connection.busy_timeout(WORKSPACE_BUSY_TIMEOUT)?;
     // Room for every statement hydrating a ticket at once (the default is 16),
     // so a list does not evict and re-prepare them per ticket.
@@ -89,7 +89,7 @@ pub(crate) struct ReleaseRequest(PathBuf);
 
 impl ReleaseRequest {
     pub(crate) fn new(workspace: &Path) -> Result<Self, Error> {
-        let marker = sibling(&backup::resolve(workspace)?, ".release-requested");
+        let marker = sibling(&resolve(workspace)?, ".release-requested");
         fs::write(&marker, b"")?;
         Ok(Self(marker))
     }
@@ -117,7 +117,7 @@ pub(crate) fn release_requested(workspace: &Path) -> bool {
 /// The exclusive lock on the Workspace at `workspace`, for a restore. While it is held
 /// elsewhere, a release request asks warm sessions to let go, for up to `wait`.
 pub(crate) fn lock_exclusive(workspace: &Path, wait: Duration) -> Result<File, Error> {
-    let lock = backup::lock_file(workspace)?;
+    let lock = lock_file(workspace)?;
     let deadline = Instant::now() + wait;
     let mut request = None;
     loop {
@@ -129,7 +129,7 @@ pub(crate) fn lock_exclusive(workspace: &Path, wait: Duration) -> Result<File, E
                 }
                 if request.is_none() {
                     request = Some(ReleaseRequest::new(workspace)?);
-                    WorkspaceSession::release_here(&backup::resolve(workspace)?);
+                    WorkspaceSession::release_here(&resolve(workspace)?);
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
@@ -461,9 +461,9 @@ pub struct WorkspaceGuard {
 }
 
 impl WorkspaceGuard {
-    pub fn chat_receipt_reader(&self) -> crate::ChatReceiptReader {
+    pub(crate) fn workspace_path(&self) -> &Path {
         match &self.warm {
-            Some(warm) => crate::ChatReceiptReader(warm.path.clone()),
+            Some(warm) => &warm.path,
             None => unreachable!("a guard is handed out only with its Workspace"),
         }
     }

@@ -15,7 +15,8 @@ use ticketd_core::{
 };
 use tokio::sync::watch;
 
-use crate::{SourceFailure, SourceRegistry, open_workspace, source_task};
+use crate::open_workspace;
+use crate::source_commands::{SourceFailure, SourceRegistry, source_task};
 
 #[derive(Clone, Default)]
 pub(crate) struct GithubReadinessChecks(
@@ -389,3 +390,15 @@ mod tests {
         assert_eq!(forced.hosts, snapshot.hosts);
     }
 }
+
+command_family![
+    get_github_repositories,
+    get_github_readiness,
+    get_github_host_readiness,
+    preview_github_repository,
+    save_github_repository,
+    remove_github_repository,
+    set_github_project_login,
+    start_github_sign_in,
+    cancel_github_sign_in,
+];
