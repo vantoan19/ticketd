@@ -50,6 +50,7 @@ mod source_commands;
 mod sync_commands;
 mod sync_scheduler;
 mod tag_group_organizing_commands;
+mod terminal;
 mod ticket_agents;
 mod ticket_commands;
 mod ticket_credit;
@@ -527,6 +528,19 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
+            terminal::settings::start(app.handle());
+            let terminal_app = app.handle().clone();
+            tauri::Manager::manage(
+                app,
+                std::sync::Arc::new(terminal::TerminalRegistry::new(
+                    std::sync::Arc::new(open_workspace),
+                    std::sync::Arc::new(move || {
+                        terminal::settings::current(&terminal_app)
+                            .default_folder
+                            .map(std::path::PathBuf::from)
+                    }),
+                )),
+            );
             quick_capture_prefs::start(app.handle());
             screen_capture::start(app.handle());
             quick_capture::start(app.handle());
@@ -632,6 +646,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 sources.shutdown();
             }
             app.state::<html_preview::PreviewHost>().shutdown();
+            terminal::shutdown(app);
             chat_commands::shutdown(app);
             updates::install_on_quit(app);
             drop(logs);
