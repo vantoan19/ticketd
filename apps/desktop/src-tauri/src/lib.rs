@@ -8,6 +8,8 @@ mod attachment_media;
 mod automation_commands;
 mod automation_runner;
 mod background_task_output;
+mod browser;
+mod browser_commands;
 #[cfg(target_os = "linux")]
 mod chat_clipboard;
 mod chat_commands;
@@ -100,7 +102,19 @@ impl BridgeFailure {
         Self::coded("failed", message.into())
     }
 
-    fn coded(code: &'static str, message: String) -> Self {
+    pub(crate) fn unsupported(message: &str) -> Self {
+        Self::coded("unsupported", message.into())
+    }
+
+    pub(crate) fn rejected(message: impl Into<String>) -> Self {
+        Self::coded("rejected", message.into())
+    }
+
+    pub(crate) fn not_found(message: &str) -> Self {
+        Self::coded("not_found", message.into())
+    }
+
+    pub(crate) fn coded(code: &'static str, message: String) -> Self {
         Self {
             code,
             index: None,
@@ -108,6 +122,49 @@ impl BridgeFailure {
             safety_backup: None,
             message,
         }
+    }
+}
+
+pub(crate) fn attachment_media_allows_webview(label: &str) -> bool {
+    label == "main"
+}
+
+/// Identifying owner for per-object desktop features (embedded Browser tabs and Terminals).
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MainObjectOwner {
+    Chat { id: String },
+    Ticket { id: String },
+    Plan { id: String },
+}
+
+impl MainObjectOwner {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } => id,
+        }
+    }
+
+    pub(crate) fn kind_str(&self) -> &'static str {
+        match self {
+            Self::Chat { .. } => "chat",
+            Self::Ticket { .. } => "ticket",
+            Self::Plan { .. } => "plan",
+        }
+    }
+
+    pub(crate) fn key(&self) -> String {
+        format!("{}:{}", self.kind_str(), self.id())
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), BridgeFailure> {
+        if self.id().trim().is_empty() {
+            return Err(BridgeFailure::rejected(
+                "Main object owner id cannot be empty.",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -421,13 +478,14 @@ pub fn run() -> Result<(), tauri::Error> {
         .register_asynchronous_uri_scheme_protocol(
             "attachment-media",
             |context, request, responder| {
-                if context.webview_label() != "main" {
+                if !attachment_media_allows_webview(context.webview_label()) {
                     responder.respond(attachment_media::denied(tauri::http::StatusCode::FORBIDDEN));
                     return;
                 }
                 attachment_media::handle(request, responder);
             },
         )
+        .manage(browser::BrowserManager::default())
         .manage(html_preview::PreviewHost::default())
         .manage::<OpenWorkspace>(Box::new(open_workspace))
         .manage(drive_commands::DrivePickerOperations::default())
@@ -573,6 +631,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .on_window_event(|window, event| {
             use tauri::Manager;
 
+            browser::on_window_event(window.app_handle(), window.label(), event);
             chat_drop::notify(window, event);
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
                 pull_request_refresh::clear_foreground(window.app_handle());
@@ -647,6 +706,7 @@ pub fn run() -> Result<(), tauri::Error> {
             }
             app.state::<html_preview::PreviewHost>().shutdown();
             terminal::shutdown(app);
+            browser::shutdown(app);
             chat_commands::shutdown(app);
             updates::install_on_quit(app);
             drop(logs);

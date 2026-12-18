@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use tauri::{async_runtime, ipc::Invoke};
 
-pub(super) type CommandFamily<R = tauri::Wry> =
+pub(crate) type CommandFamily<R = tauri::Wry> =
     (&'static [(&'static str, bool)], fn(Invoke<R>) -> bool);
 
 macro_rules! command_family {
@@ -19,20 +19,22 @@ macro_rules! command_family {
 }
 
 use crate::{
-    agent_skills, attachment_commands, automation_commands, chat_commands, chat_drop, cli_status,
-    codex_install_commands, codex_sign_in_commands, diagnostics_commands, document_commands,
-    drive_commands, github_commands, graph_commands, html_preview, inbox_commands,
-    instruction_commands, notification_permission, plan_commands, plan_record_commands,
-    project_commands, pull_request_refresh, quick_capture, quick_capture_prefs, restore_points,
-    review_commands, s3_commands, screen_capture, source_commands, sync_commands,
-    tag_group_organizing_commands, terminal, ticket_commands, ticket_record_commands, updates,
-    upgrade_progress, webview_report, workspace_commands, worktree_storage_commands,
+    agent_skills, attachment_commands, automation_commands, browser_commands, chat_commands,
+    chat_drop, cli_status, codex_install_commands, codex_sign_in_commands, diagnostics_commands,
+    document_commands, drive_commands, github_commands, graph_commands, html_preview,
+    inbox_commands, instruction_commands, notification_permission, plan_commands,
+    plan_record_commands, project_commands, pull_request_refresh, quick_capture,
+    quick_capture_prefs, restore_points, review_commands, s3_commands, screen_capture,
+    source_commands, sync_commands, tag_group_organizing_commands, terminal, ticket_commands,
+    ticket_record_commands, updates, upgrade_progress, webview_report, workspace_commands,
+    worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
     agent_skills::COMMAND_FAMILY,
     attachment_commands::COMMAND_FAMILY,
     automation_commands::COMMAND_FAMILY,
+    browser_commands::COMMAND_FAMILY,
     chat_commands::COMMAND_FAMILY,
     chat_drop::COMMAND_FAMILY,
     cli_status::COMMAND_FAMILY,
@@ -86,7 +88,11 @@ pub(super) fn blocking<T: Send + 'static>(
     }
 }
 
-fn dispatch<R: tauri::Runtime>(
+pub(crate) fn is_trusted_ipc_webview(label: &str) -> bool {
+    matches!(label, "main" | "quick-capture")
+}
+
+pub(crate) fn dispatch<R: tauri::Runtime>(
     families: &'static [CommandFamily<R>],
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     let handlers: HashMap<_, _> = families
@@ -97,23 +103,31 @@ fn dispatch<R: tauri::Runtime>(
                 .map(move |&(name, blocking)| (name, (*handle, blocking)))
         })
         .collect();
-    move |invoke| match handlers.get_key_value(invoke.message.command()) {
-        Some((&name, &(handle, true))) => {
-            // Decode arguments and resolve the response with the ordinary synchronous
-            // wrapper, on the blocking pool. Borrowed Tauri state never crosses an await.
-            let resolver = invoke.resolver.clone();
-            let work = blocking(move || handle(invoke));
-            async_runtime::spawn(async move {
-                match work.await {
-                    Ok(true) => {}
-                    Ok(false) => resolver.reject(format!("Command {name} not found")),
-                    Err(error) => resolver.reject(crate::BridgeFailure::from(error)),
-                }
-            });
-            true
+    move |invoke| {
+        if !is_trusted_ipc_webview(invoke.message.webview().label()) {
+            invoke
+                .resolver
+                .reject("IPC commands are disabled for isolated webviews.");
+            return true;
         }
-        Some((_, &(handle, false))) => handle(invoke),
-        None => false,
+        match handlers.get_key_value(invoke.message.command()) {
+            Some((&name, &(handle, true))) => {
+                // Decode arguments and resolve the response with the ordinary synchronous
+                // wrapper, on the blocking pool. Borrowed Tauri state never crosses an await.
+                let resolver = invoke.resolver.clone();
+                let work = blocking(move || handle(invoke));
+                async_runtime::spawn(async move {
+                    match work.await {
+                        Ok(true) => {}
+                        Ok(false) => resolver.reject(format!("Command {name} not found")),
+                        Err(error) => resolver.reject(crate::BridgeFailure::from(error)),
+                    }
+                });
+                true
+            }
+            Some((_, &(handle, false))) => handle(invoke),
+            None => false,
+        }
     }
 }
 

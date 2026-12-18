@@ -1,0 +1,1502 @@
+//! Isolated child-webview host and lifecycle management for the embedded Browser.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, WindowEvent,
+};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::BridgeFailure;
+use crate::html_preview::PreviewHost;
+
+use super::policy::{
+    BrowserPermissionKind, DownloadDecision, DownloadNoticeState, DownloadNoticeStatus,
+    PermissionDecision, PopupDecision, PopupRequest, TabNoticeState, browser_supported,
+    classify_permission, classify_popup, decide_download, format_readonly_address,
+    normalize_address_input, sanitize_url_for_log, validate_browser_url,
+};
+
+pub(crate) const BROWSER_EVENT: &str = "ticketd://browser-event";
+pub(crate) const BROWSER_TAB_LABEL_PREFIX: &str = "browser-tab-";
+pub(crate) const BROWSER_SIGNIN_LABEL_PREFIX: &str = "browser-signin-";
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const BROWSER_CLEAR_TMP_PREFIX: &str = "browser-clear-tmp-";
+
+/// Fixed non-main WKWebsiteDataStore identifier (UUID v4 bytes) so all Browser tabs and
+/// sign-in pop-ups share cookies/sessions across owners while staying isolated from `main`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const BROWSER_DATA_STORE_ID: [u8; 16] = [
+    0x9f, 0x3b, 0x7c, 0x12, 0x4e, 0x6a, 0x4d, 0x81, 0x9b, 0x2c, 0x51, 0x7f, 0x0a, 0x4d, 0x83, 0x19,
+];
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) const WINDOWS_BROWSER_DATA_DIR_NAME: &str = "browser-webview-data";
+
+pub use crate::MainObjectOwner;
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl BrowserBounds {
+    pub(crate) fn validate(self) -> Result<Self, BridgeFailure> {
+        if !self.x.is_finite()
+            || !self.y.is_finite()
+            || !self.width.is_finite()
+            || !self.height.is_finite()
+            || self.width < 0.0
+            || self.height < 0.0
+        {
+            return Err(BridgeFailure::rejected(
+                "Browser bounds must be finite and non-negative.",
+            ));
+        }
+        Ok(self)
+    }
+
+    fn effective_size(self) -> (f64, f64) {
+        (self.width.max(1.0), self.height.max(1.0))
+    }
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserTabInfo {
+    pub tab_id: String,
+    pub webview_label: String,
+    pub owner: MainObjectOwner,
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    pub visible: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum BrowserScreenshotResult {
+    #[serde(rename_all = "camelCase")]
+    Captured {
+        data_url: String,
+        width: u32,
+        height: u32,
+    },
+    PermissionDenied,
+    Unsupported,
+    Unavailable {
+        message: String,
+    },
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum BrowserEvent {
+    #[serde(rename_all = "camelCase")]
+    NavigationState {
+        tab_id: String,
+        owner: MainObjectOwner,
+        url: String,
+        loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    TitleChanged {
+        tab_id: String,
+        owner: MainObjectOwner,
+        title: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    LoadFailed {
+        tab_id: String,
+        owner: MainObjectOwner,
+        url: String,
+        message: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    PopupTabRequested {
+        source_tab_id: String,
+        owner: MainObjectOwner,
+        url: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    PopupBlocked {
+        tab_id: String,
+        owner: MainObjectOwner,
+        url: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SignInWindowOpened {
+        window_label: String,
+        source_tab_id: String,
+        owner: MainObjectOwner,
+        url: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SignInWindowClosed {
+        window_label: String,
+        source_tab_id: String,
+        owner: MainObjectOwner,
+    },
+    #[serde(rename_all = "camelCase")]
+    DownloadNotice {
+        tab_id: String,
+        owner: MainObjectOwner,
+        filename: String,
+        path: String,
+        status: DownloadNoticeStatus,
+    },
+    #[serde(rename_all = "camelCase")]
+    PermissionDenied {
+        tab_id: String,
+        owner: MainObjectOwner,
+        permission: BrowserPermissionKind,
+        offer_external: bool,
+        url: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    NoticesCleared {
+        tab_id: String,
+        owner: MainObjectOwner,
+    },
+    BrowsingDataCleared,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NavigationHistory {
+    entries: Vec<String>,
+    index: usize,
+}
+
+impl NavigationHistory {
+    pub(crate) fn new(initial_url: String) -> Self {
+        Self {
+            entries: vec![initial_url],
+            index: 0,
+        }
+    }
+
+    pub(crate) fn current(&self) -> Option<&str> {
+        self.entries.get(self.index).map(String::as_str)
+    }
+
+    pub(crate) fn record_visit(&mut self, url: &str) {
+        if self.current() == Some(url) {
+            return;
+        }
+        if self.index > 0 && self.entries.get(self.index - 1).map(String::as_str) == Some(url) {
+            self.index -= 1;
+            return;
+        }
+        if self
+            .entries
+            .get(self.index + 1)
+            .is_some_and(|next| next == url)
+        {
+            self.index += 1;
+            return;
+        }
+        self.entries.truncate(self.index + 1);
+        self.entries.push(url.to_owned());
+        self.index = self.entries.len().saturating_sub(1);
+    }
+
+    pub(crate) fn can_go_back(&self) -> bool {
+        self.index > 0
+    }
+
+    pub(crate) fn can_go_forward(&self) -> bool {
+        self.index + 1 < self.entries.len()
+    }
+}
+
+#[derive(Clone)]
+struct BrowserTabRecord {
+    tab_id: String,
+    webview_label: String,
+    owner: MainObjectOwner,
+    url: String,
+    title: String,
+    loading: bool,
+    visible: bool,
+    bounds: BrowserBounds,
+    history: NavigationHistory,
+    notices: TabNoticeState,
+    webview: Webview,
+}
+
+impl BrowserTabRecord {
+    fn info(&self) -> BrowserTabInfo {
+        BrowserTabInfo {
+            tab_id: self.tab_id.clone(),
+            webview_label: self.webview_label.clone(),
+            owner: self.owner.clone(),
+            url: self.url.clone(),
+            title: self.title.clone(),
+            loading: self.loading,
+            visible: self.visible,
+            can_go_back: self.history.can_go_back(),
+            can_go_forward: self.history.can_go_forward(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct SignInWindowRecord {
+    window_label: String,
+    source_tab_id: String,
+    owner: MainObjectOwner,
+}
+
+#[derive(Default)]
+struct BrowserRegistry {
+    tabs: HashMap<String, BrowserTabRecord>,
+    signin_windows: HashMap<String, SignInWindowRecord>,
+    closed: bool,
+}
+
+/// Pure in-memory ownership index used by manager state and unit tests without OS webviews.
+#[derive(Default)]
+pub(crate) struct BrowserOwnershipIndex {
+    tabs: HashMap<String, MainObjectOwner>,
+    signin_windows: HashMap<String, MainObjectOwner>,
+}
+
+impl BrowserOwnershipIndex {
+    pub(crate) fn register_tab(&mut self, tab_id: &str, owner: MainObjectOwner) {
+        self.tabs.insert(tab_id.to_owned(), owner);
+    }
+
+    pub(crate) fn register_signin(&mut self, label: &str, owner: MainObjectOwner) {
+        self.signin_windows.insert(label.to_owned(), owner);
+    }
+
+    pub(crate) fn remove_tab(&mut self, tab_id: &str) -> bool {
+        self.tabs.remove(tab_id).is_some()
+    }
+
+    pub(crate) fn remove_signin(&mut self, label: &str) -> bool {
+        self.signin_windows.remove(label).is_some()
+    }
+
+    pub(crate) fn close_owner(&mut self, owner: &MainObjectOwner) -> (Vec<String>, Vec<String>) {
+        let owner_key = owner.key();
+        let tabs: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|(_, entry_owner)| entry_owner.key() == owner_key)
+            .map(|(tab_id, _)| tab_id.clone())
+            .collect();
+        for tab_id in &tabs {
+            self.tabs.remove(tab_id);
+        }
+
+        let signins: Vec<String> = self
+            .signin_windows
+            .iter()
+            .filter(|(_, entry_owner)| entry_owner.key() == owner_key)
+            .map(|(label, _)| label.clone())
+            .collect();
+        for label in &signins {
+            self.signin_windows.remove(label);
+        }
+
+        (tabs, signins)
+    }
+
+    pub(crate) fn clear_all(&mut self) -> (Vec<String>, Vec<String>) {
+        let tabs = self.tabs.keys().cloned().collect();
+        let signins = self.signin_windows.keys().cloned().collect();
+        self.tabs.clear();
+        self.signin_windows.clear();
+        (tabs, signins)
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct BrowserManager {
+    inner: Arc<BrowserManagerInner>,
+}
+
+struct BrowserManagerInner {
+    registry: Mutex<BrowserRegistry>,
+    ownership: Mutex<BrowserOwnershipIndex>,
+    next_id: AtomicU64,
+}
+
+impl Default for BrowserManagerInner {
+    fn default() -> Self {
+        Self {
+            registry: Mutex::new(BrowserRegistry::default()),
+            ownership: Mutex::new(BrowserOwnershipIndex::default()),
+            next_id: AtomicU64::new(1),
+        }
+    }
+}
+
+pub(crate) fn tab_webview_label(tab_id: &str) -> Result<String, BridgeFailure> {
+    if tab_id.is_empty()
+        || tab_id.len() > 96
+        || !tab_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(BridgeFailure::rejected(
+            "Browser tab ID must use 1 to 96 ASCII letters, digits, '-' or '_'.",
+        ));
+    }
+    Ok(format!("{BROWSER_TAB_LABEL_PREFIX}{tab_id}"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_browser_data_dir(app_local_data_dir: &Path) -> PathBuf {
+    app_local_data_dir.join(WINDOWS_BROWSER_DATA_DIR_NAME)
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_browser_data_dir(app: &AppHandle) -> Result<PathBuf, BridgeFailure> {
+    let base = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| BridgeFailure::plain("Could not resolve local app data folder."))?;
+    Ok(windows_browser_data_dir(&base))
+}
+
+fn emit_browser_event(app: &AppHandle, event: BrowserEvent) {
+    if let Err(error) = app.emit_to("main", BROWSER_EVENT, &event) {
+        tracing::warn!(%error, "could not emit browser event");
+    }
+}
+
+fn ensure_supported() -> Result<(), BridgeFailure> {
+    if !browser_supported() {
+        return Err(BridgeFailure::unsupported(
+            "Embedded Browser tabs are available on macOS and Windows.",
+        ));
+    }
+    Ok(())
+}
+
+fn is_browser_navigation_allowed(
+    app: &AppHandle,
+    url: &tauri::Url,
+    allow_about_blank: bool,
+) -> bool {
+    if allow_about_blank && url.as_str() == "about:blank" {
+        return true;
+    }
+    if validate_browser_url(url.as_str()).is_err() {
+        return false;
+    }
+    !app.state::<PreviewHost>().recognizes_origin(url)
+}
+
+fn configure_browser_data_store(
+    app: &AppHandle,
+    builder: tauri::webview::WebviewBuilder<tauri::Wry>,
+) -> Result<tauri::webview::WebviewBuilder<tauri::Wry>, BridgeFailure> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        Ok(builder.data_store_identifier(BROWSER_DATA_STORE_ID))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let dir = resolve_browser_data_dir(app)?;
+        Ok(builder.data_directory(dir))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = app;
+        Ok(builder)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn configure_signin_window_data_dir(
+    app: &AppHandle,
+    builder: tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+) -> Result<tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>, BridgeFailure> {
+    let dir = resolve_browser_data_dir(app)?;
+    Ok(builder.data_directory(dir))
+}
+
+impl BrowserManager {
+    fn lock_registry(&self) -> std::sync::MutexGuard<'_, BrowserRegistry> {
+        self.inner
+            .registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_ownership(&self) -> std::sync::MutexGuard<'_, BrowserOwnershipIndex> {
+        self.inner
+            .ownership
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn next_sequence(&self) -> u64 {
+        self.inner.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub(crate) fn open_tab(
+        &self,
+        app: &AppHandle,
+        owner: MainObjectOwner,
+        tab_id: String,
+        raw_url: String,
+        bounds: BrowserBounds,
+        visible: bool,
+    ) -> Result<BrowserTabInfo, BridgeFailure> {
+        ensure_supported()?;
+        owner.validate()?;
+        let bounds = bounds.validate()?;
+        let label = tab_webview_label(&tab_id)?;
+        let parsed_url = normalize_address_input(&raw_url)
+            .map_err(|err| BridgeFailure::rejected(err.to_string()))?;
+
+        {
+            let registry = self.lock_registry();
+            if registry.closed {
+                return Err(BridgeFailure::plain("Browser host is shutting down."));
+            }
+            if registry.tabs.contains_key(&tab_id) {
+                return Err(BridgeFailure::coded(
+                    "conflict",
+                    "A Browser tab with that ID already exists.".to_owned(),
+                ));
+            }
+        }
+
+        let main_window = app
+            .get_window("main")
+            .ok_or_else(|| BridgeFailure::not_found("Main window is unavailable."))?;
+
+        let (eff_width, eff_height) = bounds.effective_size();
+        let builder =
+            tauri::webview::WebviewBuilder::new(&label, WebviewUrl::External(parsed_url.clone()))
+                .focused(false)
+                .zoom_hotkeys_enabled(true);
+        let builder = configure_browser_data_store(app, builder)?;
+        let builder = self.attach_tab_handlers(app.clone(), owner.clone(), tab_id.clone(), builder);
+
+        let webview = main_window
+            .add_child(
+                builder,
+                LogicalPosition::new(bounds.x, bounds.y),
+                LogicalSize::new(eff_width, eff_height),
+            )
+            .map_err(|error| {
+                BridgeFailure::plain(&format!("Could not create Browser view: {error}"))
+            })?;
+
+        if !visible && let Err(error) = webview.hide() {
+            tracing::warn!(%tab_id, %error, "could not hide newly created browser tab");
+        }
+
+        let url_string = parsed_url.to_string();
+        let record = BrowserTabRecord {
+            tab_id: tab_id.clone(),
+            webview_label: label,
+            owner: owner.clone(),
+            url: url_string.clone(),
+            title: String::new(),
+            loading: true,
+            visible,
+            bounds,
+            history: NavigationHistory::new(url_string),
+            notices: TabNoticeState::default(),
+            webview,
+        };
+        let info = record.info();
+
+        {
+            let mut registry = self.lock_registry();
+            if registry.closed {
+                let _ = record.webview.close();
+                return Err(BridgeFailure::plain("Browser host is shutting down."));
+            }
+            registry.tabs.insert(tab_id.clone(), record);
+        }
+        self.lock_ownership().register_tab(&tab_id, owner.clone());
+
+        tracing::info!(
+            tab_id = %tab_id,
+            owner_kind = owner.kind_str(),
+            origin = %sanitize_url_for_log(&parsed_url),
+            "opened embedded browser tab"
+        );
+        Ok(info)
+    }
+
+    fn attach_tab_handlers(
+        &self,
+        app: AppHandle,
+        owner: MainObjectOwner,
+        tab_id: String,
+        builder: tauri::webview::WebviewBuilder<tauri::Wry>,
+    ) -> tauri::webview::WebviewBuilder<tauri::Wry> {
+        let nav_app = app.clone();
+        let nav_owner = owner.clone();
+        let nav_tab_id = tab_id.clone();
+
+        let load_app = app.clone();
+        let load_owner = owner.clone();
+        let load_tab_id = tab_id.clone();
+
+        let title_app = app.clone();
+        let title_owner = owner.clone();
+        let title_tab_id = tab_id.clone();
+
+        let popup_app = app.clone();
+        let popup_owner = owner.clone();
+        let popup_tab_id = tab_id.clone();
+
+        let download_app = app.clone();
+        let download_owner = owner.clone();
+        let download_tab_id = tab_id.clone();
+
+        let perm_app = app;
+        let perm_owner = owner;
+        let perm_tab_id = tab_id;
+
+        builder
+            .on_navigation(move |url| {
+                let allowed = is_browser_navigation_allowed(&nav_app, url, false);
+                if !allowed {
+                    tracing::info!(
+                        tab_id = %nav_tab_id,
+                        scheme = url.scheme(),
+                        "blocked disallowed browser navigation"
+                    );
+                    emit_browser_event(
+                        &nav_app,
+                        BrowserEvent::LoadFailed {
+                            tab_id: nav_tab_id.clone(),
+                            owner: nav_owner.clone(),
+                            url: sanitize_url_for_log(url),
+                            message: "Only http and https websites can open in Browser tabs."
+                                .to_owned(),
+                        },
+                    );
+                }
+                allowed
+            })
+            .on_page_load(move |_webview, payload| {
+                let url = payload.url();
+                let url_str = url.as_str().to_owned();
+                let state = load_app.state::<BrowserManager>();
+
+                if url.scheme() == "chrome-error" {
+                    let prev_url = {
+                        let mut registry = state.lock_registry();
+                        registry.tabs.get_mut(&load_tab_id).map(|tab| {
+                            tab.loading = false;
+                            tab.url.clone()
+                        })
+                    };
+                    if let Some(failed_url) = prev_url {
+                        emit_browser_event(
+                            &load_app,
+                            BrowserEvent::LoadFailed {
+                                tab_id: load_tab_id.clone(),
+                                owner: load_owner.clone(),
+                                url: failed_url,
+                                message: "This page could not be loaded.".to_owned(),
+                            },
+                        );
+                    }
+                    return;
+                }
+
+                let mut cleared = false;
+                let snapshot = {
+                    let mut registry = state.lock_registry();
+                    let Some(tab) = registry.tabs.get_mut(&load_tab_id) else {
+                        return;
+                    };
+                    match payload.event() {
+                        tauri::webview::PageLoadEvent::Started => {
+                            tab.loading = true;
+                            if tab.url != url_str {
+                                tab.notices.clear_on_navigation();
+                                cleared = true;
+                            }
+                            if validate_browser_url(&url_str).is_ok() {
+                                tab.url = url_str;
+                            }
+                        }
+                        tauri::webview::PageLoadEvent::Finished => {
+                            tab.loading = false;
+                            if validate_browser_url(&url_str).is_ok() {
+                                tab.url = url_str.clone();
+                                tab.history.record_visit(&url_str);
+                            }
+                        }
+                    }
+                    tab.info()
+                };
+                if cleared {
+                    emit_browser_event(
+                        &load_app,
+                        BrowserEvent::NoticesCleared {
+                            tab_id: load_tab_id.clone(),
+                            owner: load_owner.clone(),
+                        },
+                    );
+                }
+                emit_browser_event(
+                    &load_app,
+                    BrowserEvent::NavigationState {
+                        tab_id: snapshot.tab_id,
+                        owner: snapshot.owner,
+                        url: snapshot.url,
+                        loading: snapshot.loading,
+                        can_go_back: snapshot.can_go_back,
+                        can_go_forward: snapshot.can_go_forward,
+                    },
+                );
+            })
+            .on_document_title_changed(move |_webview, title| {
+                let state = title_app.state::<BrowserManager>();
+                {
+                    let mut registry = state.lock_registry();
+                    if let Some(tab) = registry.tabs.get_mut(&title_tab_id) {
+                        tab.title = title.clone();
+                    }
+                }
+                emit_browser_event(
+                    &title_app,
+                    BrowserEvent::TitleChanged {
+                        tab_id: title_tab_id.clone(),
+                        owner: title_owner.clone(),
+                        title,
+                    },
+                );
+            })
+            .on_new_window(move |url, features| {
+                let state = popup_app.state::<BrowserManager>();
+                let tab_visible = {
+                    let registry = state.lock_registry();
+                    registry
+                        .tabs
+                        .get(&popup_tab_id)
+                        .is_some_and(|tab| tab.visible)
+                };
+                let window_focused = popup_app
+                    .get_window("main")
+                    .and_then(|win| win.is_focused().ok())
+                    .unwrap_or(false);
+                let has_window_features =
+                    features.size().is_some() || features.position().is_some();
+                let decision = classify_popup(&PopupRequest {
+                    url: url.as_str(),
+                    user_initiated: tab_visible && window_focused,
+                    has_window_features,
+                    has_opener: true,
+                });
+
+                match decision {
+                    PopupDecision::NewTab { url } => {
+                        emit_browser_event(
+                            &popup_app,
+                            BrowserEvent::PopupTabRequested {
+                                source_tab_id: popup_tab_id.clone(),
+                                owner: popup_owner.clone(),
+                                url: url.to_string(),
+                            },
+                        );
+                        tauri::webview::NewWindowResponse::Deny
+                    }
+                    PopupDecision::BlockedOnce { url } => {
+                        {
+                            let mut registry = state.lock_registry();
+                            if let Some(tab) = registry.tabs.get_mut(&popup_tab_id) {
+                                tab.notices.record_blocked_popup(url.clone());
+                            }
+                        }
+                        emit_browser_event(
+                            &popup_app,
+                            BrowserEvent::PopupBlocked {
+                                tab_id: popup_tab_id.clone(),
+                                owner: popup_owner.clone(),
+                                url: url.to_string(),
+                            },
+                        );
+                        tauri::webview::NewWindowResponse::Deny
+                    }
+                    PopupDecision::OpenerSignInWindow { url } => {
+                        match state.create_signin_window(
+                            &popup_app,
+                            popup_owner.clone(),
+                            popup_tab_id.clone(),
+                            url,
+                            features,
+                        ) {
+                            Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+                            Err(error) => {
+                                tracing::warn!(
+                                    tab_id = %popup_tab_id,
+                                    error = %error,
+                                    "could not open isolated sign-in window"
+                                );
+                                tauri::webview::NewWindowResponse::Deny
+                            }
+                        }
+                    }
+                    PopupDecision::DenyInvalid => tauri::webview::NewWindowResponse::Deny,
+                }
+            })
+            .on_download(move |_webview, event| {
+                let state = download_app.state::<BrowserManager>();
+                match event {
+                    tauri::webview::DownloadEvent::Requested { url, destination } => {
+                        let suggested = destination
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("download");
+                        let downloads_dir = download_app.path().download_dir().ok();
+                        match decide_download(url.as_str(), suggested, downloads_dir.as_deref()) {
+                            DownloadDecision::Allow {
+                                destination: target,
+                                filename,
+                            } => {
+                                *destination = target.clone();
+                                let notice = DownloadNoticeState {
+                                    filename: filename.clone(),
+                                    path: target.clone(),
+                                    status: DownloadNoticeStatus::InProgress,
+                                };
+                                {
+                                    let mut registry = state.lock_registry();
+                                    if let Some(tab) = registry.tabs.get_mut(&download_tab_id) {
+                                        tab.notices.record_download(notice);
+                                    }
+                                }
+                                emit_browser_event(
+                                    &download_app,
+                                    BrowserEvent::DownloadNotice {
+                                        tab_id: download_tab_id.clone(),
+                                        owner: download_owner.clone(),
+                                        filename,
+                                        path: target.display().to_string(),
+                                        status: DownloadNoticeStatus::InProgress,
+                                    },
+                                );
+                                true
+                            }
+                            DownloadDecision::DenyInvalidUrl
+                            | DownloadDecision::DenyNoDownloadsDir => false,
+                        }
+                    }
+                    tauri::webview::DownloadEvent::Finished { path, success, .. } => {
+                        let status = if success {
+                            DownloadNoticeStatus::Completed
+                        } else {
+                            DownloadNoticeStatus::Failed
+                        };
+                        let payload = {
+                            let mut registry = state.lock_registry();
+                            registry.tabs.get_mut(&download_tab_id).and_then(|tab| {
+                                let existing = tab.notices.download.as_mut()?;
+                                if let Some(actual_path) = path
+                                    && !actual_path.as_os_str().is_empty()
+                                {
+                                    existing.path = actual_path;
+                                    if let Some(name) =
+                                        existing.path.file_name().and_then(|n| n.to_str())
+                                    {
+                                        existing.filename = name.to_owned();
+                                    }
+                                }
+                                existing.status = status;
+                                Some((existing.filename.clone(), existing.path.clone()))
+                            })
+                        };
+                        if let Some((filename, final_path)) = payload {
+                            emit_browser_event(
+                                &download_app,
+                                BrowserEvent::DownloadNotice {
+                                    tab_id: download_tab_id.clone(),
+                                    owner: download_owner.clone(),
+                                    filename,
+                                    path: final_path.display().to_string(),
+                                    status,
+                                },
+                            );
+                        }
+                        true
+                    }
+                    _ => true,
+                }
+            })
+            .on_permission_request(move |webview, kind| {
+                let kind = BrowserPermissionKind::from(kind);
+                let decision = classify_permission(kind);
+                let current_url = webview
+                    .url()
+                    .ok()
+                    .and_then(|u| validate_browser_url(u.as_str()).ok());
+                if decision == PermissionDecision::DenyWithExternalOffer
+                    && let Some(url) = current_url
+                {
+                    let state = perm_app.state::<BrowserManager>();
+                    {
+                        let mut registry = state.lock_registry();
+                        if let Some(tab) = registry.tabs.get_mut(&perm_tab_id) {
+                            tab.notices.record_permission_offer(kind, url.clone());
+                        }
+                    }
+                    emit_browser_event(
+                        &perm_app,
+                        BrowserEvent::PermissionDenied {
+                            tab_id: perm_tab_id.clone(),
+                            owner: perm_owner.clone(),
+                            permission: kind,
+                            offer_external: true,
+                            url: url.to_string(),
+                        },
+                    );
+                }
+                tauri::webview::PermissionResponse::Deny
+            })
+    }
+
+    fn create_signin_window(
+        &self,
+        app: &AppHandle,
+        owner: MainObjectOwner,
+        source_tab_id: String,
+        initial_url: tauri::Url,
+        features: tauri::webview::NewWindowFeatures,
+    ) -> Result<tauri::WebviewWindow, BridgeFailure> {
+        let seq = self.next_sequence();
+        let label = format!("{BROWSER_SIGNIN_LABEL_PREFIX}{seq}");
+        let readonly_title = format_readonly_address(&initial_url);
+
+        let nav_app = app.clone();
+
+        let builder = tauri::WebviewWindowBuilder::new(
+            app,
+            &label,
+            WebviewUrl::External(
+                tauri::Url::parse("about:blank")
+                    .map_err(|_| BridgeFailure::plain("Could not initialize sign-in window."))?,
+            ),
+        )
+        .title(&readonly_title)
+        .inner_size(520.0, 680.0)
+        .resizable(true)
+        .minimizable(false)
+        .maximizable(false)
+        .window_features(features);
+
+        #[cfg(target_os = "windows")]
+        let builder = configure_signin_window_data_dir(app, builder)?;
+
+        let window = builder
+            .on_navigation(move |url| is_browser_navigation_allowed(&nav_app, url, true))
+            .on_page_load(move |win, payload| {
+                let addr = format_readonly_address(payload.url());
+                let _ = win.set_title(&addr);
+            })
+            .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
+            .on_download(|_webview, _event| false)
+            .on_permission_request(|_webview, _kind| tauri::webview::PermissionResponse::Deny)
+            .build()
+            .map_err(|error| {
+                BridgeFailure::plain(&format!("Could not create sign-in window: {error}"))
+            })?;
+
+        let record = SignInWindowRecord {
+            window_label: label.clone(),
+            source_tab_id: source_tab_id.clone(),
+            owner: owner.clone(),
+        };
+        {
+            self.lock_registry()
+                .signin_windows
+                .insert(label.clone(), record);
+        }
+        self.lock_ownership().register_signin(&label, owner.clone());
+
+        emit_browser_event(
+            app,
+            BrowserEvent::SignInWindowOpened {
+                window_label: label,
+                source_tab_id,
+                owner,
+                url: initial_url.to_string(),
+            },
+        );
+        Ok(window)
+    }
+
+    pub(crate) fn on_window_event(&self, app: &AppHandle, label: &str, event: &WindowEvent) {
+        if matches!(event, WindowEvent::Destroyed) && label.starts_with(BROWSER_SIGNIN_LABEL_PREFIX)
+        {
+            let removed = self.lock_registry().signin_windows.remove(label);
+            self.lock_ownership().remove_signin(label);
+            if let Some(record) = removed {
+                emit_browser_event(
+                    app,
+                    BrowserEvent::SignInWindowClosed {
+                        window_label: record.window_label,
+                        source_tab_id: record.source_tab_id,
+                        owner: record.owner,
+                    },
+                );
+            }
+        }
+    }
+
+    fn get_tab_webview(&self, tab_id: &str) -> Result<Webview, BridgeFailure> {
+        self.lock_registry()
+            .tabs
+            .get(tab_id)
+            .map(|record| record.webview.clone())
+            .ok_or_else(|| BridgeFailure::not_found("Browser tab was not found."))
+    }
+
+    pub(crate) fn navigate(
+        &self,
+        tab_id: &str,
+        raw_url: &str,
+    ) -> Result<BrowserTabInfo, BridgeFailure> {
+        ensure_supported()?;
+        let parsed = normalize_address_input(raw_url)
+            .map_err(|err| BridgeFailure::rejected(err.to_string()))?;
+        let (webview, info) = {
+            let mut registry = self.lock_registry();
+            let tab = registry
+                .tabs
+                .get_mut(tab_id)
+                .ok_or_else(|| BridgeFailure::not_found("Browser tab was not found."))?;
+            tab.notices.clear_on_navigation();
+            tab.loading = true;
+            tab.url = parsed.to_string();
+            (tab.webview.clone(), tab.info())
+        };
+        webview
+            .navigate(parsed)
+            .map_err(|error| BridgeFailure::plain(&format!("Could not navigate: {error}")))?;
+        Ok(info)
+    }
+
+    pub(crate) fn go_back(&self, tab_id: &str) -> Result<(), BridgeFailure> {
+        ensure_supported()?;
+        let webview = self.get_tab_webview(tab_id)?;
+        webview
+            .eval("window.history.back()")
+            .map_err(|error| BridgeFailure::plain(&format!("Could not go back: {error}")))
+    }
+
+    pub(crate) fn go_forward(&self, tab_id: &str) -> Result<(), BridgeFailure> {
+        ensure_supported()?;
+        let webview = self.get_tab_webview(tab_id)?;
+        webview
+            .eval("window.history.forward()")
+            .map_err(|error| BridgeFailure::plain(&format!("Could not go forward: {error}")))
+    }
+
+    pub(crate) fn reload(&self, tab_id: &str) -> Result<(), BridgeFailure> {
+        ensure_supported()?;
+        let webview = self.get_tab_webview(tab_id)?;
+        webview
+            .reload()
+            .map_err(|error| BridgeFailure::plain(&format!("Could not reload: {error}")))
+    }
+
+    pub(crate) fn stop(&self, tab_id: &str) -> Result<(), BridgeFailure> {
+        ensure_supported()?;
+        let webview = self.get_tab_webview(tab_id)?;
+        webview
+            .eval("window.stop()")
+            .map_err(|error| BridgeFailure::plain(&format!("Could not stop loading: {error}")))
+    }
+
+    pub(crate) fn set_bounds(
+        &self,
+        tab_id: &str,
+        bounds: BrowserBounds,
+    ) -> Result<(), BridgeFailure> {
+        ensure_supported()?;
+        let bounds = bounds.validate()?;
+        let (eff_width, eff_height) = bounds.effective_size();
+        let webview = {
+            let mut registry = self.lock_registry();
+            let tab = registry
+                .tabs
+                .get_mut(tab_id)
+                .ok_or_else(|| BridgeFailure::not_found("Browser tab was not found."))?;
+            tab.bounds = bounds;
+            tab.webview.clone()
+        };
+        webview
+            .set_bounds(tauri::Rect {
+                position: LogicalPosition::new(bounds.x, bounds.y).into(),
+                size: LogicalSize::new(eff_width, eff_height).into(),
+            })
+            .map_err(|error| {
+                BridgeFailure::plain(&format!("Could not resize Browser view: {error}"))
+            })
+    }
+
+    pub(crate) fn set_visible(&self, tab_id: &str, visible: bool) -> Result<(), BridgeFailure> {
+        ensure_supported()?;
+        let webview = {
+            let mut registry = self.lock_registry();
+            let tab = registry
+                .tabs
+                .get_mut(tab_id)
+                .ok_or_else(|| BridgeFailure::not_found("Browser tab was not found."))?;
+            tab.visible = visible;
+            tab.webview.clone()
+        };
+        if visible {
+            webview.show()
+        } else {
+            webview.hide()
+        }
+        .map_err(|error| {
+            BridgeFailure::plain(&format!("Could not update Browser visibility: {error}"))
+        })
+    }
+
+    pub(crate) fn capture_screenshot(
+        &self,
+        app: &AppHandle,
+        tab_id: &str,
+    ) -> Result<BrowserScreenshotResult, BridgeFailure> {
+        if !browser_supported() {
+            return Ok(BrowserScreenshotResult::Unsupported);
+        }
+        let (visible, bounds) = {
+            let registry = self.lock_registry();
+            let tab = registry
+                .tabs
+                .get(tab_id)
+                .ok_or_else(|| BridgeFailure::not_found("Browser tab was not found."))?;
+            (tab.visible, tab.bounds)
+        };
+        if !visible || bounds.width < 1.0 || bounds.height < 1.0 {
+            return Ok(BrowserScreenshotResult::Unavailable {
+                message: "Browser view is hidden or has zero size.".to_owned(),
+            });
+        }
+        let main_window = app
+            .get_window("main")
+            .ok_or_else(|| BridgeFailure::not_found("Main window is unavailable."))?;
+        let inner_pos = main_window.inner_position().map_err(|error| {
+            BridgeFailure::plain(&format!("Could not read window position: {error}"))
+        })?;
+        let scale_factor = main_window.scale_factor().unwrap_or(1.0);
+        let rect = compute_capture_rect(inner_pos.x, inner_pos.y, scale_factor, bounds);
+        let temp_dir = std::env::temp_dir();
+        Ok(capture_region_with(&NativeRegionCapturer, &temp_dir, rect))
+    }
+
+    pub(crate) fn close_tab(&self, tab_id: &str) -> Result<(), BridgeFailure> {
+        let removed = self.lock_registry().tabs.remove(tab_id);
+        self.lock_ownership().remove_tab(tab_id);
+        let Some(tab) = removed else {
+            return Ok(());
+        };
+        if let Err(error) = tab.webview.close() {
+            tracing::warn!(tab_id = %tab_id, %error, "could not close browser tab webview");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn close_owner_tabs(
+        &self,
+        app: &AppHandle,
+        owner: &MainObjectOwner,
+    ) -> Result<usize, BridgeFailure> {
+        owner.validate()?;
+        let (tabs, signins) = self.lock_ownership().close_owner(owner);
+        let closed_count = tabs.len() + signins.len();
+
+        let (tab_records, signin_labels) = {
+            let mut registry = self.lock_registry();
+            let mut tab_records = Vec::with_capacity(tabs.len());
+            for tab_id in tabs {
+                if let Some(tab) = registry.tabs.remove(&tab_id) {
+                    tab_records.push(tab);
+                }
+            }
+            let mut signin_labels = Vec::with_capacity(signins.len());
+            for label in signins {
+                if registry.signin_windows.remove(&label).is_some() {
+                    signin_labels.push(label);
+                }
+            }
+            (tab_records, signin_labels)
+        };
+
+        for tab in tab_records {
+            if let Err(error) = tab.webview.close() {
+                tracing::warn!(tab_id = %tab.tab_id, %error, "could not close owner browser tab");
+            }
+        }
+        for label in signin_labels {
+            if let Some(win) = app.get_webview_window(&label)
+                && let Err(error) = win.close()
+            {
+                tracing::warn!(window_label = %label, %error, "could not close owner sign-in window");
+            }
+        }
+        Ok(closed_count)
+    }
+
+    pub(crate) fn open_unsolicited_popup(
+        &self,
+        app: &AppHandle,
+        tab_id: &str,
+    ) -> Result<Option<String>, BridgeFailure> {
+        ensure_supported()?;
+        let (owner, url) = {
+            let mut registry = self.lock_registry();
+            let tab = registry
+                .tabs
+                .get_mut(tab_id)
+                .ok_or_else(|| BridgeFailure::not_found("Browser tab was not found."))?;
+            (tab.owner.clone(), tab.notices.take_blocked_popup())
+        };
+        let Some(url) = url else {
+            return Ok(None);
+        };
+        let url_string = url.to_string();
+        emit_browser_event(
+            app,
+            BrowserEvent::NoticesCleared {
+                tab_id: tab_id.to_owned(),
+                owner: owner.clone(),
+            },
+        );
+        emit_browser_event(
+            app,
+            BrowserEvent::PopupTabRequested {
+                source_tab_id: tab_id.to_owned(),
+                owner,
+                url: url_string.clone(),
+            },
+        );
+        Ok(Some(url_string))
+    }
+
+    pub(crate) async fn clear_browsing_data(&self, app: &AppHandle) -> Result<(), BridgeFailure> {
+        ensure_supported()?;
+        let existing = {
+            let registry = self.lock_registry();
+            registry.tabs.values().next().map(|tab| tab.webview.clone())
+        };
+        if let Some(webview) = existing {
+            webview.clear_all_browsing_data().map_err(|error| {
+                BridgeFailure::plain(&format!("Could not clear browsing data: {error}"))
+            })?;
+            emit_browser_event(app, BrowserEvent::BrowsingDataCleared);
+            return Ok(());
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            let dir = resolve_browser_data_dir(app)?;
+            if dir.exists() && fs::remove_dir_all(&dir).is_ok() {
+                emit_browser_event(app, BrowserEvent::BrowsingDataCleared);
+                return Ok(());
+            }
+            self.clear_via_ephemeral_webview(app).await?;
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            self.clear_via_ephemeral_webview(app).await?;
+        }
+
+        emit_browser_event(app, BrowserEvent::BrowsingDataCleared);
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    async fn clear_via_ephemeral_webview(&self, app: &AppHandle) -> Result<(), BridgeFailure> {
+        let Some(main_window) = app.get_window("main") else {
+            return Ok(());
+        };
+        let label = format!("{BROWSER_CLEAR_TMP_PREFIX}{}", self.next_sequence());
+        let blank = tauri::Url::parse("about:blank")
+            .map_err(|_| BridgeFailure::plain("Could not clear browsing data."))?;
+        let builder = tauri::webview::WebviewBuilder::new(&label, WebviewUrl::External(blank))
+            .focused(false)
+            .on_navigation(|url| url.as_str() == "about:blank");
+        let builder = configure_browser_data_store(app, builder)?;
+        let temp_webview = main_window
+            .add_child(
+                builder,
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(1.0, 1.0),
+            )
+            .map_err(|error| {
+                BridgeFailure::plain(&format!("Could not access Browser data store: {error}"))
+            })?;
+        let _ = temp_webview.hide();
+        let clear_res = temp_webview.clear_all_browsing_data();
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let _ = temp_webview.close();
+        clear_res.map_err(|error| {
+            BridgeFailure::plain(&format!("Could not clear browsing data: {error}"))
+        })
+    }
+
+    pub(crate) fn open_external_url(
+        &self,
+        app: &AppHandle,
+        raw_url: &str,
+    ) -> Result<(), BridgeFailure> {
+        let url = validate_browser_url(raw_url)
+            .map_err(|err| BridgeFailure::rejected(err.to_string()))?;
+        app.opener()
+            .open_url(url.as_str(), None::<&str>)
+            .map_err(|error| {
+                BridgeFailure::plain(&format!("Could not open link in default browser: {error}"))
+            })
+    }
+
+    pub(crate) fn shutdown(&self, app: &AppHandle) {
+        let (tabs, signins) = self.lock_ownership().clear_all();
+        let (tab_records, signin_labels) = {
+            let mut registry = self.lock_registry();
+            registry.closed = true;
+            let mut records = Vec::with_capacity(tabs.len());
+            for tab_id in tabs {
+                if let Some(tab) = registry.tabs.remove(&tab_id) {
+                    records.push(tab);
+                }
+            }
+            for (_, tab) in registry.tabs.drain() {
+                records.push(tab);
+            }
+            let mut labels = signins;
+            for label in registry.signin_windows.keys() {
+                if !labels.contains(label) {
+                    labels.push(label.clone());
+                }
+            }
+            registry.signin_windows.clear();
+            (records, labels)
+        };
+        for tab in tab_records {
+            let _ = tab.webview.close();
+        }
+        for label in signin_labels {
+            if let Some(win) = app.get_webview_window(&label) {
+                let _ = win.close();
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CaptureRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub logical_width: u32,
+    pub logical_height: u32,
+}
+
+pub(crate) fn compute_capture_rect(
+    window_inner_physical_x: i32,
+    window_inner_physical_y: i32,
+    scale_factor: f64,
+    bounds: BrowserBounds,
+) -> CaptureRect {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let logical_origin_x = f64::from(window_inner_physical_x) / scale;
+    let logical_origin_y = f64::from(window_inner_physical_y) / scale;
+    let logical_w = bounds.width.round().max(1.0) as u32;
+    let logical_h = bounds.height.round().max(1.0) as u32;
+
+    if cfg!(target_os = "macos") {
+        CaptureRect {
+            x: (logical_origin_x + bounds.x).round() as i32,
+            y: (logical_origin_y + bounds.y).round() as i32,
+            width: logical_w,
+            height: logical_h,
+            logical_width: logical_w,
+            logical_height: logical_h,
+        }
+    } else {
+        CaptureRect {
+            x: window_inner_physical_x + (bounds.x * scale).round() as i32,
+            y: window_inner_physical_y + (bounds.y * scale).round() as i32,
+            width: (bounds.width * scale).round().max(1.0) as u32,
+            height: (bounds.height * scale).round().max(1.0) as u32,
+            logical_width: logical_w,
+            logical_height: logical_h,
+        }
+    }
+}
+
+pub(crate) enum CaptureRunnerOutput {
+    Exited { success: bool, stderr: String },
+    SpawnFailed(String),
+}
+
+pub(crate) trait ScreenshotCapturer {
+    fn capture(&self, rect: CaptureRect, output_path: &Path) -> CaptureRunnerOutput;
+}
+
+struct NativeRegionCapturer;
+
+impl ScreenshotCapturer for NativeRegionCapturer {
+    fn capture(&self, rect: CaptureRect, output_path: &Path) -> CaptureRunnerOutput {
+        #[cfg(target_os = "macos")]
+        {
+            let region = format!("-R{},{},{},{}", rect.x, rect.y, rect.width, rect.height);
+            match std::process::Command::new("/usr/sbin/screencapture")
+                .args([&region, "-x", "-t", "png"])
+                .arg(output_path)
+                .output()
+            {
+                Ok(output) => CaptureRunnerOutput::Exited {
+                    success: output.status.success(),
+                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                },
+                Err(error) => CaptureRunnerOutput::SpawnFailed(error.to_string()),
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let script = r#"
+Add-Type -AssemblyName System.Drawing
+$x = [int]$env:TICKETD_CAP_X
+$y = [int]$env:TICKETD_CAP_Y
+$w = [int]$env:TICKETD_CAP_W
+$h = [int]$env:TICKETD_CAP_H
+$out = $env:TICKETD_CAP_OUT
+$bmp = New-Object System.Drawing.Bitmap($w, $h)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+try {
+    $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+    $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+} finally {
+    $g.Dispose()
+    $bmp.Dispose()
+}
+"#;
+            match std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    script,
+                ])
+                .env("TICKETD_CAP_X", rect.x.to_string())
+                .env("TICKETD_CAP_Y", rect.y.to_string())
+                .env("TICKETD_CAP_W", rect.width.to_string())
+                .env("TICKETD_CAP_H", rect.height.to_string())
+                .env("TICKETD_CAP_OUT", output_path)
+                .output()
+            {
+                Ok(output) => CaptureRunnerOutput::Exited {
+                    success: output.status.success(),
+                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                },
+                Err(error) => CaptureRunnerOutput::SpawnFailed(error.to_string()),
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = (rect, output_path);
+            CaptureRunnerOutput::SpawnFailed("Unsupported platform".to_owned())
+        }
+    }
+}
+
+struct TempCaptureFile(PathBuf);
+
+impl Drop for TempCaptureFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn is_capture_permission_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("could not create image from display")
+        || lower.contains("screen recording")
+        || lower.contains("not permitted")
+        || lower.contains("permission")
+        || lower.contains("denied")
+        || lower.contains("cgdisplay")
+}
+
+pub(crate) fn capture_region_with(
+    capturer: &impl ScreenshotCapturer,
+    temp_dir: &Path,
+    rect: CaptureRect,
+) -> BrowserScreenshotResult {
+    let temp_path = temp_dir.join(format!("ticketd-browser-shot-{}.png", uuid::Uuid::new_v4()));
+    let _cleanup = TempCaptureFile(temp_path.clone());
+
+    match capturer.capture(rect, &temp_path) {
+        CaptureRunnerOutput::SpawnFailed(error) => {
+            tracing::warn!(%error, "could not start browser region screenshot");
+            BrowserScreenshotResult::Unavailable {
+                message: "Could not start browser screenshot capture.".to_owned(),
+            }
+        }
+        CaptureRunnerOutput::Exited { success, stderr } => {
+            if is_capture_permission_error(&stderr) {
+                return BrowserScreenshotResult::PermissionDenied;
+            }
+            if !success || !temp_path.exists() {
+                return BrowserScreenshotResult::Unavailable {
+                    message: "Browser screenshot capture did not complete.".to_owned(),
+                };
+            }
+            let Ok(bytes) = fs::read(&temp_path) else {
+                return BrowserScreenshotResult::Unavailable {
+                    message: "Could not read captured browser screenshot.".to_owned(),
+                };
+            };
+            if bytes.is_empty() {
+                return BrowserScreenshotResult::Unavailable {
+                    message: "Captured browser screenshot was empty.".to_owned(),
+                };
+            }
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            BrowserScreenshotResult::Captured {
+                data_url: format!("data:image/png;base64,{encoded}"),
+                width: rect.logical_width,
+                height: rect.logical_height,
+            }
+        }
+    }
+}

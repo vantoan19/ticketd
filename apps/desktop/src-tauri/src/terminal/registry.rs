@@ -31,14 +31,7 @@ const MAX_PAGE_BYTES: usize = 64 * 1024;
 const TERMINATE_GRACE: Duration = Duration::from_millis(250);
 const READER_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum MainObjectOwner {
-    Chat { id: String },
-    Ticket { id: String },
-    Plan { id: String },
-}
+pub use crate::MainObjectOwner;
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -559,6 +552,7 @@ impl TerminalRegistry {
         rows: u16,
         sink: TerminalEventSink,
     ) -> Result<TerminalInfo, BridgeFailure> {
+        owner.validate()?;
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(BridgeFailure::plain("ticketd is shutting down."));
         }
@@ -1438,6 +1432,7 @@ pub fn resolve_terminal_folder(
     configured_default: Option<&str>,
     home_dir: Option<PathBuf>,
 ) -> Result<ResolvedTerminalFolder, BridgeFailure> {
+    owner.validate()?;
     if let Some(raw_override) = folder_override {
         let trimmed = raw_override.trim();
         let canonical = canonical_existing_dir(Path::new(trimmed)).ok_or_else(|| {
