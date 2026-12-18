@@ -293,6 +293,9 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
   expect(extractProp(preframeDark, "color")).toBe(
     extractProp(appDark, "--foreground"),
   );
+  // Keep font-family scoped to #startup-frame so body still inherits Geist from :root.
+  expect(preframeLight).not.toContain("font-family");
+  expect(sfLight).toContain("font-family");
 });
 
 it("awaits ticketdThemePainted before mounting React in main.tsx", () => {

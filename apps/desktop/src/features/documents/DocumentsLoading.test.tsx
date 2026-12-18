@@ -171,7 +171,7 @@ it.each(["recent", "pins"] as const)(
     preferences({ documentsView: "recent" });
     vi.mocked(documents.recent).mockResolvedValue([row("r1", "Recent note")]);
     vi.mocked(documents.pins).mockResolvedValue([row("p1", "Pinned note")]);
-    const { rerender } = renderDocuments();
+    const { signal } = renderDocuments();
     expect(
       await screen.findByRole("button", { name: "Recent note" }),
     ).toBeTruthy();
@@ -181,7 +181,7 @@ it.each(["recent", "pins"] as const)(
     vi.mocked(documents[failing]).mockResolvedValueOnce([
       row("r2", "Recovered note"),
     ]);
-    rerender(page(1));
+    act(() => signal.change());
 
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(screen.getByRole("button", { name: "Recent note" })).toBeTruthy();
