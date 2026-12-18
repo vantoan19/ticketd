@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@/lib/api/bridge-failure";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -154,15 +154,23 @@ export const browserClient: BrowserClient = {
   },
 };
 
+export const BrowserClientContext = createContext<BrowserClient>(browserClient);
+
+export function useBrowserClient(): BrowserClient {
+  return useContext(BrowserClientContext);
+}
+
 /**
  * Whether embedded Browser tabs and Settings › Preferences › Browser are
  * supported on this computer. Resolves against the native `browser_is_supported`
  * command (`true` on macOS and Windows, `false` on Linux).
  */
 export function useBrowserSupported(
-  client: Pick<BrowserClient, "isSupported"> = browserClient,
+  clientOverride?: Pick<BrowserClient, "isSupported">,
   enabled = true,
 ): boolean {
+  const contextClient = useBrowserClient();
+  const client = clientOverride ?? contextClient;
   const [supported, setSupported] = useState<boolean>(() =>
     isBrowserSupportedPlatform(),
   );

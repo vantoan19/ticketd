@@ -1,5 +1,6 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Globe, Plus, Terminal } from "lucide-react";
+import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -50,6 +51,7 @@ export function TabsPlusMenu({
   chooseFolder,
   disabled = false,
 }: TabsPlusMenuProps) {
+  const keepOpenedFocusRef = useRef(false);
   const detectedBrowserSupport = useBrowserSupported(
     undefined,
     Boolean(onNewBrowser) && browserSupported === undefined,
@@ -59,6 +61,7 @@ export function TabsPlusMenu({
   );
 
   const handleChooseFolder = () => {
+    keepOpenedFocusRef.current = true;
     const picker = chooseFolder
       ? chooseFolder()
       : defaultChooseFolder(defaultFolder);
@@ -85,8 +88,21 @@ export function TabsPlusMenu({
           </Button>
         </DropdownMenuTrigger>
       </Tooltip>
-      <DropdownMenuContent align="end" className="min-w-52">
-        <DropdownMenuItem onSelect={() => onNewTerminal()}>
+      <DropdownMenuContent
+        align="end"
+        className="min-w-52"
+        onCloseAutoFocus={(event) => {
+          if (!keepOpenedFocusRef.current) return;
+          keepOpenedFocusRef.current = false;
+          event.preventDefault();
+        }}
+      >
+        <DropdownMenuItem
+          onSelect={() => {
+            keepOpenedFocusRef.current = true;
+            onNewTerminal();
+          }}
+        >
           <Terminal aria-hidden="true" />
           <span>Terminal</span>
           <DropdownMenuShortcut>
@@ -98,7 +114,12 @@ export function TabsPlusMenu({
           <span>Terminal in…</span>
         </DropdownMenuItem>
         {showBrowser && onNewBrowser && (
-          <DropdownMenuItem onSelect={onNewBrowser}>
+          <DropdownMenuItem
+            onSelect={() => {
+              keepOpenedFocusRef.current = true;
+              onNewBrowser();
+            }}
+          >
             <Globe aria-hidden="true" />
             <span>Browser</span>
           </DropdownMenuItem>

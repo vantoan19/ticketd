@@ -9,7 +9,11 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { browserClient, useBrowserSupported } from "@/lib/api/browser";
+import {
+  browserClient,
+  useBrowserClient,
+  useBrowserSupported,
+} from "@/lib/api/browser";
 import {
   loadPreferences,
   setPreference,
@@ -206,8 +210,9 @@ export function WebLinkNavigationProvider({
   isAgentContext = false,
   children,
 }: WebLinkNavigationProviderProps) {
+  const client = useBrowserClient();
   const detectedSupported = useBrowserSupported(
-    browserClient,
+    client,
     browserSupportedOverride === undefined,
   );
   const browserSupported = browserSupportedOverride ?? detectedSupported;
@@ -219,10 +224,10 @@ export function WebLinkNavigationProvider({
       if (onOpenExternal) {
         runSafely(() => onOpenExternal(url), onError);
       } else {
-        openExternalByDefault(url, onError);
+        runSafely(() => client.openExternalUrl(url), onError);
       }
     },
-    [onOpenExternal],
+    [client, onOpenExternal],
   );
 
   const openInApp = useCallback(

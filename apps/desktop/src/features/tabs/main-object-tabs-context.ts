@@ -48,6 +48,21 @@ export type MainObjectTabContextMenuRenderer = (props: {
   store: MainObjectTabStore;
 }) => ReactNode;
 
+export type MainObjectTabLeadingContextMenuResolver = (props: {
+  owner: MainObjectOwner;
+  tab: MainObjectTab;
+  store: MainObjectTabStore;
+}) => (() => ReactNode) | undefined;
+
+export type MainObjectTabTooltipInfo = {
+  content: string;
+  always?: boolean | undefined;
+};
+
+export type MainObjectTabTooltipResolver = (
+  tab: MainObjectTab,
+) => MainObjectTabTooltipInfo | undefined;
+
 /**
  * Pluggable extension slots on `MainObjectTabsProvider` so downstream slices
  * (T-UB772 record tabs, T-UB775/T-UB776 Terminal, T-UB767 Browser) attach
@@ -59,7 +74,26 @@ export type MainObjectTabsExtensions = {
     | Partial<Record<MainObjectTabTarget["kind"], MainObjectTabStageRenderer>>
     | undefined;
   tabIcon?: MainObjectTabIconResolver | undefined;
+  tabTooltip?: MainObjectTabTooltipResolver | undefined;
+  tabLeadingContextMenu?: MainObjectTabLeadingContextMenuResolver | undefined;
   tabContextMenu?: MainObjectTabContextMenuRenderer | undefined;
+  onTabsClosed?:
+    | ((props: {
+        owner: MainObjectOwner;
+        tabs: readonly MainObjectTab[];
+        store: MainObjectTabStore;
+      }) => void)
+    | undefined;
+  onOpenTerminal?:
+    | ((props: {
+        owner: MainObjectOwner;
+        store: MainObjectTabStore;
+        folderOverride?: string | undefined;
+      }) => void)
+    | undefined;
+  onRestoreOwner?:
+    | ((props: { owner: MainObjectOwner; store: MainObjectTabStore }) => void)
+    | undefined;
   hasRunningTerminal?: ((owner: MainObjectOwner) => boolean) | undefined;
   emptyState?: ReactNode | undefined;
 };

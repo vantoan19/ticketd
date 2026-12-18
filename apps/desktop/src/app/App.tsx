@@ -131,7 +131,11 @@ import {
   useWorkspaceState,
 } from "@/lib/workspace-state";
 import { ChatProvider } from "@/features/chats/ChatProvider";
-import { MainObjectTabsProvider, useMainObjectTabs } from "@/features/tabs";
+import {
+  MainObjectTabsProvider,
+  useMainObjectRuntimeExtensions,
+  useMainObjectTabs,
+} from "@/features/tabs";
 import { RunNavigation } from "@/features/automations/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -234,6 +238,15 @@ function useVisited(value: boolean) {
   return visited || value;
 }
 
+function MainObjectRuntimeTabsProvider({ children }: { children: ReactNode }) {
+  const extensions = useMainObjectRuntimeExtensions();
+  return (
+    <MainObjectTabsProvider extensions={extensions}>
+      {children}
+    </MainObjectTabsProvider>
+  );
+}
+
 export function App() {
   return (
     <WorkspaceReads>
@@ -242,11 +255,11 @@ export function App() {
         <RestorePointsProvider>
           <SyncStatusProvider>
             <ChatProvider>
-              <MainObjectTabsProvider>
+              <MainObjectRuntimeTabsProvider>
                 <InboxAttentionProvider>
                   <UpdateShell />
                 </InboxAttentionProvider>
-              </MainObjectTabsProvider>
+              </MainObjectRuntimeTabsProvider>
             </ChatProvider>
             <ExitDialog />
           </SyncStatusProvider>

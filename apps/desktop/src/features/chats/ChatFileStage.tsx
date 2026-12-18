@@ -663,6 +663,7 @@ export const ChatFileStage = memo(function ChatFileStage({
         <LocalImageStage key={tab.key} chatId={chatId} tab={tab} />
       );
     case "terminal":
+    case "browser":
       return null;
   }
 });

@@ -19,6 +19,7 @@ import {
   clearPersistedOwnerTabs,
   countPersistedBrowserTabs,
 } from "@/features/tabs/terminal-restore";
+import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
 
 export type { OwnerEndingAction } from "@/features/tabs/owner-ending-copy";
 export {
@@ -187,6 +188,9 @@ export async function endOwnerSessions(
   const closedTerminals = closeTerminals
     ? await client.closeOwnerTerminals(owner)
     : 0;
+  if (closedTerminals > 0) {
+    notifyOwnerTerminalsChanged(owner);
+  }
   const closedBrowserTabs = await closeBrowserTabsSafely(client, owner);
   if (client.clearPersistedTabsForOwner) {
     client.clearPersistedTabsForOwner(owner);

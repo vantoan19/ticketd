@@ -180,8 +180,10 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Destination / Place / Way back**: A sidebar entry (`Destination`), the session-scoped view state preserved when leaving it (`Place`), and the top-left control returning to the replaced Place by name (`Way back`).
 
-**Main object**: The primary record open in the detail workspace (a Chat, and in subsequent work a Ticket or Plan) that owns its header (`⋯`, `Details`, `Tabs`) and scopes a set of right-hand tabs.
+**Main object**: The primary record open in the detail workspace (a Chat, ticket, or Plan) that owns its header (`⋯`, `Details`, `Tabs`) and scopes a set of right-hand tabs.
 
 **Tabs panel**: The collapsible right-hand workspace panel toggled beside a Main object (`520px` default width, device-local width and per-object tab state never synced), holding preview and kept tabs—including one italic preview tab per Main object—and folding the Chat list to its rail while open.
 
 **Terminal**: An interactive login shell running in a PTY inside a Main object's Tabs panel, owned by that Chat, ticket, or Plan rather than by a harness Turn; distinct from a **Background task** (agent-launched work in a Chat). Keeps running while the Tabs panel is closed or the person navigates elsewhere, reopens as a fresh shell after app relaunch, and allows scoped read-only CLI inspection (`ticketd terminal list` / `read`) unless marked **Hidden from agents**.
+
+**Browser**: An isolated OS-native child webview inside a Main object's Tabs panel on macOS and Windows, sharing one persistent device-local browsing store separate from ticketd's own webview and holding zero access to ticketd commands, files, or records; hidden on Linux, where web links open in the default system browser.

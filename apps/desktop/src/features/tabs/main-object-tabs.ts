@@ -43,12 +43,93 @@ export type MainObjectTabTarget = { title: string } & (
     }
   | {
       kind: "terminal";
+      /** Stable device-local tab identity (persisted across relaunches). */
       terminalId: string;
+      /** Live backend PTY id for the current process lifetime (never persisted). */
+      liveTerminalId?: string | undefined;
+      /** Explicit folder override picked via `Terminal in…`. */
+      folderOverride?: string | undefined;
       cwd?: string | undefined;
+      shellName?: string | undefined;
       hiddenFromAgents?: boolean | undefined;
     }
   | { kind: "browser"; browserId: string; url: string }
 );
+
+export type MainObjectTerminalTab = Extract<
+  MainObjectTab,
+  { kind: "terminal" }
+>;
+export type MainObjectBrowserTab = Extract<MainObjectTab, { kind: "browser" }>;
+
+let nextFallbackTabId = 0;
+
+function generateTabId(prefix: string): string {
+  return typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${prefix}-${Date.now()}-${++nextFallbackTabId}`;
+}
+
+/** Derives a concise tab label from a web URL, falling back to `"Browser"`. */
+export function formatBrowserTabTitle(url?: string | null): string {
+  const trimmed = url?.trim() ?? "";
+  if (!trimmed) return "Browser";
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.host.replace(/^www\./i, "") || trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
+/** Creates a fresh kept terminal tab target for a Ticket or Plan main object. */
+export function createMainObjectTerminalTarget(options?: {
+  terminalId?: string | undefined;
+  liveTerminalId?: string | undefined;
+  folderOverride?: string | undefined;
+  cwd?: string | undefined;
+  title?: string | undefined;
+  shellName?: string | undefined;
+  hiddenFromAgents?: boolean | undefined;
+}): Extract<MainObjectTabTarget, { kind: "terminal" }> {
+  return {
+    kind: "terminal",
+    terminalId: options?.terminalId ?? generateTabId("term"),
+    title: options?.title ?? options?.shellName ?? "Terminal",
+    ...(options?.liveTerminalId && { liveTerminalId: options.liveTerminalId }),
+    ...(options?.folderOverride && { folderOverride: options.folderOverride }),
+    ...(options?.cwd && { cwd: options.cwd }),
+    ...(options?.shellName && { shellName: options.shellName }),
+    ...(options?.hiddenFromAgents !== undefined && {
+      hiddenFromAgents: options.hiddenFromAgents,
+    }),
+  };
+}
+
+/** Creates a fresh kept Browser tab target for a Ticket or Plan main object. */
+export function createMainObjectBrowserTarget(options?: {
+  browserId?: string | undefined;
+  url?: string | undefined;
+  title?: string | undefined;
+}): Extract<MainObjectTabTarget, { kind: "browser" }> {
+  const url = options?.url?.trim() ?? "";
+  return {
+    kind: "browser",
+    browserId: options?.browserId ?? generateTabId("browser"),
+    url,
+    title: options?.title?.trim() || formatBrowserTabTitle(url),
+  };
+}
+
+export type RestoredTerminalSyncEntry = {
+  tabId: string;
+  liveTerminalId: string;
+  folder: string;
+  title: string;
+  shellName?: string | undefined;
+  hiddenFromAgents?: boolean | undefined;
+};
 
 export type MainObjectTab = MainObjectTabTarget & {
   key: string;
@@ -98,6 +179,10 @@ function stripTabFields(tab: MainObjectTab): MainObjectTabTarget {
   const copy: Record<string, unknown> = { ...tab };
   delete copy.key;
   delete copy.preview;
+  // Live PTY IDs do not survive app quit; fresh shells restore via terminal-restore.ts.
+  if (tab.kind === "terminal") {
+    delete copy.liveTerminalId;
+  }
   return copy as MainObjectTabTarget;
 }
 
@@ -183,7 +268,13 @@ export function parseMainObjectTabTarget(
         kind: "terminal",
         title,
         terminalId: candidate.terminalId,
+        ...(typeof candidate.folderOverride === "string" && {
+          folderOverride: candidate.folderOverride,
+        }),
         ...(typeof candidate.cwd === "string" && { cwd: candidate.cwd }),
+        ...(typeof candidate.shellName === "string" && {
+          shellName: candidate.shellName,
+        }),
         ...(typeof candidate.hiddenFromAgents === "boolean" && {
           hiddenFromAgents: candidate.hiddenFromAgents,
         }),
@@ -368,6 +459,86 @@ function createObjectTabStore(
       publish({
         ...state,
         open: state.open.map((tab, i) => (i === index ? next : tab)),
+      });
+    },
+    /**
+     * Applies relaunch-restored terminal shells to existing tabs or appends
+     * missing restored tabs without forcing the Tabs panel open.
+     */
+    restoreTerminals(
+      entries: readonly RestoredTerminalSyncEntry[],
+      droppedTabIds: readonly string[] = [],
+    ) {
+      const dropped = new Set(droppedTabIds);
+      const byId = new Map(entries.map((entry) => [entry.tabId, entry]));
+      const seen = new Set<string>();
+      let changed = false;
+
+      const updated: MainObjectTab[] = [];
+      for (const tab of state.open) {
+        if (tab.kind === "terminal") {
+          if (dropped.has(tab.terminalId)) {
+            changed = true;
+            continue;
+          }
+          const match = byId.get(tab.terminalId);
+          if (match) {
+            seen.add(match.tabId);
+            const nextTab: MainObjectTerminalTab = {
+              ...tab,
+              liveTerminalId: match.liveTerminalId,
+              cwd: match.folder,
+              title: match.title,
+              ...(match.shellName !== undefined && {
+                shellName: match.shellName,
+              }),
+              ...(match.hiddenFromAgents !== undefined && {
+                hiddenFromAgents: match.hiddenFromAgents,
+              }),
+            };
+            if (
+              nextTab.liveTerminalId !== tab.liveTerminalId ||
+              nextTab.cwd !== tab.cwd ||
+              nextTab.title !== tab.title ||
+              nextTab.shellName !== tab.shellName ||
+              nextTab.hiddenFromAgents !== tab.hiddenFromAgents
+            ) {
+              changed = true;
+            }
+            updated.push(nextTab);
+            continue;
+          }
+        }
+        updated.push(tab);
+      }
+
+      for (const entry of entries) {
+        if (seen.has(entry.tabId)) continue;
+        const target = createMainObjectTerminalTarget({
+          terminalId: entry.tabId,
+          liveTerminalId: entry.liveTerminalId,
+          cwd: entry.folder,
+          title: entry.title,
+          shellName: entry.shellName,
+          hiddenFromAgents: entry.hiddenFromAgents,
+        });
+        updated.push({
+          ...target,
+          key: mainObjectTabKey(target),
+          preview: false,
+        });
+        changed = true;
+      }
+
+      if (!changed) return;
+      const active =
+        state.active && updated.some((tab) => tab.key === state.active)
+          ? state.active
+          : (updated[0]?.key ?? null);
+      publish({
+        open: updated,
+        active,
+        selectionVersion: state.selectionVersion,
       });
     },
     close(key: string) {

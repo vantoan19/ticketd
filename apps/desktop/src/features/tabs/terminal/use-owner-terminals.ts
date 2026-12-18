@@ -11,15 +11,30 @@ function ownerKey(owner: MainObjectOwner): string {
 }
 
 const listenersByOwner = new Map<string, Set<() => void>>();
+const anyOwnerListeners = new Set<(owner: MainObjectOwner) => void>();
 
 /** Notifies hooks tracking an owner's live terminals (spawn, exit, restart, hide, close). */
 export function notifyOwnerTerminalsChanged(owner: MainObjectOwner): void {
   const key = ownerKey(owner);
   const listeners = listenersByOwner.get(key);
-  if (!listeners) return;
-  for (const listener of listeners) {
-    listener();
+  if (listeners) {
+    for (const listener of listeners) {
+      listener();
+    }
   }
+  for (const listener of anyOwnerListeners) {
+    listener(owner);
+  }
+}
+
+/** Subscribes to terminal lifecycle changes across all main-object owners. */
+export function subscribeAnyOwnerTerminals(
+  listener: (owner: MainObjectOwner) => void,
+): () => void {
+  anyOwnerListeners.add(listener);
+  return () => {
+    anyOwnerListeners.delete(listener);
+  };
 }
 
 function subscribeOwnerTerminals(

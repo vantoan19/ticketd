@@ -50,8 +50,8 @@ import { PlanActionRows } from "./PlanActionRows";
 import { PlanDocumentPicker } from "./PlanDocuments";
 import { PlanRing } from "./PlanProgress";
 import {
-  useArchivePlan,
   usePlanAction,
+  usePlanArchive,
   type PlanViewState,
 } from "./usePlanView";
 import type { PlanHeaderState } from "./usePlanHeaderState";
@@ -133,7 +133,11 @@ export function PlanHeader({
   } = edit;
   // The list's own copy is current after a change; the loaded view adds counts.
   const current = view?.plan.id === plan.id ? view.plan : plan;
-  const archive = useArchivePlan(current, state);
+  const {
+    archive,
+    pending: archivePending,
+    dialog: archiveDialog,
+  } = usePlanArchive(current, state);
 
   const header = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -427,7 +431,7 @@ export function PlanHeader({
                           }),
                         archive: {
                           archived: false,
-                          disabled: pending,
+                          disabled: pending || archivePending,
                           run: archive,
                         },
                       }}
@@ -493,6 +497,7 @@ export function PlanHeader({
         onOpenChange={setAdding}
         state={state}
       />
+      {archiveDialog}
     </div>
   );
 }

@@ -21,5 +21,6 @@ export { TerminalTabIcon, TerminalTabMenuRows } from "./terminal-tab-helpers";
 export { readTerminalTheme, readTerminalTypography } from "./terminal-theme";
 export {
   notifyOwnerTerminalsChanged,
+  subscribeAnyOwnerTerminals,
   useOwnerTerminals,
 } from "./use-owner-terminals";
