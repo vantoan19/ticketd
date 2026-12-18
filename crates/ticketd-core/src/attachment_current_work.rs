@@ -800,35 +800,13 @@ fn group_work(rows: Vec<OrderedFile>, positions: &SourcePositions) -> Vec<Attach
 #[cfg(test)]
 mod tests {
     use crate::{
-        AttachmentBrowseType, AttachmentStackScope, DocumentPatch, LibraryTagFilter,
+        AttachmentBrowseType, AttachmentStackScope, LibraryTagFilter,
         document_links::query_plan_tests::{
-            CONTEXT_MENTIONS_TARGET_SEARCHES, QueryPlanReport, TICKET_DOCUMENTS_TARGET_SEARCH,
-            TICKETS_PK_SEARCH, inspect_query_plans, seed_query_plan_fixture,
+            CONTEXT_MENTIONS_TARGET_SEARCHES, FORBIDDEN_ATTACHMENT_LINK_PLAN_DETAILS,
+            QueryPlanReport, TICKET_DOCUMENTS_TARGET_SEARCH, TICKETS_PK_SEARCH,
+            append_embedded_file, inspect_query_plans, seed_query_plan_fixture,
         },
     };
-
-    fn append_embedded_file(
-        workspace: &mut crate::Workspace,
-        doc_id: &str,
-        filename: &str,
-        bytes: &[u8],
-        label: &str,
-    ) {
-        let file = workspace
-            .import_attachment_bytes(filename, filename, bytes, |_, _| true)
-            .unwrap();
-        let uri = workspace.attachment_uri(&file.id).unwrap();
-        let body = workspace.show_document(doc_id).unwrap().body;
-        workspace
-            .change_document(
-                doc_id,
-                DocumentPatch {
-                    body: Some(format!("{body}\n\n[{label}]({uri})")),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-    }
 
     #[test]
     fn current_work_and_finished_attachments_use_target_first_document_links() {
@@ -892,15 +870,7 @@ mod tests {
                 TICKET_DOCUMENTS_TARGET_SEARCH,
                 TICKETS_PK_SEARCH,
             ],
-            &[
-                "numeric_mentions",
-                "tickets_reference",
-                "tickets_trashed_status",
-                "SCAN context_mentions",
-                "SCAN ticket_documents",
-                "SCAN m USING",
-                "SCAN td",
-            ],
+            FORBIDDEN_ATTACHMENT_LINK_PLAN_DETAILS,
             &["numeric_mentions", "open_ticket_documents"],
         );
         report.assert_target_first_subquery_join(label, |sql| sql.contains("classified_work"));

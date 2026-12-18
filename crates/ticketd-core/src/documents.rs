@@ -1020,6 +1020,7 @@ mod tests {
         .unwrap();
         assert_eq!(search_text.len(), 1);
         assert_eq!(search_text[0].id, fixture.open_doc_id);
+        assert_eq!(search_text[0].tickets, row.tickets);
         search_text_plan.assert_target_first_branches(
             "search_documents (query)",
             |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
@@ -1042,5 +1043,77 @@ mod tests {
         trashed_plan.assert_target_first_document_tickets_plan("trashed_documents", |sql| {
             sql.contains("WHERE d.trashed = 1")
         });
+
+        let guide = fixture.workspace.create_workflow_guide().unwrap();
+        fixture
+            .workspace
+            .set_ticket_document("T-KQ1", &guide.id, true)
+            .unwrap();
+        let topic_doc = fixture
+            .workspace
+            .create_topic_instructions(crate::InstructionTopic::Documents)
+            .unwrap();
+        fixture
+            .workspace
+            .set_ticket_document("T-KQ2", &topic_doc.id, true)
+            .unwrap();
+        let (instructions, instructions_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.instructions()).unwrap();
+        assert_eq!(instructions.guides.len(), 1);
+        assert_eq!(instructions.guides[0].tickets.len(), 1);
+        assert_eq!(instructions.guides[0].tickets[0].reference, "T-KQ1");
+        assert_eq!(instructions.topics.len(), 1);
+        assert_eq!(instructions.topics[0].document.id, topic_doc.id);
+        assert_eq!(instructions.topics[0].document.tickets.len(), 1);
+        assert_eq!(
+            instructions.topics[0].document.tickets[0].reference,
+            "T-KQ2"
+        );
+        instructions_plan.assert_target_first_document_tickets_plan("instructions guides", |sql| {
+            sql.contains("WHERE d.role = 'workflow_guide'")
+        });
+        instructions_plan
+            .assert_target_first_document_tickets_plan("instructions topic row", |sql| {
+                sql.contains("FROM documents d WHERE d.id =") && sql.contains("json_group_array")
+            });
+
+        let activity = fixture
+            .workspace
+            .add_activity_with_details(
+                "T-KQ2",
+                "BriefFallbackNeedle",
+                None,
+                Some("Plain detail body without search term."),
+                None,
+            )
+            .unwrap();
+        let fallback_doc_id = activity.supporting_document_id.unwrap();
+        fixture.workspace.keep_document(&fallback_doc_id).unwrap();
+        fixture
+            .workspace
+            .set_ticket_document("T-KQ2", &fallback_doc_id, true)
+            .unwrap();
+        fixture
+            .workspace
+            .set_ticket_document("T-KQ1", &fallback_doc_id, true)
+            .unwrap();
+        let (search_fallback, search_fallback_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| {
+                ws.search_documents("BriefFallbackNeedle", None, 50, 0)
+            })
+            .unwrap();
+        assert_eq!(search_fallback.len(), 1);
+        assert_eq!(search_fallback[0].id, fallback_doc_id);
+        let fallback_refs: Vec<&str> = search_fallback[0]
+            .tickets
+            .iter()
+            .map(|ticket| ticket.reference.as_str())
+            .collect();
+        assert_eq!(fallback_refs, ["T-KQ1", "T-KQ2"]);
+        search_fallback_plan.assert_target_first_branches(
+            "search_documents (brief fallback)",
+            |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
+            2,
+        );
     }
 }

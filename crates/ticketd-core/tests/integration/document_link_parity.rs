@@ -295,6 +295,9 @@ impl SummaryBuilder {
 }
 
 impl ParityFixture {
+    /// Seeds a single realistic multi-entity Workspace covering open/finished/trashed states,
+    /// Plans, Projects, instruction slots, tags, and support Documents so all 14 read surfaces
+    /// can be verified for link, ticket, and plan parity against one consistent snapshot.
     fn seed() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
@@ -435,7 +438,12 @@ impl ParityFixture {
         else {
             panic!("expected workspace topic document");
         };
-        let doc_ws_topic = clock.ensure_strict_order(&mut workspace, doc_ws_topic);
+        let doc_ws_topic = patch_doc(
+            &mut workspace,
+            &mut clock,
+            &doc_ws_topic.id,
+            "Workspace document rule.",
+        );
         tick();
         let doc_proj_active_instr = workspace
             .create_project_topic_instructions(
@@ -1055,7 +1063,7 @@ impl ParityFixture {
         Self::summary(
             &self.doc_ws_topic,
             "Instructions for Documents",
-            "Start with a one-line summary. One heading per idea. Put open questions under To decide. Link the Document to its ticket.",
+            "Workspace document rule.",
         )
         .instruction(InstructionTopic::Documents, None, None)
         .build()
@@ -1399,15 +1407,41 @@ fn document_link_parity_across_all_workspace_reads() {
         fixture.summary_plan_beta_non_spec(),
         fixture.summary_plan_beta_spec(),
     ];
+    fn extend_unopened_recent(
+        expected: &mut Vec<DocumentSummary>,
+        mut rows: Vec<(&Document, DocumentSummary)>,
+    ) {
+        rows.sort_by(|(a_doc, a_summary), (b_doc, b_summary)| {
+            b_doc
+                .created_at
+                .cmp(&a_doc.created_at)
+                .then_with(|| a_summary.id.cmp(&b_summary.id))
+        });
+        expected.extend(rows.into_iter().map(|(_, summary)| summary));
+    }
+
     let mut expected_recent_false = expected_opened_recent.clone();
-    expected_recent_false.push(fixture.summary_plan_upd_kept());
-    expected_recent_false.push(fixture.summary_act_kept());
+    extend_unopened_recent(
+        &mut expected_recent_false,
+        vec![
+            (&fixture.doc_plan_upd_kept, fixture.summary_plan_upd_kept()),
+            (&fixture.doc_act_kept, fixture.summary_act_kept()),
+        ],
+    );
 
     let mut expected_recent_true = expected_opened_recent;
-    expected_recent_true.push(fixture.summary_plan_upd_kept());
-    expected_recent_true.push(fixture.summary_plan_upd_unkept());
-    expected_recent_true.push(fixture.summary_act_kept());
-    expected_recent_true.push(fixture.summary_act_unkept());
+    extend_unopened_recent(
+        &mut expected_recent_true,
+        vec![
+            (&fixture.doc_plan_upd_kept, fixture.summary_plan_upd_kept()),
+            (
+                &fixture.doc_plan_upd_unkept,
+                fixture.summary_plan_upd_unkept(),
+            ),
+            (&fixture.doc_act_kept, fixture.summary_act_kept()),
+            (&fixture.doc_act_unkept, fixture.summary_act_unkept()),
+        ],
+    );
 
     assert_eq!(
         fixture

@@ -321,7 +321,8 @@ mod tests {
     use crate::{
         InstructionTopic, LibraryTagFilter, WriteRequest, WriteResult,
         document_links::query_plan_tests::{
-            PLANS_PK_SEARCH, QueryPlanReport, inspect_query_plans, seed_query_plan_fixture,
+            FORBIDDEN_LINK_PLAN_DETAILS, PLANS_PK_SEARCH, QueryPlanReport, inspect_query_plans,
+            seed_query_plan_fixture,
         },
     };
 
@@ -401,16 +402,7 @@ mod tests {
             "expected all 5 current_work SELECTs (classifier, trash count, active plans, hydration, instructions)"
         );
         report.assert_sql_absent("numeric_mentions");
-        for forbidden in [
-            "numeric_mentions",
-            "tickets_reference",
-            "tickets_trashed_status",
-            "tickets_recent",
-            "SCAN context_mentions",
-            "SCAN ticket_documents",
-            "SCAN m USING",
-            "SCAN td",
-        ] {
+        for forbidden in FORBIDDEN_LINK_PLAN_DETAILS {
             report.assert_detail_absent_in_both_phases(forbidden);
         }
         report.assert_no_ticket_scan(label, |_| true);
@@ -450,7 +442,7 @@ mod tests {
             label,
             |sql| sql.contains("open_ticket"),
             required,
-            &["SCAN td", "SCAN m USING"],
+            &[],
             &[],
         );
     }
