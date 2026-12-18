@@ -5,16 +5,31 @@ import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
+import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
+import {
+  MainObjectAttachmentOpenerContext,
+  MainObjectDetailsPopover,
+  MainObjectTabsPanel,
+  clampTabsPanelWidth,
+  useContainerWidth,
+  useMainObjectDetailsState,
+  useMainObjectPanelState,
+  useMainObjectTabs,
+  type MainObjectAttachmentOpener,
+} from "@/features/tabs";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
-import { useContext } from "react";
+import { TicketDetailsSidebar } from "@/features/tickets/TicketDetailsSidebar";
+import { useBackLayer } from "@/lib/back-layers";
 import { attachQuietScroll, attachSmartStickyRail } from "./detail-scroll";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { ReadingPlaceContext } from "./reading-place";
@@ -139,8 +154,77 @@ export function TicketDetails({
   const pane = useRef<HTMLElement>(null);
   const setPane = useCallback((node: HTMLElement | null) => {
     pane.current = node;
-    setBoundary(node);
   }, []);
+  const { width: layoutWidth, connect: connectWorkspace } =
+    useContainerWidth<HTMLDivElement>();
+  const setWorkspaceNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      connectWorkspace(node);
+      setBoundary(node);
+    },
+    [connectWorkspace],
+  );
+  const detailsId = useId();
+  const detailsToggleRef = useRef<HTMLButtonElement>(null);
+  const ticketMainActive =
+    !embedded && !hidden && !besidePane && selected !== null;
+  const mainTabs = useMainObjectTabs();
+  const panelState = useMainObjectPanelState(mainTabs);
+  const ticketTabStore = useMemo(
+    () => (selected ? mainTabs.registry.forObject("ticket", selected) : null),
+    [mainTabs.registry, selected],
+  );
+  const tabsPanelOpen = ticketMainActive && panelState.open;
+  const panelWidth = clampTabsPanelWidth(panelState.width, layoutWidth);
+  const { detailsDocked, detailsOpen, toggleDetails, closeDetails } =
+    useMainObjectDetailsState({
+      canvasWidth: layoutWidth,
+      tabsPanelOpen,
+      panelWidth,
+      defaultOpen: false,
+      enabled: ticketMainActive,
+    });
+  const [tabsExpanded, setTabsExpanded] = useState(false);
+  if ((!tabsPanelOpen || !ticketMainActive) && tabsExpanded) {
+    setTabsExpanded(false);
+  }
+  useBackLayer(
+    ticketMainActive && (tabsExpanded || (detailsOpen && detailsDocked)),
+    () => {
+      if (tabsExpanded) setTabsExpanded(false);
+      else closeDetails();
+    },
+  );
+  const openAttachmentInTabs = useCallback<MainObjectAttachmentOpener>(
+    (attachment, options) => {
+      if (!ticketTabStore) return;
+      ticketTabStore.open(
+        {
+          kind: "attachment",
+          title: attachment.display_name || attachment.original_filename,
+          target: { id: attachment.id, initial: attachment },
+        },
+        options,
+      );
+    },
+    [ticketTabStore],
+  );
+  const openAttachmentUriInTabs = useCallback(
+    (uri: string, label: string | undefined) => {
+      if (!ticketTabStore) return;
+      const fallback = uri.split("/").filter(Boolean).pop() ?? "File";
+      ticketTabStore.open({
+        kind: "attachment",
+        title: label?.trim() || fallback,
+        target: { uri },
+      });
+    },
+    [ticketTabStore],
+  );
+  const tabsRunningTerminal = Boolean(
+    selected &&
+    mainTabs.extensions.hasRunningTerminal?.({ kind: "ticket", id: selected }),
+  );
   const narrowHeader = useNarrowPane(pane, 560);
   const compactHeader = useNarrowPane(pane, 481);
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -228,132 +312,215 @@ export function TicketDetails({
     mention: (target) => latest.current.setSelected(target.reference, target),
     expand: () => latest.current.onExpand(),
   }));
+  const detailsSidebar =
+    ticketMainActive && selected ? (
+      <OpenTicket reference={selected} seed={preview}>
+        <TicketDetailsSidebar
+          projects={projects}
+          plans={plans}
+          select={(reference) => open(reference)}
+          onNavigate={detailsDocked ? closeDetails : undefined}
+        />
+      </OpenTicket>
+    ) : null;
+
   return (
-    <section
-      ref={setPane}
-      className="ticket-detail"
+    <div
+      ref={setWorkspaceNode}
+      className="main-object-workspace"
       hidden={hidden}
       inert={leaving}
-      data-expanded={expanded || undefined}
-      data-beside-pane={besidePane || undefined}
-      data-empty={selected === null || undefined}
-      aria-labelledby={headingId}
+      data-tabs-expanded={tabsExpanded ? "" : undefined}
     >
       <OverlayBoundary element={boundary}>
-        <TicketAgentSession
-          selected={selected}
-          record={record}
-          preview={preview}
+        <MainObjectAttachmentOpenerContext.Provider
+          value={ticketMainActive ? openAttachmentInTabs : null}
         >
-          {(agentLoading) => (
-            <>
-              <TicketHeader
-                headingId={headingId}
+          <AttachmentOpenInPane.Provider
+            value={ticketMainActive ? openAttachmentUriInTabs : null}
+          >
+            <section
+              ref={setPane}
+              className="ticket-detail main-object-main"
+              data-expanded={expanded || undefined}
+              data-beside-pane={besidePane || undefined}
+              data-empty={selected === null || undefined}
+              aria-labelledby={headingId}
+              inert={tabsExpanded || undefined}
+            >
+              <TicketAgentSession
                 selected={selected}
-                ticket={ticket}
-                {...(embedded && { embedded })}
-                scrolled={selected !== null && scrolledReference === selected}
-                narrow={narrowHeader}
-                compact={compactHeader}
-                expanded={expanded}
-                peek={peek}
-                docked={docked}
-                onExpand={onExpand}
-                onReturn={onReturn}
-                onClose={() => open(null)}
-                {...(openGraph && { onOpenGraph: () => showGraph(selected) })}
-                position={position}
-                outsideResults={outsideResults}
-                projects={projects}
-                {...(returnLabel && { returnLabel })}
-                {...(backTo && { backTo })}
-                {...(onAdjacent && { onAdjacent })}
-                positionOnly={besidePane}
-              />
-              <div
-                ref={setScroller}
-                className="detail-scroll q-scroll"
-                onScroll={(event) => {
-                  const scroller = event.currentTarget;
-                  const title = scroller.querySelector<HTMLElement>(
-                    ".detail-content:not([hidden], [data-leaving]) .editor-title, .detail-content:not([hidden], [data-leaving]) .detail-title",
-                  );
-                  const titleBottom = title
-                    ? title.getBoundingClientRect().bottom -
-                      scroller.getBoundingClientRect().top +
-                      scroller.scrollTop
-                    : 0;
-                  setScrolledReference(
-                    scroller.scrollTop > titleBottom ? selected : null,
-                  );
-                  if (selected) place?.remember(selected, scroller.scrollTop);
-                }}
+                record={record}
+                preview={preview}
               >
-                {agentLoading && (
-                  <span
-                    className="sr-only"
-                    role="status"
-                    aria-label="Loading ticket agent context"
-                  >
-                    Loading agent context.
-                  </span>
-                )}
-                <InboxTriageCard />
-                {selected === null && !triage?.selection && (
-                  <EmptyState
-                    size="hint"
-                    title="Select a ticket to read it here"
-                    footnote={
-                      <>
-                        <Kbd>↑</Kbd>
-                        <Kbd>↓</Kbd> move <Kbd>Enter</Kbd> open
-                      </>
-                    }
-                  />
-                )}
-                {pages.map((reference) => {
-                  const suppressDecisionCard = Boolean(
-                    triage?.selection?.kind === "entry" &&
-                    triage.selection.entry.reference === reference &&
-                    triage.selection.entry.kind === "status" &&
-                    triage.selection.entry.to_value === "In review",
-                  );
-                  return (
-                    <OpenedPage
-                      key={reference}
-                      reference={reference}
-                      active={reference === selected}
-                      reading={reference === selected && !hidden && !leaving}
-                      openFromPeek={peek ? pageActions.expand : undefined}
-                      rail={expanded && !narrow}
-                      suppressDecisionCard={suppressDecisionCard}
-                      hidden={hidden || reference !== selected}
-                      swap={swap.swapped && reference === selected}
-                      leaving={reference === swap.leaving}
-                      seed={reference === selected ? preview : undefined}
-                      readReviewQueue={
-                        reference === selected ? readReviewQueue : undefined
+                {(agentLoading) => (
+                  <>
+                    <TicketHeader
+                      headingId={headingId}
+                      selected={selected}
+                      ticket={ticket}
+                      {...(embedded && { embedded })}
+                      scrolled={
+                        selected !== null && scrolledReference === selected
                       }
+                      narrow={narrowHeader}
+                      compact={compactHeader}
+                      expanded={expanded}
+                      peek={peek}
+                      docked={docked}
+                      onExpand={onExpand}
+                      onReturn={onReturn}
+                      onClose={() => open(null)}
+                      {...(openGraph && {
+                        onOpenGraph: () => showGraph(selected),
+                      })}
+                      position={position}
+                      outsideResults={outsideResults}
                       projects={projects}
-                      plans={plans}
-                      inboxTarget={
-                        inboxTarget?.reference === reference
-                          ? inboxTarget
-                          : null
-                      }
-                      mention={
-                        mention?.reference === reference ? mention : null
-                      }
-                      actions={pageActions}
+                      {...(returnLabel && { returnLabel })}
+                      {...(backTo && { backTo })}
+                      {...(onAdjacent && { onAdjacent })}
+                      positionOnly={besidePane}
+                      {...(ticketMainActive && {
+                        detailsOpen,
+                        detailsId,
+                        detailsToggleRef,
+                        onToggleDetails: toggleDetails,
+                        tabsOpen: tabsPanelOpen,
+                        tabsRunningTerminal,
+                        onToggleTabs: () => mainTabs.registry.togglePanel(),
+                      })}
                     />
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </TicketAgentSession>
+                    <div
+                      ref={setScroller}
+                      className="detail-scroll q-scroll"
+                      onScroll={(event) => {
+                        const scroller = event.currentTarget;
+                        const title = scroller.querySelector<HTMLElement>(
+                          ".detail-content:not([hidden], [data-leaving]) .editor-title, .detail-content:not([hidden], [data-leaving]) .detail-title",
+                        );
+                        const titleBottom = title
+                          ? title.getBoundingClientRect().bottom -
+                            scroller.getBoundingClientRect().top +
+                            scroller.scrollTop
+                          : 0;
+                        setScrolledReference(
+                          scroller.scrollTop > titleBottom ? selected : null,
+                        );
+                        if (selected)
+                          place?.remember(selected, scroller.scrollTop);
+                      }}
+                    >
+                      {agentLoading && (
+                        <span
+                          className="sr-only"
+                          role="status"
+                          aria-label="Loading ticket agent context"
+                        >
+                          Loading agent context.
+                        </span>
+                      )}
+                      <InboxTriageCard />
+                      {selected === null && !triage?.selection && (
+                        <EmptyState
+                          size="hint"
+                          title="Select a ticket to read it here"
+                          footnote={
+                            <>
+                              <Kbd>↑</Kbd>
+                              <Kbd>↓</Kbd> move <Kbd>Enter</Kbd> open
+                            </>
+                          }
+                        />
+                      )}
+                      {pages.map((reference) => {
+                        const suppressDecisionCard = Boolean(
+                          triage?.selection?.kind === "entry" &&
+                          triage.selection.entry.reference === reference &&
+                          triage.selection.entry.kind === "status" &&
+                          triage.selection.entry.to_value === "In review",
+                        );
+                        return (
+                          <OpenedPage
+                            key={reference}
+                            reference={reference}
+                            active={reference === selected}
+                            reading={
+                              reference === selected && !hidden && !leaving
+                            }
+                            openFromPeek={peek ? pageActions.expand : undefined}
+                            rail={expanded && !narrow && !detailsOpen}
+                            suppressDecisionCard={suppressDecisionCard}
+                            hidden={hidden || reference !== selected}
+                            swap={swap.swapped && reference === selected}
+                            leaving={reference === swap.leaving}
+                            seed={reference === selected ? preview : undefined}
+                            readReviewQueue={
+                              reference === selected
+                                ? readReviewQueue
+                                : undefined
+                            }
+                            projects={projects}
+                            plans={plans}
+                            inboxTarget={
+                              inboxTarget?.reference === reference
+                                ? inboxTarget
+                                : null
+                            }
+                            mention={
+                              mention?.reference === reference ? mention : null
+                            }
+                            actions={pageActions}
+                          />
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </TicketAgentSession>
+              {ticketMainActive && detailsOpen && detailsDocked && (
+                <MainObjectDetailsPopover
+                  id={detailsId}
+                  open
+                  onClose={closeDetails}
+                  returnFocus={detailsToggleRef}
+                >
+                  {detailsSidebar}
+                </MainObjectDetailsPopover>
+              )}
+            </section>
+            {ticketMainActive && detailsOpen && !detailsDocked && (
+              <aside
+                id={detailsId}
+                className="main-details-column"
+                data-details-column=""
+                aria-label="Ticket details"
+              >
+                {detailsSidebar}
+              </aside>
+            )}
+            {ticketMainActive && selected && ticketTabStore && (
+              <MainObjectTabsPanel
+                owner={{
+                  kind: "ticket",
+                  id: selected,
+                  ...(ticket?.title && { label: ticket.title }),
+                }}
+                store={ticketTabStore}
+                open={tabsPanelOpen}
+                width={panelWidth}
+                canvasWidth={layoutWidth}
+                expanded={tabsExpanded}
+                onWidthChange={mainTabs.registry.setPanelWidth}
+                onToggleExpand={() => setTabsExpanded((current) => !current)}
+                onRestoreExpanded={() => setTabsExpanded(false)}
+                onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
+              />
+            )}
+          </AttachmentOpenInPane.Provider>
+        </MainObjectAttachmentOpenerContext.Provider>
       </OverlayBoundary>
-    </section>
+    </div>
   );
 }
 

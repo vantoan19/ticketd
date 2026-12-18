@@ -5,6 +5,7 @@ import {
   useRef,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   ArchiveRestore,
@@ -40,6 +41,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
+import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { noun } from "@/lib/format";
 import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
 import { plansClient, type Plan } from "@/lib/api/plans";
@@ -76,6 +78,14 @@ export function PlanHeader({
   compact = false,
   narrow = false,
   edit,
+  detailsOpen = false,
+  detailsId,
+  detailsToggleRef,
+  detailsAttention = false,
+  onToggleDetails,
+  tabsOpen = false,
+  tabsRunningTerminal = false,
+  onToggleTabs,
 }: {
   plan: Plan;
   plans: Plan[];
@@ -96,6 +106,14 @@ export function PlanHeader({
   narrow?: boolean;
   /** The header's transient state, held by the workspace so it outlives a move. */
   edit: PlanHeaderState;
+  detailsOpen?: boolean | undefined;
+  detailsId?: string | undefined;
+  detailsToggleRef?: RefObject<HTMLButtonElement | null> | undefined;
+  detailsAttention?: boolean | undefined;
+  onToggleDetails?: (() => void) | undefined;
+  tabsOpen?: boolean | undefined;
+  tabsRunningTerminal?: boolean | undefined;
+  onToggleTabs?: (() => void) | undefined;
 }) {
   const { view, loadError, reload, pending, adding, setAdding } = state;
   const { requestChat } = useChatFeature();
@@ -427,6 +445,19 @@ export function PlanHeader({
                   <div className="plan-list-options">{controls}</div>
                 </PopoverContent>
               </Popover>
+            )}
+            {!compact && onToggleDetails && onToggleTabs && (
+              <MainObjectHeaderControls
+                detailsLabel="Plan details"
+                detailsOpen={detailsOpen}
+                detailsId={detailsId}
+                detailsToggleRef={detailsToggleRef}
+                detailsAttention={detailsAttention}
+                onToggleDetails={onToggleDetails}
+                tabsOpen={tabsOpen}
+                tabsRunningTerminal={tabsRunningTerminal}
+                onToggleTabs={onToggleTabs}
+              />
             )}
           </>
         }

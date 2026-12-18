@@ -9,6 +9,7 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
@@ -102,6 +103,8 @@ export function ChatTabsPanel({
   canReview: canReviewProp,
   composerBridge,
   scrollPositionsRef: externalScrollPositionsRef,
+  newTabControl,
+  emptyState,
 }: {
   open: boolean;
   snapshot: ChatSnapshot;
@@ -116,6 +119,8 @@ export function ChatTabsPanel({
   canReview?: boolean | undefined;
   composerBridge?: InspectorComposerBridgeStore | undefined;
   scrollPositionsRef?: RefObject<Map<string, number>> | undefined;
+  newTabControl?: ReactNode | undefined;
+  emptyState?: ReactNode | undefined;
 }) {
   const client = useChatClient();
   const menuActions = useChatMenuActions();
@@ -344,6 +349,8 @@ export function ChatTabsPanel({
         expanded={expanded}
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
+        {...(newTabControl !== undefined && { newTabControl })}
+        {...(emptyState !== undefined && { emptyState })}
         onSelectTab={(key) => {
           saveCurrentScroll();
           if (key === TICKET_TAB_KEY) {

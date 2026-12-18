@@ -1,0 +1,372 @@
+import { FileText, Globe, Layers, Terminal, Ticket } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import { Button } from "@/components/ui/button";
+import { FailureState } from "@/components/ui/failure-alert";
+import { TooltipLayer } from "@/components/ui/tooltip";
+import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
+import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
+import { PreviewStage } from "@/features/attachments/PreviewStage";
+import {
+  exportFile,
+  openBlocked,
+  storedBlocked,
+} from "@/features/attachments/preview-actions";
+import { usePreview } from "@/features/attachments/use-attachment-preview";
+import { attachments } from "@/lib/api/attachments";
+import "@/features/attachments/attachment-preview.css";
+import { TabsPanel, type TabsPanelItem } from "./TabsPanel";
+import {
+  useMainObjectTabs,
+  type MainObjectTabsExtensions,
+} from "./main-object-tabs-context";
+import type {
+  MainObjectOwner,
+  MainObjectTab,
+  MainObjectTabStore,
+} from "./main-object-tabs";
+
+const ACTIVE_OVERLAY_SELECTOR =
+  '[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"]), [role="listbox"]:not([data-state="closed"]), [data-slot="popover-content"]:not([data-state="closed"])';
+
+function isEditablePanelTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+    ),
+  );
+}
+
+function defaultTabIcon(tab: MainObjectTab): ReactNode {
+  switch (tab.kind) {
+    case "attachment":
+    case "file":
+      return <FileText size={13} />;
+    case "record":
+      if (tab.recordKind === "ticket") return <Ticket size={13} />;
+      if (tab.recordKind === "plan") return <Layers size={13} />;
+      return <FileText size={13} />;
+    case "terminal":
+      return <Terminal size={13} />;
+    case "browser":
+      return <Globe size={13} />;
+  }
+}
+
+function defaultTabTooltip(tab: MainObjectTab): string | undefined {
+  switch (tab.kind) {
+    case "file":
+      return tab.path;
+    case "browser":
+      return tab.url;
+    case "terminal":
+      return tab.cwd;
+    default:
+      return undefined;
+  }
+}
+
+/** Read-only attachment preview stage shared by Ticket and Plan File tabs. */
+function AttachmentTabStage({
+  tab,
+  active,
+}: {
+  tab: Extract<MainObjectTab, { kind: "attachment" }>;
+  active: boolean;
+}) {
+  const preview = usePreview(tab.target);
+  const { file, busy } = preview;
+  const stage = useRef<HTMLDivElement>(null);
+  const htmlCommands = useRef<HtmlStageCommands>(null);
+  const dismissTextFind = useRef<() => boolean>(null);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    const host = stage.current?.closest("[data-main-tabs-stage]");
+    const dismissReaderLayer = (event: Event) => {
+      if (htmlCommands.current?.handleEscape() || dismissTextFind.current?.()) {
+        event.preventDefault();
+      }
+    };
+    host?.addEventListener("ticketd:inspector-escape", dismissReaderLayer);
+    return () =>
+      host?.removeEventListener("ticketd:inspector-escape", dismissReaderLayer);
+  }, [active]);
+
+  return (
+    <div
+      className="main-tab-file-stage"
+      onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          if (htmlCommands.current?.handleEscape()) event.preventDefault();
+          return;
+        }
+        openHtmlFindShortcut(event, htmlCommands.current);
+      }}
+    >
+      {file && (
+        <div className="main-tab-file-toolbar">
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            disabled={busy || openBlocked(preview) !== null}
+            onClick={() =>
+              void preview.action("open the file", () =>
+                attachments.open(file.id),
+              )
+            }
+          >
+            Open externally
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            disabled={busy || storedBlocked(preview) !== null}
+            onClick={() => exportFile(preview, file)}
+          >
+            Export…
+          </Button>
+        </div>
+      )}
+      {preview.error && preview.info && !preview.awaited && (
+        <FailureState failure={preview.error} />
+      )}
+      <PreviewStage
+        stageRef={stage}
+        stageTabIndex={0}
+        preview={preview}
+        htmlStageCommands={htmlCommands}
+        dismissTextFind={dismissTextFind}
+        htmlPreviewActive={active}
+        onHtmlEscape={() => {
+          stage.current?.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        }}
+        renaming={false}
+        onReplace={undefined}
+        onRestoreBackup={undefined}
+        onChanged={undefined}
+      />
+    </div>
+  );
+}
+
+function renderTabStage(
+  owner: MainObjectOwner,
+  tab: MainObjectTab,
+  active: boolean,
+  store: MainObjectTabStore,
+  extensions: MainObjectTabsExtensions,
+): ReactNode {
+  const custom = extensions.stageRenderers?.[tab.kind];
+  if (custom) {
+    return custom({ owner, tab, active, store });
+  }
+  if (tab.kind === "attachment") {
+    return <AttachmentTabStage tab={tab} active={active} />;
+  }
+  return (
+    <div className="main-tab-placeholder" role="region" aria-label={tab.title}>
+      <p>{tab.title}</p>
+    </div>
+  );
+}
+
+/**
+ * Right-hand Tabs panel for Ticket and Plan main objects (and reusable by any
+ * main object). Hosts read-only File/Attachment previews today and dispatches
+ * `record`, `terminal`, and `browser` tabs through `MainObjectTabsExtensions`.
+ */
+export function MainObjectTabsPanel({
+  owner,
+  store,
+  open,
+  width,
+  canvasWidth,
+  expanded,
+  onWidthChange,
+  onToggleExpand,
+  onRestoreExpanded,
+  onOpenPanel,
+}: {
+  owner: MainObjectOwner;
+  store: MainObjectTabStore;
+  open: boolean;
+  width: number;
+  canvasWidth: number;
+  expanded: boolean;
+  onWidthChange: (width: number) => void;
+  onToggleExpand: () => void;
+  onRestoreExpanded?: (() => void) | undefined;
+  onOpenPanel: () => void;
+}) {
+  const { extensions } = useMainObjectTabs();
+  const tabState = useSyncExternalStore(store.subscribe, store.snapshot);
+  const [panelEl, setPanelEl] = useState<HTMLElement | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const scrollPositions = useRef(new Map<string, number>());
+
+  const items = useMemo<TabsPanelItem[]>(() => {
+    return tabState.open.map((tab) => {
+      const tooltip = defaultTabTooltip(tab);
+      const extraMenu = extensions.tabContextMenu;
+      return {
+        key: tab.key,
+        title: tab.title,
+        preview: tab.preview,
+        icon: extensions.tabIcon?.(tab) ?? defaultTabIcon(tab),
+        ...(tooltip && { tooltip }),
+        ...(extraMenu && {
+          extraContextMenu: () => extraMenu({ owner, tab, store }),
+        }),
+      };
+    });
+  }, [tabState.open, extensions, owner, store]);
+
+  const activeKey = tabState.active ?? items[0]?.key ?? null;
+  const activeTab =
+    tabState.open.find((tab) => tab.key === activeKey) ?? tabState.open[0];
+
+  const saveCurrentScroll = useCallback(() => {
+    if (!activeKey || !stageRef.current) return;
+    const scroller = stageRef.current.querySelector<HTMLElement>(
+      "[data-tab-stage-active] .attachment-preview-stage",
+    );
+    if (scroller) scrollPositions.current.set(activeKey, scroller.scrollTop);
+  }, [activeKey]);
+
+  useLayoutEffect(() => {
+    if (!open || !activeKey || !stageRef.current) return;
+    const saved = scrollPositions.current.get(activeKey);
+    if (saved === undefined) return;
+    const scroller = stageRef.current.querySelector<HTMLElement>(
+      "[data-tab-stage-active] .attachment-preview-stage",
+    );
+    if (scroller) scroller.scrollTop = saved;
+  }, [open, activeKey]);
+
+  const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      isEditablePanelTarget(event.target)
+    ) {
+      return;
+    }
+    const stage = stageRef.current;
+    if (stage) {
+      const escapeEvent = new CustomEvent("ticketd:inspector-escape", {
+        cancelable: true,
+      });
+      if (!stage.dispatchEvent(escapeEvent)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
+    if (expanded && !document.querySelector(ACTIVE_OVERLAY_SELECTOR)) {
+      event.preventDefault();
+      event.stopPropagation();
+      (onRestoreExpanded ?? onToggleExpand)();
+    }
+  };
+
+  useEffect(() => {
+    if (!open || !expanded) return;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        isEditablePanelTarget(event.target) ||
+        document.querySelector(ACTIVE_OVERLAY_SELECTOR)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      (onRestoreExpanded ?? onToggleExpand)();
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [open, expanded, onRestoreExpanded, onToggleExpand]);
+
+  const newTabControl = extensions.renderNewTabControl?.({
+    owner,
+    store,
+    openPanel: onOpenPanel,
+  });
+
+  return (
+    <TooltipLayer container={expanded ? panelEl : null}>
+      <TabsPanel
+        panelRef={setPanelEl}
+        onKeyDown={handlePanelKeyDown}
+        open={open}
+        tabs={items}
+        activeKey={activeKey}
+        width={width}
+        canvasWidth={canvasWidth}
+        expanded={expanded}
+        onToggleExpand={onToggleExpand}
+        onResizeWidth={onWidthChange}
+        newTabControl={newTabControl}
+        emptyState={extensions.emptyState ?? "No tabs yet"}
+        onSelectTab={(key) => {
+          saveCurrentScroll();
+          store.select(key);
+        }}
+        onKeepTab={(key) => store.keep(key)}
+        onCloseTab={(key) => store.close(key)}
+        onCloseOtherTabs={(key) => store.closeOthers(key)}
+        onCloseTabsToRight={(key) => store.closeToRight(key)}
+      >
+        <div
+          ref={stageRef}
+          tabIndex={-1}
+          className="main-tabs-stage"
+          data-main-tabs-stage=""
+          onScrollCapture={saveCurrentScroll}
+        >
+          {open &&
+            tabState.open.map((tab) => {
+              const isTabActive = activeTab?.key === tab.key;
+              return (
+                <div
+                  key={tab.key}
+                  className={isTabActive ? "main-tab-stage-pane" : "hidden"}
+                  data-tab-stage-active={isTabActive ? "" : undefined}
+                  hidden={!isTabActive}
+                  aria-hidden={!isTabActive || undefined}
+                  inert={!isTabActive || undefined}
+                  role="region"
+                  aria-label={tab.title}
+                >
+                  {renderTabStage(owner, tab, isTabActive, store, extensions)}
+                </div>
+              );
+            })}
+        </div>
+      </TabsPanel>
+    </TooltipLayer>
+  );
+}

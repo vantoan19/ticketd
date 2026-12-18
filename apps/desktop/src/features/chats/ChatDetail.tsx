@@ -48,7 +48,9 @@ import {
   clampTabsPanelWidth,
   isDetailsDockedPopover,
   readTabsPanelWidth,
-} from "@/features/tabs/tabs-storage";
+  useMainObjectPanelState,
+  useOptionalMainObjectTabs,
+} from "@/features/tabs";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
 import { useSlowSave } from "@/features/chats/use-slow-save";
@@ -2054,9 +2056,13 @@ export function ChatDetail({
     [fileTabs, localFileTabs, id],
   );
   const tabsSnapshot = useSyncExternalStore(tabs.subscribe, tabs.snapshot);
+  const mainTabs = useOptionalMainObjectTabs();
+  const sharedPanel = useMainObjectPanelState(mainTabs);
   const previewActive = tabsSnapshot.active !== null;
   const tabsPanelOpen =
-    visible && (tabsSnapshot.panelOpen || Boolean(besideTicket?.reference));
+    visible &&
+    ((mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen) ||
+      Boolean(besideTicket?.reference));
   const inspecting = tabsPanelOpen;
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
@@ -2103,8 +2109,16 @@ export function ChatDetail({
     null,
   );
   const [layoutWidth, setLayoutWidth] = useState(0);
-  const [preferredPanelWidth, setPreferredPanelWidth] =
+  const [localPanelWidth, setLocalPanelWidth] =
     useState<number>(readTabsPanelWidth);
+  const preferredPanelWidth = mainTabs ? sharedPanel.width : localPanelWidth;
+  const setPreferredPanelWidth = useCallback(
+    (nextWidth: number) => {
+      if (mainTabs) mainTabs.registry.setPanelWidth(nextWidth);
+      else setLocalPanelWidth(nextWidth);
+    },
+    [mainTabs],
+  );
   const sidebarToggle = useRef<HTMLButtonElement>(null);
   const connectLayout = useCallback((element: HTMLDivElement | null) => {
     layout.current = element;
@@ -2229,6 +2243,7 @@ export function ChatDetail({
         setOpenedByDetails(fromDetails);
       }
       tabs.open(file, messageFiles);
+      mainTabs?.registry.setPanelOpen(true);
       if (
         fromDetails &&
         isDetailsDockedPopover(layoutWidth, true, panelWidth)
@@ -2244,7 +2259,7 @@ export function ChatDetail({
         );
       }
     },
-    [id, tabs, layoutWidth, panelWidth, detailsDocked],
+    [id, tabs, mainTabs, layoutWidth, panelWidth, detailsDocked],
   );
 
   const compactLinks = useNarrowPane(layout, 561);
@@ -2837,12 +2852,18 @@ export function ChatDetail({
                   aria-pressed={tabsPanelOpen}
                   aria-expanded={tabsPanelOpen}
                   onClick={() => {
+                    const nextOpen = !tabsPanelOpen;
                     if (besideTicket && tabsPanelOpen) {
                       besideTicket.onClose("dismiss");
                     }
-                    tabs.togglePanel();
+                    tabs.setPanelOpen(nextOpen);
+                    mainTabs?.registry.setPanelOpen(nextOpen);
                   }}
                 >
+                  {mainTabs?.extensions.hasRunningTerminal?.({
+                    kind: "chat",
+                    id,
+                  }) && <span className="tabs-alive-dot" aria-hidden="true" />}
                   <span>Tabs</span>
                 </Button>
               </Tooltip>
@@ -3037,6 +3058,18 @@ export function ChatDetail({
             chat?.retention !== "trashed"
           }
           composerBridge={composerBridge.store}
+          newTabControl={mainTabs?.extensions.renderNewTabControl?.({
+            owner: {
+              kind: "chat",
+              id,
+              ...(chat?.title && { label: chat.title }),
+            },
+            openPanel: () => {
+              tabs.setPanelOpen(true);
+              mainTabs.registry.setPanelOpen(true);
+            },
+          })}
+          emptyState={mainTabs?.extensions.emptyState}
         />
       )}
     </>
