@@ -14,17 +14,17 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::sync::Weak;
 use ticketd_core::ChatAttachmentContent;
-use tokio::io::BufReader;
-use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 
+use crate::ADAPTER_CLOSE_TIMEOUT;
 use crate::attachment_input::AttachmentFiles;
-use crate::install::parse_version;
-use crate::stdio::{
-    ChildProcess, Io, Line, Reader, StderrTail, Writer, close_outcome, opening_worktree_use,
-    read_line, runtime_lost, write_bounded,
+use crate::connection::{
+    Abandon, Connection as HarnessConnection, EventDelivery, MAX_FRAME_BYTES, NextFrame,
+    PendingCalls, Protocol, ReplyFailure, WriteFailure, read_protocol, wait_for_reply,
 };
-use crate::{ADAPTER_CLOSE_TIMEOUT, WRITE_TIMEOUT};
+use crate::install::parse_version;
+use crate::stdio::{Io, Line, opening_worktree_use};
 use crate::{
     AutomationPromptAdmission, Capabilities, CloseOutcome, DeliveryEvidence, DispatchOutcome,
     EVENT_BUFFER, EventKind, EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, Inspection,
@@ -41,9 +41,6 @@ use super::session::{REOPEN_WITH, Session, unknown};
 
 /// The bridge protocol version this adapter speaks.
 const PROTOCOL: u64 = 1;
-/// Largest bridge event kept. Provisional; a tool result carries up to 1,048,576
-/// characters of output in one event.
-const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const MAX_REASON_CHARS: usize = 500;
 
 #[derive(Debug, Clone)]
@@ -117,19 +114,13 @@ enum Reply {
     NotDelivered,
 }
 
-struct Command {
-    kind: Kind,
-    /// `None` when nobody waits: an answer, or a submission whose caller timed out.
-    waiter: Option<oneshot::Sender<Reply>>,
-}
-
 struct State {
     /// Closed or lost. Set before the input pipe is dropped.
     closed: bool,
     /// The session ended on its own and the loss was reported; later traffic is void.
     lost: bool,
     next_id: u64,
-    commands: HashMap<String, Command>,
+    commands: PendingCalls<String, Kind, Reply>,
     // Keyed by bridge command ID so a rejected repeat leaves earlier copies alone.
     attachment_files: HashMap<String, AttachmentFiles>,
     session: Session,
@@ -161,11 +152,7 @@ impl State {
 
     /// Hands `reply` to the caller of the first command matching `wanted`.
     fn settle(&mut self, wanted: impl Fn(&str, &Kind) -> bool, reply: Reply) -> bool {
-        let found = self
-            .commands
-            .iter()
-            .find(|(id, command)| wanted(id, &command.kind))
-            .map(|(id, _)| id.clone());
+        let found = self.commands.first_matching(|id, kind| wanted(id, kind));
         let waiter = found
             .and_then(|id| self.commands.remove(&id))
             .and_then(|command| command.waiter);
@@ -174,19 +161,9 @@ impl State {
 }
 
 struct Connection {
-    generation: RuntimeGeneration,
+    wire: HarnessConnection,
     state: Mutex<State>,
-    stdin: AsyncMutex<Option<Writer>>,
-    child: AsyncMutex<Box<dyn ChildProcess>>,
-    stderr: StderrTail,
     options: Options,
-}
-
-enum WriteFailure {
-    /// A check failed; nothing was written.
-    Refused(Refusal),
-    /// The write failed part-way or the pipe is broken; delivery is unknown.
-    Lost,
 }
 
 enum CallOutcome {
@@ -212,29 +189,26 @@ struct Applied {
 
 impl Connection {
     fn start(io: Io, generation: RuntimeGeneration, options: Options) -> (Arc<Self>, EventStream) {
+        let (wire, stdout) =
+            HarnessConnection::new(io, generation, &ticketd_core::harnesses::CLAUDE_CODE);
         let connection = Arc::new(Self {
-            generation,
+            wire,
             state: Mutex::new(State {
                 closed: false,
                 lost: false,
                 next_id: 1,
-                commands: HashMap::new(),
+                commands: PendingCalls::new(),
                 attachment_files: HashMap::new(),
                 session: Session::default(),
             }),
-            stdin: AsyncMutex::new(Some(io.stdin)),
-            child: AsyncMutex::new(io.child),
-            stderr: StderrTail::default(),
             options,
         });
-        if let Some(stderr) = io.stderr {
-            connection
-                .stderr
-                .clone()
-                .spawn_drain(stderr, &ticketd_core::harnesses::CLAUDE_CODE);
-        }
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
-        tokio::spawn(Arc::clone(&connection).read(io.stdout, sender.clone()));
+        tokio::spawn(read_protocol(
+            Arc::clone(&connection),
+            stdout,
+            sender.clone(),
+        ));
         tokio::spawn(poll_output(
             Arc::downgrade(&connection),
             connection.options.output_poll,
@@ -265,38 +239,34 @@ impl Connection {
         admission: Option<AutomationPromptAdmission>,
         files: Option<AttachmentFiles>,
     ) -> Result<(String, Option<oneshot::Receiver<Reply>>), WriteFailure> {
-        let mut stdin = self.stdin.lock().await;
-        let _prompt = AutomationPromptAdmission::for_write(admission)
+        self.wire
+            .write_checked(
+                || {
+                    let mut state = self.state();
+                    if state.closed {
+                        return Err(Refusal::RuntimeClosed);
+                    }
+                    let (mut command, kind) = prepare(&mut state.session)?;
+                    let id = format!("c{}", state.next_id);
+                    state.next_id += 1;
+                    command["id"] = json!(id);
+                    let receiver = if waits {
+                        Some(state.commands.register(id.clone(), kind))
+                    } else {
+                        // A refusal ticketd sends on its own has nothing to settle.
+                        if !matches!(kind, Kind::Plain) {
+                            state.commands.remember(id.clone(), kind);
+                        }
+                        None
+                    };
+                    if let Some(files) = files {
+                        state.attachment_files.insert(id.clone(), files);
+                    }
+                    Ok(([format!("{command}\n").into_bytes()], (id, receiver)))
+                },
+                admission,
+            )
             .await
-            .map_err(WriteFailure::Refused)?;
-        let (line, id, receiver) = {
-            let mut state = self.state();
-            if state.closed {
-                return Err(WriteFailure::Refused(Refusal::RuntimeClosed));
-            }
-            let (mut command, kind) = prepare(&mut state.session).map_err(WriteFailure::Refused)?;
-            let id = format!("c{}", state.next_id);
-            state.next_id += 1;
-            command["id"] = json!(id);
-            let (waiter, receiver) = if waits {
-                let (sender, receiver) = oneshot::channel();
-                (Some(sender), Some(receiver))
-            } else {
-                (None, None)
-            };
-            // A refusal ticketd sends on its own has nothing to settle and nobody waiting.
-            if waits || !matches!(kind, Kind::Plain) {
-                state.commands.insert(id.clone(), Command { kind, waiter });
-            }
-            if let Some(files) = files {
-                state.attachment_files.insert(id.clone(), files);
-            }
-            (format!("{command}\n"), id, receiver)
-        };
-        match write_bounded(&mut stdin, &self.child, line.as_bytes(), WRITE_TIMEOUT).await {
-            Ok(()) => Ok((id, receiver)),
-            Err(_) => Err(WriteFailure::Lost),
-        }
     }
 
     /// Writes one command and waits a bounded time for the event that settles it.
@@ -319,7 +289,7 @@ impl Connection {
             opening = matches!(prepared, Ok((_, Kind::Open)));
             prepared
         };
-        let (id, mut receiver) = match self
+        let (id, receiver) = match self
             .write_with_admission(true, prepare, admission, files)
             .await
         {
@@ -327,34 +297,24 @@ impl Connection {
             Ok((_, None)) | Err(WriteFailure::Lost) => return CallOutcome::Lost,
             Err(WriteFailure::Refused(refusal)) => return CallOutcome::Refused(refusal),
         };
-        let settled = |reply: Option<Reply>| match reply {
-            Some(Reply::Event(event)) => CallOutcome::Event(event),
-            Some(Reply::Rejected(reason)) => CallOutcome::Rejected(reason),
-            Some(Reply::NotDelivered) => CallOutcome::NotDelivered,
-            None => CallOutcome::Lost,
-        };
         let bound = if opening {
             self.options.open_timeout
         } else {
             self.options.reply_timeout
         };
-        match timeout(bound, &mut receiver).await {
-            Ok(reply) => settled(reply.ok()),
-            Err(_) => {
-                let mut state = self.state();
-                match state.commands.get_mut(&id) {
-                    // A late refusal of a submission or a steer is still evidence about it.
-                    Some(command) if matches!(command.kind, Kind::Submit(_) | Kind::Steer(_)) => {
-                        command.waiter = None;
-                    }
-                    Some(_) => {
-                        state.commands.remove(&id);
-                    }
-                    // The reply raced the timeout; the receiver holds it.
-                    None => return settled(receiver.try_recv().ok()),
-                }
-                CallOutcome::TimedOut
-            }
+        match wait_for_reply(bound, receiver, || {
+            self.state().commands.abandon(&id, |kind| match kind {
+                Kind::Submit(_) | Kind::Steer(_) => Abandon::Retain,
+                _ => Abandon::Forget,
+            })
+        })
+        .await
+        {
+            Ok(Reply::Event(event)) => CallOutcome::Event(event),
+            Ok(Reply::Rejected(reason)) => CallOutcome::Rejected(reason),
+            Ok(Reply::NotDelivered) => CallOutcome::NotDelivered,
+            Err(ReplyFailure::TimedOut) => CallOutcome::TimedOut,
+            Err(ReplyFailure::Lost) => CallOutcome::Lost,
         }
     }
 
@@ -375,7 +335,7 @@ impl Connection {
         Problem {
             kind: ProblemKind::Other,
             message,
-            detail: Some(ProviderDetail::new("stderr", &self.stderr.snapshot())),
+            detail: Some(ProviderDetail::new("stderr", &self.wire.stderr())),
             resets_at: None,
         }
     }
@@ -455,7 +415,7 @@ impl Connection {
         // picked stay Claude Code's own. An unattended session is told what it may do.
         let mut open = json!({
             "cmd": "open",
-            "generation": self.generation.0,
+            "generation": self.wire.generation().0,
             "cwd": request.working_directory.to_string_lossy(),
             "claude_executable": claude.to_string_lossy(),
         });
@@ -555,62 +515,13 @@ impl Connection {
             state.session.clear_live();
         }
         // Closing its input makes it end the session and exit.
-        close_outcome(
-            &self.stdin,
-            &self.child,
-            self.options.close_timeout,
-            "The Claude bridge",
-            "Claude Code and tools it started may still be running",
-        )
-        .await
-    }
-
-    /// The protocol reader. Waiting to hand an event to the supervisor is the only
-    /// place it blocks other than reading.
-    async fn read(self: Arc<Self>, stdout: Reader, events: mpsc::Sender<RuntimeEvent>) {
-        let mut stdout = BufReader::new(stdout);
-        while let Ok(Some(line)) = read_line(&mut stdout, MAX_FRAME_BYTES).await {
-            let applied = self.apply(line);
-            if let Some(decline) = applied.decline {
-                // Written from its own task so a full input pipe cannot stall reading.
-                let connection = Arc::clone(&self);
-                tokio::spawn(async move {
-                    let _ = connection
-                        .write(false, |_| Ok((decline, Kind::Plain)))
-                        .await;
-                });
-            }
-            for kind in applied.events {
-                // A supervisor that dropped the stream still needs the pipe drained.
-                let _ = events.send(self.event(kind)).await;
-            }
-            if applied.lost {
-                // The bridge exits once its input closes; its output is drained
-                // until then.
-                *self.stdin.lock().await = None;
-            }
-        }
-
-        let closing = {
-            let mut state = self.state();
-            let closing = state.closed;
-            state.closed = true;
-            state.commands.clear();
-            state.session.clear_live();
-            closing
-        };
-        if closing {
-            return;
-        }
-        let lost = runtime_lost(&self.stdin, &self.child, &self.stderr).await;
-        let _ = events.send(self.event(lost)).await;
-    }
-
-    fn event(&self, kind: EventKind) -> RuntimeEvent {
-        RuntimeEvent {
-            generation: self.generation,
-            kind,
-        }
+        self.wire
+            .close(
+                self.options.close_timeout,
+                "The Claude bridge",
+                "Claude Code and tools it started may still be running",
+            )
+            .await
     }
 
     fn apply(&self, line: Line) -> Applied {
@@ -642,7 +553,7 @@ impl Connection {
                 &payload,
             )]);
         };
-        if !event["generation"].is_null() && event["generation"] != self.generation.0 {
+        if !event["generation"].is_null() && event["generation"] != self.wire.generation().0 {
             let payload = json!({"event": name, "generation": event["generation"]});
             return events(vec![unknown(
                 "a bridge event for another session",
@@ -749,7 +660,7 @@ impl Connection {
                         events,
                         decline: decline.map(|mut decline| {
                             decline["cmd"] = json!("respond");
-                            decline["generation"] = json!(self.generation.0);
+                            decline["generation"] = json!(self.wire.generation().0);
                             decline
                         }),
                         lost: false,
@@ -802,7 +713,7 @@ impl Connection {
         let diagnostics = format!(
             "The Claude Code session ended ({}){cause}\n{}",
             event["reason"].as_str().unwrap_or("unknown"),
-            self.stderr.readable()
+            self.wire.readable_stderr()
         );
         Applied {
             // The bridge's own exit code says nothing about Claude Code.
@@ -813,6 +724,49 @@ impl Connection {
             decline: None,
             lost: true,
         }
+    }
+}
+
+impl Protocol for Connection {
+    type FollowUp = bool;
+
+    fn connection(&self) -> &HarnessConnection {
+        &self.wire
+    }
+
+    fn apply_line(
+        self: &Arc<Self>,
+        line: Line,
+        delivery: &EventDelivery<'_>,
+    ) -> (Option<Vec<EventKind>>, Self::FollowUp) {
+        let applied = self.apply(line);
+        if let Some(decline) = applied.decline {
+            // A refusal can be written independently while the reader publishes events.
+            let connection = Arc::clone(self);
+            tokio::spawn(async move {
+                let _ = connection
+                    .write(false, |_| Ok((decline, Kind::Plain)))
+                    .await;
+            });
+        }
+        (delivery.offer(applied.events), applied.lost)
+    }
+
+    fn after_delivery(self: &Arc<Self>, ended: Self::FollowUp) -> NextFrame {
+        if ended {
+            NextFrame::CloseInput
+        } else {
+            NextFrame::Continue
+        }
+    }
+
+    fn disconnect(&self, _: &mut Vec<EventKind>) -> bool {
+        let mut state = self.state();
+        let was_open = !state.closed;
+        state.closed = true;
+        state.commands.clear();
+        state.session.clear_live();
+        was_open
     }
 }
 
@@ -850,9 +804,9 @@ async fn poll_output(
             polls.asked
         };
         for kind in released {
-            let _ = events.send(connection.event(kind)).await;
+            let _ = events.send(connection.wire.event(kind)).await;
         }
-        let generation = connection.generation.0;
+        let generation = connection.wire.generation().0;
         for (task, epoch) in tasks {
             let asked = task.clone();
             let written = connection
@@ -1227,6 +1181,18 @@ fn usage_report(event: &Value) -> HarnessUsage {
                     resets_at: window["resets_at"]
                         .as_u64()
                         .filter(|reset| *reset <= 253402300799),
+                    scope: if window["scope"] == "account" {
+                        Some(crate::UsageScope::Account)
+                    } else {
+                        window["scope"].get("model").map(|model| {
+                            crate::UsageScope::Model(
+                                model
+                                    .as_str()
+                                    .filter(|id| !id.is_empty())
+                                    .map(str::to_owned),
+                            )
+                        })
+                    },
                 })
             })
             .collect(),
@@ -1246,10 +1212,11 @@ fn usage_report(event: &Value) -> HarnessUsage {
                 .map(|time| time.as_secs()),
         )
     };
+    let account = event["account"].as_str();
     HarnessUsage {
         state,
-        identity: None,
-        account: event["account"].as_str().map(str::to_owned),
+        identity: account.map(crate::device_usage_identity),
+        account: account.map(str::to_owned),
         plan: event["plan"].as_str().map(str::to_owned),
         read_at,
         windows,
@@ -1289,14 +1256,14 @@ impl std::fmt::Debug for ClaudeRuntime {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ClaudeRuntime")
-            .field("generation", &self.connection.generation)
+            .field("generation", &self.connection.wire.generation())
             .finish_non_exhaustive()
     }
 }
 
 impl ClaudeRuntime {
     fn stale(&self, command: RuntimeGeneration) -> Option<Refusal> {
-        let current = self.connection.generation;
+        let current = self.connection.wire.generation();
         (command != current).then_some(Refusal::StaleGeneration { current })
     }
 }
@@ -1306,9 +1273,7 @@ impl Drop for ClaudeRuntime {
     /// input ends the bridge, which ends the reader.
     fn drop(&mut self) {
         self.connection.state().closed = true;
-        if let Ok(mut stdin) = self.connection.stdin.try_lock() {
-            *stdin = None;
-        }
+        self.connection.wire.close_on_drop();
     }
 }
 
@@ -1343,7 +1308,7 @@ impl HarnessRuntime for ClaudeRuntime {
             };
             prepared
         };
-        let generation = self.connection.generation.0;
+        let generation = self.connection.wire.generation().0;
         let steered_turn = match &submission.kind {
             SubmissionKind::Steer { expected_turn } => Some(expected_turn.clone()),
             SubmissionKind::StartTurn => None,
@@ -1410,7 +1375,7 @@ impl HarnessRuntime for ClaudeRuntime {
         if let Some(refusal) = self.stale(response.generation) {
             return RespondOutcome::NotSent(refusal);
         }
-        let generation = self.connection.generation.0;
+        let generation = self.connection.wire.generation().0;
         let written = self
             .connection
             .write(false, |session| {
@@ -1435,7 +1400,7 @@ impl HarnessRuntime for ClaudeRuntime {
         if let Some(refusal) = self.stale(request.generation) {
             return InterruptOutcome::NotSent(refusal);
         }
-        let generation = self.connection.generation.0;
+        let generation = self.connection.wire.generation().0;
         let outcome = self
             .connection
             .call(|session| {
@@ -1466,7 +1431,7 @@ impl HarnessRuntime for ClaudeRuntime {
         if self.stale(request.generation).is_some() {
             return StopSubAgentOutcome::NotRunning;
         }
-        let generation = self.connection.generation.0;
+        let generation = self.connection.wire.generation().0;
         let task = request.sub_agent.0.clone();
         let outcome = self
             .connection
@@ -1515,7 +1480,7 @@ impl HarnessRuntime for ClaudeRuntime {
         if let Some(refusal) = self.stale(request.generation) {
             return StopBackgroundTaskOutcome::NotSent(refusal);
         }
-        let generation = self.connection.generation.0;
+        let generation = self.connection.wire.generation().0;
         let task = request.task.0.clone();
         let outcome = self
             .connection
@@ -1571,7 +1536,7 @@ impl HarnessRuntime for ClaudeRuntime {
         };
         let command = json!({
             "cmd": "set_setting",
-            "generation": self.connection.generation.0,
+            "generation": self.connection.wire.generation().0,
             "setting": {"kind": kind, "value": change.value},
         });
         let kind = Kind::Setting(change.setting, change.value.clone());
@@ -1610,6 +1575,37 @@ impl HarnessRuntime for ClaudeRuntime {
 mod tests {
     use super::*;
     use crate::scripted::pipes;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_full_claude_event_stream_fails_pending_calls_and_reports_saturation() {
+        let (mut peer, io) = pipes();
+        let (connection, mut events) =
+            Connection::start(io, RuntimeGeneration(7), Options::default());
+        let call = tokio::spawn(async move {
+            connection
+                .call(|_| Ok((json!({"cmd": "usage"}), Kind::Plain)))
+                .await
+        });
+        assert_eq!(peer.written().await["cmd"], "usage");
+        peer.send(&"{}\n".repeat(EVENT_BUFFER + 1)).await;
+        assert!(matches!(call.await, Ok(CallOutcome::Lost)));
+        peer.exit(19);
+
+        for _ in 0..=EVENT_BUFFER {
+            assert!(
+                events.recv().await.is_some(),
+                "a parsed frame should survive saturation"
+            );
+        }
+        assert!(matches!(
+            events.recv().await,
+            Some(RuntimeEvent {
+                generation: RuntimeGeneration(7),
+                kind: EventKind::RuntimeLost { exit_code: Some(19), diagnostics },
+            }) if diagnostics.contains("event buffer")
+        ));
+        assert_eq!(events.recv().await, None);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn commands_nobody_waits_for_are_forgotten_once_the_bridge_shows_they_went_through() {

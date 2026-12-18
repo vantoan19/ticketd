@@ -8,7 +8,8 @@
   "workspaces": [
     "apps/desktop",
     "apps/chat-bridge-claude",
-    "apps/docs"
+    "apps/docs",
+    "apps/design-system"
   ],
   "engines": {
     "node": ">=22.23.4"
@@ -26,6 +27,8 @@
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test --workspaces",
     "check": "./scripts/check",
+    "design-system": "npm run dev --workspace @ticketd/design-system --",
+    "build:design-system": "npm run build --workspace @ticketd/design-system",
     "docs": "npm run dev --workspace @ticketd/docs --",
     "build:docs": "npm run build --workspace @ticketd/docs",
     "test:visual": "node apps/desktop/visual/instructions.mjs",

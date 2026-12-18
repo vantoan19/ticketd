@@ -20,7 +20,9 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
-use crate::{BridgeFailure, attachment_media::byte_range, open_workspace};
+use crate::{
+    BridgeFailure, attachment_media::byte_range, command_dispatch::blocking, open_workspace,
+};
 
 mod html_response;
 mod link;
@@ -102,7 +104,7 @@ impl PreviewHost {
             .acquire_owned()
             .await
             .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
-        let (default_entry, pages) = tokio::task::spawn_blocking(move || {
+        let (default_entry, pages) = blocking(move || {
             let _permit = permit;
             authorize()
         })
@@ -387,7 +389,7 @@ impl Server {
             };
             let read = Arc::clone(&self.read);
             let known_page = self.pages.contains(&request.path);
-            let result = tokio::task::spawn_blocking(move || (read(&request.path), permit)).await;
+            let result = blocking(move || (read(&request.path), permit)).await;
             if let Ok((Ok(entry), _permit)) = result {
                 response(
                     &mut stream,
@@ -728,3 +730,9 @@ pub(crate) fn open_html_preview_link(
 
 #[cfg(test)]
 mod tests;
+
+command_family![
+    open_html_preview,
+    close_html_preview,
+    open_html_preview_link,
+];

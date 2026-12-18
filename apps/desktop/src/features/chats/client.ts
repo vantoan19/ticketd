@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import { z } from "zod";
 import { guideSourceSchema } from "@/features/instructions/guide-source";
 import { attachmentSchema } from "@/lib/api/attachments";
+import type { ChatFailureCode } from "@/lib/api/bridge-failure";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import type { ChatOverview } from "./chat-overview";
@@ -241,6 +242,7 @@ export const harnessStatusSchema = z.object({
   mark_id: z.string().optional(),
   sync_status_mark_id: z.string().nullish(),
   supports_usage: z.boolean().optional(),
+  usage_generation: z.number().int().nonnegative().optional(),
   status: z.enum([
     "ready",
     "not_installed",
@@ -274,7 +276,17 @@ export const harnessStatusSchema = z.object({
   /** The version number it reported ("2.1.322"). */
   version: z.string().nullish(),
 });
-export type HarnessStatus = z.infer<typeof harnessStatusSchema>;
+export type HarnessStatus = z.infer<typeof harnessStatusSchema> & {
+  account_id?: string;
+};
+
+export const harnessReadinessSchema = z.object({
+  harness_id: z.string(),
+  account_id: z.string().uuid().optional(),
+  removed: z.boolean().optional(),
+  status: harnessStatusSchema.nullable(),
+});
+export type HarnessReadiness = z.infer<typeof harnessReadinessSchema>;
 
 export const harnessInfoSchema = z.object({
   id: z.string(),
@@ -970,6 +982,7 @@ const settingSchema = z.object({
       label: z.string(),
       description: z.string().nullish(),
       is_default: z.boolean(),
+      resolved: z.string().nullish(),
       permission: z
         .enum(["read_only", "ask", "accept_edits", "full_access"])
         .nullish(),
@@ -1013,7 +1026,16 @@ export const harnessSkillSchema = z.object({
 });
 export type HarnessSkill = z.infer<typeof harnessSkillSchema>;
 
+export const codexAccountSchema = z.object({
+  id: z.uuid(),
+  name: z.string().min(1),
+});
+export type CodexAccount = z.infer<typeof codexAccountSchema>;
+
 export const chatStateSchema = z.object({
+  codex_account: codexAccountSchema
+    .extend({ can_restore: z.boolean().optional() })
+    .optional(),
   id: z.string(),
   title: z.string(),
   harness: z.object({
@@ -1257,16 +1279,7 @@ export interface Stopping {
  */
 export class ChatError extends Error {
   constructor(
-    readonly code:
-      | "stale"
-      | "gone"
-      | "failed"
-      | "workspace_locked"
-      | "project_archived"
-      | "worktree_selection_required"
-      | "document_source_not_saved"
-      | "contact_lost"
-      | "unconfirmed",
+    readonly code: ChatFailureCode,
     message: string,
     readonly preparedWorktree?: PreparedWorktree,
   ) {
@@ -1289,20 +1302,60 @@ export type DroppedChatFiles = {
   position: { x: number; y: number };
 };
 
+export const codexSignInOutcomeSchema = z.enum([
+  "different_account",
+  "cleanup_failed",
+  "name_in_use",
+  "signed_in",
+  "canceled",
+  "failed",
+  "browser_failed",
+  "verification_failed",
+  "timed_out",
+  "unavailable",
+  "update_required",
+]);
+export type CodexSignInOutcome = z.infer<typeof codexSignInOutcomeSchema>;
+export const codexSignInProgressSchema = z.enum(["started", "browser_opened"]);
+type CodexSignInProgress = z.infer<typeof codexSignInProgressSchema>;
+
 export interface ChatClient {
   overview(): Promise<ChatOverview>;
   /** Fires when any Chat's summary changes; never tied to the workspace poll. */
   subscribeOverview(listener: (overview: ChatOverview) => void): Unsubscribe;
   listChats(scope: Retention): Promise<ChatSummary[]>;
-  /** Probes installation and sign-in again on every call. */
-  harnesses(): Promise<HarnessStatus[]>;
+  /** Reads shared installation and sign-in readiness, forcing a fresh check when requested. */
+  harnesses(force?: boolean, readinessOnly?: boolean): Promise<HarnessStatus[]>;
+  onHarnessReadiness?(
+    listener: (update: HarnessReadiness) => void,
+  ): Unsubscribe;
+  trackCodexAccounts?(accountIds: string[]): Promise<HarnessReadiness[]>;
+  signInToCodex(
+    attempt: string,
+    onProgress: (progress: CodexSignInProgress) => void,
+    name?: string,
+    accountId?: string,
+    restoreChatId?: string,
+  ): Promise<CodexSignInOutcome>;
+  codexAccounts(): Promise<CodexAccount[]>;
+  codexDefaultAccount(): Promise<string | null>;
+  setCodexDefaultAccount(accountId: string | null): Promise<void>;
+  removeCodexAccount(accountId: string): Promise<void>;
+  retryCodexCleanup(accountId: string): Promise<void>;
+  pendingCodexCleanup?(): Promise<string[]>;
+  codexAccountReady(accountId: string): Promise<boolean | null>;
+  cancelCodexSignIn(attempt: string): Promise<void>;
   /** Compiled-in harness data, without probing installations or starting Chat. */
   harnessCatalog(): Promise<HarnessInfo[]>;
   /** What a harness offers before a session; asked of the harness once per version. */
-  harnessOptions(harnessId: string): Promise<HarnessOptions>;
+  harnessOptions(
+    harnessId: string,
+    codexAccountId?: string,
+  ): Promise<HarnessOptions>;
   harnessSkills(
     harnessId: string,
     folder: string | null,
+    codexAccountId?: string,
   ): Promise<HarnessSkill[]>;
   /** The native folder dialog; null when dismissed. */
   pickFolder(): Promise<string | null>;
@@ -1325,6 +1378,7 @@ export interface ChatClient {
   createChat(input: {
     command_id: string;
     harness_id: string;
+    codex_account_id?: string;
     folder: string | null;
     new_worktree?: NewWorktree;
     worktree_id?: string;
@@ -1520,7 +1574,8 @@ export const unavailableChatClient: ChatClient = new Proxy({} as ChatClient, {
     if (
       method === "subscribeOverview" ||
       method === "onQuitRequested" ||
-      method === "onOpenRequested"
+      method === "onOpenRequested" ||
+      method === "onHarnessReadiness"
     )
       return () => () => {};
     return async () => {

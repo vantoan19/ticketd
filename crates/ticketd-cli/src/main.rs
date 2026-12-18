@@ -3737,7 +3737,7 @@ fn main() {
         tracing::debug!(
             error_kind = error
                 .downcast_ref::<ticketd_core::Error>()
-                .map_or("other", |error| error.kind().code()),
+                .map_or("other", ticketd_core::Error::diagnostic_name),
             "command failed"
         );
         use ticketd_core::source::{SourceError, Surface};

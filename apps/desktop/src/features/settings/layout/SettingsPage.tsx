@@ -25,6 +25,7 @@ export function SettingsPage({
   drillIn,
   endSlot,
   titleAccessory,
+  headerAction,
   footer,
   hidden = false,
   focusTitle = true,
@@ -58,6 +59,7 @@ export function SettingsPage({
   endSlot?: ReactNode;
   /** Sits beside the title, such as the Development badge. */
   titleAccessory?: ReactNode;
+  headerAction?: ReactNode;
   /** Sticks to the bottom of the panel, under the page: a source's save bar. */
   footer?: ReactNode;
   /** Keeps the page mounted but out of sight (a source's draft and preview). */
@@ -242,6 +244,9 @@ export function SettingsPage({
               )}
               {ledeNote && <p className="settings-page-lede">{ledeNote}</p>}
             </div>
+            {headerAction && (
+              <div className="settings-page-header-action">{headerAction}</div>
+            )}
           </header>
         ) : null}
         {children}

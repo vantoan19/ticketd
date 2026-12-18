@@ -17,9 +17,17 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
   type Ref,
 } from "react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import {
+  ContextMenuItem,
+  ContextMenuSeparator,
+} from "@/components/ui/context-menu";
+import { useCopyText } from "@/components/ui/use-copy-text";
+import { addQuote, chatSource, NEW_CHAT } from "@/features/chats/quotes";
 import {
   AlertCircle,
   ArrowDown,
@@ -27,6 +35,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -36,6 +45,7 @@ import {
   Info,
   LoaderCircle,
   MessageSquare,
+  MessageSquarePlus,
   MessageSquareText,
   Pencil,
   CornerDownRight,
@@ -56,6 +66,7 @@ import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
 import { BackgroundTasksContext, useStepTask } from "./background-task-context";
 import { KIND_ICONS } from "./background-task-words";
 import { RecordLink } from "@/components/ui/record-link";
+import { RecordChipMenu } from "@/components/ui/record-link-menu";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -144,7 +155,6 @@ import { TicketNavigation } from "@/features/tickets/navigation";
 import { ProjectNavigation } from "@/features/documents/navigation";
 import { ImageTiles } from "@/features/chats/ImageTiles";
 import { OutputBox } from "@/features/chats/OutputBox";
-import { addQuote } from "@/features/chats/quotes";
 import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { Arrives } from "@/features/chats/arrivals";
 import {
@@ -257,7 +267,14 @@ function SentMention({
     }
   };
   return ticket ? (
-    <RecordLink reference={text} onClick={open} />
+    <RecordChipMenu
+      label={`${text} actions`}
+      reference={text}
+      markdown={`[${text}](ticketd://ticket/${text})`}
+      onOpen={open}
+    >
+      <RecordLink reference={text} onClick={open} />
+    </RecordChipMenu>
   ) : (
     <RecordLink onClick={open}>{text}</RecordLink>
   );
@@ -503,19 +520,22 @@ function UserMessage({
 const Response = memo(function Response({
   item,
   harness,
+  save,
 }: {
   item: ItemOf<"response">;
   harness: string;
+  /** Set on a turn's final response: its menu offers Save as Document. */
+  save?: () => void;
 }) {
   // Streamed text fades in chunk by chunk as it arrives; no typewriter.
   const chunkStarts = useChunkStarts(item.text, item.state === "streaming");
   return (
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
-        <div className="chat-ai" data-chat-search={item.id}>
+        <ResponseMenu item={item} save={save}>
           <span className="sr-only">{harness}: </span>
           <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
-        </div>
+        </ResponseMenu>
         {item.state === "partial" && (
           <p className="chat-fine">
             Incomplete. ticketd closed before the rest of this response was
@@ -527,13 +547,92 @@ const Response = memo(function Response({
   );
 });
 
-/**
- * The action row belongs to the final response. Progress notes have no actions.
- */
 const ChatQuoteContext = createContext<{
   chatId: string;
   source: string;
 } | null>(null);
+
+/**
+ * The right-click menu of a response (design: Copy response, Save as Document,
+ * Add to chat). On a code block it leads with Copy code. Add to chat quotes the
+ * whole response: a right-click on selected text opens the selection menu
+ * instead, so ⌘L never applies here.
+ */
+function ResponseMenu({
+  item,
+  save,
+  children,
+}: {
+  item: ItemOf<"response">;
+  save: (() => void) | undefined;
+  children: ReactNode;
+}) {
+  const { chatId } = useContext(ChatFilesContext);
+  const quoteTarget = useContext(ChatQuoteContext);
+  const copy = useCopyText();
+  // The code block the right-click landed on, read before the menu opens.
+  const [code, setCode] = useState<string | null>(null);
+  const source = (
+    <div
+      className="chat-ai"
+      data-chat-search={item.id}
+      {...chatSource("Chat response", null)}
+      onContextMenuCapture={(event: MouseEvent<HTMLElement>) => {
+        const block =
+          event.target instanceof Element
+            ? event.target.closest(".markdown-code-block pre")
+            : null;
+        setCode(block ? block.textContent : null);
+      }}
+    >
+      {children}
+    </div>
+  );
+  if (item.state !== "complete") return source;
+  return (
+    <ContextMenuTarget
+      label="Response actions"
+      ring="card"
+      menu={() => {
+        return (
+          <>
+            {code !== null && (
+              <>
+                <ContextMenuItem onSelect={() => copy("code", code)}>
+                  <Copy aria-hidden /> Copy code
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+              </>
+            )}
+            <ContextMenuItem onSelect={() => copy("response", item.text)}>
+              <Copy aria-hidden /> Copy response
+            </ContextMenuItem>
+            {save && (
+              <ContextMenuItem onSelect={save}>
+                <FilePlus2 aria-hidden /> Save as Document
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem
+              onSelect={() =>
+                addQuote(quoteTarget?.chatId ?? chatId ?? NEW_CHAT, {
+                  source: "Chat response",
+                  text: item.text,
+                  record: null,
+                })
+              }
+            >
+              <MessageSquarePlus aria-hidden /> Add to chat
+            </ContextMenuItem>
+          </>
+        );
+      }}
+    >
+      {source}
+    </ContextMenuTarget>
+  );
+}
+
+/** The action row belongs to the final response. Progress notes have no actions. */
 
 function ReplyActions({
   item,
@@ -1834,7 +1933,13 @@ const TurnView = memo(function TurnView({
       )}
       {turn.final && (
         <div data-anchor={turn.final.id}>
-          <Response item={turn.final} harness={harness} />
+          <Response
+            item={turn.final}
+            harness={harness}
+            {...(!readOnly && {
+              save: () => actions.saveAsDocument(turn.final!),
+            })}
+          />
         </div>
       )}
       {/* Below the response, in order: the stop marker, then #367's changed
@@ -1992,7 +2097,11 @@ const Item = memo(function Item({
       // Outside any turn the response is its own final one.
       return (
         <div className="chat-turn-unit">
-          <Response item={item} harness={harness} />
+          <Response
+            item={item}
+            harness={harness}
+            {...(!readOnly && { save: () => actions.saveAsDocument(item) })}
+          />
           <ReplyActions item={item} readOnly={readOnly} actions={actions} />
         </div>
       );

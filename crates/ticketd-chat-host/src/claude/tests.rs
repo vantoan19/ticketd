@@ -29,8 +29,7 @@ use crate::{
 };
 
 #[cfg(unix)]
-#[path = "../../../ticketd-core/tests/support/worktree_git.rs"]
-mod worktree_git;
+use ticketd_test_support::workspace::worktree_git;
 
 const GENERATION: RuntimeGeneration = RuntimeGeneration(7);
 const CLAUDE: &str = "/opt/claude/bin/claude";
@@ -51,6 +50,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         session,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -829,6 +829,7 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -925,6 +926,7 @@ async fn a_new_session_opens_with_new_chats_picks() {
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings {
@@ -954,6 +956,7 @@ async fn a_chat_taken_over_from_a_run_resumes_with_new_chats_defaults() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: true,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -976,6 +979,7 @@ async fn a_chat_taken_over_before_its_session_exists_opens_with_new_chats_defaul
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: true,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -1007,6 +1011,7 @@ async fn a_resumed_chat_opens_with_the_settings_it_last_ran_with() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
@@ -1034,6 +1039,7 @@ async fn a_resumed_chat_in_full_access_stays_in_it() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
@@ -1062,6 +1068,7 @@ async fn a_resumed_chat_opens_with_the_effort_it_last_ran_with() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
@@ -1136,6 +1143,7 @@ async fn a_record_from_an_earlier_ticketd_reopens_asking_before_edits() {
         session: SessionStart::Resume(NativeSessionId::new("sess-9")),
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: Some(earlier.to_string()),
         settings: StartSettings::default(),
@@ -1681,6 +1689,7 @@ async fn an_unattended_session_opens_with_the_agents_settings_and_reports_limit_
         session: SessionStart::New,
         unattended: Some(reader_that_tests()),
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),
@@ -3401,6 +3410,7 @@ async fn claude_code_s_version_is_asked_once_until_the_executable_changes() {
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),

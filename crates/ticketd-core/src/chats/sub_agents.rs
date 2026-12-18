@@ -18,6 +18,21 @@
 //! (`sub_agent_id` is the native ID); which run one belongs to is told by its position
 //! between the runs' positions.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported(
+        "chat_sub_agent_runs",
+        "id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id, terminal_only",
+        Unchanged,
+    ).legacy_export_order(67),
+    Table::exported(
+        "chat_sub_agents",
+        "id, chat_id, native_id, parent_native_id, tool_id, background, payload, created_at",
+        Unchanged,
+    ).legacy_export_order(66),
+]);
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

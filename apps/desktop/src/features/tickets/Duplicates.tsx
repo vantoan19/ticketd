@@ -71,6 +71,7 @@ export function Duplicates({
   refresh,
   open,
   onOpenChange,
+  onExitComplete,
   title,
   description,
   returnFocus,
@@ -83,6 +84,7 @@ export function Duplicates({
   ticket: Ticket;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onExitComplete?: () => void;
   title: string;
   description: string;
   /** Where focus goes on close when the opener no longer exists. */
@@ -339,6 +341,7 @@ export function Duplicates({
         canonicalDrafts.delete(ticket.reference);
         onCancel?.();
       }}
+      {...(onExitComplete && { onExitComplete })}
       {...(returnFocus && { returnFocus })}
     >
       <div className="duplicate-review" aria-label="Duplicate review">

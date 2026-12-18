@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -153,7 +152,7 @@ impl Workspace {
         let intent =
             serde_json::to_string(&("merge_duplicate_attachment_group", snapshot, target))?;
         merge::write_merges(self, |tx, root, published| {
-            if let Some(replay) = replay_group(tx, &request_id, &intent)? {
+            if let Some(replay) = crate::write_scope::replay_outcome(tx, &request_id, &intent)? {
                 return Ok(replay);
             }
             let group = self
@@ -189,31 +188,9 @@ impl Workspace {
                     )?);
                 }
             }
-            tx.execute(
-                "INSERT INTO request_outcomes (id, request, outcome) VALUES (?1, ?2, ?3)",
-                params![request_id, intent, serde_json::to_string(&merged)?],
-            )?;
+            crate::write_scope::save_outcome(tx, &request_id, &intent, &merged)?;
             Ok(merged)
         })
-    }
-}
-
-fn replay_group(
-    tx: &Connection,
-    id: &str,
-    intent: &str,
-) -> Result<Option<Vec<merge::AttachmentMerge>>, Error> {
-    let receipt: Option<(String, String)> = tx
-        .query_row(
-            "SELECT request, outcome FROM request_outcomes WHERE id=?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    match receipt {
-        Some((stored, _)) if stored != intent => Err(Error::RequestConflict(id.into())),
-        Some((_, outcome)) => Ok(Some(serde_json::from_str(&outcome)?)),
-        None => Ok(None),
     }
 }
 

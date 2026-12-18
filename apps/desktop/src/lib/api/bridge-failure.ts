@@ -4,6 +4,7 @@ import {
   type InvokeOptions,
 } from "@tauri-apps/api/core";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import type { BridgeCommand } from "./bridge-commands";
 import { z } from "zod";
 import {
   reportWorkspaceFailure,
@@ -57,6 +58,7 @@ export const failureCodes = [
   "unsupported",
   "invalid_configuration",
   "unknown_provider",
+  "not_configured",
   "incompatible_contract",
   // A folder that cannot be added as a ticket source, and an approval that is out of date.
   "not_a_folder",
@@ -71,6 +73,21 @@ export const failureCodes = [
   "failed",
 ] as const;
 export type FailureCode = (typeof failureCodes)[number];
+export type ReportedFailureCode = FailureCode | "unrecognized";
+
+export const chatFailureCodes = [
+  "stale",
+  "gone",
+  "failed",
+  "workspace_locked",
+  "project_archived",
+  "worktree_selection_required",
+  "document_source_not_saved",
+  "contact_lost",
+  "unconfirmed",
+] as const;
+export type ChatFailureCode =
+  (typeof chatFailureCodes)[number] | "unrecognized";
 
 /** The failures about the whole workspace rather than one change: the workspace band shows them. */
 export const workspaceFailureCodes = [
@@ -87,7 +104,7 @@ export function isWorkspaceCode(code: string): code is WorkspaceFailureCode {
 
 /**
  * A bridge failure with the kind the core reported, so callers never read its
- * message to decide. A code this build does not know reads as `failed`. The
+ * message to decide. An unrecognized wire code carries no recovery instruction. The
  * message is the raw cause: show it only under "Details" (see describeFailure).
  */
 export class BridgeFailure extends Error {
@@ -95,7 +112,7 @@ export class BridgeFailure extends Error {
   workspaceFailure: WorkspaceState = null;
 
   constructor(
-    readonly code: FailureCode,
+    readonly code: ReportedFailureCode,
     message: string,
     /** For `batch_operation`, which operation of the batch was rejected. */
     readonly index: number | null = null,
@@ -105,7 +122,7 @@ export class BridgeFailure extends Error {
       message: string;
     }[] = [],
     /** For `batch_operation`, the kind of the rejected operation's failure. */
-    readonly causeCode: FailureCode | null = null,
+    readonly causeCode: ReportedFailureCode | null = null,
     /** For an installed replacement that could not be loaded. */
     readonly safetyBackup?: string,
   ) {
@@ -113,7 +130,7 @@ export class BridgeFailure extends Error {
   }
 
   /** The kind that decides the words: a batch reports its rejected operation's kind. */
-  get kind(): FailureCode {
+  get kind(): ReportedFailureCode {
     return this.code === "batch_operation" && this.causeCode
       ? this.causeCode
       : this.code;
@@ -125,18 +142,23 @@ export class BridgeFailure extends Error {
   }
 }
 
-const failureSchema = lazySchema(() =>
-  z.object({
-    code: z.enum(failureCodes).catch("failed"),
+const failureSchema = lazySchema(() => {
+  const reportedCode = z.union([
+    z.enum(failureCodes),
+    z.enum(chatFailureCodes).transform(() => "failed" as const),
+    z.string().transform(() => "unrecognized" as const),
+  ]);
+  return z.object({
+    code: reportedCode,
     index: z.number().nullish(),
-    cause: z.enum(failureCodes).nullish().catch(null),
+    cause: reportedCode.nullish().catch(null),
     safety_backup: z.string().optional(),
     message: z.string(),
     fields: z
       .array(z.object({ field: z.string().nullish(), message: z.string() }))
       .nullish(),
-  }),
-);
+  });
+});
 
 /** Reads what a command rejected with; anything unstructured is a plain failure. */
 export function toFailure(reason: unknown): BridgeFailure {
@@ -179,7 +201,7 @@ export async function structured<T>(call: Promise<T>): Promise<T> {
 
 /** Calls a desktop command; every rejection arrives as a BridgeFailure. */
 export function invoke<T>(
-  ...call: [command: string, args?: InvokeArgs, options?: InvokeOptions]
+  ...call: [command: BridgeCommand, args?: InvokeArgs, options?: InvokeOptions]
 ): Promise<T> {
   // Passes on exactly the arguments given, as a direct call would.
   return structured(tauriInvoke<T>(...call));

@@ -23,12 +23,15 @@ pub struct ReasoningRecord {
     pub heading: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "desktop-bindings", ts(rename = "ChatPlanRecord"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanRecord {
     pub steps: Vec<PlanStepRecord>,
     pub explanation: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanStepRecord {
     pub text: String,

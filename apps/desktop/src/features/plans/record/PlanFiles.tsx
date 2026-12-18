@@ -12,8 +12,6 @@ import {
   Paperclip,
   Play,
   Plus,
-  Star,
-  StarOff,
   Unlink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -21,7 +19,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -41,10 +38,14 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { plansClient, type View } from "@/lib/api/plans";
-import { PlanDocumentPicker } from "../PlanDocuments";
+import {
+  PlanDocumentContextMenu,
+  PlanDocumentPicker,
+  PlanDocumentRows,
+} from "../PlanDocuments";
 import { PlanRing } from "../PlanProgress";
 import { Badge } from "@/components/ui/badge";
-import { usePlanAction, type PlanViewState } from "../usePlanView";
+import type { PlanViewState } from "../usePlanView";
 import "@/features/tickets/ticket-files.css";
 
 const cardWidth = 140;
@@ -75,7 +76,6 @@ export function PlanFiles({
   const { id: planId, name: planName, archived } = view.plan;
   const specId = view.plan.spec_document_id;
   const statusLine = useStatusLine();
-  const act = usePlanAction(state);
   const openDocument = useContext(DocumentNavigation);
   const headingId = useId();
   const gridId = `${headingId}-grid`;
@@ -105,30 +105,6 @@ export function PlanFiles({
     cardWidth,
   );
   const limit = 4;
-  const setSpec = (doc: PlanDocument | null) =>
-    void act(
-      () => plansClient.setSpec(planId, doc?.id ?? null),
-      doc ? `use ${doc.heading} as the spec` : "stop using the spec",
-      {
-        message: doc
-          ? `Set ${doc.heading} as the spec`
-          : `Stopped using ${spec?.heading ?? "the Document"} as the spec`,
-        undo: () => state.apply(() => plansClient.setSpec(planId, specId)),
-      },
-    );
-  const unlink = (doc: PlanDocument) =>
-    void act(
-      () => plansClient.setDocument(planId, doc.id, false),
-      `remove ${doc.heading} from ${planName}`,
-      {
-        message: `Removed ${doc.heading} from ${planName}`,
-        undo: () =>
-          state.apply(async () => {
-            await plansClient.setDocument(planId, doc.id, true);
-            if (doc.id === specId) await plansClient.setSpec(planId, doc.id);
-          }),
-      },
-    );
   async function detach(file: Attachment) {
     setBusy(true);
     setError(null);
@@ -155,6 +131,8 @@ export function PlanFiles({
         key={doc.id}
         doc={doc}
         isSpec={doc.id === specId}
+        view={view}
+        state={state}
         menu={
           !archived && (
             <DropdownMenu>
@@ -168,28 +146,7 @@ export function PlanFiles({
                 </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {doc.id === specId ? (
-                  <DropdownMenuItem onSelect={() => setSpec(null)}>
-                    <StarOff aria-hidden="true" />
-                    Stop using as spec
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem
-                    disabled={doc.trashed}
-                    onSelect={() => setSpec(doc)}
-                  >
-                    <Star aria-hidden="true" className="text-icon-caution" />
-                    Set as spec
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => unlink(doc)}
-                >
-                  <Unlink aria-hidden="true" />
-                  Remove from Plan
-                </DropdownMenuItem>
+                <PlanDocumentRows doc={doc} view={view} state={state} />
               </DropdownMenuContent>
             </DropdownMenu>
           )
@@ -343,11 +300,15 @@ export function PlanFiles({
 function PlanDocumentCard({
   doc,
   isSpec,
+  view,
+  state,
   menu,
   onOpen,
 }: {
   doc: PlanDocument;
   isSpec: boolean;
+  view: View;
+  state: Pick<PlanViewState, "apply" | "pending">;
   menu: ReactNode;
   onOpen: () => void;
 }) {
@@ -360,18 +321,20 @@ function PlanDocumentCard({
     .filter(Boolean)
     .join(" · ");
   return (
-    <li className="file-card-item">
-      <FileCard
-        ref={ref}
-        glyph={<FileText aria-hidden="true" />}
-        label="DOC"
-        name={doc.heading}
-        caption={caption}
-        still={<DocumentPage id={doc.id} title={doc.heading} wanted={near} />}
-        onOpen={onOpen}
-        action={menu}
-        width={cardWidth}
-      />
-    </li>
+    <PlanDocumentContextMenu doc={doc} view={view} state={state} ring="card">
+      <li className="file-card-item">
+        <FileCard
+          ref={ref}
+          glyph={<FileText aria-hidden="true" />}
+          label="DOC"
+          name={doc.heading}
+          caption={caption}
+          still={<DocumentPage id={doc.id} title={doc.heading} wanted={near} />}
+          onOpen={onOpen}
+          action={menu}
+          width={cardWidth}
+        />
+      </li>
+    </PlanDocumentContextMenu>
   );
 }

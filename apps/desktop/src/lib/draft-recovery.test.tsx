@@ -133,8 +133,9 @@ test("Retry on the recovery screen clears the remembered failure before the star
   calls.length = 0;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByText("App content");
+  // The app shell can mount before the recovery effect starts its reads.
+  await waitFor(() => expect(calls).toContain("draft_retentions"));
   expect(calls[0]).toBe("retry_workspace_open");
-  expect(calls).toContain("draft_retentions");
 });
 test("views mount while recovery loads; editor hosts wait for it, and both startup reads start together", async () => {
   const pending: Record<string, (value: unknown) => void> = {};

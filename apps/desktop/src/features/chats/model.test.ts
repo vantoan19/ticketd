@@ -637,11 +637,12 @@ test("a past failure is told as the last turn's, with Check again only where a p
   });
   expect(signIn.body).toMatch(/^The last turn stopped because/);
   expect(signIn.actions).toEqual(["copy-command", "check"]);
-  for (const kind of ["usage_limit", "session_in_use"] as const) {
-    const notice = noticeOf({ kind, past: true });
-    expect(notice.actions, kind).toEqual([]);
-    expect(notice.body, kind).toMatch(/last turn/);
-  }
+  const limit = noticeOf({ kind: "usage_limit", past: true });
+  expect(limit.actions).toEqual(["check"]);
+  expect(limit.body).toMatch(/last turn/);
+  const busy = noticeOf({ kind: "session_in_use", past: true });
+  expect(busy.actions).toEqual([]);
+  expect(busy.body).toMatch(/last turn/);
   const sandbox = noticeOf({ kind: "sandbox_unavailable", past: true });
   expect(sandbox.actions).toEqual(["help"]);
   expect(sandbox.body).toMatch(/last turn/);

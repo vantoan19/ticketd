@@ -1,6 +1,5 @@
-//! Desktops as the app sets them up: signed in to one fake storage account
-//! and bound to a Workspace folder by an upload or a download, then run only
-//! through `Workspace::sync_now`. Shared by the sync test suites.
+//! Desktops signed in to one fake storage account. All sync runs go through
+//! `Workspace::sync_now`. Shared by the sync test suites.
 #![allow(dead_code, clippy::unwrap_used)] // Each suite uses some of it; setup that fails must fail the test.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,7 +9,7 @@ use std::collections::BTreeMap;
 use ticketd_core::{
     TicketPatch, Workspace,
     sync::{
-        AttachmentDownload, SyncStatus,
+        AttachmentDownload, SyncFolder, SyncStatus,
         remote::{FakeRemote, RemoteKey, RemoteKind, RemoteStorage},
     },
 };
@@ -20,19 +19,33 @@ pub const BYTES: &[u8] = b"the bytes of the attached file";
 pub struct Desks {
     pub directory: tempfile::TempDir,
     pub remote: FakeRemote,
+    wal: bool,
 }
 
 pub fn desks() -> Desks {
     Desks {
         directory: tempfile::tempdir().unwrap(),
         remote: FakeRemote::new(),
+        wal: false,
     }
 }
 
 impl Desks {
     /// A Workspace signed in to the storage under a desktop name.
     pub fn desk(&self, name: &str) -> Workspace {
-        let mut workspace = Workspace::open(self.directory.path().join(name)).unwrap();
+        let path = self.directory.path().join(name);
+        let mut workspace = Workspace::open(&path).unwrap();
+        if self.wal {
+            // Opening a fresh Workspace installs a rollback-journal template first.
+            drop(workspace);
+            let db = rusqlite::Connection::open(&path).unwrap();
+            let mode: String = db
+                .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode, "wal");
+            drop(db);
+            workspace = Workspace::open_existing(path).unwrap();
+        }
         workspace
             .set_sync_settings(name, 60, AttachmentDownload::Automatic)
             .unwrap();
@@ -78,11 +91,44 @@ impl Desks {
             .0
     }
 
+    /// Seed only a fresh peer. Tests of Workspace replacement use `joined`.
+    pub fn empty_peer(&self, name: &str, folder: &SyncFolder) -> Workspace {
+        let path = self.directory.path().join(name);
+        assert!(!path.exists());
+        drop(self.desk(name));
+        let mut db = rusqlite::Connection::open(&path).unwrap();
+        let tx = db.transaction().unwrap();
+        let identities = tx
+            .execute("UPDATE attachment_workspace SET id = ?1", [&folder.id])
+            .unwrap();
+        let bindings = tx
+            .execute(
+                "UPDATE sync_state SET folder = ?1, folder_name = ?2, first_sync = 'download'",
+                [&folder.id, &folder.name],
+            )
+            .unwrap();
+        assert_eq!((identities, bindings), (1, 1));
+        tx.commit().unwrap();
+        if self.wal {
+            // Synchronous is per connection. Check a fresh writer's default after it used WAL.
+            let synchronous: i64 = db
+                .pragma_query_value(None, "synchronous", |row| row.get(0))
+                .unwrap();
+            assert_eq!(synchronous, 2, "sync tests require FULL durability");
+        }
+        drop(db);
+        Workspace::open_existing(path).unwrap()
+    }
+
     /// A new handle on the Workspace file of `name`, as when the app is
     /// launched again (or runs in a second process). Sync begins its app
     /// session once for each path a process runs it on, so the handle is made
     /// under a hard link of the file that no run has used.
     pub fn launched_again(&self, name: &str) -> Workspace {
+        assert!(
+            !self.wal,
+            "hard links would give one database two WAL paths"
+        );
         static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
         let launch = LAUNCHES.fetch_add(1, Ordering::SeqCst);
         let alias = self
@@ -114,16 +160,16 @@ impl Desks {
     }
 }
 
-/// Several desktops syncing one storage folder: the first uploaded its
-/// Workspace, the others replaced theirs with it. Each has their own device
-/// code and has run once, as the app does at launch.
+/// Several desktops syncing one folder. Each has its own device code and has
+/// run once, as the app does at launch.
 pub struct Devices {
-    pub desks: Desks,
     pub remote: FakeRemote,
     /// The Workspace folder of the storage they all sync with.
     pub folder: String,
     pub names: Vec<String>,
     pub workspaces: Vec<Workspace>,
+    // Drop the database handles before their temporary directory.
+    pub desks: Desks,
 }
 
 /// What one run of a desktop did, as far as its status and the storage show.
@@ -149,13 +195,32 @@ fn review_fields(workspace: &Workspace) -> usize {
 }
 
 impl Devices {
+    /// Use the desktop's on-disk journal for peers that stay at a single path.
     pub fn new(names: &[&str]) -> Self {
-        let desks = desks();
+        Self::on(
+            Desks {
+                wal: true,
+                ..desks()
+            },
+            names,
+        )
+    }
+
+    /// Hard links need rollback journaling. Also exercise it in backup and replacement tests.
+    pub fn with_rollback_journal(names: &[&str]) -> Self {
+        Self::on(desks(), names)
+    }
+
+    fn on(desks: Desks, names: &[&str]) -> Self {
         let mut first = desks.desk(names[0]);
-        first.sync_upload_workspace(&desks.remote, "Test").unwrap();
+        let folder = first
+            .sync_upload_workspace(&desks.remote, "Test")
+            .unwrap()
+            .folder
+            .unwrap();
         let mut workspaces = vec![first];
         for name in &names[1..] {
-            workspaces.push(desks.joined(name, AttachmentDownload::Automatic));
+            workspaces.push(desks.empty_peer(name, &folder));
         }
         for index in 1..workspaces.len() {
             while workspaces[..index].iter().any(|other| {

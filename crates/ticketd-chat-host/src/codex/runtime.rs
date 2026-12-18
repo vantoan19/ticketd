@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use ticketd_core::ChatAttachmentContent;
 use tokio::time::timeout;
 
@@ -22,9 +23,8 @@ use crate::{
 };
 
 use crate::attachment_input::AttachmentFiles;
-use crate::json_rpc::{
-    self, CallOutcome, Connection, Incoming, MAX_FRAME_BYTES, Peer, Reply, Response, RpcError,
-};
+use crate::connection::MAX_FRAME_BYTES;
+use crate::json_rpc::{self, CallOutcome, Connection, Incoming, Peer, Reply, Response, RpcError};
 use crate::stdio::Io;
 
 use super::discovery;
@@ -34,7 +34,7 @@ use super::mapping::{
 use super::report::{self, Overrides};
 use super::ticket_tool::{self, TicketTool};
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct Options {
     pub client_version: String,
     /// How long a command waits for its RPC reply before reporting it as written.
@@ -46,6 +46,7 @@ pub(super) struct Options {
     /// Ask `thread/backgroundTerminals/list` to reconcile background tasks (see
     /// `mapping::background`).
     pub reconcile_terminals: bool,
+    pub profile: Option<ProfileBinding>,
 }
 
 impl Default for Options {
@@ -56,14 +57,25 @@ impl Default for Options {
             close_timeout: ADAPTER_CLOSE_TIMEOUT,
             list_settings: true,
             reconcile_terminals: true,
+            profile: None,
         }
     }
+}
+
+#[derive(Clone)]
+pub(super) struct ProfileBinding {
+    pub accounts: super::CodexAccounts,
+    pub id: uuid::Uuid,
+    pub expected: String,
+    pub revision: Arc<tokio::sync::RwLock<u64>>,
+    pub opened: u64,
 }
 
 #[derive(Default)]
 struct CodexPeer {
     session: Session,
     account_updates: u64,
+    login_completions: Option<tokio::sync::mpsc::Sender<(String, bool)>>,
     /// Set for a thread that can call the ticketd CLI as its own tool.
     ticket_tool: Option<Arc<TicketTool>>,
     attachment_files: Vec<AttachmentFiles>,
@@ -113,6 +125,13 @@ impl Peer for CodexPeer {
                 if method == "account/updated" {
                     self.account_updates += 1;
                 }
+                if method == "account/login/completed"
+                    && let Some(completions) = &self.login_completions
+                    && let Some(id) = params["loginId"].as_str()
+                    && let Some(success) = params["success"].as_bool()
+                {
+                    let _ = completions.try_send((id.to_owned(), success));
+                }
                 self.session.notification(&method, &params)
             }
             Incoming::UnknownReply { id } => {
@@ -137,17 +156,28 @@ impl Peer for CodexPeer {
             tool.close();
         }
         self.attachment_files.clear();
+        self.login_completions = None;
         self.session.disconnected();
     }
 }
 
-struct AppServer {
+pub(super) struct AppServer {
     rpc: Arc<Connection<CodexPeer>>,
     options: Options,
 }
 
 impl AppServer {
-    fn start(io: Io, generation: RuntimeGeneration, options: Options) -> (Arc<Self>, EventStream) {
+    pub(super) fn login_completions(&self) -> tokio::sync::mpsc::Receiver<(String, bool)> {
+        let (send, receive) = tokio::sync::mpsc::channel(4);
+        self.rpc.state().peer.login_completions = Some(send);
+        receive
+    }
+
+    pub(super) fn start(
+        io: Io,
+        generation: RuntimeGeneration,
+        options: Options,
+    ) -> (Arc<Self>, EventStream) {
         let (rpc, events, _) = Connection::start(
             io,
             CodexPeer::default(),
@@ -173,7 +203,7 @@ impl AppServer {
             .await
     }
 
-    async fn request(&self, method: &str, params: Value) -> CallOutcome {
+    pub(super) async fn request(&self, method: &str, params: Value) -> CallOutcome {
         self.call(method, |_| Ok((params, Call::Plain))).await
     }
 
@@ -182,7 +212,7 @@ impl AppServer {
     /// experimental API, which declaring a tool on the thread needs and which ending a
     /// sub-agent's commands needs (`thread/backgroundTerminals/clean`); the probes do not
     /// use it.
-    async fn initialize(&self, experimental: bool) -> Result<Option<String>, Problem> {
+    pub(super) async fn initialize(&self, experimental: bool) -> Result<Option<String>, Problem> {
         let client = json!({
             "name": "ticketd",
             "title": "ticketd",
@@ -202,6 +232,16 @@ impl AppServer {
                 Ok(platform)
             }
             failure => Err(self.startup_problem("initialize", failure)),
+        }
+    }
+
+    async fn read_account(&self) -> Option<Value> {
+        match self
+            .request("account/read", json!({"refreshToken": false}))
+            .await
+        {
+            CallOutcome::Reply(account) => Some(account),
+            _ => None,
         }
     }
 
@@ -227,8 +267,35 @@ impl AppServer {
         })
     }
 
+    async fn profile_verified(&self) -> bool {
+        let Some(profile) = &self.options.profile else {
+            return false;
+        };
+        if !profile
+            .accounts
+            .get(profile.id)
+            .is_ok_and(|account| account.is_some())
+            || !profile
+                .accounts
+                .identity(profile.id)
+                .is_ok_and(|identity| identity == profile.expected)
+        {
+            return false;
+        }
+        timeout(crate::CHECK_TIMEOUT, self.read_account())
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|reply| profile_login(&reply, &profile.expected) == LoginState::SignedIn)
+    }
+
     async fn open_thread(&self, request: &OpenRequest) -> Result<Capabilities, Problem> {
         let platform = self.initialize(true).await?;
+        if let Some(account) = &request.codex_account
+            && !self.profile_verified().await
+        {
+            return Err(super::account_unavailable(&account.name));
+        }
         if request.unattended.is_some()
             && platform.as_deref() == Some("windows")
             && let Some(problem) = self.windows_sandbox_problem().await
@@ -345,7 +412,7 @@ impl AppServer {
         }
     }
 
-    async fn close(&self) -> CloseOutcome {
+    pub(super) async fn close(&self) -> CloseOutcome {
         // Closing app-server's input makes it end the session and exit.
         self.rpc
             .close(
@@ -507,45 +574,123 @@ pub(super) async fn open_over(
 
 /// Asks app-server which account it would use. Reads no credential and starts no
 /// thread; the process is closed afterwards.
+#[cfg(test)]
 pub(super) async fn probe_login(io: Io, options: Options) -> LoginState {
+    probe_account(io, options, false, None)
+        .await
+        .ok()
+        .flatten()
+        .as_ref()
+        .map_or(LoginState::Unknown, login_state)
+}
+
+pub(super) async fn probe_account(
+    io: Io,
+    options: Options,
+    named: bool,
+    mut cancel: Option<&mut tokio::sync::oneshot::Receiver<()>>,
+) -> Result<Option<Value>, super::CodexSignIn> {
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
-        match connection.initialize(false).await {
-            Ok(_) => match connection
-                .request("account/read", json!({"refreshToken": false}))
-                .await
-            {
-                CallOutcome::Reply(account) => login_state(&account),
-                _ => LoginState::Unknown,
-            },
-            Err(_) => LoginState::Unknown,
+        // Named account/read must include the same workspace routing as Chat startup.
+        match connection.initialize(named).await {
+            Ok(_) => connection.read_account().await,
+            Err(_) => None,
         }
     };
     // A Codex that is slow to start (its MCP servers, say) is "not checked", not a
     // check that never ends.
-    let login = timeout(crate::CHECK_TIMEOUT, read)
-        .await
-        .unwrap_or(LoginState::Unknown);
+    let read = timeout(crate::CHECK_TIMEOUT, read);
+    // Keep ownership through close even when verification is canceled.
+    let result = if let Some(cancel) = cancel.as_deref_mut() {
+        tokio::select! {
+            biased;
+            _ = cancel => Err(super::CodexSignIn::Canceled),
+            reply = read => Ok(reply.ok().flatten()),
+        }
+    } else {
+        Ok(read.await.ok().flatten())
+    };
     connection.close().await;
-    login
+    if result.is_ok() && cancel.is_some_and(|cancel| cancel.try_recv().is_ok()) {
+        return Err(super::CodexSignIn::Canceled);
+    }
+    result
+}
+
+/// Only Codex can clear its own login. Recheck the identity before signing it out.
+pub(super) async fn discard_rejected_login(io: Io, options: Options, rejected: &str) -> bool {
+    let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
+    let cleared = timeout(crate::CHECK_TIMEOUT, async {
+        connection.initialize(true).await.ok()?;
+        if account_identity(&connection.read_account().await?).as_deref() != Some(rejected) {
+            return None;
+        }
+        let CallOutcome::Reply(_) = connection.request("account/logout", Value::Null).await else {
+            return None;
+        };
+        (login_state(&connection.read_account().await?) == LoginState::SignedOut).then_some(())
+    })
+    .await;
+    connection.close().await;
+    matches!(cleared, Ok(Some(())))
+}
+
+pub(super) fn account_identity(reply: &Value) -> Option<String> {
+    if login_state(reply) != LoginState::SignedIn {
+        return None;
+    }
+    let identifier = reply["userId"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())?;
+    let encoded = json!([identifier, account_workspace(reply)]).to_string();
+    Some(format!("v1:{:x}", Sha256::digest(encoded)))
+}
+
+pub(super) fn account_workspace(reply: &Value) -> Option<&str> {
+    reply
+        .pointer("/workspaceRouting/chatgptAccountId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+}
+
+pub(super) fn profile_login(reply: &Value, expected: &str) -> LoginState {
+    match login_state(reply) {
+        LoginState::SignedIn => match account_identity(reply) {
+            Some(actual) if actual == expected => LoginState::SignedIn,
+            Some(_) => LoginState::SignedOut,
+            None => LoginState::Unknown,
+        },
+        login => login,
+    }
 }
 
 /// No session or turn is needed to read an account's usage. Check the account
 /// again after the rate-limit request, which takes a network round trip.
 pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
+    read_usage(io, options, None).await
+}
+
+pub(super) async fn probe_profile_usage(io: Io, options: Options, expected: &str) -> HarnessUsage {
+    read_usage(io, options, Some(expected)).await
+}
+
+async fn read_usage(io: Io, options: Options, expected: Option<&str>) -> HarnessUsage {
+    let profile_problem = |reply: &Value| {
+        let expected = expected?;
+        match profile_login(reply, expected) {
+            LoginState::SignedIn => None,
+            LoginState::SignedOut | LoginState::NonSubscription => Some(UsageState::SignedOut),
+            LoginState::Unknown => Some(UsageState::IdentityUnknown),
+        }
+    };
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
-        connection.initialize(false).await.ok()?;
-        let account = || async {
-            let CallOutcome::Reply(result) = connection
-                .request("account/read", json!({"refreshToken": false}))
-                .await
-            else {
-                return None;
-            };
-            Some(result)
-        };
-        let before = account().await?;
+        connection.initialize(expected.is_some()).await.ok()?;
+        let before = connection.read_account().await?;
+        if let Some(state) = profile_problem(&before) {
+            return Some(HarnessUsage::empty(state));
+        }
         if login_state(&before) != LoginState::SignedIn {
             return Some(super::usage::account_usage(&before));
         }
@@ -553,7 +698,10 @@ pub(super) async fn probe_usage(io: Io, options: Options) -> HarnessUsage {
         let limits = connection
             .request("account/rateLimits/read", Value::Null)
             .await;
-        let after = account().await?;
+        let after = connection.read_account().await?;
+        if let Some(state) = profile_problem(&after) {
+            return Some(HarnessUsage::empty(state));
+        }
         if updates != connection.rpc.state().peer.account_updates {
             return None;
         }
@@ -742,6 +890,21 @@ impl Drop for CodexRuntime {
 }
 
 impl CodexRuntime {
+    async fn dispatch_profile(
+        &self,
+    ) -> Result<Option<tokio::sync::OwnedRwLockReadGuard<u64>>, Refusal> {
+        let Some(profile) = &self.connection.options.profile else {
+            return Ok(None);
+        };
+        let guard = Arc::clone(&profile.revision)
+            .try_read_owned()
+            .map_err(|_| Refusal::CodexAccountUnavailable)?;
+        if *guard != profile.opened || !self.connection.profile_verified().await {
+            return Err(Refusal::CodexAccountUnavailable);
+        }
+        Ok(Some(guard))
+    }
+
     /// Interrupts the turn a child runs, then ends the commands the child left running.
     /// Codex leaves a child's command running when its turn is interrupted (an interrupted
     /// turn's commands are not reported ended either); cleaning the child's background
@@ -853,6 +1016,10 @@ impl HarnessRuntime for CodexRuntime {
         let Some((input, files)) = prepared else {
             return DispatchOutcome::NotSent(Refusal::AttachmentUnavailable);
         };
+        let _profile = match self.dispatch_profile().await {
+            Ok(profile) => profile,
+            Err(reason) => return DispatchOutcome::NotSent(reason),
+        };
         let prepare = move |peer: &mut CodexPeer| {
             let session = &mut peer.session;
             let thread = session.thread().ok_or(Refusal::RuntimeClosed)?.to_owned();
@@ -934,6 +1101,10 @@ impl HarnessRuntime for CodexRuntime {
     }
 
     async fn send_sub_agent(&self, request: SendSubAgentRequest) -> DispatchOutcome {
+        let _profile = match self.dispatch_profile().await {
+            Ok(profile) => profile,
+            Err(reason) => return DispatchOutcome::NotSent(reason),
+        };
         let kind = request.kind.clone();
         let method = match kind {
             SubmissionKind::StartTurn => "turn/start",

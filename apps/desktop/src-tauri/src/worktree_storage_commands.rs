@@ -1,3 +1,4 @@
+use crate::command_dispatch::blocking;
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -27,7 +28,7 @@ pub struct StorageMeasurement {
 
 #[tauri::command]
 pub async fn worktree_storage_list() -> Result<Vec<StorageWorktree>, BridgeFailure> {
-    tauri::async_runtime::spawn_blocking(|| {
+    blocking(|| {
         let workspace = open_workspace()?;
         let projects: HashMap<_, _> = workspace
             .list_projects()?
@@ -60,7 +61,7 @@ pub async fn worktree_storage_list() -> Result<Vec<StorageWorktree>, BridgeFailu
 pub async fn worktree_storage_measure(
     ids: Vec<Uuid>,
 ) -> Result<Vec<StorageMeasurement>, BridgeFailure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         ids.into_iter()
             .map(|id| {
                 let measurement = open_workspace()?.measure_managed_worktree(id)?;
@@ -72,7 +73,7 @@ pub async fn worktree_storage_measure(
     .map_err(BridgeFailure::from)?
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn worktree_storage_open_folder(app: tauri::AppHandle, id: Uuid) -> Result<(), BridgeFailure> {
     let folder = open_workspace()?
         .managed_worktree(id)?
@@ -90,11 +91,9 @@ pub fn worktree_storage_open_folder(app: tauri::AppHandle, id: Uuid) -> Result<(
 pub async fn worktree_storage_preview_removal(
     id: Uuid,
 ) -> Result<WorktreeRemovalPreview, BridgeFailure> {
-    tauri::async_runtime::spawn_blocking(move || {
-        Ok(open_workspace()?.preview_managed_worktree_removal(id)?)
-    })
-    .await
-    .map_err(BridgeFailure::from)?
+    blocking(move || Ok(open_workspace()?.preview_managed_worktree_removal(id)?))
+        .await
+        .map_err(BridgeFailure::from)?
 }
 
 #[tauri::command]
@@ -103,9 +102,17 @@ pub async fn worktree_storage_remove(
     review: String,
     acknowledge_ignored: bool,
 ) -> Result<WorktreeRemovalOutcome, BridgeFailure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         Ok(open_workspace()?.remove_managed_worktree(id, &review, acknowledge_ignored)?)
     })
     .await
     .map_err(BridgeFailure::from)?
 }
+
+command_family![
+    worktree_storage_list,
+    worktree_storage_measure,
+    worktree_storage_open_folder: blocking,
+    worktree_storage_preview_removal,
+    worktree_storage_remove,
+];

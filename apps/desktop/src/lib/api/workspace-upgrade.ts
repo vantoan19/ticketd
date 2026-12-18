@@ -2,6 +2,8 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke, toFailure } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
+import type { UpgradeSnapshot as WireUpgradeSnapshot } from "./bindings/UpgradeSnapshot";
+import type { ValidatedWire } from "./validated-wire";
 
 /** The event the desktop emits on every change of the workspace upgrade's state. */
 export const workspaceUpgradeEvent = "workspace-upgrade";
@@ -36,7 +38,10 @@ const workspaceUpgradeSchema = lazySchema(() =>
     }),
   ]),
 );
-export type WorkspaceUpgrade = z.infer<typeof workspaceUpgradeSchema>;
+export type WorkspaceUpgrade = ValidatedWire<
+  typeof workspaceUpgradeSchema,
+  WireUpgradeSnapshot
+>;
 
 export const workspaceUpgradeClient = {
   /** The current state, for a page that subscribes after the upgrade began. */

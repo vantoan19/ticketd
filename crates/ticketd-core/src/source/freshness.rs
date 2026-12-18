@@ -20,7 +20,49 @@
 //! ticket's content, status or ownership, and it has no grace period.
 //! A rate limit is *delayed*, not unavailable.
 
-use super::github_integration::GithubRefreshJob;
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+
+const LEGACY_SOURCE_STATUS: Table = Table::exported_with_omissions(
+    "source_status",
+    "provider, last_attempt_at, last_refreshed_at, error_code, error_message, failing_since, retry_after, last_checked_tickets",
+    &[
+        (
+            "partial_message",
+            "the last run's partial-read message, as documented in docs/contracts/export.md",
+        ),
+        (
+            "read_partitions",
+            "which repositories the last runs covered; refresh bookkeeping like the partial-read message",
+        ),
+    ],
+    Moves,
+).legacy_export_order(51);
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[LEGACY_SOURCE_STATUS],
+    migrations: &[Migration {
+        id: "source.order-rate-limit-holds",
+        requires: &[],
+        apply: |transaction| {
+            for table in [
+                "source_connection_status",
+                "github_repository_status",
+                "github_tracked_status",
+            ] {
+                crate::format::add_column_if_missing(
+                    transaction,
+                    table,
+                    "retry_attempt_at",
+                    "TEXT",
+                )?;
+            }
+            Ok(())
+        },
+        tables: &[],
+    }],
+};
+
+use super::configured_storage::{self, status_queries};
 use std::collections::{BTreeSet, HashSet};
 
 use chrono::{DateTime, Datelike, SecondsFormat, TimeDelta, Timelike, Utc};
@@ -32,9 +74,13 @@ use crate::{Error, Workspace};
 
 /// Used when a rate-limited source does not give a usable deadline.
 const DEFAULT_RATE_LIMIT: TimeDelta = TimeDelta::minutes(5);
+/// Hard ceiling on how long any source can pause its own automatic refresh.
+const MAX_RATE_LIMIT: TimeDelta = TimeDelta::hours(1);
+pub(super) const MAX_RATE_LIMIT_SECS: u64 = MAX_RATE_LIMIT.num_seconds() as u64;
 
 pub(super) struct RateLimitHold {
     until: String,
+    ceiling: String,
     pub(super) seconds: u64,
 }
 
@@ -47,23 +93,31 @@ impl RateLimitHold {
             None => Some(Utc::now()),
         };
         let fallback = DEFAULT_RATE_LIMIT.num_seconds() as u64;
-        let seconds = requested.unwrap_or(fallback);
-        let (until, seconds) = received
+        let seconds = requested.map_or(fallback, |seconds| seconds.min(MAX_RATE_LIMIT_SECS));
+        let (until, seconds, ceiling) = received
             .and_then(|received| {
-                retry_deadline(received, seconds)
+                let (until, seconds) = retry_deadline(received, seconds)
                     .map(|until| (until, seconds))
-                    .or_else(|| retry_deadline(received, fallback).map(|until| (until, fallback)))
+                    .or_else(|| {
+                        retry_deadline(received, fallback).map(|until| (until, fallback))
+                    })?;
+                let ceiling = retry_deadline(received, MAX_RATE_LIMIT_SECS).unwrap_or(until);
+                Some((until, seconds, ceiling))
             })
-            .unwrap_or_else(|| (Utc::now() + DEFAULT_RATE_LIMIT, fallback));
+            .unwrap_or_else(|| {
+                let now = Utc::now();
+                (now + DEFAULT_RATE_LIMIT, fallback, now + MAX_RATE_LIMIT)
+            });
         Self {
             until: until.to_rfc3339_opts(SecondsFormat::Millis, true),
+            ceiling: ceiling.to_rfc3339_opts(SecondsFormat::Millis, true),
             seconds,
         }
     }
 }
 
 fn retry_deadline(received: DateTime<Utc>, seconds: u64) -> Option<DateTime<Utc>> {
-    let delay = TimeDelta::try_seconds(i64::try_from(seconds).ok()?)?;
+    let delay = TimeDelta::try_seconds(i64::try_from(seconds.min(MAX_RATE_LIMIT_SECS)).ok()?)?;
     received.checked_add_signed(delay).filter(|until| {
         // SQLite's date functions need a four-digit year and do not accept leap
         // seconds. The scheduler uses nonnegative seconds since the Unix epoch.
@@ -71,6 +125,7 @@ fn retry_deadline(received: DateTime<Utc>, seconds: u64) -> Option<DateTime<Utc>
     })
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why and since when a ticket cannot be refreshed. Present only while it can't.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceUnavailable {
@@ -80,6 +135,7 @@ pub struct SourceUnavailable {
     pub since: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How a source is doing, decided here so clients only choose the wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,10 +153,12 @@ pub enum SourceHealth {
     Partial,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The last refresh outcome of one source, as persisted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceStatus {
     pub provider: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
     pub health: SourceHealth,
@@ -156,8 +214,7 @@ pub(crate) fn migrate_run_counts(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Format version 82: `read_partitions`, the parts of a source (for GitHub, its
-/// repositories) that have been read, as a JSON list, so the first read of each
+/// Format version 82: `read_partitions`, the parts of a source that have been read, as a JSON list, so the first read of each
 /// can be told from the ones that follow. NULL for a source last read before
 /// this was kept; [`read_partitions`] says what counts as read then. It replaces
 /// `refreshed_configuration`, which only unreleased builds kept.
@@ -186,54 +243,6 @@ pub(super) fn scoped_partition(partition: &str, scope: &str) -> String {
         partition.push_str(scope);
     }
     partition
-}
-
-// Both refresh jobs persist the same observations. Repository rules keep their
-// own status rows and lifetimes, independently of extension connections.
-struct StatusQueries {
-    partitions: &'static str,
-    success: &'static str,
-    failure: &'static str,
-    hold: &'static str,
-    retry_at: &'static str,
-}
-
-fn status_queries(id: &str) -> (StatusQueries, &str) {
-    macro_rules! queries {
-        ($table:literal, $key:literal) => {
-            StatusQueries {
-                partitions: concat!("SELECT read_partitions, last_refreshed_at IS NOT NULL FROM ", $table, " WHERE ", $key, " = ?1"),
-                success: concat!(
-                    "INSERT INTO ", $table, " (", $key, ", last_attempt_at, last_refreshed_at, partial_message, last_checked_tickets, read_partitions) VALUES (?1, ?2, ?2, ?3, ?4, ?5)
-                     ON CONFLICT(", $key, ") DO UPDATE SET last_attempt_at = ?2, last_refreshed_at = ?2,
-                     error_code = NULL, error_message = NULL, failing_since = NULL,
-                     retry_after = CASE WHEN julianday(", $table, ".retry_after) <= julianday(?2) THEN NULL ELSE ", $table, ".retry_after END,
-                     partial_message = ?3, last_checked_tickets = ?4, read_partitions = ?5
-                     WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?2"),
-                failure: concat!(
-                    "INSERT INTO ", $table, " (", $key, ", last_attempt_at, error_code, error_message, failing_since)
-                     VALUES (?1, ?2, ?3, ?4, ?2)
-                     ON CONFLICT(", $key, ") DO UPDATE SET last_attempt_at = ?2, error_code = ?3, error_message = ?4,
-                     failing_since = COALESCE(failing_since, ?2), partial_message = NULL
-                     WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?2"),
-                hold: concat!(
-                    "INSERT INTO ", $table, " (", $key, ", retry_after) VALUES (?1, ?2)
-                     ON CONFLICT(", $key, ") DO UPDATE SET retry_after = excluded.retry_after
-                     WHERE retry_after IS NULL OR retry_after < excluded.retry_after"),
-                retry_at: concat!("SELECT CAST(strftime('%s', retry_after) AS INTEGER) FROM ", $table, " WHERE ", $key, " = ?1"),
-            }
-        };
-    }
-    match GithubRefreshJob::parse(id) {
-        Some(GithubRefreshJob::Rule(repository)) => (
-            queries!("github_repository_status", "repository"),
-            repository,
-        ),
-        Some(GithubRefreshJob::Tracked(_) | GithubRefreshJob::Legacy(_)) => {
-            (queries!("github_tracked_status", "job_id"), id)
-        }
-        None => (queries!("source_connection_status", "connection_id"), id),
-    }
 }
 
 /// The parts of `provider` that have been read. For a source read before they
@@ -275,8 +284,8 @@ pub(crate) struct ProviderRun {
 /// A successful run leaves as read the parts it read, and the parts it skipped
 /// that `read_before` holds: a part that cannot be read for a while stays read,
 /// one that was never read stays unread, and one no longer asked for is
-/// forgotten, so adding it again is a first read again. A successful manual
-/// run still honors the tracker's active retry deadline.
+/// forgotten, so adding it again is a first read again. A successful run also
+/// clears rate-limit holds from attempts no newer than that run.
 pub(crate) fn record_run(
     connection: &Connection,
     run: &ProviderRun,
@@ -316,9 +325,14 @@ pub(super) fn record_hold(
     connection: &Connection,
     id: &str,
     hold: &RateLimitHold,
+    started_at: &str,
 ) -> Result<(), Error> {
     let (queries, id) = status_queries(id);
-    connection.execute(queries.hold, params![id, hold.until])?;
+    // A ticket-only attempt can set a hold without recording a full run.
+    connection.execute(
+        queries.hold,
+        params![id, hold.until, hold.ceiling, started_at],
+    )?;
     Ok(())
 }
 
@@ -369,6 +383,12 @@ fn health_of(
     }
 }
 
+pub(super) struct ScheduledConnection {
+    pub(super) id: String,
+    pub(super) hold_until: u64,
+    pub(super) last_success_millis: Option<u64>,
+}
+
 impl Workspace {
     /// Each saved or previously run source's persisted status, by provider.
     pub fn source_statuses(&self) -> Result<Vec<SourceStatus>, Error> {
@@ -377,59 +397,16 @@ impl Workspace {
 
     fn read_source_statuses(&self) -> Result<Vec<SourceStatus>, Error> {
         let sources = super::refresh_sources_configuration(&self.connection)?;
-        let jobs = serde_json::to_string(
-            &sources
-                .iter()
-                .map(|source| source.saved.id.as_str())
-                .filter(|id| {
-                    matches!(
-                        GithubRefreshJob::parse(id),
-                        Some(GithubRefreshJob::Tracked(_) | GithubRefreshJob::Legacy(_))
-                    )
-                })
-                .collect::<Vec<_>>(),
-        )?;
-        let mut statement = self.connection.prepare(
-            "WITH github_jobs AS (
-                 SELECT s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                        s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets
-                 FROM github_repository_rules r LEFT JOIN github_repository_status s USING(repository)
-                 UNION ALL
-                 SELECT s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                        s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets
-                 FROM json_each(?1) jobs LEFT JOIN github_tracked_status s ON s.job_id = jobs.value
-             ), github_failure AS (
-                 SELECT error_code, error_message FROM github_jobs WHERE error_code IS NOT NULL
-                 ORDER BY (error_code = 'rate_limited'), last_attempt_at DESC, error_code, error_message LIMIT 1
-             )
-             SELECT c.provider, s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, c.id, 0
-             FROM source_connections c LEFT JOIN source_connection_status s ON s.connection_id = c.id
-             UNION ALL
-             SELECT p.provider, s.last_attempt_at, s.last_refreshed_at, s.error_code, s.error_message,
-                    s.failing_since, s.retry_after, s.partial_message, s.last_checked_tickets, NULL, 0
-             FROM (SELECT provider FROM source_status UNION SELECT provider FROM external_identities) p
-             LEFT JOIN source_status s ON s.provider = p.provider
-               AND NOT EXISTS (SELECT 1 FROM source_connections c WHERE c.provider = p.provider)
-             WHERE p.provider <> 'github' OR NOT EXISTS (SELECT 1 FROM github_jobs)
-             UNION ALL
-             SELECT 'github', MAX(last_attempt_at), MAX(last_refreshed_at),
-                    (SELECT error_code FROM github_failure), (SELECT error_message FROM github_failure),
-                    MIN(failing_since), MAX(retry_after), GROUP_CONCAT(partial_message, '; '),
-                    CASE WHEN COUNT(*) = 1 THEN MAX(last_checked_tickets) END, NULL,
-                    COUNT(CASE WHEN error_code IS NULL AND last_refreshed_at IS NOT NULL THEN 1 END) > 0
-             FROM github_jobs HAVING COUNT(*) > 0
-             ORDER BY 1, 10",
-        )?;
+        let (mut statement, jobs) = configured_storage::status_catalog(&self.connection, &sources)?;
         let mut counts = std::collections::HashMap::<(String, Option<String>), (u32, u32)>::new();
-        for ticket in super::tracking::tracked(&self.connection, None)? {
+        for ticket in configured_storage::tracked(&self.connection, None)? {
             let id = ticket
                 .connection(&sources)
                 .map(|source| source.saved.id.clone());
             let public_id = id
-                .as_ref()
-                .filter(|id| GithubRefreshJob::parse(id).is_none())
-                .cloned();
+                .as_deref()
+                .and_then(configured_storage::public_connection_id)
+                .map(str::to_owned);
             let count = counts.entry((ticket.provider, public_id)).or_default();
             count.0 += 1;
             if id.is_none()
@@ -458,8 +435,11 @@ impl Workspace {
                     code,
                     message: message.unwrap_or_default(),
                 });
-                let healthy_github_job: bool = row.get(10)?;
-                let health = if healthy_github_job && error.is_some() {
+                let has_healthy_job: bool = row.get(10)?;
+                let hold_has_priority: bool = row.get(11)?;
+                let health = if hold_has_priority {
+                    SourceHealth::Delayed
+                } else if has_healthy_job && error.is_some() {
                     SourceHealth::Partial
                 } else {
                     health_of(
@@ -487,7 +467,7 @@ impl Workspace {
             .collect::<Result<Vec<_>, _>>()?;
         rows.retain(|status| {
             status.connection_id.is_some()
-                || status.provider == super::GITHUB_INTEGRATION
+                || configured_storage::is_aggregate_source(&status.provider)
                 || status.tracked_tickets > 0
                 || !sources
                     .iter()
@@ -496,50 +476,92 @@ impl Workspace {
         Ok(rows)
     }
 
-    pub(super) fn source_schedule(&self) -> Result<Vec<(String, u64)>, Error> {
+    pub(super) fn source_schedule(&self) -> Result<Vec<ScheduledConnection>, Error> {
         self.read(|workspace| {
             let connection = &workspace.connection;
             let mut jobs = super::refresh_sources_configuration(connection)?
                 .into_iter()
                 .map(|job| job.saved.id)
                 .collect::<Vec<_>>();
-            // A migration may need an account check even when none of its rules
-            // has been verified yet and there are no tracked issues to refresh.
-            let mut statement = connection.prepare_cached(
-                "SELECT DISTINCT r.repository FROM github_repository_rules r
-                 JOIN github_legacy_repository_rules l USING(repository) WHERE l.resolved = 0",
-            )?;
-            let pending = statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            jobs.extend(pending.iter().map(|rule| GithubRefreshJob::Rule(rule).id()));
+            jobs.extend(configured_storage::pending_reconciliation_jobs(connection)?);
             jobs.into_iter()
                 .map(|job| {
                     let (queries, id) = status_queries(&job);
-                    let hold = connection
-                        .prepare_cached(queries.retry_at)?
-                        .query_row([id], |row| row.get::<_, Option<i64>>(0))
+                    let (hold, last_success): (Option<i64>, Option<String>) = connection
+                        .prepare_cached(queries.timing)?
+                        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
                         .optional()?
-                        .flatten();
-                    Ok((
-                        job,
-                        hold.and_then(|time| u64::try_from(time).ok()).unwrap_or(0),
-                    ))
+                        .unwrap_or_default();
+                    Ok(ScheduledConnection {
+                        id: job,
+                        hold_until: hold.and_then(|time| u64::try_from(time).ok()).unwrap_or(0),
+                        last_success_millis: last_success
+                            .and_then(|time| DateTime::parse_from_rfc3339(&time).ok())
+                            .and_then(|time| u64::try_from(time.timestamp_millis()).ok()),
+                    })
                 })
                 .collect()
         })
     }
 
+    /// Caps any persisted rate-limit hold beyond `MAX_RATE_LIMIT` from `now_secs`
+    /// down to that one-hour ceiling so scheduling and status reads agree.
+    pub(super) fn clamp_source_holds(&mut self, now_secs: u64) -> Result<usize, Error> {
+        let Some(received) = i64::try_from(now_secs)
+            .ok()
+            .and_then(|secs| DateTime::from_timestamp(secs, 0))
+        else {
+            return Ok(0);
+        };
+        let Some(ceiling) = retry_deadline(received, MAX_RATE_LIMIT_SECS) else {
+            return Ok(0);
+        };
+        let ceiling = ceiling.to_rfc3339_opts(SecondsFormat::Millis, true);
+        configured_storage::cap_holds(&self.connection, &ceiling)
+    }
+
     /// The latest time, in seconds since the Unix epoch, before which any source
     /// asked not to be contacted again. `None` when no hold is recorded.
     pub fn source_hold_until(&self) -> Result<Option<u64>, Error> {
-        let epoch: Option<i64> = self.connection.query_row(
-            "SELECT MAX(CAST(strftime('%s', retry_after) AS INTEGER))
-             FROM (SELECT retry_after FROM source_connection_status UNION ALL SELECT retry_after FROM github_repository_status UNION ALL SELECT retry_after FROM github_tracked_status)
-             WHERE retry_after IS NOT NULL",
-            [],
-            |row| row.get(0),
-        )?;
-        Ok(epoch.and_then(|seconds| u64::try_from(seconds).ok()))
+        configured_storage::latest_hold(&self.connection)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limit_hold_caps_extreme_values_and_keeps_five_minute_default() {
+        let received = "2026-02-01T00:00:00Z";
+
+        let none = RateLimitHold::new(Some(received), None);
+        assert_eq!(none.seconds, 300);
+        assert_eq!(none.until, "2026-02-01T00:05:00.000Z");
+
+        let within = RateLimitHold::new(Some(received), Some(600));
+        assert_eq!(within.seconds, 600);
+        assert_eq!(within.until, "2026-02-01T00:10:00.000Z");
+
+        let at_cap = RateLimitHold::new(Some(received), Some(3600));
+        assert_eq!(at_cap.seconds, 3600);
+        assert_eq!(at_cap.until, "2026-02-01T01:00:00.000Z");
+
+        for huge in [
+            3601,
+            315_360_000,
+            253_402_300_800,
+            i64::MAX as u64,
+            u64::MAX,
+        ] {
+            let hold = RateLimitHold::new(Some(received), Some(huge));
+            assert_eq!(hold.seconds, 3600, "requested={huge}");
+            assert_eq!(hold.until, "2026-02-01T01:00:00.000Z", "requested={huge}");
+        }
+
+        // A timestamp whose 1-hour ceiling crosses year 9999 still falls back safely.
+        let near_end = RateLimitHold::new(Some("9999-12-31T23:30:00Z"), Some(u64::MAX));
+        assert_eq!(near_end.seconds, 300);
+        assert_eq!(near_end.until, "9999-12-31T23:35:00.000Z");
     }
 }

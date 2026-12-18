@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
@@ -10,7 +11,7 @@ use std::time::Duration;
 
 use ticketd_chat_host::{
     ChatHost, Harness, HarnessAdapter, HarnessUsage, Inspection, OpenRequest, OpenedRuntime,
-    Problem, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageState,
+    Problem, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageState, UsageTarget,
 };
 use ticketd_core::harnesses::{CLAUDE_CODE, CODEX};
 use ticketd_core::{Workspace, WorkspaceSession};
@@ -30,6 +31,10 @@ impl HarnessAdapter for UsageAdapter {
 
     async fn inspect(&self) -> Inspection {
         panic!("usage does not inspect the harness")
+    }
+
+    fn installation_fingerprint(&self) -> Option<u64> {
+        Some(1)
     }
 
     async fn read_usage(&self) -> HarnessUsage {
@@ -125,7 +130,7 @@ async fn overlapping_usage_reads_share_a_probe_and_cache_within_ttl() {
         assert_eq!(codex_event.harness_id, "codex");
         assert_eq!(codex_event.usage.read_at, Some(1));
 
-        // Within the 1-minute TTL, cached reads return immediately without probing.
+        // Within the 3-minute TTL, cached reads return immediately without probing.
         assert_eq!(host.read_usage("codex").await.unwrap().read_at, Some(1));
         assert!(codex_reads.try_recv().is_err());
         assert_eq!(host.cached_usage("codex").unwrap().read_at, Some(1));
@@ -135,7 +140,112 @@ async fn overlapping_usage_reads_share_a_probe_and_cache_within_ttl() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn cached_usage_expires_after_one_minute() {
+async fn a_skipped_probe_leaves_the_first_bound_usage_read_due() {
+    let (_dir, host, mut reads, _) = setup_host();
+    let target = UsageTarget::system("codex");
+    let executable = PathBuf::from("codex");
+    host.bind_usage_executable(target, executable.clone(), 1);
+    host.invalidate_target_usage(target);
+
+    assert_eq!(
+        host.read_usage("codex").await.unwrap().state,
+        UsageState::Unavailable
+    );
+    assert!(reads.try_recv().is_err());
+    host.bind_usage_executable(target, executable, 1);
+    assert_eq!(host.due_usage_targets(&[target], Instant::now()), [target]);
+
+    let mut read = Box::pin(host.read_usage("codex"));
+    assert_waiting(read.as_mut());
+    reply(reads.recv().await.unwrap(), reported(10));
+    assert_eq!(read.await.unwrap().read_at, Some(10));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_login_check_clears_an_earlier_auth_failure_and_leaves_usage_due() {
+    let (_dir, host, mut reads, _) = setup_host();
+    let target = UsageTarget::system("codex");
+    let mut updates = host.subscribe_usage();
+    let mut read = Box::pin(host.read_usage("codex"));
+    assert_waiting(read.as_mut());
+    reply(
+        reads.recv().await.unwrap(),
+        HarnessUsage::empty(UsageState::SignedOut),
+    );
+    let queued = updates.recv().await.unwrap();
+    assert_eq!(queued.usage.state, UsageState::SignedOut);
+    host.confirm_usage_login(target);
+
+    assert_eq!(read.await.unwrap().state, UsageState::Unavailable);
+    assert!(!host.usage_login_is_current(&queued));
+    assert!(host.cached_usages().is_empty());
+    assert_eq!(host.due_usage_targets(&[target], Instant::now()), [target]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_latest_usage_result_can_revoke_a_login() {
+    let (_dir, host, mut reads, _) = setup_host();
+    let mut updates = host.subscribe_usage();
+    let mut first = Box::pin(host.read_usage("codex"));
+    assert_waiting(first.as_mut());
+    let old_probe = reads.recv().await.unwrap();
+    let mut follow_up = Box::pin(host.force_read_usage("codex"));
+    assert_waiting(follow_up.as_mut());
+
+    reply(old_probe, HarnessUsage::empty(UsageState::SignedOut));
+    reply(reads.recv().await.unwrap(), reported(20));
+    let newer = follow_up.await.unwrap();
+    assert_eq!(first.await.unwrap().state, UsageState::Unavailable);
+    let older = updates.recv().await.unwrap();
+    assert_eq!(older.usage.state, UsageState::SignedOut);
+    assert!(!host.usage_login_is_current(&older));
+    assert_eq!(host.invalidate_current_usage_login(&older), None);
+    assert_eq!(host.cached_usage("codex").unwrap().read_at, newer.read_at);
+
+    let mut read = Box::pin(host.force_read_usage("codex"));
+    assert_waiting(read.as_mut());
+    reply(
+        reads.recv().await.unwrap(),
+        HarnessUsage::empty(UsageState::SignedOut),
+    );
+    assert_eq!(read.await.unwrap().state, UsageState::SignedOut);
+    let _reported = updates.recv().await.unwrap();
+    let signed_out = updates.recv().await.unwrap();
+    assert_eq!(
+        host.invalidate_current_usage_login(&signed_out),
+        Some(signed_out.generation + 1)
+    );
+    assert!(host.cached_usage("codex").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn usage_snapshot_subscribes_only_to_readings_it_does_not_cover() {
+    let (_dir, host, mut reads, _) = setup_host();
+    let mut lagging = host.subscribe_usage();
+    for reading in 1..=64 {
+        let mut refresh = Box::pin(host.force_read_usage("codex"));
+        assert_waiting(refresh.as_mut());
+        reply(reads.recv().await.unwrap(), reported(reading));
+        refresh.await.unwrap();
+    }
+    assert!(matches!(
+        lagging.recv().await,
+        Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
+    ));
+    let (snapshot, mut following) = host.usage_snapshot_and_updates();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].usage.read_at, Some(64));
+    assert!(following.try_recv().is_err());
+
+    let mut refresh = Box::pin(host.force_read_usage("codex"));
+    assert_waiting(refresh.as_mut());
+    reply(reads.recv().await.unwrap(), reported(65));
+    assert_eq!(following.recv().await.unwrap().usage.read_at, Some(65));
+    refresh.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn cached_usage_is_reused_until_three_minutes() {
     let (_dir, host, mut codex_reads, _claude_reads) = setup_host();
 
     let mut initial = Box::pin(host.read_usage("codex"));
@@ -143,8 +253,8 @@ async fn cached_usage_expires_after_one_minute() {
     reply(codex_reads.recv().await.unwrap(), reported(10));
     assert_eq!(initial.await.unwrap().read_at, Some(10));
 
-    // At 59 seconds, still a cache hit.
-    tokio::time::advance(USAGE_CACHE_TTL - Duration::from_secs(1)).await;
+    // At 2:59, still a cache hit.
+    tokio::time::advance(Duration::from_secs(179)).await;
     assert!(
         host.usage_due_harnesses(&["codex"], Instant::now())
             .is_empty()
@@ -152,7 +262,7 @@ async fn cached_usage_expires_after_one_minute() {
     assert_eq!(host.read_usage("codex").await.unwrap().read_at, Some(10));
     assert!(codex_reads.try_recv().is_err());
 
-    // At 60 seconds, the entry expires and triggers a new probe.
+    // At 3:00, the entry expires and triggers a new probe.
     tokio::time::advance(Duration::from_secs(1)).await;
     assert_eq!(
         host.usage_due_harnesses(&["codex"], Instant::now()),
@@ -292,9 +402,11 @@ async fn invalidation_drops_cached_and_in_flight_readings() {
     let mut fresh = Box::pin(host.read_usage("codex"));
     assert_waiting(fresh.as_mut());
 
-    // The superseded probe completes without caching or broadcasting.
+    // An active request cannot receive the prior account's observation after invalidation.
     reply(stale_probe, reported(1));
-    let _ = stale.await.unwrap();
+    let superseded = stale.await.unwrap();
+    assert_eq!(superseded.state, UsageState::Unavailable);
+    assert_eq!(superseded.read_at, None);
     assert!(updates.try_recv().is_err());
     assert!(host.cached_usage("codex").is_none());
 
@@ -304,6 +416,8 @@ async fn invalidation_drops_cached_and_in_flight_readings() {
     let event = updates.recv().await.unwrap();
     assert_eq!(event.harness_id, "codex");
     assert_eq!(event.usage.read_at, Some(2));
+    assert_eq!(event.generation, 1);
+    assert_eq!(host.usage_generation("codex"), 1);
 
     // Explicit invalidation clears the cached reading immediately.
     host.invalidate_usage("codex");

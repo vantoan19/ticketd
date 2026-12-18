@@ -56,11 +56,15 @@ class ResizeObserverStub {
         this as unknown as ResizeObserver,
       );
     if (
-      viewportState.narrowViewport &&
+      (viewportState.narrowViewport || viewportState.workspaceWidth !== null) &&
       target.classList.contains("plan-workspace")
     )
       this.callback(
-        [{ contentRect: { width: 500 } } as ResizeObserverEntry],
+        [
+          {
+            contentRect: { width: viewportState.workspaceWidth ?? 500 },
+          } as ResizeObserverEntry,
+        ],
         this as unknown as ResizeObserver,
       );
   }
@@ -106,6 +110,7 @@ export function setupAppTestLifecycle() {
     sessionStorage.clear();
     viewportState.narrowViewport = false;
     viewportState.ticketListWidth = null;
+    viewportState.workspaceWidth = null;
     clearWorkspaceFailure();
     // A command no fake answers means the bridge contract moved under the test.
     const unknown = unknownCommands.splice(0);

@@ -7,6 +7,7 @@ use tokio::sync::watch;
 
 use super::SourceError;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The count reported by a source extension during its current call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct RefreshProgress {

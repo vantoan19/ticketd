@@ -13,6 +13,12 @@ name = "ticketd_desktop_lib"
 # Desktop-only app; staticlib and cdylib are only needed for Tauri mobile targets.
 crate-type = ["rlib"]
 
+# The launcher only calls the library. Each platform still links it in the workspace build.
+[[bin]]
+name = "ticketd-desktop"
+path = "src/main.rs"
+test = false
+
 [lints]
 workspace = true
 
@@ -56,9 +62,13 @@ tempfile = "3"
 webkit2gtk = "2"
 
 [dev-dependencies]
+ticketd-test-support = { workspace = true, features = ["chat", "workspace"] }
+tauri = { workspace = true, features = ["test"] }
 zip.workspace = true
 # The host's sync tests run against the core's in-memory storage.
-ticketd-core = { workspace = true, features = ["fake-remote", "test-template-db"] }
+ticketd-core = { workspace = true, features = ["desktop-bindings", "fake-remote", "test-template-db"] }
+ticketd-chat-host = { workspace = true, features = ["desktop-bindings"] }
+ts-rs.workspace = true
 tempfile = "3"
 # The runtime trace holds the write lock as another process would.
 rusqlite = { version = "0.37", features = ["bundled"] }

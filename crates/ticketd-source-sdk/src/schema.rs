@@ -14,25 +14,32 @@ use serde_json::{Map, Value};
 /// Configuration values keyed by schema field.
 pub type ConfigValues = Map<String, Value>;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ConfigSchema {
     pub fields: Vec<SchemaField>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SchemaField {
     pub key: String,
     pub label: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
     #[serde(default)]
     pub required: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<FieldPattern>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub advanced: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// An input key that must have a value for this setting to apply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_if: Option<String>,
@@ -40,11 +47,13 @@ pub struct SchemaField {
     pub kind: FieldKind,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FieldKind {
     /// One line of text. An empty value means the field is not set.
     Text {
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         format: Option<ValueFormat>,
     },
@@ -57,6 +66,7 @@ pub enum FieldKind {
         #[serde(default)]
         min_items: usize,
         max_items: usize,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         format: Option<ValueFormat>,
     },
@@ -66,6 +76,7 @@ pub enum FieldKind {
     Secret,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A regular expression and instructions for correcting a mismatched value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FieldPattern {
@@ -73,6 +84,7 @@ pub struct FieldPattern {
     pub message: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Where a selector gets its options.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "source", rename_all = "snake_case")]
@@ -88,14 +100,17 @@ pub enum OptionSource {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChoiceOption {
     pub value: String,
     pub label: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Built-in syntax checks a field can ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -108,8 +123,10 @@ pub enum ValueFormat {
     Label,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FieldIssue {
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
     pub message: String,

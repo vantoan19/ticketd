@@ -4,6 +4,9 @@ import {
   useMemo,
   useRef,
   useState,
+  createContext,
+  use,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import {
@@ -26,11 +29,15 @@ import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureState } from "@/components/ui/failure-alert";
+import { graphMarkdownLink } from "@/lib/record-link";
 import { GRAPH_ZOOM } from "@/components/ui/graph-zoom";
 import {
   AvailabilityMark,
   GraphCanvas,
+  GraphCanvasMenuRows,
+  GraphZoomKeys,
   GraphLegend,
+  GraphNodeMenuRows,
   GraphNodeCard,
   GraphPanel,
   GraphPanelActions,
@@ -40,6 +47,7 @@ import {
   ZoomControls,
   type LegendMark,
 } from "@/components/ui/graph-kit";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Reference } from "@/components/ui/reference";
 import {
   describeFailure,
@@ -78,29 +86,49 @@ function statusMeta(ticket: { status: string; trashed?: boolean }) {
   return ticket.trashed ? `${ticket.status} · In Trash` : ticket.status;
 }
 
+/** The rows of a ticket card's right-click menu; the canvas provides them. */
+const NodeMenuContext = createContext<
+  ((ticket: GraphTicket) => ReactNode) | null
+>(null);
+
 function TicketNode({ data }: NodeProps<Node<NodeData>>) {
   const { ticket, selected, onSelect } = data;
+  const menu = use(NodeMenuContext);
+  const card = (
+    <GraphNodeCard
+      icon={<StatusIcon status={ticket.status} size={14} decorative />}
+      reference={ticket.reference}
+      meta={statusMeta(ticket)}
+      trailing={<AvailabilityMark availability={ticket.availability} />}
+      title={ticket.title}
+      selected={selected}
+      outside={ticket.boundary ?? false}
+      aria-label={[
+        `${ticket.reference} ${ticket.title}`,
+        statusMeta(ticket),
+        ticket.availability,
+      ]
+        .filter(Boolean)
+        .join(", ")}
+      aria-pressed={selected}
+      onClick={() => onSelect(ticket.reference)}
+    />
+  );
   return (
     <>
       <Handle type="target" position={Position.Top} isConnectable={false} />
-      <GraphNodeCard
-        icon={<StatusIcon status={ticket.status} size={14} decorative />}
-        reference={ticket.reference}
-        meta={statusMeta(ticket)}
-        trailing={<AvailabilityMark availability={ticket.availability} />}
-        title={ticket.title}
-        selected={selected}
-        outside={ticket.boundary ?? false}
-        aria-label={[
-          `${ticket.reference} ${ticket.title}`,
-          statusMeta(ticket),
-          ticket.availability,
-        ]
-          .filter(Boolean)
-          .join(", ")}
-        aria-pressed={selected}
-        onClick={() => onSelect(ticket.reference)}
-      />
+      {menu ? (
+        <ContextMenuTarget
+          label={`${ticket.reference} actions`}
+          ring="card"
+          selected={selected}
+          menu={() => menu(ticket)}
+        >
+          {card}
+        </ContextMenuTarget>
+      ) : (
+        card
+      )}
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </>
   );
@@ -138,34 +166,67 @@ function notInView(
   return count;
 }
 
+/** What the zoom control and the canvas's right-click menu both do. */
+function useZoomActions(positions: Map<string, { x: number; y: number }>) {
+  const { zoomIn, zoomOut, zoomTo, setViewport } = useReactFlow();
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+  const transform = useStore((state) => state.transform);
+  return {
+    zoom: transform[2],
+    onZoomOut: () => void zoomOut(),
+    onZoomIn: () => void zoomIn(),
+    onReset: () => void zoomTo(1),
+    onFit: () => {
+      const bounds = boundsOf(positions, positions.keys());
+      if (bounds)
+        void setViewport(
+          fitViewport(
+            bounds,
+            { width, height },
+            { minZoom: GRAPH_ZOOM.fit, maxZoom: 1 },
+          ),
+        );
+    },
+    notInView: notInView(positions, transform, width, height),
+  };
+}
+
 function Zoom({
   positions,
 }: {
   positions: Map<string, { x: number; y: number }>;
 }) {
-  const { zoomIn, zoomOut, zoomTo, setViewport } = useReactFlow();
-  const width = useStore((state) => state.width);
-  const height = useStore((state) => state.height);
-  const transform = useStore((state) => state.transform);
+  const actions = useZoomActions(positions);
   return (
-    <ZoomControls
-      zoom={transform[2]}
-      onZoomOut={() => void zoomOut()}
-      onZoomIn={() => void zoomIn()}
-      onReset={() => void zoomTo(1)}
-      onFit={() => {
-        const bounds = boundsOf(positions, positions.keys());
-        if (bounds)
-          void setViewport(
-            fitViewport(
-              bounds,
-              { width, height },
-              { minZoom: GRAPH_ZOOM.fit, maxZoom: 1 },
-            ),
-          );
-      }}
-      notInView={notInView(positions, transform, width, height)}
-    />
+    <>
+      <ZoomControls {...actions} />
+      <GraphZoomKeys {...actions} />
+    </>
+  );
+}
+
+/** Right-clicking the empty canvas offers the zoom control's four actions. */
+function CanvasMenu({
+  positions,
+  label,
+  children,
+}: {
+  positions: Map<string, { x: number; y: number }>;
+  label: string;
+  children: ReactElement;
+}) {
+  const { notInView: _notInView, ...zoom } = useZoomActions(positions);
+  void _notInView;
+  return (
+    <ContextMenuTarget
+      label={`${label} actions`}
+      ring="card"
+      selected
+      menu={() => <GraphCanvasMenuRows {...zoom} />}
+    >
+      {children}
+    </ContextMenuTarget>
   );
 }
 
@@ -260,8 +321,16 @@ export function Canvas({
   outsideLabel = "outside",
   notice,
   footnote,
+  onOpen,
+  onCenter,
+  center,
 }: {
   graph: Graph;
+  /** Right-click on a card opens it with this. */
+  onOpen?: (reference: string) => void;
+  /** Right-click on a card centres the graph on it, except on `center`. */
+  onCenter?: (reference: string) => void;
+  center?: string | undefined;
   /** The ticket the view opens around (the centre, or the first selected). */
   focus: string | null;
   selected: string | null;
@@ -322,34 +391,53 @@ export function Canvas({
       })),
     [graph],
   );
+  const nodeMenu = (ticket: GraphTicket) => (
+    <GraphNodeMenuRows
+      {...(onOpen && { open: { onSelect: () => onOpen(ticket.reference) } })}
+      {...(onCenter &&
+        ticket.reference !== center && {
+          onCenter: () => onCenter(ticket.reference),
+        })}
+      reference={ticket.reference}
+      markdownLink={graphMarkdownLink(
+        "ticket",
+        ticket.reference,
+        ticket.reference,
+      )}
+    />
+  );
   return (
     <ReactFlowProvider key={shape}>
-      <GraphCanvas
-        label={label}
-        legend={<GraphLegend items={legendItems(graph, outsideLabel)} />}
-        zoom={<Zoom positions={positions} />}
-        notice={notice}
-        footnote={footnote}
-      >
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          minZoom={GRAPH_ZOOM.min}
-          maxZoom={GRAPH_ZOOM.max}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          nodesFocusable={false}
-          edgesFocusable={false}
-          elementsSelectable={false}
-          zoomOnDoubleClick={false}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-          <OpenView graph={graph} positions={positions} focus={focus} />
-          <FollowSelection positions={positions} selected={selected} />
-        </ReactFlow>
-      </GraphCanvas>
+      <NodeMenuContext value={nodeMenu}>
+        <CanvasMenu positions={positions} label={label}>
+          <GraphCanvas
+            label={label}
+            legend={<GraphLegend items={legendItems(graph, outsideLabel)} />}
+            zoom={<Zoom positions={positions} />}
+            notice={notice}
+            footnote={footnote}
+          >
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              minZoom={GRAPH_ZOOM.min}
+              maxZoom={GRAPH_ZOOM.max}
+              nodesDraggable={false}
+              nodesConnectable={false}
+              nodesFocusable={false}
+              edgesFocusable={false}
+              elementsSelectable={false}
+              zoomOnDoubleClick={false}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
+              <OpenView graph={graph} positions={positions} focus={focus} />
+              <FollowSelection positions={positions} selected={selected} />
+            </ReactFlow>
+          </GraphCanvas>
+        </CanvasMenu>
+      </NodeMenuContext>
     </ReactFlowProvider>
   );
 }
@@ -766,6 +854,9 @@ export function DependencyView({
           onSelect={select}
           label={`Dependencies of ${reference}`}
           footnote={limited}
+          onOpen={onOpen}
+          onCenter={onCenter}
+          center={reference}
         />
       ) : (
         <TicketRows graph={graph} selected={selected} onSelect={select} />

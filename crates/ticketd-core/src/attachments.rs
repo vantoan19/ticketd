@@ -1,3 +1,15 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::exported("attachment_upload_settings", "id, limit_bytes", Moves).legacy_export_order(3),
+    Table::exported(
+        "attachments",
+        "id, display_name, original_filename, size_bytes, kind, locator, quarantined, added_at, purge_state",
+        Moves,
+    ).legacy_export_order(4),
+    Table::exported("ticket_attachments", "ticket_id, attachment_id", Moves).legacy_export_order(7),
+]);
+
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -58,6 +70,7 @@ pub(crate) fn migrate_upload_settings(connection: &Connection) -> Result<(), Err
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentKind {
@@ -65,6 +78,7 @@ pub enum AttachmentKind {
     ExternalReference,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentPurgeState {
@@ -80,6 +94,7 @@ pub enum AttachmentOpenTarget {
     ExternalUrl(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A reusable file identity, separate from Documents and Implementation evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -103,13 +118,16 @@ pub struct Attachment {
     pub added_at: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A file shown on a ticket and the independent origins of its registration and link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TicketFile {
     #[serde(flatten)]
     pub attachment: Attachment,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<RecordOrigin>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_origin: Option<RecordOrigin>,
 }
@@ -161,6 +179,7 @@ impl AttachmentFamily {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanTicketFiles {
     pub reference: String,
@@ -320,19 +339,10 @@ impl Workspace {
         if crate::drive::upload_request_claimed(&self.connection, request_id)? {
             return Err(Error::RequestConflict(request_id.into()));
         }
-        let previous: Option<(String, String)> = self
-            .connection
-            .query_row(
-                "SELECT request, outcome FROM request_outcomes WHERE id=?1",
-                [request_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((previous, outcome)) = previous {
-            if previous != request {
-                return Err(Error::RequestConflict(request_id.into()));
-            }
-            return match serde_json::from_str(&outcome)? {
+        if let Some(outcome) =
+            crate::write_scope::replay_outcome(&self.connection, request_id, request)?
+        {
+            return match outcome {
                 WriteResult::Attachment(file) => replay_attachment(&self.connection, file),
                 _ => Err(Error::RequestConflict(request_id.into())),
             };
@@ -430,15 +440,11 @@ impl Workspace {
                     return Ok(Err(Error::RequestConflict(completed.request_id.clone())));
                 }
             } else {
-                tx.execute(
-                    "INSERT INTO request_outcomes(id, request, outcome) VALUES (?1, ?2, ?3)",
-                    params![
-                        completed.request_id,
-                        completed.request,
-                        serde_json::to_string(&WriteResult::Attachment(
-                            completed.attachment.clone()
-                        ))?
-                    ],
+                crate::write_scope::save_outcome(
+                    tx,
+                    &completed.request_id,
+                    &completed.request,
+                    &WriteResult::Attachment(completed.attachment.clone()),
                 )?;
             }
             Ok(Ok(()))

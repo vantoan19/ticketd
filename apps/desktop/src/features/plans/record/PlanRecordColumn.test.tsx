@@ -14,6 +14,8 @@ import type { Attachment } from "@/lib/api/attachments";
 import type { PlanRecord } from "@/lib/api/plan-records";
 import type { View } from "@/lib/api/plans";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { workspaceClient } from "@/lib/api/workspace";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import {
   planEventFixture,
@@ -283,6 +285,66 @@ test("renders head, Latest card, Evidence, Files & Documents and Activity in ord
   expect(cards[0]?.textContent).toContain("The spec");
   expect(cards[0]?.textContent).toContain("Document · Spec");
   expect(screen.getByRole("button", { name: /Review 2/ })).toBeTruthy();
+});
+
+test("right-clicking the pull request offers Open link and Copy link address", async () => {
+  midRun();
+  const openLink = vi
+    .spyOn(workspaceClient, "openLink")
+    .mockResolvedValue(undefined);
+  render(<Column />);
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /Open Integration PR/ }),
+  );
+  const menu = await screen.findByRole("menu", { name: "Link actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Open link↵", "Copy link address"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: /Open link/ }));
+  await waitFor(() =>
+    expect(openLink).toHaveBeenCalledWith(pullRequest.evidence[0]!.value),
+  );
+});
+
+test("right-clicking a Document card offers the card's rows with Open and Copy Markdown link first", async () => {
+  midRun();
+  const openDocument = vi.fn();
+  render(
+    <DocumentNavigation value={openDocument}>
+      <Column />
+    </DocumentNavigation>,
+  );
+  const cards = within(
+    await screen.findByRole("list", { name: "Plan files and Documents" }),
+  ).getAllByRole("listitem");
+  fireEvent.contextMenu(cards[0]!);
+  const menu = await screen.findByRole("menu", { name: "The spec actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    expect.stringMatching(/^Open/),
+    "Stop using as spec",
+    "Copy Markdown link",
+    "Remove from Plan",
+  ]);
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: "Stop using as spec" }),
+  );
+  await waitFor(() => expect(written("set_plan_spec")).toHaveLength(1));
+  fireEvent.contextMenu(cards[0]!);
+  fireEvent.click(
+    within(
+      await screen.findByRole("menu", { name: "The spec actions" }),
+    ).getByRole("menuitem", { name: /^Open/ }),
+  );
+  expect(openDocument).toHaveBeenCalledWith(
+    "spec",
+    "Back to Plans that tell their own story",
+  );
 });
 
 test("the Latest card is new until clicked, then jumps to Activity and clears", async () => {

@@ -6,13 +6,14 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use serde_json::json;
-use ticketd_chat_host::testing::{FakeAdapter, SubmitReply, Written};
 use ticketd_chat_host::{
     ApprovalDecision, Capabilities, Capability, DeliveryEvidence, EventKind, HarnessSettings,
     InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeTurnId, NoticeKind,
     Problem, ProblemKind, ProviderDetail, SettingOutcome, ToolStatus, TurnOutcome,
 };
 use ticketd_core::{ChatDelivery, ChatSubmissionIntent};
+use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
+use ticketd_test_support::workspace::temp_workspace;
 
 use crate::chat_view::BranchView;
 
@@ -103,6 +104,16 @@ async fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
     .expect(description);
 }
 
+pub(super) async fn wait_for_turn(workspace: &Workspace, chat_id: &str, state: ChatTurnState) {
+    wait_until("the expected Turn state reaches the Workspace", || {
+        workspace
+            .chat_latest_turn(chat_id)
+            .unwrap()
+            .is_some_and(|turn| turn.state == state)
+    })
+    .await;
+}
+
 impl Fixture {
     async fn new() -> Self {
         Self::with_adapter(FakeAdapter::codex()).await
@@ -113,8 +124,7 @@ impl Fixture {
     }
 
     async fn with_adapters(fake: FakeAdapter, claude: Option<FakeAdapter>) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
+        let (dir, path) = temp_workspace().unwrap();
         // The desktop creates its workspace before its session opens it.
         drop(Workspace::open(&path).unwrap());
         let mut adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(fake.clone())];
@@ -168,20 +178,14 @@ impl Fixture {
     }
 
     async fn wait_for_turn(&self, chat_id: &str, state: ChatTurnState) {
-        let workspace = self.core();
-        wait_until("the expected Turn state reaches the Workspace", || {
-            workspace
-                .chat_latest_turn(chat_id)
-                .unwrap()
-                .is_some_and(|turn| turn.state == state)
-        })
-        .await;
+        wait_for_turn(&self.core(), chat_id, state).await;
     }
 
     fn input(&self, message: &str) -> NewChatInput {
         NewChatInput {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(self.dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,
@@ -194,7 +198,7 @@ impl Fixture {
         }
     }
 
-    /// A Chat whose first message was acknowledged and started `turn-1`.
+    /// A Chat created with an initial message.
     async fn chat(&self) -> String {
         let created = self.chats.create(self.input("first")).await.unwrap();
         settle().await;
@@ -234,6 +238,33 @@ impl Fixture {
     async fn emit(&self, kind: EventKind) {
         assert!(self.fake.emit(kind).await);
         settle().await;
+    }
+
+    // Fill the history window in one Workspace transaction. Events under test still use the adapter.
+    fn append_completed_steps(&self, chat_id: &str, count: usize) {
+        let mut workspace = self.core();
+        let turn = workspace.chat_latest_turn(chat_id).unwrap().unwrap();
+        let steps = (0..count)
+            .map(|number| ChatObservation::Tool {
+                tool_id: format!("{}:history-{number}", turn.id),
+                turn_id: Some(turn.id.clone()),
+                owner: ChatOwner::Main,
+                name: "commandExecution".to_owned(),
+                input: r#"{"type":"commandExecution","command":"ls"}"#.to_owned(),
+                state: ChatToolState::Completed,
+                output: None,
+            })
+            .collect();
+        workspace.record_chat_observations(chat_id, steps).unwrap();
+        let recent = workspace.chat_snapshot(chat_id, count).unwrap();
+        assert!(recent.earlier);
+        assert_eq!(recent.items.len(), count);
+        assert!(
+            recent
+                .items
+                .iter()
+                .all(|item| matches!(item, ChatItem::Tool(_)))
+        );
     }
 
     fn submitted(&self) -> Vec<String> {
@@ -322,6 +353,27 @@ async fn options_are_asked_once_per_version_and_say_why_when_there_are_none() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn harness_readiness_is_reused_until_fifteen_minutes_after_completion() {
+    let f = Fixture::new().await;
+    let current = || async {
+        f.chats
+            .harnesses()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|status| status.id == "codex")
+            .unwrap()
+            .status
+    };
+    assert_eq!(current().await, HarnessState::Ready);
+    f.fake.set_inspection(Inspection::NotInstalled);
+    tokio::time::advance(Duration::from_secs(14 * 60 + 59)).await;
+    assert_eq!(current().await, HarnessState::Ready);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(current().await, HarnessState::NotInstalled);
+}
+
+#[tokio::test(start_paused = true)]
 async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
     let f = Fixture::new().await;
     let installed = |login| Inspection::Installed {
@@ -335,7 +387,7 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     f.fake.set_options(codex_options());
     let initial = f.chats.options("codex").await.unwrap();
@@ -369,9 +421,9 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
 
     // Becoming unusable clears the cache so returning to usable re-asks immediately.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.chats.options("codex").await.unwrap();
     assert_eq!(f.fake.options_asked(), 3);
 }
@@ -390,7 +442,7 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     // Start a probe before sign-out and hold it open across invalidation.
     f.fake.set_options(codex_options());
@@ -403,9 +455,9 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
 
     // Sign out and sign back in at the same CLI version, with updated models.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     let mut refreshed_options = codex_options();
     refreshed_options
@@ -1110,7 +1162,16 @@ async fn a_decided_approval_folds_into_the_step_it_answered_and_no_other() {
         option_id: "deny".to_owned(),
     };
     f.chats.answer(&id, &request_id, deny).await.unwrap();
-    settle().await;
+    // The decision reaches the view once the Workspace has saved it. That save is
+    // background work that may be tried again after 125 ms, which the 1 ms of `settle`
+    // cannot cover on the paused clock, so wait for the change instead.
+    wait_until("the decided step reaches the view", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["item"]["steps"][0]["decision"] == "You declined this")
+    })
+    .await;
     // The step it answered is shown again with the decision; the request is folded.
     let changes = seen.lock().unwrap().clone();
     let step = changes
@@ -1321,6 +1382,22 @@ async fn reopening_attaches_to_the_running_chat_and_closing_a_view_stops_nothing
 
 #[tokio::test]
 async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
+    async fn emit_page(f: &Fixture, feed: &Mutex<Vec<Value>>) {
+        // Bound the backlog on slow disks. Wait for each burst to be saved, not a timer per event.
+        for number in 0..205 {
+            let step = format!("cmd-{number}");
+            let event = command_tool(&step, "npm test", ToolStatus::Succeeded);
+            assert!(f.fake.emit(event).await);
+            if number % 5 == 4 {
+                let id = format!(":{step}");
+                wait_until(&format!("{step} reaches the view"), || {
+                    saw_saved_step(&feed.lock().unwrap(), &id, "done")
+                })
+                .await;
+            }
+        }
+    }
+
     let f = Fixture::new().await;
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
@@ -1332,18 +1409,7 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     })
     .await;
 
-    for number in 0..205 {
-        let step = format!("cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 {
-            let id = format!(":{step}");
-            wait_until("the first page of Steps reaches the view", || {
-                saw_saved_step(&seen.lock().unwrap(), &id, "done")
-            })
-            .await;
-        }
-    }
+    emit_page(&f, &seen).await;
     f.emit(command_tool("launch", "spawn", ToolStatus::Running))
         .await;
     wait_until(
@@ -1382,18 +1448,26 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
 
     // A busy Chat can grow by more than a page after the snapshot. Load earlier
     // must still reach back from that snapshot's first item.
-    for number in 0..205 {
-        let step = format!("new-cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 || number == 204 {
-            let id = format!(":{step}");
-            wait_until("the new page of Steps reaches the view", || {
-                saw_saved_step(&recent_feed.lock().unwrap(), &id, "done")
-            })
-            .await;
+    f.append_completed_steps(&id, 204);
+    f.emit(command_tool(
+        "new-cmd-204",
+        "npm test",
+        ToolStatus::Succeeded,
+    ))
+    .await;
+    wait_until("the new page reaches the view", || {
+        saw_saved_step(&recent_feed.lock().unwrap(), ":new-cmd-204", "done")
+    })
+    .await;
+    {
+        let updates = recent_feed.lock().unwrap();
+        for number in 0..204 {
+            let id = format!(":history-{number}");
+            assert!(saw_saved_step(&updates, &id, "done"), "missing Step {id}");
         }
     }
+    let (latest, _) = f.open(&id).await;
+    assert!(latest.snapshot.history_start.unwrap() > recent.snapshot.history_start.unwrap());
     let (opened, seen) = f
         .open_with_history(&id, recent.snapshot.history_start, true)
         .await;
@@ -1490,6 +1564,13 @@ async fn pinning_reaches_the_chat_list_and_reordering_controls_the_next_message(
         .await
         .unwrap();
     f.end_turn().await;
+    // The queue goes on only after the Workspace has saved the end of the Turn. That
+    // save is background work that takes real time, and the paused clock can pass the
+    // 1 ms of `settle` between its steps, so wait for the result instead.
+    wait_until("the next queued message reaches the Harness", || {
+        f.submitted().len() >= 2
+    })
+    .await;
     assert_eq!(f.submitted(), ["first", "second in queue"]);
 }
 
@@ -1562,7 +1643,10 @@ async fn an_uncertain_submission_waits_for_the_person_and_is_resent_only_when_th
         .resolve_uncertain(&id, &message_id, resend)
         .await
         .unwrap();
-    settle().await;
+    wait_until("the Harness receives the requested resend", || {
+        f.submitted().len() >= 2
+    })
+    .await;
 
     assert_eq!(f.submitted(), ["first", "first"]);
     let again = f.chats.resolve_uncertain(&id, &message_id, resend).await;
@@ -1595,6 +1679,7 @@ fn missing_harness_guidance_includes_install_help_and_its_own_sign_in_command() 
 async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays_nothing() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-1"),
     })
@@ -1606,7 +1691,14 @@ async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
+    wait_until("the selected response is saved", || {
+        messages(&f.core(), &id)
+            .unwrap()
+            .iter()
+            .any(|message| message.complete && message.text == "The plan is ready.")
+    })
+    .await;
 
     let selection = HistorySelection::LastMessages { count: 2 };
     f.chats.resume(&id, selection).await.unwrap();
@@ -1626,7 +1718,11 @@ async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays
         }
     )));
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    wait_until("the fresh session receives the follow-up", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    assert_eq!(f.submitted().len(), 2);
     let sent = f.submitted().pop().unwrap();
     assert!(sent.contains("User:\nfirst") && sent.contains("Assistant:\nThe plan is ready."));
     assert!(sent.ends_with("\n\ncontinue"));
@@ -2025,7 +2121,7 @@ async fn a_fresh_session_excludes_attachment_only_messages_from_picked_history()
     let created = f.chats.create(input).await.unwrap();
     assert_eq!(created.send_error, None);
     let id = created.chat_id;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-1"),
     })
@@ -2034,7 +2130,7 @@ async fn a_fresh_session_excludes_attachment_only_messages_from_picked_history()
     assert!(original.text.is_empty());
     assert_eq!(original.attachments[0].name, "original.txt");
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
 
     f.chats
         .resume(
@@ -2059,7 +2155,11 @@ async fn a_fresh_session_excludes_attachment_only_messages_from_picked_history()
         }
     )));
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    wait_until("the fresh session receives the follow-up", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    assert_eq!(f.submitted().len(), 2);
     assert_eq!(f.submitted().last().map(String::as_str), Some("continue"));
 }
 
@@ -2075,6 +2175,7 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
     ))
     .await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-1"),
     })
@@ -2146,6 +2247,17 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
         native_session: NativeSessionId::new("native-2"),
     })
     .await;
+    // The Session record is saved in the background. When that save meets the previous
+    // one still writing, it is tried again after 125 ms, which the 1 ms of `emit` cannot
+    // cover on the paused clock, so wait for the Workspace to hold it.
+    wait_until("the fresh Session is saved to the Workspace", || {
+        let items = f.core().chat_snapshot(&id, 50).unwrap().items;
+        items.iter().any(|item| {
+            matches!(item, ticketd_core::ChatItem::Session(session)
+                if session.origin == ticketd_core::ChatSessionOrigin::FreshSession)
+        })
+    })
+    .await;
 
     let (opened, _) = f.open(&id).await;
     assert!(opened.snapshot.chat.has_composer);
@@ -2159,7 +2271,10 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
     )));
     f.chats.resume_queue(&id).await.unwrap();
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    wait_until("the fresh session receives the follow-up", || {
+        f.submitted().len() >= 2
+    })
+    .await;
     assert_eq!(f.submitted(), ["first", "continue"]);
 }
 
@@ -2232,7 +2347,10 @@ async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list(
     );
     assert_eq!(archived[0].preview.as_deref(), Some("The plan is ready."));
     f.chats.set_retention(&id, Retention::Trash).await.unwrap();
-    assert_eq!(f.chats.working(), 0, "trash stops it");
+    wait_until("trashing the Chat publishes its stopped state", || {
+        f.chats.working() == 0
+    })
+    .await;
     f.chats
         .set_retention(&id, Retention::Restore)
         .await
@@ -2331,13 +2449,18 @@ async fn resending_an_uncertain_message_sends_that_message_alone_as_a_new_submis
         .resolve_uncertain(&id, &message_id, resend)
         .await
         .unwrap();
-    settle().await;
+    wait_until("the Harness receives the requested resend", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::TurnEnded {
         turn: turn(),
         outcome: TurnOutcome::Completed,
         submissions: Vec::new(),
     })
     .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     assert_eq!(f.submitted(), ["first", "first"], "the queue was not sent");
@@ -3278,6 +3401,7 @@ async fn api_key_and_unknown_sign_in_are_their_own_statuses_with_an_explanation(
 async fn a_fresh_session_leaves_out_uncertain_input_unless_picked_and_marks_partial_text() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::TextDelta {
         turn: turn(),
         item: NativeItemId::new("m1"),
@@ -3285,13 +3409,20 @@ async fn a_fresh_session_leaves_out_uncertain_input_unless_picked_and_marks_part
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
     f.fake.script_submit(SubmitReply::LoseProcess);
     f.chats
         .send(&id, "maybe sent", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    let workspace = f.core();
+    wait_until("the uncertain input is saved", || {
+        messages(&workspace, &id)
+            .unwrap()
+            .iter()
+            .any(|message| message.text == "maybe sent" && message.awaits_decision())
+    })
+    .await;
     let uncertain = messages(&f.core(), &id)
         .unwrap()
         .into_iter()
@@ -3299,22 +3430,29 @@ async fn a_fresh_session_leaves_out_uncertain_input_unless_picked_and_marks_part
         .unwrap();
     assert!(uncertain.awaits_decision());
 
+    let next = f.submitted().len() + 1;
     f.chats.resume(&id, HistorySelection::All).await.unwrap();
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(next))
+        .await
+        .unwrap();
     let sent = f.submitted().pop().unwrap();
     assert!(!sent.contains("maybe sent"));
     assert!(sent.contains("Assistant (incomplete"));
     assert!(sent.contains("Half an ans"));
 
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
     let picked = HistorySelection::Picked {
         ids: vec![uncertain.id],
     };
+    let next = f.submitted().len() + 1;
     f.chats.resume(&id, picked).await.unwrap();
     f.chats.send(&id, "go on", SendMode::Auto).await.unwrap();
-    settle().await;
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(next))
+        .await
+        .unwrap();
     let sent = f.submitted().pop().unwrap();
     assert!(sent.contains("User (it is not known whether"));
     assert!(sent.contains("maybe sent"));
@@ -3775,6 +3913,74 @@ async fn an_attachment_only_first_message_is_saved_and_replayed_once() {
         .unwrap();
     assert_eq!(std::fs::read(exported).unwrap(), b"exact bytes");
     assert_eq!(f.submitted().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_committed_named_create_replays_without_a_live_profile() {
+    let f = Fixture::new().await;
+    let mut input = f.input("first");
+    let account = ticketd_core::CodexAccount {
+        recovery: None,
+        id: uuid::Uuid::new_v4(),
+        name: "Work".to_owned(),
+    };
+    input.codex_account_id = Some(account.id);
+    let mut workspace = f.core();
+    let chat = workspace
+        .create_chat_for_first_message(
+            &format!("{}:chat", input.command_id),
+            NewChat {
+                title: Some(input.message.clone()),
+                harness: input.harness_id.clone(),
+                execution_folder: input.folder.clone().unwrap(),
+                folder_managed: false,
+                links: vec![],
+            },
+            ChatStartPicks {
+                codex_account: Some(&account),
+                ..ChatStartPicks::default()
+            },
+            &input.message,
+            &[],
+        )
+        .unwrap();
+    workspace
+        .save_chat_input(
+            Some(&format!("{}:first", input.command_id)),
+            &chat.id,
+            &input.message,
+        )
+        .unwrap();
+    drop(workspace);
+
+    assert_eq!(
+        f.chats.create(input.clone()).await.unwrap().chat_id,
+        chat.id
+    );
+    assert!(f.fake.opens().is_empty());
+    for id in [None, Some(uuid::Uuid::new_v4())] {
+        let conflict = f
+            .chats
+            .create(NewChatInput {
+                codex_account_id: id,
+                ..input.clone()
+            })
+            .await
+            .unwrap_err();
+        assert!(conflict.message.contains("different"), "{conflict:?}");
+    }
+    let uncommitted = f
+        .chats
+        .create(NewChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            ..input
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        uncommitted.message.contains("unavailable"),
+        "{uncommitted:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -4370,6 +4576,15 @@ async fn checking_again_after_a_past_sign_in_failure_reports_what_the_probe_find
     settle().await;
     f.emit(failed_turn("turn-2", failure(ProblemKind::LoginRequired)))
         .await;
+    // The end of the turn is saved in the background, and a save that meets another one
+    // still writing is tried again after 125 ms, so wait for the Workspace to hold it.
+    wait_until("the second failure is saved to the Workspace", || {
+        f.core()
+            .chat_latest_turn(&id)
+            .unwrap()
+            .is_some_and(|turn| turn.native_turn_id.as_deref() == Some("turn-2"))
+    })
+    .await;
     let (opened, _) = f.open(&id).await;
     assert_eq!(
         opened.snapshot.chat.problem.map(|p| p.kind),
@@ -4477,7 +4692,18 @@ async fn a_refused_resend_asks_the_person_again_and_says_what_happened() {
         .resolve_uncertain(&id, &message_id, resend)
         .await
         .unwrap();
-    settle().await;
+    let workspace = f.core();
+    wait_until("the Workspace records the refused resend", || {
+        workspace.chat_snapshot(&id, 10).is_ok_and(|snapshot| {
+            snapshot.items.iter().any(|item| {
+                matches!(item, ChatItem::Message(message)
+                if message.id == message_id && message.attempts.last().is_some_and(|attempt| {
+                    attempt.delivery == ChatDelivery::Rejected
+                }))
+            })
+        })
+    })
+    .await;
 
     let (opened, _) = f.open(&id).await;
     // The first attempt may still have arrived: the message does not read "Not sent".
@@ -4497,6 +4723,11 @@ async fn a_refused_resend_asks_the_person_again_and_says_what_happened() {
         .resolve_uncertain(&id, &message_id, discard)
         .await
         .unwrap();
+    let host = f.chats.host().unwrap();
+    wait_until("the refused resend has finished saving its pause", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
     f.chats.resume_queue(&id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
     let (opened, _) = f.open(&id).await;
@@ -4740,13 +4971,8 @@ async fn a_long_turn_still_says_how_many_files_it_changed_on_the_list() {
     use ticketd_chat_host::{FileChange, FileChangeKind};
     let f = Fixture::new().await;
     let id = f.chat().await;
-    // More records than the list row reads, before the turn's files report.
-    for number in 0..(SUMMARY_ITEMS + 5) {
-        let item = format!("cmd-{number}");
-        f.emit(command_tool(&item, "ls", ToolStatus::Running)).await;
-        f.emit(command_tool(&item, "ls", ToolStatus::Succeeded))
-            .await;
-    }
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
     f.emit(EventKind::FilesChanged {
         turn: turn(),
         files: vec![FileChange {
@@ -4777,13 +5003,8 @@ async fn checking_again_clears_a_failed_turn_older_than_the_history_window() {
     let id = f.chat().await;
     f.emit(failed_turn("turn-1", failure(ProblemKind::LoginRequired)))
         .await;
-    // More records than the list row reads, after the turn ended.
-    for number in 0..(SUMMARY_ITEMS + 5) {
-        let item = format!("cmd-{number}");
-        f.emit(command_tool(&item, "ls", ToolStatus::Running)).await;
-        f.emit(command_tool(&item, "ls", ToolStatus::Succeeded))
-            .await;
-    }
+    f.wait_for_turn(&id, ChatTurnState::Failed).await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
     let row = |f: &Fixture| f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(row(&f).problem, Some(ChatProblemKind::NotSignedIn));
 
@@ -4921,6 +5142,7 @@ async fn a_message_whose_session_did_not_open_is_back_in_the_queue() {
 async fn contact_lost_mid_turn_is_told_once() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::TextDelta {
         turn: turn(),
         item: NativeItemId::new("m1"),
@@ -4928,7 +5150,7 @@ async fn contact_lost_mid_turn_is_told_once() {
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
 
     let (opened, _) = f.open(&id).await;
     let markers = opened
@@ -6420,22 +6642,23 @@ async fn an_unrelated_sub_agents_approval_is_not_added_to_a_ticket_another_one_w
 async fn a_request_still_waiting_keeps_its_asker_after_the_history_window_moved_past_it() {
     let f = Fixture::new().await;
     let ticket = f.core().create_ticket("Rate limiter").unwrap();
-    f.linked_chat(&ticket.id).await;
+    let id = f.linked_chat(&ticket.id).await;
     f.start_sub_agent(
         "sa-tests",
         json!({ "description": "Check limiter test coverage" }),
     )
     .await;
     f.sub_agent_asks("sa-tests", "approval-1").await;
-    // More Steps than the list reads, after the request.
-    for step in 0..crate::chats::SUMMARY_ITEMS + 5 {
-        f.emit(command_tool(
-            &format!("cmd-{step}"),
-            "npm test",
-            ToolStatus::Succeeded,
-        ))
-        .await;
-    }
+    let core = f.core();
+    wait_until("the approval reaches the Workspace", || {
+        core.chat_snapshot(&id, SUMMARY_ITEMS)
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Interaction(_)))
+    })
+    .await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
 
     let row = f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(row.status.word, "Approval needed");
@@ -6669,8 +6892,8 @@ async fn review_chat(fixture: &Fixture) -> String {
 async fn return_review(
     fixture: &Fixture,
     ticket: &ticketd_core::Ticket,
-) -> crate::SendBackResponse {
-    crate::send_back_to_chat(
+) -> crate::review_commands::SendBackResponse {
+    crate::review_commands::send_back_to_chat(
         &fixture.chats,
         &ticket.reference,
         "Handle a narrow window.".to_owned(),
@@ -6714,10 +6937,14 @@ async fn review_handoff_resumes_the_credited_idle_chat_once_and_undo_reports_del
         Some(ReviewHandoff::Sent { chat_id }) if chat_id == chat
     ));
 
-    let restored =
-        crate::undo_send_back_in_chat(&f.chats, &ticket.reference, "return-review", "undo-review")
-            .await
-            .unwrap();
+    let restored = crate::review_commands::undo_send_back_in_chat(
+        &f.chats,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id.as_deref(), Some(chat.as_str()));
     assert!(
@@ -6751,10 +6978,14 @@ async fn review_handoff_queues_in_order_waits_for_pause_and_can_be_undone() {
     f.end_turn().await;
     assert_eq!(f.submitted(), ["first"]);
 
-    let restored =
-        crate::undo_send_back_in_chat(&f.chats, &ticket.reference, "return-review", "undo-review")
-            .await
-            .unwrap();
+    let restored = crate::review_commands::undo_send_back_in_chat(
+        &f.chats,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id, None);
     assert!(!restored.delivery_unconfirmed);
@@ -6801,10 +7032,14 @@ async fn review_handoff_undo_reports_unconfirmed_delivery_after_it_commits() {
         Vec::new(),
         None,
     );
-    let restored =
-        crate::undo_send_back_in_chat(&chats, &ticket.reference, "return-review", "undo-review")
-            .await
-            .unwrap();
+    let restored = crate::review_commands::undo_send_back_in_chat(
+        &chats,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
 
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id, None);
@@ -6882,8 +7117,16 @@ async fn review_handoff_keeps_the_ticket_when_the_adapter_refuses_or_cannot_conf
         settle().await;
         assert_eq!(f.submitted().len(), 2);
         if !uncertain {
+            let host = f.chats.host().unwrap();
+            wait_until("the refused handoff finishes saving", || {
+                host.live().get(&chat).is_some_and(|live| !live.saving)
+            })
+            .await;
             f.chats.resume_queue(&chat).await.unwrap();
-            settle().await;
+            wait_until("the Harness receives the resumed handoff", || {
+                f.submitted().len() >= 3
+            })
+            .await;
             let messages = f.submitted();
             assert_eq!(messages.len(), 3);
             assert_eq!(messages[1], messages[2]);
@@ -6916,7 +7159,7 @@ async fn review_handoff_reopens_the_dormant_chat_through_its_saved_native_sessio
         Vec::new(),
         None,
     );
-    crate::send_back_to_chat(
+    crate::review_commands::send_back_to_chat(
         &restarted,
         &ticket.reference,
         "Handle a narrow window.".to_owned(),
@@ -6984,7 +7227,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
         Vec::new(),
         None,
     );
-    crate::send_back_to_chat(
+    crate::review_commands::send_back_to_chat(
         &restarted,
         &ticket.reference,
         "Handle a narrow window.".to_owned(),
@@ -7031,7 +7274,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     assert!(adapter.written().is_empty());
     assert_eq!(workspace.chat_queue(&id).unwrap().len(), 2);
 
-    crate::undo_send_back_in_chat(
+    crate::review_commands::undo_send_back_in_chat(
         &restarted,
         &ticket.reference,
         "return-review",
@@ -8341,6 +8584,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
         .create(NewChatInput {
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,

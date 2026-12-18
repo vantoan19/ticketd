@@ -6,9 +6,10 @@
 //! logs cannot give (versions, sync state, Harnesses, the Workspace's health) and hands
 //! them over.
 
+use crate::command_dispatch::blocking;
 use std::path::{Path, PathBuf};
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::sync::{SyncConnection, SyncProvider};
 use ticketd_diagnostics::{
@@ -98,15 +99,22 @@ pub fn diagnostics_issue_details() -> IssueDetails {
 #[tauri::command]
 pub async fn diagnostics_save_report(
     bridge: State<'_, ChatBridge>,
-    logs: State<'_, Logs>,
+    app: AppHandle,
     destination: String,
 ) -> Result<Export, String> {
     let facts = gather(&bridge).await;
-    let exported = with_logs(&logs, |logs| logs.export(&destination, &facts))?
-        .map_err(|error| format!("Could not write the report: {error}"))?;
-    tracing::info!(bytes = exported.bytes, "diagnostics exported");
-    with_logs(&logs, |logs| logs.end_report())?;
-    Ok(exported)
+    blocking(move || {
+        let logs = app
+            .try_state::<Logs>()
+            .ok_or("The logs are not available")?;
+        let exported = with_logs(&logs, |logs| logs.export(&destination, &facts))?
+            .map_err(|error| format!("Could not write the report: {error}"))?;
+        tracing::info!(bytes = exported.bytes, "diagnostics exported");
+        with_logs(&logs, |logs| logs.end_report())?;
+        Ok(exported)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn with_logs<T>(
@@ -128,7 +136,7 @@ fn with_logs<T>(
 async fn gather(bridge: &State<'_, ChatBridge>) -> Facts {
     // Asking a Harness for its version starts it, so it runs beside the Workspace checks.
     let harnesses = harness_versions(bridge);
-    let workspace = tauri::async_runtime::spawn_blocking(workspace_facts);
+    let workspace = blocking(workspace_facts);
     let harnesses = harnesses.await;
     let (health, sync_enabled, (drive_email, aws_identity), path) =
         workspace.await.unwrap_or_default();
@@ -159,7 +167,7 @@ fn build_kind() -> &'static str {
 
 async fn harness_versions(bridge: &State<'_, ChatBridge>) -> Vec<HarnessVersion> {
     // Chat may be off, or a Harness missing; each is reported as it is found.
-    chat_harnesses(bridge.clone())
+    chat_harnesses(bridge.clone(), None, None)
         .await
         .map(|statuses| {
             statuses
@@ -243,3 +251,14 @@ fn os_release_name(path: &Path) -> Option<String> {
         .find_map(|line| line.strip_prefix("PRETTY_NAME="))
         .map(|name| name.trim_matches('"').to_string())
 }
+
+command_family![
+    diagnostics_log_level,
+    diagnostics_start_report,
+    diagnostics_cancel_report,
+    diagnostics_open_logs_folder,
+    diagnostics_recent_errors,
+    diagnostics_export_file_name,
+    diagnostics_issue_details,
+    diagnostics_save_report,
+];

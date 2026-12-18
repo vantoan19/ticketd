@@ -15,7 +15,17 @@ import {
   ProjectNavigation,
 } from "@/features/documents/navigation";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
-import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
+import {
+  AllTicketsNavigation,
+  BesideTicket,
+  TicketNavigation,
+} from "@/features/tickets/navigation";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { LinkChipRows } from "@/features/chats/chat-menus";
+import {
+  linkedRecordMarkdown,
+  useChatMenuActions,
+} from "@/features/chats/chat-menu-actions";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   isArchivedProjectRecord,
@@ -92,6 +102,35 @@ export function RecordChip({
   const openPlan = useContext(PlanNavigation);
   const openProject = useContext(ProjectNavigation);
   const beside = useContext(BesideTicket);
+  const openInAll = useContext(AllTicketsNavigation);
+  const menu = useChatMenuActions();
+  const open = () => {
+    switch (record.kind) {
+      case "ticket":
+        if (openTicket) {
+          onNavigate?.();
+          beforeOpenTicket?.(record.reference);
+        }
+        return openTicket?.(record.reference);
+      case "project":
+        if (openProject) onNavigate?.();
+        return openProject?.(record.id);
+      case "plan":
+        if (openPlan) onNavigate?.();
+        return openPlan?.(record.id);
+      case "document":
+        if (openDocument) onNavigate?.();
+        return openDocument?.(record.id, backLabel);
+    }
+  };
+  const canOpen =
+    record.kind === "ticket"
+      ? !!openTicket
+      : record.kind === "project"
+        ? !!openProject
+        : record.kind === "plan"
+          ? !!openPlan
+          : !!openDocument;
   const name =
     record.kind === "ticket"
       ? `${record.reference} ${record.title}`
@@ -101,65 +140,69 @@ export function RecordChip({
           ? `the Plan ${record.title}`
           : `the Document ${record.title}`;
   return (
-    <span className="chat-chip">
-      {record.kind === "project" && !openProject ? (
-        <span className="chat-chip-label">
-          <RecordLabel record={record} />
-        </span>
-      ) : (
-        // The chip's own label, not a Button: the chip is the control's frame.
-        <button
-          type="button"
-          aria-label={`Open ${name}`}
-          data-chat-ticket-link={
-            record.kind === "ticket" ? record.reference : undefined
+    <ContextMenuTarget
+      label={`${record.kind === "ticket" ? record.reference : record.title} actions`}
+      ring="chip"
+      menu={() => (
+        <LinkChipRows
+          openLabel={
+            record.kind === "ticket" && openInAll ? "Open beside Chat" : "Open"
           }
-          aria-current={
-            record.kind === "ticket" && record.reference === beside
-              ? "true"
+          reference={record.kind === "ticket" ? record.reference : undefined}
+          markdown={linkedRecordMarkdown(record)}
+          actions={menu}
+          onOpen={canOpen ? open : undefined}
+          onOpenInAll={
+            record.kind === "ticket" && openInAll
+              ? () => openInAll(record.reference)
               : undefined
           }
-          onKeyDown={(event) => {
-            if (event.key === "Delete" && onRemove) {
-              event.preventDefault();
-              onRemove();
-            }
-          }}
-          onClick={() => {
-            switch (record.kind) {
-              case "ticket":
-                if (openTicket) {
-                  onNavigate?.();
-                  beforeOpenTicket?.(record.reference);
-                }
-                return openTicket?.(record.reference);
-              case "project":
-                if (openProject) onNavigate?.();
-                return openProject?.(record.id);
-              case "plan":
-                if (openPlan) onNavigate?.();
-                return openPlan?.(record.id);
-              case "document":
-                if (openDocument) onNavigate?.();
-                return openDocument?.(record.id, backLabel);
-            }
-          }}
-        >
-          <RecordLabel record={record} chatTitle={chatTitle} />
-        </button>
+          onRemove={onRemove}
+        />
       )}
-      {/* The chip's 14px remove mark; an IconButton (32px) does not fit inside it. */}
-      {onRemove && (
-        <button
-          type="button"
-          aria-label={`Remove the link to ${name}`}
-          data-chat-link-remove=""
-          onClick={onRemove}
-        >
-          <X size={14} aria-hidden />
-        </button>
-      )}
-    </span>
+    >
+      <span className="chat-chip">
+        {record.kind === "project" && !openProject ? (
+          <span className="chat-chip-label">
+            <RecordLabel record={record} />
+          </span>
+        ) : (
+          // The chip's own label, not a Button: the chip is the control's frame.
+          <button
+            type="button"
+            aria-label={`Open ${name}`}
+            data-chat-ticket-link={
+              record.kind === "ticket" ? record.reference : undefined
+            }
+            aria-current={
+              record.kind === "ticket" && record.reference === beside
+                ? "true"
+                : undefined
+            }
+            onKeyDown={(event) => {
+              if (event.key === "Delete" && onRemove) {
+                event.preventDefault();
+                onRemove();
+              }
+            }}
+            onClick={open}
+          >
+            <RecordLabel record={record} chatTitle={chatTitle} />
+          </button>
+        )}
+        {/* The chip's 14px remove mark; an IconButton (32px) does not fit inside it. */}
+        {onRemove && (
+          <button
+            type="button"
+            aria-label={`Remove the link to ${name}`}
+            data-chat-link-remove=""
+            onClick={onRemove}
+          >
+            <X size={14} aria-hidden />
+          </button>
+        )}
+      </span>
+    </ContextMenuTarget>
   );
 }
 

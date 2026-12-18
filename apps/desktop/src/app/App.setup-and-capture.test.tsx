@@ -480,12 +480,15 @@ test("menu Follow keeps failures in the pane status line, retries and respects r
   fireEvent.click(
     await screen.findByRole("button", { name: /Follow outcome/ }),
   );
-  async function openFollow(checked: boolean) {
+  // Follow is a toggle that swaps its label (Follow, Unfollow), not a check.
+  async function openFollow(following: boolean) {
     const actions = await screen.findByRole("button", {
       name: "Ticket actions",
     });
     fireEvent.keyDown(actions, { key: "Enter" });
-    return screen.findByRole("menuitemcheckbox", { name: "Follow", checked });
+    return screen.findByRole("menuitem", {
+      name: following ? "Unfollow" : "Follow",
+    });
   }
   fireEvent.click(await openFollow(false));
   const retry = await screen.findByRole("button", { name: "Retry" });
@@ -497,12 +500,11 @@ test("menu Follow keeps failures in the pane status line, retries and respects r
   ).toBeNull();
   failed = false;
   fireEvent.click(retry);
-  const followed = await openFollow(true);
-  expect(followed.getAttribute("aria-checked")).toBe("true");
+  expect(await openFollow(true)).toBeTruthy();
   following = false;
   const unfollowed = await screen.findByRole(
-    "menuitemcheckbox",
-    { name: "Follow", checked: false },
+    "menuitem",
+    { name: "Follow" },
     { timeout: 3000 },
   );
   act(() => reportWorkspaceFailure("workspace_read_only", "Read only"));
@@ -1993,7 +1995,11 @@ test("supporting Document open failure survives an unrelated browse success and 
   fireEvent.click(
     await screen.findByRole("button", { name: /Supporting reader outcome/ }),
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open details" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Attached: Supporting context · Document Open",
+    }),
+  );
   await act(async () => rejectOpen?.(new Error("Open unavailable")));
   await act(async () =>
     finishBrowse?.([{ id: "known-browse", heading: "Known browse record" }]),
@@ -2179,7 +2185,7 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
   // The views fold into a menu; Start chat and Add tickets are icon buttons.
   const views = within(header).getByRole("button", { name: "List" });
   expect(views.getAttribute("aria-haspopup")).toBe("menu");
-  for (const name of ["Add tickets", "Start a chat with this plan"])
+  for (const name of ["Add tickets", "Start chat with this plan"])
     expect(within(header).getByRole("button", { name }).textContent).toBe("");
   expect(
     within(header).getByRole("button", { name: "Plan actions" }),
@@ -2245,7 +2251,7 @@ test("Activity Delete update transfers menu focus to safe confirmation and retri
     await user.click(
       await screen.findByRole(
         "menuitem",
-        { name: "Delete update" },
+        { name: "Delete update…" },
         { timeout: 1500 },
       ),
     );

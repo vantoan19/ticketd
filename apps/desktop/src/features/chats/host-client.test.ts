@@ -5,6 +5,7 @@ import {
   type HostBridge,
 } from "@/features/chats/host-client";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
 const chat = {
@@ -73,6 +74,52 @@ const opened = (subscription = 7) => ({
 });
 
 describe("the desktop Chat client", () => {
+  it("targets restoration to the saved Chat and accepts an update-required sign-in response", async () => {
+    const account = "8a816453-4463-48ae-83da-3d2c52234f4a";
+    const { bridge, invoke } = stubBridge({ codex_sign_in: "update_required" });
+    const client = createHostChatClient(bridge);
+    expect(
+      await client.signInToCodex(
+        "attempt",
+        () => {},
+        undefined,
+        account,
+        "restored-chat",
+      ),
+    ).toBe("update_required");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "codex_sign_in",
+      expect.objectContaining({
+        accountId: account,
+        restoreChatId: "restored-chat",
+      }),
+    );
+    await client.signInToCodex("retry", () => {}, undefined, account);
+    expect(invoke).toHaveBeenLastCalledWith("codex_sign_in", {
+      attempt: "retry",
+      progress: expect.anything(),
+      accountId: account,
+    });
+  });
+
+  it("reports when Codex could not clear a rejected sign-in", async () => {
+    const { bridge } = stubBridge({ codex_sign_in: "cleanup_failed" });
+    expect(
+      await createHostChatClient(bridge).signInToCodex("retry", () => {}),
+    ).toBe("cleanup_failed");
+  });
+
+  it("retries pending credential cleanup without requesting removal", async () => {
+    const account = "8a816453-4463-48ae-83da-3d2c52234f4a";
+    const { bridge, invoke } = stubBridge({ codex_pending_cleanup: [account] });
+    const client = createHostChatClient(bridge);
+    expect(await client.pendingCodexCleanup?.()).toEqual([account]);
+    await client.retryCodexCleanup(account);
+    expect(invoke).toHaveBeenLastCalledWith("codex_retry_cleanup", {
+      accountId: account,
+    });
+  });
+
   it("reads attachment previews through their scoped metadata and binary paths", async () => {
     const bytes = new Uint8Array([37, 80, 68, 70, 45, 255]);
     const pdf = stubBridge({
@@ -378,6 +425,21 @@ describe("the desktop Chat client", () => {
     await expect(client.send("c1", "Second message")).rejects.toEqual(
       new ChatError("workspace_locked", "database is locked"),
     );
+  });
+
+  it("does not offer retry for an unrecognized Chat host failure", async () => {
+    const stub = stubBridge({
+      chat_send: { code: "new_failure", message: "host diagnostics" },
+    });
+    const client = createHostChatClient(stub.bridge);
+
+    await expect(
+      client
+        .send("c1", "Second message")
+        .catch((reason: unknown) =>
+          describeFailure(reason, "send the message"),
+        ),
+    ).resolves.toMatchObject({ action: null, details: "host diagnostics" });
   });
 
   it("keeps the backend's words when a background task Stop is not confirmed", async () => {

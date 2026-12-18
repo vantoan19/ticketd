@@ -6,9 +6,106 @@
 //! terminal outcome are separate writes, so a saved message is never mistaken for a
 //! delivered or completed one. Nothing here dispatches work.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "chat_changes",
+        "a change feed the interface polls, not content",
+        Unchanged,
+    ),
+    Table::exported(
+        "chat_interactions",
+        "id, chat_id, position, turn_id, sub_agent_id, kind, tool_id, native_request_id, prompt, reason, state, response, asked_at, resolved_at",
+        Unchanged,
+    ).legacy_export_order(64),
+    Table::omitted(
+        "chat_link_observations",
+        "device-local write-link observation log materialized into Chat and sub-agent links",
+        Unchanged,
+    ),
+    Table::exported(
+        "chat_link_suppressions",
+        "chat_id, kind, target_id",
+        Unchanged,
+    ).legacy_export_order(57),
+    Table::exported("chat_links", "chat_id, kind, target_id", Unchanged).legacy_export_order(55),
+    Table::exported(
+        "chat_messages",
+        "id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note, queue_position, native_sub_agent_run_id",
+        Unchanged,
+    ).legacy_export_order(61),
+    Table::exported(
+        "chat_notices",
+        "id, chat_id, position, text, from_harness, created_at, sub_agents_stopped",
+        Unchanged,
+    ).legacy_export_order(65),
+    Table::omitted(
+        "chat_record_writes",
+        "bookkeeping for crediting CLI writes to Chat Turns and sub-agents",
+        Unchanged,
+    ),
+    Table::exported(
+        "chat_sessions",
+        "id, chat_id, position, native_session_id, origin, started_at",
+        Unchanged,
+    ).legacy_export_order(59),
+    Table::exported(
+        "chat_sub_agent_link_suppressions",
+        "chat_id, sub_agent_id, ticket_id",
+        Unchanged,
+    ).legacy_export_order(58),
+    Table::exported(
+        "chat_sub_agent_links",
+        "chat_id, sub_agent_id, ticket_id",
+        Unchanged,
+    ).legacy_export_order(56),
+    Table::exported(
+        "chat_submission_attempts",
+        "id, chat_id, message_id, intent, delivery, turn_id, detail, decision, recorded_at",
+        Unchanged,
+    ).legacy_export_order(62),
+    Table::exported(
+        "chat_tools",
+        "id, chat_id, position, turn_id, sub_agent_id, name, input, state, output, output_truncated, started_at",
+        Unchanged,
+    ).legacy_export_order(63),
+    Table::exported(
+        "chat_turns",
+        "id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent",
+        Unchanged,
+    ).legacy_export_order(60),
+    Table::exported_with_omissions(
+        "chats",
+        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom",
+        &[
+            (
+                "changes_trimmed_through",
+                "bookkeeping of the Chat change feed",
+            ),
+            (
+                "silent_link_change_seq",
+                "bookkeeping of silent Chat link changes for live session context",
+            ),
+            (
+                "codex_account",
+                "the Codex profile ID and label belong to this device",
+            ),
+            ("marked_unread", "what this device's person has read"),
+            ("pinned", "this device's Chat list preference"),
+            ("read_through", "what this device's person has read"),
+            (
+                "read_through_position",
+                "what this device's person has read",
+            ),
+            ("seen_through", "what this device's person has read"),
+        ],
+        Unchanged,
+    ).legacy_export_order(54),
+]);
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -16,7 +113,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Error, FailureKind, Workspace};
+use crate::write_scope::{self, request_outcome, save_outcome};
+use crate::{Error, Workspace};
 
 pub(crate) mod attachments;
 pub use attachments::{
@@ -24,7 +122,7 @@ pub use attachments::{
 };
 pub(crate) mod auto_link;
 pub(crate) use credit::migrate as migrate_credit;
-mod credit;
+pub(crate) mod credit;
 pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
@@ -61,12 +159,12 @@ pub use review_handoff::{ReviewHandoff, ReviewHandoffUnavailable};
 pub(crate) mod background_tasks;
 pub use background_tasks::{
     BACKGROUND_TASK_OUTPUT_LIMIT, BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind,
-    BackgroundTaskState, BackgroundTaskStopper, ChatBackgroundTask,
+    BackgroundTaskState, BackgroundTaskStopper, ChatBackgroundTask, ChatBackgroundTaskRuns,
 };
 pub(crate) mod journal;
 mod observation_batch;
 pub(crate) mod sub_agents;
-pub use observation_batch::{ChatObservationBatch, ChatRuntimeLoss};
+pub use observation_batch::{AppliedChatObservations, ChatObservationBatch, ChatRuntimeLoss};
 pub use receipt::{ChatReceiptReader, ChatTurnReceipt};
 pub use sub_agents::{
     ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper, sub_agent_title,
@@ -447,6 +545,7 @@ pub struct CliChatLinksResult {
     pub links: Vec<ChatLinkedRecord>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A Ticket linked to one sub-agent of a Chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubAgentLinkedTicket {
@@ -476,12 +575,24 @@ pub struct NewChat {
     pub links: Vec<ChatLink>,
 }
 
+/// Device-local account identity with the label used when the Chat was created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexAccount {
+    pub id: Uuid,
+    pub name: String,
+    /// Profile-specific proof for verifying a fresh sign-in after a backup restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
+}
+
 /// Option IDs the person requested for the first session, including explicit defaults.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct ChatStartPicks<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub permission: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_account: Option<&'a CodexAccount>,
 }
 
 pub enum ChatCreationReplay {
@@ -509,6 +620,8 @@ pub struct Chat {
     /// The latest recorded harness-session identity. Its presence does not mean the
     /// harness can still resume it.
     pub native_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_account: Option<CodexAccount>,
     pub links: Vec<ChatLink>,
     /// The turn last recorded as active. The host owns whether a process is behind it.
     pub active_turn: Option<ChatTurn>,
@@ -558,6 +671,7 @@ pub struct FolderChat {
     pub trashed: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatListFilter {
@@ -676,6 +790,7 @@ pub struct ChatMessage {
 }
 
 /// Evidence for a message sent to a sub-agent, which never enters the Main Chat queue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChatSubAgentInputOutcome {
     Accepted {
         native_run_id: String,
@@ -691,12 +806,14 @@ pub enum ChatSubAgentInputOutcome {
     Uncertain,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What ticketd told the harness along with a message, kept as it was said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessageNote {
     pub kind: ChatMessageNoteKind,
     /// The native IDs of the sub-agents it is about.
     pub sub_agents: Vec<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     /// The native IDs of the background tasks it is about. A note that tells both says
     /// `LostSubAgents` and names both lists.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -705,6 +822,7 @@ pub struct ChatMessageNote {
     pub text: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatMessageNoteKind {
@@ -945,6 +1063,17 @@ pub struct ChatTool {
     pub started_at: Option<String>,
 }
 
+/// The latest persisted context tool record for a Chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatContextRecord {
+    pub input: String,
+    pub position: i64,
+    /// The `chats.silent_link_change_seq` snapshot captured when this context was read.
+    /// `None` for legacy records written before the boundary was recorded.
+    pub silent_link_seq: Option<i64>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatInteractionKind {
@@ -1000,6 +1129,7 @@ pub const AGENT_CHANGES_RECORD_NAME: &str = "ticketd changes";
 /// Characters of an Activity shown as its excerpt.
 const CHAT_AGENT_EXCERPT_LIMIT: usize = 140;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A change the Chat's agent made in ticketd, through the CLI under its agent name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1160,6 +1290,12 @@ pub enum ChatObservation {
         #[serde(default)]
         writes: Vec<ChatPlannedWrite>,
     },
+    /// Records the `chats.silent_link_change_seq` captured when the context tool `tool_id`
+    /// was read, so native resume compares against causal link state rather than async drain position.
+    LinkContextRecorded {
+        tool_id: String,
+        silent_link_seq: i64,
+    },
     InteractionRequested {
         interaction_id: String,
         /// The turn it arrived in, when one does. Must be this Chat's.
@@ -1223,6 +1359,15 @@ pub enum ChatObservation {
         /// What the harness said went wrong, for a run that failed.
         #[serde(default)]
         detail: Option<String>,
+    },
+    /// Settles delivery in the same order as the Harness's other observations.
+    SubAgentInputSettled {
+        native_id: String,
+        attempt_id: String,
+        outcome: ChatSubAgentInputOutcome,
+        /// Present only when a caller needs the committed answer to this settlement.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_id: Option<String>,
     },
     /// A background task started, or a task ID came back with a newer `run_id` (which
     /// replaces the old run). The same run again changes nothing but what was unknown; a
@@ -1489,7 +1634,7 @@ const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
     (SELECT native_session_id FROM chat_sessions WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1),
-    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned";
+    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1515,6 +1660,18 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
             .unwrap_or_default(),
         title_is_custom: row.get(16)?,
         pinned: row.get(17)?,
+        codex_account: row
+            .get::<_, Option<String>>(18)?
+            .map(|value| {
+                serde_json::from_str(&value).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        18,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })
+            })
+            .transpose()?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -1985,7 +2142,7 @@ pub(crate) fn create_chat_in(
     chat: NewChat,
 ) -> Result<Chat, Error> {
     let request = create_chat_request(&chat);
-    create_chat_with_request(connection, command_id, chat, request)
+    create_chat_with_request(connection, command_id, chat, request, None)
 }
 
 fn create_chat_with_request(
@@ -1993,10 +2150,15 @@ fn create_chat_with_request(
     command_id: Option<&str>,
     chat: NewChat,
     request: Value,
+    codex_account: Option<&CodexAccount>,
 ) -> Result<Chat, Error> {
     if chat.harness.trim().is_empty() || chat.execution_folder.trim().is_empty() {
         return Err(invalid("a Chat needs a harness and an execution folder"));
     }
+    if codex_account.is_some() && chat.harness != "codex" {
+        return Err(invalid("a Codex account requires the Codex harness"));
+    }
+    let codex_account = codex_account.map(serde_json::to_string).transpose()?;
     let id = once(connection, command_id, request, || {
         let id = Uuid::new_v4().to_string();
         let title = chat
@@ -2005,8 +2167,8 @@ fn create_chat_with_request(
             .map(str::trim)
             .filter(|t| !t.is_empty());
         connection.execute(
-            "INSERT INTO chats (id, title, harness, execution_folder, folder_managed) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, title, chat.harness, chat.execution_folder, chat.folder_managed],
+            "INSERT INTO chats (id, title, harness, execution_folder, folder_managed, codex_account) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, title, chat.harness, chat.execution_folder, chat.folder_managed, codex_account],
         )?;
         for link in &chat.links {
             add_link(connection, &id, link)?;
@@ -2048,31 +2210,19 @@ fn replay_chat_creation(
     let Some((stored, outcome)) = request_outcome(connection, command_id)? else {
         return Ok(None);
     };
+    let allow_legacy = request["start_picks"].get("codex_account").is_none();
     let request = request.to_string();
     let settings_only = settings_only.to_string();
     let legacy = legacy.to_string();
     let replay = if stored == request || stored == settings_only {
         ChatCreationReplay::Exact
-    } else if stored == legacy {
+    } else if allow_legacy && stored == legacy {
         ChatCreationReplay::Legacy
     } else {
         return Err(Error::RequestConflict(command_id.to_owned()));
     };
     let id: String = serde_json::from_str(&outcome)?;
     Ok(Some(replay(read_chat(connection, &id)?)))
-}
-
-fn request_outcome(
-    connection: &Connection,
-    command_id: &str,
-) -> Result<Option<(String, String)>, Error> {
-    Ok(connection
-        .query_row(
-            "SELECT request, outcome FROM request_outcomes WHERE id = ?1",
-            [command_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?)
 }
 
 fn once(
@@ -2085,7 +2235,7 @@ fn once(
         return create();
     };
     let request = request.to_string();
-    if let Some(id) = previous_outcome(connection, command_id, &request)? {
+    if let Some(id) = crate::write_scope::replay_outcome(connection, command_id, &request)? {
         return Ok(id);
     }
     let id = create()?;
@@ -2093,37 +2243,28 @@ fn once(
     Ok(id)
 }
 
-fn save_outcome(
-    connection: &Connection,
-    command_id: &str,
-    request: &str,
-    outcome: &str,
-) -> Result<(), Error> {
-    connection.execute(
-        "INSERT INTO request_outcomes (id, request, outcome) VALUES (?1, ?2, ?3)",
-        params![command_id, request, serde_json::to_string(outcome)?],
-    )?;
-    Ok(())
-}
-
-fn previous_outcome(
-    connection: &Connection,
-    command_id: &str,
-    request: &str,
-) -> Result<Option<String>, Error> {
-    if let Some((previous, outcome)) = request_outcome(connection, command_id)? {
-        if previous != request {
-            return Err(Error::RequestConflict(command_id.to_owned()));
-        }
-        return Ok(Some(serde_json::from_str(&outcome)?));
-    }
-    Ok(None)
-}
-
 const AUTOMATION_PROMPT_REQUEST_SUFFIX: &str = ":first";
 
 fn automation_prompt_command_id(chat_id: &str) -> String {
     format!("{chat_id}{AUTOMATION_PROMPT_REQUEST_SUFFIX}")
+}
+
+fn require_ordinary_submission(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<(), Error> {
+    // An interrupted shutdown can leave the Prompt in the queue. Its marked
+    // receipt still limits delivery to the owning Automation run.
+    if matches!(
+        automation_prompt_receipt(connection, chat_id)?,
+        Some(AutomationPromptReceipt::Marked(id)) if id == message_id
+    ) {
+        return Err(invalid(
+            "only the owning Automation run can submit this Prompt",
+        ));
+    }
+    Ok(())
 }
 
 enum AutomationPromptReceipt {
@@ -2481,6 +2622,102 @@ fn expire_interactions(
     Ok(())
 }
 
+const SUB_AGENT_SETTLEMENT_REQUEST: &str = r#"{"operation":"chat_sub_agent_input_settlement"}"#;
+
+fn sub_agent_settlement_receipt(id: &str) -> String {
+    format!("chat-sub-agent-input-settlement:{id}")
+}
+
+fn sub_agent_settlement_outcome(connection: &Connection, id: &str) -> Result<Option<bool>, Error> {
+    crate::write_scope::replay_outcome(
+        connection,
+        &sub_agent_settlement_receipt(id),
+        SUB_AGENT_SETTLEMENT_REQUEST,
+    )
+}
+
+fn settle_sub_agent_input(
+    connection: &Connection,
+    chat_id: &str,
+    native_id: &str,
+    attempt_id: &str,
+    outcome: ChatSubAgentInputOutcome,
+) -> Result<bool, Error> {
+    let Some((message_id, delivery, acknowledged_run)) = connection
+        .query_row(
+            "SELECT m.id, a.delivery, m.native_sub_agent_run_id FROM chat_submission_attempts a
+             JOIN chat_messages m ON m.id = a.message_id
+             WHERE a.id = ?1 AND a.chat_id = ?2 AND m.sub_agent_id = ?3 AND m.role = 'user'",
+            params![attempt_id, chat_id, native_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    named::<ChatDelivery>(row, 1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(false);
+    };
+    let acknowledged = delivery == ChatDelivery::Acknowledged;
+    let (native_run_id, ending) = match outcome {
+        ChatSubAgentInputOutcome::Accepted { native_run_id } => (native_run_id, None),
+        ChatSubAgentInputOutcome::AcceptedEnded {
+            native_run_id,
+            state,
+            stopped_by,
+            detail,
+        } => (native_run_id, Some((state, stopped_by, None, detail))),
+        ChatSubAgentInputOutcome::NotSent | ChatSubAgentInputOutcome::Uncertain if acknowledged => {
+            return Ok(true);
+        }
+        ChatSubAgentInputOutcome::NotSent => {
+            delete_user_input(connection, &message_id)?;
+            let position = log(connection, chat_id, "message", &message_id)?;
+            advance_change_floor(connection, chat_id, position)?;
+            trim(connection, chat_id)?;
+            return Ok(false);
+        }
+        ChatSubAgentInputOutcome::Uncertain => {
+            observe_delivery(
+                connection,
+                chat_id,
+                attempt_id,
+                ChatDelivery::Uncertain,
+                None,
+            )?;
+            trim(connection, chat_id)?;
+            return Ok(false);
+        }
+    };
+    // Preserve the first acceptance if an echo and reply disagree. Save a
+    // matching terminal run before publishing or reprojecting its message.
+    if let Some(ending) = ending
+        && (!acknowledged || acknowledged_run.as_ref() == Some(&native_run_id))
+    {
+        sub_agents::record_terminal_input(connection, chat_id, native_id, &native_run_id, ending)?;
+    }
+    if acknowledged {
+        log(connection, chat_id, "message", &message_id)?;
+    } else {
+        connection.execute(
+            "UPDATE chat_messages SET native_sub_agent_run_id = ?2 WHERE id = ?1",
+            params![message_id, native_run_id],
+        )?;
+        observe_delivery(
+            connection,
+            chat_id,
+            attempt_id,
+            ChatDelivery::Acknowledged,
+            None,
+        )?;
+    }
+    trim(connection, chat_id)?;
+    Ok(true)
+}
+
 fn observe(
     connection: &Connection,
     chat_id: &str,
@@ -2781,6 +3018,17 @@ fn observe(
         ChatObservation::ShellStep { tool_id, writes } => {
             credit::open_window(connection, chat_id, &tool_id, &writes)
         }
+        ChatObservation::LinkContextRecorded {
+            tool_id,
+            silent_link_seq,
+        } => {
+            if !owned(connection, "chat_tools", chat_id, &tool_id)? {
+                return Err(invalid(format!(
+                    "tool '{tool_id}' was not recorded for this Chat"
+                )));
+            }
+            receipt::record_context_silent_link_seq(connection, chat_id, &tool_id, silent_link_seq)
+        }
         ChatObservation::InteractionRequested {
             interaction_id,
             turn_id,
@@ -2861,6 +3109,24 @@ fn observe(
                 detail,
             },
         ),
+        ChatObservation::SubAgentInputSettled {
+            native_id,
+            attempt_id,
+            outcome,
+            reply_id,
+        } => {
+            let accepted =
+                settle_sub_agent_input(connection, chat_id, &native_id, &attempt_id, outcome)?;
+            if let Some(id) = reply_id {
+                crate::write_scope::save_outcome(
+                    connection,
+                    &sub_agent_settlement_receipt(&id),
+                    SUB_AGENT_SETTLEMENT_REQUEST,
+                    &accepted,
+                )?;
+            }
+            Ok(())
+        }
         ChatObservation::BackgroundTaskStarted {
             native_id,
             run_id,
@@ -3326,19 +3592,33 @@ impl Workspace {
         self.with_chat_busy_timeout(std::time::Duration::ZERO, operation)
     }
 
-    pub(crate) fn with_chat_busy_timeout<T>(
+    /// Like [`Self::try_chat_write`], but waits up to `timeout` for a brief competing
+    /// Workspace writer (such as another Chat's journal commit) before returning
+    /// [`crate::FailureKind::WorkspaceLocked`].
+    pub fn try_chat_write_within<T>(
         &mut self,
         timeout: std::time::Duration,
         operation: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.connection.busy_timeout(timeout)?;
-        let result = operation(self);
-        let restored = self
-            .connection
-            .busy_timeout(crate::session::WORKSPACE_BUSY_TIMEOUT);
-        let result = result?;
-        restored?;
-        Ok(result)
+        self.with_chat_busy_timeout(timeout, operation)
+    }
+
+    /// Acquires the write lock once, within both the busy wait and the deadline.
+    /// Once a write starts, returns its actual result even if the deadline passes.
+    pub fn try_chat_write_before<T>(
+        &mut self,
+        wait: std::time::Duration,
+        deadline: std::time::Instant,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.with_chat_busy_timeout(wait, |workspace| {
+            let previous = workspace
+                .chat_write_budget
+                .replace(write_scope::ChatWriteBudget { deadline, wait });
+            let result = operation(workspace);
+            workspace.chat_write_budget = previous;
+            result
+        })
     }
 
     /// One immediate transaction: records and their change entries commit together or not at all.
@@ -3346,35 +3626,7 @@ impl Workspace {
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.chat_write_with_retry(write, true)
-    }
-
-    fn chat_write_with_retry<T>(
-        &mut self,
-        write: impl FnOnce(&Connection) -> Result<T, Error>,
-        mut retry_available: bool,
-    ) -> Result<T, Error> {
-        loop {
-            match self
-                .connection
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            {
-                Ok(transaction) => {
-                    let result = write(&transaction)?;
-                    transaction.commit()?;
-                    return Ok(result);
-                }
-                Err(error) => {
-                    let error = Error::from(error);
-                    if !retry_available || error.kind() != FailureKind::WorkspaceLocked {
-                        return Err(error);
-                    }
-                    // A failed BEGIN did no work. Retry once before running the write.
-                    retry_available = false;
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-            }
-        }
+        write_scope::run_chat(&self.connection, true, self.chat_write_budget, write)
     }
 
     fn update_chat(
@@ -3382,8 +3634,20 @@ impl Workspace {
         id: &str,
         update: impl FnOnce(&Connection) -> Result<(), Error>,
     ) -> Result<Chat, Error> {
+        self.update_chat_if(id, || true, update)
+    }
+
+    fn update_chat_if(
+        &mut self,
+        id: &str,
+        still_current: impl FnOnce() -> bool,
+        update: impl FnOnce(&Connection) -> Result<(), Error>,
+    ) -> Result<Chat, Error> {
         self.chat_write(|connection| {
-            read_chat(connection, id)?;
+            let chat = read_chat(connection, id)?;
+            if !still_current() {
+                return Ok(chat);
+            }
             update(connection)?;
             log(connection, id, "chat", id)?;
             trim(connection, id)?;
@@ -3396,14 +3660,26 @@ impl Workspace {
         self.chat_write(|connection| create_chat_in(connection, command_id, chat))
     }
 
-    /// Whether the command already has a receipt, so a replay can decode attachments
-    /// against the backup limit even if the Workspace upload limit has since fallen.
-    pub fn has_chat_creation_receipt(&self, command_id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM request_outcomes WHERE id = ?1)",
-            [command_id],
-            |row| row.get(0),
-        )?)
+    /// The profile snapshot of a recorded create, including System login (`Some(None)`).
+    /// A command without a receipt returns `None`.
+    pub fn chat_creation_account(
+        &self,
+        command_id: &str,
+    ) -> Result<Option<Option<CodexAccount>>, Error> {
+        let Some((stored, _)) = request_outcome(&self.connection, command_id)? else {
+            return Ok(None);
+        };
+        let request: Value = serde_json::from_str(&stored)?;
+        if request["operation"] != "create_chat" {
+            return Err(Error::RequestConflict(command_id.to_owned()));
+        }
+        Ok(Some(
+            request
+                .pointer("/start_picks/codex_account")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()?,
+        ))
     }
 
     /// Finds the Chat created by this request without starting a new write.
@@ -3489,7 +3765,13 @@ impl Workspace {
                     file.ensure_fits(limit)?;
                 }
             }
-            let created = create_chat_with_request(connection, Some(command_id), chat, request)?;
+            let created = create_chat_with_request(
+                connection,
+                Some(command_id),
+                chat,
+                request,
+                picks.codex_account,
+            )?;
             if let Some(id) = worktree_id {
                 crate::managed_worktrees::attach_chat(connection, &created, id)?;
             }
@@ -3966,7 +4248,10 @@ impl Workspace {
         if through.is_none() && !chat.marked_unread {
             return Ok((chat, false));
         }
-        self.chat_write_with_retry(
+        write_scope::run_chat(
+            &self.connection,
+            retry,
+            self.chat_write_budget,
             |connection| {
                 // Another view may have marked the same outcome while this write
                 // waited. Keep the observed position and log only a change we made.
@@ -3981,7 +4266,6 @@ impl Workspace {
                 }
                 Ok((read_chat(connection, id)?, changed))
             },
-            retry,
         )
     }
 
@@ -4085,6 +4369,18 @@ impl Workspace {
 
     pub fn set_chat_queue_paused(&mut self, id: &str, paused: bool) -> Result<Chat, Error> {
         self.update_chat(id, |connection| set_queue_paused(connection, id, paused))
+    }
+
+    /// Resumes the queue if the request is still current once the write lock is held.
+    pub fn resume_chat_queue_if(
+        &mut self,
+        id: &str,
+        still_current: impl FnOnce() -> bool,
+    ) -> Result<(), Error> {
+        self.update_chat_if(id, still_current, |connection| {
+            set_queue_paused(connection, id, false)
+        })
+        .map(|_| ())
     }
 
     /// Record the harness-session identity now in use. A new identity is appended to the
@@ -4227,9 +4523,21 @@ impl Workspace {
         &mut self,
         reply: PreparedChatInput<'_>,
     ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>), Error> {
+        self.save_guarded_automation_chat_reply(reply, |_| {})
+    }
+
+    /// Fence the run's Chats before the reply transaction makes the takeover visible.
+    pub fn save_guarded_automation_chat_reply(
+        &mut self,
+        reply: PreparedChatInput<'_>,
+        before_commit: impl FnOnce(&crate::AutomationRun),
+    ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>), Error> {
         self.with_chat_busy_timeout(std::time::Duration::ZERO, |workspace| {
-            let (receipt, run, _) =
-                workspace.save_prepared_input(reply, InputSource::AutomationReply)?;
+            let (receipt, run, _) = workspace.save_prepared_input_with(
+                reply,
+                InputSource::AutomationReply,
+                before_commit,
+            )?;
             Ok((receipt, run))
         })
     }
@@ -4315,6 +4623,15 @@ impl Workspace {
         input: PreparedChatInput<'_>,
         source: InputSource<'_>,
     ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>, bool), Error> {
+        self.save_prepared_input_with(input, source, |_| {})
+    }
+
+    fn save_prepared_input_with(
+        &mut self,
+        input: PreparedChatInput<'_>,
+        source: InputSource<'_>,
+        before_commit: impl FnOnce(&crate::AutomationRun),
+    ) -> Result<(ChatInputReceipt, Option<crate::AutomationRun>, bool), Error> {
         let PreparedChatInput {
             chat_id,
             text,
@@ -4395,6 +4712,9 @@ impl Workspace {
                 save_outcome(connection, command_id, &request.to_string(), &id)?;
             }
             let message = read_message(connection, &id)?;
+            if let Some(run) = &run {
+                before_commit(run);
+            }
             Ok((ChatInputReceipt { id, message }, run, links_changed))
         })
     }
@@ -4757,61 +5077,7 @@ impl Workspace {
         outcome: ChatSubAgentInputOutcome,
     ) -> Result<bool, Error> {
         self.chat_write(|connection| {
-            let Some((message_id, delivery, acknowledged_run)) = connection
-                .query_row(
-                    "SELECT m.id, a.delivery, m.native_sub_agent_run_id FROM chat_submission_attempts a
-                     JOIN chat_messages m ON m.id = a.message_id
-                     WHERE a.id = ?1 AND a.chat_id = ?2 AND m.sub_agent_id = ?3 AND m.role = 'user'",
-                    params![attempt_id, chat_id, native_id],
-                    |row| Ok((
-                        row.get::<_, String>(0)?,
-                        named::<ChatDelivery>(row, 1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    )),
-                )
-                .optional()?
-            else {
-                return Ok(false);
-            };
-            let acknowledged = delivery == ChatDelivery::Acknowledged;
-            let (native_run_id, ending) = match outcome {
-                ChatSubAgentInputOutcome::Accepted { native_run_id } => (native_run_id, None),
-                ChatSubAgentInputOutcome::AcceptedEnded { native_run_id, state, stopped_by, detail } => {
-                    (native_run_id, Some((state, stopped_by, None, detail)))
-                }
-                ChatSubAgentInputOutcome::NotSent | ChatSubAgentInputOutcome::Uncertain
-                    if acknowledged => return Ok(true),
-                ChatSubAgentInputOutcome::NotSent => {
-                    delete_user_input(connection, &message_id)?;
-                    let position = log(connection, chat_id, "message", &message_id)?;
-                    advance_change_floor(connection, chat_id, position)?;
-                    trim(connection, chat_id)?;
-                    return Ok(false);
-                }
-                ChatSubAgentInputOutcome::Uncertain => {
-                    observe_delivery(connection, chat_id, attempt_id, ChatDelivery::Uncertain, None)?;
-                    trim(connection, chat_id)?;
-                    return Ok(false);
-                }
-            };
-            // Preserve the first acceptance if an echo and reply disagree. Save a
-            // matching terminal run before publishing or reprojecting its message.
-            if let Some(ending) = ending
-                && (!acknowledged || acknowledged_run.as_ref() == Some(&native_run_id))
-            {
-                sub_agents::record_terminal_input(connection, chat_id, native_id, &native_run_id, ending)?;
-            }
-            if acknowledged {
-                log(connection, chat_id, "message", &message_id)?;
-            } else {
-                connection.execute(
-                    "UPDATE chat_messages SET native_sub_agent_run_id = ?2 WHERE id = ?1",
-                    params![message_id, native_run_id],
-                )?;
-                observe_delivery(connection, chat_id, attempt_id, ChatDelivery::Acknowledged, None)?;
-            }
-            trim(connection, chat_id)?;
-            Ok(true)
+            settle_sub_agent_input(connection, chat_id, native_id, attempt_id, outcome)
         })
     }
 
@@ -4893,6 +5159,8 @@ impl Workspace {
                 ) {
                     return Err(invalid("only the Automation Prompt can be submitted"));
                 }
+            } else {
+                require_ordinary_submission(connection, chat_id, message_id)?;
             }
             let chat = read_chat(connection, chat_id)?;
             if chat.trashed {
@@ -4966,6 +5234,7 @@ impl Workspace {
         attempt_id: &str,
     ) -> Result<ChatMessage, Error> {
         self.chat_write(|connection| {
+            require_ordinary_submission(connection, chat_id, message_id)?;
             let chat = read_chat(connection, chat_id)?;
             if chat.trashed {
                 return Err(Error::ChatTrashed(chat_id.to_owned()));
@@ -5454,14 +5723,35 @@ impl Workspace {
         chat_id: &str,
         name: &str,
     ) -> Result<Option<(String, i64)>, Error> {
+        Ok(self
+            .chat_latest_context_record(chat_id, name)?
+            .map(|record| (record.input, record.position)))
+    }
+
+    /// The Chat's latest recorded context tool, including its `chat_changes` position and
+    /// the causal `chats.silent_link_change_seq` captured when that context was read.
+    pub fn chat_latest_context_record(
+        &self,
+        chat_id: &str,
+        name: &str,
+    ) -> Result<Option<ChatContextRecord>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            Ok(connection
+            let Some((tool_id, input, position)) = connection
                 .query_row(
-                    "SELECT input, position FROM chat_tools WHERE chat_id = ?1 AND name = ?2 ORDER BY position DESC LIMIT 1",
+                    "SELECT id, input, position FROM chat_tools WHERE chat_id = ?1 AND name = ?2 ORDER BY position DESC LIMIT 1",
                     params![chat_id, name],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)),
                 )
-                .optional()?)
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            let silent_link_seq = receipt::context_silent_link_seq(connection, chat_id, &tool_id)?;
+            Ok(Some(ChatContextRecord {
+                input,
+                position,
+                silent_link_seq,
+            }))
         })
     }
 
@@ -5533,6 +5823,17 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |connection| {
             read_chat(connection, chat_id)?;
             background_tasks::read_all(connection, chat_id)
+        })
+    }
+
+    /// Retained run metadata used to handle incoming task frames without a Workspace read.
+    pub fn chat_background_task_runs(
+        &self,
+        chat_id: &str,
+    ) -> Result<std::collections::HashMap<String, ChatBackgroundTaskRuns>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_chat(connection, chat_id)?;
+            background_tasks::read_runs(connection, chat_id)
         })
     }
 

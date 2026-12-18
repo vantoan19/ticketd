@@ -144,3 +144,41 @@ test("selectionVersion increments on every open(file) call even when already act
 
   stop();
 });
+
+test("closeOthers and closeToRight preserve messageFiles only when the active tab stays in the message", () => {
+  const tabs = createChatFileTabs().forChat("chat-a");
+  const msgA = { kind: "diff", path: "src/a.ts", title: "a.ts" } as const;
+  const msgB = { kind: "diff", path: "src/b.ts", title: "b.ts" } as const;
+  const other = {
+    kind: "diff",
+    path: "src/other.ts",
+    title: "other.ts",
+  } as const;
+  const messageFiles = [msgA, msgB];
+
+  const keyOther = tabs.open(other);
+  const keyA = tabs.open(msgA, messageFiles);
+  const keyB = tabs.open(msgB, messageFiles);
+  expect(tabs.snapshot().active).toBe(keyB);
+  expect(tabs.snapshot().messageFiles).toEqual(messageFiles);
+
+  // Closing tabs to the right of msgA switches active to msgA (still in messageFiles).
+  tabs.closeToRight(keyA);
+  expect(tabs.snapshot().open.map((tab) => tab.key)).toEqual([keyOther, keyA]);
+  expect(tabs.snapshot().active).toBe(keyA);
+  expect(tabs.snapshot().messageFiles).toEqual(messageFiles);
+
+  // Keeping only `other` switches active outside messageFiles, clearing messageFiles.
+  tabs.closeOthers(keyOther);
+  expect(tabs.snapshot().open.map((tab) => tab.key)).toEqual([keyOther]);
+  expect(tabs.snapshot().active).toBe(keyOther);
+  expect(tabs.snapshot().messageFiles).toEqual([]);
+
+  // Re-opening msgA with messageFiles then closing all to right of Main (`null`) clears both.
+  tabs.open(msgA, messageFiles);
+  expect(tabs.snapshot().messageFiles).toEqual(messageFiles);
+  tabs.closeToRight(null);
+  expect(tabs.snapshot().open).toEqual([]);
+  expect(tabs.snapshot().active).toBeNull();
+  expect(tabs.snapshot().messageFiles).toEqual([]);
+});

@@ -1,5 +1,12 @@
 import { useDialogPresence } from "@/components/ui/use-dialog-presence";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { History } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -81,6 +88,7 @@ export function RecordHistory({
   subtitle,
   onClose,
   onRestored,
+  returnFocus,
 }: {
   kind: VersionedKind;
   id: string;
@@ -88,6 +96,7 @@ export function RecordHistory({
   subtitle: string;
   onClose: () => void;
   onRestored?: () => void;
+  returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const presence = useDialogPresence(onClose);
   const { status } = useSyncStatus();
@@ -273,6 +282,7 @@ export function RecordHistory({
   return (
     <DialogShell
       {...presence.dialog}
+      {...(returnFocus && { returnFocus })}
       title="History"
       description={subtitle}
       primaryLabel="Restore"

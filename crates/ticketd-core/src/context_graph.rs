@@ -111,6 +111,7 @@ const MAX_EDGES: usize = 300;
 /// ticket. Used for paging and for listing the shown items.
 const RECENCY: &str = "COALESCE((SELECT updated_at FROM tickets WHERE id = e.id), (SELECT updated_at FROM documents WHERE id = e.id), (SELECT MAX(updated_at) FROM tickets WHERE plan_id = e.id), '')";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ContextGraphNode {
     pub id: String,
@@ -121,6 +122,7 @@ pub struct ContextGraphNode {
     pub trashed: bool,
     pub activity_detail: bool,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ContextGraphEdge {
     pub source: String,
@@ -128,6 +130,7 @@ pub struct ContextGraphEdge {
     pub kind: String,
     pub explanation: Option<String>,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextGraphPage {
     pub anchor: String,
@@ -136,6 +139,7 @@ pub struct ContextGraphPage {
     #[serde(alias = "next_offset")]
     pub offset: usize,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ContextGraphContinuation {
     pub anchor: String,
@@ -143,6 +147,7 @@ pub struct ContextGraphContinuation {
     pub kind: String,
     pub next_offset: Option<usize>,
 }
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ContextGraph {
     pub center: String,
@@ -505,6 +510,7 @@ fn graph_nodes(
     Ok(nodes)
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A bounded page of workspace candidates. The cursor advances through the
 /// underlying identities even when filters reject every candidate in a page.
 #[derive(Debug, Default, Deserialize)]
@@ -523,6 +529,7 @@ pub struct WorkspaceGraphRequest {
     pub edge_limit: Option<usize>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct WorkspaceGraph {
     pub node_tags: BTreeMap<String, String>,
