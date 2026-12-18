@@ -131,6 +131,7 @@ import {
   useWorkspaceState,
 } from "@/lib/workspace-state";
 import { ChatProvider } from "@/features/chats/ChatProvider";
+import { MainObjectTabsProvider, useMainObjectTabs } from "@/features/tabs";
 import { RunNavigation } from "@/features/automations/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -241,9 +242,11 @@ export function App() {
         <RestorePointsProvider>
           <SyncStatusProvider>
             <ChatProvider>
-              <InboxAttentionProvider>
-                <UpdateShell />
-              </InboxAttentionProvider>
+              <MainObjectTabsProvider>
+                <InboxAttentionProvider>
+                  <UpdateShell />
+                </InboxAttentionProvider>
+              </MainObjectTabsProvider>
             </ChatProvider>
             <ExitDialog />
           </SyncStatusProvider>
@@ -316,6 +319,7 @@ function AppContent() {
   } = nav.graph;
   useEffect(() => setReportedRoute(view), [view]);
   const chat = useChatFeature();
+  const mainObjectTabs = useMainObjectTabs();
   // A clicked Chat notification shows the Chats screen; it opens the Chat itself.
   const [seenChatOpen, setSeenChatOpen] = useState(0);
   if (chat.openRequest && chat.openRequest.n !== seenChatOpen) {
@@ -979,6 +983,7 @@ function AppContent() {
     setDocumentTarget({ id: null, key: ++documentTargetKey.current });
     clearOpened();
     bulk.reset();
+    mainObjectTabs.registry.reset();
     nav.reset();
     await workspaceReplaced();
     // After the reads are dropped, so the launch does not animate the old
@@ -1080,6 +1085,35 @@ function AppContent() {
   const projectsMounted = useVisited(projectsShown);
   const documentsMounted = useVisited(view === "documents" || capture);
   const chatsMounted = useVisited(view === "chats");
+  // Main objects (Chat, Ticket, Plan) keep an open Tabs panel as you move among
+  // them; navigating from a main object to an ordinary list, Documents library,
+  // or Settings closes the panel cleanly without clearing saved per-object tabs.
+  const activeMainObjectKind =
+    graphOrigin !== null
+      ? null
+      : view === "chats"
+        ? "chat"
+        : view === "tickets"
+          ? workspace.selected
+            ? "ticket"
+            : !workspace.trash && navigation.plan
+              ? "plan"
+              : null
+          : view === "inbox"
+            ? workspace.selected
+              ? "ticket"
+              : inboxSelection?.kind === "chat"
+                ? "chat"
+                : null
+            : null;
+  const previousMainObjectKind = useRef<string | null>(activeMainObjectKind);
+  useEffect(() => {
+    const previous = previousMainObjectKind.current;
+    previousMainObjectKind.current = activeMainObjectKind;
+    if (previous !== null && activeMainObjectKind === null) {
+      mainObjectTabs.registry.setPanelOpen(false);
+    }
+  }, [activeMainObjectKind, mainObjectTabs.registry]);
   return (
     <RunNavigation value={openRun}>
       <ShellNavigation

@@ -9,6 +9,7 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
@@ -128,6 +129,8 @@ export function ChatTabsPanel({
   scrollPositionsRef: externalScrollPositionsRef,
   chooseTerminalFolder,
   createTerminalHandle,
+  newTabControl,
+  emptyState,
 }: {
   open: boolean;
   snapshot: ChatSnapshot;
@@ -144,6 +147,8 @@ export function ChatTabsPanel({
   scrollPositionsRef?: RefObject<Map<string, number>> | undefined;
   chooseTerminalFolder?: (() => Promise<string | null>) | undefined;
   createTerminalHandle?: XtermHandleFactory | undefined;
+  newTabControl?: ReactNode | undefined;
+  emptyState?: ReactNode | undefined;
 }) {
   const client = useChatClient();
   const terminalClient = useTerminalClient();
@@ -514,19 +519,23 @@ export function ChatTabsPanel({
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={
-          <TabsPlusMenu
-            defaultFolder={chat.folder.path}
-            chooseFolder={chooseTerminalFolder}
-            onNewTerminal={openNewTerminal}
-          />
+          newTabControl ?? (
+            <TabsPlusMenu
+              defaultFolder={chat.folder.path}
+              chooseFolder={chooseTerminalFolder}
+              onNewTerminal={openNewTerminal}
+            />
+          )
         }
         emptyState={
-          <div className="tabs-empty-copy">
-            <p className="tabs-empty-title">No tabs yet</p>
-            <p className="tabs-empty-hint">
-              {shortcutLabel("tabs-open-terminal")} opens a Terminal
-            </p>
-          </div>
+          emptyState ?? (
+            <div className="tabs-empty-copy">
+              <p className="tabs-empty-title">No tabs yet</p>
+              <p className="tabs-empty-hint">
+                {shortcutLabel("tabs-open-terminal")} opens a Terminal
+              </p>
+            </div>
+          )
         }
         onSelectTab={(key) => {
           saveCurrentScroll();

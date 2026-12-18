@@ -11,6 +11,7 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import type { DocumentLink } from "@/features/documents/api";
+import { useMainObjectAttachmentOpener } from "@/features/tabs";
 import type { Attachment } from "@/lib/api/attachments";
 import { useOpenTicket } from "./open-ticket";
 import { DocumentPicker } from "./DocumentPicker";
@@ -79,8 +80,13 @@ export function TicketFiles({
     (readOnly || hideEmpty);
   const limit = view === "list" ? listPreviewLimit : wide ? 3 : 2;
   const [start, setStart] = useState<"rename" | "replace" | undefined>();
+  const openAttachmentInTabs = useMainObjectAttachmentOpener();
   const openFile = (file: Attachment, as?: "rename" | "replace") => {
     files.setError(null);
+    if (!as && openAttachmentInTabs) {
+      openAttachmentInTabs(file);
+      return;
+    }
     setStart(as);
     setSelected(file);
   };

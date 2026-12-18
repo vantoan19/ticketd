@@ -30,6 +30,7 @@ import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { FileCard } from "@/features/attachments/FileCard";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { DocumentNavigation } from "@/features/documents/navigation";
+import { useMainObjectAttachmentOpener } from "@/features/tabs";
 import { DocumentPage } from "@/features/tickets/DocumentPage";
 import { useAttachmentItems } from "@/features/tickets/use-attachment-items";
 import type { Attachment } from "@/lib/api/attachments";
@@ -96,10 +97,15 @@ export function PlanFiles({
     ? [spec, ...view.documents.filter((doc) => doc.id !== spec.id)]
     : view.documents;
   const total = documents.length + files.length;
+  const openAttachmentInTabs = useMainObjectAttachmentOpener();
   const fileItems = useAttachmentItems(
     files,
     (file) => {
       setError(null);
+      if (openAttachmentInTabs) {
+        openAttachmentInTabs(file);
+        return;
+      }
       setSelected(file);
     },
     cardWidth,

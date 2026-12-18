@@ -3,7 +3,14 @@ import { TicketAgentHeader } from "./TicketAgent";
 import { formatDateTime, relativeDateTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   Bell,
   ChevronDown,
@@ -19,6 +26,7 @@ import {
   MoreHorizontal,
   X,
 } from "lucide-react";
+import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { StatusIcon } from "./StatusIcon";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -105,6 +113,14 @@ export function TicketHeader({
   narrow = false,
   compact = narrow,
   headingId = "detail-heading",
+  detailsOpen = false,
+  detailsId,
+  detailsToggleRef,
+  detailsAttention = false,
+  onToggleDetails,
+  tabsOpen = false,
+  tabsRunningTerminal = false,
+  onToggleTabs,
 }: {
   /** DOM ID for this detail pane's heading so Open beside has its own aria-labelledby target. */
   headingId?: string;
@@ -140,6 +156,14 @@ export function TicketHeader({
   onClose: () => void;
   /** Opens the ticket's graph; without it the menu leaves the entry out. */
   onOpenGraph?: () => void;
+  detailsOpen?: boolean | undefined;
+  detailsId?: string | undefined;
+  detailsToggleRef?: RefObject<HTMLButtonElement | null> | undefined;
+  detailsAttention?: boolean | undefined;
+  onToggleDetails?: (() => void) | undefined;
+  tabsOpen?: boolean | undefined;
+  tabsRunningTerminal?: boolean | undefined;
+  onToggleTabs?: (() => void) | undefined;
 }) {
   const now = useNow();
   const chatAbout = useChatAboutTicket(
@@ -337,6 +361,22 @@ export function TicketHeader({
                     shortcutId="ticket-copy-reference"
                   />
                 </span>
+              )}
+              {ticket && !ticket.trashed && (
+                <IconButton
+                  label={follow.following ? "Unfollow" : "Follow"}
+                  aria-pressed={follow.following}
+                  shortcut={shortcutLabel("ticket-follow")}
+                  aria-keyshortcuts={ariaKeyShortcuts("ticket-follow")}
+                  disabled={follow.blocked}
+                  onClick={() => void follow.toggle()}
+                >
+                  {follow.following ? (
+                    <EyeOff aria-hidden="true" />
+                  ) : (
+                    <Eye aria-hidden="true" />
+                  )}
+                </IconButton>
               )}
             </div>
             {scrolled && ticket && !compact && (
@@ -598,6 +638,30 @@ export function TicketHeader({
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
+                      {expanded ? (
+                        <DropdownMenuItem onSelect={onReturn}>
+                          <Minimize2 aria-hidden="true" />
+                          Show beside the list
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem onSelect={onExpand}>
+                          <Maximize2 aria-hidden="true" />
+                          Expand ticket
+                        </DropdownMenuItem>
+                      )}
+                      {!embedded && (
+                        <DropdownMenuItem
+                          aria-keyshortcuts="Escape"
+                          onSelect={onClose}
+                        >
+                          <X aria-hidden="true" />
+                          Close ticket details
+                          <DropdownMenuShortcut>Esc</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuGroup>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
                       <TrashRow
                         trashed={ticket.trashed}
                         onSelect={() =>
@@ -613,32 +677,53 @@ export function TicketHeader({
                 {exporter.ui}
               </div>
             )}
-            {selected && (
+            {selected && !ticket && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton ref={actionsTrigger} label="Ticket actions">
+                    <MoreHorizontal />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuGroup>
+                    {expanded ? (
+                      <DropdownMenuItem onSelect={onReturn}>
+                        <Minimize2 aria-hidden="true" />
+                        Show beside the list
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem onSelect={onExpand}>
+                        <Maximize2 aria-hidden="true" />
+                        Expand ticket
+                      </DropdownMenuItem>
+                    )}
+                    {!embedded && (
+                      <DropdownMenuItem
+                        aria-keyshortcuts="Escape"
+                        onSelect={onClose}
+                      >
+                        <X aria-hidden="true" />
+                        Close ticket details
+                        <DropdownMenuShortcut>Esc</DropdownMenuShortcut>
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {selected && !embedded && onToggleDetails && onToggleTabs && (
               <div className="detail-actions">
-                {ticket && !compact && (
-                  <span className="ticket-header-divider" aria-hidden="true" />
-                )}
-                {expanded ? (
-                  <IconButton label="Show beside the list" onClick={onReturn}>
-                    <Minimize2 />
-                  </IconButton>
-                ) : (
-                  <span className="expand-ticket">
-                    <IconButton label="Expand ticket" onClick={onExpand}>
-                      <Maximize2 />
-                    </IconButton>
-                  </span>
-                )}
-                {!embedded && (
-                  <IconButton
-                    label="Close ticket details"
-                    shortcut="Esc"
-                    aria-keyshortcuts="Escape"
-                    onClick={onClose}
-                  >
-                    <X />
-                  </IconButton>
-                )}
+                <MainObjectHeaderControls
+                  detailsLabel="Ticket details"
+                  detailsOpen={detailsOpen}
+                  detailsId={detailsId}
+                  detailsToggleRef={detailsToggleRef}
+                  detailsAttention={detailsAttention}
+                  onToggleDetails={onToggleDetails}
+                  tabsOpen={tabsOpen}
+                  tabsRunningTerminal={tabsRunningTerminal}
+                  onToggleTabs={onToggleTabs}
+                />
               </div>
             )}
           </>
