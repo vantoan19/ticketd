@@ -10521,3 +10521,212 @@ mod background {
         assert_eq!(stops(&f), ["mine"]);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn confidence_enter_chat_when_host_now_running() {
+    for auto in [false, true] {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("open").await;
+        if auto {
+            f.send("Follow-up").await;
+        } else {
+            f.queue("Follow-up").await;
+        }
+        settle().await;
+        let sent = f.submits();
+        let parked = f.queued();
+        eprintln!(
+            "ROUTING automatic={auto} submissions={} steered={} queue={parked:?}",
+            sent.len(),
+            sent.get(1)
+                .is_some_and(|m| matches!(m.kind, SubmissionKind::Steer { .. }))
+        );
+        if auto {
+            assert_eq!(sent.len(), 2);
+            assert!(matches!(sent[1].kind, SubmissionKind::Steer { .. }));
+            assert!(parked.is_empty());
+        } else {
+            assert_eq!(sent.len(), 1);
+            assert_eq!(parked, ["Follow-up"]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn confidence_steer_loss_orderings() {
+    let mut notice_counts = Vec::new();
+    for first in ["loss event first", "submit result first"] {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("initial").await;
+        let reply = f.fake.hold_next_submit();
+        let follow = f.send("pending follow-up").await;
+        assert_eq!(f.submits().len(), 2);
+        assert!(matches!(f.submits()[1].kind, SubmissionKind::Steer { .. }));
+        if first == "loss event first" {
+            f.fake.lose_process().await;
+            settle().await;
+            let _ = reply.send(SubmitReply::Timeout);
+        } else {
+            reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
+            settle().await;
+            f.fake.lose_process().await;
+        }
+        settle().await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        let saved = f.message(&follow.id);
+        let shown = notices(&f);
+        let n = shown
+            .iter()
+            .filter(|n| n.contains("pending follow-up") && n.contains("may not have reached"))
+            .count();
+        let pending = saved.awaits_decision();
+        eprintln!(
+            "ORDER {first} attempts={} delivery={:?} awaits_decision={pending} submits={} queued={} specific_notices={n} notices={shown:?}",
+            saved.attempts.len(),
+            saved.attempts[0].delivery,
+            f.submits().len(),
+            f.queued().len()
+        );
+        assert_eq!(saved.attempts.len(), 1);
+        assert!(pending);
+        assert_eq!(saved.attempts[0].delivery, ChatDelivery::Uncertain);
+        assert_eq!(f.submits().len(), 2);
+        assert!(f.queued().is_empty());
+        notice_counts.push(n);
+    }
+    assert_eq!(
+        notice_counts,
+        [1, 1],
+        "the same uncertainty notice for either order"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn confidence_turn_receipt_separates_two_steers() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("open").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let confirmed = f.send("confirmed follow-up").await;
+    f.fake.script_submit(SubmitReply::Timeout);
+    let unknown = f.send("pending follow-up").await;
+    let sent = f.wait_for_submissions(3).await;
+    assert!(matches!(sent[1].kind, SubmissionKind::Steer { .. }));
+    assert!(matches!(sent[2].kind, SubmissionKind::Steer { .. }));
+    f.emit(EventKind::TurnEnded {
+        turn: turn_1(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![sent[1].submission.clone()],
+    })
+    .await;
+    settle().await;
+    let first = f.message(&confirmed.id);
+    let second = f.message(&unknown.id);
+    let shown = notices(&f);
+    eprintln!(
+        "RECEIPT firstReceived={} firstNeedsDecision={} secondNeedsDecision={} submits={} notices={shown:?}",
+        first.attempts[0].received(),
+        first.awaits_decision(),
+        second.awaits_decision(),
+        f.submits().len()
+    );
+    assert!(first.attempts[0].received() && !first.awaits_decision());
+    assert!(second.awaits_decision());
+    assert_eq!(f.submits().len(), 3);
+    assert!(f.queued().is_empty());
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].contains("pending follow-up"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn confidence_steer_standard_loss() {
+    let mut distribution = [0_usize; 2];
+    for _ in 0..16 {
+        let f = Fixture::new(FakeAdapter::codex());
+        f.send("initial").await;
+        f.fake.script_submit(SubmitReply::LoseProcess);
+        let follow = f.send("pending follow-up").await;
+        settle().await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        let saved = f.message(&follow.id);
+        let shown = notices(&f);
+        let specific = shown
+            .iter()
+            .filter(|n| n.contains("pending follow-up") && n.contains("may not have reached"))
+            .count();
+        assert_eq!(saved.attempts.len(), 1);
+        assert!(saved.awaits_decision());
+        assert_eq!(saved.attempts[0].delivery, ChatDelivery::Uncertain);
+        assert_eq!(f.submits().len(), 2);
+        assert!(f.queued().is_empty());
+        assert!(specific <= 1);
+        distribution[specific] += 1;
+    }
+    eprintln!(
+        "STANDARD LOSS without_notice={} with_notice={}",
+        distribution[0], distribution[1]
+    );
+    assert_eq!(
+        distribution,
+        [0, 16],
+        "every uncertain Steer has a matching notice"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn confidence_steer_uncertain_result_survives_a_restart_without_a_resend() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("initial").await;
+    let reply = f.fake.hold_next_submit();
+    let follow = f.send("pending follow-up").await;
+    reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
+    settle().await;
+    f.fake.lose_process().await;
+    settle().await;
+    let written = f.fake.written();
+
+    let restarted = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    let (_view, _subscription) = restarted.attach(&f.chat.id).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    let saved = f.message(&follow.id);
+    assert_eq!(saved.attempts.len(), 1);
+    assert_eq!(saved.attempts[0].delivery, ChatDelivery::Uncertain);
+    assert!(saved.awaits_decision());
+    assert_eq!(f.fake.written(), written, "nothing was written again");
+    assert_eq!(f.submits().len(), 2);
+    assert!(f.queued().is_empty());
+    let named = notices(&f)
+        .iter()
+        .filter(|n| n.contains("pending follow-up"))
+        .count();
+    assert_eq!(named, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn confidence_steer_late_loss_result_is_settled_once_even_after_a_stop() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("initial").await;
+    let reply = f.fake.hold_next_submit();
+    let follow = f.send("pending follow-up").await;
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    settle().await;
+    reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
+    settle().await;
+    // A later Stop is about whatever runs now, not about the old attempt.
+    f.host.stop(&f.chat.id).await.unwrap();
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+
+    let saved = f.message(&follow.id);
+    assert_eq!(saved.attempts.len(), 1);
+    assert_eq!(saved.attempts[0].delivery, ChatDelivery::Uncertain);
+    assert_eq!(f.submits().len(), 2, "the steer was not sent again");
+    assert!(f.queued().is_empty());
+    let named = notices(&f)
+        .iter()
+        .filter(|n| n.contains("pending follow-up"))
+        .count();
+    assert_eq!(named, 1);
+}
