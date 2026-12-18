@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -9,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { DependencyView, SelectionPanel } from "./DependencyGraph";
 import type { DependencyGraph as Graph } from "@/lib/api/client";
 
@@ -114,6 +116,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.clearAllMocks();
 });
@@ -213,6 +216,37 @@ test("a panel that could not load says so and retries instead of loading forever
   fail = false;
   fireEvent.click(retry);
   expect(await screen.findByText("Offscreen")).toBeTruthy();
+});
+
+test("the selection panel waits 300 ms before showing Loading and clears immediately once loaded", async () => {
+  vi.useFakeTimers();
+  const ticketDeferred = deferred<unknown>();
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "show_ticket") return ticketDeferred.promise;
+    return base(command, args);
+  });
+  render(
+    <SelectionPanel
+      ticket={graph.nodes[2]!}
+      nodes={graph.nodes}
+      projects={[]}
+      onOpen={() => {}}
+      onSelect={() => {}}
+    />,
+  );
+  act(() => vi.advanceTimersByTime(299));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText("Loading…")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByRole("status").textContent).toBe("Loading…");
+
+  await act(async () => {
+    ticketDeferred.resolve(base("show_ticket", { reference: "T-KQ3" }));
+  });
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByText("Offscreen")).toBeTruthy();
 });
 
 test("the selection panel reloads its lists when the graph changes", async () => {

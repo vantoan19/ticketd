@@ -24,7 +24,22 @@ import { githubSource, githubIntegration } from "@/test/source-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockImplementation(async (command: string) => {
-    if (command === "get_github_integration") return githubIntegration();
+    if (command === "get_github_repositories") {
+      const integration = githubIntegration();
+      return {
+        id: integration.id,
+        repositories: integration.repositories,
+        project_sites_without_rules: integration.project_sites_without_rules,
+        has_tracked_tickets: integration.has_tracked_tickets,
+      };
+    }
+    if (command === "get_github_readiness") {
+      const integration = githubIntegration();
+      return {
+        hosts: integration.hosts,
+        migration_notices: integration.migration_notices,
+      };
+    }
     if (command === "workspace_instructions")
       return {
         active_guide_id: null,

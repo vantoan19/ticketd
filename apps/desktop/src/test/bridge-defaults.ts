@@ -53,6 +53,8 @@ export function bridgeDefault(
       return null;
     case "workspace_upgrade_state":
       return { revision: 0, state: "idle" };
+    case "workspace_needs_upgrade":
+      return "none";
     case "workspace_location":
       return "/tmp/ticketd-test/workspace.sqlite3";
     case "attachment_workspace_id":
@@ -232,8 +234,18 @@ export function bridgeDefault(
         recovery: null,
         first_sync: null,
       };
-    case "get_github_integration":
-      return idleGithub;
+    case "get_github_repositories":
+      return {
+        id: idleGithub.id,
+        repositories: idleGithub.repositories,
+        project_sites_without_rules: [],
+        has_tracked_tickets: false,
+      };
+    case "get_github_readiness":
+      return {
+        hosts: idleGithub.hosts,
+        migration_notices: idleGithub.migration_notices,
+      };
     case "source_refresh_activity":
       return { generation: 0, finished: 0, connections: {} };
     case "source_health":

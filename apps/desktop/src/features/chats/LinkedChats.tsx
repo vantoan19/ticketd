@@ -18,6 +18,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { StatusLabel } from "@/components/ui/status-label";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { RailSection } from "@/features/tickets/RailSection";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -71,6 +73,7 @@ export function LinkedChats({
   const { requestChat } = useChatFeature();
   const own = useLinkedChats(linked ? null : { kind: "ticket", id: ticket.id });
   const { list, retry } = linked ?? own;
+  const waitingChats = useWaitingDelay(!list, ticket.id);
   const chatAbout = useChatAboutTicket(ticket, folder);
   const chats = list?.chats ?? [];
   if (hideEmpty && (!list || (!list.error && chats.length === 0))) return null;
@@ -246,9 +249,13 @@ export function LinkedChats({
     </ContextMenuTarget>
   );
   const state = !list ? (
-    <span className="linked-chats-note" role="status">
-      Loading Chats…
-    </span>
+    waitingChats ? (
+      <WaitingGate when={waitingChats}>
+        <span className="linked-chats-note" role="status">
+          Loading Chats…
+        </span>
+      </WaitingGate>
+    ) : null
   ) : list.error ? (
     <FailureState size="inline" failure={list.error} onRetry={retry} />
   ) : null;

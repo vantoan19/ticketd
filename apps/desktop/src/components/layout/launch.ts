@@ -7,9 +7,13 @@ import { arriveWorkspace } from "./arrive";
  * never when returning to the window. Rows that arrive after the first paint
  * belong to their list, not to the launch.
  */
-export function launch(workspace: HTMLElement): void {
+export function launch(
+  workspace: HTMLElement,
+  options?: { staticShell?: boolean },
+): void {
   arriveWorkspace(
     workspace.querySelector(".sidebar"),
     workspace.querySelector<HTMLElement>(".content-panel"),
+    options,
   );
 }

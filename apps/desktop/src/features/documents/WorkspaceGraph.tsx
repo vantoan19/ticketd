@@ -48,6 +48,8 @@ import { Count } from "@/components/ui/count";
 import { Picker } from "@/components/ui/picker";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Tooltip } from "@/components/ui/tooltip";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   Popover,
   PopoverTrigger,
@@ -151,6 +153,10 @@ export function WorkspaceGraph({
   const [attempt, setAttempt] = useState(0);
   // Bumped by Retry after a layout failure: a new canvas lays the graph out again.
   const [layoutRun, setLayoutRun] = useState(0);
+  const waitingGraph = useWaitingDelay(
+    !graph && !error,
+    `${planId ?? "all"}:${attempt}`,
+  );
   const reload = () => {
     setError(null);
     setAttempt((value) => value + 1);
@@ -936,9 +942,11 @@ export function WorkspaceGraph({
               }}
               notice={
                 !graph && !error ? (
-                  <p role="status" className="ui-graph-panel-caption">
-                    Loading workspace graph…
-                  </p>
+                  <WaitingGate when={waitingGraph}>
+                    <p role="status" className="ui-graph-panel-caption">
+                      Loading workspace graph…
+                    </p>
+                  </WaitingGate>
                 ) : (
                   emptyState
                 )

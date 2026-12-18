@@ -6,9 +6,12 @@ use std::{
 
 use tauri::{Manager, State, Webview, ipc::JavaScriptChannelId};
 use tauri_plugin_opener::OpenerExt;
-use ticketd_core::source::{
-    DiscoveryPreview, Engine, GithubHost, GithubIntegration, GithubRepository,
-    GithubRepositoryRule, SourceError, sign_in_github,
+use ticketd_core::{
+    Workspace,
+    source::{
+        DiscoveryPreview, Engine, GithubHost, GithubReadinessSnapshot, GithubRepository,
+        GithubRepositoryRule, GithubSavedRepositories, SourceError, sign_in_github,
+    },
 };
 use tokio::sync::watch;
 
@@ -65,19 +68,39 @@ impl Drop for SignIn<'_> {
     }
 }
 
+pub(crate) fn read_github_repositories(
+    workspace: &Workspace,
+) -> Result<GithubSavedRepositories, SourceFailure> {
+    Ok(workspace.github_saved_repositories()?)
+}
+
+pub(crate) fn check_github_readiness(
+    workspace: &mut Workspace,
+    engine: &Engine,
+    readiness: &GithubReadinessChecks,
+    force: bool,
+) -> Result<GithubReadinessSnapshot, SourceFailure> {
+    Ok(workspace.github_readiness_with(engine, |host| readiness.check(engine, host, force))?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn get_github_repositories() -> Result<GithubSavedRepositories, SourceFailure> {
+    let workspace = open_workspace()?;
+    read_github_repositories(&workspace)
+}
+
 #[tauri::command]
-pub(crate) async fn get_github_integration(
+pub(crate) async fn get_github_readiness(
     sources: State<'_, SourceRegistry>,
     readiness: State<'_, GithubReadinessChecks>,
-) -> Result<GithubIntegration, SourceFailure> {
+    force: Option<bool>,
+) -> Result<GithubReadinessSnapshot, SourceFailure> {
     let readiness = readiness.inner().clone();
+    let force = force.unwrap_or(false);
     source_task(sources, move |registry| {
         let engine = registry.engine()?;
-        Ok(
-            open_workspace()?.github_integration_with_readiness(&engine, |host| {
-                readiness.check(&engine, host, false)
-            })?,
-        )
+        let mut workspace = open_workspace()?;
+        check_github_readiness(&mut workspace, &engine, &readiness, force)
     })
     .await
 }
@@ -208,8 +231,169 @@ pub(crate) fn cancel_github_sign_in(
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use ticketd_core::{
+        Workspace,
+        source::{
+            CONTRACT_VERSION, ChoiceOption, ConfigSchema, ConfigValues, ConnectionCheck,
+            ConnectionInfo, Connector, ConnectorDescriptor, DerivedConfiguration, DiscoveryPage,
+            DiscoveryRequest, ExternalIssue, ExternalRef, GITHUB_INTEGRATION, GithubReadiness,
+            SourceError,
+        },
+    };
+
+    use super::*;
+
+    struct CountingGithubConnector {
+        checks: Arc<AtomicUsize>,
+    }
+
+    impl Connector for CountingGithubConnector {
+        fn descriptor(&self) -> ConnectorDescriptor {
+            ConnectorDescriptor {
+                provider: GITHUB_INTEGRATION.into(),
+                name: "GitHub".into(),
+                contract_version: CONTRACT_VERSION,
+                capabilities: Vec::new(),
+                schema: ConfigSchema { fields: Vec::new() },
+            }
+        }
+
+        fn check_connection(&self, config: &ConfigValues) -> Result<ConnectionCheck, SourceError> {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            let site = config
+                .get("github_site")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("github.com")
+                .to_owned();
+            Ok(ConnectionCheck {
+                connection: ConnectionInfo {
+                    account: "octo".into(),
+                    account_id: Some("id:1".into()),
+                    site,
+                    tracker_time: None,
+                    publication_requires_tracker_time: false,
+                },
+                derived: DerivedConfiguration::default(),
+            })
+        }
+
+        fn options(
+            &self,
+            _field: &str,
+            _query: &str,
+            _config: &ConfigValues,
+        ) -> Result<Vec<ChoiceOption>, SourceError> {
+            Ok(Vec::new())
+        }
+
+        fn discover(&self, _request: DiscoveryRequest<'_>) -> Result<DiscoveryPage, SourceError> {
+            Err(SourceError::Unsupported("discover"))
+        }
+
+        fn fetch(
+            &self,
+            _config: &ConfigValues,
+            _reference: &ExternalRef,
+        ) -> Result<ExternalIssue, SourceError> {
+            Err(SourceError::Unsupported("fetch"))
+        }
+    }
+
+    #[test]
+    fn saved_repositories_command_makes_zero_network_or_connector_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let web = workspace
+            .create_project_with_remote(
+                "Web",
+                dir.path().to_str().unwrap(),
+                Some("github.com/acme/web"),
+            )
+            .unwrap();
+        let api_dir = dir.path().join("api");
+        std::fs::create_dir(&api_dir).unwrap();
+        let api = workspace
+            .create_project_with_remote(
+                "API",
+                api_dir.to_str().unwrap(),
+                Some("github.example.test/acme/api"),
+            )
+            .unwrap();
+        drop(workspace);
+
+        let fixture = rusqlite::Connection::open(&path).unwrap();
+        fixture
+            .execute_batch(&format!(
+                "INSERT INTO github_repository_rules (repository, host, assignee, labels, revision, saved_at)
+                 VALUES ('github.example.test/acme/api', 'github.example.test', NULL, '[]', 'rev-1', '2026-01-01T00:00:00Z');
+                 INSERT INTO github_project_logins (project_id, host, login)
+                 VALUES ('{}', 'github.example.test', 'bot');
+                 INSERT INTO tickets (id, reference, title, status)
+                 VALUES ('tracked-1', 'T-TR1', 'Tracked issue', 'Todo');
+                 INSERT INTO external_identities (ticket_id, provider, external_id, locator, display, url, origin, partition, repository)
+                 VALUES ('tracked-1', 'github', '42', 'acme/tracked#42', 'acme/tracked#42', 'https://github.com/acme/tracked/issues/42', 'imported', 'acme/tracked', 'github.com/acme/tracked');
+                 INSERT INTO external_ownership (ticket_id, authority) VALUES ('tracked-1', 'external');
+                 INSERT INTO github_ticket_bindings (ticket_id, repository) VALUES ('tracked-1', 'github.com/acme/tracked');",
+                api.id
+            ))
+            .unwrap();
+        drop(fixture);
+
+        let checks = Arc::new(AtomicUsize::new(0));
+        let mut engine = Engine::new();
+        engine
+            .register(Box::new(CountingGithubConnector {
+                checks: Arc::clone(&checks),
+            }))
+            .unwrap();
+        let readiness = GithubReadinessChecks::default();
+        let mut workspace = Workspace::open(&path).unwrap();
+
+        let saved = read_github_repositories(&workspace).unwrap();
+        assert_eq!(checks.load(Ordering::SeqCst), 0);
+        assert_eq!(saved.id, "github");
+        assert_eq!(saved.repositories.len(), 1);
+        assert_eq!(
+            saved.repositories[0].rule.repository,
+            "github.example.test/acme/api"
+        );
+        assert_eq!(saved.repositories[0].project_login.as_deref(), Some("bot"));
+        assert_eq!(saved.project_sites_without_rules.len(), 1);
+        assert_eq!(saved.project_sites_without_rules[0].project.id, web.id);
+        assert!(saved.has_tracked_tickets);
+
+        let snapshot = check_github_readiness(&mut workspace, &engine, &readiness, false).unwrap();
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+        assert_eq!(snapshot.hosts.len(), 2);
+        assert!(
+            snapshot
+                .hosts
+                .iter()
+                .all(|host| host.state == GithubReadiness::Connected
+                    && host.login.as_deref() == Some("octo"))
+        );
+
+        let cached = check_github_readiness(&mut workspace, &engine, &readiness, false).unwrap();
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+        assert_eq!(cached.hosts, snapshot.hosts);
+
+        let forced = check_github_readiness(&mut workspace, &engine, &readiness, true).unwrap();
+        assert_eq!(checks.load(Ordering::SeqCst), 4);
+        assert_eq!(forced.hosts, snapshot.hosts);
+    }
+}
+
 command_family![
-    get_github_integration,
+    get_github_repositories,
+    get_github_readiness,
     get_github_host_readiness,
     preview_github_repository,
     save_github_repository,

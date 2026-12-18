@@ -1362,20 +1362,39 @@ pub fn confirms_quit(app: &AppHandle) -> bool {
     }
 }
 
-/// Stop app-owned execution before exit or a Windows installer handoff.
+/// Stop app-owned execution before exit or an installer handoff.
 /// Unconfirmed work is reconciled at the next start.
 pub fn shutdown(app: &AppHandle) {
     if let Some(bridge) = app.try_state::<ChatBridge>() {
-        let chats = bridge.chats.clone();
-        tauri::async_runtime::block_on(async move {
-            let _ = tokio::time::timeout(QUIT_TIMEOUT, chats.quit()).await;
-        });
+        shutdown_chats_within(&bridge.chats, QUIT_TIMEOUT);
     }
 }
 
-#[cfg(windows)]
+fn shutdown_chats_within(chats: &Chats, timeout: Duration) {
+    shutdown_future_within(chats.quit(), timeout);
+}
+
+fn shutdown_future_within<T>(quit: impl std::future::Future<Output = Vec<T>>, timeout: Duration) {
+    let started = Instant::now();
+    tracing::info!("Chat shutdown started");
+    let outcome =
+        tauri::async_runtime::block_on(async move { tokio::time::timeout(timeout, quit).await });
+    let elapsed_ms = crate::elapsed_ms(started);
+    match outcome {
+        Ok(unconfirmed) => tracing::info!(
+            elapsed_ms,
+            unconfirmed_count = unconfirmed.len(),
+            timed_out = false,
+            "Chat shutdown finished"
+        ),
+        Err(_) => tracing::warn!(elapsed_ms, timed_out = true, "Chat shutdown timed out"),
+    }
+}
+
 pub fn cancel_shutdown(app: &AppHandle) {
-    app.state::<ChatBridge>().chats.cancel_quit();
+    if let Some(bridge) = app.try_state::<ChatBridge>() {
+        bridge.chats.cancel_quit();
+    }
     crate::wake::CHANGED.notify();
     // The updater can hide the window just before the installer fails to launch.
     show_window(app);
@@ -1615,6 +1634,55 @@ mod tests {
             quit_action(working, confirmed),
             QuitAction::Confirm(working)
         );
+    }
+
+    #[test]
+    fn chat_shutdown_logs_elapsed_ms_on_completion_and_timeout() {
+        let chats = Chats::new(
+            Arc::new(|| Err(ticketd_core::Error::Backup("not opened".to_owned()))),
+            Vec::new(),
+            Vec::new(),
+            None,
+        );
+        let logs_dir = tempfile::tempdir().unwrap();
+        let logs = ticketd_diagnostics::DesktopLogs::open(logs_dir.path(), Default::default());
+
+        logs.with_default(|| {
+            shutdown_chats_within(&chats, Duration::from_secs(1));
+            shutdown_future_within(std::future::pending::<Vec<()>>(), Duration::from_millis(25));
+        });
+
+        let mut lines = Vec::new();
+        for entry in std::fs::read_dir(logs_dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    lines.push(serde_json::from_str::<serde_json::Value>(line).unwrap());
+                }
+            }
+        }
+
+        assert!(
+            lines
+                .iter()
+                .any(|l| l["message"] == "Chat shutdown started")
+        );
+        let finished = lines
+            .iter()
+            .find(|l| l["message"] == "Chat shutdown finished")
+            .expect("shutdown finished event");
+        assert_eq!(finished["level"], "INFO");
+        assert_eq!(finished["timed_out"], false);
+        assert_eq!(finished["unconfirmed_count"], 0);
+        assert!(finished["elapsed_ms"].is_u64());
+
+        let timed_out = lines
+            .iter()
+            .find(|l| l["message"] == "Chat shutdown timed out")
+            .expect("shutdown timed out event");
+        assert_eq!(timed_out["level"], "WARN");
+        assert_eq!(timed_out["timed_out"], true);
+        assert!(timed_out["elapsed_ms"].as_u64().unwrap() >= 20);
     }
 }
 

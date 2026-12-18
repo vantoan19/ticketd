@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -10,8 +10,20 @@ import { Tooltip } from "@/components/ui/tooltip";
  * close sit at its end. Elsewhere the native bar stays and this renders nothing.
  */
 export function WindowBar() {
-  const [shown, setShown] = useState(false);
+  const [shown, setShown] = useState(
+    () =>
+      "__TAURI_INTERNALS__" in window &&
+      document.documentElement.hasAttribute("data-window-bar"),
+  );
   const [maximized, setMaximized] = useState(false);
+  useLayoutEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    if (shown) document.documentElement.dataset.windowBar = "";
+    else delete document.documentElement.dataset.windowBar;
+    return () => {
+      delete document.documentElement.dataset.windowBar;
+    };
+  }, [shown]);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     const win = getCurrentWindow();
@@ -24,9 +36,12 @@ export function WindowBar() {
     void win
       .isDecorated()
       .then((decorated) => {
-        if (!active || decorated) return;
+        if (!active) return;
+        if (decorated) {
+          setShown(false);
+          return;
+        }
         setShown(true);
-        document.documentElement.dataset.windowBar = "";
         sync();
         return win.onResized(sync).then((stop) => {
           if (active) unlisten = stop;
@@ -39,7 +54,6 @@ export function WindowBar() {
     return () => {
       active = false;
       unlisten?.();
-      delete document.documentElement.dataset.windowBar;
     };
   }, []);
   if (!shown) return null;

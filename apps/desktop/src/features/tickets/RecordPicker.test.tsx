@@ -5,7 +5,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -21,6 +20,7 @@ window.ResizeObserver = class {
 Element.prototype.scrollIntoView ??= () => {};
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.mocked(invoke).mockReset();
 });
@@ -57,16 +57,22 @@ test("refreshing the same query hides stale choices and waits for the new result
   fireEvent.change(input, { target: { value: "API" } });
   await screen.findByRole("option", { name: "API" });
 
+  vi.useFakeTimers();
   rerender(picker(1));
-  expect(screen.getByRole("status").textContent).toBe("Searching…");
+  expect(screen.queryByRole("status")).toBeNull();
+  act(() => vi.advanceTimersByTime(299));
+  expect(search).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("status")).toBeNull();
   expect(screen.queryByRole("option", { name: "API" })).toBeNull();
   expect(screen.queryByText("No Projects match “API”")).toBeNull();
   fireEvent.keyDown(input, { key: "Enter" });
   expect(onPick).not.toHaveBeenCalled();
 
-  await waitFor(() => expect(search).toHaveBeenCalledTimes(3));
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByRole("status").textContent).toBe("Searching…");
+
   await act(async () => finish(match));
-  fireEvent.click(await screen.findByRole("option", { name: "API" }));
+  fireEvent.click(screen.getByRole("option", { name: "API" }));
   expect(onPick).toHaveBeenCalledWith(match.groups[0]?.records[0]);
   expect(screen.queryByRole("status")).toBeNull();
 });

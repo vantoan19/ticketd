@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRef } from "react";
+import { createRef, StrictMode } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { visualElementStore } from "motion/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -167,9 +167,10 @@ const placeholders = () =>
 
 test("rows that replace placeholders that were shown fade up", () => {
   const { rerender } = render(<Pane loading layout="list" tickets={[]} />);
-  expect(placeholders().length).toBeGreaterThan(0);
-  // Past the 300ms loading delay the placeholders are on screen.
+  expect(placeholders()).toHaveLength(0);
+  // Past the 300ms loading delay the placeholders mount on screen.
   act(() => vi.advanceTimersByTime(300));
+  expect(placeholders().length).toBeGreaterThan(0);
   rerender(<Pane loading={false} layout="list" tickets={rows} />);
   expect(rowOf("Ticket 3").style.opacity).toBe("0");
   expect(rowOf("Ticket 3").style.transform).toContain("translateY(6px)");
@@ -179,15 +180,27 @@ test("rows that replace placeholders that were shown fade up", () => {
 test("rows from a read that ended inside the delay just appear: nothing was shown to replace", () => {
   const { rerender } = render(<Pane loading layout="list" tickets={[]} />);
   act(() => vi.advanceTimersByTime(200));
+  expect(placeholders()).toHaveLength(0);
   rerender(<Pane loading={false} layout="list" tickets={rows} />);
   expect(rowOf("Ticket 3").style.opacity).toBe("1");
 });
 
-test("the placeholders themselves fade up from their delay, even when the pane mounts them", () => {
-  render(<Pane loading layout="list" tickets={[]} />);
+test("the placeholders wait out the 300 ms delay, then fade up and keep the delay under reduced motion", () => {
+  const { rerender } = render(<Pane loading layout="list" tickets={[]} />);
+  act(() => vi.advanceTimersByTime(299));
+  expect(placeholders()).toHaveLength(0);
+  act(() => vi.advanceTimersByTime(1));
   const [first] = placeholders();
   expect((first as HTMLElement).style.opacity).toBe("0");
   expect((first as HTMLElement).style.filter).toBe("blur(4px)");
+
+  rerender(<Pane loading={false} layout="list" tickets={rows} />);
+  testbed.reduceMotion();
+  rerender(<Pane loading layout="list" tickets={[]} />);
+  act(() => vi.advanceTimersByTime(299));
+  expect(placeholders()).toHaveLength(0);
+  act(() => vi.advanceTimersByTime(1));
+  expect(placeholders().length).toBeGreaterThan(0);
 });
 
 test("a list on screen from the start has no cascade", () => {
@@ -298,4 +311,61 @@ test("a grouped filter releases a selected row that no longer matches", async ()
   await testbed.advance(SETTLED_MS);
   expect(screen.queryByText(first.title)).toBeNull();
   expect(rowOf(second.title)).toBeTruthy();
+});
+
+test("StrictMode cold-start handoff renders 7 immediate skeletons without opacity-0 entrance and clears only after load settles", async () => {
+  const done = vi.fn();
+  const coldProps = {
+    coldStartSkeleton: true,
+    onColdStartSkeletonDone: done,
+  };
+  function ColdPane({ loading, items }: { loading: boolean; items: Ticket[] }) {
+    const bulk = useBulkEdit(vi.fn());
+    return (
+      <StrictMode>
+        <MotionProvider>
+          <TestReads>
+            <TicketListPane
+              workspace={workspaceOf({
+                loading,
+                layout: "list",
+                tickets: items,
+              })}
+              bulk={bulk}
+              listRef={listRef}
+              planState={{ pending: false, apply: vi.fn() } as never}
+              onOpen={vi.fn()}
+              onCreate={vi.fn()}
+              {...coldProps}
+            />
+          </TestReads>
+        </MotionProvider>
+      </StrictMode>
+    );
+  }
+
+  const { rerender } = render(<ColdPane loading items={[]} />);
+  const items = [...placeholders()] as HTMLElement[];
+  expect(items).toHaveLength(7);
+  for (const item of items) {
+    expect(item.style.opacity).toBe("");
+    expect(item.style.transform).toBe("");
+    expect(item.style.filter).toBe("");
+  }
+  const skeletons = document.querySelectorAll('[data-slot="skeleton"]');
+  expect(skeletons.length).toBeGreaterThan(0);
+  for (const skeleton of skeletons) {
+    expect(skeleton.hasAttribute("data-immediate")).toBe(true);
+  }
+  expect(done).not.toHaveBeenCalled();
+
+  // Settling inside 300 ms clears the cold-start flag and cascades real rows.
+  act(() => vi.advanceTimersByTime(40));
+  rerender(<ColdPane loading={false} items={rows} />);
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(placeholders()).toHaveLength(0);
+  expect(rowOf("Ticket 3").style.opacity).toBe("0");
+  await frames();
+  await testbed.advance(SETTLED_MS);
+  expect(rowOf("Ticket 3").style.opacity).toBe("1");
 });

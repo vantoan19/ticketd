@@ -1162,7 +1162,9 @@ fn storage_error_detail(error: &Error) -> Option<String> {
         | Error::SafetyCopy { source } => storage_error_detail(source),
         Error::PreMigrationBackup { source, .. } => storage_error_detail(source),
         Error::Database(source) => source.sqlite_error().map(ToString::to_string),
-        Error::Directory(source) | Error::RestoreLock { source } => Some(source.kind().to_string()),
+        Error::Directory(source) | Error::RestoreLock { source } | Error::UploadLock { source } => {
+            Some(source.kind().to_string())
+        }
         Error::NoDataDirectory
         | Error::LegacyEffortWorkspace
         | Error::NewerSchema(_)

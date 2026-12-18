@@ -14,6 +14,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use fs2::FileExt;
@@ -932,6 +933,32 @@ pub(crate) fn lock_uploads(root: &Path) -> Result<File, Error> {
         .open(root.join(".uploads.lock"))?;
     FileExt::lock_exclusive(&lock)?;
     Ok(lock)
+}
+
+/// Acquires `.uploads.lock` exclusively within `wait`, failing with [`Error::UploadLock`]
+/// if another ticketd upload or process keeps holding it past the bound.
+pub(crate) fn lock_uploads_within(root: &Path, wait: Duration) -> Result<File, Error> {
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".uploads.lock"))?;
+    let contended = fs2::lock_contended_error().raw_os_error();
+    let deadline = Instant::now() + wait;
+    loop {
+        match FileExt::try_lock_exclusive(&lock) {
+            Ok(()) => return Ok(lock),
+            Err(source) if source.raw_os_error() == contended => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(Error::UploadLock { source });
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(25)));
+            }
+            Err(source) => return Err(source.into()),
+        }
+    }
 }
 
 pub(crate) fn sync_directory(path: &Path) -> Result<(), Error> {

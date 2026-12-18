@@ -52,7 +52,7 @@ import type {
 import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
-import { useSlowSave } from "@/features/chats/use-slow-save";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   codexSignInFeedback,
   useCodexSignIn,
@@ -2080,7 +2080,7 @@ export function ChatDetail({
   const chat = snapshot?.chat;
   const chatNotice =
     typeof notice === "function" ? snapshot && notice(snapshot) : notice;
-  const savingSlowly = useSlowSave(Boolean(chat?.saving_history));
+  const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history), id);
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
   const backgroundTasks = chat?.background_tasks;

@@ -1635,6 +1635,41 @@ test("an immediate sync timeout-limit failure switches Sync now to Retry before 
   );
 });
 
+test("LinkRepositoryProjectDialog waits 300 ms before showing Loading projects", async () => {
+  vi.useFakeTimers();
+  try {
+    let resolveProjects!: (value: unknown) => void;
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "list_projects")
+        return new Promise((resolve) => {
+          resolveProjects = resolve;
+        });
+      throw new Error(`Unexpected command ${command}`);
+    });
+    vi.mocked(sourcesClient.repositoryRoutes).mockResolvedValue(
+      repositoryRoutes,
+    );
+    render(<SourceCardWithProjectReview />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Link to project for other/repo" }),
+    );
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Loading projects…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByText("Loading projects…")).toBeTruthy();
+
+    await act(async () => {
+      resolveProjects([]);
+    });
+    expect(screen.queryByText("Loading projects…")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a delayed source shows its pause time beside Sync now and clears it once past or synced", async () => {
   const future = new Date(Date.now() + 25 * 60_000).toISOString();
   const past = new Date(Date.now() - 60_000).toISOString();

@@ -14,6 +14,7 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { invoke } from "@tauri-apps/api/core";
 import { client } from "@/lib/api/client";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { ChatFeatureContext } from "@/features/chats/use-chats";
@@ -949,4 +950,85 @@ test("a Project topic draft stays open when its row leaves the Active list", asy
   rerender(<Projects {...props} projects={[archivedProject]} archived />);
   expect(screen.getByRole("textbox", { name: "Your thought" })).toBe(editor);
   expect(editor).toHaveProperty("value", "Keep my unsaved draft");
+});
+
+test("waits 300 ms before showing project placeholders and never shows No projects yet while loading or after failure", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const retry = vi.fn(async () => {});
+    const failure = describeFailure(
+      new Error("database is busy"),
+      "load Projects",
+    );
+    const { rerender } = render(
+      <Projects
+        {...props}
+        projects={[]}
+        loading
+        known={false}
+        failure={null}
+        retry={retry}
+      />,
+    );
+
+    act(() => void vi.advanceTimersByTime(299));
+    expect(
+      screen.queryByRole("status", { name: "Loading projects" }),
+    ).toBeNull();
+    expect(screen.queryByText("No projects yet")).toBeNull();
+
+    act(() => void vi.advanceTimersByTime(1));
+    expect(
+      screen.getByRole("status", { name: "Loading projects" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("No projects yet")).toBeNull();
+
+    rerender(
+      <Projects
+        {...props}
+        projects={[]}
+        loading={false}
+        known={false}
+        failure={failure}
+        retry={retry}
+      />,
+    );
+    expect(screen.queryByText("No projects yet")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Couldn't load Projects",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+
+    // A settled empty read renders No projects yet.
+    rerender(
+      <Projects
+        {...props}
+        projects={[]}
+        loading={false}
+        known
+        failure={null}
+        retry={retry}
+      />,
+    );
+    expect(screen.getByText("No projects yet")).toBeTruthy();
+
+    // A failed refresh over known rows keeps them and shows compact Retry.
+    rerender(
+      <Projects
+        {...props}
+        projects={[project]}
+        loading={false}
+        known
+        failure={failure}
+        retry={retry}
+      />,
+    );
+    expect(screen.getByText("Original")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Couldn't load Projects",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -64,9 +64,11 @@ import type { PlanFeedEntry, PlanUpdate } from "@/lib/api/plan-records";
 import { plansClient } from "@/lib/api/plans";
 import { formatDateTime } from "@/lib/format";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { useContext } from "react";
 import { eventActor, eventSentence } from "./plan-event-sentence";
-import { usePlanFeed, useSlow } from "./use-plan-record";
+import { usePlanFeed } from "./use-plan-record";
 import "@/features/tickets/activity.css";
 
 type Draft = { brief: string; details: string | null; support: string };
@@ -194,7 +196,6 @@ export function PlanActivity({
   }, [support, supportAttempt]);
 
   function refresh() {
-    feed.reload();
     onChanged();
   }
   async function post(event: FormEvent<HTMLFormElement>) {
@@ -305,7 +306,10 @@ export function PlanActivity({
   const entries = (feed.entries ?? [])
     .slice()
     .sort((a, b) => stamp(b).localeCompare(stamp(a)));
-  const slow = useSlow(feed.loading);
+  const slow = useWaitingDelay(
+    feed.loading && entries.length === 0,
+    `${planId}:${view}`,
+  );
   const prompt = archived
     ? "Write a follow-up Plan update…"
     : "Write a Plan update…";
@@ -710,11 +714,9 @@ export function PlanActivity({
         </form>
       </Card>
       {feed.loading && entries.length === 0 ? (
-        slow ? (
-          <div role="status" aria-label="Loading activity">
-            <Skeleton className="h-12" />
-          </div>
-        ) : null
+        <WaitingGate when={slow} label="Loading activity">
+          <Skeleton className="h-12" />
+        </WaitingGate>
       ) : entries.length === 0 && !feed.failure ? (
         <EmptyState
           size="inline"
@@ -726,7 +728,13 @@ export function PlanActivity({
           <Timeline aria-label="Plan activity timeline">{rows}</Timeline>
         )
       )}
-      {feed.more && <Pager noun="activity" onMore={feed.showMore} />}
+      {feed.more && (
+        <Pager
+          noun="activity"
+          loading={feed.loadingMore}
+          onMore={feed.showMore}
+        />
+      )}
     </section>
   );
 }

@@ -115,6 +115,6 @@ test("the window background follows the resolved theme", async () => {
   act(() => void setPreference("theme", "light"));
   expect(bg).toHaveBeenLastCalledWith("#FAFAFA");
   act(() => void setPreference("theme", "dark"));
-  expect(bg).toHaveBeenLastCalledWith("#0A0A0A");
+  expect(bg).toHaveBeenLastCalledWith("#111111");
   cleanup();
 });

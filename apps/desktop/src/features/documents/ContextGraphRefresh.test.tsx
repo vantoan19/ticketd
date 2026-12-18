@@ -3,13 +3,18 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as rtlRender,
   screen,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { client, type ContextGraph as Graph } from "@/lib/api/client";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { ContextGraph } from "./ContextGraph";
+
+const render = (ui: ReactElement, signal = fakeChangeSignal()) =>
+  rtlRender(<TestReads signal={signal}>{ui}</TestReads>);
 
 vi.mock("@/lib/api/client", () => ({
   client: { contextGraphExpanded: vi.fn() },
@@ -68,20 +73,16 @@ const graph = (nodes: ReturnType<typeof node>[]): Graph => ({
 });
 
 test("the newest refresh wins when answers arrive out of order", async () => {
+  const signal = fakeChangeSignal();
   const resolvers: ((value: Graph) => void)[] = [];
   vi.mocked(client.contextGraphExpanded)
     .mockReset()
     .mockImplementation(
       () => new Promise<Graph>((resolve) => resolvers.push(resolve)),
     );
-  const ui = (version: number) => (
-    <WorkspaceChangeProvider value={version}>
-      <ContextGraph origin="a" onBack={vi.fn()} onOpen={vi.fn()} />
-    </WorkspaceChangeProvider>
-  );
-  const view = render(ui(0));
-  view.rerender(ui(1));
-  view.rerender(ui(2));
+  render(<ContextGraph origin="a" onBack={vi.fn()} onOpen={vi.fn()} />, signal);
+  act(() => signal.change());
+  act(() => signal.change());
   expect(resolvers).toHaveLength(3);
   // Newest answers first, then the stale ones.
   await act(async () =>
@@ -180,6 +181,26 @@ test("Back names the item it returns to, and hidden details have one control", a
   fireEvent.click(screen.getByRole("button", { name: "Center here" }));
   await screen.findByText("B", { selector: ".cgraph-subject" });
   expect(screen.getByRole("button", { name: "Back to A" })).toBeTruthy();
+});
+
+test("keeps graph nodes on screen with Retry when a background refresh fails", async () => {
+  const signal = fakeChangeSignal();
+  vi.mocked(client.contextGraphExpanded)
+    .mockReset()
+    .mockResolvedValueOnce(graph([node("a", "Alpha"), node("b", "Beta")]))
+    .mockRejectedValueOnce(new Error("workspace busy"))
+    .mockResolvedValueOnce(graph([node("a", "Alpha"), node("c", "Gamma")]));
+
+  render(<ContextGraph origin="a" onBack={vi.fn()} onOpen={vi.fn()} />, signal);
+  await screen.findByRole("button", { name: "Beta" });
+
+  act(() => signal.change());
+  await screen.findByText(/Couldn't load the graph/);
+  expect(screen.getByRole("button", { name: "Beta" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("button", { name: "Gamma" });
+  expect(screen.queryByText(/Couldn't load the graph/)).toBeNull();
 });
 
 afterEach(cleanup);

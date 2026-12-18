@@ -425,28 +425,49 @@ function SourceCatalog() {
       <output aria-label="source name">
         {workspace.sourceEntries[0]?.connector.name}
       </output>
-      <output aria-label="GitHub login">
-        {workspace.githubIntegration?.hosts[0]?.login}
+      <output aria-label="configured sources">
+        {workspace.configuredSources.join(",")}
+      </output>
+      <output aria-label="GitHub repository login">
+        {workspace.githubIntegration?.repositories[0]?.project_login ?? ""}
+      </output>
+      <output aria-label="GitHub host login">
+        {workspace.githubIntegration?.hosts[0]?.login ?? ""}
       </output>
       {workspace.githubCatalogFailure && (
         <button type="button" onClick={workspace.readSourceEntries}>
           Retry GitHub read
         </button>
       )}
+      {workspace.githubReadinessFailure && (
+        <button type="button" onClick={workspace.checkGithubReadiness}>
+          Retry GitHub sign-in
+        </button>
+      )}
     </>
   );
 }
 
+const savedRepos = (project_login: string | null = "octo") => ({
+  id: "github" as const,
+  repositories: githubIntegration().repositories.map((repo) => ({
+    ...repo,
+    project_login,
+  })),
+  project_sites_without_rules: [],
+  has_tracked_tickets: false,
+});
+
 test("source reads use workspace changes, retain the last answer, and can be retried", async () => {
   const signal = fakeChangeSignal();
   let failed = false;
-  let integration = githubIntegration();
+  let repositories = savedRepos("octo");
   const defaults = bridge.invoke.getMockImplementation();
   bridge.invoke.mockImplementation(async (command: string, args) => {
     if (command === "list_sources") return [githubSource];
-    if (command === "get_github_integration") {
+    if (command === "get_github_repositories") {
       if (failed) throw { code: "failed", message: "database is busy" };
-      return integration;
+      return repositories;
     }
     return defaults?.(command, args);
   });
@@ -455,29 +476,114 @@ test("source reads use workspace changes, retain the last answer, and can be ret
       <SourceCatalog />
     </TestOpenTicket>,
   );
-  expect(await screen.findByText("octo")).toBeTruthy();
+  expect(
+    await screen.findByText("octo", {
+      selector: '[aria-label="GitHub repository login"]',
+    }),
+  ).toBeTruthy();
   expect(screen.getByLabelText("source name").textContent).toBe("GitHub");
   const catalogReads = reads("list_sources");
-  const githubReads = reads("get_github_integration");
+  const githubReads = reads("get_github_repositories");
   act(() => window.dispatchEvent(new Event("focus")));
   await turns();
   expect(reads("list_sources")).toBe(catalogReads);
-  expect(reads("get_github_integration")).toBe(githubReads);
+  expect(reads("get_github_repositories")).toBe(githubReads);
 
   failed = true;
   act(() => signal.change());
   const retry = await screen.findByRole("button", {
     name: "Retry GitHub read",
   });
-  expect(screen.getByLabelText("GitHub login").textContent).toBe("octo");
+  expect(screen.getByLabelText("GitHub repository login").textContent).toBe(
+    "octo",
+  );
   failed = false;
-  integration = {
-    ...integration,
-    hosts: integration.hosts.map((host) => ({ ...host, login: "work" })),
-  };
+  repositories = savedRepos("work");
   fireEvent.click(retry);
-  expect(await screen.findByText("work")).toBeTruthy();
+  expect(
+    await screen.findByText("work", {
+      selector: '[aria-label="GitHub repository login"]',
+    }),
+  ).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: "Retry GitHub read" }),
+  ).toBeNull();
+});
+
+test("writes and workspace changes never wait on GitHub readiness, and readiness keeps its own failure state", async () => {
+  const signal = fakeChangeSignal();
+  const pendingReadiness = deferred<{
+    hosts: ReturnType<typeof githubIntegration>["hosts"];
+    migration_notices: [];
+  }>();
+  const defaults = bridge.invoke.getMockImplementation();
+  bridge.invoke.mockImplementation(async (command: string, args) => {
+    if (command === "list_sources") return [githubSource];
+    if (command === "get_github_repositories") return savedRepos("octo");
+    if (command === "get_github_readiness") return pendingReadiness.promise;
+    return defaults?.(command, args);
+  });
+  render(
+    <TestOpenTicket ticket={ticket} signal={signal}>
+      <Page />
+      <RemoveFromPlan />
+      <SourceCatalog />
+    </TestOpenTicket>,
+  );
+
+  await waitFor(() =>
+    expect(screen.getByLabelText("configured sources").textContent).toBe(
+      "github",
+    ),
+  );
+  expect(reads("get_github_readiness")).toBe(1);
+
+  const repoReadsBeforeWrite = reads("get_github_repositories");
+  fireEvent.click(screen.getByRole("button", { name: "Remove from Plan" }));
+  await waitFor(() => expect(page()).toContain("no plan"));
+  await waitFor(() =>
+    expect(reads("get_github_repositories")).toBeGreaterThan(
+      repoReadsBeforeWrite,
+    ),
+  );
+  expect(reads("get_github_readiness")).toBe(1);
+
+  const repoReadsBeforeChange = reads("get_github_repositories");
+  act(() => signal.change());
+  await waitFor(() =>
+    expect(reads("get_github_repositories")).toBeGreaterThan(
+      repoReadsBeforeChange,
+    ),
+  );
+  expect(reads("get_github_readiness")).toBe(1);
+
+  pendingReadiness.reject(new Error("gh CLI timed out"));
+  const retryReadiness = await screen.findByRole("button", {
+    name: "Retry GitHub sign-in",
+  });
+  expect(screen.getByLabelText("configured sources").textContent).toBe(
+    "github",
+  );
+  expect(screen.getByLabelText("GitHub repository login").textContent).toBe(
+    "octo",
+  );
+
+  bridge.invoke.mockImplementation(async (command: string, args) => {
+    if (command === "list_sources") return [githubSource];
+    if (command === "get_github_repositories") return savedRepos("octo");
+    if (command === "get_github_readiness") {
+      return {
+        hosts: githubIntegration().hosts,
+        migration_notices: [],
+      };
+    }
+    return defaults?.(command, args);
+  });
+  fireEvent.click(retryReadiness);
+  await waitFor(() =>
+    expect(screen.getByLabelText("GitHub host login").textContent).toBe("octo"),
+  );
+  expect(
+    screen.queryByRole("button", { name: "Retry GitHub sign-in" }),
   ).toBeNull();
 });

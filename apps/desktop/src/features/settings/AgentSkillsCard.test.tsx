@@ -1,6 +1,7 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -9,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { AgentSkillsCard } from "@/features/settings/AgentSkillsCard";
 import {
   SettingsStateContext,
@@ -19,6 +21,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   invoke.mockReset();
 });
@@ -436,4 +439,38 @@ test("the Replace review shows the folder, and the footer links open Command lin
   expect(openPage).toHaveBeenLastCalledWith("command-line");
   fireEvent.click(within(agents).getByRole("button", { name: "Agents" }));
   expect(openPage).toHaveBeenLastCalledWith("agents");
+});
+
+test("waits 300 ms before announcing Checking agent skills while keeping reserved slot height", async () => {
+  vi.useFakeTimers();
+  const list = deferred<(typeof claude)[]>();
+  invoke.mockImplementation((command: string) => {
+    if (command === "check_cli") return Promise.resolve(cliFound);
+    if (command === "agent_skills") return list.promise;
+    return Promise.resolve(null);
+  });
+  const { container } = render(<AgentSkillsCard />);
+
+  expect(container.querySelector(".skill-status-reserve")).not.toBeNull();
+  act(() => vi.advanceTimersByTime(299));
+  expect(
+    screen.queryByRole("status", { name: "Checking agent skills" }),
+  ).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(
+    screen.getByRole("status", { name: "Checking agent skills" }),
+  ).toBeTruthy();
+
+  await act(async () => {
+    list.resolve([
+      { ...claude, ...installed },
+      { ...codex, ...installed },
+      { ...antigravity, ...installed },
+    ]);
+  });
+  expect(
+    screen.queryByRole("status", { name: "Checking agent skills" }),
+  ).toBeNull();
+  expect(skillStatus()).toBe("Installed");
 });

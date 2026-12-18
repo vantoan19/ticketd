@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { Bookmark, ChevronRight, Circle, History, Minus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { attachments, type AttachmentRevision } from "@/lib/api/attachments";
+import { useWaitingDelay } from "@/lib/waiting";
 
 export function HistoryTabs({
   showingHistory,
@@ -262,8 +264,7 @@ function OlderHistory({
 
 type Result =
   | { items: AttachmentRevision[] }
-  | { failure: ReturnType<typeof describeFailure> }
-  | { loading: true };
+  | { failure: ReturnType<typeof describeFailure> };
 
 export function AttachmentHistory({
   id,
@@ -296,26 +297,31 @@ export function AttachmentHistory({
     attempt: number;
     retry: number;
     outcome: Result;
+    saved?: AttachmentRevision[] | undefined;
   }>();
   useEffect(() => {
     let ignore = false;
-    function finish(outcome: Result) {
-      if (!ignore) setResult({ id, attempt, retry, outcome });
-    }
-    const timer = setTimeout(() => finish({ loading: true }), 300);
     void attachments.history(id).then(
       (items) => {
-        clearTimeout(timer);
-        finish({ items });
+        if (!ignore) {
+          setResult({ id, attempt, retry, outcome: { items }, saved: items });
+        }
       },
       (error: unknown) => {
-        clearTimeout(timer);
-        finish({ failure: describeFailure(error, "read file history") });
+        if (!ignore) {
+          const failure = describeFailure(error, "read file history");
+          setResult((prev) => ({
+            id,
+            attempt,
+            retry,
+            outcome: { failure },
+            saved: prev?.id === id ? prev.saved : undefined,
+          }));
+        }
       },
     );
     return () => {
       ignore = true;
-      clearTimeout(timer);
     };
   }, [id, attempt, retry]);
 
@@ -323,13 +329,18 @@ export function AttachmentHistory({
     result?.id === id && result.attempt === attempt && result.retry === retry
       ? result.outcome
       : undefined;
+  const saved = result?.id === id ? result.saved : undefined;
+  const showPlaceholders = useWaitingDelay(
+    !latest && saved === undefined,
+    `${id}:${attempt}:${retry}`,
+  );
   const today = new Date();
   const yesterday = new Date(
     today.getFullYear(),
     today.getMonth(),
     today.getDate() - 1,
   );
-  const items = latest && "items" in latest ? latest.items : [];
+  const items = saved ?? [];
   const rows = timeline(items, yesterday);
   const picked = items.find((item) => item.id === selected);
   const replaced = picked?.replaced_at && Date.parse(picked.replaced_at);
@@ -356,9 +367,9 @@ export function AttachmentHistory({
       <nav
         className="attachment-history-scroll q-scroll"
         aria-label="Versions"
-        aria-busy={!latest || "loading" in latest}
+        aria-busy={!latest}
       >
-        {latest && "loading" in latest && (
+        <WaitingGate when={showPlaceholders}>
           <div
             className="attachment-history-loading"
             role="status"
@@ -371,7 +382,7 @@ export function AttachmentHistory({
               </div>
             ))}
           </div>
-        )}
+        </WaitingGate>
         {latest && "failure" in latest && (
           <div className="attachment-history-failure">
             <FailureAlert

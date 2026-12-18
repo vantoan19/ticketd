@@ -87,6 +87,8 @@ if (isQuickCaptureWindow) {
   // The boot module: public/theme.js has painted the stored theme, so the window
   // shows now, while the application's modules load.
   void windowClient.show();
+  // Wait for theme.js pre-reveal IPC (including workspace_needs_upgrade) alongside
+  // bundle imports so React mounts knowing whether Frame 1 opened in Launch or Upgrade mode.
   const [
     { App },
     { MotionProvider },
@@ -99,6 +101,7 @@ if (isQuickCaptureWindow) {
     import("@/features/chats/client"),
     import("@/features/chats/host-client"),
     import("@/lib/draft-recovery"),
+    Promise.resolve(window.ticketdThemePainted).catch(() => undefined),
   ]).catch((error: unknown) => {
     showStartupFailure();
     throw error;

@@ -620,11 +620,19 @@ test("the open agent editor can retry a failed harness catalog load and choose a
   expect(failure.textContent).toContain("Couldn't load harness choices");
   expect(client.harnessCatalog).toHaveBeenCalledTimes(1);
 
-  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
-  expect(form.getByRole("status").textContent).toContain(
-    "Loading harness choices…",
-  );
-  await act(async () => finishRetry());
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+    act(() => void vi.advanceTimersByTime(299));
+    expect(form.queryByText("Loading harness choices…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(form.getByRole("status").textContent).toContain(
+      "Loading harness choices…",
+    );
+    await act(async () => finishRetry());
+  } finally {
+    vi.useRealTimers();
+  }
 
   expect(form.queryByRole("alert")).toBeNull();
   expect(form.getByRole("radio", { name: /Claude Code/ })).toBeTruthy();
@@ -1172,26 +1180,35 @@ test("New Automation while a run is open opens the new Automation, not the run",
   expect(screen.queryByRole("heading", { name: /› Run/ })).toBeNull();
 });
 
-test("a form opened again shows what the last check found while it asks again, and a check that fails says it could not check", async () => {
+test("a form opened again keeps what the last check found when a re-check fails and offers Retry", async () => {
   const client = createMockChatClient();
+  const originalHarnesses = client.harnesses;
   await open(client, [
     { id: "a1", ...DEFAULTS, name: "Triage" } as unknown as AutomationAgent,
   ]);
   fireEvent.click(screen.getByRole("button", { name: /Triage/ }));
   const claude = () => screen.getByRole("radio", { name: /Claude Code/ });
+  const codex = () => screen.getByRole("radio", { name: /Codex/ });
   await waitFor(() => expect(claude().textContent).toContain("Ready"));
   fireEvent.click(screen.getByRole("button", { name: "Close agent" }));
 
   client.harnesses = () => Promise.reject(new Error("probe failed"));
   fireEvent.click(screen.getByRole("button", { name: /Triage/ }));
   expect(claude().textContent).toContain("Ready");
-  await waitFor(() =>
-    expect(claude().textContent).toContain("Could not check"),
-  );
-  expect(screen.getByRole("radio", { name: /Codex/ }).textContent).toContain(
-    "Could not check",
-  );
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't check again");
+  expect(claude().textContent).toContain("Ready");
+  expect(codex().textContent).toContain("Ready");
   expect(screen.queryByText(/cannot run on this computer/)).toBeNull();
+
+  client.harnesses = originalHarnesses;
+  client.setHarnesses([
+    { id: "claude-code", name: "Claude Code", status: "ready" },
+    { id: "codex", name: "Codex", status: "not_installed" },
+  ]);
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(codex().textContent).toContain("Not installed"));
+  expect(screen.queryByText("Couldn't check again")).toBeNull();
 });
 
 test("a partial readiness push after a failed check leaves unreported agents unknown", async () => {

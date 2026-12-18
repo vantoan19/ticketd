@@ -1,4 +1,5 @@
 import { failureText } from "@/lib/api/describe-failure";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   useEffect,
   useEffectEvent,
@@ -114,6 +115,7 @@ export function RecordPicker<Record extends PickRecord>({
     };
   }, [request]);
   const response = answer?.request === request ? answer.response : undefined;
+  const waiting = useWaitingDelay(!response, request);
   const result = response?.result;
   const groups = result?.groups ?? [];
   const byKey = new Map(
@@ -156,7 +158,9 @@ export function RecordPicker<Record extends PickRecord>({
       }}
       notice={
         !response ? (
-          <span role="status">Searching…</span>
+          waiting ? (
+            <span role="status">Searching…</span>
+          ) : undefined
         ) : response.error ? (
           <span role="alert">{response.error}</span>
         ) : undefined
