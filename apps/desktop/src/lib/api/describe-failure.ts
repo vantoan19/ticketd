@@ -1,4 +1,4 @@
-import { toFailure, type FailureCode } from "./bridge-failure";
+import { toFailure, type ReportedFailureCode } from "./bridge-failure";
 
 /**
  * What a failure says to people, decided by its kind: a title naming what did
@@ -6,7 +6,7 @@ import { toFailure, type FailureCode } from "./bridge-failure";
  * and what is safe, the next step, and the raw text for "Details" only.
  */
 export type FailureDescription = {
-  code: FailureCode;
+  code: ReportedFailureCode;
   /** "Couldn't {verb} {object}", sentence case, no period. */
   title: string;
   /** The plain cause and what is safe, ending with a period. */
@@ -68,7 +68,7 @@ export function sentence(text: string): string {
 }
 
 function plainCause(
-  code: FailureCode,
+  code: ReportedFailureCode,
   message: string,
   readable: boolean,
 ): string {
@@ -106,6 +106,8 @@ function plainCause(
       return "This build of ticketd has no Google Drive app configuration. Install a build with Google Drive enabled. Your local files are unaffected.";
     case "sign_in_cancelled":
       return "Sign-in wasn't finished in your browser, so nothing changed.";
+    case "not_configured":
+      return "Configure the source before using it.";
     case "extension_crash_limit":
       return "The source extension stopped after repeated crashes.";
     case "extension_timeout_limit":
@@ -153,8 +155,10 @@ function plainCause(
   }
 }
 
-function nextStep(code: FailureCode): FailureDescription["action"] {
+function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
   switch (code) {
+    case "unrecognized":
+    case "not_configured":
     case "too_large":
       // Retrying cannot help and the Files page has no limit to change: the text says it.
       return null;

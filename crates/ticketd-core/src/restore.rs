@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ChatJournalCutoff, Error, FORMAT_VERSION, SettledChatJournalCutoff, Workspace, backup,
-    backup_archive, backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
+    ChatJournalCutoff, Error, SettledChatJournalCutoff, Workspace, backup, backup_archive,
+    backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
 };
 
 /// The installed Workspace's safety copy and any warning about the final directory sync.
@@ -259,9 +259,9 @@ impl Workspace {
                 &captured
             }
         };
-        let lock = backup::resolve(workspace)
+        let lock = crate::workspace_lock::resolve(workspace)
             .ok()
-            .map(|r| backup::lock_path(&r));
+            .map(|r| crate::workspace_lock::lock_path(&r));
         let lock_existed = lock.as_ref().is_some_and(|lock| lock.exists());
         let result = Self::restore_checked(workspace, backup, keep_sync_folder, cutoff);
         // A restore that fails before it replaces anything leaves no new lock file behind.
@@ -347,10 +347,14 @@ impl Workspace {
         } else {
             Connection::open_in_memory()?
         };
-        session::configure(&current)?;
+        crate::workspace_storage::configure(&current)?;
         let version: i64 = current.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > FORMAT_VERSION {
-            return Err(Error::NewerSchema(version));
+        // A damaged ledger can be the reason for restoring. Preserve the existing
+        // Workspace when its compatibility markers identify a newer build.
+        if let Err(error @ (Error::NewerSchema(_) | Error::UnknownWorkspaceMigration(_))) =
+            crate::workspace_storage::SCHEMA.needs_upgrade(&current, version)
+        {
+            return Err(error);
         }
         let local_recovery = backup
             .parent()
@@ -387,7 +391,7 @@ impl Workspace {
             {
                 let version =
                     restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
-                crate::format::migrate(&mut restored, version)?;
+                crate::workspace_storage::SCHEMA.migrate(&mut restored, version)?;
             }
             crate::source::forget_connections(&restored)?;
             crate::source::retain_connections(&mut restored, &current)?;

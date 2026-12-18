@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "attachment_revisions",
+    "attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, author, label, replaced_at, expired_at",
+    Moves,
+).legacy_export_order(5)]);
+
 use std::{
     fs::{self, File},
     io::{Seek, SeekFrom},
@@ -20,6 +28,7 @@ pub use duplicate_attachments::{DuplicateAttachmentCandidate, DuplicateAttachmen
 pub(crate) mod retention;
 pub use merge::{AttachmentMerge, MergedAttachmentSource};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentRevision {
     pub id: String,
@@ -27,17 +36,21 @@ pub struct AttachmentRevision {
     pub size_bytes: u64,
     pub first_saved_at: Option<String>,
     pub saved_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired_at: Option<String>,
     pub author: Option<String>,
     pub label: Option<String>,
     pub current: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_source: Option<MergedAttachmentSource>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentContentUpdate {
     pub attachment: Attachment,

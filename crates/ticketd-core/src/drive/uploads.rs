@@ -1,3 +1,12 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "drive_upload_operations",
+    "request_id, attachment_id, operation",
+    Moves,
+)
+.legacy_export_order(2)]);
+
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
@@ -439,9 +448,7 @@ impl Workspace {
         }
         operation.state = DriveUploadState::Completed;
         operation.provenance = Some(file.clone());
-        let tx = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::write_scope::begin_immediate(&self.connection)?;
         let current: String = tx.query_row(
             "SELECT operation FROM drive_upload_operations WHERE request_id=?1",
             [&operation.request_id],

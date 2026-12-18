@@ -10,10 +10,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use ticketd_core::{ManagedWorktreeChild, ManagedWorktreeUse};
-use tokio::io::{
-    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
-};
-use tokio::process::{Child, Command};
+use ticketd_process::{Frame, FrameBuffer, Overflow, OwnedChild};
+use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::process::Command;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -68,33 +67,13 @@ pub(crate) async fn read_line<R>(reader: &mut R, max_bytes: usize) -> io::Result
 where
     R: AsyncBufRead + Unpin,
 {
+    let mut buffer = FrameBuffer::default();
     loop {
-        let mut line = Vec::new();
-        let mut total = 0usize;
-        loop {
-            let available = reader.fill_buf().await?;
-            if available.is_empty() {
-                return Ok(None);
-            }
-            let newline = available.iter().position(|byte| *byte == b'\n');
-            let chunk = &available[..newline.unwrap_or(available.len())];
-            total += chunk.len();
-            if total <= max_bytes {
-                line.extend_from_slice(chunk);
-            } else {
-                line = Vec::new();
-            }
-            let consumed = chunk.len() + usize::from(newline.is_some());
-            reader.consume(consumed);
-            if newline.is_some() {
-                break;
-            }
-        }
-        if total > max_bytes {
-            return Ok(Some(Line::Oversized { bytes: total }));
-        }
-        if !line.iter().all(u8::is_ascii_whitespace) {
-            return Ok(Some(Line::Complete(line)));
+        match buffer.read(reader, max_bytes, Overflow::Drain).await? {
+            Frame::Line(line) if line.iter().all(u8::is_ascii_whitespace) => continue,
+            Frame::Line(line) => return Ok(Some(Line::Complete(line))),
+            Frame::Oversized { bytes } => return Ok(Some(Line::Oversized { bytes })),
+            Frame::End | Frame::Incomplete => return Ok(None),
         }
     }
 }
@@ -331,13 +310,13 @@ pub(crate) fn spawn_configured(
     if let Some(recording) = recording {
         command.current_dir(recording.work());
     }
-    let mut process = Process::spawn(&mut command, opening_worktree_use().as_ref())?;
+    let mut process = Process::spawn(command, opening_worktree_use().as_ref())?;
     let child = process.child()?;
     let missing = || io::Error::other("the process has no standard streams");
     let io = Io {
-        stdin: Box::new(child.stdin.take().ok_or_else(missing)?),
-        stdout: Box::new(child.stdout.take().ok_or_else(missing)?),
-        stderr: child.stderr.take().map(|stderr| Box::new(stderr) as Reader),
+        stdin: Box::new(child.stdin().ok_or_else(missing)?),
+        stdout: Box::new(child.stdout().ok_or_else(missing)?),
+        stderr: child.stderr().map(|stderr| Box::new(stderr) as Reader),
         child: Box::new(process),
     };
     #[cfg(all(debug_assertions, unix))]
@@ -379,7 +358,6 @@ pub(crate) fn command(executable: &Path, arguments: &[&str], serving: Serving) -
     }
     #[cfg(all(debug_assertions, unix))]
     command.env_remove(crate::recording::SWITCH);
-    hide_console(&mut command);
     command
 }
 
@@ -404,13 +382,12 @@ pub(crate) async fn version_output(
         .stderr(Stdio::piped())
         .envs(environment.iter().copied())
         .kill_on_drop(true);
-    hide_console(&mut command);
     let run_error = |error| format!("Could not run {}: {error}", executable.display());
-    let mut child = command.spawn().map_err(run_error)?;
+    let mut child = OwnedChild::spawn(command).map_err(run_error)?;
     let output = timeout(VERSION_PROBE_TIMEOUT, async {
         let missing = || io::Error::other("the process has no standard streams");
-        let stdout = child.stdout.take().ok_or_else(missing)?;
-        let stderr = child.stderr.take().ok_or_else(missing)?;
+        let stdout = child.stdout().ok_or_else(missing)?;
+        let stderr = child.stderr().ok_or_else(missing)?;
         tokio::try_join!(
             read_probe_output(stdout, "stdout", MAX_VERSION_OUTPUT_BYTES),
             read_probe_output(stderr, "stderr", MAX_VERSION_OUTPUT_BYTES),
@@ -426,7 +403,8 @@ pub(crate) async fn version_output(
         )),
     };
     if output.is_err() {
-        let _ = timeout(EXIT_OBSERVATION, child.kill()).await;
+        let _ = child.start_kill();
+        let _ = timeout(EXIT_OBSERVATION, child.wait()).await;
     }
     let (stdout, _, status) = output?;
     if !status.success() {
@@ -458,32 +436,21 @@ pub(crate) async fn read_probe_output(
     Ok(output)
 }
 
-/// A windowed application must not flash a console for each child it starts.
-fn hide_console(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    let _ = command;
-}
-
 pub(crate) struct Process {
-    child: Option<Child>,
+    child: Option<OwnedChild>,
     worktree_child: Option<ManagedWorktreeChild>,
 }
 
 impl Process {
     pub(crate) fn spawn(
-        command: &mut Command,
+        command: Command,
         worktree: Option<&ManagedWorktreeUse>,
     ) -> io::Result<Self> {
         let worktree_child = worktree
             .map(ManagedWorktreeUse::prepare_child)
             .transpose()
             .map_err(io::Error::other)?;
-        let child = match command.spawn() {
+        let child = match OwnedChild::spawn(command) {
             Ok(child) => child,
             Err(cause) => {
                 if let Some(marker) = worktree_child {
@@ -505,7 +472,7 @@ impl Process {
         Ok(process)
     }
 
-    pub(crate) fn child(&mut self) -> io::Result<&mut Child> {
+    pub(crate) fn child(&mut self) -> io::Result<&mut OwnedChild> {
         self.child
             .as_mut()
             .ok_or_else(|| io::Error::other("the child process is unavailable"))
@@ -528,10 +495,6 @@ impl Drop for Process {
         else {
             return;
         };
-        if child.try_wait().is_ok_and(|exit| exit.is_some()) {
-            marker.confirm_exit();
-            return;
-        }
         let _ = child.start_kill();
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
@@ -614,10 +577,7 @@ enum CloseFailure {
 /// How long a loss waits to learn the exit code before reporting without one.
 const EXIT_OBSERVATION: Duration = Duration::from_secs(2);
 
-/// Closes the process as `close_process` does and says what that proved. `who` names
-/// the process; `may_run` says what could outlive a kill, since only the process
-/// itself is killed. (Owning the whole process tree, with a Windows job object or a
-/// POSIX process group, is #257/#267.)
+/// Reports whether the process tree's shutdown was confirmed within the bound.
 pub(crate) async fn close_outcome(
     stdin: &AsyncMutex<Option<Writer>>,
     child: &AsyncMutex<Box<dyn ChildProcess>>,

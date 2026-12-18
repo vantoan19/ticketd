@@ -594,13 +594,7 @@ impl AttachedHistory {
 
     pub(crate) fn window(&self, start: Option<i64>) -> Option<ChatSnapshot> {
         let snapshot = &self.0;
-        if start.is_some_and(|start| {
-            snapshot.earlier
-                && snapshot
-                    .items
-                    .first()
-                    .is_none_or(|item| item.position() > start)
-        }) {
+        if !self.covers(start) {
             return None;
         }
         let mut snapshot = snapshot.clone();
@@ -612,6 +606,21 @@ impl AttachedHistory {
             snapshot.items.drain(..before);
         }
         Some(snapshot)
+    }
+
+    pub(crate) fn covers(&self, start: Option<i64>) -> bool {
+        start.is_none_or(|start| {
+            !self.0.earlier
+                || self
+                    .0
+                    .items
+                    .first()
+                    .is_some_and(|item| item.position() <= start)
+        })
+    }
+
+    pub(crate) fn sequence(&self) -> i64 {
+        self.0.sequence
     }
 
     pub(crate) fn committed(&mut self, changes: &[ChatChange], sequence: i64) {

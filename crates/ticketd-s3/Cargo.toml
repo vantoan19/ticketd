@@ -1,0 +1,30 @@
+[package]
+name = "ticketd-s3"
+description = "S3 storage adapter and AWS CLI credentials for ticketd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aws-credential-types = "1.3.1"
+aws-sigv4 = { version = "1.6.6", default-features = false, features = ["sign-http", "http1"] }
+aws-smithy-runtime-api = "1.22.0"
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+percent-encoding = "2.3"
+quick-xml = "0.42.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+ticketd-remote-storage.workspace = true
+tracing.workspace = true
+ureq = { version = "3", features = ["platform-verifier"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }

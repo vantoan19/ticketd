@@ -4,6 +4,9 @@ import { lazySchema } from "@/lib/api/lazy-schema";
 import { askForNotifications } from "@/lib/notification-permission";
 import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
+import type { InboxAttention as WireInboxAttention } from "./bindings/InboxAttention";
+import type { InboxEntry as WireInboxEntry } from "./bindings/InboxEntry";
+import type { ValidatedWire } from "./validated-wire";
 
 const entrySchema = lazySchema(() =>
   z.object({
@@ -23,7 +26,7 @@ const entrySchema = lazySchema(() =>
   }),
 );
 
-export type Entry = z.infer<typeof entrySchema>;
+export type Entry = ValidatedWire<typeof entrySchema, WireInboxEntry>;
 
 const reviewStateSchema = lazySchema(() =>
   z.object({
@@ -48,7 +51,10 @@ const attentionSchema = lazySchema(() =>
   }),
 );
 
-export type InboxAttention = z.infer<typeof attentionSchema>;
+export type InboxAttention = ValidatedWire<
+  typeof attentionSchema,
+  WireInboxAttention
+>;
 
 export const inboxClient = {
   async attention(): Promise<InboxAttention> {

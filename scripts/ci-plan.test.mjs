@@ -86,6 +86,8 @@ const table = [
   ["apps/desktop/src-tauri/src/lib.rs", ALL],
   ["apps/desktop/src-tauri/tauri.conf.json", ALL],
   ["apps/desktop/src-tauri/icons/32x32.png", ALL],
+  ["apps/desktop/src/lib/api/bindings/NewChatInput.ts", ALL],
+  ["apps/desktop/src/lib/api/bindings/wire-fixtures.json", ALL],
   [
     "crates/ticketd-source-linear/description.json",
     { ...RUST, frontend: true },

@@ -29,8 +29,7 @@ use crate::{
 };
 
 #[cfg(unix)]
-#[path = "../../../ticketd-core/tests/support/worktree_git.rs"]
-mod worktree_git;
+use ticketd_test_support::workspace::worktree_git;
 
 const GENERATION: RuntimeGeneration = RuntimeGeneration(7);
 const CLAUDE: &str = "/opt/claude/bin/claude";

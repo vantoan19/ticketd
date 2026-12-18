@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import { z } from "zod";
 import { guideSourceSchema } from "@/features/instructions/guide-source";
 import { attachmentSchema } from "@/lib/api/attachments";
+import type { ChatFailureCode } from "@/lib/api/bridge-failure";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import type { ChatOverview } from "./chat-overview";
@@ -1284,16 +1285,7 @@ export interface Stopping {
  */
 export class ChatError extends Error {
   constructor(
-    readonly code:
-      | "stale"
-      | "gone"
-      | "failed"
-      | "workspace_locked"
-      | "project_archived"
-      | "worktree_selection_required"
-      | "document_source_not_saved"
-      | "contact_lost"
-      | "unconfirmed",
+    readonly code: ChatFailureCode,
     message: string,
     readonly preparedWorktree?: PreparedWorktree,
   ) {

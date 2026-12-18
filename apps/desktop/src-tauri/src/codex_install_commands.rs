@@ -146,3 +146,10 @@ pub fn cancel_codex_installation() {
         cancel.send_replace(true);
     }
 }
+
+command_family![
+    codex_installation,
+    install_codex,
+    update_codex,
+    cancel_codex_installation,
+];
