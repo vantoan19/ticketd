@@ -39,43 +39,7 @@ pub(crate) const BROWSER_DATA_STORE_ID: [u8; 16] = [
 #[cfg(any(target_os = "windows", test))]
 pub(crate) const WINDOWS_BROWSER_DATA_DIR_NAME: &str = "browser-webview-data";
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum MainObjectOwner {
-    Chat { id: String },
-    Ticket { id: String },
-    Plan { id: String },
-}
-
-impl MainObjectOwner {
-    pub(crate) fn id(&self) -> &str {
-        match self {
-            Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } => id,
-        }
-    }
-
-    pub(crate) fn kind_str(&self) -> &'static str {
-        match self {
-            Self::Chat { .. } => "chat",
-            Self::Ticket { .. } => "ticket",
-            Self::Plan { .. } => "plan",
-        }
-    }
-
-    pub(crate) fn key(&self) -> String {
-        format!("{}:{}", self.kind_str(), self.id())
-    }
-
-    pub(crate) fn validate(&self) -> Result<(), BridgeFailure> {
-        if self.id().trim().is_empty() {
-            return Err(BridgeFailure::rejected(
-                "Main object owner id cannot be empty.",
-            ));
-        }
-        Ok(())
-    }
-}
+pub use crate::MainObjectOwner;
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

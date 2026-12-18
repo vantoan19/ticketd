@@ -52,6 +52,7 @@ mod source_commands;
 mod sync_commands;
 mod sync_scheduler;
 mod tag_group_organizing_commands;
+mod terminal;
 mod ticket_agents;
 mod ticket_commands;
 mod ticket_credit;
@@ -126,6 +127,45 @@ impl BridgeFailure {
 
 pub(crate) fn attachment_media_allows_webview(label: &str) -> bool {
     label == "main"
+}
+
+/// Identifying owner for per-object desktop features (embedded Browser tabs and Terminals).
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MainObjectOwner {
+    Chat { id: String },
+    Ticket { id: String },
+    Plan { id: String },
+}
+
+impl MainObjectOwner {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } => id,
+        }
+    }
+
+    pub(crate) fn kind_str(&self) -> &'static str {
+        match self {
+            Self::Chat { .. } => "chat",
+            Self::Ticket { .. } => "ticket",
+            Self::Plan { .. } => "plan",
+        }
+    }
+
+    pub(crate) fn key(&self) -> String {
+        format!("{}:{}", self.kind_str(), self.id())
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), BridgeFailure> {
+        if self.id().trim().is_empty() {
+            return Err(BridgeFailure::rejected(
+                "Main object owner id cannot be empty.",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Display for BridgeFailure {
@@ -546,6 +586,19 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
+            terminal::settings::start(app.handle());
+            let terminal_app = app.handle().clone();
+            tauri::Manager::manage(
+                app,
+                std::sync::Arc::new(terminal::TerminalRegistry::new(
+                    std::sync::Arc::new(open_workspace),
+                    std::sync::Arc::new(move || {
+                        terminal::settings::current(&terminal_app)
+                            .default_folder
+                            .map(std::path::PathBuf::from)
+                    }),
+                )),
+            );
             quick_capture_prefs::start(app.handle());
             screen_capture::start(app.handle());
             quick_capture::start(app.handle());
@@ -652,6 +705,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 sources.shutdown();
             }
             app.state::<html_preview::PreviewHost>().shutdown();
+            terminal::shutdown(app);
             browser::shutdown(app);
             chat_commands::shutdown(app);
             updates::install_on_quit(app);

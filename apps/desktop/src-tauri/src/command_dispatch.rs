@@ -25,7 +25,7 @@ use crate::{
     inbox_commands, instruction_commands, notification_permission, plan_commands,
     plan_record_commands, project_commands, pull_request_refresh, quick_capture,
     quick_capture_prefs, restore_points, review_commands, s3_commands, screen_capture,
-    source_commands, sync_commands, tag_group_organizing_commands, ticket_commands,
+    source_commands, sync_commands, tag_group_organizing_commands, terminal, ticket_commands,
     ticket_record_commands, updates, upgrade_progress, webview_report, workspace_commands,
     worktree_storage_commands,
 };
@@ -62,6 +62,7 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     source_commands::COMMAND_FAMILY,
     sync_commands::COMMAND_FAMILY,
     tag_group_organizing_commands::COMMAND_FAMILY,
+    terminal::COMMAND_FAMILY,
     ticket_commands::COMMAND_FAMILY,
     ticket_record_commands::COMMAND_FAMILY,
     updates::COMMAND_FAMILY,
