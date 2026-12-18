@@ -1,6 +1,7 @@
 //! Interactive PTY terminals owned by desktop main objects (Chat, Ticket, Plan).
 
 pub mod commands;
+pub mod ipc;
 pub mod registry;
 pub mod settings;
 #[cfg(test)]
@@ -14,6 +15,8 @@ use tauri::ipc::Channel;
 use crate::BridgeFailure;
 
 #[allow(unused_imports)]
+pub use ipc::TerminalIpcServer;
+#[allow(unused_imports)]
 pub use registry::{
     MainObjectOwner, ResolvedTerminalFolder, TerminalFolderSource, TerminalInfo,
     TerminalOutputPage, TerminalRegistry, TerminalStatus, TerminalStreamEvent,
@@ -23,6 +26,9 @@ pub use settings::{TerminalPrefs, TerminalSettings};
 
 pub fn shutdown(app: &tauri::AppHandle) {
     use tauri::Manager;
+    if let Some(ipc) = app.try_state::<TerminalIpcServer>() {
+        ipc.shutdown();
+    }
     if let Some(registry) = app.try_state::<Arc<TerminalRegistry>>() {
         let registry = Arc::clone(&registry);
         tauri::async_runtime::block_on(async move {

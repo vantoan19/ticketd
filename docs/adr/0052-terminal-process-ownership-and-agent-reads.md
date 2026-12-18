@@ -37,12 +37,22 @@ host (`TerminalRegistry`), keyed by main object owner (`Chat`, `Ticket`, or
    owned PTYs and releases their Managed Worktree claims.
 4. **Desktop-authenticated local IPC for CLI reads**: Consistent with
    [ADR 0004](0004-shared-core-local-workspace.md), `ticketd-core` and synced
-   Workspaces stay free of live PTY handles or raw terminal logs. Instead,
-   `ticketd` CLI agent read commands connect to the running desktop host over an
-   authenticated device-local IPC channel to list visible terminals (omitting
-   any marked `hidden_from_agents`) and read paged plain-text scrollback
-   snapshots computed from bounded VT buffers. When no desktop host is active,
-   no live desktop terminals exist to read.
+   Workspaces stay free of live PTY handles or raw terminal logs. While the
+   desktop host is running for an open Workspace, it binds a loopback TCP
+   listener (`127.0.0.1:0`) and atomically writes an owner-only (`0600` on
+   Unix) per-workspace endpoint metadata file (`<workspace>.terminal-ipc.json`)
+   containing `{ version, port, token, pid }` with a per-run CSPRNG bearer
+   token; quit removes the file when it still matches this instance. `ticketd
+   terminal list` and `ticketd terminal read` authenticate with that token and
+   present the calling Chat's `TICKETD_CHAT_ID`. On every request, the desktop
+   host re-reads the Workspace's current links for that Chat to authorize only
+   the Chat itself plus its directly linked non-trashed Tickets and Plans,
+   omitting and denying any terminal marked `hidden_from_agents` as well as
+   unlinked or other-Chat terminals. The protocol exposes read-only `list` and
+   paged `read` actions computed from bounded VT buffers, with no terminal
+   input/write operation. When no desktop host is active (or stale metadata
+   cannot be reached), the CLI reports cleanly that no live desktop terminals
+   are available without requiring any always-running service.
 
 ## Consequences
 

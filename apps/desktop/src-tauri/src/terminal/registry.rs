@@ -544,6 +544,10 @@ impl TerminalRegistry {
         }
     }
 
+    pub(crate) fn open_workspace_fn(&self) -> OpenWorkspaceFn {
+        Arc::clone(&self.open_workspace)
+    }
+
     pub async fn spawn(
         &self,
         owner: MainObjectOwner,
@@ -829,7 +833,6 @@ impl TerminalRegistry {
     }
 
     /// Agent-visible terminal listing for the local IPC read endpoint (`T-UB766`).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn list_for_owners(&self, owners: &[MainObjectOwner]) -> Vec<TerminalInfo> {
         let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let mut items: Vec<TerminalInfo> = sessions
@@ -995,6 +998,41 @@ impl TerminalRegistry {
         Ok(page_from_session(&inner, offset, limit))
     }
 
+    /// Agent-scoped paged output reader returning the IPC wire page atomically under the
+    /// session lock so `title`, `owner`, `status`, and paged lines stay consistent.
+    pub fn read_agent_output_paged_for_owners(
+        &self,
+        id: &str,
+        owners: &[MainObjectOwner],
+        offset: Option<u64>,
+        limit: Option<u32>,
+    ) -> Result<ticketd_core::terminal_ipc::TerminalReadPage, BridgeFailure> {
+        let session = self.get_session(id)?;
+        let inner = session
+            .inner
+            .lock()
+            .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
+        if inner.hidden_from_agents || !owners.contains(&inner.owner) {
+            return Err(BridgeFailure::coded(
+                "not_found",
+                "That terminal could not be found.".into(),
+            ));
+        }
+        let page = page_from_session(&inner, offset, limit);
+        Ok(ticketd_core::terminal_ipc::TerminalReadPage {
+            terminal_id: page.terminal_id,
+            title: inner.title.clone(),
+            owner: to_ipc_owner(&inner.owner),
+            status: to_ipc_status(page.status),
+            lines: page.lines,
+            offset: page.offset,
+            next_offset: page.next_offset,
+            total_lines: page.total_lines,
+            truncated: page.truncated,
+            has_more: page.has_more,
+        })
+    }
+
     pub async fn shutdown_all(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
         let all: Vec<Arc<TerminalSession>> = {
@@ -1030,6 +1068,31 @@ impl Drop for TerminalRegistry {
             inner.live.release_worktree_claim();
         }
         sessions.clear();
+    }
+}
+
+pub(crate) fn to_ipc_owner(owner: &MainObjectOwner) -> ticketd_core::terminal_ipc::TerminalOwner {
+    match owner {
+        MainObjectOwner::Chat { id } => {
+            ticketd_core::terminal_ipc::TerminalOwner::Chat { id: id.clone() }
+        }
+        MainObjectOwner::Ticket { id } => {
+            ticketd_core::terminal_ipc::TerminalOwner::Ticket { id: id.clone() }
+        }
+        MainObjectOwner::Plan { id } => {
+            ticketd_core::terminal_ipc::TerminalOwner::Plan { id: id.clone() }
+        }
+    }
+}
+
+pub(crate) fn to_ipc_status(
+    status: TerminalStatus,
+) -> ticketd_core::terminal_ipc::TerminalIpcStatus {
+    match status {
+        TerminalStatus::Running => ticketd_core::terminal_ipc::TerminalIpcStatus::Running,
+        TerminalStatus::Exited { code } => {
+            ticketd_core::terminal_ipc::TerminalIpcStatus::Exited { code }
+        }
     }
 }
 

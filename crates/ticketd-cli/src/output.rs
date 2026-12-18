@@ -209,3 +209,59 @@ pub struct Restored {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync_warning: Option<String>,
 }
+
+/// One entry of `ticketd terminal list`. Keys preserve declaration order.
+#[derive(Serialize)]
+pub struct TerminalListItem {
+    pub id: String,
+    pub title: String,
+    pub shell_name: String,
+    pub folder: String,
+    pub status: ticketd_core::terminal_ipc::TerminalIpcStatus,
+    pub owner: ticketd_core::terminal_ipc::TerminalOwner,
+}
+
+impl From<ticketd_core::terminal_ipc::TerminalSummary> for TerminalListItem {
+    fn from(summary: ticketd_core::terminal_ipc::TerminalSummary) -> Self {
+        Self {
+            id: summary.id,
+            title: summary.title,
+            shell_name: summary.shell_name,
+            folder: summary.folder,
+            status: summary.status,
+            owner: summary.owner,
+        }
+    }
+}
+
+/// One page of `ticketd terminal read`. Keys preserve declaration order.
+#[derive(Serialize)]
+pub struct TerminalPage {
+    pub terminal_id: String,
+    pub title: String,
+    pub owner: ticketd_core::terminal_ipc::TerminalOwner,
+    pub status: ticketd_core::terminal_ipc::TerminalIpcStatus,
+    pub lines: Vec<String>,
+    pub offset: u64,
+    pub next_offset: u64,
+    pub total_lines: u64,
+    pub truncated: bool,
+    pub has_more: bool,
+}
+
+impl From<ticketd_core::terminal_ipc::TerminalReadPage> for TerminalPage {
+    fn from(page: ticketd_core::terminal_ipc::TerminalReadPage) -> Self {
+        Self {
+            terminal_id: page.terminal_id,
+            title: page.title,
+            owner: page.owner,
+            status: page.status,
+            lines: page.lines,
+            offset: page.offset,
+            next_offset: page.next_offset,
+            total_lines: page.total_lines,
+            truncated: page.truncated,
+            has_more: page.has_more,
+        }
+    }
+}

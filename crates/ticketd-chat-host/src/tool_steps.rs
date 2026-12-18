@@ -293,3 +293,109 @@ pub(crate) fn shell_step(
         omitted_files: None,
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use serde_json::json;
+    use ticketd_core::ChatToolState;
+
+    use super::{RunAction, StepAction, ToolEvidence, read_tool_steps};
+
+    #[test]
+    fn terminal_list_and_read_commands_map_to_ticketd_calls_across_all_harnesses() {
+        let list_cmd = "/usr/local/bin/ticketd terminal list";
+        let read_cmd = "/usr/local/bin/ticketd terminal read term-abc --offset 0 --limit 200";
+        let expected_list = vec![vec!["terminal".to_owned(), "list".to_owned()]];
+        let expected_read = vec![vec![
+            "terminal".to_owned(),
+            "read".to_owned(),
+            "term-abc".to_owned(),
+            "--offset".to_owned(),
+            "0".to_owned(),
+            "--limit".to_owned(),
+            "200".to_owned(),
+        ]];
+
+        for (command, expected_calls) in [(list_cmd, &expected_list), (read_cmd, &expected_read)] {
+            // 1. Claude Code (Bash and PowerShell)
+            for tool_name in ["Bash", "PowerShell"] {
+                let input = json!({ "command": command }).to_string();
+                let steps = read_tool_steps(
+                    "claude-code",
+                    ToolEvidence {
+                        name: tool_name,
+                        input: &input,
+                        output: Some("{}"),
+                        state: ChatToolState::Completed,
+                        working_directory: "/repo",
+                    },
+                );
+                assert_eq!(steps.len(), 1, "claude-code {tool_name}");
+                assert_eq!(steps[0].action, StepAction::Run(RunAction::Command));
+                let cmd = steps[0].command.as_ref().unwrap();
+                assert_eq!(cmd.ticketd_calls.as_ref(), Some(expected_calls));
+            }
+
+            // 2. Codex (commandExecution)
+            let codex_input = json!({
+                "type": "commandExecution",
+                "command": command,
+                "cwd": "/repo",
+                "exitCode": 0,
+            })
+            .to_string();
+            let codex_steps = read_tool_steps(
+                "codex",
+                ToolEvidence {
+                    name: "commandExecution",
+                    input: &codex_input,
+                    output: Some("{}"),
+                    state: ChatToolState::Completed,
+                    working_directory: "/repo",
+                },
+            );
+            assert_eq!(codex_steps.len(), 1, "codex");
+            assert_eq!(codex_steps[0].action, StepAction::Run(RunAction::Command));
+            assert_eq!(
+                codex_steps[0]
+                    .command
+                    .as_ref()
+                    .unwrap()
+                    .ticketd_calls
+                    .as_ref(),
+                Some(expected_calls)
+            );
+
+            // 3. Antigravity (ACP ToolKind::Execute)
+            let ag_input = json!({
+                "toolCallId": "call-1",
+                "title": "Run command",
+                "kind": "execute",
+                "status": "completed",
+                "rawInput": {
+                    "CommandLine": command,
+                    "Cwd": "/repo",
+                },
+                "rawOutput": { "exit_code": 0 },
+            })
+            .to_string();
+            let ag_steps = read_tool_steps(
+                "antigravity",
+                ToolEvidence {
+                    name: "run_command",
+                    input: &ag_input,
+                    output: Some("{}"),
+                    state: ChatToolState::Completed,
+                    working_directory: "/repo",
+                },
+            );
+            assert_eq!(ag_steps.len(), 1, "antigravity");
+            assert_eq!(ag_steps[0].action, StepAction::Run(RunAction::Command));
+            assert_eq!(
+                ag_steps[0].command.as_ref().unwrap().ticketd_calls.as_ref(),
+                Some(expected_calls)
+            );
+        }
+    }
+}

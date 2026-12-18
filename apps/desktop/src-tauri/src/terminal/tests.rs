@@ -6,11 +6,17 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ticketd_core::terminal_ipc::{
+    TerminalEndpointMetadata, TerminalIpcAction, TerminalIpcResponse, endpoint_path_for_workspace,
+    read_endpoint_metadata, send_request_to_endpoint,
+};
 use ticketd_core::{
-    ManagedWorktree, NewChat, NewManagedWorktree, Workspace, WorktreeRemovalOutcome,
+    CHAT_ID_VARIABLE, ChatLink, ChatLinkKind, ManagedWorktree, NewChat, NewManagedWorktree,
+    Workspace, WorktreeRemovalOutcome,
 };
 use tokio::sync::mpsc;
 
+use super::ipc::TerminalIpcServer;
 use super::registry::{
     MainObjectOwner, TerminalFolderSource, TerminalRegistry, TerminalStatus, TerminalStreamEvent,
     resolve_terminal_folder,
@@ -845,4 +851,496 @@ async fn shutdown_all_terminates_running_shells_and_releases_worktree_claims() {
         .preview_managed_worktree_removal(worktree.id)
         .unwrap();
     assert_eq!(preview.blocker, None);
+}
+
+fn ticketd_cli_binary() -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let binary = test
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap()
+        .join(if cfg!(windows) {
+            "ticketd.exe"
+        } else {
+            "ticketd"
+        });
+    assert!(
+        binary.exists(),
+        "{} is missing: run `cargo build -p ticketd-cli` first",
+        binary.display()
+    );
+    binary
+}
+
+async fn run_cli(
+    db_path: PathBuf,
+    args: Vec<String>,
+    chat_id: Option<String>,
+) -> std::process::Output {
+    tokio::task::spawn_blocking(move || {
+        let mut cmd = Command::new(ticketd_cli_binary());
+        cmd.args(&args)
+            .env("TICKETD_TEST_WORKSPACE", &db_path)
+            .env_remove(CHAT_ID_VARIABLE);
+        if let Some(chat_id) = chat_id {
+            cmd.env(CHAT_ID_VARIABLE, chat_id);
+        }
+        cmd.output().unwrap()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let shared_folder = dir.path().join("shared-folder");
+    fs::create_dir_all(&shared_folder).unwrap();
+    let shared_str = shared_folder.to_str().unwrap().to_owned();
+
+    let mut workspace = Workspace::open(&db).unwrap();
+    let ticket_linked = workspace.create_ticket("Linked ticket").unwrap();
+    let ticket_unlinked = workspace.create_ticket("Unlinked ticket").unwrap();
+    let plan_linked = workspace.create_plan("Linked plan").unwrap();
+    let plan_unlinked = workspace.create_plan("Unlinked plan").unwrap();
+    // Ticket inside the linked Plan, but NOT directly linked to chat_a.
+    let ticket_in_linked_plan = workspace
+        .create_ticket_in_context("Plan child ticket", None, Some(&plan_linked.id))
+        .unwrap();
+
+    let chat_a = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: Some("Chat A".into()),
+                harness: "codex".into(),
+                execution_folder: shared_str.clone(),
+                folder_managed: false,
+                links: vec![
+                    ChatLink {
+                        kind: ChatLinkKind::Ticket,
+                        id: ticket_linked.id.clone(),
+                    },
+                    ChatLink {
+                        kind: ChatLinkKind::Plan,
+                        id: plan_linked.id.clone(),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+    // Different Chat in the exact same folder.
+    let chat_b = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: Some("Chat B".into()),
+                harness: "codex".into(),
+                execution_folder: shared_str.clone(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    drop(workspace);
+
+    let registry = test_registry(db.clone(), None);
+    let ipc = TerminalIpcServer::start(
+        &tokio::runtime::Handle::current(),
+        &db,
+        Arc::clone(&registry),
+    )
+    .unwrap();
+    let endpoint_path = endpoint_path_for_workspace(&db);
+    assert!(endpoint_path.exists());
+
+    let (s_chat_a, mut rx_chat_a) = channel_sink();
+    let (s_ticket_linked, mut rx_ticket_linked) = channel_sink();
+    let (s_plan_linked, mut rx_plan_linked) = channel_sink();
+    let (s_chat_b, mut rx_chat_b) = channel_sink();
+    let (s_ticket_unlinked, _rx_tu) = channel_sink();
+    let (s_plan_unlinked, _rx_pu) = channel_sink();
+    let (s_ticket_plan_child, _rx_tpc) = channel_sink();
+
+    let t_chat_a = registry
+        .spawn(
+            MainObjectOwner::Chat {
+                id: chat_a.id.clone(),
+            },
+            Some(shared_str.clone()),
+            80,
+            24,
+            s_chat_a,
+        )
+        .await
+        .unwrap();
+    let t_ticket_linked = registry
+        .spawn(
+            MainObjectOwner::Ticket {
+                id: ticket_linked.id.clone(),
+            },
+            Some(shared_str.clone()),
+            80,
+            24,
+            s_ticket_linked,
+        )
+        .await
+        .unwrap();
+    let t_plan_linked = registry
+        .spawn(
+            MainObjectOwner::Plan {
+                id: plan_linked.id.clone(),
+            },
+            Some(shared_str.clone()),
+            80,
+            24,
+            s_plan_linked,
+        )
+        .await
+        .unwrap();
+    let t_chat_b = registry
+        .spawn(
+            MainObjectOwner::Chat {
+                id: chat_b.id.clone(),
+            },
+            Some(shared_str.clone()),
+            80,
+            24,
+            s_chat_b,
+        )
+        .await
+        .unwrap();
+    let t_ticket_unlinked = registry
+        .spawn(
+            MainObjectOwner::Ticket {
+                id: ticket_unlinked.id.clone(),
+            },
+            Some(shared_str.clone()),
+            80,
+            24,
+            s_ticket_unlinked,
+        )
+        .await
+        .unwrap();
+    let t_plan_unlinked = registry
+        .spawn(
+            MainObjectOwner::Plan {
+                id: plan_unlinked.id.clone(),
+            },
+            Some(shared_str.clone()),
+            80,
+            24,
+            s_plan_unlinked,
+        )
+        .await
+        .unwrap();
+    let t_ticket_plan_child = registry
+        .spawn(
+            MainObjectOwner::Ticket {
+                id: ticket_in_linked_plan.id.clone(),
+            },
+            Some(shared_str),
+            80,
+            24,
+            s_ticket_plan_child,
+        )
+        .await
+        .unwrap();
+
+    // Emit distinct output in chat_a, ticket_linked (multi-line for paging), plan_linked, and chat_b.
+    #[cfg(unix)]
+    {
+        registry
+            .write(
+                &t_chat_a.id,
+                b"printf '\\033]2;npm run dev\\007__CHAT_A_%s__\\n' 'READY'\n",
+            )
+            .unwrap();
+        registry
+            .write(
+                &t_ticket_linked.id,
+                b"i=1; while [ $i -le 18 ]; do printf 'TK_ROW_%02d\\n' $i; i=$((i+1)); done\n",
+            )
+            .unwrap();
+        registry
+            .write(&t_plan_linked.id, b"printf '__PLAN_%s__\\n' 'VISIBLE'\n")
+            .unwrap();
+        registry
+            .write(&t_chat_b.id, b"printf '__CHAT_B_%s__\\n' 'SECRET'\n")
+            .unwrap();
+    }
+    #[cfg(windows)]
+    {
+        registry
+            .write(&t_chat_a.id, b"echo __CHAT_A_^R^E^A^D^Y__\r\n")
+            .unwrap();
+        registry
+            .write(
+                &t_ticket_linked.id,
+                b"for /L %i in (1,1,18) do @echo TK_ROW_%i\r\n",
+            )
+            .unwrap();
+        registry
+            .write(&t_plan_linked.id, b"echo __PLAN_^V^I^S^I^B^L^E__\r\n")
+            .unwrap();
+        registry
+            .write(&t_chat_b.id, b"echo __CHAT_B_^S^E^C^R^E^T__\r\n")
+            .unwrap();
+    }
+
+    wait_for_output_contains(&mut rx_chat_a, "__CHAT_A_READY__", TEST_WAIT).await;
+    #[cfg(unix)]
+    wait_for_title(&mut rx_chat_a, "npm run dev", TEST_WAIT).await;
+    wait_for_output_contains(&mut rx_ticket_linked, "TK_ROW_18", TEST_WAIT).await;
+    wait_for_output_contains(&mut rx_plan_linked, "__PLAN_VISIBLE__", TEST_WAIT).await;
+    wait_for_output_contains(&mut rx_chat_b, "__CHAT_B_SECRET__", TEST_WAIT).await;
+
+    // 1. Authorized `ticketd terminal list` for chat_a returns only own Chat + directly linked Ticket & Plan.
+    let list_out = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "list".into()],
+        Some(chat_a.id.clone()),
+    )
+    .await;
+    assert!(
+        list_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list_out.stderr)
+    );
+    let listed: serde_json::Value = serde_json::from_slice(&list_out.stdout).unwrap();
+    let listed_ids: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        listed_ids,
+        vec![
+            t_chat_a.id.as_str(),
+            t_ticket_linked.id.as_str(),
+            t_plan_linked.id.as_str()
+        ]
+    );
+
+    // 2. Authorized `ticketd terminal read` on own Chat and linked Plan.
+    let read_chat_a = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "read".into(), t_chat_a.id.clone()],
+        Some(chat_a.id.clone()),
+    )
+    .await;
+    assert!(
+        read_chat_a.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read_chat_a.stderr)
+    );
+    let page_chat_a: serde_json::Value = serde_json::from_slice(&read_chat_a.stdout).unwrap();
+    #[cfg(unix)]
+    assert_eq!(page_chat_a["title"], "npm run dev");
+    assert_eq!(page_chat_a["owner"]["kind"], "chat");
+    assert_eq!(page_chat_a["owner"]["id"], chat_a.id);
+    assert!(page_chat_a["lines"].as_array().unwrap().iter().any(|line| {
+        line.as_str()
+            .is_some_and(|s| s.contains("__CHAT_A_READY__"))
+    }));
+
+    let read_plan = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "read".into(), t_plan_linked.id.clone()],
+        Some(chat_a.id.clone()),
+    )
+    .await;
+    assert!(
+        read_plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read_plan.stderr)
+    );
+    let page_plan: serde_json::Value = serde_json::from_slice(&read_plan.stdout).unwrap();
+    assert_eq!(page_plan["owner"]["kind"], "plan");
+    assert!(page_plan["lines"].as_array().unwrap().iter().any(|line| {
+        line.as_str()
+            .is_some_and(|s| s.contains("__PLAN_VISIBLE__"))
+    }));
+
+    // 3. Paging across linked Ticket terminal with --offset and --limit.
+    let page1_out = run_cli(
+        db.clone(),
+        vec![
+            "terminal".into(),
+            "read".into(),
+            t_ticket_linked.id.clone(),
+            "--offset".into(),
+            "0".into(),
+            "--limit".into(),
+            "5".into(),
+        ],
+        Some(chat_a.id.clone()),
+    )
+    .await;
+    assert!(page1_out.status.success());
+    let page1: serde_json::Value = serde_json::from_slice(&page1_out.stdout).unwrap();
+    assert_eq!(page1["lines"].as_array().unwrap().len(), 5);
+    assert_eq!(page1["offset"], 0);
+    assert_eq!(page1["next_offset"], 5);
+    assert_eq!(page1["has_more"], true);
+
+    let page2_out = run_cli(
+        db.clone(),
+        vec![
+            "terminal".into(),
+            "read".into(),
+            t_ticket_linked.id.clone(),
+            "--offset".into(),
+            page1["next_offset"].as_u64().unwrap().to_string(),
+            "--limit".into(),
+            "5".into(),
+        ],
+        Some(chat_a.id.clone()),
+    )
+    .await;
+    assert!(page2_out.status.success());
+    let page2: serde_json::Value = serde_json::from_slice(&page2_out.stdout).unwrap();
+    assert_eq!(page2["offset"], 5);
+    assert_eq!(page2["lines"].as_array().unwrap().len(), 5);
+    assert_ne!(page1["lines"], page2["lines"]);
+
+    // 4. Refusals: different Chat in same folder, unlinked Ticket, unlinked Plan,
+    //    indirectly linked Plan child Ticket, and absent TICKETD_CHAT_ID.
+    for forbidden_id in [
+        &t_chat_b.id,
+        &t_ticket_unlinked.id,
+        &t_plan_unlinked.id,
+        &t_ticket_plan_child.id,
+    ] {
+        let denied = run_cli(
+            db.clone(),
+            vec!["terminal".into(), "read".into(), forbidden_id.clone()],
+            Some(chat_a.id.clone()),
+        )
+        .await;
+        assert_eq!(denied.status.code(), Some(1), "should deny {forbidden_id}");
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&denied.stdout),
+            String::from_utf8_lossy(&denied.stderr)
+        );
+        assert!(!combined.contains("__CHAT_B_SECRET__"));
+    }
+    let no_chat = run_cli(db.clone(), vec!["terminal".into(), "list".into()], None).await;
+    assert_eq!(no_chat.status.code(), Some(1));
+
+    // 5. Hide from agents removes from list and blocks direct read; show restores both.
+    registry.set_hidden_from_agents(&t_chat_a.id, true).unwrap();
+    let list_after_hide = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "list".into()],
+        Some(chat_a.id.clone()),
+    )
+    .await;
+    assert!(list_after_hide.status.success());
+    let hidden_ids: Vec<String> =
+        serde_json::from_slice::<serde_json::Value>(&list_after_hide.stdout)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect();
+    assert!(!hidden_ids.contains(&t_chat_a.id));
+
+    let read_hidden = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "read".into(), t_chat_a.id.clone()],
+        Some(chat_a.id.clone()),
+    )
+    .await;
+    assert_eq!(read_hidden.status.code(), Some(1));
+
+    registry
+        .set_hidden_from_agents(&t_chat_a.id, false)
+        .unwrap();
+    let read_restored = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "read".into(), t_chat_a.id.clone()],
+        Some(chat_a.id.clone()),
+    )
+    .await;
+    assert!(read_restored.status.success());
+
+    // 6. Immediate revocation after unlinking Ticket and Plan (live Workspace re-read!).
+    {
+        let mut ws = Workspace::open(&db).unwrap();
+        ws.cli_chat_unlink(
+            &chat_a.id,
+            None,
+            ticketd_core::ChatLinkTarget::Ticket(ticket_linked.id.clone()),
+        )
+        .unwrap();
+        ws.cli_chat_unlink(
+            &chat_a.id,
+            None,
+            ticketd_core::ChatLinkTarget::Plan(plan_linked.id.clone()),
+        )
+        .unwrap();
+    }
+    let list_after_unlink = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "list".into()],
+        Some(chat_a.id.clone()),
+    )
+    .await;
+    assert!(list_after_unlink.status.success());
+    let post_unlink_ids: Vec<String> =
+        serde_json::from_slice::<serde_json::Value>(&list_after_unlink.stdout)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect();
+    assert_eq!(post_unlink_ids, vec![t_chat_a.id.clone()]);
+
+    for revoked in [&t_ticket_linked.id, &t_plan_linked.id] {
+        let denied = run_cli(
+            db.clone(),
+            vec!["terminal".into(), "read".into(), revoked.clone()],
+            Some(chat_a.id.clone()),
+        )
+        .await;
+        assert_eq!(denied.status.code(), Some(1), "revoked {revoked} must fail");
+    }
+
+    // 7. Invalid bearer token is rejected at the IPC boundary.
+    let mut bad_meta: TerminalEndpointMetadata = read_endpoint_metadata(&endpoint_path).unwrap();
+    bad_meta.token = "0".repeat(64);
+    let chat_a_id_for_bad = chat_a.id.clone();
+    let bad_resp = tokio::task::spawn_blocking(move || {
+        send_request_to_endpoint(&bad_meta, &chat_a_id_for_bad, TerminalIpcAction::List).unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        bad_resp,
+        TerminalIpcResponse::Error { ref code, .. } if code == "unauthorized"
+    ));
+
+    // 8. Shutting down the IPC server cleans up metadata; CLI reports desktop not running.
+    ipc.shutdown();
+    assert!(!endpoint_path.exists());
+    let after_shutdown = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "list".into()],
+        Some(chat_a.id),
+    )
+    .await;
+    assert_eq!(after_shutdown.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&after_shutdown.stderr).contains("not running"),
+        "{}",
+        String::from_utf8_lossy(&after_shutdown.stderr)
+    );
+
+    registry.shutdown_all().await;
 }

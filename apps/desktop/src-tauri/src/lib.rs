@@ -588,17 +588,36 @@ pub fn run() -> Result<(), tauri::Error> {
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
             terminal::settings::start(app.handle());
             let terminal_app = app.handle().clone();
-            tauri::Manager::manage(
-                app,
-                std::sync::Arc::new(terminal::TerminalRegistry::new(
-                    std::sync::Arc::new(open_workspace),
-                    std::sync::Arc::new(move || {
-                        terminal::settings::current(&terminal_app)
-                            .default_folder
-                            .map(std::path::PathBuf::from)
-                    }),
-                )),
-            );
+            let terminal_registry = std::sync::Arc::new(terminal::TerminalRegistry::new(
+                std::sync::Arc::new(open_workspace),
+                std::sync::Arc::new(move || {
+                    terminal::settings::current(&terminal_app)
+                        .default_folder
+                        .map(std::path::PathBuf::from)
+                }),
+            ));
+            match ticketd_core::default_workspace_path() {
+                Ok(workspace_path) => {
+                    let tauri::async_runtime::RuntimeHandle::Tokio(runtime_handle) =
+                        tauri::async_runtime::handle();
+                    match terminal::TerminalIpcServer::start(
+                        &runtime_handle,
+                        &workspace_path,
+                        std::sync::Arc::clone(&terminal_registry),
+                    ) {
+                        Ok(server) => {
+                            tauri::Manager::manage(app, server);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not start terminal IPC server");
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not resolve workspace path for terminal IPC server");
+                }
+            }
+            tauri::Manager::manage(app, terminal_registry);
             quick_capture_prefs::start(app.handle());
             screen_capture::start(app.handle());
             quick_capture::start(app.handle());
