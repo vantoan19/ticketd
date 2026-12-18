@@ -2332,12 +2332,19 @@ test("every icon on the folded rail names itself in a tooltip", async () => {
   expect(screen.getByRole("tooltip", { name: "Files" })).toBeTruthy();
 });
 
+// An empty Inbox, so a visit there shows no Retry of its own.
+const emptyInbox = {
+  inbox_attention: () => ({ entries: [], reviews: [], reminders: [] }),
+  chat_list_attention: () => ({ active: [], archived: [] }),
+};
+
 test("switching projects after visiting Inbox drops the earlier project's bulk selection and failure alert", async () => {
   const projectA = { id: "pa", name: "Alpha", path: "/a", paths: ["/a"] };
   const projectB = { id: "pb", name: "Beta", path: "/b", paths: ["/b"] };
   const ticketA = bulkTicket(1, { project_id: "pa", title: "Alpha task" });
   const ticketB = bulkTicket(2, { project_id: "pb", title: "Beta task" });
   await renderBulk({
+    ...emptyInbox,
     list_projects: () => [projectA, projectB],
     find_tickets: (args: { filter?: { project?: string | null } }) =>
       args.filter?.project === "pb" ? [ticketB] : [ticketA],
@@ -2525,6 +2532,7 @@ test("leaving to Inbox drops an in-flight Select all matching read even after re
   const pendingReads: Array<() => void> = [];
 
   await renderBulk({
+    ...emptyInbox,
     find_tickets: (args: {
       filter?: { offset?: number };
       references?: string[];
