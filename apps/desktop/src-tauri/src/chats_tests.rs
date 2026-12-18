@@ -9342,7 +9342,7 @@ async fn confidence_two_decisions_stay_reachable() {
         user_deliveries(&after),
         f.submitted().len()
     );
-    assert_eq!(waiting(), [other.clone()]);
+    assert_eq!(waiting(), std::slice::from_ref(&other));
     assert_eq!(f.submitted(), ["first", "one", "two"]);
     assert_eq!(reopened, Some(&other));
     assert!(

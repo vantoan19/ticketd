@@ -5286,7 +5286,7 @@ mod tests {
             note: None,
             attempts: vec![ChatSubmissionAttempt {
                 id: "a".to_owned(),
-                intent: ticketd_core::ChatSubmissionIntent::Steer,
+                intent: ChatSubmissionIntent::Steer,
                 delivery: ChatDelivery::Acknowledged,
                 turn_id: Some("t1".to_owned()),
                 detail: None,
