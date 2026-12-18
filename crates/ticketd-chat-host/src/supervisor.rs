@@ -4086,7 +4086,10 @@ impl Supervisor {
             return;
         }
         // Only a written steer with no answer stays open; every other outcome settles it.
-        if !(current && matches!(outcome, DispatchOutcome::Written)) {
+        // A lost-contact result is settled below, where it can name the steer.
+        if !(current && matches!(outcome, DispatchOutcome::Written))
+            && !matches!(outcome, DispatchOutcome::UnknownAfterLoss)
+        {
             self.steers.remove(&attempt_id);
         }
         match outcome {
@@ -4153,10 +4156,20 @@ impl Supervisor {
             }
             DispatchOutcome::UnknownAfterLoss => {
                 let detail = "contact was lost before the harness replied".to_owned();
-                self.record(vec![ChatObservation::SubmissionUncertain {
-                    attempt_id,
-                    detail: Some(detail.clone()),
-                }]);
+                if dispatch.starts_turn {
+                    self.record(vec![ChatObservation::SubmissionUncertain {
+                        attempt_id,
+                        detail: Some(detail.clone()),
+                    }]);
+                } else if self.steers.contains_key(&attempt_id) {
+                    // One outcome and one notice for this steer, whichever loss signal
+                    // came first. A steer already settled (by the loss event, a receipt
+                    // or a stop) is not settled again.
+                    self.settle_unconfirmed_steers(
+                        "contact with the harness was lost",
+                        Some(&attempt_id),
+                    );
+                }
                 // The loss may have been seen first, with nothing else in flight: it
                 // was not a quiet end, since this input may have reached the harness.
                 if self.problem.is_none() {
