@@ -370,6 +370,98 @@ fn inbox_attention_matches_multi_read_parity_across_37_260_and_1040_entries() {
 }
 
 #[test]
+fn inbox_attention_matches_visible_history_after_synced_status_change() {
+    let set_latest_status_time = |path: std::path::PathBuf, ts: &str| {
+        let db = rusqlite::Connection::open(path).unwrap();
+        db.execute(
+            "UPDATE ticket_history SET timestamp = ?1
+              WHERE number = (SELECT MAX(number) FROM ticket_history WHERE kind = 'status')",
+            [ts],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE record_origins SET created_at = ?1
+              WHERE id = (SELECT origin_id FROM ticket_history WHERE number = (SELECT MAX(number) FROM ticket_history WHERE kind = 'status'))
+                AND kind = 'status'",
+            [ts],
+        )
+        .unwrap();
+    };
+
+    let mut devices = crate::support::sync_desks::Devices::with_rollback_journal(&[
+        "sender.sqlite3",
+        "receiver.sqlite3",
+    ]);
+    let reference = devices.workspaces[0]
+        .create_ticket("Synced review")
+        .unwrap()
+        .reference;
+    devices.sync(0);
+    devices.sync(1);
+
+    devices.workspaces[1]
+        .set_following(&reference, true)
+        .unwrap();
+    agent_status(
+        &mut devices.workspaces[1],
+        &reference,
+        Status::InReview,
+        Some("agent"),
+    );
+    set_latest_status_time(
+        devices.desks.directory.path().join("receiver.sqlite3"),
+        "2026-01-01T00:00:00Z",
+    );
+    devices.sync(1);
+
+    devices.sync(0);
+    agent_status(&mut devices.workspaces[0], &reference, Status::Done, None);
+    set_latest_status_time(
+        devices.desks.directory.path().join("sender.sqlite3"),
+        "2026-01-02T00:00:00Z",
+    );
+    devices.sync(0);
+    devices.sync(1);
+
+    agent_status(
+        &mut devices.workspaces[0],
+        &reference,
+        Status::InReview,
+        None,
+    );
+    set_latest_status_time(
+        devices.desks.directory.path().join("sender.sqlite3"),
+        "2026-06-01T00:00:00Z",
+    );
+    devices.sync(0);
+    devices.sync(1);
+
+    let receiver = &devices.workspaces[1];
+    let public_latest = receiver
+        .ticket_history(&reference)
+        .unwrap()
+        .into_iter()
+        .rfind(|entry| entry.kind == "status")
+        .unwrap();
+    assert_eq!(public_latest.timestamp, "2026-06-01T00:00:00Z");
+    assert_eq!(public_latest.to_value, "In review");
+    assert!(public_latest.origin.is_some());
+
+    let attention = receiver.inbox_attention().unwrap();
+    let review = attention
+        .reviews
+        .iter()
+        .find(|state| state.reference == reference)
+        .unwrap();
+    assert_eq!(review.status, Status::InReview);
+    assert_eq!(review.latest_status_change.as_ref(), Some(&public_latest));
+    assert_eq!(
+        sorted_attention(attention),
+        sorted_attention(attention_the_old_way(receiver))
+    );
+}
+
+#[test]
 fn chat_summaries_are_the_listed_chats_with_the_chats_in_their_folder() {
     let Seeded {
         mut workspace,
