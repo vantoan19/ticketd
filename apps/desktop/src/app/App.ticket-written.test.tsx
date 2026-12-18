@@ -43,7 +43,9 @@ function serve() {
         const answer = [current];
         return held ? held.then(() => answer) : Promise.resolve(answer);
       }
-      if (command === "show_ticket") return current;
+      // Held with the List, so only the write report can show the open ticket.
+      if (command === "show_ticket")
+        return held ? held.then(() => current) : current;
       if (command === "change_ticket") {
         current = { ...current, status: args?.patch?.status ?? current.status };
         held = new Promise<void>((resolve) => {
@@ -65,11 +67,15 @@ const rowStatus = () =>
     .getByRole("button", { name: /Edit target/ })
     .getAttribute("data-status");
 
-test("a palette edit shows Done on the row while the next List read is held, and stays after it returns", async () => {
+test("a palette edit shows Done on the row and the matching Open Ticket while the next List read is held, and stays after it returns", async () => {
   vi.useFakeTimers();
   const server = serve();
   render(<App />);
   await turn();
+  // The same Ticket is open beside the List.
+  fireEvent.click(screen.getByRole("button", { name: /Edit target/ }));
+  await turn();
+  expect(screen.getByRole("button", { name: "Status: Todo" })).toBeTruthy();
   const row = screen.getByRole("button", { name: /Edit target/ });
   row.focus();
   fireEvent.keyDown(row, { key: "s" });
@@ -81,9 +87,11 @@ test("a palette edit shows Done on the row while the next List read is held, and
   for (let i = 0; i < 4; i += 1) await turn();
   expect(screen.getByText("Moved T-FV1 to Done")).toBeTruthy();
   expect(rowStatus()).toBe("Done");
+  expect(screen.getByRole("button", { name: "Status: Done" })).toBeTruthy();
   server.release();
   for (let i = 0; i < 4; i += 1) await turn();
   expect(rowStatus()).toBe("Done");
+  expect(screen.getByRole("button", { name: "Status: Done" })).toBeTruthy();
 });
 
 test("an Open Ticket edit shows Done on the row and the open ticket while the next List read is held, and stays after it returns", async () => {
