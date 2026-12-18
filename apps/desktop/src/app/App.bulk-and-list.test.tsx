@@ -383,7 +383,11 @@ async function settleTurns() {
 }
 
 /** The core's batch: stores the change and returns only the batch's rows. */
-function commit(stored: { reference: string }[], references: string[], to: object) {
+function commit(
+  stored: { reference: string }[],
+  references: string[],
+  to: object,
+) {
   const batch: unknown[] = [];
   stored.forEach((ticket, index) => {
     if (!references.includes(ticket.reference)) return;
@@ -430,60 +434,63 @@ test("a bulk status change shows every returned row before the List read answers
 test.each([
   ["the rows", false],
   ["the matching Open Ticket", true],
-])("a bulk tag change shows %s before the List read answers", async (_, opened) => {
-  const restoreToken = unchangedWorkspace();
-  const stored = [bulkTicket(1), bulkTicket(2), bulkTicket(3)];
-  const reads = heldListReads();
-  await renderBulk({
-    find_tickets: reads.answer(() => stored),
-    // A re-read of the Open Ticket is held too, so only the report can show the tag.
-    show_ticket: (args: { reference: string }) =>
-      reads.isHeld
-        ? new Promise(() => {})
-        : stored.find((ticket) => ticket.reference === args.reference),
-    search_tags: ["bug"],
-    ticket_tag_vocabulary: {
-      groups: [{ id: "type", name: "Type" }],
-      tags: [{ id: "bug", name: "bug", group_id: "type" }],
-      read_only: false,
-    },
-    bulk_change: (args: { references: string[]; change: unknown }) => {
-      reads.hold();
-      return commit(stored, args.references, { tags: ["bug"] });
-    },
-  });
-  const before = reads.lists;
-  if (opened) {
-    fireEvent.click(screen.getByRole("button", { name: /First/ }));
+])(
+  "a bulk tag change shows %s before the List read answers",
+  async (_, opened) => {
+    const restoreToken = unchangedWorkspace();
+    const stored = [bulkTicket(1), bulkTicket(2), bulkTicket(3)];
+    const reads = heldListReads();
+    await renderBulk({
+      find_tickets: reads.answer(() => stored),
+      // A re-read of the Open Ticket is held too, so only the report can show the tag.
+      show_ticket: (args: { reference: string }) =>
+        reads.isHeld
+          ? new Promise(() => {})
+          : stored.find((ticket) => ticket.reference === args.reference),
+      search_tags: ["bug"],
+      ticket_tag_vocabulary: {
+        groups: [{ id: "type", name: "Type" }],
+        tags: [{ id: "bug", name: "bug", group_id: "type" }],
+        read_only: false,
+      },
+      bulk_change: (args: { references: string[]; change: unknown }) => {
+        reads.hold();
+        return commit(stored, args.references, { tags: ["bug"] });
+      },
+    });
+    const before = reads.lists;
+    if (opened) {
+      fireEvent.click(screen.getByRole("button", { name: /First/ }));
+      await settleTurns();
+    }
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
+    openMenu("Tags of selected tickets");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add tag…" }));
     await settleTurns();
-  }
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ2" }));
-  openMenu("Tags of selected tickets");
-  fireEvent.click(screen.getByRole("menuitem", { name: "Add tag…" }));
-  await settleTurns();
-  const dialog = screen.getByRole("dialog", { name: "Add tag" });
-  fireEvent.click(within(dialog).getByRole("option", { name: "bug" }));
-  fireEvent.click(within(dialog).getByRole("button", { name: "Add tag" }));
-  await settleTurns();
-  expect(reads.lists - before).toBe(1);
-  if (opened) {
-    // The List narrows to a navigator beside the Open Ticket, which shows it.
-    expect(screen.getAllByText("bug").length).toBeGreaterThan(0);
-  } else {
-    const rowText = (name: RegExp) =>
-      screen.getByRole("button", { name }).closest("li")?.textContent;
-    expect(rowText(/First/)).toContain("bug");
-    expect(rowText(/Second/)).toContain("bug");
-    expect(rowText(/Third/)).not.toContain("bug");
-  }
-  await reads.release();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
-  });
-  expect(reads.lists - before).toBe(1);
-  restoreToken();
-});
+    const dialog = screen.getByRole("dialog", { name: "Add tag" });
+    fireEvent.click(within(dialog).getByRole("option", { name: "bug" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add tag" }));
+    await settleTurns();
+    expect(reads.lists - before).toBe(1);
+    if (opened) {
+      // The List narrows to a navigator beside the Open Ticket, which shows it.
+      expect(screen.getAllByText("bug").length).toBeGreaterThan(0);
+    } else {
+      const rowText = (name: RegExp) =>
+        screen.getByRole("button", { name }).closest("li")?.textContent;
+      expect(rowText(/First/)).toContain("bug");
+      expect(rowText(/Second/)).toContain("bug");
+      expect(rowText(/Third/)).not.toContain("bug");
+    }
+    await reads.release();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(reads.lists - before).toBe(1);
+    restoreToken();
+  },
+);
 
 test("a failed refresh after a bulk edit keeps the confirmed rows and offers Retry", async () => {
   const stored = [bulkTicket(1), bulkTicket(2)];

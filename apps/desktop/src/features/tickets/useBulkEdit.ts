@@ -99,8 +99,12 @@ export function useBulkEdit(
     const payload = change.kind === "status" ? change.status : change.change;
     const key = JSON.stringify([selection, change.kind, payload]);
     const retried = request.current?.key === key;
-    if (!retried) request.current = { key, id: crypto.randomUUID() };
-    const requestId = request.current.id;
+    const current =
+      request.current?.key === key
+        ? request.current
+        : { key, id: crypto.randomUUID() };
+    request.current = current;
+    const requestId = current.id;
     lastChange.current = change;
     setPending(true);
     setFailure(null);
