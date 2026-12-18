@@ -55,7 +55,15 @@ import {
   notifyOwnerTerminalsChanged,
   useOwnerTerminals,
 } from "@/features/tabs/terminal";
+import {
+  readPersistedTerminalTabs,
+  removePersistedTerminalTab,
+  restoreOwnerTerminals,
+  type TerminalRestoreClient,
+} from "@/features/tabs/terminal-restore";
 import { useTabsShortcuts } from "@/features/tabs/use-tabs-shortcuts";
+import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
+import { useBrowserClient } from "@/lib/api/browser";
 import { useTerminalClient, type MainObjectOwner } from "@/lib/api/terminal";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
@@ -111,6 +119,7 @@ import {
   type BackgroundTasks,
 } from "./background-task-context";
 import {
+  createChatBrowserTarget,
   createChatFileTabs,
   createChatTerminalTarget,
   focusChatFilePreview,
@@ -2084,6 +2093,7 @@ export function ChatDetail({
   const besideContext = useContext(BesideTicket) !== null;
   const beside = besideContext && !besideTicket;
   const terminalClient = useTerminalClient();
+  const browserClient = useBrowserClient();
   const terminalOwner = useMemo<MainObjectOwner>(
     () => ({ kind: "chat", id }),
     [id],
@@ -2092,6 +2102,70 @@ export function ChatDetail({
     terminalOwner,
     visible && !beside,
   );
+  const restoreClient = useMemo<TerminalRestoreClient>(
+    () => ({
+      list: (owner) => terminalClient.list(owner),
+      spawn: (request) =>
+        terminalClient.spawn(
+          request.owner,
+          {
+            folderOverride: request.folderOverride,
+            cols: request.cols,
+            rows: request.rows,
+          },
+          request.onEvent ?? (() => {}),
+        ),
+      setHidden: (terminalId, hidden) =>
+        terminalClient.setHidden(terminalId, hidden),
+    }),
+    [terminalClient],
+  );
+  const [settledRestoreId, setSettledRestoreId] = useState<string | null>(null);
+  const restoredChatIdRef = useRef<string | null>(null);
+  const hasPersistedTerminals =
+    !beside && readPersistedTerminalTabs(terminalOwner).length > 0;
+  const restoringTerminals = hasPersistedTerminals && settledRestoreId !== id;
+  useEffect(() => {
+    if (!hasPersistedTerminals) return;
+    if (restoredChatIdRef.current === id) return;
+    restoredChatIdRef.current = id;
+    const owner: MainObjectOwner = { kind: "chat", id };
+    let live = true;
+    void restoreOwnerTerminals(owner, { client: restoreClient })
+      .then((result) => {
+        if (!live) return;
+        tabs.restoreTerminals(
+          result.restored.map((entry) => ({
+            tabId: entry.tabId,
+            liveTerminalId: entry.terminal.id,
+            folder: entry.folder,
+            title: entry.title,
+            shellName: entry.terminal.shell_name,
+            hiddenFromAgents: entry.terminal.hidden_from_agents,
+          })),
+          result.dropped.map((entry) => entry.tabId),
+        );
+        notifyOwnerTerminalsChanged(owner);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) {
+          setSettledRestoreId(id);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [hasPersistedTerminals, id, restoreClient, tabs]);
+
+  const openBrowserTabForChat = useCallback(
+    (url: string) => {
+      tabs.open(createChatBrowserTarget({ url }), undefined, { keep: true });
+      mainTabs?.registry.setPanelOpen(true);
+    },
+    [mainTabs, tabs],
+  );
+
   const [composerBridge] = useState(createInspectorComposerBridge);
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
 
@@ -2112,6 +2186,7 @@ export function ChatDetail({
       const target = activeTerminal ?? lastTerminal;
       if (target) {
         tabs.select(target.key);
+        mainTabs?.registry.setPanelOpen(true);
         return;
       }
       tabs.open(
@@ -2119,6 +2194,7 @@ export function ChatDetail({
         undefined,
         { keep: true },
       );
+      mainTabs?.registry.setPanelOpen(true);
     },
     onNewTerminal: () => {
       tabs.open(
@@ -2126,6 +2202,7 @@ export function ChatDetail({
         undefined,
         { keep: true },
       );
+      mainTabs?.registry.setPanelOpen(true);
     },
     onCloseActiveTab: () => {
       const current = tabs.snapshot();
@@ -2137,11 +2214,16 @@ export function ChatDetail({
         return;
       }
       const closing = current.open.find((tab) => tab.key === activeKey);
-      if (closing?.kind === "terminal" && closing.terminalId) {
-        void terminalClient
-          .close(closing.terminalId)
-          .then(() => notifyOwnerTerminalsChanged(terminalOwner))
-          .catch(() => {});
+      if (closing?.kind === "terminal") {
+        removePersistedTerminalTab(terminalOwner, closing.tabId);
+        if (closing.terminalId) {
+          void terminalClient
+            .close(closing.terminalId)
+            .then(() => notifyOwnerTerminalsChanged(terminalOwner))
+            .catch(() => {});
+        }
+      } else if (closing?.kind === "browser") {
+        void browserClient.closeTab(closing.browserId).catch(() => {});
       }
       tabs.close(activeKey);
     },
@@ -3155,6 +3237,7 @@ export function ChatDetail({
             chat?.retention !== "trashed"
           }
           composerBridge={composerBridge.store}
+          restoringTerminals={restoringTerminals}
           newTabControl={mainTabs?.extensions.renderNewTabControl?.({
             owner: {
               kind: "chat",
@@ -3211,7 +3294,13 @@ export function ChatDetail({
       }
     >
       <BackgroundTasksContext value={taskContext}>
-        {body}
+        {!beside ? (
+          <WebLinkNavigationProvider onOpenInApp={openBrowserTabForChat}>
+            {body}
+          </WebLinkNavigationProvider>
+        ) : (
+          body
+        )}
       </BackgroundTasksContext>
     </div>
   );

@@ -2,6 +2,10 @@ import { createContext } from "react";
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
 import type { ChatAttachment } from "@/features/chats/client";
 import {
+  formatBrowserTabTitle,
+  type RestoredTerminalSyncEntry,
+} from "@/features/tabs/main-object-tabs";
+import {
   readMainObjectTabs,
   writeMainObjectTabs,
 } from "@/features/tabs/tabs-storage";
@@ -32,11 +36,37 @@ export type ChatFileTarget = { title: string } & (
       shellName?: string;
       hiddenFromAgents?: boolean;
     }
+  | {
+      kind: "browser";
+      browserId: string;
+      url: string;
+    }
 );
 
 export type ChatTerminalTab = Extract<ChatFileTab, { kind: "terminal" }>;
+export type ChatBrowserTab = Extract<ChatFileTab, { kind: "browser" }>;
 
 let nextFallbackTerminalTabId = 0;
+
+/** Creates a fresh kept Browser tab target for a Chat. */
+export function createChatBrowserTarget(options?: {
+  browserId?: string | undefined;
+  url?: string | undefined;
+  title?: string | undefined;
+}): Extract<ChatFileTarget, { kind: "browser" }> {
+  const browserId =
+    options?.browserId ??
+    (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `browser-${Date.now()}-${++nextFallbackTerminalTabId}`);
+  const url = options?.url?.trim() ?? "";
+  return {
+    kind: "browser",
+    browserId,
+    url,
+    title: options?.title?.trim() || formatBrowserTabTitle(url),
+  };
+}
 
 /** Creates a fresh kept terminal tab target for a Chat. */
 export function createChatTerminalTarget(options?: {
@@ -144,6 +174,8 @@ function fileIdentity(file: ChatFileTarget) {
       return JSON.stringify([file.kind, file.taskId]);
     case "terminal":
       return JSON.stringify([file.kind, file.tabId]);
+    case "browser":
+      return JSON.stringify([file.kind, file.browserId]);
   }
 }
 
@@ -292,6 +324,21 @@ function parseChatFileTarget(raw: unknown): ChatFileTarget | null {
         }),
       };
     }
+    case "browser": {
+      if (
+        typeof candidate.browserId !== "string" ||
+        candidate.browserId.length === 0 ||
+        typeof candidate.url !== "string"
+      ) {
+        return null;
+      }
+      return {
+        kind: "browser",
+        browserId: candidate.browserId,
+        url: candidate.url,
+        title,
+      };
+    }
     default:
       return null;
   }
@@ -407,7 +454,10 @@ function createTabStore(objectKey: string, storage?: Storage) {
         return reopen(open, key, files, true);
       }
 
-      const preview = !options?.keep;
+      const preview =
+        file.kind === "terminal" || file.kind === "browser"
+          ? false
+          : !options?.keep;
       const nextTab: ChatFileTab = { ...targetFile, key, preview };
       if (!preview) {
         return reopen([...state.open, nextTab], key, files, true);
@@ -465,6 +515,119 @@ function createTabStore(objectKey: string, storage?: Storage) {
       }
       const open = state.open.map((tab, i) => (i === index ? next : tab));
       publish({ ...state, open });
+    },
+    updateBrowser(
+      key: string,
+      patch: {
+        title?: string | undefined;
+        url?: string | undefined;
+      },
+    ) {
+      const index = state.open.findIndex(
+        (tab) => tab.key === key && tab.kind === "browser",
+      );
+      if (index === -1) return;
+      const current = state.open[index] as ChatBrowserTab;
+      const nextUrl = patch.url ?? current.url;
+      const nextTitle =
+        patch.title?.trim() ||
+        (patch.url !== undefined
+          ? formatBrowserTabTitle(patch.url)
+          : current.title);
+      if (nextUrl === current.url && nextTitle === current.title) {
+        return;
+      }
+      const next: ChatBrowserTab = {
+        ...current,
+        url: nextUrl,
+        title: nextTitle,
+      };
+      const open = state.open.map((tab, i) => (i === index ? next : tab));
+      publish({ ...state, open });
+    },
+    /**
+     * Syncs relaunch-restored terminal shells into this Chat's tab list
+     * without forcing the Tabs panel open when it was closed.
+     */
+    restoreTerminals(
+      entries: readonly RestoredTerminalSyncEntry[],
+      droppedTabIds: readonly string[] = [],
+    ) {
+      const dropped = new Set(droppedTabIds);
+      const byId = new Map(entries.map((entry) => [entry.tabId, entry]));
+      const seen = new Set<string>();
+      let changed = false;
+
+      const updated: ChatFileTab[] = [];
+      for (const tab of state.open) {
+        if (tab.kind === "terminal") {
+          if (dropped.has(tab.tabId)) {
+            changed = true;
+            continue;
+          }
+          const match = byId.get(tab.tabId);
+          if (match) {
+            seen.add(match.tabId);
+            const nextTab: ChatTerminalTab = {
+              ...tab,
+              terminalId: match.liveTerminalId,
+              folder: match.folder,
+              title: match.title,
+              ...(match.shellName !== undefined && {
+                shellName: match.shellName,
+              }),
+              ...(match.hiddenFromAgents !== undefined && {
+                hiddenFromAgents: match.hiddenFromAgents,
+              }),
+            };
+            if (
+              nextTab.terminalId !== tab.terminalId ||
+              nextTab.folder !== tab.folder ||
+              nextTab.title !== tab.title ||
+              nextTab.shellName !== tab.shellName ||
+              nextTab.hiddenFromAgents !== tab.hiddenFromAgents
+            ) {
+              changed = true;
+            }
+            updated.push(nextTab);
+            continue;
+          }
+        }
+        updated.push(tab);
+      }
+
+      for (const entry of entries) {
+        if (seen.has(entry.tabId)) continue;
+        const target: Extract<ChatFileTarget, { kind: "terminal" }> = {
+          kind: "terminal",
+          tabId: entry.tabId,
+          terminalId: entry.liveTerminalId,
+          folder: entry.folder,
+          title: entry.title,
+          ...(entry.shellName !== undefined && { shellName: entry.shellName }),
+          ...(entry.hiddenFromAgents !== undefined && {
+            hiddenFromAgents: entry.hiddenFromAgents,
+          }),
+        };
+        updated.push({
+          ...target,
+          key: chatFileKey(target),
+          preview: false,
+        });
+        changed = true;
+      }
+
+      if (!changed) return;
+      const active =
+        state.active && updated.some((tab) => tab.key === state.active)
+          ? state.active
+          : (updated[0]?.key ?? null);
+      publish({
+        ...state,
+        open: updated,
+        active,
+        messageFiles: messageFilesFor(active),
+      });
     },
     select(key: string | null) {
       if (key === null) {

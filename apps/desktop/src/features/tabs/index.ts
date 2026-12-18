@@ -24,9 +24,13 @@ export {
 } from "./tabs-storage";
 
 export {
+  createMainObjectBrowserTarget,
   createMainObjectTabsRegistry,
+  createMainObjectTerminalTarget,
+  formatBrowserTabTitle,
   mainObjectTabKey,
   parseMainObjectTabTarget,
+  type MainObjectBrowserTab,
   type MainObjectOwner,
   type MainObjectPanelSnapshot,
   type MainObjectRecordKind,
@@ -35,9 +39,16 @@ export {
   type MainObjectTabStore,
   type MainObjectTabTarget,
   type MainObjectTabsRegistry,
+  type MainObjectTerminalTab,
+  type RestoredTerminalSyncEntry,
 } from "./main-object-tabs";
 
 export { MainObjectTabsProvider } from "./MainObjectTabsProvider";
+export {
+  openMainObjectBrowserTab,
+  useMainObjectRuntimeExtensions,
+  type MainObjectRuntimeExtensionsOptions,
+} from "./MainObjectRuntimeExtensions";
 
 export {
   MainObjectAttachmentOpenerContext,

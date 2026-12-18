@@ -22,7 +22,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import {
-  browserClient,
+  useBrowserClient,
   useBrowserSupported,
   type BrowserBounds,
   type BrowserClient,
@@ -163,17 +163,20 @@ export function BrowserTabView({
   onOpenNewTab,
   onTabChange,
   onSignInWindowChange,
-  client = browserClient,
+  client: clientOverride,
   revealDownload,
   isWindows,
   scheduleFrame,
   cancelFrame,
 }: BrowserTabViewProps) {
+  const contextClient = useBrowserClient();
+  const client = clientOverride ?? contextClient;
   const detectedSupported = useBrowserSupported(
     client,
     browserSupported === undefined,
   );
   const supported = browserSupported ?? detectedSupported;
+  const hasInitialUrl = initialUrl.trim().length > 0;
 
   const hostRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -188,8 +191,8 @@ export function BrowserTabView({
   const [opened, setOpened] = useState(false);
   const [url, setUrl] = useState(initialUrl);
   const [draftUrl, setDraftUrl] = useState(initialUrl);
-  const [editingUrl, setEditingUrl] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [editingUrl, setEditingUrl] = useState(!hasInitialUrl);
+  const [loading, setLoading] = useState(hasInitialUrl);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
@@ -245,9 +248,22 @@ export function BrowserTabView({
     void client.setBounds(tabId, next).catch(() => {});
   }, [supported, client, tabId]);
 
-  // Open the native child webview once per tabId when supported.
+  // Open the native child webview once per tabId when supported and an initial URL is present.
   useEffect(() => {
     if (!supported) return;
+    if (!initialUrl.trim()) {
+      return () => {
+        const wasOpened = openedRef.current;
+        openedRef.current = false;
+        setOpened(false);
+        if (!wasOpened) return;
+        if (closeOnUnmount) {
+          void client.closeTab(tabId).catch(() => {});
+        } else {
+          void client.setVisible(tabId, false).catch(() => {});
+        }
+      };
+    }
     let cancelled = false;
     lastBoundsRef.current = null;
 
@@ -551,7 +567,22 @@ export function BrowserTabView({
       setLoadError(null);
       setLoading(true);
       try {
-        const info = await client.navigate(tabId, trimmed);
+        let info;
+        if (!openedRef.current) {
+          const bounds = readViewportBounds(viewportRef.current);
+          lastBoundsRef.current = bounds;
+          info = await client.openTab({
+            owner: { kind: ownerKind, id: ownerId },
+            tabId,
+            url: trimmed,
+            bounds,
+            visible: activeRef.current,
+          });
+          openedRef.current = true;
+          setOpened(true);
+        } else {
+          info = await client.navigate(tabId, trimmed);
+        }
         setUrl(info.url);
         setDraftUrl(info.url);
         setLoading(info.loading);
@@ -559,6 +590,7 @@ export function BrowserTabView({
         setCanGoForward(info.canGoForward);
         onTabChangeRef.current?.({
           url: info.url,
+          ...(info.title ? { title: info.title } : {}),
           loading: info.loading,
           canGoBack: info.canGoBack,
           canGoForward: info.canGoForward,
@@ -571,7 +603,7 @@ export function BrowserTabView({
         });
       }
     },
-    [client, tabId, url],
+    [client, ownerId, ownerKind, tabId, url],
   );
 
   const handleAddressSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -722,6 +754,7 @@ export function BrowserTabView({
               type="text"
               className="browser-url-input"
               aria-label="Address"
+              placeholder="Enter a web address…"
               value={draftUrl}
               spellCheck={false}
               autoComplete="off"
@@ -731,7 +764,9 @@ export function BrowserTabView({
               onKeyDown={handleAddressKeyDown}
               onBlur={() => {
                 setDraftUrl(url);
-                setEditingUrl(false);
+                if (url.trim()) {
+                  setEditingUrl(false);
+                }
               }}
             />
           ) : (
@@ -748,8 +783,14 @@ export function BrowserTabView({
                 setEditingUrl(true);
               }}
             >
-              <b className="browser-url-host">{host}</b>
-              {path && <span className="browser-url-path">{path}</span>}
+              {host ? (
+                <>
+                  <b className="browser-url-host">{host}</b>
+                  {path && <span className="browser-url-path">{path}</span>}
+                </>
+              ) : (
+                <span className="browser-url-path">Enter a web address…</span>
+              )}
             </button>
           )}
         </form>
