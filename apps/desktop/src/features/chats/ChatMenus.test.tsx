@@ -84,14 +84,30 @@ const rows = (name: string) =>
 function tabsFixture() {
   const store = createChatFileTabs().forChat("c1");
   act(() => {
-    store.open({ kind: "diff", path: "/repo/src/a.ts", title: "a.ts" });
-    store.open({ kind: "image", path: "pic.png", title: "pic.png" });
-    store.open({
-      kind: "output",
-      id: "o1",
-      title: "Build",
-      output: { command: "npm run build", text: "ok", wrap: true },
-    });
+    store.open(
+      { kind: "diff", path: "/repo/src/a.ts", title: "a.ts" },
+      undefined,
+      {
+        keep: true,
+      },
+    );
+    store.open(
+      { kind: "image", path: "pic.png", title: "pic.png" },
+      undefined,
+      {
+        keep: true,
+      },
+    );
+    store.open(
+      {
+        kind: "output",
+        id: "o1",
+        title: "Build",
+        output: { command: "npm run build", text: "ok", wrap: true },
+      },
+      undefined,
+      { keep: true },
+    );
   });
   render(
     withStatus(

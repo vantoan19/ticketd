@@ -179,3 +179,7 @@ ticketd organizes workable outcomes and their supporting context.
 **Workspace event**: Logged Workspace change (previous/current values and actor) that triggers Automations for local person or ticket-source changes (not incoming Workspace sync); distinct from Ticket history.
 
 **Destination / Place / Way back**: A sidebar entry (`Destination`), the session-scoped view state preserved when leaving it (`Place`), and the top-left control returning to the replaced Place by name (`Way back`).
+
+**Main object**: The primary record open in the detail workspace (a Chat, and in subsequent work a Ticket or Plan) that owns its header (`⋯`, `Details`, `Tabs`) and scopes a set of right-hand tabs.
+
+**Tabs panel**: The collapsible right-hand workspace panel toggled beside a Main object (`520px` default width, device-local width and per-object tab state never synced), holding preview and kept tabs—including one italic preview tab per Main object—and folding the Chat list to its rail while open.

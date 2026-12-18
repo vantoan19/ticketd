@@ -173,7 +173,7 @@ function InspectorSwitcher({
   );
 }
 
-function ReviewBatchBar({
+export function ReviewBatchBar({
   count,
   onClear,
   onSend,
@@ -390,7 +390,7 @@ export function ChatArtifactInspector({
     return entries;
   }, [activeTab, chat.background_tasks]);
 
-  const tabMode = modeOfTab(activeTab);
+  const tabMode = modeOfTab(activeTab ?? undefined);
   const ticketRef = besideTicket?.reference ?? null;
   const linkedTicket = chat.links.find(
     (link) => link.kind === "ticket" && link.reference === ticketRef,
@@ -460,17 +460,23 @@ export function ChatArtifactInspector({
   function switchMode(next: InspectMode) {
     updateSelectedMode(next);
     if (next === "ticket") return;
-    if (next === "changes" && modeOfTab(activeTab) !== "changes") {
+    if (next === "changes" && modeOfTab(activeTab ?? undefined) !== "changes") {
       const target =
         openTabs.find((tab) => tab.kind === "diff") ??
         changeCandidates[0]?.target;
       if (target) store.open(target);
-    } else if (next === "preview" && modeOfTab(activeTab) !== "preview") {
+    } else if (
+      next === "preview" &&
+      modeOfTab(activeTab ?? undefined) !== "preview"
+    ) {
       const target =
         openTabs.find((tab) => modeOfTab(tab) === "preview") ??
         previewCandidates[0]?.target;
       if (target) store.open(target);
-    } else if (next === "tasklog" && modeOfTab(activeTab) !== "tasklog") {
+    } else if (
+      next === "tasklog" &&
+      modeOfTab(activeTab ?? undefined) !== "tasklog"
+    ) {
       const target =
         openTabs.find((tab) => modeOfTab(tab) === "tasklog") ??
         taskCandidates[0]?.target;

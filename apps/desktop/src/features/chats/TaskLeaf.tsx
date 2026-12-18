@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { LoaderCircle, Square } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -9,7 +9,11 @@ import {
   KIND_WORDS,
 } from "@/features/chats/background-task-words";
 import { outcomeWord, taskClock } from "@/features/chats/activity-tree";
-import type { OpenChatFile } from "@/features/chats/chat-file-tabs";
+import {
+  ActiveChatTabContext,
+  chatFileKey,
+  type OpenChatFile,
+} from "@/features/chats/chat-file-tabs";
 import {
   describeFailure,
   type FailureDescription,
@@ -33,6 +37,13 @@ export function TaskLeaf({
   openFile: OpenChatFile;
 }) {
   const client = useChatClient();
+  const activeTabKey = useContext(ActiveChatTabContext);
+  const taskTarget = {
+    kind: "background-task" as const,
+    taskId: task.id,
+    title: task.title,
+  };
+  const isSelected = activeTabKey === chatFileKey(taskTarget);
   const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const running = task.state === "running";
@@ -56,14 +67,10 @@ export function TaskLeaf({
       className="rail-row"
       data-rail-settled={!running || undefined}
       aria-label={label}
+      aria-current={isSelected ? "true" : undefined}
       data-chat-tree-select="task"
       data-chat-task-id={task.id}
-      onClick={(event) =>
-        openFile(
-          { kind: "background-task", taskId: task.id, title: task.title },
-          event.currentTarget,
-        )
-      }
+      onClick={(event) => openFile(taskTarget, event.currentTarget)}
     >
       <span className="rail-row-icon" aria-hidden>
         {running && !persistent ? (

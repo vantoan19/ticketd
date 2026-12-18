@@ -300,46 +300,37 @@ test("S2: desktop Chat moves LinkedRecords into right-anchored .header-context-g
   );
   const heading = await screen.findByRole("heading", { name: "Calmer header" });
   const pane = heading.closest("section") as HTMLElement;
+  const layout = pane.closest(".chat-layout") as HTMLElement;
+  resize(layout, 1280);
   const header = pane.querySelector(".detail-header") as HTMLElement;
   const actions = header.querySelector(".detail-actions") as HTMLElement;
 
-  // Desktop (> 560px) omits the pinned LinkedRecords bar above transcript.
+  // Desktop (> 560px) omits the pinned LinkedRecords bar and branch/context trigger in the header.
   expect(pane.querySelector(".chat-linked")).toBeNull();
-
-  const ticketToggle = within(actions).getByRole("button", {
-    name: "Open T-UB692",
-  });
-  expect(ticketToggle.textContent).toContain("T-UB692");
-  expect(ticketToggle.getAttribute("aria-pressed")).toBe("false");
-
-  // The separate context trigger carries the extra-link count before Find.
-  const trigger = within(actions).getByRole("button", {
-    name: /Folder ticketd/,
-  });
-  expect(trigger.hasAttribute("data-header-context")).toBe(true);
-  expect(trigger.textContent).not.toContain("T-UB692");
-  expect(trigger.textContent).toContain("+1");
-  const findBtn = within(actions).getByRole("button", { name: "Find in Chat" });
+  expect(header.querySelector("[data-header-context]")).toBeNull();
   expect(
-    trigger.compareDocumentPosition(findBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+    within(actions).queryByRole("button", { name: "Find in Chat" }),
+  ).toBeNull();
 
-  fireEvent.click(trigger);
-  const popover = await screen.findByRole("dialog", { name: "Chat context" });
-  expect(
-    within(popover).getByRole("region", { name: "Folder" }).textContent,
-  ).toContain("feat/calmer-chat");
-  const linked = within(popover).getByRole("group", { name: "Linked records" });
+  fireEvent.click(within(actions).getByRole("button", { name: /^Details/ }));
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  const contextRegion = within(details).getByRole("region", {
+    name: "Context",
+  });
+  expect(contextRegion.textContent).toContain("feat/calmer-chat");
+  const linked = within(details).getByRole("group", { name: "Linked records" });
   expect(
     within(linked).getByRole("button", {
       name: "Open T-UB692 Stop dev build from migrating live workspace",
     }),
   ).toBeTruthy();
-  fireEvent.click(
-    within(linked).getByRole("button", {
-      name: "Remove the link to T-UB697 Audit CSS tokens",
-    }),
-  );
+  const t2Row = within(linked).getByRole("button", {
+    name: "Open T-UB697 Audit CSS tokens",
+  });
+  fireEvent.contextMenu(t2Row);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove link" }));
   expect(removeLink).toHaveBeenCalledWith("c1", { kind: "ticket", id: "t2" });
 });
 
@@ -407,17 +398,21 @@ test("T-UB711: LinkedRecords compact strip renders only when pane width <= 560px
   ).toBeTruthy();
   fireEvent.keyDown(popover, { key: "Escape" });
 
-  resize(layout, 720);
+  resize(layout, 740);
   expect(pane.querySelector(".chat-linked")).toBeNull();
+  expect(pane.querySelector("[data-header-context]")).toBeNull();
+  fireEvent.click(within(pane).getByRole("button", { name: /^Details/ }));
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
   expect(
-    within(pane).getByRole("button", { name: "Open T-UB692" }).textContent,
-  ).toContain("T-UB692");
-  expect(
-    (pane.querySelector("[data-header-context]") as HTMLElement).textContent,
-  ).toContain("+1");
+    within(details).getByRole("button", {
+      name: /Open T-UB692/,
+    }),
+  ).toBeTruthy();
 });
 
-test("ChatContext uses Layers icon for a linked Plan", async () => {
+test("Details > Context uses Layers icon for a linked Plan", async () => {
   const client = createMockChatClient({
     chats: [
       {
@@ -441,13 +436,19 @@ test("ChatContext uses Layers icon for a linked Plan", async () => {
   );
 
   fireEvent.click(await screen.findByRole("button", { name: /^Plan Chat/ }));
-  await screen.findByRole("heading", { name: "Plan Chat" });
-  const trigger = document.querySelector(
-    "[data-header-context]",
-  ) as HTMLElement;
-  expect(trigger.textContent).toContain("Release Q1");
-  expect(trigger.querySelector("svg.lucide-layers")).not.toBeNull();
-  expect(trigger.querySelector("svg.lucide-list-checks")).toBeNull();
+  const heading = await screen.findByRole("heading", { name: "Plan Chat" });
+  const layout = heading.closest(".chat-layout") as HTMLElement;
+  resize(layout, 1280);
+  fireEvent.click(screen.getByRole("button", { name: /^Details/ }));
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  const planRow = within(details).getByRole("button", {
+    name: "Open the Plan Release Q1",
+  });
+  expect(planRow.textContent).toContain("Release Q1");
+  expect(planRow.querySelector("svg.lucide-layers")).not.toBeNull();
+  expect(planRow.querySelector("svg.lucide-list-checks")).toBeNull();
 });
 
 test("Chat details toggle shows 6px corner attention dot when rail is hidden and attention is needed", async () => {
@@ -525,10 +526,10 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
   await screen.findByRole("heading", { name: "Needs attention" });
 
   const toggle = screen.getByRole("button", {
-    name: "Show Chat details, needs attention",
+    name: "Details, needs attention",
   });
   expect(toggle.hasAttribute("data-details-toggle")).toBe(true);
-  expect(toggle.getAttribute("data-size")).toBe("icon-sm");
+  expect(toggle.getAttribute("data-size")).toBe("compact");
   const dot = toggle.querySelector(
     '[data-slot="status-dot"][data-tone="attention"]',
   ) as HTMLElement | null;
@@ -539,7 +540,7 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
   fireEvent.keyDown(document.body, { key: "Tab" });
   act(() => toggle.focus());
   expect((await screen.findByRole("tooltip")).textContent).toBe(
-    "Show Chat details · Needs attention",
+    "Details · Needs attention",
   );
 
   fireEvent.click(toggle);
@@ -549,8 +550,9 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
     .closest("section")!
     .querySelector(".detail-header") as HTMLElement;
   const hideToggle = await within(header).findByRole("button", {
-    name: "Hide Chat details",
+    name: "Details",
   });
+  expect(hideToggle.getAttribute("aria-pressed")).toBe("true");
   expect(
     hideToggle.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
   ).toBeNull();
@@ -562,7 +564,7 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
     );
     await screen.findByRole("heading", { name: title });
     const attentionToggle = screen.getByRole("button", {
-      name: "Show Chat details, needs attention",
+      name: "Details, needs attention",
     });
     expect(
       attentionToggle.querySelector(
@@ -571,7 +573,7 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
     ).not.toBeNull();
   }
 
-  // When sub-agent count makes the toggle compact, the attention dot stays inline rather than corner-absolute.
+  // Sub-agent attention also shows the inline attention dot when Details is hidden.
   fireEvent.click(
     await screen.findByRole("button", { name: /^Failed sub-agent/ }),
   );
@@ -580,14 +582,16 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
     .getByRole("heading", { name: "Failed sub-agent" })
     .closest("section")!
     .querySelector(".detail-header") as HTMLElement;
-  fireEvent.click(
-    within(compactHeader).getByRole("button", { name: "Hide Chat details" }),
-  );
+  const openDetailsToggle = within(compactHeader).getByRole("button", {
+    name: "Details",
+  });
+  if (openDetailsToggle.getAttribute("aria-pressed") === "true") {
+    fireEvent.click(openDetailsToggle);
+  }
   const compactToggle = within(compactHeader).getByRole("button", {
-    name: "Show Chat details, needs attention",
+    name: /^Details, needs attention/,
   });
   expect(compactToggle.getAttribute("data-size")).toBe("compact");
-  expect(compactToggle.textContent).toBe("1");
   expect(
     compactToggle.querySelector(
       '[data-slot="status-dot"][data-tone="attention"]',
@@ -683,10 +687,12 @@ test("T-AX238: header Folder popover and Chat details Context rail render branch
     .closest("section") as HTMLElement;
   const layout = pane.closest(".chat-layout") as HTMLElement;
   resize(layout, 1280);
-  const showDetailsBtn = within(pane).queryByRole("button", {
-    name: /^Show Chat details/,
+  const showDetailsBtn = within(pane).getByRole("button", {
+    name: /^Details/,
   });
-  if (showDetailsBtn) fireEvent.click(showDetailsBtn);
+  if (showDetailsBtn.getAttribute("aria-pressed") !== "true") {
+    fireEvent.click(showDetailsBtn);
+  }
 
   const rail = await screen.findByRole(
     "complementary",
@@ -704,19 +710,7 @@ test("T-AX238: header Folder popover and Chat details Context rail render branch
   );
   const statsContainer = contextSection.querySelector(".chat-git-branch-stats");
   expect(statsContainer).not.toBeNull();
-
-  fireEvent.click(
-    pane.querySelector("[data-header-context]") as HTMLButtonElement,
-  );
-  const popover = await screen.findByRole(
-    "dialog",
-    { name: "Chat context" },
-    { timeout: 1500 },
-  );
-  const folderRegion = within(popover).getByRole("region", { name: "Folder" });
-  expect(within(folderRegion).getByText("↑2")).toBeTruthy();
-  expect(within(folderRegion).getByText("3 changed")).toBeTruthy();
-  fireEvent.keyDown(popover, { key: "Escape" });
+  expect(pane.querySelector("[data-header-context]")).toBeNull();
 
   // Non-git folder omits Git ahead/changed badges cleanly.
   fireEvent.click(screen.getByRole("button", { name: /^Plain folder chat/ }));
@@ -730,10 +724,12 @@ test("T-AX238: header Folder popover and Chat details Context rail render branch
     .closest("section") as HTMLElement;
   const plainLayout = plainPane.closest(".chat-layout") as HTMLElement;
   resize(plainLayout, 1280);
-  const plainToggle = within(plainPane).queryByRole("button", {
-    name: /^Show Chat details/,
+  const plainToggle = within(plainPane).getByRole("button", {
+    name: /^Details/,
   });
-  if (plainToggle) fireEvent.click(plainToggle);
+  if (plainToggle.getAttribute("aria-pressed") !== "true") {
+    fireEvent.click(plainToggle);
+  }
   const plainRail = await screen.findByRole(
     "complementary",
     { name: "Chat details" },

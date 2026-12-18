@@ -8,7 +8,9 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type Dispatch,
   type RefObject,
+  type SetStateAction,
 } from "react";
 import {
   ChevronDown,
@@ -88,6 +90,8 @@ import {
 } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
+  ActiveChatTabContext,
+  chatFileKey,
   focusChatFilePreview,
   modeOfTab,
   type ChatFileTabStore,
@@ -305,6 +309,9 @@ export function RightChatSidebar({
   onBackToDetails,
   onToggleMaximize,
   onCloseInspector,
+  detailsMode,
+  treeState,
+  onTreeStateChange,
 }: {
   id: string;
   snapshot: ChatSnapshot;
@@ -330,14 +337,61 @@ export function RightChatSidebar({
   onBackToDetails: () => void;
   onToggleMaximize: () => void;
   onCloseInspector: () => void;
+  detailsMode?: "column" | "popover" | undefined;
+  treeState?: AgentTreeState | undefined;
+  onTreeStateChange?: Dispatch<SetStateAction<AgentTreeState>> | undefined;
 }) {
   const { chat, items } = snapshot;
   const { status: gitStatus } = useChatGitStatus(chat);
   const {
     open: openTabs,
     active: activeTabKey,
+    panelOpen: tabsPanelOpen,
     selectionVersion,
   } = useSyncExternalStore(tabStore.subscribe, tabStore.snapshot);
+  const highlightedTabKey = tabsPanelOpen ? activeTabKey : null;
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open || detailsMode !== "popover") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        document.querySelector(
+          '[role="menu"], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"], [role="alertdialog"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      returnFocus.current?.focus({ preventScroll: true });
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (popoverRef.current?.contains(target)) return;
+      if (returnFocus.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest(
+          '[role="menu"], [data-radix-popper-content-wrapper], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"], [role="alertdialog"]',
+        )
+      ) {
+        return;
+      }
+      close();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [open, detailsMode, close, returnFocus]);
   const activeTab = useMemo(
     () =>
       activeTabKey
@@ -345,7 +399,7 @@ export function RightChatSidebar({
         : null,
     [activeTabKey, openTabs],
   );
-  const tabMode = modeOfTab(activeTab);
+  const tabMode = modeOfTab(activeTab ?? undefined);
   const ticketRef = besideTicket?.reference ?? null;
   const [trackedTabKey, setTrackedTabKey] = useState<string | null>(
     activeTab?.key ?? null,
@@ -387,11 +441,13 @@ export function RightChatSidebar({
       railScrollRef.current.scrollTop = saved;
     }
   }, [inspecting, open]);
-  const [tree, setTree] = useState<AgentTreeState>(() => ({
+  const [localTree, setLocalTree] = useState<AgentTreeState>(() => ({
     filter: "all",
     showEarlier: false,
     earlierTasks: new Set(),
   }));
+  const tree = treeState ?? localTree;
+  const setTree = onTreeStateChange ?? setLocalTree;
   const { files, attachments, images, links } = useMemo(
     () => conversationFiles(items),
     [items],
@@ -549,435 +605,458 @@ export function RightChatSidebar({
     };
   }, [plan]);
   const detailsContent = (
-    <div className="rail-details-view" hidden={inspecting}>
-      <div className="detail-header">
-        {drawerHost && !inspecting ? (
-          <SheetTitle
-            data-chat-sidebar-heading=""
-            ref={drawerTitle}
-            tabIndex={-1}
-          >
-            Chat details
-          </SheetTitle>
-        ) : (
-          <h2
-            id="chat-sidebar-heading"
-            data-chat-sidebar-heading=""
-            className="font-medium"
-            tabIndex={-1}
-          >
-            Chat details
-          </h2>
-        )}
-        <IconButton label="Hide Chat details" onClick={close}>
-          <X aria-hidden />
-        </IconButton>
-      </div>
+    <ActiveChatTabContext value={highlightedTabKey}>
       <div
-        ref={attachRailScroll}
-        className="rail-scroll"
-        data-chat-rail=""
-        onScroll={(event) => {
-          scrollPositionsRef.current.set("rail", event.currentTarget.scrollTop);
-        }}
+        className="rail-details-view"
+        hidden={detailsMode ? false : inspecting}
       >
-        {hasActivity && (
-          <SubAgentTree
-            chat={chat}
-            items={items}
-            branches={branches}
-            selected={selected}
-            select={select}
-            openFile={openPreview}
-            state={tree}
-            setState={setTree}
-          />
-        )}
-        {fileCount > 0 && (
-          <section className="rail-section" aria-label="Files">
-            <div className="rail-section-head">
-              <button
-                type="button"
-                className="rail-section-toggle"
-                aria-expanded={filesOpen}
-                aria-controls={filesListId}
-                onClick={() => setFilesOpen((current) => !current)}
-              >
-                <span>Files</span>
-                {filesOpen ? (
-                  <ChevronDown size={14} aria-hidden />
-                ) : (
-                  <ChevronRight size={14} aria-hidden />
+        <div className="detail-header">
+          {drawerHost && !inspecting && !detailsMode ? (
+            <SheetTitle
+              data-chat-sidebar-heading=""
+              ref={drawerTitle}
+              tabIndex={-1}
+            >
+              Chat details
+            </SheetTitle>
+          ) : (
+            <h2
+              id="chat-sidebar-heading"
+              data-chat-sidebar-heading=""
+              className="font-medium"
+              tabIndex={-1}
+            >
+              Chat details
+            </h2>
+          )}
+          <IconButton label="Hide Chat details" onClick={close}>
+            <X aria-hidden />
+          </IconButton>
+        </div>
+        <div
+          ref={attachRailScroll}
+          className="rail-scroll"
+          data-chat-rail=""
+          onScroll={(event) => {
+            scrollPositionsRef.current.set(
+              "rail",
+              event.currentTarget.scrollTop,
+            );
+          }}
+        >
+          {hasActivity && (
+            <SubAgentTree
+              chat={chat}
+              items={items}
+              branches={branches}
+              selected={selected}
+              select={select}
+              openFile={openPreview}
+              state={tree}
+              setState={setTree}
+            />
+          )}
+          {fileCount > 0 && (
+            <section className="rail-section" aria-label="Files">
+              <div className="rail-section-head">
+                <button
+                  type="button"
+                  className="rail-section-toggle"
+                  aria-expanded={filesOpen}
+                  aria-controls={filesListId}
+                  onClick={() => setFilesOpen((current) => !current)}
+                >
+                  <span>Files</span>
+                  {filesOpen ? (
+                    <ChevronDown size={14} aria-hidden />
+                  ) : (
+                    <ChevronRight size={14} aria-hidden />
+                  )}
+                </button>
+                <span className="rail-section-meta">{fileCount}</span>
+              </div>
+              {filesOpen && (
+                <ul id={filesListId} className="rail-list">
+                  {files.map(({ file, reportId }) => {
+                    const diffTarget: ChatFileTarget = {
+                      kind: "diff",
+                      path: file.open_path,
+                      title: file.path,
+                      ...(reportId && { toolId: reportId }),
+                    };
+                    const isActiveRow =
+                      highlightedTabKey === chatFileKey(diffTarget);
+                    const counts =
+                      file.added_lines != null && file.removed_lines != null
+                        ? fileCounts(file)
+                        : fileKind(file);
+                    return (
+                      <ContextMenuTarget
+                        key={file.open_path}
+                        label={`${file.path} actions`}
+                        ring="row"
+                        menu={() => (
+                          <ChangedFileRows
+                            relativePath={file.path}
+                            openPath={file.open_path}
+                            actions={menu}
+                            onOpenInTab={() => openPreview(diffTarget)}
+                          />
+                        )}
+                      >
+                        <li>
+                          <Tooltip content={file.path}>
+                            <button
+                              type="button"
+                              className="rail-row"
+                              aria-label={fileLabel(file, true)}
+                              aria-current={isActiveRow ? "true" : undefined}
+                              onClick={(event) => {
+                                openPreview(diffTarget, event.currentTarget);
+                              }}
+                            >
+                              <span
+                                className="rail-row-icon"
+                                aria-hidden="true"
+                              >
+                                <FileDiff aria-hidden />
+                              </span>
+                              <span className="rail-row-label truncate">
+                                {file.path.split(/[/\\]/).at(-1) || file.path}
+                              </span>
+                              {!file.confirmed ? (
+                                <span className="rail-row-meta">
+                                  Not confirmed
+                                </span>
+                              ) : (
+                                counts && (
+                                  <span className="rail-row-meta" data-mono="">
+                                    {counts}
+                                  </span>
+                                )
+                              )}
+                            </button>
+                          </Tooltip>
+                        </li>
+                      </ContextMenuTarget>
+                    );
+                  })}
+                  {attachments.map((file) => {
+                    const sentTarget: ChatFileTarget = {
+                      kind: "sent",
+                      title: file.name,
+                      file,
+                    };
+                    const isActiveRow =
+                      highlightedTabKey === chatFileKey(sentTarget);
+                    return (
+                      <li key={file.id}>
+                        <button
+                          type="button"
+                          className="rail-row"
+                          aria-current={isActiveRow ? "true" : undefined}
+                          onClick={(event) =>
+                            openPreview(sentTarget, event.currentTarget)
+                          }
+                        >
+                          <span className="rail-row-icon" aria-hidden="true">
+                            <File aria-hidden />
+                          </span>
+                          <span className="rail-row-label truncate">
+                            {file.name}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {images.map((file) => {
+                    const attTarget: ChatFileTarget = {
+                      kind: "attachment",
+                      title: file.display_name,
+                      target: { id: file.id, initial: file },
+                    };
+                    const isActiveRow =
+                      highlightedTabKey === chatFileKey(attTarget);
+                    return (
+                      <li key={file.id}>
+                        <button
+                          type="button"
+                          className="rail-row"
+                          aria-current={isActiveRow ? "true" : undefined}
+                          onClick={(event) =>
+                            openPreview(attTarget, event.currentTarget)
+                          }
+                        >
+                          <span className="rail-row-icon" aria-hidden="true">
+                            <Image aria-hidden />
+                          </span>
+                          <span className="rail-row-label truncate">
+                            {file.display_name}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {linkedFiles.map(([key, file]) => {
+                    const isActiveRow = highlightedTabKey === chatFileKey(file);
+                    return (
+                      <li key={key}>
+                        <button
+                          type="button"
+                          className="rail-row"
+                          aria-current={isActiveRow ? "true" : undefined}
+                          onClick={(event) =>
+                            openPreview(file, event.currentTarget)
+                          }
+                        >
+                          <span className="rail-row-icon" aria-hidden="true">
+                            {file.kind === "image" ? (
+                              <Image aria-hidden />
+                            ) : (
+                              <File aria-hidden />
+                            )}
+                          </span>
+                          <span className="rail-row-label truncate">
+                            {file.title}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+          {plan && hasPlan && planCounts && (
+            <section className="rail-section" aria-label="Plan">
+              <div className="rail-section-head">
+                <button
+                  type="button"
+                  className="rail-section-toggle"
+                  aria-expanded={isPlanOpen}
+                  aria-controls={planStepsId}
+                  onClick={() => setPlanOpen(!isPlanOpen)}
+                >
+                  <span>Plan</span>
+                  {isPlanOpen ? (
+                    <ChevronDown size={14} aria-hidden />
+                  ) : (
+                    <ChevronRight size={14} aria-hidden />
+                  )}
+                </button>
+                <span className="rail-section-meta">
+                  {planCounts.completed}/{planCounts.total}
+                </span>
+              </div>
+              <PlanSplitBar
+                name="Plan progress"
+                counts={planCounts.bar}
+                decorative
+                className="rail-plan-bar"
+              />
+              {isPlanOpen && (
+                <div id={planStepsId} className="rail-plan-steps">
+                  <PlanSteps steps={plan.steps} />
+                </div>
+              )}
+            </section>
+          )}
+          {hasContext && (
+            <section className="rail-section" aria-label="Context">
+              <div className="rail-section-head">
+                <button
+                  type="button"
+                  className="rail-section-toggle"
+                  aria-expanded={contextOpen}
+                  aria-controls={contextBodyId}
+                  onClick={() => setContextOpen((current) => !current)}
+                >
+                  <span>Context</span>
+                  {contextOpen ? (
+                    <ChevronDown size={14} aria-hidden />
+                  ) : (
+                    <ChevronRight size={14} aria-hidden />
+                  )}
+                </button>
+                {chat.context && (
+                  <span className="rail-section-meta">
+                    {tokens(chat.context.used)} / {tokens(chat.context.window)}
+                  </span>
                 )}
-              </button>
-              <span className="rail-section-meta">{fileCount}</span>
-            </div>
-            {filesOpen && (
-              <ul id={filesListId} className="rail-list">
-                {files.map(({ file, reportId }) => {
-                  const counts =
-                    file.added_lines != null && file.removed_lines != null
-                      ? fileCounts(file)
-                      : fileKind(file);
-                  return (
+              </div>
+              {contextOpen && (
+                <div id={contextBodyId} className="rail-list">
+                  {worker && (
+                    <WorkerContext branch={worker} harness={chat.harness} />
+                  )}
+                  {(chat.folder.path || chat.folder.name) && (
                     <ContextMenuTarget
-                      key={file.open_path}
-                      label={`${file.path} actions`}
+                      label={`${folderLabel(chat.folder)} folder actions`}
                       ring="row"
                       menu={() => (
-                        <ChangedFileRows
-                          relativePath={file.path}
-                          openPath={file.open_path}
+                        <FolderRows
+                          path={chat.folder.path}
+                          branch={
+                            chat.folder.branch?.name ??
+                            (gitStatus?.is_git_repo
+                              ? gitStatus.branch
+                              : undefined) ??
+                            undefined
+                          }
+                          missing={chat.folder.missing}
                           actions={menu}
-                          onOpenInTab={() =>
-                            openPreview({
-                              kind: "diff",
-                              path: file.open_path,
-                              title: file.path,
-                              toolId: reportId,
-                            })
+                          onManage={
+                            navigateSettings
+                              ? () => navigateSettings("files")
+                              : undefined
                           }
                         />
                       )}
                     >
-                      <li>
-                        <Tooltip content={file.path}>
+                      <div className="w-full">
+                        <Tooltip content={chat.folder.path}>
                           <button
                             type="button"
                             className="rail-row"
-                            aria-label={fileLabel(file, true)}
-                            onClick={(event) => {
-                              openPreview(
-                                {
-                                  kind: "diff",
-                                  path: file.open_path,
-                                  title: file.path,
-                                  toolId: reportId,
-                                },
-                                event.currentTarget,
-                              );
-                            }}
+                            aria-label={`${folderLabel(chat.folder)}, ${chat.folder.managed ? "Managed" : chat.folder.missing ? "Missing" : "Local"}, copy path`}
+                            onClick={() => void copy("Path", chat.folder.path)}
                           >
                             <span className="rail-row-icon" aria-hidden="true">
-                              <FileDiff aria-hidden />
+                              {chat.folder.missing ? (
+                                <FolderX aria-hidden />
+                              ) : chat.folder.project ? (
+                                <ProjectIcon project={chat.folder.project} />
+                              ) : (
+                                <Folder aria-hidden />
+                              )}
                             </span>
                             <span className="rail-row-label truncate">
-                              {file.path.split(/[/\\]/).at(-1) || file.path}
+                              {folderLabel(chat.folder)}
                             </span>
-                            {!file.confirmed ? (
-                              <span className="rail-row-meta">
-                                Not confirmed
-                              </span>
-                            ) : (
-                              counts && (
-                                <span className="rail-row-meta" data-mono="">
-                                  {counts}
-                                </span>
-                              )
-                            )}
+                            <span className="rail-row-meta">
+                              {copied
+                                ? "Copied"
+                                : chat.folder.managed
+                                  ? "Managed"
+                                  : chat.folder.missing
+                                    ? "Missing"
+                                    : "Local"}
+                            </span>
                           </button>
                         </Tooltip>
-                      </li>
+                      </div>
                     </ContextMenuTarget>
-                  );
-                })}
-                {attachments.map((file) => (
-                  <li key={file.id}>
-                    <button
-                      type="button"
-                      className="rail-row"
-                      onClick={(event) =>
-                        openPreview(
-                          { kind: "sent", title: file.name, file },
-                          event.currentTarget,
-                        )
-                      }
-                    >
+                  )}
+                  {(chat.folder.branch?.name ||
+                    (gitStatus?.is_git_repo && gitStatus.branch)) && (
+                    <div className="rail-row" data-static="">
                       <span className="rail-row-icon" aria-hidden="true">
-                        <File aria-hidden />
+                        <GitBranch aria-hidden />
                       </span>
                       <span className="rail-row-label truncate">
-                        {file.name}
+                        <bdo dir="ltr">
+                          {chat.folder.branch?.name ?? gitStatus?.branch}
+                        </bdo>
                       </span>
-                    </button>
-                  </li>
-                ))}
-                {images.map((file) => (
-                  <li key={file.id}>
-                    <button
-                      type="button"
-                      className="rail-row"
-                      onClick={(event) =>
-                        openPreview(
-                          {
-                            kind: "attachment",
-                            title: file.display_name,
-                            target: { id: file.id, initial: file },
-                          },
-                          event.currentTarget,
-                        )
-                      }
-                    >
-                      <span className="rail-row-icon" aria-hidden="true">
-                        <Image aria-hidden />
-                      </span>
-                      <span className="rail-row-label truncate">
-                        {file.display_name}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-                {linkedFiles.map(([key, file]) => (
-                  <li key={key}>
-                    <button
-                      type="button"
-                      className="rail-row"
-                      onClick={(event) =>
-                        openPreview(file, event.currentTarget)
-                      }
-                    >
-                      <span className="rail-row-icon" aria-hidden="true">
-                        {file.kind === "image" ? (
-                          <Image aria-hidden />
-                        ) : (
-                          <File aria-hidden />
-                        )}
-                      </span>
-                      <span className="rail-row-label truncate">
-                        {file.title}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-        {plan && hasPlan && planCounts && (
-          <section className="rail-section" aria-label="Plan">
-            <div className="rail-section-head">
-              <button
-                type="button"
-                className="rail-section-toggle"
-                aria-expanded={isPlanOpen}
-                aria-controls={planStepsId}
-                onClick={() => setPlanOpen(!isPlanOpen)}
-              >
-                <span>Plan</span>
-                {isPlanOpen ? (
-                  <ChevronDown size={14} aria-hidden />
-                ) : (
-                  <ChevronRight size={14} aria-hidden />
-                )}
-              </button>
-              <span className="rail-section-meta">
-                {planCounts.completed}/{planCounts.total}
-              </span>
-            </div>
-            <PlanSplitBar
-              name="Plan progress"
-              counts={planCounts.bar}
-              decorative
-              className="rail-plan-bar"
-            />
-            {isPlanOpen && (
-              <div id={planStepsId} className="rail-plan-steps">
-                <PlanSteps steps={plan.steps} />
-              </div>
-            )}
-          </section>
-        )}
-        {hasContext && (
-          <section className="rail-section" aria-label="Context">
-            <div className="rail-section-head">
-              <button
-                type="button"
-                className="rail-section-toggle"
-                aria-expanded={contextOpen}
-                aria-controls={contextBodyId}
-                onClick={() => setContextOpen((current) => !current)}
-              >
-                <span>Context</span>
-                {contextOpen ? (
-                  <ChevronDown size={14} aria-hidden />
-                ) : (
-                  <ChevronRight size={14} aria-hidden />
-                )}
-              </button>
-              {chat.context && (
-                <span className="rail-section-meta">
-                  {tokens(chat.context.used)} / {tokens(chat.context.window)}
-                </span>
-              )}
-            </div>
-            {contextOpen && (
-              <div id={contextBodyId} className="rail-list">
-                {worker && (
-                  <WorkerContext branch={worker} harness={chat.harness} />
-                )}
-                {(chat.folder.path || chat.folder.name) && (
-                  <ContextMenuTarget
-                    label={`${folderLabel(chat.folder)} folder actions`}
-                    ring="row"
-                    menu={() => (
-                      <FolderRows
-                        path={chat.folder.path}
-                        branch={
-                          chat.folder.branch?.name ??
-                          (gitStatus?.is_git_repo
-                            ? gitStatus.branch
-                            : undefined) ??
-                          undefined
-                        }
-                        missing={chat.folder.missing}
-                        actions={menu}
-                        onManage={
-                          navigateSettings
-                            ? () => navigateSettings("files")
-                            : undefined
-                        }
-                      />
-                    )}
-                  >
-                    <div className="w-full">
-                      <Tooltip content={chat.folder.path}>
-                        <button
-                          type="button"
-                          className="rail-row"
-                          aria-label={`${folderLabel(chat.folder)}, ${chat.folder.managed ? "Managed" : chat.folder.missing ? "Missing" : "Local"}, copy path`}
-                          onClick={() => void copy("Path", chat.folder.path)}
-                        >
-                          <span className="rail-row-icon" aria-hidden="true">
-                            {chat.folder.missing ? (
-                              <FolderX aria-hidden />
-                            ) : chat.folder.project ? (
-                              <ProjectIcon project={chat.folder.project} />
-                            ) : (
-                              <Folder aria-hidden />
+                      {(chat.folder.branch?.kind === "detached" ||
+                        (!chat.folder.branch && gitStatus?.detached)) && (
+                        <span className="rail-row-meta">Detached</span>
+                      )}
+                      {gitStatus?.is_git_repo &&
+                        (gitStatus.ahead > 0 ||
+                          gitStatus.behind > 0 ||
+                          gitStatus.dirty_count > 0) && (
+                          <span className="rail-row-meta chat-git-branch-stats">
+                            {gitStatus.ahead > 0 && (
+                              <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
+                            )}
+                            {gitStatus.behind > 0 && (
+                              <span className="git-inspect-meta">{`↓${gitStatus.behind}`}</span>
+                            )}
+                            {gitStatus.dirty_count > 0 && (
+                              <span className="chat-git-dirty">
+                                {`${gitStatus.dirty_count} changed`}
+                              </span>
                             )}
                           </span>
-                          <span className="rail-row-label truncate">
-                            {folderLabel(chat.folder)}
-                          </span>
-                          <span className="rail-row-meta">
-                            {copied
-                              ? "Copied"
-                              : chat.folder.managed
-                                ? "Managed"
-                                : chat.folder.missing
-                                  ? "Missing"
-                                  : "Local"}
-                          </span>
-                        </button>
-                      </Tooltip>
+                        )}
                     </div>
-                  </ContextMenuTarget>
-                )}
-                {(chat.folder.branch?.name ||
-                  (gitStatus?.is_git_repo && gitStatus.branch)) && (
-                  <div className="rail-row" data-static="">
-                    <span className="rail-row-icon" aria-hidden="true">
-                      <GitBranch aria-hidden />
-                    </span>
-                    <span className="rail-row-label truncate">
-                      <bdo dir="ltr">
-                        {chat.folder.branch?.name ?? gitStatus?.branch}
-                      </bdo>
-                    </span>
-                    {(chat.folder.branch?.kind === "detached" ||
-                      (!chat.folder.branch && gitStatus?.detached)) && (
-                      <span className="rail-row-meta">Detached</span>
-                    )}
-                    {gitStatus?.is_git_repo &&
-                      (gitStatus.ahead > 0 ||
-                        gitStatus.behind > 0 ||
-                        gitStatus.dirty_count > 0) && (
-                        <span className="rail-row-meta chat-git-branch-stats">
-                          {gitStatus.ahead > 0 && (
-                            <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
-                          )}
-                          {gitStatus.behind > 0 && (
-                            <span className="git-inspect-meta">{`↓${gitStatus.behind}`}</span>
-                          )}
-                          {gitStatus.dirty_count > 0 && (
-                            <span className="chat-git-dirty">
-                              {`${gitStatus.dirty_count} changed`}
-                            </span>
-                          )}
-                        </span>
-                      )}
-                  </div>
-                )}
-                {!!chat.links.length && (
-                  <div
-                    ref={contextLinks}
-                    role="group"
-                    aria-label="Linked records"
-                    className="rail-list"
-                  >
-                    {chat.links.map((record) => (
-                      <RailRecordRow
-                        key={`${record.kind}:${record.id}`}
-                        record={record}
-                        beside={besideRef}
-                        backLabel={`Back to ${chat.title}`}
-                        beforeOpenTicket={(reference) => {
-                          ticketOpener.current = { reference, beside: false };
-                          onTicketFromDetails?.();
-                        }}
-                        onRemove={
-                          chat.retention === "trashed"
-                            ? undefined
-                            : () => removeLink(record)
-                        }
-                      />
-                    ))}
-                  </div>
-                )}
-                {chat.workflow_guide && (
-                  <>
-                    <button
-                      ref={guideButton}
-                      type="button"
-                      className="rail-row"
-                      aria-label={`Instructions, ${chat.workflow_guide.title || "AGENTS.md"}`}
-                      disabled={!chat.workflow_guide.available || guide.loading}
-                      onClick={() => {
-                        if (chat.workflow_guide?.available) {
-                          void guide.openGuide(chat.workflow_guide.document_id);
-                        }
-                      }}
+                  )}
+                  {!!chat.links.length && (
+                    <div
+                      ref={contextLinks}
+                      role="group"
+                      aria-label="Linked records"
+                      className="rail-list"
                     >
-                      <span className="rail-row-icon" aria-hidden="true">
-                        <FileText aria-hidden />
-                      </span>
-                      <span className="rail-row-label truncate">
-                        Instructions
-                      </span>
-                      <span className="rail-row-meta" data-mono="">
-                        {chat.workflow_guide.title || "AGENTS.md"}
-                      </span>
-                    </button>
-                    {guide.failure && (
-                      <p role="alert" className="rail-tree-failure">
-                        {guide.failure}
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </section>
+                      {chat.links.map((record) => (
+                        <RailRecordRow
+                          key={`${record.kind}:${record.id}`}
+                          record={record}
+                          beside={besideRef}
+                          backLabel={`Back to ${chat.title}`}
+                          beforeOpenTicket={(reference) => {
+                            ticketOpener.current = { reference, beside: false };
+                            onTicketFromDetails?.();
+                          }}
+                          onRemove={
+                            chat.retention === "trashed"
+                              ? undefined
+                              : () => removeLink(record)
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {chat.workflow_guide && (
+                    <>
+                      <button
+                        ref={guideButton}
+                        type="button"
+                        className="rail-row"
+                        aria-label={`Instructions, ${chat.workflow_guide.title || "AGENTS.md"}`}
+                        disabled={
+                          !chat.workflow_guide.available || guide.loading
+                        }
+                        onClick={() => {
+                          if (chat.workflow_guide?.available) {
+                            void guide.openGuide(
+                              chat.workflow_guide.document_id,
+                            );
+                          }
+                        }}
+                      >
+                        <span className="rail-row-icon" aria-hidden="true">
+                          <FileText aria-hidden />
+                        </span>
+                        <span className="rail-row-label truncate">
+                          Instructions
+                        </span>
+                        <span className="rail-row-meta" data-mono="">
+                          {chat.workflow_guide.title || "AGENTS.md"}
+                        </span>
+                      </button>
+                      {guide.failure && (
+                        <p role="alert" className="rail-tree-failure">
+                          {guide.failure}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+        {guideEditor && (
+          <ChatGuideEditor
+            document={guideEditor}
+            onClose={() => setGuideEditor(null)}
+            resolveReturnFocus={() => guideButton.current}
+          />
         )}
       </div>
-      {guideEditor && (
-        <ChatGuideEditor
-          document={guideEditor}
-          onClose={() => setGuideEditor(null)}
-          resolveReturnFocus={() => guideButton.current}
-        />
-      )}
-    </div>
+    </ActiveChatTabContext>
   );
   // File and task tabs share a mounted reader, including unsaved line comments.
   const reviewingFile = inspecting && selectedMode !== "ticket";
@@ -1037,6 +1116,32 @@ export function RightChatSidebar({
       )}
     </>
   );
+  if (detailsMode === "popover") {
+    return open ? (
+      <div
+        id={id}
+        ref={popoverRef}
+        role="dialog"
+        aria-label="Details"
+        data-details-popover=""
+        className="chat-details-popover"
+      >
+        {detailsContent}
+      </div>
+    ) : null;
+  }
+  if (detailsMode === "column") {
+    return open ? (
+      <aside
+        id={id}
+        data-chat-sidebar="rail"
+        data-mode="details"
+        aria-label="Chat details"
+      >
+        {detailsContent}
+      </aside>
+    ) : null;
+  }
   return drawerHost && !reviewingFile ? (
     <Sheet
       open={open}

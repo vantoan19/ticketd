@@ -1,5 +1,12 @@
+import { createContext } from "react";
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
-import type { ChatAttachment } from "./client";
+import type { ChatAttachment } from "@/features/chats/client";
+import {
+  readMainObjectTabs,
+  writeMainObjectTabs,
+} from "@/features/tabs/tabs-storage";
+
+export const ActiveChatTabContext = createContext<string | null>(null);
 
 export type ChatOutput = { command: string; text: string; wrap: boolean };
 
@@ -19,48 +26,57 @@ export type ChatFileTarget = { title: string } & (
 );
 
 export type OpenChatFile = (
-  target: ChatFileTarget,
+  file: ChatFileTarget,
   opener?: HTMLElement,
   messageFiles?: readonly ChatFileTarget[],
+  options?: { keep?: boolean },
 ) => void;
 
 export function openFileLineTarget(
   path: string,
-  line: number,
-  open: OpenChatFile,
+  line: number | undefined,
+  open: OpenChatFile | undefined,
   opener?: HTMLElement,
 ) {
-  const title = path.split(/[/\\]/).at(-1) || path;
-  open({ kind: "diff", title, path, line }, opener);
+  if (!open) return;
+  const title = path.split(/[/\\]/).filter(Boolean).pop() ?? path;
+  open(
+    { kind: "diff", title, path, ...(line !== undefined && { line }) },
+    opener,
+  );
 }
 
-export type ChatFileTab = ChatFileTarget & { key: string };
+export type ChatFileTab = ChatFileTarget & {
+  key: string;
+  preview: boolean;
+};
 
 export type InspectMode = "changes" | "preview" | "ticket" | "tasklog";
 
-export function modeOfTab(
-  tab: ChatFileTab | null,
-): Exclude<InspectMode, "ticket"> | null {
-  if (!tab) return null;
-  if (tab.kind === "diff") return "changes";
-  if (tab.kind === "background-task" || tab.kind === "output") return "tasklog";
-  return "preview";
+export function modeOfTab(tab: ChatFileTarget | undefined): InspectMode {
+  if (!tab) return "changes";
+  if (tab.kind === "background-task") return "tasklog";
+  return tab.kind === "diff" ? "changes" : "preview";
 }
 
+/** Focuses a file preview region when present, or falls back to the panel itself. */
 export function focusChatFilePreview(panel: HTMLElement | null) {
   const reader = panel?.querySelector<HTMLElement>(".attachment-preview-stage");
   (reader ?? panel)?.focus({ preventScroll: true });
 }
 
-type Snapshot = {
+export type Snapshot = {
   open: readonly ChatFileTab[];
   active: string | null;
+  panelOpen: boolean;
   selectionVersion: number;
   messageFiles: readonly ChatFileTarget[];
 };
+
 const EMPTY: Snapshot = {
   open: [],
   active: null,
+  panelOpen: false,
   selectionVersion: 0,
   messageFiles: [],
 };
@@ -89,113 +105,306 @@ function fileIdentity(file: ChatFileTarget) {
   }
 }
 
-function createTabStore() {
-  let state = EMPTY;
+function stripTabFields(tab: ChatFileTab): ChatFileTarget {
+  const target: Record<string, unknown> = { ...tab };
+  delete target.key;
+  delete target.preview;
+  return target as ChatFileTarget;
+}
+
+function parsePreviewTarget(raw: unknown): PreviewTarget | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const candidate = raw as Record<string, unknown>;
+  if (typeof candidate.uri === "string" && candidate.uri.length > 0) {
+    return { uri: candidate.uri };
+  }
+  if (typeof candidate.id === "string" && candidate.id.length > 0) {
+    if (candidate.initial && typeof candidate.initial === "object") {
+      return {
+        id: candidate.id,
+        initial: candidate.initial as NonNullable<
+          Extract<PreviewTarget, { id: string }>["initial"]
+        >,
+      };
+    }
+    return { id: candidate.id };
+  }
+  return null;
+}
+
+function parseChatFileTarget(raw: unknown): ChatFileTarget | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const candidate = raw as Record<string, unknown>;
+  if (
+    typeof candidate.title !== "string" ||
+    typeof candidate.kind !== "string"
+  ) {
+    return null;
+  }
+  const title = candidate.title;
+  switch (candidate.kind) {
+    case "attachment": {
+      const target = parsePreviewTarget(candidate.target);
+      return target ? { kind: "attachment", title, target } : null;
+    }
+    case "sent": {
+      const file = candidate.file;
+      if (!file || typeof file !== "object" || Array.isArray(file)) return null;
+      const sent = file as Record<string, unknown>;
+      if (
+        typeof sent.id !== "string" ||
+        typeof sent.name !== "string" ||
+        typeof sent.media_type !== "string"
+      ) {
+        return null;
+      }
+      return {
+        kind: "sent",
+        title,
+        file: {
+          id: sent.id,
+          name: sent.name,
+          media_type: sent.media_type,
+        },
+      };
+    }
+    case "image": {
+      if (typeof candidate.path !== "string") return null;
+      return {
+        kind: "image",
+        title,
+        path: candidate.path,
+        ...(typeof candidate.src === "string" && { src: candidate.src }),
+      };
+    }
+    case "diff": {
+      if (typeof candidate.path !== "string") return null;
+      return {
+        kind: "diff",
+        title,
+        path: candidate.path,
+        ...(typeof candidate.toolId === "string" && {
+          toolId: candidate.toolId,
+        }),
+        ...(typeof candidate.line === "number" &&
+          Number.isFinite(candidate.line) && { line: candidate.line }),
+        ...(typeof candidate.jumpId === "number" &&
+          Number.isFinite(candidate.jumpId) && { jumpId: candidate.jumpId }),
+      };
+    }
+    case "output": {
+      const output = candidate.output;
+      if (
+        typeof candidate.id !== "string" ||
+        !output ||
+        typeof output !== "object" ||
+        Array.isArray(output)
+      ) {
+        return null;
+      }
+      const out = output as Record<string, unknown>;
+      if (
+        typeof out.command !== "string" ||
+        typeof out.text !== "string" ||
+        typeof out.wrap !== "boolean"
+      ) {
+        return null;
+      }
+      return {
+        kind: "output",
+        title,
+        id: candidate.id,
+        output: { command: out.command, text: out.text, wrap: out.wrap },
+        ...(typeof candidate.toolId === "string" && {
+          toolId: candidate.toolId,
+        }),
+      };
+    }
+    case "background-task": {
+      if (typeof candidate.taskId !== "string") return null;
+      return { kind: "background-task", title, taskId: candidate.taskId };
+    }
+    default:
+      return null;
+  }
+}
+
+function hydrateChatState(
+  objectKey: string,
+  storage: Storage | undefined,
+): Snapshot {
+  const restored = readMainObjectTabs(
+    objectKey,
+    parseChatFileTarget,
+    chatFileKey,
+    storage,
+  );
+  if (!restored) return EMPTY;
+  return {
+    open: restored.tabs.map((entry) => ({
+      ...entry.target,
+      key: entry.key,
+      preview: entry.preview,
+    })),
+    active: restored.active,
+    panelOpen: restored.open,
+    selectionVersion: 0,
+    messageFiles: [],
+  };
+}
+
+function createTabStore(objectKey: string, storage?: Storage) {
+  let state = hydrateChatState(objectKey, storage);
   let nextJump = 0;
+  for (const tab of state.open) {
+    if (tab.kind === "diff" && tab.jumpId && tab.jumpId > nextJump) {
+      nextJump = tab.jumpId;
+    }
+  }
+  const messageFilesByKey = new Map<string, readonly ChatFileTarget[]>();
   const listeners = new Set<() => void>();
+
+  function persist(next: Snapshot) {
+    writeMainObjectTabs(
+      objectKey,
+      {
+        open: next.panelOpen,
+        active: next.active,
+        tabs: next.open.map((tab) => ({
+          key: tab.key,
+          preview: tab.preview,
+          target: stripTabFields(tab),
+        })),
+      },
+      storage,
+    );
+  }
+
   function publish(next: Snapshot) {
     state = next;
+    persist(next);
     for (const notify of listeners) notify();
   }
+
+  function messageFilesFor(active: string | null) {
+    return active ? (messageFilesByKey.get(active) ?? EMPTY.messageFiles) : [];
+  }
+
   function reopen(
     open: readonly ChatFileTab[],
-    active: string,
+    active: string | null,
     messageFiles: readonly ChatFileTarget[],
+    panelOpen = true,
   ) {
     publish({
       open,
       active,
+      panelOpen,
       selectionVersion: state.selectionVersion + 1,
       messageFiles,
     });
-    return active;
   }
-  function messageFilesFor(active: string | null) {
-    if (!active) return EMPTY.messageFiles;
-    if (active === state.active) return state.messageFiles;
-    return state.messageFiles.some(
-      (candidate) => chatFileKey(candidate) === active,
-    )
-      ? state.messageFiles
-      : EMPTY.messageFiles;
-  }
+
   return {
     snapshot: () => state,
-    subscribe(notify: () => void) {
+    subscribe: (notify: () => void) => {
       listeners.add(notify);
       return () => {
         listeners.delete(notify);
       };
     },
-    open(file: ChatFileTarget, messageFiles = state.messageFiles) {
+    open(
+      file: ChatFileTarget,
+      messageFiles = state.messageFiles,
+      options?: { keep?: boolean },
+    ) {
       const key = chatFileKey(file);
-      const files = messageFiles.some(
-        (candidate) => chatFileKey(candidate) === key,
-      )
-        ? messageFiles
-        : EMPTY.messageFiles;
-      const existing = state.open.find((tab) => tab.key === key);
-      if (file.kind === "diff") {
-        const jumpId = file.line !== undefined ? ++nextJump : undefined;
-        const nextTab: ChatFileTab = {
-          ...file,
+      const files = messageFiles.length > 0 ? messageFiles : [file];
+      messageFilesByKey.set(key, files);
+      const targetFile: ChatFileTarget =
+        file.kind === "diff" && file.line !== undefined
+          ? { ...file, jumpId: ++nextJump }
+          : file;
+      const existingIndex = state.open.findIndex((tab) => tab.key === key);
+      if (existingIndex >= 0) {
+        const existing = state.open[existingIndex]!;
+        const updatedTab: ChatFileTab = {
+          ...targetFile,
           key,
-          ...(jumpId !== undefined && { jumpId }),
+          preview: options?.keep ? false : existing.preview,
         };
-        if (!existing) return reopen([...state.open, nextTab], key, files);
-        const existingLine =
-          existing.kind === "diff" ? existing.line : undefined;
-        if (
-          file.line === undefined &&
-          existingLine === undefined &&
-          state.active === key
-        ) {
-          return reopen(state.open, key, files);
-        }
-        const open = state.open.map((tab) => {
-          if (tab.key !== key || tab.kind !== "diff") return tab;
-          if (file.line === undefined) {
-            const { line: _line, jumpId: _jumpId, ...rest } = tab;
-            void _line;
-            void _jumpId;
-            return { ...rest, title: file.title };
-          }
-          return {
-            ...tab,
-            title: file.title,
-            line: file.line,
-            ...(jumpId !== undefined && { jumpId }),
-          };
-        });
-        return reopen(open, key, files);
+        const open = state.open.map((tab, index) =>
+          index === existingIndex ? updatedTab : tab,
+        );
+        return reopen(open, key, files, true);
       }
-      if (state.active === key) return reopen(state.open, key, files);
-      const open = existing ? state.open : [...state.open, { ...file, key }];
-      return reopen(open, key, files);
+
+      const preview = !options?.keep;
+      const nextTab: ChatFileTab = { ...targetFile, key, preview };
+      if (!preview) {
+        return reopen([...state.open, nextTab], key, files, true);
+      }
+      const previewIndex = state.open.findIndex((tab) => tab.preview);
+      if (previewIndex >= 0) {
+        const open = state.open.map((tab, index) =>
+          index === previewIndex ? nextTab : tab,
+        );
+        return reopen(open, key, files, true);
+      }
+      return reopen([...state.open, nextTab], key, files, true);
+    },
+    keep(key: string) {
+      const target = state.open.find((tab) => tab.key === key);
+      if (!target || !target.preview) return;
+      const open = state.open.map((tab) =>
+        tab.key === key ? { ...tab, preview: false } : tab,
+      );
+      publish({ ...state, open });
     },
     select(key: string | null) {
-      if (
-        state.active !== key &&
-        (key === null || state.open.some((tab) => tab.key === key))
-      )
+      if (key === null) {
+        if (state.active === null) return;
         publish({
           ...state,
-          active: key,
-          ...(key === null && { messageFiles: [] }),
+          active: null,
+          selectionVersion: state.selectionVersion + 1,
+          messageFiles: EMPTY.messageFiles,
         });
+        return;
+      }
+      if (!state.open.some((tab) => tab.key === key)) return;
+      publish({
+        ...state,
+        active: key,
+        panelOpen: true,
+        selectionVersion: state.selectionVersion + 1,
+        messageFiles: messageFilesFor(key),
+      });
+    },
+    setPanelOpen(panelOpen: boolean) {
+      if (state.panelOpen === panelOpen) return;
+      publish({ ...state, panelOpen });
+    },
+    togglePanel() {
+      publish({ ...state, panelOpen: !state.panelOpen });
     },
     close(key: string) {
+      const index = state.open.findIndex((tab) => tab.key === key);
+      if (index === -1) return;
       const open = state.open.filter((tab) => tab.key !== key);
-      if (open.length !== state.open.length)
-        publish({
-          open,
-          active: state.active === key ? null : state.active,
-          selectionVersion: state.selectionVersion,
-          messageFiles:
-            state.active === key ? EMPTY.messageFiles : state.messageFiles,
-        });
+      const active =
+        state.active === key
+          ? (open[index]?.key ?? open[index - 1]?.key ?? null)
+          : state.active;
+      publish({
+        open,
+        active,
+        panelOpen: state.panelOpen,
+        selectionVersion: state.selectionVersion,
+        messageFiles: messageFilesFor(active),
+      });
     },
-    /** Keeps only `key` (every file tab when `key` is null: the Main Chat tab's menu). */
+    /** Keeps only `key` (or closes every file tab when `key` is null). */
     closeOthers(key: string | null) {
       const open = state.open.filter((tab) => tab.key === key);
       if (open.length === state.open.length) return;
@@ -206,11 +415,12 @@ function createTabStore() {
       publish({
         open,
         active,
+        panelOpen: state.panelOpen,
         selectionVersion: state.selectionVersion,
         messageFiles: messageFilesFor(active),
       });
     },
-    /** Closes the tabs after `key` (every file tab when `key` is null). */
+    /** Closes tabs after `key` (or every file tab when `key` is null). */
     closeToRight(key: string | null) {
       const at =
         key === null ? -1 : state.open.findIndex((tab) => tab.key === key);
@@ -224,6 +434,7 @@ function createTabStore() {
       publish({
         open,
         active,
+        panelOpen: state.panelOpen,
         selectionVersion: state.selectionVersion,
         messageFiles: messageFilesFor(active),
       });
@@ -233,16 +444,17 @@ function createTabStore() {
 
 export type ChatFileTabStore = ReturnType<typeof createTabStore>;
 
-/** Tab state belongs to one window session and stays with the Chat ID. */
-export function createChatFileTabs() {
-  const chats = new Map<string, ChatFileTabStore>();
+/** Device-local tab state per Chat ID (never synced). */
+export function createChatFileTabs(options?: { storage?: Storage }) {
+  const byChat = new Map<string, ChatFileTabStore>();
   return {
-    forChat(id: string) {
-      const existing = chats.get(id);
-      if (existing) return existing;
-      const tabs = createTabStore();
-      chats.set(id, tabs);
-      return tabs;
+    forChat(chatId: string) {
+      let store = byChat.get(chatId);
+      if (!store) {
+        store = createTabStore(`chat:${chatId}`, options?.storage);
+        byChat.set(chatId, store);
+      }
+      return store;
     },
   };
 }
