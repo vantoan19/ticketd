@@ -41,8 +41,31 @@ enum CliCommand {
         #[command(subcommand)]
         command: ChatCommand,
     },
+    /// List and read desktop terminals scoped to the current Chat (read-only)
+    Terminal {
+        #[command(subcommand)]
+        command: TerminalCommand,
+    },
     #[command(flatten)]
     Workspace(Command),
+}
+
+#[derive(Subcommand)]
+enum TerminalCommand {
+    /// List visible desktop terminals for the current Chat and directly linked tickets and Plans
+    List,
+    /// Read a bounded page of plain-text output from an authorized desktop terminal
+    Read {
+        /// Terminal ID (see `ticketd terminal list`)
+        #[arg(value_name = "TERMINAL_ID", value_parser = non_blank_target)]
+        id: String,
+        /// Starting line offset (0-based; defaults to 0)
+        #[arg(long)]
+        offset: Option<u64>,
+        /// Maximum number of lines to return (1-500; defaults to 200)
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=500))]
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1820,6 +1843,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
             "project" => "The project ID (see `project list`)",
             "activity" => "The activity ID (see `activity list`)",
             "evidence" => "The evidence ID (see `evidence list`)",
+            "terminal" => "The terminal ID (see `terminal list`)",
             _ => "The ID",
         },
         "reference" => "The ticket reference, for example T-KQ12",
@@ -1980,6 +2004,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
+        CliCommand::Terminal { command } => return terminal_command(output, origin, command),
         CliCommand::Workspace(command) => command,
     };
     let command = match command {
@@ -3709,6 +3734,48 @@ fn chat_command(
             let id = require_chat_id(origin, "links")?;
             let result = open_workspace()?.cli_chat_links(id, origin.call_id.as_deref())?;
             writeln!(output, "{}", serde_json::to_string(&result)?)?;
+        }
+    }
+    Ok(())
+}
+
+fn terminal_command(
+    output: &mut impl Write,
+    origin: &Origin,
+    command: TerminalCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let subcommand = match &command {
+        TerminalCommand::List => "list",
+        TerminalCommand::Read { .. } => "read",
+    };
+    let chat_id = origin.chat_id.as_deref().ok_or_else(|| {
+        format!(
+            "run `ticketd terminal {subcommand}` from a ticketd Chat ({} is required)",
+            ticketd_core::CHAT_ID_VARIABLE
+        )
+    })?;
+    let workspace_path = match ticketd_core::test_workspace_env() {
+        Some(path) => path,
+        None => ticketd_core::default_workspace_path()?,
+    };
+    match command {
+        TerminalCommand::List => {
+            let terminals: Vec<output::TerminalListItem> =
+                ticketd_core::terminal_ipc::list_terminals(&workspace_path, chat_id)?
+                    .into_iter()
+                    .map(output::TerminalListItem::from)
+                    .collect();
+            writeln!(output, "{}", serde_json::to_string(&terminals)?)?;
+        }
+        TerminalCommand::Read { id, offset, limit } => {
+            let page = output::TerminalPage::from(ticketd_core::terminal_ipc::read_terminal(
+                &workspace_path,
+                chat_id,
+                &id,
+                offset,
+                limit,
+            )?);
+            writeln!(output, "{}", serde_json::to_string(&page)?)?;
         }
     }
     Ok(())

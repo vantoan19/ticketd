@@ -1940,7 +1940,13 @@ fn page(url: &str) -> String {
     rest.trim_end_matches('/').to_owned()
 }
 
-fn word_tool_step(action: ToolStep, base: &Step, folder: &str, home: Option<&str>) -> Step {
+fn word_tool_step(
+    action: ToolStep,
+    base: &Step,
+    folder: &str,
+    home: Option<&str>,
+    raw_output: Option<&str>,
+) -> Step {
     let mut step = base.clone();
     step.omitted_files = action.omitted_files.map(|omitted| OmittedFilesView {
         count: match omitted {
@@ -2055,7 +2061,7 @@ fn word_tool_step(action: ToolStep, base: &Step, folder: &str, home: Option<&str
         step.ticketd = command
             .ticketd_calls
             .as_deref()
-            .and_then(chat_ticketd::sentences);
+            .and_then(|calls| chat_ticketd::sentences_with_output(calls, raw_output));
         step.command = Some(command.display);
         step.description = action.description;
         step.folder = command
@@ -2165,7 +2171,7 @@ fn steps_while(
         },
     )
     .into_iter()
-    .map(|action| word_tool_step(action, &base, folder, home))
+    .map(|action| word_tool_step(action, &base, folder, home, tool.output.as_deref()))
     .collect()
 }
 
@@ -4021,6 +4027,121 @@ mod tests {
                 .is_none(),
             "an older record still parses without it"
         );
+    }
+
+    #[test]
+    fn terminal_read_and_list_steps_render_across_claude_codex_and_antigravity() {
+        let bin = "/Users/me/ticketd/target/debug/ticketd";
+        let list_cmd = format!("{bin} terminal list");
+        let read_cmd = format!("{bin} terminal read term-9 --offset 0 --limit 200");
+        let list_output = r#"[{"id":"term-9","title":"npm run dev","shell_name":"zsh","folder":"/work/limiter","status":{"kind":"running"},"owner":{"kind":"chat","id":"c1"}}]"#;
+        let read_output = r#"{"terminal_id":"term-9","title":"npm run dev","owner":{"kind":"chat","id":"c1"},"status":{"kind":"running"},"lines":["VITE v8 ready on :5173"],"offset":0,"next_offset":1,"total_lines":1,"truncated":false,"has_more":false}"#;
+
+        let harness_cases: [(&str, &str, String, String); 3] = [
+            (
+                "claude-code",
+                "Bash",
+                json!({ "command": list_cmd }).to_string(),
+                json!({ "command": read_cmd }).to_string(),
+            ),
+            (
+                "codex",
+                "commandExecution",
+                json!({ "type": "commandExecution", "command": list_cmd, "cwd": "/work/limiter", "exitCode": 0 }).to_string(),
+                json!({ "type": "commandExecution", "command": read_cmd, "cwd": "/work/limiter", "exitCode": 0 }).to_string(),
+            ),
+            (
+                "antigravity",
+                "run_command",
+                json!({
+                    "toolCallId": "call-list",
+                    "title": "Run command",
+                    "kind": "execute",
+                    "status": "completed",
+                    "rawInput": { "CommandLine": list_cmd, "Cwd": "/work/limiter" },
+                    "rawOutput": { "exit_code": 0 }
+                })
+                .to_string(),
+                json!({
+                    "toolCallId": "call-read",
+                    "title": "Run command",
+                    "kind": "execute",
+                    "status": "completed",
+                    "rawInput": { "CommandLine": read_cmd, "Cwd": "/work/limiter" },
+                    "rawOutput": { "exit_code": 0 }
+                })
+                .to_string(),
+            ),
+        ];
+
+        for (harness, tool_name, list_input, read_input) in harness_cases {
+            let mut chat_record = chat(None);
+            chat_record.harness = harness.to_owned();
+
+            let list_steps = steps(
+                &tool(
+                    tool_name,
+                    &list_input,
+                    ChatToolState::Completed,
+                    Some(list_output),
+                ),
+                harness,
+                &chat_record,
+                None,
+            );
+            assert_eq!(list_steps.len(), 1, "{harness} list");
+            let list_step = &list_steps[0];
+            assert_eq!(list_step.kind, "run");
+            assert_eq!(list_step.target, "ticketd terminal list");
+            assert_eq!(list_step.command.as_deref(), Some(list_cmd.as_str()));
+            assert_eq!(list_step.output.as_deref(), Some(list_output));
+            let list_calls = list_step.ticketd.as_ref().expect("list ticketd sentence");
+            assert_eq!(list_calls[0].verb, "list");
+            assert_eq!(list_calls[0].words[0].text, "terminals");
+
+            let read_steps = steps(
+                &tool(
+                    tool_name,
+                    &read_input,
+                    ChatToolState::Completed,
+                    Some(read_output),
+                ),
+                harness,
+                &chat_record,
+                None,
+            );
+            assert_eq!(read_steps.len(), 1, "{harness} read");
+            let read_step = &read_steps[0];
+            assert_eq!(read_step.kind, "run");
+            assert_eq!(
+                read_step.target,
+                "ticketd terminal read term-9 --offset 0 --limit 200"
+            );
+            assert_eq!(read_step.command.as_deref(), Some(read_cmd.as_str()));
+            assert!(
+                read_step
+                    .output
+                    .as_deref()
+                    .is_some_and(|out| out.contains("VITE v8 ready on :5173")),
+                "{harness}: expandable Step must carry the output read"
+            );
+            let read_calls = read_step.ticketd.as_ref().expect("read ticketd sentence");
+            assert_eq!(read_calls[0].verb, "read");
+            assert_eq!(read_calls[0].words[0].text, "the terminal");
+            assert_eq!(read_calls[0].words[1].text, "npm run dev");
+            assert!(read_calls[0].words[1].code);
+
+            // While running with no output yet, the Step falls back to the terminal ID.
+            let running_steps = steps(
+                &tool(tool_name, &read_input, ChatToolState::Running, None),
+                harness,
+                &chat_record,
+                None,
+            );
+            let running_calls = running_steps[0].ticketd.as_ref().expect("running sentence");
+            assert_eq!(running_calls[0].verb, "read");
+            assert_eq!(running_calls[0].words[1].text, "term-9");
+        }
     }
 
     #[test]
