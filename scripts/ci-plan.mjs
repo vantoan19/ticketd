@@ -32,6 +32,14 @@ const oneOf = (...names) => {
 // First match wins, so the specific rules come before the folders that contain them. The
 // change plan is recorded in ADR 0023 and the visual lane in ADR 0033.
 const rules = [
+  // Catalog builds and browser tests exercise the design guidance and its examples.
+  {
+    match: (p) =>
+      p === "DESIGN.md" ||
+      p.startsWith("docs/design/") ||
+      p.startsWith("skills/ticketd-ui/"),
+    ...FRONTEND,
+  },
   // Rust embeds these three frontend files at compile time (chat_view.rs, lib.rs).
   {
     match: oneOf(
@@ -45,10 +53,20 @@ const rules = [
   { match: startsWith("apps/chat-bridge-claude/"), ...ALL },
   // Frontend tests and the docs site read files here too (tauri.conf.json, icons/).
   { match: startsWith("apps/desktop/src-tauri/"), ...ALL },
+  // Rust tests compare the generated desktop bindings and wire fixtures.
+  { match: startsWith("apps/desktop/src/lib/api/bindings/"), ...ALL },
   // Every desktop change runs the browser check against the rendered app.
   { match: startsWith("apps/desktop/"), ...DESKTOP },
+  // The design system builds on the frontend lane, without the desktop shell.
+  { match: startsWith("apps/design-system/"), ...FRONTEND },
   // The website is an npm workspace; its tests and Pages check run in the frontend shards.
   { match: startsWith("apps/docs/"), ...FRONTEND },
+  // The desktop opener permission test reads the bundled Linear shortcut URL.
+  {
+    match: oneOf("crates/ticketd-source-linear/description.json"),
+    ...RUST,
+    frontend: true,
+  },
   { match: startsWith("crates/"), ...RUST },
   // skills/ticketd/SKILL.md is embedded by ticketd-core (agent_skills.rs).
   { match: startsWith("skills/"), ...RUST },

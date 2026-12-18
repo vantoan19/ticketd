@@ -12,7 +12,8 @@ use ticketd_core::source::{
 };
 use tokio::sync::watch;
 
-use crate::{SourceFailure, SourceRegistry, open_workspace, source_task};
+use crate::open_workspace;
+use crate::source_commands::{SourceFailure, SourceRegistry, source_task};
 
 #[derive(Clone, Default)]
 pub(crate) struct GithubReadinessChecks(
@@ -206,3 +207,14 @@ pub(crate) fn cancel_github_sign_in(
     }
     Ok(())
 }
+
+command_family![
+    get_github_integration,
+    get_github_host_readiness,
+    preview_github_repository,
+    save_github_repository,
+    remove_github_repository,
+    set_github_project_login,
+    start_github_sign_in,
+    cancel_github_sign_in,
+];

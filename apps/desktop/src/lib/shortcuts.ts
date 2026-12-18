@@ -19,6 +19,7 @@ export const SHORTCUT_SCOPES = [
   "Lists",
   "Ticket",
   "Plans",
+  "Graphs",
   "Chat",
   "Dialogs and menus",
 ] as const;
@@ -55,6 +56,8 @@ export const SCOPE_CAPTIONS: Record<ShortcutScope, string> = {
     "In ticket lists and boards, the Inbox, Files and Documents. A list is one stop for Tab.",
   Ticket: "On the open ticket, or the focused one in a list or board.",
   Plans: "On a Plan or the Plans page, as noted.",
+  Graphs:
+    "In a graph canvas (dependencies, connections, Documents), while it has focus. ⌘+ and ⌘− stay the app’s zoom.",
   Chat: "In a Chat's message box and its requests.",
   "Dialogs and menus": "In any dialog, menu or sheet.",
 };
@@ -76,6 +79,20 @@ export const SHORTCUTS = [
     keys: [["Mod", "-"]],
     scope: "Everywhere",
     label: "Zoom out",
+  },
+  {
+    id: "graph-zoom-in",
+    keys: [["+"], ["Shift", "+"], ["="]],
+    shown: [["+"]],
+    scope: "Graphs",
+    label: "Zoom the graph in",
+  },
+  {
+    id: "graph-zoom-out",
+    keys: [["-"]],
+    shown: [["−"]],
+    scope: "Graphs",
+    label: "Zoom the graph out",
   },
   {
     id: "page-zoom-reset",

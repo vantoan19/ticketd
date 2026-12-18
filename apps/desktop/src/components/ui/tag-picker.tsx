@@ -67,7 +67,7 @@ export function TagPicker({
           variant="outline"
           size={size === "field" ? "default" : "sm"}
           disabled={disabled}
-          aria-label={`${label}: ${values.length ? values.join(", ") : "none"}`}
+          aria-label={`${label}: ${values.length ? values.join(", ") : placeholder}`}
         >
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {values.length ? (

@@ -189,6 +189,52 @@ fn a_future_event_kind_does_not_hide_known_conversation_entries() {
 }
 
 #[test]
+fn a_conversation_hold_is_visible_after_successfully_refreshing_issues() {
+    use crate::{
+        Workspace,
+        source::{FailureScope, RefreshOptions, SourceHealth},
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/source-extension");
+    registry.link(&fixture).unwrap();
+    let engine = registry.engine().unwrap();
+    let mut workspace = Workspace::open(scratch.path().join("workspace.sqlite3")).unwrap();
+    workspace
+        .add_source_connection(
+            &engine,
+            "scripted",
+            None,
+            None,
+            &configuration("rate_limited_conversation"),
+        )
+        .unwrap();
+    let report = workspace
+        .refresh_sources(
+            &engine,
+            &RefreshOptions {
+                ticket: None,
+                now: Some("2026-02-01T00:00:00Z".into()),
+            },
+        )
+        .unwrap();
+    assert!(!report.imported.is_empty());
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].scope, FailureScope::Conversation);
+    assert_eq!(report.failures[0].code, "rate_limited");
+
+    let status = workspace.source_statuses().unwrap().remove(0);
+    assert_eq!(status.last_attempt_at, status.last_refreshed_at);
+    assert!(status.error.is_none());
+    assert_eq!(
+        status.retry_after.as_deref(),
+        Some("2026-02-01T00:05:00.000Z")
+    );
+    assert_eq!(status.health, SourceHealth::Delayed);
+}
+
+#[test]
 fn a_rate_limited_receipt_after_creation_leaves_one_unresolved_attempt() {
     use crate::{
         Error, Workspace,

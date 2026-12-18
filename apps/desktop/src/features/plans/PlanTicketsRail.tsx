@@ -29,6 +29,7 @@ export function PlanTicketsRail({
   state,
   work,
   projects,
+  plans,
   selected,
   onOpen,
   activityVisible,
@@ -39,6 +40,8 @@ export function PlanTicketsRail({
   state: PlanViewState;
   work: PlanOverviewWork | null;
   projects: readonly Project[];
+  /** The Plans a ticket row's menu can move it to. */
+  plans: readonly Plan[];
   selected: string | null;
   onOpen: (reference: string, trigger?: HTMLElement) => void;
   /** Whether "Since you last looked" is on screen, so it may mark itself seen. */
@@ -101,6 +104,8 @@ export function PlanTicketsRail({
             />
           </div>
           <PlanOverviewSections
+            planId={plan.id}
+            plans={plans}
             work={work}
             updates={view.latest_updates}
             statusSince={view.status_since}
@@ -121,6 +126,9 @@ export function PlanTicketsRail({
       <Visibility hidden={!activityVisible}>
         <PlanOverviewChanges
           plan={view.plan.id === plan.id ? view.plan : plan}
+          members={view.members}
+          projects={projects}
+          plans={plans}
           selected={selected}
           onOpen={onOpen}
           onSeen={onActivitySeen}

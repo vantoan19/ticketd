@@ -611,6 +611,13 @@
 .chat-dock-slot {
   flex: none;
 }
+/* With motion off, use natural height. A second resize during the observer
+   callback would defer transcript layout until the next frame. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="instant"]) .chat-dock-slot {
+    height: var(--chat-dock-height, auto);
+  }
+}
 /* While it glides the slot is clipped from the top: the bottom of the card,
    where its buttons are, shows from the first frame (LIVE2-3). The clip
    leaves 1px at the sides and bottom, so the card's ring is never cut
@@ -1640,6 +1647,28 @@ button.web-source-pill {
 .chat-tray-top:has(.chat-dock-slot-content > :not(.chat-activity:empty)),
 .chat-tray-top[data-gliding] {
   margin-bottom: 12px;
+}
+.chat-tray-top:has(
+  .chat-dock-slot-content > .ui-notice[data-chat-account-recovery]
+) {
+  margin-bottom: 6px;
+}
+.ui-notice[data-chat-account-recovery] {
+  flex-wrap: wrap;
+  padding-block: 12px;
+}
+.chat-account-recovery-copy {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
+}
+[data-chat-account-recovery] .ui-notice-title {
+  gap: 6px;
+}
+[data-chat-account-recovery] .ui-notice-actions {
+  gap: 4px;
+  margin-inline-start: auto;
 }
 .chat-tray-whisper {
   display: flex;
@@ -3011,11 +3040,55 @@ button.web-source-pill {
 
 .chat-inspector {
   position: relative;
+  inset: auto;
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
+  width: auto;
+  max-width: none;
   min-width: 0;
+  max-height: none;
   min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.chat-inspector[data-chat-quick-look] {
+  position: fixed;
+  inset: 0;
+  width: min(1200px, calc(100vw - 48px));
+  height: calc(100dvh - 64px);
+  margin: auto;
+  overflow: hidden;
+}
+
+[data-file-preview-host][data-chat-sidebar="drawer"] {
+  display: contents;
+}
+
+.chat-inspector[data-chat-file-drawer]:not([data-chat-quick-look]) {
+  position: fixed;
+  top: var(--chat-drawer-top);
+  right: var(--chat-drawer-right);
+  width: min(440px, calc(var(--chat-drawer-width) - 40px));
+  height: var(--chat-drawer-height);
+  overflow: hidden;
+}
+
+.chat-inspector[data-chat-file-drawer]:not([data-chat-quick-look])::backdrop {
+  clip-path: var(--chat-drawer-backdrop);
+}
+
+.chat-inspector[data-chat-quick-look] .inspect-tabs[hidden] {
+  display: none;
+}
+
+@media (max-width: 879px) {
+  .chat-inspector[data-chat-quick-look] {
+    width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
+  }
 }
 
 .inspect-header {

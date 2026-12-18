@@ -49,7 +49,9 @@ function props(
 
 test("ticket controls expose Filters and leave search to the palette", () => {
   render(<TicketFilters part="controls" {...props()} />);
-  expect(screen.getByRole("button", { name: "Filters" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Filters" }).textContent).toBe(
+    "Filters",
+  );
   expect(screen.queryByRole("button", { name: "Search tickets" })).toBeNull();
 });
 

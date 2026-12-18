@@ -35,6 +35,7 @@ import {
   type ProblemKind,
   type ProjectFolder,
   type ProjectRef,
+  type Retention,
   type SubAgentLinkedTicket,
   type TranscriptItem,
 } from "@/features/chats/client";
@@ -849,6 +850,11 @@ export function createMockChatClient(
       updated_at: entry.updated_at,
     });
   };
+  const listRetention = (scope: Retention) =>
+    [...chats.values()]
+      .filter((entry) => entry.chat.retention === scope)
+      .map(summary)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   const notifications: (() => void)[] = [];
   const notify = <T>(listener: (value: T) => void, value: T) => {
     try {
@@ -1348,12 +1354,37 @@ export function createMockChatClient(
       overviewListeners.add(listener);
       return () => overviewListeners.delete(listener);
     },
-    listChats: async (scope) =>
-      [...chats.values()]
-        .filter((entry) => entry.chat.retention === scope)
-        .map(summary)
-        .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+    listChats: async (scope) => listRetention(scope),
+    listAttentionChats: async () => {
+      const active = listRetention("active");
+      const archived = listRetention("archived");
+      return {
+        active: [
+          ...active,
+          ...archived.filter(
+            (row) =>
+              row.status.rank === "approval" || row.status.rank === "question",
+          ),
+        ],
+        archived,
+      };
+    },
     harnesses: async () => harnesses,
+    codexAccounts: async () => [],
+    codexDefaultAccount: async () => null,
+    setCodexDefaultAccount: async () => {},
+    removeCodexAccount: async () => {},
+    retryCodexCleanup: async () => {},
+    codexAccountReady: async (accountId) =>
+      (await client.codexAccounts()).some((account) => account.id === accountId)
+        ? true
+        : null,
+    signInToCodex: async (_attempt, onProgress) => {
+      onProgress("started");
+      onProgress("browser_opened");
+      return "failed";
+    },
+    cancelCodexSignIn: async () => {},
     harnessCatalog: async () =>
       seed.catalog ??
       harnesses.map(({ id, name, mark_id }) => ({
@@ -1406,6 +1437,7 @@ export function createMockChatClient(
     async createChat(input) {
       const key = JSON.stringify([
         input.harness_id,
+        input.codex_account_id,
         input.folder,
         input.links.map(({ kind, id }) => [kind, id]),
         input.message,
@@ -1424,7 +1456,17 @@ export function createMockChatClient(
         return { chat_id: existing.id };
       }
       const harness = harnesses.find((item) => item.id === input.harness_id);
-      if (!harness?.usable)
+      const account = input.codex_account_id
+        ? (await client.codexAccounts()).find(
+            (item) => item.id === input.codex_account_id,
+          )
+        : undefined;
+      if (input.codex_account_id && (!account || harness?.id !== "codex"))
+        throw new ChatError("failed", "The Codex account is unavailable.");
+      if (
+        !harness ||
+        (!harness.usable && !(account && harness.status === "not_signed_in"))
+      )
         throw new ChatError("failed", "The harness is not ready.");
       if (
         input.attachments?.length &&
@@ -1446,6 +1488,7 @@ export function createMockChatClient(
             input.attachments?.[0]?.name ||
             "Untitled Chat",
           harness: { id: harness.id, name: harness.name },
+          ...(account && { codex_account: account }),
           folder: {
             path,
             name: path.split("/").at(-1) ?? path,

@@ -4,7 +4,6 @@
 
 use std::path::PathBuf;
 
-use ticketd_chat_host::testing::{FakeAdapter, SubmitReply, Written};
 use ticketd_chat_host::{
     ApprovalDecision, DispatchOutcome, EventKind, HarnessAdapter, InteractionAnswer,
     InteractionKind, InteractionRequest, InteractionResponse, NativeRequestId, NativeSubAgentId,
@@ -12,6 +11,7 @@ use ticketd_chat_host::{
     SessionStart, StartSettings, SubAgentOutcome, Submission, SubmissionId, SubmissionKind,
     TurnOutcome,
 };
+use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
 
 const GENERATION: RuntimeGeneration = RuntimeGeneration(1);
 
@@ -23,6 +23,7 @@ async fn open(fake: &FakeAdapter, generation: RuntimeGeneration) -> OpenedRuntim
         session: SessionStart::New,
         unattended: None,
         ticketd_cli: None,
+        codex_account: None,
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),

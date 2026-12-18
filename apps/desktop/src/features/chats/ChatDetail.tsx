@@ -26,6 +26,7 @@ import {
   PanelRight,
   Search,
   Trash2,
+  UserRound,
   X,
 } from "lucide-react";
 import { cn } from "cn";
@@ -36,6 +37,8 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
+import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -50,6 +53,10 @@ import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
 import { useSlowSave } from "@/features/chats/use-slow-save";
+import {
+  codexSignInFeedback,
+  useCodexSignIn,
+} from "@/features/chats/use-codex-sign-in";
 import { turnOutline } from "@/features/chats/chat-transcript-tools";
 import {
   ChatSearchContext,
@@ -111,9 +118,11 @@ import {
   labelOf,
   settingLine,
   shownOf,
+  resolvedModel,
   useCodexCommands,
   type AskedChange,
 } from "@/features/chats/composer-settings";
+import { codexSkillSearch } from "@/features/chats/composer-skills";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { linksOf } from "@/features/chats/composer-mentions";
 import { Composer } from "@/features/chats/Composer";
@@ -452,10 +461,17 @@ function LinkedRecords({
       (reason: unknown) =>
         onFailure(chatFailure(reason, name, () => settle(name, action))),
     );
+  const statusLine = useStatusLine();
   const remove = (record: LinkedRecord) =>
-    settle(`remove the link to ${record.title}`, () =>
-      client.removeLink(chat.id, { kind: record.kind, id: record.id }),
-    );
+    settle(`remove the link to ${record.title}`, async () => {
+      const link = { kind: record.kind, id: record.id };
+      await client.removeLink(chat.id, link);
+      // Undo links it again; the host's own relinking rules apply to it as to any link.
+      statusLine.show({
+        message: `Removed the link to ${record.kind === "ticket" ? record.reference : record.title}`,
+        undo: () => client.addLink(chat.id, link),
+      });
+    });
   const add = (record: LinkedRecord) =>
     settle(`link ${record.title}`, () =>
       client.addLink(chat.id, { kind: record.kind, id: record.id }),
@@ -541,6 +557,7 @@ function createInspectorComposerBridge() {
     | "questionPending"
     | "denied"
     | "stopping"
+    | "accountNotice"
   >;
   let handlers: BridgeHandlers | null = null;
   let current: InspectorComposerBridge | null = null;
@@ -554,8 +571,10 @@ function createInspectorComposerBridge() {
     setting,
     value,
   ) => handlers!.onChangeSetting(setting, value);
+  const inputRef: InspectorComposerBridgeStore["inputRef"] = { current: null };
   return {
     store: {
+      inputRef,
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -579,6 +598,7 @@ function createInspectorComposerBridge() {
         current.questionPending === state.questionPending &&
         current.denied === state.denied &&
         current.stopping === state.stopping &&
+        current.accountNotice === state.accountNotice &&
         Boolean(current.onStop) === hasStop
       ) {
         return;
@@ -638,6 +658,8 @@ function Conversation({
   showLinkedStrip,
   inspectorMaximized = false,
   composerBridge,
+  onNewChat,
+  visible,
 }: {
   snapshot: ChatSnapshot;
   items: TranscriptItem[];
@@ -658,6 +680,8 @@ function Conversation({
   showLinkedStrip: boolean;
   inspectorMaximized?: boolean | undefined;
   composerBridge?: ComposerBridgeControl | undefined;
+  onNewChat?: (() => void) | undefined;
+  visible: boolean;
 }) {
   const client = useChatClient();
   const beside = useContext(BesideTicket) !== null;
@@ -729,6 +753,111 @@ function Conversation({
   const plan = runningPlan(items);
   const turnStartedAt = lastAsk(items);
   const messageBox = useRef<HTMLTextAreaElement>(null);
+  const activeAccount =
+    chat.harness.id === "codex" ? chat.codex_account : undefined;
+  const accountId = activeAccount?.id;
+  const trackedAccounts = useTrackedCodexAccounts(
+    visible && accountId ? [accountId] : [],
+  );
+  const trackedAccount = accountId ? trackedAccounts.get(accountId) : undefined;
+  const [accountReady, setAccountReady] = useState<boolean | null>();
+  useEffect(() => {
+    if (!accountId || !visible || client.trackCodexAccounts) return;
+    let current = true;
+    void client.codexAccountReady(accountId).then(
+      (ready) => {
+        if (current) setAccountReady(ready);
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [accountId, client, visible]);
+  const needsCodexSignIn = Boolean(
+    accountId && problem?.kind === "not_signed_in",
+  );
+  const recovery = useCodexSignIn(async () => {
+    await client.checkAgain(id);
+    setAccountReady(true);
+    const activeInput =
+      composerBridge?.store.inputRef.current ?? messageBox.current;
+    activeInput?.focus({ preventScroll: true });
+  });
+  const recoverAccount =
+    recovery.busy ||
+    needsCodexSignIn ||
+    Boolean(
+      accountId &&
+      (client.trackCodexAccounts
+        ? trackedAccount?.removed ||
+          trackedAccount?.status?.status === "not_signed_in"
+        : accountReady !== undefined && accountReady !== true),
+    );
+  const accountMissing = Boolean(
+    accountId &&
+    (client.trackCodexAccounts
+      ? trackedAccount?.removed
+      : accountReady === null),
+  );
+  const restoreChatId =
+    accountMissing && activeAccount?.can_restore ? id : undefined;
+  const accountName = activeAccount?.name ?? "System login";
+  const accountNotice = recoverAccount ? (
+    <Alert presentation="callout" size="compact" data-chat-account-recovery="">
+      <div className="chat-account-recovery-copy wrap-anywhere">
+        <AlertTitle>
+          <StatusDot tone="attention" size={7} />
+          {restoreChatId
+            ? `${accountName} is missing on this device`
+            : accountMissing
+              ? `${accountName} was removed`
+              : `${accountName} needs sign-in`}
+        </AlertTitle>
+        <AlertDescription>
+          {recovery.phase !== "idle" && recovery.phase !== "signed_in"
+            ? codexSignInFeedback[recovery.phase]
+            : restoreChatId
+              ? "Sign in with the original Codex account to restore access to this Chat in this Workspace. Your history and draft stay here."
+              : accountMissing
+                ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
+                : `Sign in to ${accountName} to continue. Your draft stays here.`}
+        </AlertDescription>
+      </div>
+      <AlertActions>
+        {(!accountMissing || restoreChatId || recovery.busy) && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={recovery.busy && !recovery.canCancel}
+            onClick={() => {
+              if (recovery.canCancel) void recovery.cancel();
+              else void recovery.signIn(undefined, accountId, restoreChatId);
+            }}
+          >
+            {recovery.busy
+              ? "Cancel sign-in"
+              : restoreChatId
+                ? "Restore account"
+                : recovery.phase === "idle" || recovery.phase === "signed_in"
+                  ? "Sign in again"
+                  : "Retry sign-in"}
+          </Button>
+        )}
+        {onNewChat && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost-foreground"
+            onClick={onNewChat}
+          >
+            New Chat
+          </Button>
+        )}
+      </AlertActions>
+    </Alert>
+  ) : null;
   const cancelPicking = () => {
     if (pickInFlight.current) return;
     restorePickFocus.current = true;
@@ -817,10 +946,7 @@ function Conversation({
       commands: reportedCommands.length ? reportedCommands : commands,
       skills:
         codex && !folder.missing
-          ? {
-              folder: folder.path,
-              load: () => client.harnessSkills("codex", folder.path),
-            }
+          ? codexSkillSearch(client, folder.path, chat.codex_account?.id)
           : undefined,
       harness,
     }),
@@ -833,6 +959,7 @@ function Conversation({
       folder.missing,
       folder.name,
       folder.path,
+      chat.codex_account?.id,
       harness,
     ],
   );
@@ -1154,12 +1281,13 @@ function Conversation({
     setAsked(null);
     return action;
   };
-  const submitMessage = (
+  const submitMessage = async (
     action: "send" | "queue",
     text: string,
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
   ) => {
+    if (recoverAccount) return "keep_draft" as const;
     const outgoingText = quotedMessage(quotes, text);
     const outgoingLinks = [...links, ...quoteLinks(quotes)];
     const submitted = draft.snapshot();
@@ -1236,6 +1364,7 @@ function Conversation({
     linksToSend: LinkRef[],
     attachmentsToSend?: ChatAttachmentInput[],
   ) => {
+    if (recoverAccount) return "keep_draft" as const;
     if (!answering || !question || attachmentsToSend?.length)
       return submitMessage("send", text, linksToSend, attachmentsToSend);
     const response = { text };
@@ -1294,6 +1423,7 @@ function Conversation({
         questionPending: Boolean(questionDraft?.pending),
         denied: denied && pending.length === 0,
         stopping: chat.stopping || unconfirmedStart,
+        accountNotice: inspectorMaximized ? accountNotice : null,
       },
     );
   });
@@ -1513,7 +1643,17 @@ function Conversation({
             // glides as one block when something arrives or leaves.
             <div className="chat-tray" ref={setTray}>
               <DockSlot className="chat-tray-top">
-                {problem && (
+                {!problem && !recoverAccount && (
+                  <ChatUsageProblem
+                    harnessId={chat.harness.id}
+                    accountId={accountId}
+                    model={resolvedModel(
+                      chat.settings?.model?.options,
+                      chat.settings?.model?.current,
+                    )}
+                  />
+                )}
+                {problem && !needsCodexSignIn && (
                   <ProblemNotice
                     flat
                     problem={problem}
@@ -1563,6 +1703,7 @@ function Conversation({
                   }
                   onLeave={() => messageBox.current?.focus()}
                 />
+                {!inspectorMaximized && accountNotice}
               </DockSlot>
               <Composer
                 retryRef={retrySend}
@@ -1611,6 +1752,16 @@ function Conversation({
                               saved: [],
                               removed: [queuedId],
                             });
+                            // Undo queues the text again, at the end. A message with
+                            // files cannot be rebuilt from what the queue shows.
+                            const removed = chat?.queue.find(
+                              (each) => each.id === queuedId,
+                            );
+                            if (removed?.text && !removed.attachments?.length)
+                              statusLine.show({
+                                message: "Removed the message from the queue",
+                                undo: () => client.queue(id, removed.text),
+                              });
                             if (
                               document.activeElement === origin ||
                               document.activeElement === document.body
@@ -1674,6 +1825,13 @@ function Conversation({
                     hasAttachments,
                     hasImages,
                   );
+                  if (recoverAccount)
+                    return {
+                      ...controls,
+                      enabled: false,
+                      queues: false,
+                      steers: false,
+                    };
                   return answering && questionDraft?.pending
                     ? { ...controls, enabled: false }
                     : controls;
@@ -1682,7 +1840,7 @@ function Conversation({
                 onQueue={queueFromComposer}
                 onSteerHead={() => {
                   const head = steerableQueued(chat);
-                  if (head && turnRuns(chat))
+                  if (!recoverAccount && head && turnRuns(chat))
                     run(
                       client.sendQueuedNow(id, head.id),
                       "send the queued message",
@@ -1717,6 +1875,19 @@ function Conversation({
               />
               {(() => {
                 const whisper: ReactNode[] = [];
+                if (chat.harness.id === "codex") {
+                  whisper.push(
+                    <span
+                      key="account"
+                      className="chat-fine inline-flex min-w-0 items-center gap-2 px-1"
+                    >
+                      <UserRound size={14} aria-hidden className="shrink-0" />
+                      <span className="wrap-anywhere">
+                        Account: {chat.codex_account?.name ?? "System login"}
+                      </span>
+                    </span>,
+                  );
+                }
                 if (plan) whisper.push(<PlanPill key="plan" item={plan} />);
                 if (runningAgents(chat) > 0) {
                   whisper.push(
@@ -1842,6 +2013,7 @@ export function ChatDetail({
   besideTicket,
   onToggleTicket,
   onInspectingChange,
+  onNewChat,
 }: {
   id: string;
   /** Where a narrow window's way back goes: the list this Chat replaced. */
@@ -1871,9 +2043,10 @@ export function ChatDetail({
   besideTicket?: BesideTicketProps | undefined;
   onToggleTicket?: (reference: string) => void;
   onInspectingChange?: ((inspecting: boolean) => void) | undefined;
+  onNewChat?: () => void;
 }) {
   const client = useChatClient();
-  const { fileTabs } = useChatFeature();
+  const { fileTabs, requestChat } = useChatFeature();
   const [localFileTabs] = useState(createChatFileTabs);
   const tabs = useMemo(
     () => (fileTabs ?? localFileTabs).forChat(id),
@@ -1938,36 +2111,61 @@ export function ChatDetail({
   const fileOpener = useRef<{
     chatId: string;
     element?: HTMLElement;
+    card?: HTMLElement;
     taskId?: string;
+    transcript?: { element: HTMLElement; top: number };
   } | null>(null);
   const restoreFileFocus = useCallback(() => {
-    const element =
-      fileOpener.current?.chatId === id
-        ? fileOpener.current.element
-        : undefined;
-    if (
-      !element?.isConnected ||
-      element.closest('[hidden], [inert], [aria-hidden="true"]')
-    ) {
-      requestAnimationFrame(() => {
-        layout.current
-          ?.querySelector<HTMLElement>("#chat-heading")
-          ?.focus({ preventScroll: true });
-      });
-      return false;
+    const origin =
+      fileOpener.current?.chatId === id ? fileOpener.current : null;
+    if (origin?.transcript?.element.isConnected) {
+      origin.transcript.element.scrollTop = origin.transcript.top;
     }
-    element.focus({ preventScroll: true });
-    return true;
+    function focusOpener() {
+      const element = origin?.element?.isConnected
+        ? origin.element
+        : origin?.card?.querySelector<HTMLElement>("button, a[href]");
+      if (
+        !element?.isConnected ||
+        element.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        return false;
+      }
+      element.focus({ preventScroll: true });
+      return document.activeElement === element;
+    }
+    if (focusOpener()) return true;
+    requestAnimationFrame(() => {
+      // The Sheet can still hide the transcript during the closing commit.
+      if (
+        fileOpener.current !== origin ||
+        document.activeElement?.closest(".chat-pane form.chat-composer") ||
+        focusOpener()
+      )
+        return;
+      layout.current
+        ?.querySelector<HTMLElement>("#chat-heading")
+        ?.focus({ preventScroll: true });
+    });
+    return false;
   }, [id]);
   const [openedByDetails, setOpenedByDetails] = useState(false);
   if (!inspecting && openedByDetails) {
     setOpenedByDetails(false);
   }
   const openPreview = useCallback<OpenChatFile>(
-    (file, opener) => {
+    (file, opener, messageFiles = []) => {
+      const scroller = opener?.closest<HTMLElement>(".chat-scroll");
+      const card = opener?.closest<HTMLElement>("[data-chat-file-opener]");
+      const transcript = scroller && {
+        element: scroller,
+        top: scroller.scrollTop,
+      };
       fileOpener.current = {
         chatId: id,
         ...(opener && { element: opener }),
+        ...(card && { card }),
+        ...(transcript && { transcript }),
         ...(file.kind === "background-task" &&
           opener?.dataset.chatTaskId === file.taskId && {
             taskId: file.taskId,
@@ -1976,7 +2174,7 @@ export function ChatDetail({
       if (!opener?.closest(".chat-inspector")) {
         setOpenedByDetails(Boolean(opener?.closest("[data-chat-sidebar]")));
       }
-      tabs.open(file);
+      tabs.open(file, messageFiles);
     },
     [id, tabs],
   );
@@ -2022,6 +2220,7 @@ export function ChatDetail({
           active instanceof HTMLElement &&
           active !== document.body &&
           active !== sidebarToggle.current &&
+          !active.matches('[data-slot="resizable-handle"]') &&
           !active.closest(".chat-inspector")
         ) {
           return;
@@ -2714,6 +2913,8 @@ export function ChatDetail({
               showLinkedStrip={showLinkedStrip}
               inspectorMaximized={maximized}
               composerBridge={composerBridge}
+              onNewChat={onNewChat ?? (() => requestChat({ kind: "new" }))}
+              visible={visible}
             />
           )}
         </>
@@ -2739,7 +2940,7 @@ export function ChatDetail({
           snapshot={snapshot}
           tabStore={tabs}
           besideTicket={besideTicket}
-          onPreview={(file, opener) => openPreview(file, opener)}
+          onPreview={openPreview}
           branches={branches}
           selected={from}
           select={(agent) => {
@@ -2771,7 +2972,6 @@ export function ChatDetail({
           onBackToDetails={backToDetails}
           onToggleMaximize={() => setInspectorMaximized((current) => !current)}
           onCloseInspector={() => closeInspector(true)}
-          onReturnFileFocus={restoreFileFocus}
         />
       )}
     </>

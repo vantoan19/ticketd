@@ -44,10 +44,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useMenuParts } from "@/components/ui/menu-parts";
 import { IconButton } from "@/components/ui/icon-button";
 import { Appear } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -172,8 +172,46 @@ function useActions(): CanvasContext {
   return actions;
 }
 
-function TriggerMenu({ children }: { children: ReactNode }) {
+/** What starts it, as rows: the ⋯ menu lists them, and the right-click menu offers them under Change trigger. */
+function TriggerRows() {
   const { onChooseTrigger } = useActions();
+  const { Item, Label, Separator } = useMenuParts();
+  return (
+    <>
+      <Label>A ticket changes</Label>
+      {TICKET_TRIGGERS.map(({ kind, label, icon: Icon, ...rest }) => (
+        <Item
+          key={kind}
+          className="items-start whitespace-normal"
+          onSelect={() => onChooseTrigger(kind)}
+        >
+          <Icon aria-hidden />
+          <span className="flow-menu-item-text">
+            {label}
+            {"note" in rest && <small>{rest.note}</small>}
+          </span>
+        </Item>
+      ))}
+      <Separator />
+      <Label>Without a ticket</Label>
+      {OTHER_TRIGGERS.map(({ kind, label, note, icon: Icon }) => (
+        <Item
+          key={kind}
+          className="items-start whitespace-normal"
+          onSelect={() => onChooseTrigger(kind)}
+        >
+          <Icon aria-hidden />
+          <span className="flow-menu-item-text">
+            {label}
+            <small>{note}</small>
+          </span>
+        </Item>
+      ))}
+    </>
+  );
+}
+
+function TriggerMenu({ children }: { children: ReactNode }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
@@ -182,37 +220,76 @@ function TriggerMenu({ children }: { children: ReactNode }) {
         className="w-70"
         aria-label="What starts it"
       >
-        <DropdownMenuLabel>A ticket changes</DropdownMenuLabel>
-        {TICKET_TRIGGERS.map(({ kind, label, icon: Icon, ...rest }) => (
-          <DropdownMenuItem
-            key={kind}
-            className="items-start whitespace-normal"
-            onSelect={() => onChooseTrigger(kind)}
-          >
-            <Icon aria-hidden />
-            <span className="flow-menu-item-text">
-              {label}
-              {"note" in rest && <small>{rest.note}</small>}
-            </span>
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Without a ticket</DropdownMenuLabel>
-        {OTHER_TRIGGERS.map(({ kind, label, note, icon: Icon }) => (
-          <DropdownMenuItem
-            key={kind}
-            className="items-start whitespace-normal"
-            onSelect={() => onChooseTrigger(kind)}
-          >
-            <Icon aria-hidden />
-            <span className="flow-menu-item-text">
-              {label}
-              <small>{note}</small>
-            </span>
-          </DropdownMenuItem>
-        ))}
+        <TriggerRows />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** A step's actions, in its ⋯ menu and its right-click menu alike. */
+function StepRows({
+  id,
+  failureSteps,
+}: {
+  id: string;
+  /** How many steps its failure path holds; null with none; absent where it cannot have one. */
+  failureSteps: number | null | undefined;
+}) {
+  const { onDeleteStep, onSetFailurePath } = useActions();
+  const { Item, Separator, Shortcut, kind } = useMenuParts();
+  return (
+    <>
+      {failureSteps === null && (
+        <Item
+          className="items-start whitespace-normal"
+          onSelect={() => onSetFailurePath(id, true)}
+        >
+          <GitBranchPlus aria-hidden="true" />
+          <span className="flow-menu-item-text">
+            Add failure path
+            {kind === "dropdown" && (
+              <small>Steps that run only if this step fails</small>
+            )}
+          </span>
+        </Item>
+      )}
+      {typeof failureSteps === "number" && (
+        <Item
+          variant={failureSteps > 0 ? "destructive" : "default"}
+          onSelect={() => onSetFailurePath(id, false)}
+        >
+          <CircleMinus aria-hidden="true" />
+          {/* It asks first when steps would go with the path. */}
+          {failureSteps > 0 ? "Remove failure path…" : "Remove failure path"}
+        </Item>
+      )}
+      {failureSteps !== undefined && !failureSteps && <Separator />}
+      <Item
+        variant="destructive"
+        aria-label="Delete step…"
+        onSelect={() => onDeleteStep(id)}
+      >
+        <Trash2 aria-hidden="true" />
+        Delete step…
+        {kind === "context" && <Shortcut>⌫</Shortcut>}
+      </Item>
+    </>
+  );
+}
+
+/** What the trigger's right-click menu offers: Change trigger, over the same choices as its ⋯ menu. */
+function TriggerContextRows() {
+  const { Sub, SubTrigger, SubContent } = useMenuParts();
+  return (
+    <Sub>
+      <SubTrigger>
+        <Pencil aria-hidden="true" />
+        Change trigger
+      </SubTrigger>
+      <SubContent>
+        <TriggerRows />
+      </SubContent>
+    </Sub>
   );
 }
 
@@ -293,7 +370,7 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
   const { card, place, selected, failureSteps } = data;
   // An empty trigger's prompt is already what it needs.
   const needs = data.needs === card.title ? undefined : data.needs;
-  const { onSelect, onDeleteStep, onSetFailurePath } = useActions();
+  const { onSelect, onDeleteStep } = useActions();
   const Icon = CARD_ICONS[card.icon];
   const face = (
     <>
@@ -340,18 +417,35 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
               <button {...main}>{face}</button>
             </TriggerMenu>
           ) : (
-            <button
-              {...main}
-              aria-pressed={selected}
-              onClick={() => openCard(card.id, selected, onSelect)}
-              // Delete on a step asks before it goes; the trigger stays.
-              onKeyDown={(event) => {
-                if (event.key === "Delete" && card.menu === "step")
-                  onDeleteStep(card.id);
-              }}
+            <ContextMenuTarget
+              label={`${cardName(card)} actions`}
+              ring="card"
+              selected={selected}
+              indicators={card.menu === "change-trigger"}
+              menu={() =>
+                card.menu === "step" ? (
+                  <StepRows id={card.id} failureSteps={failureSteps} />
+                ) : (
+                  <TriggerContextRows />
+                )
+              }
             >
-              {face}
-            </button>
+              <button
+                {...main}
+                aria-pressed={selected}
+                onClick={() => openCard(card.id, selected, onSelect)}
+                // Delete on a step asks before it goes; the trigger stays.
+                onKeyDown={(event) => {
+                  if (
+                    (event.key === "Delete" || event.key === "Backspace") &&
+                    card.menu === "step"
+                  )
+                    onDeleteStep(card.id);
+                }}
+              >
+                {face}
+              </button>
+            </ContextMenuTarget>
           )}
           {card.menu === "change-trigger" && (
             <span className="flow-card-menu nodrag nopan">
@@ -382,39 +476,7 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" aria-label="Step actions">
-                  {failureSteps === null && (
-                    <DropdownMenuItem
-                      className="items-start whitespace-normal"
-                      onSelect={() => onSetFailurePath(card.id, true)}
-                    >
-                      <GitBranchPlus aria-hidden="true" />
-                      <span className="flow-menu-item-text">
-                        Add failure path
-                        <small>Steps that run only if this step fails</small>
-                      </span>
-                    </DropdownMenuItem>
-                  )}
-                  {typeof failureSteps === "number" && (
-                    <DropdownMenuItem
-                      variant={failureSteps > 0 ? "destructive" : "default"}
-                      onSelect={() => onSetFailurePath(card.id, false)}
-                    >
-                      <CircleMinus aria-hidden="true" />
-                      {/* It asks first when steps would go with the path. */}
-                      {failureSteps > 0
-                        ? "Remove failure path…"
-                        : "Remove failure path"}
-                    </DropdownMenuItem>
-                  )}
-                  {!failureSteps && <DropdownMenuSeparator />}
-                  <DropdownMenuItem
-                    variant="destructive"
-                    aria-label="Delete step…"
-                    onSelect={() => onDeleteStep(card.id)}
-                  >
-                    <Trash2 aria-hidden="true" />
-                    Delete step…
-                  </DropdownMenuItem>
+                  <StepRows id={card.id} failureSteps={failureSteps} />
                 </DropdownMenuContent>
               </DropdownMenu>
             </span>

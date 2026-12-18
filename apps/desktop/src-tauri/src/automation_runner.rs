@@ -94,7 +94,7 @@ impl AutomationRunner {
     pub fn start_up(&self) {
         if let Err(error) = self.get() {
             tracing::error!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 %error,
                 "the Automation runner could not start"
             );
@@ -121,6 +121,14 @@ impl AutomationRunner {
         )?;
         *slot = Some(runner.clone());
         Ok(runner)
+    }
+
+    pub async fn get_for_command(&self) -> Result<Runner, String> {
+        let runner = self.clone();
+        crate::command_dispatch::blocking(move || runner.get())
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
     }
 
     /// Whether a pass may run: false while a backup is being restored or the host

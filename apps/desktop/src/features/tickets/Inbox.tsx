@@ -35,10 +35,18 @@ import {
   FileWarning,
   GitCompare,
   CheckCheck,
+  Copy,
   Link2,
+  Mail,
+  MailOpen,
   MessageSquare,
+  Sunrise,
+  ArrowUpRight,
   Workflow,
 } from "lucide-react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useMenuParts } from "@/components/ui/menu-parts";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { Pager } from "@/components/ui/pager";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -265,6 +273,91 @@ function InboxRowsSkeleton() {
   );
 }
 
+/** An Inbox row's right-click menu: Open, mark, Snooze (reminders), Copy reference. */
+function InboxRowMenu({
+  reference,
+  read,
+  opens,
+  disabledReason,
+  onOpen,
+  onMark,
+  onSnooze,
+}: {
+  reference: string | null;
+  read: boolean;
+  opens: boolean;
+  disabledReason: string | null | undefined;
+  onOpen: () => void;
+  onMark: () => void;
+  onSnooze: ((choice: SnoozeChoice) => void) | undefined;
+}) {
+  const { Item, Separator, Shortcut, Meta, Sub, SubTrigger, SubContent } =
+    useMenuParts();
+  const reason = disabledReason ?? undefined;
+  const now = new Date();
+  return (
+    <>
+      {opens && (
+        <Item onSelect={onOpen}>
+          <ArrowUpRight aria-hidden="true" />
+          Open
+          <Shortcut>↵</Shortcut>
+        </Item>
+      )}
+      <Item
+        disabled={!!disabledReason}
+        {...(reason && { reason })}
+        onSelect={onMark}
+      >
+        {read ? <Mail aria-hidden="true" /> : <MailOpen aria-hidden="true" />}
+        {read ? "Mark as unread" : "Mark as read"}
+        <Shortcut>{shortcutLabel("inbox-read")}</Shortcut>
+      </Item>
+      {onSnooze && (
+        <Sub>
+          <SubTrigger disabled={!!disabledReason}>
+            <Clock aria-hidden="true" />
+            Snooze
+            <Shortcut>{shortcutLabel("inbox-remind")}</Shortcut>
+          </SubTrigger>
+          <SubContent>
+            {snoozeChoices.map((choice) => (
+              <Item key={choice.value} onSelect={() => onSnooze(choice.value)}>
+                {choice.value === "tomorrow" ? (
+                  <Sunrise aria-hidden="true" />
+                ) : (
+                  <Clock aria-hidden="true" />
+                )}
+                {choice.label}
+                <Meta>
+                  {formatTime(new Date(snoozeInstant(choice.value, now)))}
+                </Meta>
+              </Item>
+            ))}
+          </SubContent>
+        </Sub>
+      )}
+      {reference && (
+        <>
+          <Separator />
+          <InboxCopyItem reference={reference} />
+        </>
+      )}
+    </>
+  );
+}
+
+function InboxCopyItem({ reference }: { reference: string }) {
+  const { Item } = useMenuParts();
+  const copy = useCopyText();
+  return (
+    <Item onSelect={() => copy("reference", reference)}>
+      <Copy aria-hidden="true" />
+      Copy reference
+    </Item>
+  );
+}
+
 /**
  * One Inbox row, in the triage row anatomy (S08): unread dot, kind icon,
  * mono Reference and title; the summary on line two; the relative time at
@@ -283,6 +376,7 @@ function InboxRow({
   onOpen,
   onMark,
   snooze,
+  onSnooze,
   disabledReason,
   arriving = false,
   opens = true,
@@ -300,6 +394,8 @@ function InboxRow({
   onMark: () => void;
   disabledReason?: string | null;
   snooze?: (openRequest: number) => React.ReactNode;
+  /** Snoozes the row from its right-click menu; set only for a reminder. */
+  onSnooze?: (choice: SnoozeChoice) => void;
   /** A new entry opens its space; one already shown just renders. */
   arriving?: boolean;
   /**
@@ -314,94 +410,115 @@ function InboxRow({
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   return (
     <EntrySlot arriving={arriving}>
-      <div
-        className="inbox-entry"
-        data-read={read}
-        data-static={!opens || undefined}
-        data-wrap={wrap || undefined}
-        aria-current={current || undefined}
+      <ContextMenuTarget
+        label={`${reference ?? "Inbox entry"} actions`}
+        selected={current}
+        indicators={!!onSnooze}
+        menu={() => (
+          <InboxRowMenu
+            reference={reference}
+            read={read}
+            opens={opens}
+            disabledReason={disabledReason}
+            onOpen={onOpen}
+            onMark={onMark}
+            onSnooze={onSnooze}
+          />
+        )}
       >
-        <span className="inbox-dot">
-          <UnreadDot read={read} />
-        </span>
-        <button
-          type="button"
-          className="inbox-ticket"
-          aria-keyshortcuts={snooze ? "E H" : "E"}
-          onClick={(event) => {
-            if (opens) onOpen();
-            // Opening the detail must leave entry shortcuts on the entry, and
-            // one with nothing to open still takes focus for E: WebKit does
-            // not focus a clicked button.
-            event.currentTarget.focus();
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.defaultPrevented ||
-              event.metaKey ||
-              event.ctrlKey ||
-              event.altKey
-            )
-              return;
-            if (
-              disabledReason &&
-              ["e", "h"].includes(event.key.toLowerCase())
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            if (event.key === "e" || event.key === "E") {
-              event.preventDefault();
-              event.stopPropagation();
-              onMark();
-            } else if (snooze && (event.key === "h" || event.key === "H")) {
-              event.preventDefault();
-              event.stopPropagation();
-              setSnoozeRequest((value) => value + 1);
-            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              // ↑/↓ move between rows, as in every list.
-              event.preventDefault();
-              const rows = [
-                ...(event.currentTarget
-                  .closest(".inbox-body")
-                  ?.querySelectorAll<HTMLElement>(".inbox-ticket") ?? []),
-              ];
-              const index = rows.indexOf(event.currentTarget);
-              rows[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
-            }
-          }}
+        <div
+          className="inbox-entry"
+          data-read={read}
+          data-static={!opens || undefined}
+          data-wrap={wrap || undefined}
+          aria-current={current || undefined}
         >
-          <span className="inbox-title-line">
-            <span className="inbox-icon">{icon}</span>
-            {reference && <Reference>{reference}</Reference>}
-            <span className="inbox-title">{title}</span>
-            {!read && <span className="sr-only">Unread</span>}
+          <span className="inbox-dot">
+            <UnreadDot read={read} />
           </span>
-          <span className="inbox-summary">{summary}</span>
-        </button>
-        <span className="inbox-trailing">
-          <Tooltip content={formatDateTime(timestamp)} side="top">
-            <time dateTime={timestamp} tabIndex={-1}>
-              {compactAgo(timestamp, now) ?? timestamp}
-            </time>
-          </Tooltip>
-          <span className="inbox-actions">
-            {snooze?.(snoozeRequest)}
-            <IconButton
-              disabled={!!disabledReason}
-              label={
-                disabledReason ? `${markLabel} · ${disabledReason}` : markLabel
+          <button
+            type="button"
+            className="inbox-ticket"
+            aria-keyshortcuts={snooze ? "E H" : "E"}
+            onClick={(event) => {
+              if (opens) onOpen();
+              // Opening the detail must leave entry shortcuts on the entry, and
+              // one with nothing to open still takes focus for E: WebKit does
+              // not focus a clicked button.
+              event.currentTarget.focus();
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey
+              )
+                return;
+              if (
+                disabledReason &&
+                ["e", "h"].includes(event.key.toLowerCase())
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                return;
               }
-              tooltipSide="top"
-              aria-keyshortcuts="E"
-              onClick={onMark}
-            >
-              {read ? <Circle /> : <Check />}
-            </IconButton>
+              // Shift+F10 and the ContextMenu key bubble to the row's
+              // ContextMenuTarget, which opens the menu under this button.
+              if (event.key === "e" || event.key === "E") {
+                event.preventDefault();
+                event.stopPropagation();
+                onMark();
+              } else if (snooze && (event.key === "h" || event.key === "H")) {
+                event.preventDefault();
+                event.stopPropagation();
+                setSnoozeRequest((value) => value + 1);
+              } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                // ↑/↓ move between rows, as in every list.
+                event.preventDefault();
+                const rows = [
+                  ...(event.currentTarget
+                    .closest(".inbox-body")
+                    ?.querySelectorAll<HTMLElement>(".inbox-ticket") ?? []),
+                ];
+                const index = rows.indexOf(event.currentTarget);
+                rows[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+              }
+            }}
+          >
+            <span className="inbox-title-line">
+              <span className="inbox-icon">{icon}</span>
+              {reference && <Reference>{reference}</Reference>}
+              <span className="inbox-title">{title}</span>
+              {!read && <span className="sr-only">Unread</span>}
+            </span>
+            <span className="inbox-summary">{summary}</span>
+          </button>
+          <span className="inbox-trailing">
+            <Tooltip content={formatDateTime(timestamp)} side="top">
+              <time dateTime={timestamp} tabIndex={-1}>
+                {compactAgo(timestamp, now) ?? timestamp}
+              </time>
+            </Tooltip>
+            <span className="inbox-actions">
+              {snooze?.(snoozeRequest)}
+              <IconButton
+                disabled={!!disabledReason}
+                label={
+                  disabledReason
+                    ? `${markLabel} · ${disabledReason}`
+                    : markLabel
+                }
+                tooltipSide="top"
+                aria-keyshortcuts="E"
+                onClick={onMark}
+              >
+                {read ? <Circle /> : <Check />}
+              </IconButton>
+            </span>
           </span>
-        </span>
-      </div>
+        </div>
+      </ContextMenuTarget>
     </EntrySlot>
   );
 }
@@ -1117,6 +1234,8 @@ function InboxContent({
                     disabledReason={blocked}
                     onMark={() => void mark([e.id], !currentRead)}
                     {...(e.kind === "reminder" && {
+                      onSnooze: (choice: SnoozeChoice) =>
+                        void snooze(e, choice),
                       snooze: (request: number) => (
                         <Snooze
                           entry={e}

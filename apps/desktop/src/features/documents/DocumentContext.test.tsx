@@ -266,9 +266,10 @@ it("reaches every action from the … menu, Details first and Move to Trash last
     "Details",
     "Add tags…",
     "Link a Document…",
-    "Create ticket from this",
     "Open in graph",
     "History…",
+    "Create ticket from this",
+    "Copy Markdown link",
     "Export Markdown with files…",
     "Move to Trash",
   ]);

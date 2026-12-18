@@ -1,5 +1,17 @@
 import { expect, test } from "vitest";
-import { scopeIsPath, splitPath, tailLength } from "@/features/chats/files";
+import {
+  linkedMessageFiles,
+  scopeIsPath,
+  splitPath,
+  tailLength,
+} from "@/features/chats/files";
+
+test("message navigation accepts extensionless images and rejects unsafe paths", () => {
+  const files = linkedMessageFiles(
+    "![First](capture)\n\n![Second](other.png)\n\n![Outside](../file)\n\n![Remote](https://example.org/img)",
+  );
+  expect([...files.keys()]).toEqual(["capture", "other.png"]);
+});
 
 test("a path splits into its folder and its name", () => {
   expect(splitPath("gen/icons.py")).toEqual({

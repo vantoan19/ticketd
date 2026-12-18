@@ -19,6 +19,7 @@ import { usePageZoom } from "./use-page-zoom";
 import { useResponsiveNavigationFocus } from "./use-responsive-navigation-focus";
 import { PageZoomStatus } from "./PageZoomStatus";
 import { useCommandKeys, type GoTo } from "./use-command-keys";
+import { useContextMenuGuard } from "./use-context-menu-guard";
 import {
   ContextGraphNavigation,
   DocumentNavigation,
@@ -41,6 +42,7 @@ import { client, type ContextGraph as GraphData } from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { CreateTicketDialog } from "@/features/tickets/CreateTicketDialog";
+import { setNewTicketHandler } from "@/features/tickets/new-ticket-request";
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import { useQuickCaptureBridge } from "@/features/quick-capture/use-quick-capture-bridge";
 import { useBulkEdit } from "@/features/tickets/useBulkEdit";
@@ -371,6 +373,7 @@ function AppContent() {
   >(null);
   useThemeSync();
   useInputModality();
+  useContextMenuGuard();
   usePrefetch();
   // Settings replaces the sidebar; its way back returns to the view it left.
   // Evidence recovery returns to the same Inbox reading position.
@@ -569,6 +572,33 @@ function AppContent() {
   // The status a group's Add action asked for; the sidebar's New ticket has none.
   const [createStatus, setCreateStatus] = useState<string | undefined>();
   const createTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // Create ticket from selection: the passage the dialog starts with.
+  const [createSeed, setCreateSeed] = useState<{
+    key: number;
+    body: string;
+    project: string | null;
+  } | null>(null);
+  const seedCount = useRef(0);
+  const newTicketBlocked = editingBlockedReason(workspaceProblem);
+  useEffect(() => {
+    setNewTicketHandler((seed) => {
+      if (newTicketBlocked) return;
+      void (async () => {
+        let project = seed.project ?? null;
+        if (!project && seed.reference)
+          project = await client
+            .showTicket(seed.reference)
+            .then((ticket) => ticket.project_id ?? null)
+            .catch(() => null);
+        createTriggerRef.current = null;
+        setCreateStatus(undefined);
+        seedCount.current += 1;
+        setCreateSeed({ key: seedCount.current, body: seed.body, project });
+        setCreating(true);
+      })();
+    }, newTicketBlocked);
+    return () => setNewTicketHandler(null);
+  }, [newTicketBlocked]);
   // C opens New ticket over the current view, unless typing or another
   // dialog or menu has the keys (P18).
   useEffect(() => {
@@ -788,12 +818,13 @@ function AppContent() {
     const focused =
       document.activeElement instanceof Element
         ? document.activeElement.closest<HTMLElement>(
-            "[data-ticket-reference], [data-board-reference]",
+            "[data-ticket-reference], [data-board-reference], [data-overview-reference]",
           )
         : null;
     return (
       focused?.dataset.ticketReference ??
       focused?.dataset.boardReference ??
+      focused?.dataset.overviewReference ??
       (view === "tickets" ? workspace.selected : null)
     );
   }
@@ -1443,6 +1474,8 @@ function AppContent() {
                               }}
                               navigation={navigation}
                               onError={workspace.setError}
+                              onProjectChange={workspace.refreshCurrentScope}
+                              onProjectCommitted={workspace.patchProject}
                               setCreating={(value) => {
                                 if (value) setCreateStatus(undefined);
                                 setCreating(value);
@@ -1537,12 +1570,17 @@ function AppContent() {
                                   <CreateTicketDialog
                                     key={`new-ticket:${recoveryGeneration}`}
                                     open={creating}
-                                    onOpenChange={setCreating}
+                                    onOpenChange={(next) => {
+                                      // The passage is consumed by the draft once.
+                                      if (!next) setCreateSeed(null);
+                                      setCreating(next);
+                                    }}
                                     triggerRef={createTriggerRef}
                                     navigation={navigation}
                                     {...(createStatus && {
                                       initialStatus: createStatus,
                                     })}
+                                    {...(createSeed && { seed: createSeed })}
                                     projects={projects}
                                     plans={plans}
                                     create={createTicket}
@@ -1709,6 +1747,9 @@ function AppContent() {
                                             workspace.patchProject
                                           }
                                           onConnectSource={reviewProjectSource}
+                                          createDisabledReason={
+                                            createDisabledReason
+                                          }
                                           onOpenTickets={(item) => {
                                             scope("all", item.id);
                                           }}

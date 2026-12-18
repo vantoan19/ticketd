@@ -45,7 +45,7 @@ import {
 } from "./html-preview-bridge";
 import { stepZoom } from "./pdf-layout";
 
-// Wait for the local response and bridge, without waiting on authored assets.
+// Wait for the local response and first layout, without waiting on authored assets.
 const HTML_RESPONSE_TIMEOUT = 45_000;
 // A completed frame load without its bridge usually means the page was unavailable.
 const HTML_BRIDGE_TIMEOUT = 1_500;
@@ -55,6 +55,8 @@ const PAGE_INSET = 16;
 export type HtmlStageCommands = {
   openFind: () => void;
   handleEscape: () => boolean;
+  captureReadingPosition: () => Promise<void> | undefined;
+  restoreReadingPosition: () => void;
 };
 
 function previewPageBase(session: HtmlPreviewSession) {
@@ -199,6 +201,9 @@ function HtmlReport({
   const currentLocation =
     location?.revision === request.revision ? location : null;
   const ready = currentLocation?.status === "ready";
+  const [fittedDocument, setFittedDocument] = useState<string | null>(null);
+  const readyDocument = ready ? currentLocation.documentId : null;
+  const fitted = readyDocument !== null && readyDocument === fittedDocument;
   const [reportCanvas, setReportCanvas] =
     useState<HtmlPreviewMetrics["canvas"]>();
   const canvasColor =
@@ -241,7 +246,7 @@ function HtmlReport({
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<HtmlPreviewFindResult | null>(null);
   useEffect(() => {
-    if (!session || failed || (ready && !unconfirmedLoad)) return;
+    if (!session || failed || (fitted && !unconfirmedLoad)) return;
     const timer = window.setTimeout(
       () => {
         setExternalLink(null);
@@ -254,7 +259,7 @@ function HtmlReport({
       unconfirmedLoad ? HTML_BRIDGE_TIMEOUT : HTML_RESPONSE_TIMEOUT,
     );
     return () => window.clearTimeout(timer);
-  }, [activePath, ready, failed, unconfirmedLoad, request.revision, session]);
+  }, [activePath, fitted, failed, unconfirmedLoad, request.revision, session]);
 
   const lastWidth = useRef<{
     viewport: number;
@@ -309,7 +314,7 @@ function HtmlReport({
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [hasManifest]);
+  }, []);
   const renderWidth = Math.max(available.width, boardWidth ?? 0);
   const canRemeasure =
     ready && !failed && available.width > 0 && renderWidth > available.width;
@@ -447,6 +452,8 @@ function HtmlReport({
         // Document scrollWidth excludes a classic vertical scrollbar. The
         // iframe needs enough room for the board and the scrollbar together.
         setBoardWidth(Math.max(boardWidth ?? 0, viewportWidth + overflow));
+      } else if (ready) {
+        setFittedDocument(currentLocation.documentId);
       }
     },
     onLocation: showPage,
@@ -470,6 +477,11 @@ function HtmlReport({
       setExternalLink((current) => current ?? link);
     },
   });
+  const { measureLayout } = bridge;
+  useLayoutEffect(() => {
+    if (measuringNaturalWidth || (readyDocument && !fitted))
+      measureLayout(frame.current?.contentWindow);
+  }, [fitted, frameWidth, measureLayout, measuringNaturalWidth, readyDocument]);
 
   function dismissExternalLink() {
     // Consume the decision immediately, before React removes the controls.
@@ -558,6 +570,7 @@ function HtmlReport({
     dismissExternalLink();
     if (path !== activePath || renewSession) resetPageWidth();
     setMatches(null);
+    setFittedDocument(null);
     setRequest((previous) => ({
       path,
       revision: previous.revision + 1,
@@ -592,6 +605,9 @@ function HtmlReport({
   useImperativeHandle(commands, () => ({
     openFind: () => openFind(),
     handleEscape,
+    captureReadingPosition: () =>
+      readyDocument ? bridge.captureReadingPosition() : undefined,
+    restoreReadingPosition: bridge.restoreReadingPosition,
   }));
   useLayoutEffect(() => {
     if (finding) {
@@ -620,12 +636,6 @@ function HtmlReport({
   function step(direction: -1 | 1) {
     if (matches?.total) bridge.find(query, direction);
   }
-  if (!manifest) {
-    if (leaseFailure)
-      return <FailureState failure={leaseFailure} onRetry={onRetry} />;
-    return <PreviewLoading />;
-  }
-
   const matchCount = matches?.total
     ? `${matches.current} of ${matches.total}`
     : matches
@@ -702,6 +712,7 @@ function HtmlReport({
         data-page-failed={failed || undefined}
         role="region"
         aria-label="HTML page viewport"
+        aria-busy={!failed && !fitted}
         tabIndex={0}
         style={{ padding: PAGE_INSET }}
       >
@@ -719,40 +730,48 @@ function HtmlReport({
                 details: activePath,
               }
             }
-            onRetry={renewPage}
+            onRetry={manifest ? renewPage : onRetry}
           />
-        ) : session ? (
-          <div
-            className="attachment-report-page"
-            style={{
-              width: renderWidth > 0 ? renderWidth * scale : undefined,
-              height:
-                available.height > 0 ? available.height * scale : undefined,
-              backgroundColor: canvasColor,
-            }}
-          >
-            <iframe
-              ref={frame}
-              key={request.revision}
-              className="attachment-report-frame"
-              aria-label={`Report: ${file.display_name}`}
-              sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
-              referrerPolicy="no-referrer"
-              src={
-                request.path === null
-                  ? session.url
-                  : previewPageUrl(session, request.path)
-              }
-              onLoad={confirmFrameLoad}
-              style={{
-                width: frameWidth || undefined,
-                height: available.height || undefined,
-                transform: `scale(${scale})`,
-              }}
-            />
-          </div>
         ) : (
-          <PreviewLoading />
+          <>
+            {session && (
+              <div
+                className="attachment-report-page"
+                style={{
+                  width: renderWidth > 0 ? renderWidth * scale : undefined,
+                  height:
+                    available.height > 0 ? available.height * scale : undefined,
+                  backgroundColor: canvasColor,
+                  position: fitted ? undefined : "absolute",
+                  visibility: fitted ? undefined : "hidden",
+                }}
+              >
+                <iframe
+                  ref={frame}
+                  key={request.revision}
+                  className="attachment-report-frame"
+                  aria-label={`Report: ${file.display_name}`}
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
+                  referrerPolicy="no-referrer"
+                  src={
+                    request.path === null
+                      ? session.url
+                      : previewPageUrl(session, request.path)
+                  }
+                  onLoad={confirmFrameLoad}
+                  style={{
+                    width: frameWidth || undefined,
+                    height: available.height || undefined,
+                    transform: `scale(${scale})`,
+                    // A genuine viewport resize also exercises authored media queries.
+                    // Keep its temporary layout out of the fitted page.
+                    opacity: measuringNaturalWidth ? 0 : undefined,
+                  }}
+                />
+              </div>
+            )}
+            {!fitted && <PreviewLoading />}
+          </>
         )}
       </div>
       {externalLink && (
@@ -808,15 +827,20 @@ function HtmlReport({
           </div>
         </section>
       )}
-      <div className="attachment-report-dock">
+      <div
+        className="attachment-report-dock"
+        style={{ visibility: manifest ? undefined : "hidden" }}
+      >
         <ViewBar label="View">
           <OverlayBoundary element={boundary}>
-            <HtmlPagePicker
-              pages={manifest.pages}
-              start={start}
-              current={activePath}
-              onSelect={selectPage}
-            />
+            {manifest && (
+              <HtmlPagePicker
+                pages={manifest.pages}
+                start={start}
+                current={activePath}
+                onSelect={selectPage}
+              />
+            )}
           </OverlayBoundary>
           <ViewBarGroup label="Zoom">
             <IconButton

@@ -1657,7 +1657,7 @@ export function problemNotice(problem: Problem, harness: string): Notice {
         ]
           .filter(Boolean)
           .join(" "),
-        actions: past ? [] : ["check"],
+        actions: ["check"],
       };
     case "sandbox_unavailable":
       return {

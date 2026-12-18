@@ -1,11 +1,11 @@
-import { useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { ArrowUpRight, Check, Copy, Unlink } from "lucide-react";
 import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-} from "@/components/ui/popover";
-import { Check } from "lucide-react";
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+} from "@/components/ui/context-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { RecordLink } from "@/components/ui/record-link";
 import { Reference } from "@/components/ui/reference";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -18,6 +18,11 @@ import { SourceLink } from "./SourceLink";
 import { useOpenTicket } from "./open-ticket";
 import { externalSource } from "./ticket-source";
 
+/**
+ * The parent line above the title. Right-click, Shift+F10 or the ContextMenu
+ * key opens Open, Copy reference and, where it can be removed, Remove parent
+ * (its Undo is on the status line).
+ */
 export function TicketParentLine({
   parent,
   select,
@@ -27,63 +32,49 @@ export function TicketParentLine({
   select: (reference: string) => void;
   onRemove?: () => void;
 }) {
-  const link = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const copy = useCopyText();
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverAnchor asChild>
-        <div className="ticket-parent-line">
-          <RecordLink
-            ref={link}
-            role="link"
-            variant="context"
-            aria-label={`${parent.reference} ${parent.title}${parent.trashed ? ", in Trash" : ""}`}
-            onClick={() => select(parent.reference)}
-            onContextMenu={(event) => {
-              if (!onRemove) return;
-              event.preventDefault();
-              setOpen(true);
-            }}
-            onKeyDown={(event) => {
-              if (
-                !onRemove ||
-                (event.key !== "ContextMenu" &&
-                  !(event.shiftKey && event.key === "F10"))
-              )
-                return;
-              event.preventDefault();
-              setOpen(true);
-            }}
-          >
-            <span aria-hidden="true">↰</span>
-            <Reference>{parent.reference}</Reference>
-            <span data-slot="record-title">{parent.title}</span>
-          </RecordLink>
-        </div>
-      </PopoverAnchor>
-      {onRemove && (
-        <PopoverContent
-          aria-label="Parent actions"
-          align="start"
-          className="w-auto"
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            link.current?.focus({ preventScroll: true });
-          }}
+    <div className="ticket-parent-line">
+      <ContextMenuTarget
+        label={`${parent.reference} actions`}
+        ring="chip"
+        menu={() => (
+          <>
+            <ContextMenuItem onSelect={() => select(parent.reference)}>
+              <ArrowUpRight aria-hidden />
+              Open
+              <ContextMenuShortcut>↵</ContextMenuShortcut>
+            </ContextMenuItem>
+            <ContextMenuItem
+              onSelect={() => copy("reference", parent.reference)}
+            >
+              <Copy aria-hidden />
+              Copy reference
+            </ContextMenuItem>
+            {onRemove && (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem variant="destructive" onSelect={onRemove}>
+                  <Unlink aria-hidden />
+                  Remove parent
+                </ContextMenuItem>
+              </>
+            )}
+          </>
+        )}
+      >
+        <RecordLink
+          role="link"
+          variant="context"
+          aria-label={`${parent.reference} ${parent.title}${parent.trashed ? ", in Trash" : ""}`}
+          onClick={() => select(parent.reference)}
         >
-          <Button
-            variant="ghost"
-            size="compact"
-            onClick={() => {
-              setOpen(false);
-              onRemove();
-            }}
-          >
-            Remove parent
-          </Button>
-        </PopoverContent>
-      )}
-    </Popover>
+          <span aria-hidden="true">↰</span>
+          <Reference>{parent.reference}</Reference>
+          <span data-slot="record-title">{parent.title}</span>
+        </RecordLink>
+      </ContextMenuTarget>
+    </div>
   );
 }
 

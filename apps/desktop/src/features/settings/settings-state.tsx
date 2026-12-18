@@ -144,7 +144,7 @@ export function SettingsStateProvider({
         const next = { ...current };
         if (checks.phase === "idle" || checks.phase === "failed")
           delete next.agents;
-        else if (checks.phase === "done")
+        else if (checks.harnesses.length)
           next.agents = chatNeedsSetup([...checks.harnesses]);
         return next;
       });

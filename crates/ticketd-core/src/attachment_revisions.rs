@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "attachment_revisions",
+    "attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, author, label, replaced_at, expired_at",
+    Moves,
+).legacy_export_order(5)]);
+
 use std::{
     fs::{self, File},
     io::{Seek, SeekFrom},
@@ -20,6 +28,7 @@ pub use duplicate_attachments::{DuplicateAttachmentCandidate, DuplicateAttachmen
 pub(crate) mod retention;
 pub use merge::{AttachmentMerge, MergedAttachmentSource};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentRevision {
     pub id: String,
@@ -27,17 +36,21 @@ pub struct AttachmentRevision {
     pub size_bytes: u64,
     pub first_saved_at: Option<String>,
     pub saved_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired_at: Option<String>,
     pub author: Option<String>,
     pub label: Option<String>,
     pub current: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_source: Option<MergedAttachmentSource>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentContentUpdate {
     pub attachment: Attachment,
@@ -361,6 +374,20 @@ fn keep_revision(
 }
 
 impl Workspace {
+    /// Recover pending uploads outside `read_scope` only when `id` is not yet recorded,
+    /// avoiding full-folder scans on recorded files while keeping `read_scope` read-only.
+    fn recover_uploads_if_unrecorded(&self, id: &str) -> Result<(), Error> {
+        let recorded: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if !recorded {
+            self.recover_uploads()?;
+        }
+        Ok(())
+    }
+
     /// Resolve a viewer byte target against the file's recorded history.
     pub(crate) fn attachment_content(&self, id: &str) -> Result<Attachment, Error> {
         if id.starts_with("ticketd://attachment/") {
@@ -373,8 +400,9 @@ impl Workspace {
     }
 
     pub fn attachment_history(&self, id: &str) -> Result<Vec<AttachmentRevision>, Error> {
+        self.recover_uploads_if_unrecorded(id)?;
         self.read(|_| {
-            let file = self.attachment(id)?;
+            let file = attachments::read_attachment(&self.connection, id)?;
             let mut history = merge::visible_history(&self.connection, &file)?;
             let now = Utc::now();
             // Report the deadline even if upkeep has not yet recorded expiry for sync.
@@ -415,8 +443,9 @@ impl Workspace {
         id: &str,
         revision_id: &str,
     ) -> Result<Attachment, Error> {
+        self.recover_uploads_if_unrecorded(id)?;
         self.read(|_| {
-            let file = self.attachment(id)?;
+            let file = attachments::read_attachment(&self.connection, id)?;
             let revision = history(&self.connection, &file)?
                 .into_iter()
                 .find(|revision| revision.entry.id == revision_id)

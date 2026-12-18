@@ -3,6 +3,9 @@ import remarkGfm from "remark-gfm";
 import { RecordLink } from "@/components/ui/record-link";
 import { references } from "./ticket-references";
 import { useTicket } from "./open-ticket";
+import { OpenTicketBeside } from "./navigation";
+import { RecordChipMenu } from "@/components/ui/record-link-menu";
+import { useContext } from "react";
 
 export function TicketReference({
   reference,
@@ -14,10 +17,19 @@ export function TicketReference({
   // Chips naming the same ticket share one read, which follows every change.
   const target = useTicket(reference).value;
   // A reference opens its ticket; one that cannot be found is plain (P15).
+  const beside = useContext(OpenTicketBeside);
   return target ? (
-    <RecordLink reference={reference} onClick={() => select(reference)}>
-      {target.trashed ? "(in Trash)" : null}
-    </RecordLink>
+    <RecordChipMenu
+      label={`${reference} actions`}
+      reference={reference}
+      markdown={`[${reference}](ticketd://ticket/${reference})`}
+      onOpen={() => select(reference)}
+      onOpenBeside={beside && (() => beside(reference))}
+    >
+      <RecordLink reference={reference} onClick={() => select(reference)}>
+        {target.trashed ? "(in Trash)" : null}
+      </RecordLink>
+    </RecordChipMenu>
   ) : (
     <RecordLink reference={reference} gone />
   );

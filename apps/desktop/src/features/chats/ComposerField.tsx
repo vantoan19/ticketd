@@ -15,9 +15,9 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   isArchivedProjectRecord,
   type FolderFile,
-  type HarnessSkill,
   type LinkedRecord,
 } from "@/features/chats/client";
+import type { codexSkillSearch } from "@/features/chats/composer-skills";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { archivedProjectHint } from "@/features/projects/project-assignment";
 import {
@@ -48,8 +48,7 @@ export type ComposerMentions = {
   folder?: { name: string; files: (query: string) => Promise<FolderFile[]> };
   /** Commands the harness or Chat supports. */
   commands?: ComposerCommand[] | undefined;
-  skills?:
-    { folder: string | null; load: () => Promise<HarnessSkill[]> } | undefined;
+  skills?: ReturnType<typeof codexSkillSearch> | undefined;
   harness: string;
 };
 
@@ -260,9 +259,9 @@ export function ComposerField({
             isArchivedProjectRecord(record),
           ])
       : undefined;
-  // One folder lookup supplies every query until the skill menu closes.
+  // One lookup per account and folder supplies the open skill menu.
   const searchKey = skillSearch
-    ? `skills:${skillSearch.folder ?? ""}`
+    ? skillSearch.key
     : open?.char === "#"
       ? JSON.stringify([openKey, workspaceChange, linkedProjects])
       : openKey;
@@ -377,10 +376,13 @@ export function ComposerField({
       current = false;
     };
   }, [searchKey, searches, searchingSkills]);
-  // A new trigger starts at its first option.
-  const [activeFor, setActiveFor] = useState(openKey);
-  if (activeFor !== openKey) {
-    setActiveFor(openKey);
+  // A new trigger or skill scope starts at its first option.
+  const selectionKey = skillSearch
+    ? JSON.stringify([openKey, skillSearch.key])
+    : openKey;
+  const [activeFor, setActiveFor] = useState(selectionKey);
+  if (activeFor !== selectionKey) {
+    setActiveFor(selectionKey);
     setActive(0);
   }
 

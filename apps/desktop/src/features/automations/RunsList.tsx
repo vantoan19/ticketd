@@ -2,13 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Item } from "@/components/ui/item";
 import {
+  ArrowUpRight,
   CircleCheck,
+  Copy,
   Clock,
   History,
   LoaderCircle,
   UserRound,
   Workflow,
 } from "lucide-react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { useMenuParts } from "@/components/ui/menu-parts";
+import { useCopyText } from "@/components/ui/use-copy-text";
 import { EmptyState } from "@/components/ui/empty-state";
 import { enter } from "@/components/ui/enter";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -70,70 +75,97 @@ function RunRow({
   automationName?: string;
   onOpen: (runId: string) => void;
 }) {
+  const title = run.ticket ? run.ticket.reference : "No ticket";
   return (
     <li>
-      <Item asChild variant="navigator">
-        <button
-          type="button"
-          className="chat-row"
-          aria-current={current ? "true" : undefined}
-          onClick={() => onOpen(run.id)}
-          {...(run.needs_you && { "data-attention": "" })}
-        >
-          <span className="chat-row-mark">
-            <RunMark run={run} />
-          </span>
-          <Tooltip
-            overflowOnly
-            content={
-              run.ticket
-                ? `${run.ticket.reference} ${run.ticket.title}`
-                : "No ticket"
-            }
+      <ContextMenuTarget
+        label={`Run on ${title} actions`}
+        selected={current}
+        menu={() => <RunRowActions onOpen={() => onOpen(run.id)} id={run.id} />}
+      >
+        <Item asChild variant="navigator">
+          <button
+            type="button"
+            className="chat-row"
+            aria-current={current ? "true" : undefined}
+            onClick={() => onOpen(run.id)}
+            {...(run.needs_you && { "data-attention": "" })}
           >
-            <span className="chat-row-title">
-              {run.ticket ? (
-                <>
-                  <span className="auto-ref">{run.ticket.reference}</span>{" "}
-                  {run.ticket.title}
-                </>
-              ) : (
-                "No ticket"
-              )}
+            <span className="chat-row-mark">
+              <RunMark run={run} />
             </span>
-          </Tooltip>
-          <time className="chat-row-time" dateTime={run.created_at}>
-            {chatTime(run.created_at)}
-          </time>
-          <span className="chat-row-sub">
-            <span>
-              {run.needs_you ? (
-                <strong>{runStatusText(run)}</strong>
+            <Tooltip
+              overflowOnly
+              content={
+                run.ticket
+                  ? `${run.ticket.reference} ${run.ticket.title}`
+                  : "No ticket"
+              }
+            >
+              <span className="chat-row-title">
+                {run.ticket ? (
+                  <>
+                    <span className="auto-ref">{run.ticket.reference}</span>{" "}
+                    {run.ticket.title}
+                  </>
+                ) : (
+                  "No ticket"
+                )}
+              </span>
+            </Tooltip>
+            <time className="chat-row-time" dateTime={run.created_at}>
+              {chatTime(run.created_at)}
+            </time>
+            <span className="chat-row-sub">
+              <span>
+                {run.needs_you ? (
+                  <strong>{runStatusText(run)}</strong>
+                ) : (
+                  runStatusText(run)
+                )}
+              </span>
+              {automationName === undefined ? (
+                run.reason && (
+                  <Tooltip overflowOnly content={run.reason}>
+                    <span>{run.reason}</span>
+                  </Tooltip>
+                )
               ) : (
-                runStatusText(run)
-              )}
-            </span>
-            {automationName === undefined ? (
-              run.reason && (
-                <Tooltip overflowOnly content={run.reason}>
-                  <span>{run.reason}</span>
+                <Tooltip
+                  overflowOnly
+                  content={automationName.trim() || "New Automation"}
+                >
+                  <span className="auto-row-start">
+                    <Workflow size={12} aria-hidden />
+                    {automationName.trim() || "New Automation"}
+                  </span>
                 </Tooltip>
-              )
-            ) : (
-              <Tooltip
-                overflowOnly
-                content={automationName.trim() || "New Automation"}
-              >
-                <span className="auto-row-start">
-                  <Workflow size={12} aria-hidden />
-                  {automationName.trim() || "New Automation"}
-                </span>
-              </Tooltip>
-            )}
-          </span>
-        </button>
-      </Item>
+              )}
+            </span>
+          </button>
+        </Item>
+      </ContextMenuTarget>
     </li>
+  );
+}
+
+/** A run row's actions: Open run, then Copy run ID. */
+function RunRowActions({ id, onOpen }: { id: string; onOpen: () => void }) {
+  const { Item, Separator, Shortcut, kind } = useMenuParts();
+  const copy = useCopyText();
+  return (
+    <>
+      <Item onSelect={onOpen}>
+        <ArrowUpRight aria-hidden="true" />
+        Open run
+        {kind === "context" && <Shortcut>↵</Shortcut>}
+      </Item>
+      <Separator />
+      <Item onSelect={() => copy("run ID", id)}>
+        <Copy aria-hidden="true" />
+        Copy run ID
+      </Item>
+    </>
   );
 }
 

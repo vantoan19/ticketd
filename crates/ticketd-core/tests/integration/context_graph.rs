@@ -305,18 +305,13 @@ fn graph_uses_updated_untitled_document_heading() {
 fn workspace_expands_omitted_relationships_under_a_fixed_budget() {
     use ticketd_core::WorkspaceGraphRequest;
     let dir = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
-    let mut tickets = Vec::new();
-    for i in 0..30 {
-        tickets.push(workspace.create_ticket(&format!("Ticket {i}")).unwrap());
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let count = 30;
+    for i in 0..count {
+        workspace.create_ticket(&format!("Ticket {i}")).unwrap();
     }
-    for i in 0..tickets.len() {
-        for j in i + 1..tickets.len() {
-            workspace
-                .add_dependency(&tickets[i].reference, &tickets[j].reference, None)
-                .unwrap();
-        }
-    }
+    crate::support::connect_all_tickets(&path, count);
     let initial = workspace
         .workspace_graph(&WorkspaceGraphRequest::default())
         .unwrap();

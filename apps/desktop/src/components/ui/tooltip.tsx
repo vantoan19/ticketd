@@ -12,6 +12,21 @@ const SKIP_DELAY_MS = 300;
 
 const ProviderMounted = React.createContext(false);
 const DefaultSide = React.createContext<Side | undefined>(undefined);
+const TooltipPortalContainer = React.createContext<HTMLElement | null>(null);
+
+function TooltipLayer({
+  container,
+  children,
+}: {
+  container: HTMLElement | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <TooltipPortalContainer value={container}>
+      {children}
+    </TooltipPortalContainer>
+  );
+}
 
 /**
  * The app-level tooltip provider: 400ms before the first label, then 300ms in
@@ -301,8 +316,9 @@ function TooltipContent({
   children,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
+  const container = React.useContext(TooltipPortalContainer);
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipPrimitive.Portal container={container}>
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}
@@ -319,4 +335,4 @@ function TooltipContent({
   );
 }
 
-export { Tooltip, TooltipProvider, TooltipSide };
+export { Tooltip, TooltipLayer, TooltipProvider, TooltipSide };

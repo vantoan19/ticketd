@@ -53,6 +53,8 @@ vi.mock("@tauri-apps/api/core", () => ({
           in_progress: 0,
           runs_needing_you: waiting,
         };
+      case "inbox_attention":
+        return { entries: [ENTRY], reviews: [], reminders: [] };
       case "inbox":
         return [ENTRY];
       case "set_inbox_read":

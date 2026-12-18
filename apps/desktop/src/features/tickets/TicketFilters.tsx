@@ -337,13 +337,18 @@ function FiltersMenu(
       <DropdownMenuTrigger asChild>
         <PaneHeaderButton
           icon={<ListFilter />}
-          label="Filter"
+          label="Filters"
           data-ticket-filters-trigger=""
           aria-label={
             filterCount ? `Filters, ${filterCount} active` : "Filters"
           }
         >
-          {filterCount > 0 && <Count aria-hidden="true">{filterCount}</Count>}
+          {filterCount > 0 && (
+            <>
+              {" "}
+              <Count aria-hidden="true">{filterCount}</Count>
+            </>
+          )}
         </PaneHeaderButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent

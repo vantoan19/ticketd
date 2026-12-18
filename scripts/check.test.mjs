@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import RequireVitestPass from "./require-vitest-pass.mjs";
 
 const check = path.join(path.dirname(fileURLToPath(import.meta.url)), "check");
 
@@ -42,6 +43,7 @@ echo "cargo $*" >> "${log}"`,
     env: {
       ...inherited,
       CI: "",
+      RUNNER_OS: "Linux",
       ...env,
       PATH: `${dir}${path.delimiter}${process.env.PATH}`,
     },
@@ -88,10 +90,12 @@ test("rust --no-doc skips doc-tests, and only applies to rust", () => {
   assert.equal(plain.status, 0);
   assert.deepEqual(plain.calls, ["cargo nextest run --workspace --locked"]);
 
-  const sharded = run(["rust", "--partition", "1/3", "--no-doc"]);
+  const sharded = run(["rust", "--partition", "1/2", "--no-doc"], {
+    env: { RUNNER_OS: "macOS" },
+  });
   assert.equal(sharded.status, 0);
   assert.deepEqual(sharded.calls, [
-    "cargo nextest run --workspace --locked --partition hash:1/3",
+    "cargo nextest run --workspace --locked --partition hash:1/2",
   ]);
 
   assert.equal(run(["fast", "--no-doc"]).status, 2);
@@ -99,10 +103,43 @@ test("rust --no-doc skips doc-tests, and only applies to rust", () => {
   assert.equal(run(["clippy", "--no-doc"]).status, 2);
 });
 
-test("rust uses the ci nextest profile when CI is set", () => {
-  const { calls } = run(["rust", "--partition=3/3"], { env: { CI: "true" } });
+test("the single Linux CI shard runs all Rust targets and doc-tests", () => {
+  const { calls } = run(["rust", "--partition=1/1"], { env: { CI: "true" } });
   assert.deepEqual(calls, [
-    "cargo nextest run --workspace --locked --profile ci --partition hash:3/3",
+    "cargo nextest run --workspace --locked --profile ci --no-tests fail --partition hash:1/1",
+    "cargo test --doc --workspace --locked",
+  ]);
+});
+
+test("CI moves Chat host integration tests to the last shard only for two-way macOS runs", () => {
+  const early = "kind(test) and not binary_id(=ticketd-chat-host::integration)";
+  for (const [os, partition, selection, ostype = "linux-gnu"] of [
+    ["Windows", "1/3", "--test * --partition count:1/2"],
+    ["Windows", "2/3", "--test * --partition count:2/2"],
+    ["Windows", "3/3", "-E not kind(test)"],
+    ["macOS", "1/2", `--test * -E ${early}`],
+    ["macOS", "2/2", `-E not (${early})`],
+    ["macOS", "1/3", "--test * --partition hash:1/2"],
+    ["", "2/2", `-E not (${early})`, "darwin24"],
+    ["Linux", "2/2", "-E not kind(test)", "darwin24"],
+  ]) {
+    const { status, calls } = run(
+      ["rust", "--partition", partition, "--no-doc"],
+      { env: { CI: "true", RUNNER_OS: os, OSTYPE: ostype } },
+    );
+    assert.equal(status, 0);
+    assert.deepEqual(calls, [
+      `cargo nextest run --workspace --locked --profile ci --no-tests fail ${selection}`,
+    ]);
+  }
+});
+
+test("local Windows partitions still spread neighboring tests across all shards", () => {
+  const { calls } = run(["rust", "--partition", "3/3"], {
+    env: { RUNNER_OS: "Windows" },
+  });
+  assert.deepEqual(calls, [
+    "cargo nextest run --workspace --locked --partition count:3/3",
   ]);
 });
 
@@ -165,16 +202,66 @@ test("clippy runs on its own", () => {
   );
 });
 
-test("ui partition k/n becomes a vitest shard in every workspace", () => {
-  const { status, calls } = run(["ui", "--partition", "2/3"]);
-  assert.equal(status, 0);
-  assert.deepEqual(calls, [
-    "npm run test --workspaces -- --shard 2/3 --passWithNoTests",
+const reporters =
+  "--reporter default --reporter ../../scripts/require-vitest-pass.mjs";
+
+test("Vitest rejects a skipped-only workspace and accepts one passing case", (t) => {
+  const file = (...states) => ({
+    children: {
+      allTests: (state) => states.filter((result) => result === state).values(),
+    },
+  });
+  const reporter = new RequireVitestPass();
+  const skipped = file("skipped", "skipped");
+  const previous = process.exitCode;
+  t.after(() => {
+    process.exitCode = previous;
+  });
+  t.mock.method(console, "error", () => {});
+  reporter.onTestRunEnd([skipped, file("passed")], [], "passed");
+  assert.equal(process.exitCode, previous);
+  reporter.onTestRunEnd([skipped], [], "passed");
+  assert.equal(process.exitCode, 1);
+});
+
+test("ui shards every workspace except the single-file Claude bridge, which runs once", () => {
+  const { workspaces } = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  const bridge = "apps/chat-bridge-claude";
+  const sharded = workspaces
+    .filter((workspace) => workspace !== bridge)
+    .map((workspace) => `--workspace ${workspace}`)
+    .join(" ");
+  const first = run(["ui", "--partition", "1/3"]);
+  assert.equal(first.status, 0);
+  assert.deepEqual(first.calls, [
+    `npm run test ${sharded} -- --shard 1/3 ${reporters}`,
+    `npm test --workspace ${bridge} -- ${reporters}`,
+  ]);
+  const second = run(["ui", "--partition", "2/3"]);
+  assert.equal(second.status, 0);
+  assert.deepEqual(second.calls, [
+    `npm run test ${sharded} -- --shard 2/3 ${reporters}`,
+  ]);
+  const ci = run(["ui", "--partition", "1/4"], { env: { CI: "true" } });
+  assert.deepEqual(ci.calls, [
+    `npm run test ${sharded} -- --shard 1/4 ${reporters}`,
+    `npm test --workspace ${bridge} -- ${reporters}`,
+  ]);
+});
+
+test("custom ui partitions allow shards larger than a workspace's file count", () => {
+  assert.deepEqual(run(["ui", "--partition", "7/8"]).calls, [
+    "npm run test --workspaces -- --shard 7/8 --passWithNoTests",
   ]);
 });
 
 test("ui without a partition runs the whole frontend suite", () => {
   assert.deepEqual(run(["ui"]).calls, ["npm test"]);
+  assert.deepEqual(run(["ui"], { env: { CI: "true" } }).calls, [
+    `npm run test --workspaces -- ${reporters}`,
+  ]);
 });
 
 test("slow runs Clippy, then the Rust tests, then the frontend tests", () => {
@@ -203,6 +290,7 @@ test("fast runs all independent checks in parallel and reports failures cleanly"
     "git diff --cached --check",
     "git diff --check",
     "node --test",
+    "node scripts/check-bridge-contract.mjs",
     "node scripts/check-docs.mjs",
     "node scripts/check-versions.mjs",
     "npm exec --no -- markdownlint-cli2",

@@ -1,0 +1,69 @@
+import {
+  Canvas,
+  Controls,
+  Description,
+  Meta,
+  Story,
+} from "@storybook/addon-docs/blocks";
+import * as Buttons from "../desktop/src/components/ui/button.stories";
+import { Button } from "@/components/ui/button";
+import "./catalog.css";
+
+<Meta of={Buttons} name="Docs" />
+
+<main className="sb-unstyled catalog">
+  <small>Components</small>
+  <h1>Button</h1>
+
+Use one primary action per surface. Start the label with a verb that says
+what will happen.
+
+<div className="catalog-demo">
+  <Story of={Buttons.Primary} />
+</div>
+<h2>States</h2>
+<div className="catalog-states">
+  <div>
+    <Story of={Buttons.Secondary} />
+    <span>Offer a second action with less emphasis.</span>
+  </div>
+  <div>
+    <Story of={Buttons.Destructive} />
+    <span>Reserve destructive styling for actions that remove work.</span>
+  </div>
+  <div>
+    <Story of={Buttons.Disabled} />
+    <span>Disable Save until the draft changes.</span>
+  </div>
+  <div>
+    <Story of={Buttons.Busy} />
+    <span>Keep focus while saving and prevent duplicate submissions.</span>
+  </div>
+</div>
+<h2>Composition</h2>
+
+Pair a quiet dismissal with the primary action. In a dialog, Escape
+dismisses and returns focus to the opener.
+
+<div className="catalog-demo">
+  <Button variant="ghost" size="sm">
+    Cancel
+  </Button>
+  <Button size="sm">Save changes</Button>
+</div>
+<h2>Keyboard and labels</h2>
+
+Tab to a button, then press Enter or Space to activate it. Keep the label
+visible or give an icon-only action an accessible name.
+
+<h2>Try the API</h2>
+
+Change the label, size or variant. Open the code view to see the result.
+
+</main>
+
+<Canvas of={Buttons.Primary} />
+
+<Controls of={Buttons.Primary} />
+
+<Description of={Buttons} />

@@ -23,12 +23,25 @@ import {
   Layers,
   X,
 } from "lucide-react";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { cardWorkspace } from "@/features/attachments/card-preview";
+import {
+  ChangedFileRows,
+  FolderRows,
+  LinkChipRows,
+} from "@/features/chats/chat-menus";
+import {
+  linkedRecordMarkdown,
+  useChatMenuActions,
+} from "@/features/chats/chat-menu-actions";
 import {
   ChatArtifactInspector,
   type BesideTicketProps,
@@ -40,6 +53,7 @@ import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
 import "./chat-git.css";
 import {
   isArchivedProjectRecord,
+  useChatClient,
   type ChatSnapshot,
   type LinkedRecord,
 } from "@/features/chats/client";
@@ -67,7 +81,11 @@ import {
 } from "@/features/documents/navigation";
 import { PlanSplitBar } from "@/features/plans/PlanProgress";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
-import { BesideTicket, TicketNavigation } from "@/features/tickets/navigation";
+import {
+  AllTicketsNavigation,
+  BesideTicket,
+  TicketNavigation,
+} from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   focusChatFilePreview,
@@ -131,16 +149,20 @@ function RailRecordRow({
   beside,
   backLabel,
   beforeOpenTicket,
+  onRemove,
 }: {
   record: LinkedRecord;
   beside: string | null;
   backLabel: string;
   beforeOpenTicket: (reference: string) => void;
+  onRemove?: (() => void) | undefined;
 }) {
   const openTicket = useContext(TicketNavigation);
+  const openInAll = useContext(AllTicketsNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
   const openProject = useContext(ProjectNavigation);
+  const menu = useChatMenuActions();
   const icon =
     record.kind === "ticket" ? (
       <StatusIcon status={record.status} size={14} decorative />
@@ -181,48 +203,80 @@ function RailRecordRow({
       </div>
     );
   }
+  const open = () => {
+    switch (record.kind) {
+      case "ticket":
+        if (openTicket) beforeOpenTicket(record.reference);
+        openTicket?.(record.reference);
+        return;
+      case "project":
+        openProject?.(record.id);
+        return;
+      case "plan":
+        openPlan?.(record.id);
+        return;
+      case "document":
+        openDocument?.(record.id, backLabel);
+        return;
+    }
+  };
+  const canOpen =
+    record.kind === "ticket"
+      ? !!openTicket
+      : record.kind === "project"
+        ? !!openProject
+        : record.kind === "plan"
+          ? !!openPlan
+          : !!openDocument;
   return (
-    <button
-      type="button"
-      className="rail-row"
-      aria-label={`Open ${name}`}
-      data-chat-ticket-link={
-        record.kind === "ticket" ? record.reference : undefined
-      }
-      aria-current={
-        record.kind === "ticket" && record.reference === beside
-          ? "true"
-          : undefined
-      }
-      onClick={() => {
-        switch (record.kind) {
-          case "ticket":
-            if (openTicket) beforeOpenTicket(record.reference);
-            openTicket?.(record.reference);
-            return;
-          case "project":
-            openProject?.(record.id);
-            return;
-          case "plan":
-            openPlan?.(record.id);
-            return;
-          case "document":
-            openDocument?.(record.id, backLabel);
-            return;
-        }
-      }}
+    <ContextMenuTarget
+      label={`${record.kind === "ticket" ? record.reference : record.title} actions`}
+      ring="row"
+      selected={record.kind === "ticket" && record.reference === beside}
+      menu={() => (
+        <LinkChipRows
+          openLabel={
+            record.kind === "ticket" && openInAll ? "Open beside Chat" : "Open"
+          }
+          reference={record.kind === "ticket" ? record.reference : undefined}
+          markdown={linkedRecordMarkdown(record)}
+          actions={menu}
+          onOpen={canOpen ? open : undefined}
+          onOpenInAll={
+            record.kind === "ticket" && openInAll
+              ? () => openInAll(record.reference)
+              : undefined
+          }
+          onRemove={onRemove}
+        />
+      )}
     >
-      <span className="rail-row-icon" aria-hidden="true">
-        {icon}
-      </span>
-      <span className="rail-row-label truncate">{record.title}</span>
-      <span
-        className="rail-row-meta"
-        data-mono={record.kind === "ticket" ? "" : undefined}
+      <button
+        type="button"
+        className="rail-row"
+        aria-label={`Open ${name}`}
+        data-chat-ticket-link={
+          record.kind === "ticket" ? record.reference : undefined
+        }
+        aria-current={
+          record.kind === "ticket" && record.reference === beside
+            ? "true"
+            : undefined
+        }
+        onClick={open}
       >
-        {rightMeta}
-      </span>
-    </button>
+        <span className="rail-row-icon" aria-hidden="true">
+          {icon}
+        </span>
+        <span className="rail-row-label truncate">{record.title}</span>
+        <span
+          className="rail-row-meta"
+          data-mono={record.kind === "ticket" ? "" : undefined}
+        >
+          {rightMeta}
+        </span>
+      </button>
+    </ContextMenuTarget>
   );
 }
 
@@ -251,7 +305,6 @@ export function RightChatSidebar({
   onBackToDetails,
   onToggleMaximize,
   onCloseInspector,
-  onReturnFileFocus,
 }: {
   id: string;
   snapshot: ChatSnapshot;
@@ -277,7 +330,6 @@ export function RightChatSidebar({
   onBackToDetails: () => void;
   onToggleMaximize: () => void;
   onCloseInspector: () => void;
-  onReturnFileFocus: () => boolean;
 }) {
   const { chat, items } = snapshot;
   const { status: gitStatus } = useChatGitStatus(chat);
@@ -389,7 +441,35 @@ export function RightChatSidebar({
   const planStepsId = useId();
   const contextBodyId = useId();
   const besideRef = useContext(BesideTicket);
+  const navigateSettings = useContext(SettingsNavigation);
+  const client = useChatClient();
+  const statusLine = useStatusLine();
+  const menu = useChatMenuActions();
   const { copied, copy } = useCopy();
+  const removeLink = (record: LinkedRecord) => {
+    const link = { kind: record.kind, id: record.id };
+    void client.removeLink(chat.id, link).then(
+      () =>
+        statusLine.show({
+          message: `Removed the link to ${record.kind === "ticket" ? record.reference : record.title}`,
+          undo: () => client.addLink(chat.id, link),
+        }),
+      (reason: unknown) => {
+        const failure = describeFailure(
+          reason,
+          `remove the link to ${record.kind === "ticket" ? record.reference : record.title}`,
+        );
+        statusLine.show({
+          tone: "error",
+          message: `${failure.title}. ${failure.sentence}`,
+          details: failure.details,
+          ...(failure.action === "retry" && {
+            action: { label: "Retry", run: () => removeLink(record) },
+          }),
+        });
+      },
+    );
+  };
   const guideButton = useRef<HTMLButtonElement>(null);
   const [guideEditor, setGuideEditor] = useState<Document | null>(null);
   const guide = useOpenChatGuide(setGuideEditor);
@@ -413,7 +493,6 @@ export function RightChatSidebar({
     chip.focus({ preventScroll: true });
     return true;
   }, []);
-  const closedFromInspecting = useRef(false);
   const focusComposerOnClose = useRef(false);
   useLayoutEffect(() => {
     const opener = ticketOpener.current;
@@ -505,6 +584,7 @@ export function RightChatSidebar({
         {hasActivity && (
           <SubAgentTree
             chat={chat}
+            items={items}
             branches={branches}
             selected={selected}
             select={select}
@@ -540,42 +620,65 @@ export function RightChatSidebar({
                       ? fileCounts(file)
                       : fileKind(file);
                   return (
-                    <li key={file.open_path}>
-                      <Tooltip content={file.path}>
-                        <button
-                          type="button"
-                          className="rail-row"
-                          aria-label={fileLabel(file, true)}
-                          onClick={(event) => {
-                            openPreview(
-                              {
-                                kind: "diff",
-                                path: file.open_path,
-                                title: file.path,
-                                toolId: reportId,
-                              },
-                              event.currentTarget,
-                            );
-                          }}
-                        >
-                          <span className="rail-row-icon" aria-hidden="true">
-                            <FileDiff aria-hidden />
-                          </span>
-                          <span className="rail-row-label truncate">
-                            {file.path.split(/[/\\]/).at(-1) || file.path}
-                          </span>
-                          {!file.confirmed ? (
-                            <span className="rail-row-meta">Not confirmed</span>
-                          ) : (
-                            counts && (
-                              <span className="rail-row-meta" data-mono="">
-                                {counts}
+                    <ContextMenuTarget
+                      key={file.open_path}
+                      label={`${file.path} actions`}
+                      ring="row"
+                      menu={() => (
+                        <ChangedFileRows
+                          relativePath={file.path}
+                          openPath={file.open_path}
+                          actions={menu}
+                          onOpenInTab={() =>
+                            openPreview({
+                              kind: "diff",
+                              path: file.open_path,
+                              title: file.path,
+                              toolId: reportId,
+                            })
+                          }
+                        />
+                      )}
+                    >
+                      <li>
+                        <Tooltip content={file.path}>
+                          <button
+                            type="button"
+                            className="rail-row"
+                            aria-label={fileLabel(file, true)}
+                            onClick={(event) => {
+                              openPreview(
+                                {
+                                  kind: "diff",
+                                  path: file.open_path,
+                                  title: file.path,
+                                  toolId: reportId,
+                                },
+                                event.currentTarget,
+                              );
+                            }}
+                          >
+                            <span className="rail-row-icon" aria-hidden="true">
+                              <FileDiff aria-hidden />
+                            </span>
+                            <span className="rail-row-label truncate">
+                              {file.path.split(/[/\\]/).at(-1) || file.path}
+                            </span>
+                            {!file.confirmed ? (
+                              <span className="rail-row-meta">
+                                Not confirmed
                               </span>
-                            )
-                          )}
-                        </button>
-                      </Tooltip>
-                    </li>
+                            ) : (
+                              counts && (
+                                <span className="rail-row-meta" data-mono="">
+                                  {counts}
+                                </span>
+                              )
+                            )}
+                          </button>
+                        </Tooltip>
+                      </li>
+                    </ContextMenuTarget>
                   );
                 })}
                 {attachments.map((file) => (
@@ -713,36 +816,62 @@ export function RightChatSidebar({
                   <WorkerContext branch={worker} harness={chat.harness} />
                 )}
                 {(chat.folder.path || chat.folder.name) && (
-                  <Tooltip content={chat.folder.path}>
-                    <button
-                      type="button"
-                      className="rail-row"
-                      aria-label={`${folderLabel(chat.folder)}, ${chat.folder.managed ? "Managed" : chat.folder.missing ? "Missing" : "Local"}, copy path`}
-                      onClick={() => void copy("Path", chat.folder.path)}
-                    >
-                      <span className="rail-row-icon" aria-hidden="true">
-                        {chat.folder.missing ? (
-                          <FolderX aria-hidden />
-                        ) : chat.folder.project ? (
-                          <ProjectIcon project={chat.folder.project} />
-                        ) : (
-                          <Folder aria-hidden />
-                        )}
-                      </span>
-                      <span className="rail-row-label truncate">
-                        {folderLabel(chat.folder)}
-                      </span>
-                      <span className="rail-row-meta">
-                        {copied
-                          ? "Copied"
-                          : chat.folder.managed
-                            ? "Managed"
-                            : chat.folder.missing
-                              ? "Missing"
-                              : "Local"}
-                      </span>
-                    </button>
-                  </Tooltip>
+                  <ContextMenuTarget
+                    label={`${folderLabel(chat.folder)} folder actions`}
+                    ring="row"
+                    menu={() => (
+                      <FolderRows
+                        path={chat.folder.path}
+                        branch={
+                          chat.folder.branch?.name ??
+                          (gitStatus?.is_git_repo
+                            ? gitStatus.branch
+                            : undefined) ??
+                          undefined
+                        }
+                        missing={chat.folder.missing}
+                        actions={menu}
+                        onManage={
+                          navigateSettings
+                            ? () => navigateSettings("files")
+                            : undefined
+                        }
+                      />
+                    )}
+                  >
+                    <div className="w-full">
+                      <Tooltip content={chat.folder.path}>
+                        <button
+                          type="button"
+                          className="rail-row"
+                          aria-label={`${folderLabel(chat.folder)}, ${chat.folder.managed ? "Managed" : chat.folder.missing ? "Missing" : "Local"}, copy path`}
+                          onClick={() => void copy("Path", chat.folder.path)}
+                        >
+                          <span className="rail-row-icon" aria-hidden="true">
+                            {chat.folder.missing ? (
+                              <FolderX aria-hidden />
+                            ) : chat.folder.project ? (
+                              <ProjectIcon project={chat.folder.project} />
+                            ) : (
+                              <Folder aria-hidden />
+                            )}
+                          </span>
+                          <span className="rail-row-label truncate">
+                            {folderLabel(chat.folder)}
+                          </span>
+                          <span className="rail-row-meta">
+                            {copied
+                              ? "Copied"
+                              : chat.folder.managed
+                                ? "Managed"
+                                : chat.folder.missing
+                                  ? "Missing"
+                                  : "Local"}
+                          </span>
+                        </button>
+                      </Tooltip>
+                    </div>
+                  </ContextMenuTarget>
                 )}
                 {(chat.folder.branch?.name ||
                   (gitStatus?.is_git_repo && gitStatus.branch)) && (
@@ -796,6 +925,11 @@ export function RightChatSidebar({
                           ticketOpener.current = { reference, beside: false };
                           onTicketFromDetails?.();
                         }}
+                        onRemove={
+                          chat.retention === "trashed"
+                            ? undefined
+                            : () => removeLink(record)
+                        }
                       />
                     ))}
                   </div>
@@ -845,51 +979,69 @@ export function RightChatSidebar({
       )}
     </div>
   );
+  // File and task tabs share a mounted reader, including unsaved line comments.
+  const reviewingFile = inspecting && selectedMode !== "ticket";
+  function closePanel() {
+    if (inspecting) onCloseInspector();
+    else close();
+  }
+
+  function focusMainComposer() {
+    const target = (
+      drawerHost ?? returnFocus.current?.closest(".chat-layout")
+    )?.querySelector<HTMLTextAreaElement>(
+      ".chat-pane form.chat-composer textarea",
+    );
+    if (target && !target.closest("[inert], [hidden]")) {
+      target.focus({ preventScroll: true });
+      target.setSelectionRange(target.value.length, target.value.length);
+    }
+  }
+
+  const inspector = (
+    <ChatArtifactInspector
+      snapshot={snapshot}
+      store={tabStore}
+      workspace={workspace}
+      besideTicket={besideTicket}
+      compact={compact}
+      maximized={maximized}
+      drawerHost={reviewingFile ? drawerHost : null}
+      openedFromDetails={openedFromDetails}
+      allowFloatingComposer={allowFloatingComposer}
+      {...(canReview !== undefined && { canReview })}
+      composerBridge={composerBridge}
+      selectedMode={selectedMode}
+      onSelectMode={setSelectedMode}
+      scrollPositionsRef={scrollPositionsRef}
+      onBackToDetails={onBackToDetails}
+      onToggleMaximize={onToggleMaximize}
+      onClose={closePanel}
+      onSendReviewClose={() => {
+        if (!reviewingFile) focusComposerOnClose.current = true;
+        onCloseInspector();
+        if (reviewingFile) requestAnimationFrame(focusMainComposer);
+      }}
+    />
+  );
   const content = (
     <>
       {(!inspecting || openedFromDetails) && detailsContent}
       {inspecting && (
         <>
-          {drawerHost && (
+          {drawerHost && !reviewingFile && (
             <SheetTitle className="sr-only">Artifact inspector</SheetTitle>
           )}
-          <ChatArtifactInspector
-            snapshot={snapshot}
-            store={tabStore}
-            workspace={workspace}
-            besideTicket={besideTicket}
-            compact={compact}
-            maximized={maximized}
-            allowFloatingComposer={allowFloatingComposer}
-            {...(canReview !== undefined && { canReview })}
-            composerBridge={composerBridge}
-            selectedMode={selectedMode}
-            onSelectMode={setSelectedMode}
-            scrollPositionsRef={scrollPositionsRef}
-            onBackToDetails={onBackToDetails}
-            onToggleMaximize={onToggleMaximize}
-            onClose={onCloseInspector}
-            onSendReviewClose={() => {
-              focusComposerOnClose.current = true;
-              onCloseInspector();
-            }}
-          />
+          {inspector}
         </>
       )}
     </>
   );
-  return drawerHost ? (
+  return drawerHost && !reviewingFile ? (
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        if (!next) {
-          // ChatsView restores focus for tickets. Only file and task views use
-          // the drawer's file opener.
-          closedFromInspecting.current =
-            inspecting && selectedMode !== "ticket";
-          if (inspecting) onCloseInspector();
-          else close();
-        }
+        if (!next) closePanel();
       }}
     >
       <SheetContent
@@ -953,30 +1105,9 @@ export function RightChatSidebar({
         onCloseAutoFocus={(event) => {
           if (focusComposerOnClose.current) {
             focusComposerOnClose.current = false;
-            closedFromInspecting.current = false;
             event.preventDefault();
-            requestAnimationFrame(() => {
-              const target = (
-                drawerHost ?? returnFocus.current?.closest(".chat-layout")
-              )?.querySelector<HTMLTextAreaElement>(
-                ".chat-pane form.chat-composer textarea",
-              );
-              if (target && !target.closest("[inert], [hidden]")) {
-                target.focus({ preventScroll: true });
-                target.setSelectionRange(
-                  target.value.length,
-                  target.value.length,
-                );
-              }
-            });
+            requestAnimationFrame(focusMainComposer);
             return;
-          }
-          if (closedFromInspecting.current) {
-            closedFromInspecting.current = false;
-            if (onReturnFileFocus()) {
-              event.preventDefault();
-              return;
-            }
           }
           if (!previewFromDrawer.current) return;
           previewFromDrawer.current = false;
@@ -998,9 +1129,17 @@ export function RightChatSidebar({
   ) : open ? (
     <aside
       id={id}
-      data-chat-sidebar="rail"
+      data-chat-sidebar={drawerHost ? "drawer" : "rail"}
+      data-file-preview-host={reviewingFile ? "" : undefined}
       data-mode={inspecting ? "inspector" : "details"}
-      aria-label={inspecting ? "Artifact inspector" : "Chat details"}
+      role={drawerHost ? "none" : undefined}
+      aria-label={
+        drawerHost
+          ? undefined
+          : inspecting
+            ? "Artifact inspector"
+            : "Chat details"
+      }
     >
       {content}
     </aside>

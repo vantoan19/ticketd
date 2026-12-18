@@ -1,7 +1,12 @@
 import { invoke } from "@/lib/api/bridge-failure";
+import { historyEntrySchema } from "@/lib/api/history";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { askForNotifications } from "@/lib/notification-permission";
+import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
+import type { InboxAttention as WireInboxAttention } from "./bindings/InboxAttention";
+import type { InboxEntry as WireInboxEntry } from "./bindings/InboxEntry";
+import type { ValidatedWire } from "./validated-wire";
 
 const entrySchema = lazySchema(() =>
   z.object({
@@ -21,9 +26,40 @@ const entrySchema = lazySchema(() =>
   }),
 );
 
-export type Entry = z.infer<typeof entrySchema>;
+export type Entry = ValidatedWire<typeof entrySchema, WireInboxEntry>;
+
+const reviewStateSchema = lazySchema(() =>
+  z.object({
+    reference: z.string(),
+    status: z.enum(ticketStatuses),
+    latest_status_change: historyEntrySchema.nullable(),
+  }),
+);
+
+const reminderStateSchema = lazySchema(() =>
+  z.object({
+    reference: z.string(),
+    due_at: z.string(),
+  }),
+);
+
+const attentionSchema = lazySchema(() =>
+  z.object({
+    entries: z.array(entrySchema),
+    reviews: z.array(reviewStateSchema),
+    reminders: z.array(reminderStateSchema),
+  }),
+);
+
+export type InboxAttention = ValidatedWire<
+  typeof attentionSchema,
+  WireInboxAttention
+>;
 
 export const inboxClient = {
+  async attention(): Promise<InboxAttention> {
+    return attentionSchema.parse(await invoke("inbox_attention"));
+  },
   async list(options: { offset: number; limit: number; unreadOnly: boolean }) {
     return z.array(entrySchema).parse(await invoke("inbox", options));
   },

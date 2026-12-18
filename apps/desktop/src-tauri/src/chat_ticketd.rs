@@ -4,6 +4,7 @@
 //! words as they are, and the exact command is always one click away.
 use serde::Serialize;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// One ticketd call: a verb the view puts in the step's tense, and what follows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Call {
@@ -13,6 +14,7 @@ pub struct Call {
     pub words: Vec<Word>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// A word of a call's sentence. A `code` word is a reference or a name in mono; a
 /// `record` word names a Project, Document or Plan by id, which the view shows by its
 /// title when it knows it.

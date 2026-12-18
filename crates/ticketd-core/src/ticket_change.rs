@@ -31,8 +31,73 @@ use crate::write_scope::{self, WriteScope};
 use crate::{
     Activity, Error, Status, Ticket, TicketPatch, TicketTagGroupSelection, Workspace, activities,
     device, document_links, duplicates, hierarchy, history, inbox, plans, projects, read_ticket,
-    relationships, source, tags,
+    relationships, source, tags, ticket_from_row,
 };
+
+impl WriteScope<'_> {
+    /// The id of the ticket to change. The ticket must exist and not be in Trash.
+    pub(crate) fn editable(&self, reference: &str) -> Result<String, Error> {
+        let id = relationships::id(self, reference)?;
+        ensure_editable(self, &id)?;
+        Ok(id)
+    }
+
+    /// The ticket to change, without its relationships. It must exist and not be in Trash.
+    pub(crate) fn editable_ticket(&self, reference: &str) -> Result<Ticket, Error> {
+        let ticket = self.ticket_even_if_trashed(reference)?;
+        ensure_editable(self, &ticket.id)?;
+        Ok(ticket)
+    }
+
+    /// The id of a ticket that may be in Trash. Only a write that the Workspace allows on
+    /// a ticket in Trash asks for this: restoring it, or detaching it from a visible
+    /// ticket.
+    pub(crate) fn even_if_trashed(&self, reference: &str) -> Result<String, Error> {
+        relationships::id(self, reference)
+    }
+
+    /// The ticket, without its relationships, whether or not it is in Trash. For a rule that
+    /// must be answered before the ticket is checked for editability.
+    pub(crate) fn ticket_even_if_trashed(&self, reference: &str) -> Result<Ticket, Error> {
+        self
+            .query_row(
+                "SELECT id, reference, title, status, body, project_id, plan_id, trashed, number AS local_number FROM tickets WHERE reference = ?1",
+                [reference],
+                ticket_from_row,
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(reference.to_owned()))
+    }
+
+    /// Refuse a ticket in Trash, for an id already resolved.
+    pub(crate) fn ensure_editable(&self, id: &str) -> Result<(), Error> {
+        ensure_editable(self, id)
+    }
+
+    /// Detaching two tickets from each other is allowed while either one is visible:
+    /// refuse only when both are in Trash, naming the second.
+    pub(crate) fn ensure_either_editable(&self, first: &str, second: &str) -> Result<(), Error> {
+        let first_trashed: bool = self.query_row(
+            "SELECT trashed FROM tickets WHERE id = ?1",
+            [first],
+            |row| row.get(0),
+        )?;
+        ensure_editable(self, if first_trashed { second } else { first })
+    }
+}
+
+/// Refuse a ticket in Trash. Every ticket mutation checks this inside its write scope.
+pub(crate) fn ensure_editable(connection: &Connection, id: &str) -> Result<(), Error> {
+    let (trashed, reference): (bool, String) = connection.query_row(
+        "SELECT trashed, reference FROM tickets WHERE id = ?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if trashed {
+        return Err(Error::Trashed(reference));
+    }
+    Ok(())
+}
 
 /// A cohesive change applies each supplied edit in the order documented here.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -60,6 +125,7 @@ pub struct TicketChange {
     pub remove_blockers: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Tickets moved and references that could not be restored during Undo.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanTicketMove {

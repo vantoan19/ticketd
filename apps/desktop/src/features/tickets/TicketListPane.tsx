@@ -693,6 +693,7 @@ function TicketListBody({
                       bulkSelection={bulk.selection}
                       onToggle={bulk.toggle}
                       onSelectMany={bulk.selectAll}
+                      menu={{ projects, plans, bulk }}
                       onOpen={(reference) => {
                         if (Date.now() < guardUntil.current) return;
                         onOpen(reference);

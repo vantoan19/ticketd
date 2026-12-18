@@ -60,4 +60,5 @@ export type SyncStatusGroup = {
   id: string;
   label: string;
   rows: readonly SyncStatusRow[];
+  action?: SyncStatusLink;
 };

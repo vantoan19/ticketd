@@ -591,12 +591,22 @@ button.chat-steps:hover .chat-step-command {
   background: transparent;
   box-shadow: none;
 }
-.chat-tray-top .chat-dock-slot-content > [data-slot="alert"],
+.chat-tray-top
+  .chat-dock-slot-content
+  > [data-slot="alert"]:not([data-chat-account-recovery]),
 .chat-activity > :is(section, [data-request]),
 .chat-needs-elsewhere {
   border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
+}
+.ui-notice[data-chat-account-recovery] .ui-notice-title,
+.ui-notice[data-chat-account-recovery] .ui-notice-description {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.ui-notice[data-chat-account-recovery] .ui-notice-title {
+  font-weight: 400;
 }
 .chat-activity {
   font-size: var(--text-ui);
@@ -1290,6 +1300,30 @@ button.chat-steps:hover .chat-step-command {
 [data-chat-sidebar] {
   border-inline-start: 1px solid var(--border);
   background: var(--surface);
+}
+
+.chat-inspector {
+  background: transparent;
+  color: inherit;
+}
+
+.chat-inspector[data-chat-quick-look] {
+  background: var(--surface);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-modal);
+}
+
+.chat-inspector[data-chat-quick-look]::backdrop {
+  background: var(--scrim-soft);
+}
+
+.chat-inspector[data-chat-file-drawer]:not([data-chat-quick-look]) {
+  background: var(--surface);
+  box-shadow: var(--shadow-modal);
+}
+
+.chat-inspector[data-chat-file-drawer]:not([data-chat-quick-look])::backdrop {
+  background: var(--scrim-soft);
 }
 
 .chat-layout[data-inspector-maximized] > [data-chat-sidebar] {

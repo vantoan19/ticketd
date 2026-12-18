@@ -888,7 +888,7 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
     chat.chat.id,
     "child-file",
   );
-  await screen.findByText("Previewed child notes");
+  await inspector.findByText("Previewed child notes");
   await waitFor(() =>
     expect(document.activeElement).toBe(
       inspector.getByRole("region", { name: "Child notes.txt" }),

@@ -95,6 +95,42 @@ test("waiting Chats are the ones the Chat overview counts, in list order", () =>
   ).toEqual(["approval", "question", "failed"]);
 });
 
+test("waitingChats deduplicates by Chat ID while preserving first-seen Active-then-Archived order", () => {
+  const entry = (
+    id: string,
+    rank: ChatStatus["rank"],
+    word: string,
+  ): { id: string; status: ChatStatus } => ({
+    id,
+    status: { rank, unseen: true, word },
+  });
+
+  const active = [
+    entry("chat-active-working", "working", "Working"),
+    entry("chat-active-approval", "approval", "Approval needed"),
+    entry("chat-archived-approval", "approval", "Approval needed"),
+    entry("chat-archived-question", "question", "Question"),
+  ];
+  const archived = [
+    entry("chat-archived-idle", "idle", "Idle"),
+    entry(
+      "chat-archived-approval",
+      "approval",
+      "Approval needed (archived copy)",
+    ),
+    entry("chat-archived-failed", "failed", "Failed"),
+    entry("chat-archived-question", "question", "Question (archived copy)"),
+  ];
+
+  const result = waitingChats([...active, ...archived]);
+  expect(result.map((chat) => [chat.id, chat.status.word])).toEqual([
+    ["chat-active-approval", "Approval needed"],
+    ["chat-archived-approval", "Approval needed"],
+    ["chat-archived-question", "Question"],
+    ["chat-archived-failed", "Failed"],
+  ]);
+});
+
 test("a historical agent review does not reactivate after a later local transition to In review", () => {
   const later = {
     ...review,

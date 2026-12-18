@@ -11,7 +11,7 @@ use crate::{
     write_scope,
 };
 
-mod undo_guards;
+pub(crate) mod undo_guards;
 pub(crate) use undo_guards::{migrate_scoped as migrate_scoped_undo_guards, track_layout_write};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

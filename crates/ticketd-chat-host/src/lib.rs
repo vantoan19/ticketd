@@ -13,6 +13,7 @@ mod codex;
 pub mod conditions;
 #[cfg(test)]
 mod conformance;
+mod connection;
 pub mod context;
 mod contract;
 pub mod diffstat;
@@ -35,7 +36,17 @@ mod stdio;
 pub mod step_kind;
 mod subscription;
 mod supervisor;
-pub mod testing;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_hooks;
+
+// Unit tests implement the local trait types, while downstream tests use the
+// normally compiled host. Share the script without linking a second host here.
+#[cfg(test)]
+extern crate self as ticketd_chat_host;
+#[cfg(test)]
+#[path = "../../ticketd-test-support/src/chat.rs"]
+mod testing;
 mod tool_steps;
 mod turn_ending;
 mod unattended;
@@ -44,7 +55,10 @@ mod wire;
 mod write_credit;
 
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
-pub use codex::CodexAdapter;
+pub use codex::{
+    CodexAccounts, CodexAdapter, CodexSignIn, CodexUpdate, InstallError as CodexInstallError,
+    InstallStage as CodexInstallStage, ManagedCodex,
+};
 pub use contract::*;
 pub use host::*;
 #[cfg(all(debug_assertions, unix))]
@@ -56,4 +70,6 @@ pub use subscription::{
 pub use tool_steps::*;
 pub use turn_ending::{StopReason, TurnEnding};
 pub use unattended::TurnEnd;
-pub use usage_cache::{HarnessUsageUpdate, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX};
+pub use usage_cache::{
+    HarnessUsageUpdate, USAGE_CACHE_TTL, USAGE_FAILURE_BACKOFF_MAX, UsageTarget,
+};

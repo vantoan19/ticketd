@@ -3,10 +3,13 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
 import { rawBytes } from "@/lib/api/attachments";
+import { chatFailureCodes } from "@/lib/api/bridge-failure";
+import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
+  attentionChatsSchema,
   backgroundTaskOutputSchema,
   chatAttachmentPreviewSchema,
   chatChangeSchema,
@@ -17,11 +20,15 @@ import {
   chatSnapshotSchema,
   chatSummarySchema,
   createdChatSchema,
+  codexAccountSchema,
+  codexSignInOutcomeSchema,
+  codexSignInProgressSchema,
   folderFileSchema,
   harnessInfoSchema,
   harnessOptionsSchema,
   harnessSkillSchema,
   harnessStatusSchema,
+  harnessReadinessSchema,
   linkedRecordSchema,
   settingChangeSchema,
   openRequestSchema,
@@ -72,7 +79,10 @@ function referenceFirst(
  * client's validation and feed handling run without a window.
  */
 export type HostBridge = {
-  invoke(command: string, args?: Record<string, unknown>): Promise<unknown>;
+  invoke(
+    command: BridgeCommand,
+    args?: Record<string, unknown>,
+  ): Promise<unknown>;
   /** Resolves to a function that stops listening. */
   listen(
     event: string,
@@ -104,16 +114,9 @@ export function tauriBridge(): HostBridge {
 }
 
 const failureSchema = z.object({
-  code: z.enum([
-    "stale",
-    "gone",
-    "failed",
-    "workspace_locked",
-    "project_archived",
-    "worktree_selection_required",
-    "document_source_not_saved",
-    "contact_lost",
-    "unconfirmed",
+  code: z.union([
+    z.enum(chatFailureCodes),
+    z.string().transform(() => "unrecognized" as const),
   ]),
   message: z.string(),
   prepared_worktree: worktreeFolderSchema
@@ -161,7 +164,7 @@ type Feed = {
 export function createHostChatClient(
   bridge: HostBridge = tauriBridge(),
 ): ChatClient {
-  async function call(command: string, args?: Record<string, unknown>) {
+  async function call(command: BridgeCommand, args?: Record<string, unknown>) {
     try {
       return await bridge.invoke(command, args);
     } catch (reason) {
@@ -179,7 +182,10 @@ export function createHostChatClient(
           );
     }
   }
-  const run = async (command: string, args?: Record<string, unknown>) => {
+  const run = async (
+    command: BridgeCommand,
+    args?: Record<string, unknown>,
+  ) => {
     await call(command, args);
   };
   const listProjects = async () =>
@@ -246,18 +252,88 @@ export function createHostChatClient(
       subscribeTo("chat-overview", chatOverviewSchema, listener),
     listChats: async (scope) =>
       z.array(chatSummarySchema).parse(await call("chat_list", { scope })),
-    harnesses: async () =>
-      z.array(harnessStatusSchema).parse(await call("chat_harnesses")),
+    listAttentionChats: async () =>
+      attentionChatsSchema.parse(await call("chat_list_attention")),
+    harnesses: async (force, readinessOnly) =>
+      z
+        .array(harnessStatusSchema)
+        .parse(
+          await call(
+            "chat_harnesses",
+            force ? { force } : readinessOnly ? { readinessOnly } : undefined,
+          ),
+        ),
+    onHarnessReadiness: (listener) =>
+      subscribeTo("chat-harness-readiness", harnessReadinessSchema, listener),
+    trackCodexAccounts: async (accountIds) =>
+      z
+        .array(harnessReadinessSchema)
+        .parse(await call("codex_track_accounts", { accountIds })),
+    codexAccounts: async () =>
+      z.array(codexAccountSchema).parse(await call("codex_accounts")),
+    codexDefaultAccount: async () =>
+      z
+        .string()
+        .uuid()
+        .nullable()
+        .parse(await call("codex_default_account")),
+    setCodexDefaultAccount: async (accountId) => {
+      await run("codex_set_default_account", { accountId });
+    },
+    removeCodexAccount: async (accountId) => {
+      await run("codex_remove_account", { accountId });
+    },
+    retryCodexCleanup: async (accountId) => {
+      await run("codex_retry_cleanup", { accountId });
+    },
+    pendingCodexCleanup: async () =>
+      z.array(z.uuid()).parse(await call("codex_pending_cleanup")),
+    codexAccountReady: async (accountId) =>
+      z
+        .boolean()
+        .nullable()
+        .parse(await call("codex_account_ready", { accountId })),
+    signInToCodex: async (
+      attempt,
+      onProgress,
+      name,
+      accountId,
+      restoreChatId,
+    ) => {
+      const progress = bridge.channel((message) => {
+        const decoded = codexSignInProgressSchema.safeParse(message);
+        if (decoded.success) onProgress(decoded.data);
+      });
+      return codexSignInOutcomeSchema.parse(
+        await call("codex_sign_in", {
+          attempt,
+          progress,
+          ...(name && { name }),
+          ...(accountId && { accountId }),
+          ...(restoreChatId && { restoreChatId }),
+        }),
+      );
+    },
+    cancelCodexSignIn: async (attempt) => {
+      await run("codex_cancel_sign_in", { attempt });
+    },
     harnessCatalog: async () =>
       z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
-    harnessOptions: async (harnessId) =>
+    harnessOptions: async (harnessId, codexAccountId) =>
       harnessOptionsSchema.parse(
-        await call("chat_harness_options", { harnessId }),
+        await call("chat_harness_options", {
+          harnessId,
+          ...(codexAccountId && { codexAccountId }),
+        }),
       ),
-    harnessSkills: async (harnessId, folder) =>
-      z
-        .array(harnessSkillSchema)
-        .parse(await call("chat_harness_skills", { harnessId, folder })),
+    harnessSkills: async (harnessId, folder, codexAccountId) =>
+      z.array(harnessSkillSchema).parse(
+        await call("chat_harness_skills", {
+          harnessId,
+          folder,
+          ...(codexAccountId && { codexAccountId }),
+        }),
+      ),
     pickFolder: () => bridge.pickFolder(),
     listProjectFolders: async () =>
       (await listProjects())
