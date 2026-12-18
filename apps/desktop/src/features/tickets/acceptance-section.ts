@@ -1,3 +1,4 @@
+import type { Root } from "mdast";
 import { toString } from "mdast-util-to-string";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -6,12 +7,22 @@ import { visit } from "unist-util-visit";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
-function section(markdown: string, matches: (title: string) => boolean) {
-  const tree = parser.parse(markdown);
+export function acceptanceSection(markdown: string) {
+  return acceptanceSectionFromTree(parser.parse(markdown), markdown.length);
+}
+
+/**
+ * The first top-level acceptance section, with an inclusive start and exclusive
+ * end in the Markdown string. A section with no checklist items still has a range.
+ */
+export function acceptanceSectionFromTree(tree: Root, sourceLength: number) {
   const sectionIndex = tree.children.findIndex((block) => {
     if (block.type !== "heading") return false;
     const title = toString(block).trim().replace(/\s+/g, " ").toLowerCase();
-    return matches(title);
+    return (
+      title.startsWith("acceptance") ||
+      title === "how would you know it worked?"
+    );
   });
   const heading = tree.children[sectionIndex];
   if (heading?.type !== "heading") return null;
@@ -22,26 +33,10 @@ function section(markdown: string, matches: (title: string) => boolean) {
   const nextSection = following.findIndex(
     (block) => block.type === "heading" && block.depth <= heading.depth,
   );
-  const end = following[nextSection]?.position?.start.offset ?? markdown.length;
+  const end = following[nextSection]?.position?.start.offset ?? sourceLength;
 
   const children =
     nextSection === -1 ? following : following.slice(0, nextSection);
-  return { start, end, children };
-}
-
-/**
- * The first top-level acceptance section, with an inclusive start and exclusive
- * end in the Markdown string. A section with no checklist items still has a range.
- */
-export function acceptanceSection(markdown: string) {
-  const found = section(
-    markdown,
-    (title) =>
-      title.startsWith("acceptance") ||
-      title === "how would you know it worked?",
-  );
-  if (!found) return null;
-  const { start, end, children } = found;
   let done = 0;
   let total = 0;
   visit({ type: "root", children }, "listItem", (item) => {
