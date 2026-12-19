@@ -181,7 +181,24 @@ function AttachmentTabStage({
                 : file.original_filename || file.display_name;
             return (
               <Tooltip content={filePath} overflowOnly>
-                <span className="main-tab-file-path">{filePath}</span>
+                <span className="main-tab-file-path">
+                  {(() => {
+                    const cut = Math.max(
+                      filePath.lastIndexOf("/"),
+                      filePath.lastIndexOf("\\"),
+                    );
+                    return cut < 0 ? (
+                      filePath
+                    ) : (
+                      <>
+                        <span className="main-tab-file-dir">
+                          {filePath.slice(0, cut + 1)}
+                        </span>
+                        {filePath.slice(cut + 1)}
+                      </>
+                    );
+                  })()}
+                </span>
               </Tooltip>
             );
           })()}
@@ -433,7 +450,9 @@ export function MainObjectTabsPanel({
   const items = useMemo<TabsPanelItem[]>(() => {
     return tabState.open.map((tab) => {
       const customTooltip = extensions.tabTooltip?.(tab);
-      const fallbackTooltip = customTooltip ? undefined : defaultTabTooltip(tab);
+      const fallbackTooltip = customTooltip
+        ? undefined
+        : defaultTabTooltip(tab);
       const tooltip = customTooltip?.content ?? fallbackTooltip?.content;
       const tooltipAlways = customTooltip?.always ?? fallbackTooltip?.always;
       const leadingMenu = extensions.tabLeadingContextMenu?.({

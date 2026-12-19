@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import {
   chatFileKey,
   createChatFileTabs,
+  fileTabTitle,
   type ChatFileTarget,
 } from "@/features/chats/chat-file-tabs";
 
@@ -189,4 +190,10 @@ describe("createChatFileTabs single preview tab & device persistence", () => {
       open: [{ key: chatFileKey(diffA), preview: true, ...diffA }],
     });
   });
+});
+
+test("file tabs are titled with the file name, not the path", () => {
+  expect(fileTabTitle("src/auth/cache.ts")).toBe("cache.ts");
+  expect(fileTabTitle("C:\\repo\\a.ts")).toBe("a.ts");
+  expect(fileTabTitle("README")).toBe("README");
 });
