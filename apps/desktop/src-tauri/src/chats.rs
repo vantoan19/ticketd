@@ -2753,9 +2753,8 @@ impl Chats {
             .iter()
             .flat_map(|record| {
                 let shown = chat_view::items(record, &chat, &attached.live, fresh, &tracker);
-                // A snapshot can mix saved history with previews, whose tools have no saved timestamp.
-                if !attached.live.saving
-                    || matches!(record, ChatItem::Tool(tool) if tool.started_at.is_some())
+                if let ChatItem::Tool(tool) = record
+                    && !attached.preview_tool_ids.contains(&tool.id)
                 {
                     tracker.release_saved_output(record, &shown);
                 }

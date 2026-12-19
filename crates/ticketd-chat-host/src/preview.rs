@@ -1,6 +1,6 @@
 //! Current history from committed records and live observations.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use ticketd_core::{
     CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, ChatChange, ChatInteraction, ChatInteractionState,
@@ -170,7 +170,7 @@ impl Preview {
         &self,
         snapshot: &mut ChatSnapshot,
         deferred: impl IntoIterator<Item = &'a ChatObservationBatch>,
-    ) {
+    ) -> HashSet<String> {
         let mut overlay = SnapshotOverlay::new(snapshot);
         for projection in self.history.iter().flat_map(|batch| &batch.items) {
             overlay.apply(projection, false);
@@ -188,6 +188,7 @@ impl Preview {
                 }
             }
         }
+        overlay.preview_tool_ids
     }
 
     fn latest(&self, id: &str) -> Option<&ChatItem> {
@@ -360,6 +361,7 @@ struct SnapshotOverlay<'a> {
     snapshot: &'a mut ChatSnapshot,
     positions: HashMap<String, usize>,
     next_position: i64,
+    preview_tool_ids: HashSet<String>,
 }
 
 impl<'a> SnapshotOverlay<'a> {
@@ -377,6 +379,7 @@ impl<'a> SnapshotOverlay<'a> {
             snapshot,
             positions,
             next_position,
+            preview_tool_ids: HashSet::new(),
         }
     }
 
@@ -394,6 +397,9 @@ impl<'a> SnapshotOverlay<'a> {
                 return;
             }
         };
+        if !committed && let ChatItem::Tool(tool) = item {
+            self.preview_tool_ids.insert(tool.id.clone());
+        }
         if let Some(&index) = self.positions.get(key(item))
             && let Some(existing) = self.snapshot.items.get_mut(index)
         {

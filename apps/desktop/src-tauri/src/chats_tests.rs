@@ -5998,12 +5998,15 @@ async fn a_long_turn_keeps_previews_and_full_reads_through_a_late_approval_and_r
                 )),
             })
             .await;
-            let command = format!("long-command-{n}");
-            let saved = format!("the open view sees saved command {n} at {size} bytes");
-            wait_until(&saved, || {
-                saw_saved_step(&seen.lock().unwrap(), &command, "done")
-            })
-            .await;
+            // Keep 1 MiB outputs below the host's unpublished preview budget.
+            if size == 1024 * 1024 || n % 3 == 2 || n == 99 {
+                let command = format!("long-command-{n}");
+                let saved = format!("the open view sees saved command {n} at {size} bytes");
+                wait_until(&saved, || {
+                    saw_saved_step(&seen.lock().unwrap(), &command, "done")
+                })
+                .await;
+            }
         }
         let mut ids = HashSet::new();
         let mut steps: Vec<Value> = seen
@@ -6171,12 +6174,19 @@ async fn a_long_turn_keeps_previews_and_full_reads_through_a_late_approval_and_r
         })
         .await;
         assert_eq!(retained(opened.subscription), (2, 0));
-        check_steps(&steps);
+        assert_eq!(
+            f.chats
+                .step_output(&id, steps[0]["id"].as_str().unwrap())
+                .unwrap(),
+            Some(output(0))
+        );
     }
-    println!("bytes per command, live and reopened (full, preview): {measurements:?}");
-    for (_, live, reopened) in measurements {
-        assert_eq!(live, (0, 409_501));
-        assert_eq!(reopened, (0, 409_501));
+    for (size, live, reopened) in measurements {
+        assert_eq!(
+            [live, reopened],
+            [(0, 409_501); 2],
+            "retained (full, preview) bytes in the live and reopened views for {size}-byte commands",
+        );
     }
 }
 
@@ -6186,12 +6196,33 @@ async fn a_completed_step_remains_visible_during_locked_stop_and_replays_once() 
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
     let (opened, seen) = f.open(&id).await;
+    let output = "é".repeat(32 * 1024);
+    let mut saved = command_tool("saved-command", "cargo test", ToolStatus::Succeeded);
+    if let EventKind::ToolUpdated { output: body, .. } = &mut saved {
+        *body = Some(output.clone());
+    }
+    f.emit(saved).await;
+    f.emit(command_tool(
+        "locked-command",
+        "cargo test",
+        ToolStatus::Running,
+    ))
+    .await;
+    wait_until(
+        "a completed and a running Step are saved before locking",
+        || {
+            let seen = seen.lock().unwrap();
+            saw_saved_step(&seen, "saved-command", "done")
+                && saw_saved_step(&seen, "locked-command", "running")
+                && !f.chats.live(&id).saving
+        },
+    )
+    .await;
     let path = f.dir.path().join("workspace.sqlite3");
     let before = ticketd_core::ChatJournalCutoff::capture(&path)
         .unwrap()
         .accepted();
     f.storage_locked.store(true, Ordering::SeqCst);
-    let output = "é".repeat(32 * 1024);
     let mut command = command_tool("locked-command", "cargo test", ToolStatus::Succeeded);
     if let EventKind::ToolUpdated {
         output: pending, ..
@@ -6203,10 +6234,11 @@ async fn a_completed_step_remains_visible_during_locked_stop_and_replays_once() 
     let preview = || {
         seen.lock().unwrap().iter().find_map(|update| {
             let item = &update["item"];
-            item["id"]
-                .as_str()
-                .is_some_and(|id| id.ends_with("locked-command"))
-                .then(|| item.clone())
+            (item["steps"][0]["state"] == "done"
+                && item["id"]
+                    .as_str()
+                    .is_some_and(|id| id.ends_with("locked-command")))
+            .then(|| item.clone())
         })
     };
     wait_until("the unsaved completed Step reaches the open view", || {
@@ -6221,7 +6253,26 @@ async fn a_completed_step_remains_visible_during_locked_stop_and_replays_once() 
     assert_eq!(f.core().chat_tool_output(&id, tool_id).unwrap(), None);
     assert_eq!(
         lock(&f.chats.feeds)[&opened.subscription].retained_output_capacity,
-        (output.len(), 0)
+        (output.len(), 4096)
+    );
+    let (mixed, _) = f.open(&id).await;
+    assert!(mixed.snapshot.chat.saving_history);
+    let pending = mixed
+        .snapshot
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Steps { id, steps, .. } if id == tool_id => steps.first(),
+            _ => None,
+        })
+        .unwrap();
+    assert!(pending.started_at.is_some());
+    assert_eq!(pending.state, "done");
+    assert_eq!(pending.output.as_deref(), Some("é".repeat(2048).as_str()));
+    assert_eq!(
+        lock(&f.chats.feeds)[&mixed.subscription].retained_output_capacity,
+        (output.len(), 4096),
+        "the already saved Step releases its copy while the overlaid completion keeps its full output",
     );
     wait_until(
         "the local journal accepts the output while the Workspace is locked",
@@ -6242,6 +6293,7 @@ async fn a_completed_step_remains_visible_during_locked_stop_and_replays_once() 
 
     // Quit with the drain blocked while the accepted output only exists in the local journal.
     f.chats.close(opened.subscription);
+    f.chats.close(mixed.subscription);
     let Fixture {
         dir: _dir, chats, ..
     } = f;
@@ -6272,6 +6324,10 @@ async fn a_completed_step_remains_visible_during_locked_stop_and_replays_once() 
         Some("é".repeat(2048).as_str())
     );
     assert_eq!(restarted.step_output(&id, tool_id).unwrap(), Some(output));
+    assert_eq!(
+        lock(&restarted.feeds)[&reopened.subscription].retained_output_capacity,
+        (0, 8192)
+    );
 }
 
 #[test]

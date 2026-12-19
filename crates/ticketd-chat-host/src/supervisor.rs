@@ -1504,14 +1504,21 @@ impl Supervisor {
                 Err(error) => Err(error),
             };
             let result = snapshot.map(|mut snapshot| {
-                self.views
+                let preview_tool_ids = self
+                    .views
                     .overlay(&mut snapshot, self.journal.deferred_batches());
                 if !request.load_earlier {
                     self.restore_streaming_responses(&mut snapshot);
                 }
                 let live = self.live();
-                self.views
-                    .attach(snapshot, live, self.journal.accepted_position())
+                self.views.attach(
+                    ChatView {
+                        snapshot,
+                        live,
+                        preview_tool_ids,
+                    },
+                    self.journal.accepted_position(),
+                )
             });
             let _ = request.reply.send(result);
         }
@@ -6609,7 +6616,7 @@ mod tests {
         };
         assert_eq!(snapshot.sequence, cursor);
         assert_eq!(tools(&snapshot), ["first"]);
-        supervisor.views.overlay(&mut snapshot, std::iter::empty());
+        let _ = supervisor.views.overlay(&mut snapshot, std::iter::empty());
         assert_eq!(tools(&snapshot), ["first", "second"]);
     }
 

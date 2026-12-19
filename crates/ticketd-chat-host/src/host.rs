@@ -331,6 +331,8 @@ pub enum SettingChangeState {
 pub struct ChatView {
     pub snapshot: ChatSnapshot,
     pub live: ChatLive,
+    /// Tools in the snapshot whose overlaid output may still be waiting to save.
+    pub preview_tool_ids: HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
