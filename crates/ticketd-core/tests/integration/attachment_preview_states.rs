@@ -550,3 +550,32 @@ fn a_text_read_of_a_missing_stored_copy_reports_the_storage_not_a_format() {
         .to_string();
     assert!(failure.contains("not plain text"), "{failure}");
 }
+
+#[test]
+fn a_live_html_session_rejects_a_replacement_under_the_same_attachment_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let first = b"<!doctype html><main>first report</main>";
+    let file = workspace
+        .import_attachment_bytes("report", "first.html", first, |_, _| true)
+        .unwrap();
+    let (pages, session) = workspace
+        .open_attachment_html_preview(&identity, &file.id)
+        .unwrap();
+    assert!(session.read(&workspace, "other.html").is_err());
+    assert_eq!(
+        session
+            .read(&workspace, &pages.default_entry)
+            .unwrap()
+            .bytes,
+        first
+    );
+
+    let replacement = dir.path().join("second.html");
+    std::fs::write(&replacement, b"<!doctype html><main>second report</main>").unwrap();
+    workspace
+        .update_attachment_content(&file.id, &replacement, None)
+        .unwrap();
+    assert!(session.read(&workspace, &pages.default_entry).is_err());
+}

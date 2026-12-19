@@ -9,10 +9,10 @@ use uuid::Uuid;
 
 use crate::{Attachment, Error, attachments::attachment_directory};
 
-use super::{is_zip_name, reject_link};
+use super::{is_html_name, is_zip_name, reject_link};
 
 /// The marker is local to the Workspace and outside the directory scanned for
-/// uploads and backups. There is one marker per File that has opened a ZIP.
+/// uploads and backups. There is one marker per File that has opened an HTML preview.
 fn marker_path(connection: &Connection, id: &str) -> Result<PathBuf, Error> {
     let id = Uuid::parse_str(id).map_err(|_| Error::Attachment("Invalid File ID.".into()))?;
     Ok(marker_directory(attachment_directory(connection)?).join(id.to_string()))
@@ -96,19 +96,22 @@ pub(crate) fn revoke(connection: &Connection, id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// A damaged marker store is only relevant to Files with a ZIP to revoke.
+/// A damaged marker store is only relevant to Files with an HTML preview to revoke.
 pub(crate) fn revoke_for_move(connection: &Connection, file: &Attachment) -> Result<(), Error> {
     let Err(error) = revoke(connection, &file.id) else {
         return Ok(());
     };
-    let has_zip = is_zip_name(&file.original_filename)
+    let has_html = is_html_name(&file.original_filename)
+        || is_zip_name(&file.original_filename)
         || connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM attachment_revisions
-              WHERE attachment_id = ?1 AND lower(filename) LIKE '%.zip')",
+              WHERE attachment_id = ?1 AND (
+                  lower(filename) LIKE '%.zip' OR lower(filename) LIKE '%.html'
+                  OR lower(filename) LIKE '%.htm'))",
             [&file.id],
             |row| row.get::<_, bool>(0),
         )?;
-    if has_zip { Err(error) } else { Ok(()) }
+    if has_html { Err(error) } else { Ok(()) }
 }
 
 /// The Workspace's replacement generation already revokes outstanding previews.

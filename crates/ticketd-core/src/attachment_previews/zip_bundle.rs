@@ -14,7 +14,7 @@ use zip::{
 
 use super::{
     AttachmentHtmlBundle, AttachmentHtmlEntry, HTML_MEDIA_TYPE, PreviewStatus, SnapshotFailure,
-    is_html_name,
+    is_html_name, snapshot_stamp::SnapshotStamp,
 };
 use crate::Error;
 
@@ -249,88 +249,6 @@ impl ZipBundle {
 
 // Managed writes publish new immutable payloads. The change time also catches
 // in-place edits to a payload even when its size and modified time match.
-#[cfg(unix)]
-#[derive(PartialEq, Eq)]
-struct SnapshotStamp {
-    device: u64,
-    inode: u64,
-    length: u64,
-    modified: std::time::SystemTime,
-    changed: (i64, i64),
-}
-
-#[cfg(unix)]
-impl SnapshotStamp {
-    fn pin(_path: &Path, file: &File) -> std::io::Result<Self> {
-        Self::read(file)
-    }
-
-    fn matches(&self, file: &File) -> std::io::Result<bool> {
-        Ok(*self == Self::read(file)?)
-    }
-
-    fn read(file: &File) -> std::io::Result<Self> {
-        use std::os::unix::fs::MetadataExt;
-
-        let metadata = file.metadata()?;
-        Ok(Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            length: metadata.len(),
-            modified: metadata.modified()?,
-            changed: (metadata.ctime(), metadata.ctime_nsec()),
-        })
-    }
-}
-
-#[cfg(windows)]
-struct SnapshotStamp {
-    id: fs_id::FileID,
-    // Share delete access for managed rename and cleanup. Holding this handle
-    // excludes writers and writable mappings on this exact file.
-    _pinned: File,
-}
-
-#[cfg(windows)]
-impl SnapshotStamp {
-    fn pin(path: &Path, file: &File) -> std::io::Result<Self> {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        const FILE_SHARE_READ: u32 = 1;
-        const FILE_SHARE_DELETE: u32 = 4;
-        let pinned = File::options()
-            .read(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-            .open(path)?;
-        let id = fs_id::FileID::new(&pinned)?;
-        if id.internal_file_id() == 0 || id != fs_id::FileID::new(file)? {
-            return Err(std::io::Error::other(CHANGED_ZIP));
-        }
-        Ok(Self {
-            id,
-            _pinned: pinned,
-        })
-    }
-
-    fn matches(&self, file: &File) -> std::io::Result<bool> {
-        Ok(self.id == fs_id::FileID::new(file)?)
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-struct SnapshotStamp;
-
-#[cfg(not(any(unix, windows)))]
-impl SnapshotStamp {
-    fn pin(_path: &Path, _file: &File) -> std::io::Result<Self> {
-        Err(std::io::ErrorKind::Unsupported.into())
-    }
-
-    fn matches(&self, _file: &File) -> std::io::Result<bool> {
-        Ok(false)
-    }
-}
-
 fn encoded_path_bytes(path: &str) -> usize {
     // Use the URI unreserved set and separators to bound both the initial
     // native URL and the viewer's per-segment encoding of other pages.
