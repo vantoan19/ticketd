@@ -1202,16 +1202,21 @@ test("Chat details v19 rail renders quiet 500 header, Files with typographic min
   });
   expect(filesToggle.getAttribute("aria-expanded")).toBe("true");
   expect(within(filesSection).getByText("1")).toBeTruthy();
-  expect(within(filesSection).getByText("+42 \u22128")).toBeTruthy();
+  expect(filesSection.querySelector(".rail-diff-add")?.textContent).toBe("+42");
+  expect(filesSection.querySelector(".rail-diff-del")?.textContent).toBe(
+    "\u22128",
+  );
 
   const planSection = within(rail).getByRole("region", { name: "Plan" });
   const planToggle = within(planSection).getByRole("button", { name: "Plan" });
-  expect(planToggle.getAttribute("aria-expanded")).toBe("false");
+  // Design v4: open, with the bar and only the step in hand.
+  expect(planToggle.getAttribute("aria-expanded")).toBe("true");
   expect(within(planSection).getByText("1 of 3")).toBeTruthy();
   expect(planSection.querySelector(".plan-split-bar")).toBeTruthy();
+  expect(within(planSection).getByText("Wire inspector")).toBeTruthy();
   expect(within(planSection).queryByText("Audit rail")).toBeNull();
   fireEvent.click(planToggle);
-  expect(within(planSection).getByText("Audit rail")).toBeTruthy();
+  expect(within(planSection).queryByText("Wire inspector")).toBeNull();
 
   const contextSection = within(rail).getByRole("region", { name: "Context" });
   const contextToggle = within(contextSection).getByRole("button", {
