@@ -555,16 +555,25 @@ export function useTicketWorkspace(
     planView,
     planLayout,
   ]);
-  function patchPlace(patch: Partial<TicketsPlace>) {
-    const place = places?.recall("tickets", scopeKey);
-    if (place) places?.remember("tickets", scopeKey, { ...place, ...patch });
-  }
+  const patchPlace = useCallback(
+    (patch: Partial<TicketsPlace>) => {
+      const place = places?.recall("tickets", scopeKey);
+      if (place) places?.remember("tickets", scopeKey, { ...place, ...patch });
+    },
+    [places, scopeKey],
+  );
   /** Remember where the list is scrolled. */
-  function rememberScroll(top: number) {
-    if (settling.current) return;
-    scrolled.current = top;
-    patchPlace({ scroll: top });
-  }
+  const rememberScroll = useCallback(
+    (top: number, interrupt = false) => {
+      if (settling.current) {
+        if (!interrupt || settling.current !== scopeKey) return;
+        settling.current = null;
+      }
+      scrolled.current = top;
+      patchPlace({ scroll: top });
+    },
+    [patchPlace, scopeKey],
+  );
   /** Remember where the Board is scrolled, across and in each column. */
   function rememberBoard(next: BoardScroll) {
     if (settling.current) return;
@@ -623,24 +632,8 @@ export function useTicketWorkspace(
     }),
     [],
   );
-  /**
-   * Where to scroll the list now, or null while a new scope's list is still
-   * loading. Call it each time the workspace is shown or its loading changes.
-   */
-  /** How far the scope on screen is scrolled, or was when it was left. */
-  const scrollTop = useCallback(() => scrolled.current, []);
   const boardScroll = useCallback(() => parts.current.board, []);
   const overviewScroll = useCallback(() => parts.current.overview ?? 0, []);
-  const settleScroll = useCallback(
-    (loadingNow: boolean) => {
-      if (settling.current === scopeKey) {
-        if (loadingNow) return null;
-        settling.current = null;
-      }
-      return scrolled.current;
-    },
-    [scopeKey],
-  );
   // A remembered ticket that was deleted, or trashed or restored, since it was
   // left drops out without a word.
   // Only a ticket the core says is missing, or is in the other Trash state, is
@@ -938,6 +931,30 @@ export function useTicketWorkspace(
   const scopeTotal =
     trash || scoped ? null : (scopeTotalState.value?.total ?? null);
   const loadedPages = ticketListState.value?.pageCount ?? 0;
+  const restoringPages =
+    layout === "list" &&
+    loadedPages < pages &&
+    ticketListState.more &&
+    !ticketListState.failure;
+  const settleScroll = useCallback(
+    (loadingNow: boolean, applyList?: (top: number) => boolean) => {
+      if (settling.current && settling.current !== scopeKey) return null;
+      if (
+        settling.current &&
+        (loadingNow || (restoringPages && !revealing.current))
+      )
+        return null;
+      const top = scrolled.current;
+      // Rows may be present before layout can reach the remembered offset.
+      if (applyList?.(top) === false && !revealing.current) {
+        settling.current = scopeKey;
+        return null;
+      }
+      settling.current = null;
+      return top;
+    },
+    [scopeKey, restoringPages],
+  );
   const loading =
     layout === "board"
       ? board.columns.some((column) => column.loading)
@@ -1412,6 +1429,7 @@ export function useTicketWorkspace(
    */
   function jump(reference: string, trashed: boolean): string {
     const key = showScope(trashed ? "trash" : "all", "all", "", false);
+    if (key === scopeKey) settling.current = null;
     skipInboxRecall.current = true;
     setSelected(reference);
     setExpanded(false);
@@ -1615,7 +1633,6 @@ export function useTicketWorkspace(
     boardScroll,
     overviewScroll,
     settleScroll,
-    scrollTop,
     mention,
     clearMention,
     setSelected,

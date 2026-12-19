@@ -1282,6 +1282,141 @@ test("Show more adds the next page under the rows and keeps the selection", asyn
   expect(screen.getByText("1 selected")).toBeTruthy();
 });
 
+test.each(["later pages", "row layout", "manual scroll"])(
+  "All tickets keeps its place after visiting a Plan with %s",
+  async (delay) => {
+    const plan = { id: "P-launch", name: "Launch", archived: false };
+    const all = Array.from({ length: 51 }, (_, index) =>
+      bulkTicket(index + 1, { title: `Ticket ${index + 1}` }),
+    );
+    let holdLaterPages = false;
+    let holdRowLayout = false;
+    let releaseLaterPages: () => void = () => {};
+    const laterPages = new Promise<void>((resolve) => {
+      releaseLaterPages = resolve;
+    });
+    const list = () =>
+      document.querySelector<HTMLElement>(
+        ".ticket-scroll:not(.view-departing *)",
+      )!;
+    const rows = () => list().querySelectorAll("[data-ticket-reference]");
+    const nativeScrollTop = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "scrollTop",
+    )!;
+    const RealResizeObserver = window.ResizeObserver;
+    let rowsResized: (() => void) | undefined;
+    window.ResizeObserver = class extends RealResizeObserver {
+      private readonly report: () => void;
+      constructor(callback: ResizeObserverCallback) {
+        super(callback);
+        this.report = () => callback([], this);
+      }
+      override observe(target: Element) {
+        super.observe(target);
+        if (target.matches(".ticket-rows")) rowsResized = this.report;
+      }
+      override disconnect() {
+        super.disconnect();
+        if (rowsResized === this.report) rowsResized = undefined;
+      }
+    };
+    const clampScroll = vi
+      .spyOn(Element.prototype, "scrollTop", "set")
+      .mockImplementation(function (this: Element, top: number) {
+        if (this.matches(".ticket-scroll")) {
+          // WebView clamps until rows are both loaded and laid out.
+          if (!Object.hasOwn(this, "scrollHeight")) {
+            Object.defineProperties(this, {
+              clientHeight: { value: 824 },
+              scrollHeight: {
+                get: () => {
+                  const count = this.querySelectorAll(
+                    "[data-ticket-reference]",
+                  ).length;
+                  return Math.min(count, holdRowLayout ? 50 : count) * 28;
+                },
+              },
+            });
+          }
+          top = Math.min(
+            top,
+            Math.max(0, this.scrollHeight - this.clientHeight),
+          );
+          if (top !== this.scrollTop)
+            requestAnimationFrame(() => fireEvent.scroll(this));
+        }
+        nativeScrollTop.set!.call(this, top);
+      });
+    const flush = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+      });
+    };
+
+    try {
+      await renderReplaceable({
+        list_plans: [plan],
+        show_plan: { plan, members: [], documents: [], counts: counted({}) },
+        find_tickets: async (args: {
+          filter: { offset: number; plan?: string };
+        }) => {
+          if (args.filter.plan) return [];
+          const { offset } = args.filter;
+          if (holdLaterPages && offset > 0) await laterPages;
+          return all.slice(offset, offset + 50);
+        },
+        count_tickets: (args: { filter: { plan?: string } }) =>
+          counted({ todo: args.filter.plan ? 0 : all.length }),
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show 1 more tickets" }),
+      );
+      await flush();
+      expect(rows()).toHaveLength(51);
+      await act(async () => {
+        list().scrollTop = 600;
+        list()
+          .querySelector<HTMLElement>('[data-ticket-reference="T-KQ25"]')!
+          .focus();
+      });
+      await flush();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Launch/ }));
+      await flush();
+      expect(screen.getByRole("heading", { name: "Launch" })).toBeTruthy();
+      if (delay === "later pages") {
+        // Let the inactive result expire while its Place is still remembered.
+        await act(async () => vi.advanceTimersByTime(61 * 60 * 1000));
+        holdLaterPages = true;
+      } else holdRowLayout = true;
+
+      fireEvent.click(screen.getByRole("button", { name: "All tickets" }));
+      await flush();
+      expect(rows()).toHaveLength(holdLaterPages ? 50 : 51);
+      if (holdRowLayout) expect(list().scrollTop).toBe(576);
+      if (delay === "manual scroll") {
+        fireEvent.wheel(list(), { deltaY: -376 });
+        fireEvent.scroll(list(), { target: { scrollTop: 200 } });
+      }
+      holdRowLayout = false;
+      rowsResized?.();
+      releaseLaterPages();
+      await flush();
+
+      expect(rows()).toHaveLength(51);
+      expect(list().scrollTop).toBe(delay === "manual scroll" ? 200 : 600);
+      expect(
+        list().querySelectorAll('[data-ticket-reference][tabindex="0"]'),
+      ).toHaveLength(1);
+    } finally {
+      releaseLaterPages();
+      clampScroll.mockRestore();
+      window.ResizeObserver = RealResizeObserver;
+    }
+  },
+);
+
 test("Select all reaches every matching ticket, beyond the listed page (list B-02)", async () => {
   await selectAllMatching(matchingTickets());
   expect(screen.getByText("51 selected")).toBeTruthy();

@@ -50,7 +50,10 @@ import {
   applyBoardScroll,
   isBoardColumnUnavailable,
 } from "@/features/tickets/ticket-board-scroll";
-import { markProgrammaticScroll } from "@/features/tickets/reveal-after-layout";
+import {
+  markProgrammaticScroll,
+  watchManualScroll,
+} from "@/features/tickets/reveal-after-layout";
 import { usePlanView } from "@/features/plans/usePlanView";
 import { TicketDetailPane } from "@/features/tickets/TicketDetailPane";
 import { useFiltersMenu } from "@/features/tickets/filters-menu";
@@ -168,12 +171,7 @@ export function TicketWorkspaceView({
   const reportPlanActivity = usePlanLastLook(
     hidden || inboxMode ? "" : planScope,
   );
-  const {
-    planView,
-    setPlanView,
-    scrollTop: rememberedScroll,
-    overviewScroll,
-  } = workspace;
+  const { planView, setPlanView, overviewScroll } = workspace;
   useEffect(() => {
     if (!workspace.navigation.plan) return;
     // A new Plan opens with its title in view, not where the last one scrolled.
@@ -183,18 +181,11 @@ export function TicketWorkspaceView({
       node = node.parentElement
     )
       node.scrollTop = 0;
-    // Only a Plan that opens as new starts at the top: a restored one keeps the
-    // scroll it was left at, which is 0 for a new one.
-    const rows = listRef.current?.querySelector(
-      ".ticket-scroll, .plan-overview-scroll",
-    );
-    if (rows)
-      rows.scrollTop = rows.matches(".ticket-scroll")
-        ? rememberedScroll()
-        : overviewScroll();
-  }, [workspace.navigation, rememberedScroll, overviewScroll]);
+    const overview = listRef.current?.querySelector(".plan-overview-scroll");
+    if (overview) overview.scrollTop = overviewScroll();
+  }, [workspace.navigation, overviewScroll]);
   // A scope's list comes back to where it was left, once its rows are shown.
-  const { loading, settleScroll, boardScroll } = workspace;
+  const { loading, settleScroll, boardScroll, rememberScroll } = workspace;
   const boardLoading =
     workspace.layout === "board" &&
     !inboxMode &&
@@ -687,13 +678,55 @@ export function TicketWorkspaceView({
     !narrowTicket;
   useLayoutEffect(() => {
     if (hidden) return;
-    const top = settleScroll(loading || boardLoading);
-    if (!ticketPaneVisible || top === null) return;
-    const rows = listRef.current?.querySelector(".ticket-scroll");
-    if (rows) {
-      rows.scrollTop = top;
+    const rows =
+      ticketPaneVisible && workspace.layout === "list"
+        ? listRef.current?.querySelector<HTMLElement>(".ticket-scroll")
+        : null;
+    const content = rows?.querySelector(".ticket-rows");
+    let clamped = false;
+    const restore = () =>
+      settleScroll(
+        loading || boardLoading,
+        rows
+          ? (top) => {
+              rows.scrollTop = top;
+              markProgrammaticScroll(rows);
+              clamped = Boolean(content) && Math.abs(rows.scrollTop - top) > 1;
+              return !clamped;
+            }
+          : undefined,
+      );
+    const top = restore();
+    if (!ticketPaneVisible) return;
+    if (rows && top === null) {
+      const rowCount = content?.childElementCount;
       markProgrammaticScroll(rows);
+      const stopRestoring = () => {
+        rememberScroll(rows.scrollTop, true);
+        cleanup();
+      };
+      let observer =
+        content && clamped && typeof ResizeObserver !== "undefined"
+          ? new ResizeObserver(() => {
+              if (!observer) return;
+              // A later result can add rows to a list that was genuinely short.
+              if (content.childElementCount !== rowCount) stopRestoring();
+              else if (restore() !== null) cleanup();
+            })
+          : null;
+      const unwatch = watchManualScroll([rows], stopRestoring);
+      function cleanup() {
+        unwatch();
+        observer?.disconnect();
+        observer = null;
+      }
+      if (content && observer) {
+        observer.observe(content);
+        observer.observe(rows);
+      }
+      return cleanup;
     }
+    if (top === null) return;
     const boardEl =
       listRef.current?.querySelector<HTMLElement>(".ticket-board");
     const across = boardScroll();
@@ -717,6 +750,8 @@ export function TicketWorkspaceView({
     boardUnavailableKey,
     settleScroll,
     boardScroll,
+    rememberScroll,
+    workspace.navigation,
   ]);
   const planHeaderState = usePlanHeaderState(scopedPlan?.id);
   const planHeader = scopedPlan && !inboxMode && (
