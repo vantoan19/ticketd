@@ -445,6 +445,60 @@ test("file stepping stays within the message and follows its order", async () =>
   expect(screen.getByRole("region", { name: "report.txt" })).toBeTruthy();
 });
 
+test("a merged reply steps through its own images in reading order", async () => {
+  const at = "2026-12-08T12:00:00Z";
+  const { client } = setup({
+    chat: chatState({ id: "chat-insp", title: "Inspector conversation" }),
+    items: [
+      {
+        id: "u1",
+        at,
+        kind: "user",
+        text: "Show the results",
+        delivery: "delivered",
+      },
+      {
+        id: "r1",
+        at,
+        kind: "response",
+        text: "![First][chart]",
+        state: "complete",
+      },
+      {
+        id: "r2",
+        at,
+        kind: "response",
+        text: "![Second](second.png)\n\n![Duplicate](second.png)\n\n![Outside](../outside.png)\n\n[chart]: first.png",
+        state: "complete",
+      },
+    ],
+  });
+  vi.spyOn(client, "readLocalImage").mockImplementation(async (_chat, path) => {
+    if (path === "first.png" || path === "second.png")
+      return "data:image/png;base64,aW1hZ2U=";
+    throw new Error("The image is outside the Chat folder");
+  });
+  await openChat("Inspector conversation");
+  fireEvent.click(await screen.findByRole("button", { name: "Open First" }));
+
+  const navigation = await screen.findByRole("group", {
+    name: "Files in this message",
+  });
+  const previous = within(navigation).getByRole<HTMLButtonElement>("button", {
+    name: "Previous file",
+  });
+  const next = within(navigation).getByRole<HTMLButtonElement>("button", {
+    name: "Next file",
+  });
+  expect(previous.disabled).toBe(true);
+  expect(within(navigation).getByText("1 of 2")).toBeTruthy();
+  fireEvent.click(next);
+  expect(within(navigation).getByText("2 of 2")).toBeTruthy();
+  expect(next.disabled).toBe(true);
+  fireEvent.click(previous);
+  expect(within(navigation).getByText("1 of 2")).toBeTruthy();
+});
+
 test("unified 440px Artifact inspector keeps center stream live, switches mode tabs and multi-file pills, and returns cleanly to Chat details", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());

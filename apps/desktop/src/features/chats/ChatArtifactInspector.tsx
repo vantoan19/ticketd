@@ -210,6 +210,7 @@ function ReviewBatchBar({
 
 export function ChatArtifactInspector({
   snapshot,
+  conversation,
   store,
   workspace,
   besideTicket,
@@ -230,6 +231,7 @@ export function ChatArtifactInspector({
   onSendReviewClose,
 }: {
   snapshot: ChatSnapshot;
+  conversation?: ReturnType<typeof conversationFiles>;
   store: ChatFileTabStore;
   workspace?: string | undefined;
   besideTicket?: BesideTicketProps | undefined;
@@ -266,8 +268,8 @@ export function ChatArtifactInspector({
     [active, openTabs],
   );
   const { files, attachments, images, links } = useMemo(
-    () => conversationFiles(items),
-    [items],
+    () => conversation ?? conversationFiles(items),
+    [conversation, items],
   );
   const gitRefreshToken = useMemo(
     () =>
