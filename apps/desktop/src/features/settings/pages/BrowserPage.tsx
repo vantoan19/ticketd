@@ -17,6 +17,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { isWindowsPlatform } from "@/lib/platform";
 import {
   setPreference,
   usePreferences,
@@ -25,8 +26,10 @@ import {
 
 export function BrowserPage({
   client = browserClient,
+  isWindows = isWindowsPlatform(),
 }: {
   client?: Pick<BrowserClient, "clearBrowsingData">;
+  isWindows?: boolean;
 }) {
   const { browserOpenLinks } = usePreferences();
   const [saveFailed, setSaveFailed] = useState(false);
@@ -54,12 +57,11 @@ export function BrowserPage({
       });
   }, [clearing, client]);
 
+  const openLinksCaption = `Links in Chats, tickets and Documents. ${isWindows ? "Ctrl-click" : "⌘-click"} always opens your browser.`;
+
   return (
     <SettingsPage {...sectionMeta("browser")}>
-      <SettingsSection
-        title="Open links"
-        caption="Links in Chats, tickets and Documents. ⌘-click always opens your browser."
-      >
+      <SettingsSection title="Open links" caption={openLinksCaption}>
         <ChoiceTiles
           aria-label="Open links"
           variant="rows"
@@ -94,7 +96,7 @@ export function BrowserPage({
             className="mt-3"
             failure={{
               code: "failed",
-              title: "Couldn't save the Open links choice",
+              title: "Couldn’t save the Open links choice",
               sentence: "The previous choice stays.",
               action: null,
               details: "",
@@ -104,7 +106,7 @@ export function BrowserPage({
       </SettingsSection>
       <SettingsSection
         title="Sign-ins"
-        caption="Shared by every Browser tab on this computer, kept apart from ticketd’s own data."
+        caption="Shared by every Browser tab on this computer."
       >
         <SettingsList>
           <SettingsRow

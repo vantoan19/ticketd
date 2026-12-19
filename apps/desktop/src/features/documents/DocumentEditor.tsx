@@ -1812,6 +1812,7 @@ function RecoveredDocumentEditor({
               <IconButton
                 ref={actionsTrigger}
                 label="Document actions"
+                size={compact ? "icon-compact" : "icon-sm"}
                 disabled={transitioning || ticketCreationPending}
               >
                 <MoreHorizontal />
@@ -2008,7 +2009,7 @@ function RecoveredDocumentEditor({
         <header className="document-reader-bar" data-document-reader-bar="">
           <span className="document-reader-bar-identity">
             <FileText size={15} aria-hidden="true" />
-            <span className="document-reader-bar-title">{heading}</span>
+            <span className="document-reader-bar-title">Document</span>
           </span>
           <div className="document-reader-bar-actions">
             {compactStatus}
@@ -2290,6 +2291,15 @@ function RecoveredDocumentEditor({
             </Alert>
           </div>
         )}
+        {reader && compact && writing && (
+          <div
+            role="group"
+            aria-label="Edit controls"
+            className="document-compact-toolbar"
+          >
+            <span ref={setSessionHost} className="floating-edit-tools" />
+          </div>
+        )}
         {reader &&
           (writing ? (
             // The title edits in place at the heading's size, without a box.
@@ -2390,15 +2400,6 @@ function RecoveredDocumentEditor({
         )}
         {reader && compact && (saveError || external || discarded) && (
           <div className="document-compact-feedback">{editorFeedback}</div>
-        )}
-        {reader && compact && writing && (
-          <div
-            role="group"
-            aria-label="Edit controls"
-            className="document-compact-toolbar"
-          >
-            <span ref={setSessionHost} className="floating-edit-tools" />
-          </div>
         )}
         {reader &&
           !compact &&

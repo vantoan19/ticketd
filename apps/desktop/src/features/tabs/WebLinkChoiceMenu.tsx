@@ -16,15 +16,17 @@ export interface WebLinkChoiceMenuProps {
 }
 
 const ROW_CLASS =
-  "relative flex min-h-8 w-full cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-foreground outline-hidden select-none hover:bg-accent focus:bg-accent focus-visible:bg-accent";
+  "relative flex min-h-8 w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-foreground outline-hidden select-none hover:bg-accent focus:bg-accent focus-visible:bg-accent";
 
 function WebLinkChoiceMenuContent({
   host,
   firstItemRef,
+  onOpenChange,
   onChoose,
 }: {
   host: string;
   firstItemRef: React.RefObject<HTMLButtonElement | null>;
+  onOpenChange: (open: boolean) => void;
   onChoose: (destination: "in-app" | "external", remember: boolean) => void;
 }) {
   const [always, setAlways] = useState(false);
@@ -32,6 +34,11 @@ function WebLinkChoiceMenuContent({
   const alwaysItemRef = useRef<HTMLButtonElement>(null);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Tab") {
+      event.preventDefault();
+      onOpenChange(false);
+      return;
+    }
     const items = [
       firstItemRef.current,
       secondItemRef.current,
@@ -60,10 +67,10 @@ function WebLinkChoiceMenuContent({
     <div
       role="menu"
       aria-label={`Open ${host}`}
-      className="flex flex-col p-1.5"
+      className="flex flex-col p-1.25"
       onKeyDown={handleKeyDown}
     >
-      <div className="truncate px-2 pt-1.5 pb-1 text-xs/4 text-muted-foreground">
+      <div className="truncate px-2 pt-2 pb-1 text-xs/4 text-muted-foreground">
         {host}
       </div>
       <button
@@ -94,7 +101,7 @@ function WebLinkChoiceMenuContent({
       </button>
       <div
         role="separator"
-        className="-mx-1.5 my-1 h-px bg-(--group-hairline)"
+        className="-mx-1.25 my-1 h-px bg-(--group-hairline)"
       />
       <button
         ref={alwaysItemRef}
@@ -144,7 +151,7 @@ export function WebLinkChoiceMenu({
         variant="form-footer"
         align="start"
         side="bottom"
-        sideOffset={6}
+        sideOffset={5}
         className="w-60"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -156,6 +163,7 @@ export function WebLinkChoiceMenu({
             key={url}
             host={host}
             firstItemRef={firstItemRef}
+            onOpenChange={onOpenChange}
             onChoose={onChoose}
           />
         )}

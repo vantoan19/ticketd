@@ -19,7 +19,9 @@ import {
   Check,
   ChevronDown,
   Copy,
+  List,
   LoaderCircle,
+  PanelRight,
   Trash2,
   UserRound,
 } from "lucide-react";
@@ -30,6 +32,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
 import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
@@ -80,7 +83,7 @@ import {
   useChatSearch,
 } from "@/features/chats/use-chat-search";
 import { useChatFileDrop } from "@/features/chats/use-chat-file-drop";
-import { matchesShortcut } from "@/lib/shortcuts";
+import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -2578,6 +2581,7 @@ export function ChatDetail({
   const [prevTabsPanelOpen, setPrevTabsPanelOpen] = useState(tabsPanelOpen);
   const ticketRef = besideTicket?.reference;
   const [prevTicketRef, setPrevTicketRef] = useState(ticketRef);
+  const enteredDocked = !prevDetailsDocked && detailsDocked;
   const tabsJustOpened = !prevTabsPanelOpen && tabsPanelOpen;
   const ticketJustOpened = Boolean(ticketRef) && prevTicketRef !== ticketRef;
   if (
@@ -2590,23 +2594,18 @@ export function ChatDetail({
     setPrevTicketRef(ticketRef);
     if (!detailsDocked) {
       setDockedPreference(undefined);
-    } else if (tabsJustOpened || ticketJustOpened) {
-      // Opening Tabs or a linked ticket must not ambush narrow layouts with a dialog.
+    } else if (enteredDocked || tabsJustOpened || ticketJustOpened) {
+      // Stepping into docked mode (resize, opening Tabs, or a linked ticket)
+      // steps Details aside quietly instead of ambushing with a dialog.
       setDockedPreference(false);
     }
   }
-  const [knownAgents, setKnownAgents] = useState<ReadonlySet<string>>();
-  if (!knownAgents && agents)
-    setKnownAgents(new Set(agents.map((agent) => agent.id)));
-  const startedHere = agents?.some(
-    (agent) => knownAgents && !knownAgents.has(agent.id),
-  );
   const detailsOpen =
     !beside &&
     visible &&
     Boolean(
       detailsDocked
-        ? (dockedPreference ?? sidebarPreference ?? startedHere)
+        ? (dockedPreference ?? false)
         : (sidebarPreference ?? branches.length > 0),
     );
   const sidebarOpen = detailsOpen;
@@ -3101,10 +3100,33 @@ export function ChatDetail({
           )}
           {!beside && snapshot && (
             <>
-              <Tooltip
-                content={
+              <IconButton
+                ref={sidebarToggle}
+                type="button"
+                data-details-toggle=""
+                variant="ghost"
+                size="icon-compact"
+                label={
                   detailsOpen
-                    ? "Hide Chat details"
+                    ? "Details"
+                    : toggleSignal
+                      ? `Details. ${
+                          anyNeedsAttention &&
+                          toggleSignal.signal !== "attention"
+                            ? `${toggleSignal.words}, needs attention`
+                            : toggleSignal.words
+                        }`
+                      : anyNeedsAttention
+                        ? `Details, ${
+                            approvalCount > 0
+                              ? "approval needed"
+                              : "needs attention"
+                          }`
+                        : "Details"
+                }
+                tooltipLabel={
+                  detailsOpen
+                    ? "Hide Details"
                     : toggleSignal
                       ? anyNeedsAttention && toggleSignal.signal !== "attention"
                         ? `${toggleSignal.words} · Needs attention`
@@ -3113,47 +3135,36 @@ export function ChatDetail({
                         ? approvalCount > 0
                           ? "Details · Approval needed"
                           : "Details · Needs attention"
-                        : "Show Chat details"
+                        : "Show Details"
+                }
+                aria-pressed={detailsOpen}
+                aria-controls={detailsOpen ? sidebarId : undefined}
+                aria-expanded={detailsOpen}
+                aria-haspopup={detailsDocked ? "dialog" : undefined}
+                onClick={() =>
+                  detailsDocked
+                    ? setDockedPreference(!detailsOpen)
+                    : setSidebarPreference(!detailsOpen)
                 }
               >
-                <Button
-                  ref={sidebarToggle}
-                  data-details-toggle=""
-                  variant={detailsOpen ? "secondary" : "ghost"}
-                  size="compact"
-                  aria-label={
-                    detailsOpen
-                      ? "Details"
-                      : toggleSignal
-                        ? `Details. ${
-                            anyNeedsAttention &&
-                            toggleSignal.signal !== "attention"
-                              ? `${toggleSignal.words}, needs attention`
-                              : toggleSignal.words
-                          }`
-                        : anyNeedsAttention
-                          ? `Details, ${
-                              approvalCount > 0
-                                ? "approval needed"
-                                : "needs attention"
-                            }`
-                          : "Details"
-                  }
-                  aria-pressed={detailsOpen}
-                  aria-controls={detailsOpen ? sidebarId : undefined}
-                  aria-expanded={detailsOpen}
-                  onClick={() =>
-                    detailsDocked
-                      ? setDockedPreference(!detailsOpen)
-                      : setSidebarPreference(!detailsOpen)
-                  }
-                >
-                  {anyNeedsAttention && <StatusDot tone="attention" size={6} />}
-                  <span>Details</span>
-                </Button>
-              </Tooltip>
-              <Tooltip
-                content={
+                <List aria-hidden="true" />
+                {anyNeedsAttention && <StatusDot tone="attention" size={6} />}
+              </IconButton>
+              <IconButton
+                type="button"
+                data-tabs-toggle=""
+                variant="ghost"
+                size="icon-compact"
+                label={
+                  runningTerminals > 0
+                    ? `Tabs, ${
+                        runningTerminals === 1
+                          ? "1 terminal running"
+                          : `${runningTerminals} terminals running`
+                      }`
+                    : "Tabs"
+                }
+                tooltipLabel={
                   runningTerminals > 0
                     ? `${tabsPanelOpen ? "Hide Tabs" : "Show Tabs"} · ${
                         runningTerminals === 1
@@ -3164,39 +3175,31 @@ export function ChatDetail({
                       ? "Hide Tabs"
                       : "Show Tabs"
                 }
-              >
-                <Button
-                  data-tabs-toggle=""
-                  variant={tabsPanelOpen ? "secondary" : "ghost"}
-                  size="compact"
-                  aria-label={
-                    runningTerminals > 0
-                      ? `Tabs, ${
-                          runningTerminals === 1
-                            ? "1 terminal running"
-                            : `${runningTerminals} terminals running`
-                        }`
-                      : "Tabs"
+                shortcut={shortcutLabel("tabs-open-terminal")}
+                aria-pressed={tabsPanelOpen}
+                aria-expanded={tabsPanelOpen}
+                onClick={() => {
+                  const nextOpen = !tabsPanelOpen;
+                  if (besideTicket && tabsPanelOpen) {
+                    besideTicket.onClose("dismiss");
                   }
-                  aria-pressed={tabsPanelOpen}
-                  aria-expanded={tabsPanelOpen}
-                  onClick={() => {
-                    const nextOpen = !tabsPanelOpen;
-                    if (besideTicket && tabsPanelOpen) {
-                      besideTicket.onClose("dismiss");
-                    }
-                    tabs.setPanelOpen(nextOpen);
-                    mainTabs?.registry.setPanelOpen(nextOpen);
-                  }}
-                >
-                  {(runningTerminals > 0 ||
-                    mainTabs?.extensions.hasRunningTerminal?.({
-                      kind: "chat",
-                      id,
-                    })) && <StatusDot tone="monitoring" size={6} />}
-                  <span>Tabs</span>
-                </Button>
-              </Tooltip>
+                  tabs.setPanelOpen(nextOpen);
+                  mainTabs?.registry.setPanelOpen(nextOpen);
+                }}
+              >
+                <PanelRight aria-hidden="true" />
+                {(runningTerminals > 0 ||
+                  mainTabs?.extensions.hasRunningTerminal?.({
+                    kind: "chat",
+                    id,
+                  })) && (
+                  <StatusDot
+                    tone="monitoring"
+                    size={6}
+                    className="tabs-alive-dot"
+                  />
+                )}
+              </IconButton>
             </>
           )}
         </div>

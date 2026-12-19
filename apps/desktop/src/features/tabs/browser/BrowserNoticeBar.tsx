@@ -142,8 +142,8 @@ export function BrowserNoticeBar({
     );
   }
 
-  const host = extractNoticeHost(notice.url);
-  const popupLabel = `Pop-up blocked · ${host}`;
+  const host = extractNoticeHost(notice.url).trim();
+  const popupLabel = host ? `Pop-up blocked · ${host}` : "Pop-up blocked";
   return (
     <div
       className="bn"
@@ -157,7 +157,8 @@ export function BrowserNoticeBar({
       </span>
       <Tooltip content={popupLabel} overflowOnly>
         <span className="bn-text">
-          Pop-up blocked <span className="bn-muted">· {host}</span>
+          Pop-up blocked
+          {host && <span className="bn-muted"> · {host}</span>}
         </span>
       </Tooltip>
       <Button

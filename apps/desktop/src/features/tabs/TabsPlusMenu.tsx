@@ -80,7 +80,7 @@ export function TabsPlusMenu({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon-compact"
             aria-label="New tab"
             disabled={disabled}
           >
@@ -90,7 +90,7 @@ export function TabsPlusMenu({
       </Tooltip>
       <DropdownMenuContent
         align="end"
-        className="min-w-52"
+        className="min-w-55"
         onCloseAutoFocus={(event) => {
           if (!keepOpenedFocusRef.current) return;
           keepOpenedFocusRef.current = false;

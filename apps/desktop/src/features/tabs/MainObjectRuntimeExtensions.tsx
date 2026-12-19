@@ -1,5 +1,6 @@
 import { Globe, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Kbd } from "@/components/ui/kbd";
 import { useBrowserClient, useBrowserSupported } from "@/lib/api/browser";
 import {
   useTerminalClient,
@@ -527,7 +528,8 @@ export function useMainObjectRuntimeExtensions(
         <div className="tabs-empty-copy">
           <p className="tabs-empty-title">No tabs yet</p>
           <p className="tabs-empty-hint">
-            {shortcutLabel("tabs-open-terminal")} opens a Terminal
+            <Kbd>{shortcutLabel("tabs-open-terminal")}</Kbd>
+            <span>opens a Terminal</span>
           </p>
         </div>
       ),
@@ -550,12 +552,12 @@ export function useMainObjectRuntimeExtensions(
         if (tab.kind === "browser") {
           return browserLoading[tab.key] ? (
             <LoaderCircle
-              size={13}
+              size={16}
               className="animate-spin"
               aria-hidden="true"
             />
           ) : (
-            <Globe size={13} aria-hidden="true" />
+            <Globe size={15} aria-hidden="true" />
           );
         }
         return undefined;
@@ -580,7 +582,14 @@ export function useMainObjectRuntimeExtensions(
           };
         }
         if (tab.kind === "browser") {
-          return tab.url ? { content: tab.url } : undefined;
+          const content = [
+            tab.title,
+            tab.url && tab.url !== tab.title ? tab.url : "",
+            tab.preview ? "Preview" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return content ? { content, always: true } : undefined;
         }
         return undefined;
       },

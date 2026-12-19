@@ -7,8 +7,24 @@
 }
 .plan-overview-switch {
   display: flex;
-  justify-content: center;
-  padding: 8px 12px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto 16px;
+  padding: 20px 22px 0;
+}
+.plan-overview-switch-summary {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-variant-numeric: tabular-nums;
+}
+.plan-overview-split[data-layout="narrow"] .plan-overview-column,
+.plan-overview-split[data-layout="narrow"] .plan-overview-rail-column {
+  padding-top: 0;
 }
 .plan-overview-record,
 .plan-overview-rail {

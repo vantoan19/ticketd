@@ -44,6 +44,11 @@
   line-height: var(--text-caption-line);
 }
 
+.term-foot svg,
+.term-end > svg {
+  flex: none;
+}
+
 .term-foot .location {
   white-space: nowrap;
   min-width: 0;
@@ -77,6 +82,10 @@
   flex: none;
 }
 
+.term-end-message {
+  min-width: 0;
+}
+
 .term-end-spacer {
   flex: 1 1 0;
 }
@@ -92,13 +101,18 @@
 
 .term-tab-dot {
   position: absolute;
-  bottom: -1px;
-  right: -2px;
-  width: 7px;
-  height: 7px;
+  top: 0;
+  right: 0;
+  bottom: auto;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-pill);
   background: var(--teal);
   box-shadow: 0 0 0 2px var(--surface);
+}
+
+.tabs-tab:not(.on):hover .term-tab-dot {
+  box-shadow: 0 0 0 2px var(--well);
 }
 
 .tabs-tab.on .term-tab-dot {
@@ -109,7 +123,12 @@
   color: var(--destructive);
 }
 
+.tabs-tab-icon:has(.term-tab-hidden-badge) {
+  width: auto;
+}
+
 .term-tab-hidden-badge {
+  flex: none;
   margin-left: 2px;
   color: var(--muted-foreground);
 }

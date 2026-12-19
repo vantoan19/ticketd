@@ -73,7 +73,6 @@ function resolvedDocumentTitle(document: Document): string {
  */
 export function DocumentTabStage({
   documentId,
-  title,
   active,
   preview,
   onKeepPreview,
@@ -213,9 +212,7 @@ export function DocumentTabStage({
           <header className="document-reader-bar" data-document-reader-bar="">
             <span className="document-reader-bar-identity">
               <FileText size={15} aria-hidden="true" />
-              <span className="document-reader-bar-title">
-                {title?.trim() || "Document"}
-              </span>
+              <span className="document-reader-bar-title">Document</span>
             </span>
           </header>
           {currentError ? (

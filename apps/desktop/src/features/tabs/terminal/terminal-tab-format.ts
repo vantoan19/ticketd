@@ -1,9 +1,9 @@
-import { withoutVerbatim } from "@/lib/paths";
+import { homeRelative, withoutVerbatim } from "@/lib/paths";
 
 /** Formats a folder path for terminal footer and tooltip display. */
 export function formatTerminalFolder(folder?: string | null): string {
   if (!folder) return "";
-  return withoutVerbatim(folder);
+  return homeRelative(withoutVerbatim(folder));
 }
 
 /**

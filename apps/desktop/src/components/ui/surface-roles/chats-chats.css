@@ -1447,16 +1447,20 @@ button.chat-steps:hover .chat-step-command {
 [data-chat-rail] .rail-section-toggle {
   background: transparent;
   cursor: pointer;
+  transition:
+    background-color var(--dur-lift) var(--ease-out),
+    color var(--dur-lift) var(--ease-out);
 }
 
 [data-chat-rail] .rail-section-toggle:hover {
+  background: var(--well);
   color: var(--foreground);
 }
 
 [data-chat-rail] .rail-section-toggle:focus-visible {
-  border-radius: var(--radius-segment);
+  border-radius: var(--radius);
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 [data-chat-rail] .rail-section-meta {
@@ -1509,12 +1513,13 @@ button.chat-steps:hover .chat-step-command {
 }
 
 [data-chat-rail] .rail-row:not([data-static]):hover {
-  background: var(--hover);
+  background: var(--well);
+  color: var(--foreground);
 }
 
 [data-chat-rail] .rail-row[aria-current] {
   background: var(--accent);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 [data-chat-rail] .rail-row:focus-visible {
@@ -1524,6 +1529,10 @@ button.chat-steps:hover .chat-step-command {
 
 [data-chat-rail] .rail-row-icon {
   color: var(--muted-foreground);
+}
+
+[data-chat-rail] .rail-row[aria-current="true"] .rail-row-icon {
+  color: var(--foreground);
 }
 
 [data-chat-rail] .rail-row-label {

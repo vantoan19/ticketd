@@ -178,4 +178,15 @@ describe("BrowserNoticeBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
     expect(view.onDismiss).toHaveBeenCalledTimes(1);
   });
+
+  it("omits the separator when a blocked pop-up URL has no host", () => {
+    renderBar({
+      kind: "popup-blocked",
+      url: "",
+    });
+
+    const notice = screen.getByRole("status");
+    expect(notice.textContent).toContain("Pop-up blocked");
+    expect(notice.textContent).not.toContain("·");
+  });
 });

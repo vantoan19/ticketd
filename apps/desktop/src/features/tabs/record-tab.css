@@ -18,12 +18,17 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 12px 0 16px;
+  padding: 0 12px 0 20px;
   background: var(--surface);
   color: var(--muted-foreground);
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
   box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+
+.reader-bar .ui-button[data-size="compact"] {
+  gap: 5px;
+  padding-inline: 8px;
 }
 
 .reader-bar-icon {
@@ -34,9 +39,9 @@
 .reader-bar-ref {
   font-family: var(--font-mono);
   font-size: var(--text-code);
-  line-height: var(--text-code-line);
-  color: var(--foreground);
-  font-weight: 500;
+  line-height: var(--text-meta-line);
+  color: var(--muted-foreground);
+  font-weight: 400;
   white-space: nowrap;
 }
 
@@ -45,8 +50,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--foreground);
-  font-weight: 500;
+  color: var(--muted-foreground);
+  font-weight: 400;
 }
 
 .reader-bar-spacer {
@@ -63,7 +68,9 @@
 }
 
 .record-tab-ticket-body {
-  padding: 16px 20px 28px;
+  padding: 20px 22px 26px;
+  --text-ticket-title: var(--text-ticket-title-compact);
+  --text-ticket-title-line: var(--text-ticket-title-compact-line);
 }
 
 .record-tab-ticket-body .detail-content {
@@ -87,4 +94,19 @@
 .record-tab-plan-body .plan-overview {
   flex: 1 1 0;
   min-height: 0;
+}
+
+.record-tab-plan-body .plan-overview-column {
+  padding: 20px 22px 26px;
+}
+
+.record-tab-plan-body .plan-overview-rail-column {
+  padding: 20px 22px 26px;
+}
+
+.record-tab-plan-body .plan-overview-title {
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+  font-weight: 600;
+  letter-spacing: var(--text-ticket-title-tracking);
 }

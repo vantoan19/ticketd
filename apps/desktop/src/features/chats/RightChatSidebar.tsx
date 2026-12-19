@@ -14,7 +14,6 @@ import {
 } from "react";
 import {
   ChevronDown,
-  ChevronRight,
   File,
   FileDiff,
   FileText,
@@ -163,14 +162,14 @@ function RailRecordRow({
   beside,
   backLabel,
   beforeOpenTicket,
-  beforeOpenDocument,
+  onClosePopover,
   onRemove,
 }: {
   record: LinkedRecord;
   beside: string | null;
   backLabel: string;
   beforeOpenTicket: (reference: string) => void;
-  beforeOpenDocument?: (() => void) | undefined;
+  onClosePopover?: (() => void) | undefined;
   onRemove?: (() => void) | undefined;
 }) {
   const openTicket = useContext(TicketNavigation);
@@ -234,9 +233,11 @@ function RailRecordRow({
         }
         return;
       case "project":
+        onClosePopover?.();
         openProject?.(record.id);
         return;
       case "plan":
+        onClosePopover?.();
         if (promote) {
           openPlan?.(record.id, { promote: true, title: record.title });
         } else {
@@ -245,7 +246,7 @@ function RailRecordRow({
         return;
       case "document":
         // Always open the Document itself — even when the row also displays its source ticket ID.
-        beforeOpenDocument?.();
+        onClosePopover?.();
         if (openDocumentInTabs) {
           openDocumentInTabs(record.id, { title: record.title });
         } else {
@@ -415,6 +416,16 @@ export function RightChatSidebar({
 
   useEffect(() => {
     if (!open || detailsMode !== "popover") return;
+    const root = popoverRef.current;
+    if (root) {
+      const firstSection = root.querySelector<HTMLElement>(
+        ".rail-section-toggle",
+      );
+      const fallback = root.querySelector<HTMLElement>(
+        'button:not(:disabled), [tabindex="0"]',
+      );
+      (firstSection ?? fallback)?.focus({ preventScroll: true });
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
@@ -444,7 +455,17 @@ export function RightChatSidebar({
       ) {
         return;
       }
+      const clickedInteractive =
+        target instanceof Element &&
+        Boolean(
+          target.closest(
+            'button, a[href], input, textarea, select, [role="button"], [role="tab"], [role="menuitem"], [role="radio"], [role="checkbox"], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
       close();
+      if (!clickedInteractive) {
+        returnFocus.current?.focus({ preventScroll: true });
+      }
     };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("pointerdown", onPointerDown, true);
@@ -696,29 +717,58 @@ export function RightChatSidebar({
         className="rail-details-view"
         hidden={detailsMode ? false : inspecting}
       >
-        <div className="detail-header">
-          {drawerHost && !inspecting && !detailsMode ? (
-            <SheetTitle
-              data-chat-sidebar-heading=""
-              ref={drawerTitle}
-              tabIndex={-1}
-            >
-              Chat details
-            </SheetTitle>
-          ) : (
+        {detailsMode === "popover" ? (
+          <div className="pop-heading">
             <h2
               id="chat-sidebar-heading"
               data-chat-sidebar-heading=""
               className="font-medium"
               tabIndex={-1}
             >
-              Chat details
+              Details
             </h2>
-          )}
-          <IconButton label="Hide Chat details" onClick={close}>
-            <X aria-hidden />
-          </IconButton>
-        </div>
+            <IconButton
+              size="icon-compact"
+              label="Close Details"
+              onClick={() => {
+                close();
+                returnFocus.current?.focus({ preventScroll: true });
+              }}
+            >
+              <X aria-hidden="true" />
+            </IconButton>
+          </div>
+        ) : (
+          <div className="detail-header">
+            {drawerHost && !inspecting && !detailsMode ? (
+              <SheetTitle
+                data-chat-sidebar-heading=""
+                ref={drawerTitle}
+                tabIndex={-1}
+              >
+                Details
+              </SheetTitle>
+            ) : (
+              <h2
+                id="chat-sidebar-heading"
+                data-chat-sidebar-heading=""
+                className="font-medium"
+                tabIndex={-1}
+              >
+                Details
+              </h2>
+            )}
+            {detailsMode !== "column" && (
+              <IconButton
+                size="icon-compact"
+                label="Close Details"
+                onClick={close}
+              >
+                <X aria-hidden="true" />
+              </IconButton>
+            )}
+          </div>
+        )}
         <div
           ref={attachRailScroll}
           className="rail-scroll"
@@ -744,23 +794,22 @@ export function RightChatSidebar({
           )}
           {fileCount > 0 && (
             <section className="rail-section" aria-label="Files">
-              <div className="rail-section-head">
-                <button
-                  type="button"
-                  className="rail-section-toggle"
-                  aria-expanded={filesOpen}
-                  aria-controls={filesListId}
-                  onClick={() => setFilesOpen((current) => !current)}
-                >
-                  <span>Files</span>
-                  {filesOpen ? (
-                    <ChevronDown size={14} aria-hidden />
-                  ) : (
-                    <ChevronRight size={14} aria-hidden />
-                  )}
-                </button>
+              <button
+                type="button"
+                className="rail-section-toggle"
+                aria-label="Files"
+                aria-expanded={filesOpen}
+                aria-controls={filesListId}
+                onClick={() => setFilesOpen((current) => !current)}
+              >
+                <span>Files</span>
+                <ChevronDown
+                  size={14}
+                  className="rail-section-chevron"
+                  aria-hidden="true"
+                />
                 <span className="rail-section-meta">{fileCount}</span>
-              </div>
+              </button>
               {filesOpen && (
                 <ul id={filesListId} className="rail-list">
                   {files.map(({ file, reportId }) => {
@@ -915,25 +964,24 @@ export function RightChatSidebar({
           )}
           {plan && hasPlan && planCounts && (
             <section className="rail-section" aria-label="Plan">
-              <div className="rail-section-head">
-                <button
-                  type="button"
-                  className="rail-section-toggle"
-                  aria-expanded={isPlanOpen}
-                  aria-controls={planStepsId}
-                  onClick={() => setPlanOpen(!isPlanOpen)}
-                >
-                  <span>Plan</span>
-                  {isPlanOpen ? (
-                    <ChevronDown size={14} aria-hidden />
-                  ) : (
-                    <ChevronRight size={14} aria-hidden />
-                  )}
-                </button>
+              <button
+                type="button"
+                className="rail-section-toggle"
+                aria-label="Plan"
+                aria-expanded={isPlanOpen}
+                aria-controls={planStepsId}
+                onClick={() => setPlanOpen(!isPlanOpen)}
+              >
+                <span>Plan</span>
+                <ChevronDown
+                  size={14}
+                  className="rail-section-chevron"
+                  aria-hidden="true"
+                />
                 <span className="rail-section-meta">
-                  {planCounts.completed}/{planCounts.total}
+                  {planCounts.completed} of {planCounts.total}
                 </span>
-              </div>
+              </button>
               <PlanSplitBar
                 name="Plan progress"
                 counts={planCounts.bar}
@@ -949,27 +997,26 @@ export function RightChatSidebar({
           )}
           {hasContext && (
             <section className="rail-section" aria-label="Context">
-              <div className="rail-section-head">
-                <button
-                  type="button"
-                  className="rail-section-toggle"
-                  aria-expanded={contextOpen}
-                  aria-controls={contextBodyId}
-                  onClick={() => setContextOpen((current) => !current)}
-                >
-                  <span>Context</span>
-                  {contextOpen ? (
-                    <ChevronDown size={14} aria-hidden />
-                  ) : (
-                    <ChevronRight size={14} aria-hidden />
-                  )}
-                </button>
+              <button
+                type="button"
+                className="rail-section-toggle"
+                aria-label="Context"
+                aria-expanded={contextOpen}
+                aria-controls={contextBodyId}
+                onClick={() => setContextOpen((current) => !current)}
+              >
+                <span>Context</span>
+                <ChevronDown
+                  size={14}
+                  className="rail-section-chevron"
+                  aria-hidden="true"
+                />
                 {chat.context && (
                   <span className="rail-section-meta">
                     {tokens(chat.context.used)} / {tokens(chat.context.window)}
                   </span>
                 )}
-              </div>
+              </button>
               {contextOpen && (
                 <div id={contextBodyId} className="rail-list">
                   {worker && (
@@ -1085,7 +1132,7 @@ export function RightChatSidebar({
                             ticketOpener.current = { reference, beside: false };
                             onTicketFromDetails?.();
                           }}
-                          beforeOpenDocument={
+                          onClosePopover={
                             detailsMode === "popover" ? close : undefined
                           }
                           onRemove={

@@ -63,6 +63,55 @@ test("sent HTML opens as a static sandboxed snapshot and can be exported", async
     "current-chat",
     file,
   );
+  const toolbar = document.querySelector<HTMLElement>(".file-stage-toolbar")!;
+  expect(toolbar).toBeTruthy();
+  expect(toolbar.querySelector(".file-stage-path-base")?.textContent).toBe(
+    "report.html",
+  );
+});
+
+test("read-only workspace file toolbar displays muted directory prefix, foreground basename, and Open externally", async () => {
+  vi.spyOn(attachments, "workspaceId").mockResolvedValue("ws-1");
+  vi.spyOn(attachments, "preview").mockResolvedValue({
+    attachment: {
+      id: "att-1",
+      display_name: "session.ts",
+      original_filename: "src/auth/session.ts",
+      size_bytes: 120,
+      kind: "external_reference",
+      locator: "src/auth/session.ts",
+    },
+    status: "ready",
+    kind: "text",
+    text: "export const session = true;",
+    total_bytes: 28,
+    shown_bytes: 28,
+    partial: false,
+  });
+  const openSpy = vi.spyOn(attachments, "open").mockResolvedValue(undefined);
+  show(
+    {
+      key: "att-1",
+      kind: "attachment",
+      title: "session.ts",
+      target: { id: "att-1" },
+      preview: true,
+    },
+    {},
+  );
+  const openBtn = await screen.findByRole("button", {
+    name: "Open externally",
+  });
+  const toolbar = document.querySelector<HTMLElement>(".file-stage-toolbar")!;
+  expect(toolbar).toBeTruthy();
+  expect(toolbar.querySelector(".file-stage-path-dir")?.textContent).toBe(
+    "src/auth/",
+  );
+  expect(toolbar.querySelector(".file-stage-path-base")?.textContent).toBe(
+    "session.ts",
+  );
+  fireEvent.click(openBtn);
+  expect(openSpy).toHaveBeenCalledExactlyOnceWith("att-1");
 });
 
 test("a changed file displays an in-app unified diff with external open secondary", async () => {

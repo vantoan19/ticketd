@@ -301,9 +301,9 @@
   > span {
   display: none;
 }
-/* The mark and the title are 10px apart (the title group's 6px gap and 4px). */
+/* The mark and the title are 10px apart (the title group's 4px gap and 6px). */
 .chat-head-mark + .chat-head-title {
-  margin-left: 4px;
+  margin-left: 6px;
 }
 /* A pane under 640px takes the column's 16px gutter, and so does the header's
    first item: the mark's edge, or a leading control's glyph inside its 28px
@@ -3005,24 +3005,47 @@ button.web-source-pill {
 }
 
 [data-chat-sidebar="rail"][data-mode="details"] {
-  border-left: 1px solid var(--header-boundary);
+  border-left: 1px solid var(--border);
 }
 
 .chat-details-popover {
   position: absolute;
-  top: 48px;
-  right: 12px;
-  width: 280px;
-  max-height: min(560px, calc(100% - 60px));
+  top: 52px;
+  right: 44px;
+  width: 310px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 66px);
   z-index: 30;
   display: flex;
   flex-direction: column;
+  border: 0;
   border-radius: var(--radius-panel);
   background: var(--popover);
   color: var(--popover-foreground);
-  border: 1px solid var(--border);
   box-shadow: var(--shadow-menu);
   overflow: hidden;
+}
+
+:root[data-theme="dark"] .chat-details-popover,
+[data-theme-preview="dark"] .chat-details-popover {
+  border: 1px solid var(--border);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-details-popover {
+    animation: chat-details-popover-in var(--dur-lift) var(--ease-out);
+  }
+}
+
+@keyframes chat-details-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .chat-details-popover .rail-details-view {
@@ -3031,8 +3054,8 @@ button.web-source-pill {
 
 .rail-row[aria-current="true"] {
   background: var(--accent);
-  color: var(--accent-foreground);
-  font-weight: 500;
+  color: var(--foreground);
+  font-weight: 400;
 }
 
 [data-chat-sidebar="rail"][data-mode="inspector"] {
@@ -3282,7 +3305,7 @@ button.web-source-pill {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding-bottom: 12px;
+  padding: 0 0 10px;
 }
 
 .rail-section[data-chat-rail],
@@ -3319,9 +3342,47 @@ button.web-source-pill {
   padding: 0;
 }
 
+[data-chat-rail] .rail-section > .rail-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: calc(100% - 16px);
+  height: 28px;
+  min-width: 0;
+  margin: 0 8px 2px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  text-align: start;
+  user-select: none;
+}
+
+[data-chat-rail] .rail-section > .rail-section-toggle[aria-expanded="false"] {
+  margin-bottom: 0;
+}
+
+[data-chat-rail] .rail-section-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+  transition: transform var(--dur-lift) var(--ease-out);
+}
+
+[data-chat-rail]
+  .rail-section-toggle[aria-expanded="false"]
+  .rail-section-chevron {
+  transform: rotate(-90deg);
+}
+
 [data-chat-rail] .rail-section-meta {
   flex: none;
   white-space: nowrap;
+}
+
+[data-chat-rail] .rail-section-toggle > .rail-section-meta {
+  margin-left: auto;
+  font-weight: 400;
 }
 
 [data-chat-rail] .rail-tabs-quiet {
@@ -3407,7 +3468,7 @@ button.web-source-pill {
 [data-chat-rail] .rail-plan-bar {
   width: calc(100% - 32px);
   height: 4px;
-  margin: 0 16px;
+  margin: 8px 16px 6px;
 }
 
 [data-chat-rail] .rail-plan-steps {
@@ -3736,11 +3797,6 @@ button.web-source-pill {
 [data-details-toggle] {
   position: relative;
 }
-[data-details-toggle][data-size="icon-sm"] > [data-slot="status-dot"] {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-}
 /* A slow Chat history save, beside the title. */
 .chat-save-status {
   display: inline-flex;
@@ -3753,16 +3809,19 @@ button.web-source-pill {
 .chat-head-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  margin-left: 8px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--well);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  gap: 6px;
+  margin-left: 10px;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  color: var(--foreground);
   white-space: nowrap;
   flex: none;
+}
+
+.chat-head-status > svg {
+  width: 12px;
+  height: 12px;
+  color: var(--muted-foreground);
 }
 
 @media (max-width: 360px) {

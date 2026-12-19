@@ -6,7 +6,6 @@ import {
   Layers,
   LoaderCircle,
   Terminal,
-  Ticket,
 } from "lucide-react";
 import {
   useCallback,
@@ -21,6 +20,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { Kbd } from "@/components/ui/kbd";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { TooltipLayer } from "@/components/ui/tooltip";
 import {
@@ -57,6 +57,7 @@ import {
 } from "@/features/chats/diff-review-drafts";
 import { draftOf } from "@/features/chats/drafts";
 import { DocumentTabStage } from "@/features/tabs/DocumentTabStage";
+import { TicketTabIcon } from "@/features/tabs/MainObjectTabsPanel";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { TabsPlusMenu } from "@/features/tabs/TabsPlusMenu";
 import { RecordTabStage } from "@/features/tabs/RecordTabStage";
@@ -106,23 +107,34 @@ function isEditablePanelTarget(target: EventTarget | null): boolean {
   );
 }
 
-function tabIcon(tab: Exclude<ChatFileTab, { kind: "terminal" | "browser" }>) {
+function tabIcon(
+  tab: Exclude<ChatFileTab, { kind: "terminal" | "browser" }>,
+  ticketStatusByRef: ReadonlyMap<string, string>,
+) {
   switch (tab.kind) {
     case "diff":
-      return <FileDiff size={13} />;
+      return <FileDiff size={15} />;
     case "image":
-      return <Image size={13} />;
+      return <Image size={15} />;
     case "output":
     case "background-task":
-      return <Terminal size={13} />;
+      return <Terminal size={15} />;
     case "record":
-      if (tab.recordKind === "ticket") return <Ticket size={13} />;
-      if (tab.recordKind === "plan") return <Layers size={13} />;
-      return <FileText size={13} />;
+      if (tab.recordKind === "ticket") {
+        const ref = tab.reference ?? tab.id;
+        return (
+          <TicketTabIcon
+            reference={ref}
+            fallbackStatus={ticketStatusByRef.get(ref)}
+          />
+        );
+      }
+      if (tab.recordKind === "plan") return <Layers size={15} />;
+      return <FileText size={15} />;
     case "attachment":
     case "sent":
     case "document":
-      return <FileText size={13} />;
+      return <FileText size={15} />;
   }
 }
 
@@ -477,6 +489,16 @@ export function ChatTabsPanel({
     expanded && allowFloatingComposer && Boolean(composerBridge);
 
   const besideReference = besideTicket?.reference;
+  const ticketStatusByRef = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const link of chat.links ?? []) {
+      if (link.kind === "ticket") {
+        map.set(link.reference, link.status);
+        map.set(link.id, link.status);
+      }
+    }
+    return map;
+  }, [chat.links]);
   const items = useMemo<TabsPanelItem[]>(() => {
     const list: TabsPanelItem[] = tabState.open.map((tab) => {
       if (tab.kind === "terminal") {
@@ -516,20 +538,27 @@ export function ChatTabsPanel({
         };
       }
       if (tab.kind === "browser") {
+        const tooltip = [
+          tab.title,
+          tab.url && tab.url !== tab.title ? tab.url : "",
+          tab.preview ? "Preview" : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return {
           key: tab.key,
           title: tab.title,
-          preview: false,
+          preview: tab.preview,
           icon: browserLoading[tab.key] ? (
             <LoaderCircle
-              size={13}
+              size={16}
               className="animate-spin"
               aria-hidden="true"
             />
           ) : (
-            <Globe size={13} aria-hidden="true" />
+            <Globe size={15} aria-hidden="true" />
           ),
-          ...(tab.url && { tooltip: tab.url }),
+          ...(tooltip && { tooltip, tooltipAlways: true }),
         };
       }
       const diskPath = diskPathForTab(tab, chat.folder.path);
@@ -537,7 +566,7 @@ export function ChatTabsPanel({
         key: tab.key,
         title: tab.title,
         preview: tab.preview,
-        icon: tabIcon(tab),
+        icon: tabIcon(tab, ticketStatusByRef),
         ...(diskPath && {
           tooltip: diskPath,
           extraContextMenu: () => (
@@ -551,7 +580,12 @@ export function ChatTabsPanel({
         key: TICKET_TAB_KEY,
         title: besideReference,
         preview: false,
-        icon: <Ticket size={13} />,
+        icon: (
+          <TicketTabIcon
+            reference={besideReference}
+            fallbackStatus={ticketStatusByRef.get(besideReference)}
+          />
+        ),
       });
     }
     return list;
@@ -560,6 +594,7 @@ export function ChatTabsPanel({
     terminalRuntime,
     browserLoading,
     besideReference,
+    ticketStatusByRef,
     chat.folder.path,
     menuActions,
     handleToggleTerminalHidden,
@@ -763,7 +798,8 @@ export function ChatTabsPanel({
             <div className="tabs-empty-copy">
               <p className="tabs-empty-title">No tabs yet</p>
               <p className="tabs-empty-hint">
-                {shortcutLabel("tabs-open-terminal")} opens a Terminal
+                <Kbd>{shortcutLabel("tabs-open-terminal")}</Kbd>
+                <span>opens a Terminal</span>
               </p>
             </div>
           )

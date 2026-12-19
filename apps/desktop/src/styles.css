@@ -1205,6 +1205,7 @@
   padding: 8px;
 }
 .ui-menu,
+.ui-popover:has(> [role="menu"]),
 .ui-popover:is(
   [data-variant="list"],
   [data-variant="constrained-list"],
@@ -1215,7 +1216,9 @@
 /* Dark: the menu's ring falls on the black under-ring and vanishes against a
    panel of the menu's own colour, so menus wear an edge of their own. */
 :root[data-theme="dark"] .ui-menu,
-[data-theme-preview="dark"] .ui-menu {
+[data-theme-preview="dark"] .ui-menu,
+:root[data-theme="dark"] .ui-popover:has(> [role="menu"]),
+[data-theme-preview="dark"] .ui-popover:has(> [role="menu"]) {
   border: 1px solid var(--border);
 }
 .ui-dialog,
@@ -4306,6 +4309,7 @@ kbd,
 [data-slot="choice-tiles"][data-variant="rows"] {
   overflow: hidden;
   border-radius: var(--radius-panel);
+  background: var(--surface);
   box-shadow: var(--shadow-border-base);
 }
 [data-slot="choice-tiles"][data-variant="rows"] [data-slot="choice-tile"] {

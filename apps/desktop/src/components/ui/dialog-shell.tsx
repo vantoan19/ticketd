@@ -355,7 +355,9 @@ export function DialogShell({
               className={
                 compact
                   ? "dialog-shell-compact-actions"
-                  : "absolute top-6 right-4"
+                  : size === "sm"
+                    ? "absolute top-4 right-4"
+                    : "absolute top-6 right-4"
               }
             >
               {headerActions}
@@ -363,7 +365,7 @@ export function DialogShell({
                 <IconButton
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size={!compact && size === "sm" ? "icon-compact" : "icon-sm"}
                   label="Close"
                   {...(onCancel && { onClick: onCancel })}
                   disabled={!canDismiss}

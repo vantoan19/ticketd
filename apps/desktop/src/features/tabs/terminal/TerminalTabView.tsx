@@ -584,7 +584,7 @@ export function TerminalTabView({
       {spawnError ? (
         <div className="term-end" role="alert">
           <CircleAlert size={15} aria-hidden="true" />
-          <span>{spawnError.sentence}</span>
+          <span className="term-end-message">{spawnError.sentence}</span>
           <span className="term-end-spacer" />
           <FailureDetails
             details={spawnError.details}
@@ -604,7 +604,9 @@ export function TerminalTabView({
       ) : exitedCode !== null ? (
         <div className="term-end" role="status">
           <CircleAlert size={15} aria-hidden="true" />
-          <span>Shell exited with code {exitedCode}</span>
+          <span className="term-end-message">
+            Shell exited with code {exitedCode}
+          </span>
           <span className="term-end-spacer" />
           <Button
             type="button"

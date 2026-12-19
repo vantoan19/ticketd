@@ -11,6 +11,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -19,7 +20,6 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { FailureDetails } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
@@ -99,6 +99,29 @@ interface LoadFailure {
 
 const DEFAULT_LOAD_FAILURE_DESCRIPTION =
   "The page couldn’t be loaded. Check the address or server, then try again.";
+
+const CONNECTION_REFUSED_RE =
+  /ECONNREFUSED|NSURLErrorCannotConnectToHost|Could not connect|ERR_CONNECTION_REFUSED/i;
+
+function describeLoadFailure(rawUrl: string, message: string): string {
+  if (CONNECTION_REFUSED_RE.test(message)) {
+    try {
+      const parsed = new URL(rawUrl);
+      const hostname = parsed.hostname.toLowerCase();
+      const isLoopback =
+        hostname === "localhost" ||
+        hostname === "127.0.0.1" ||
+        hostname === "[::1]" ||
+        hostname === "::1";
+      if (isLoopback && parsed.port) {
+        return `Nothing is running on port ${parsed.port}. Start the dev server, then try again.`;
+      }
+    } catch {
+      // Fall through to default description.
+    }
+  }
+  return DEFAULT_LOAD_FAILURE_DESCRIPTION;
+}
 
 const POPUP_DEDUP_WINDOW_MS = 500;
 
@@ -185,7 +208,9 @@ export function BrowserTabView({
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [notice, setNotice] = useState<BrowserNotice | null>(null);
+  const loadDetailsId = useId();
   const [placeholder, setPlaceholder] =
     useState<BrowserOverlayPlaceholder | null>(null);
   const [signInWindowLabels, setSignInWindowLabels] = useState<string[]>([]);
@@ -292,6 +317,7 @@ export function BrowserTabView({
           setCanGoBack(info.canGoBack);
           setCanGoForward(info.canGoForward);
           setLoadError(null);
+          setDetailsOpen(false);
           onTabChangeRef.current?.({
             url: info.url,
             ...(info.title ? { title: info.title } : {}),
@@ -312,6 +338,7 @@ export function BrowserTabView({
           }
           const described = describeFailure(reason, "open this page");
           setLoading(false);
+          setDetailsOpen(false);
           setLoadError({
             url: startUrl,
             description: described.sentence,
@@ -444,6 +471,7 @@ export function BrowserTabView({
           setCanGoForward(event.canGoForward);
           if (event.loading) {
             setLoadError(null);
+            setDetailsOpen(false);
           }
           onTabChangeRef.current?.({
             url: event.url,
@@ -461,9 +489,10 @@ export function BrowserTabView({
         case "load-failed": {
           if (event.tabId !== tabId) return;
           setLoading(false);
+          setDetailsOpen(false);
           setLoadError({
             url: event.url,
-            description: DEFAULT_LOAD_FAILURE_DESCRIPTION,
+            description: describeLoadFailure(event.url, event.message),
             details: event.message,
           });
           onTabChangeRef.current?.({ loading: false });
@@ -564,6 +593,7 @@ export function BrowserTabView({
       }
       setNotice(null);
       setLoadError(null);
+      setDetailsOpen(false);
       setLoading(true);
       try {
         let info;
@@ -597,6 +627,7 @@ export function BrowserTabView({
       } catch (reason: unknown) {
         const described = describeFailure(reason, "open this address");
         setLoading(false);
+        setDetailsOpen(false);
         setLoadError({
           url: trimmed,
           description: described.sentence,
@@ -636,10 +667,12 @@ export function BrowserTabView({
       void navigateTo(loadError.url);
       return;
     }
+    setNotice(null);
     setLoading(true);
     void client.reload(tabId).catch((reason: unknown) => {
       const described = describeFailure(reason, "reload this page");
       setLoading(false);
+      setDetailsOpen(false);
       setLoadError({
         url,
         description: described.sentence,
@@ -677,6 +710,7 @@ export function BrowserTabView({
   }, [client, tabId]);
 
   if (!supported) {
+    const hasFallbackUrl = Boolean(url.trim());
     return (
       <div
         ref={hostRef}
@@ -689,18 +723,22 @@ export function BrowserTabView({
             icon={<Globe aria-hidden="true" />}
             title="Browser tabs aren’t available on Linux yet"
             description="Web links open in your default browser on Linux."
-            action={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => handleOpenExternal(url)}
-              >
-                <ArrowUpRight aria-hidden="true" />
-                Open in your browser
-              </Button>
-            }
-            footnote={<span className="browser-fallback-url">{url}</span>}
+            {...(hasFallbackUrl
+              ? {
+                  action: (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleOpenExternal(url)}
+                    >
+                      <ArrowUpRight aria-hidden="true" />
+                      Open in your browser
+                    </Button>
+                  ),
+                  footnote: <span className="browser-fallback-url">{url}</span>,
+                }
+              : {})}
           />
         </div>
       </div>
@@ -728,6 +766,7 @@ export function BrowserTabView({
           size="icon-compact"
           disabled={!canGoBack}
           onClick={() => {
+            setNotice(null);
             void client.goBack(tabId).catch(() => {});
           }}
         >
@@ -739,6 +778,7 @@ export function BrowserTabView({
           size="icon-compact"
           disabled={!canGoForward}
           onClick={() => {
+            setNotice(null);
             void client.goForward(tabId).catch(() => {});
           }}
         >
@@ -748,6 +788,7 @@ export function BrowserTabView({
           type="button"
           label={loading ? "Stop" : "Reload"}
           size="icon-compact"
+          disabled={!url && !loading && !loadError}
           onClick={handleReloadOrStop}
         >
           {loading ? <X aria-hidden="true" /> : <RotateCw aria-hidden="true" />}
@@ -795,7 +836,9 @@ export function BrowserTabView({
                   {path && <span className="browser-url-path">{path}</span>}
                 </>
               ) : (
-                <span className="browser-url-path">Enter a web address…</span>
+                <span className="browser-url-placeholder">
+                  Enter a web address…
+                </span>
               )}
             </button>
           )}
@@ -844,9 +887,29 @@ export function BrowserTabView({
                   <RotateCw aria-hidden="true" />
                   Try again
                 </Button>
-                <FailureDetails details={loadError.details} />
+                {loadError.details && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-expanded={detailsOpen}
+                    aria-controls={loadDetailsId}
+                    onClick={() => setDetailsOpen((open) => !open)}
+                  >
+                    Details
+                  </Button>
+                )}
               </>
             }
+            {...(detailsOpen && loadError.details
+              ? {
+                  footnote: (
+                    <span id={loadDetailsId} className="browser-load-details">
+                      {loadError.details}
+                    </span>
+                  ),
+                }
+              : {})}
           />
         ) : (
           activePlaceholder && (

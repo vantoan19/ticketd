@@ -67,11 +67,12 @@ export function ownerEndingCalloutDescription(
   browserTabCount: number,
 ): string {
   const names = formatRunningTerminalNames(runningTerminals);
+  if (browserTabCount <= 0) {
+    return `This will stop ${names} for this ${ownerKindNoun(kind)}.`;
+  }
   const browserClause =
     browserTabCount === 1
       ? "and close the Browser tab"
-      : browserTabCount > 1
-        ? `and close ${browserTabCount} Browser tabs`
-        : "and close any Browser tabs";
+      : `and close ${browserTabCount} Browser tabs`;
   return `This will stop ${names} ${browserClause} for this ${ownerKindNoun(kind)}.`;
 }

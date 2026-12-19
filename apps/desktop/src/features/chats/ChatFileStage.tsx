@@ -87,14 +87,44 @@ function FileUnavailable({ children }: { children: ReactNode }) {
   return <div className="p-4 text-muted-foreground">{children}</div>;
 }
 
+function splitFilePath(raw: string): { dir: string; base: string } {
+  const normalized = withoutVerbatim(raw);
+  const slash = Math.max(
+    normalized.lastIndexOf("/"),
+    normalized.lastIndexOf("\\"),
+  );
+  if (slash < 0) return { dir: "", base: normalized };
+  return {
+    dir: normalized.slice(0, slash + 1),
+    base: normalized.slice(slash + 1),
+  };
+}
+
+function FilePathLabel({ path }: { path: string }) {
+  const full = withoutVerbatim(path);
+  const { dir, base } = splitFilePath(full);
+  return (
+    <Tooltip content={full}>
+      <bdo className="file-stage-path" dir="ltr" tabIndex={0}>
+        {dir && <span className="file-stage-path-dir">{dir}</span>}
+        <span className="file-stage-path-base">{base || full}</span>
+      </bdo>
+    </Tooltip>
+  );
+}
+
 function InsetStage({
   children,
+  path,
   action,
+  header,
   onKeyDown,
   onSurface = false,
 }: {
   children: ReactNode;
+  path?: string | undefined;
   action?: ReactNode;
+  header?: ReactNode;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   onSurface?: boolean;
 }) {
@@ -104,11 +134,13 @@ function InsetStage({
       data-surface={onSurface || undefined}
       onKeyDown={onKeyDown}
     >
-      {action && (
-        <div className="flex shrink-0 justify-end border-b border-(--group-hairline) bg-(--surface) px-2 py-1">
-          {action}
-        </div>
-      )}
+      {header ??
+        ((path || action) && (
+          <div className="file-stage-toolbar">
+            {path && <FilePathLabel path={path} />}
+            {action && <div className="file-stage-actions">{action}</div>}
+          </div>
+        ))}
       {children}
     </div>
   );
@@ -229,6 +261,11 @@ function WorkspaceStage({
         dismissReaderLayer,
       );
   }, [active]);
+  const displayPath = file
+    ? file.kind === "external_reference" && file.locator
+      ? file.locator
+      : file.original_filename || file.display_name || tab.title
+    : undefined;
   return (
     <InsetStage
       onKeyDown={(event) => {
@@ -239,6 +276,7 @@ function WorkspaceStage({
         }
         openHtmlFindShortcut(event, htmlCommands.current);
       }}
+      path={displayPath}
       action={
         file && (
           <>
@@ -425,6 +463,7 @@ function SentStage({
   const { result, attempt, retry } = useStageRead(read, "load the preview");
   return (
     <InsetStage
+      path={tab.file.name || tab.title}
       action={
         <FileAction
           actionKey={`sent:${chatId}:${tab.key}`}
@@ -481,7 +520,7 @@ function DiffStage({
   return (
     <InsetStage
       onSurface
-      action={
+      header={
         <div className="diff-stage-header">
           <Tooltip content={path}>
             <bdo className="diff-stage-path" dir="ltr" tabIndex={0}>

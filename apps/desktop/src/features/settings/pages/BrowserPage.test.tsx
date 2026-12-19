@@ -149,9 +149,7 @@ test("Clear… asks once; Cancel and Escape preserve sessions without calling cl
     screen.getByRole("heading", { level: 1, name: "Browser" }),
   ).toBeTruthy();
   expect(
-    screen.getByText(
-      /Shared by every Browser tab on this computer, kept apart from ticketd’s own data\./,
-    ),
+    screen.getByText("Shared by every Browser tab on this computer."),
   ).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Clear…" }));
@@ -253,7 +251,12 @@ test("Open links radio group defaults to Ask each time and persists changes per 
 
   // Persisted across remount.
   unmount();
-  render(<BrowserPage client={{ clearBrowsingData }} />);
+  render(<BrowserPage client={{ clearBrowsingData }} isWindows />);
+  expect(
+    screen.getByText(
+      "Links in Chats, tickets and Documents. Ctrl-click always opens your browser.",
+    ),
+  ).toBeTruthy();
   const remounted = screen.getByRole("radiogroup", { name: "Open links" });
   expect(
     within(remounted)
