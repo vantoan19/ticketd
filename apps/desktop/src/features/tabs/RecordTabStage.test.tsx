@@ -241,10 +241,11 @@ describe("RecordTabStage reader bars and narrow layout", () => {
     });
     expect(moreBtn.getAttribute("data-size")).toBe("icon-compact");
 
-    const summary = await screen.findByText("1 of 2 done", {
+    // Each pane carries the switch; the Plan pane's is the one on show.
+    const summary = await screen.findAllByText("1 of 2 done", {
       selector: ".plan-overview-switch-summary",
     });
-    expect(summary).toBeTruthy();
+    expect(summary.length).toBeGreaterThan(0);
     expect(
       screen.getByRole("heading", { name: "Account switching", level: 1 }),
     ).toBeTruthy();

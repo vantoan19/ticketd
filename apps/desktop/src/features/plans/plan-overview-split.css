@@ -1,4 +1,5 @@
-/* The Dual-Column Split: both panes on --surface, one hairline between them. */
+/* The Overview: one column under a Plan | Tickets switch, both panes on
+   --surface. Beside an open ticket the rail is the navigator. */
 .plan-overview-split {
   display: flex;
   flex: 1;
@@ -10,21 +11,6 @@
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  width: 100%;
-  max-width: 640px;
-  margin: 0 auto 16px;
-  padding: 20px 22px 0;
-}
-.plan-overview-switch-summary {
-  margin-left: auto;
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  font-variant-numeric: tabular-nums;
-}
-.plan-overview-split[data-layout="narrow"] .plan-overview-column,
-.plan-overview-split[data-layout="narrow"] .plan-overview-rail-column {
-  padding-top: 0;
 }
 .plan-overview-record,
 .plan-overview-rail {
@@ -49,7 +35,7 @@
   flex-basis: 326px;
 }
 /* Beside an open ticket the rail is the navigator, and narrow it is a page. */
-.plan-overview-split:is([data-layout="navigator"], [data-layout="narrow"])
+.plan-overview-split:is([data-layout="navigator"], [data-layout="single"])
   .plan-overview-rail {
   flex: 1;
   border-inline-start: 0;
@@ -74,4 +60,110 @@
 }
 .plan-overview-rail-column > [data-slot="empty-state"] {
   padding-top: 0;
+}
+
+/* Design v4 plan boards, `.read` and `.stepsbar` (style.css): a 704px reading
+   column with 26px 28px 30px padding; the switch row is 28px high with a 16px
+   gap below it. */
+.plan-overview[data-layout="single"] .plan-overview-switch {
+  margin-bottom: 16px;
+}
+/* The design's `.read` has no reserved scrollbar gutter. */
+.plan-overview[data-layout="single"]
+  :is(.plan-overview-scroll, .plan-overview-rail-scroll) {
+  scrollbar-gutter: auto;
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-switch
+  > [data-slot="button"] {
+  margin-left: auto;
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-split
+  :is(.plan-overview-column, .plan-overview-rail-column) {
+  box-sizing: border-box;
+  max-width: 704px;
+  margin-inline: auto;
+  padding: 26px 28px 30px;
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-split
+  .plan-overview-rail-column {
+  gap: 0;
+}
+/* `.read h1` (25/32, 600, -0.024em, 14px below) and `.read .desc` (15/24,
+   foreground, 18px below). */
+.plan-overview[data-layout="single"] .plan-overview-title {
+  font-size: var(--text-ticket-title);
+  line-height: var(--text-ticket-title-line);
+  letter-spacing: var(--text-ticket-title-tracking);
+  font-weight: 600;
+  text-wrap: balance;
+}
+.plan-overview[data-layout="single"] .plan-overview-head {
+  gap: 0;
+}
+.plan-overview[data-layout="single"] .plan-overview-title {
+  margin-bottom: 14px;
+}
+.plan-overview[data-layout="single"] .plan-overview-purpose {
+  /* The design's 18px collapses into the next group's 22px; a flex column
+     does not collapse margins, so the group label's margin is all there is. */
+  margin-bottom: 0;
+  color: var(--foreground);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+}
+/* `.rsegment` (style.css): a 26px track around 22px segments sized to their
+   words, 12px at weight 500, the current one on the paper-button thumb. */
+.plan-overview[data-layout="single"] .plan-overview-switch .ui-segmented {
+  display: inline-flex;
+  height: 26px;
+  border-radius: var(--radius);
+  background: var(--segmented-track);
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-switch
+  .ui-segmented
+  [role="radio"] {
+  height: 22px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: 22px;
+  font-weight: 500;
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-switch
+  .ui-segmented
+  [role="radio"][data-state="checked"] {
+  color: var(--foreground);
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-switch
+  .ui-segmented
+  .ui-glide {
+  box-shadow: var(--shadow-paper-button);
+  border-radius: var(--radius-segment);
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-record
+  .plan-overview-switch {
+  margin-bottom: -16px; /* the column's 32px gap leaves the design's 16px */
+}
+.plan-overview-switch-summary {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-variant-numeric: tabular-nums;
+}
+/* `.read.compact` (a Tabs panel tab): 20px 22px 26px, and the 21/28 title. */
+.plan-overview[data-layout="single"][data-compact]
+  .plan-overview-split
+  :is(.plan-overview-column, .plan-overview-rail-column) {
+  padding: 20px 22px 26px;
+}
+.plan-overview[data-layout="single"][data-compact] .plan-overview-title {
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
 }

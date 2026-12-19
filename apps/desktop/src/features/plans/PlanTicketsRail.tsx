@@ -5,7 +5,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { WaitingGate } from "@/components/ui/waiting";
 import type { Project } from "@/lib/api/client";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
-import type { Plan, View } from "@/lib/api/plans";
+import type { Plan, PlanTicketFiles, View } from "@/lib/api/plans";
 import { compactAgo, formatDateTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { useWaitingDelay } from "@/lib/waiting";
@@ -20,6 +20,8 @@ import type { PlanOverviewWork } from "./plan-overview-work";
 import { usePlanOverviewFiles } from "./usePlanOverviewFiles";
 import type { PlanViewState } from "./usePlanView";
 import "./plan-overview-split.css";
+
+const NO_FILES: ReadonlyMap<string, PlanTicketFiles> = new Map();
 
 /**
  * The Tickets companion rail: only the Plan's member tickets and what changed
@@ -38,6 +40,9 @@ export function PlanTicketsRail({
   activityVisible,
   onActivitySeen,
   failureHere,
+  head = null,
+  page = false,
+  lead = null,
 }: {
   plan: Plan;
   state: PlanViewState;
@@ -56,6 +61,17 @@ export function PlanTicketsRail({
   onActivitySeen: ReportPlanActivity;
   /** Show a load failure with no data here, when the record column is not on screen. */
   failureHere: boolean;
+  /** The Plan's title and purpose, which lead the Tickets page. */
+  head?: ReactNode;
+  /**
+   * The Tickets page (Design v4): the title, then the tickets grouped by
+   * status, with "Since you last looked" only when something moved. Progress
+   * and Ticket files are Details' (Progress, Files from tickets). Beside an
+   * open ticket this is the navigator and keeps all of them.
+   */
+  page?: boolean;
+  /** What leads the tickets on the Tickets page, such as the wrap-up offer. */
+  lead?: ReactNode;
 }) {
   const { view, loadError, reload } = state;
   const files = usePlanOverviewFiles(
@@ -66,53 +82,63 @@ export function PlanTicketsRail({
   if (!view || !work)
     return loadError ? (
       failureHere ? (
-        <FailureState failure={loadError} onRetry={reload} />
+        <>
+          {head}
+          <FailureState failure={loadError} onRetry={reload} />
+        </>
       ) : null
     ) : (
-      <WaitingGate when={waiting}>
-        <div
-          className="plan-overview-loading"
-          role="status"
-          aria-label="Loading tickets"
-        >
-          <Skeleton className="h-6 w-32" />
-          <div className="plan-overview-strip" aria-hidden="true">
-            <div className="plan-overview-strip-track">
-              <Skeleton className="h-full w-full" />
+      <>
+        {head}
+        <WaitingGate when={waiting}>
+          <div
+            className="plan-overview-loading"
+            role="status"
+            aria-label="Loading tickets"
+          >
+            <Skeleton className="h-6 w-32" />
+            <div className="plan-overview-strip" aria-hidden="true">
+              <div className="plan-overview-strip-track">
+                <Skeleton className="h-full w-full" />
+              </div>
+            </div>
+            <div className="plan-overview-loading-rows" aria-hidden="true">
+              {[1, 2, 3].map((row) => (
+                <div className="plan-overview-loading-row" key={row}>
+                  <Skeleton className="h-4" />
+                  <Skeleton className="h-4" />
+                  <Skeleton className="h-4" />
+                </div>
+              ))}
             </div>
           </div>
-          <div className="plan-overview-loading-rows" aria-hidden="true">
-            {[1, 2, 3].map((row) => (
-              <div className="plan-overview-loading-row" key={row}>
-                <Skeleton className="h-4" />
-                <Skeleton className="h-4" />
-                <Skeleton className="h-4" />
-              </div>
-            ))}
-          </div>
-        </div>
-      </WaitingGate>
+        </WaitingGate>
+      </>
     );
   return (
     <>
+      {head}
+      {lead}
       {loadError && (
         <FailureAlert failure={loadError} onRetry={reload} size="compact" />
       )}
       {view.members.length > 0 ? (
         <>
-          <div className="plan-overview-progress">
-            <PlanOverviewProgress
-              view={view}
-              work={work}
-              strip={
-                <PlanOverviewStrip
-                  strip={work.strip}
-                  selected={selected}
-                  onOpen={onOpen}
-                />
-              }
-            />
-          </div>
+          {!page && (
+            <div className="plan-overview-progress">
+              <PlanOverviewProgress
+                view={view}
+                work={work}
+                strip={
+                  <PlanOverviewStrip
+                    strip={work.strip}
+                    selected={selected}
+                    onOpen={onOpen}
+                  />
+                }
+              />
+            </div>
+          )}
           <PlanOverviewSections
             planId={plan.id}
             plans={plans}
@@ -122,7 +148,7 @@ export function PlanTicketsRail({
             projects={projects}
             selected={selected}
             onOpen={onOpen}
-            files={files.byTicket}
+            files={page ? NO_FILES : files.byTicket}
             onOpenFiles={files.openGroup}
           />
         </>
@@ -144,7 +170,7 @@ export function PlanTicketsRail({
           onSeen={onActivitySeen}
         />
       </Visibility>
-      {view.members.length > 0 && (
+      {!page && view.members.length > 0 && (
         <PlanOverviewFiles
           archived={view.plan.archived}
           state={files}

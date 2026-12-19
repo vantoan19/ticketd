@@ -41,6 +41,7 @@ import type { Plan, View } from "@/lib/api/plans";
 import type { PlanFeedEntry, PlanRecord } from "@/lib/api/plan-records";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { planWorkFixture } from "@/test/plan-work-fixture";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -169,11 +170,13 @@ const planViewData: View = {
     duplicate: 0,
     canceled: 0,
   },
-  members: [],
+  members: [
+    { ...ticketAlpha, updated_at: "2026-12-18T12:00:00Z" },
+  ] as unknown as View["members"],
   latest_updates: {},
   status_since: {},
   pull_request: null,
-  work: null,
+  work: planWorkFixture([ticketAlpha]),
   work_summary: null,
   documents: [
     {
@@ -265,6 +268,28 @@ beforeEach(() => {
     if (command === "plan_record") return planRecordData;
     if (command === "plan_record_feed") return planFeedData;
     if (command === "show_plan") return planViewData;
+    // Member tickets' side of the Plan, read through the existing Plan APIs.
+    if (command === "plan_activity")
+      return [
+        {
+          kind: "status",
+          reference: ticketAlpha.reference,
+          title: "Cache fix",
+          timestamp: "2026-12-18T12:30:00Z",
+          editing_agent: null,
+          from: "Todo",
+          to: "In progress",
+        },
+      ];
+    if (command === "plan_files")
+      return [
+        {
+          reference: ticketAlpha.reference,
+          title: ticketAlpha.title,
+          status: ticketAlpha.status,
+          files: [ticketAttachmentOne],
+        },
+      ];
     if (command === "attachment_preview") {
       const id = String(record.id ?? "att-ticket-1");
       const attachment =
@@ -558,7 +583,7 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     );
   });
 
-  test("Plan has Progress/Spec/Recent changes Details, strict ADR 0043 isolation, Plan|Tickets accessibility, and its own File preview tabs", async () => {
+  test("Plan has Progress/Spec/Latest update/Recent changes/Files from tickets Details, ADR 0043 separation, Plan|Tickets accessibility, and its own File preview tabs", async () => {
     const user = userEvent.setup();
     const chatClient = createMockChatClient();
 
@@ -604,7 +629,7 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     expect(
       within(detailsColumn).getByText("Tabs Main Objects Spec"),
     ).toBeTruthy();
-    expect(within(detailsColumn).getByText("Recent changes")).toBeTruthy();
+    // The Plan's own latest update; Recent changes are the member tickets'.
     expect(
       (
         await within(detailsColumn).findAllByText(
@@ -612,8 +637,31 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
         )
       )[0],
     ).toBeTruthy();
-    // ADR 0043 Zero mixing: member ticket files/titles never appear in Plan Details or Plan Files.
-    expect(within(detailsColumn).queryByText("ticket-spec.md")).toBeNull();
+    expect(
+      await within(detailsColumn).findByText(
+        `${ticketAlpha.reference} · Cache fix`,
+      ),
+    ).toBeTruthy();
+    // ADR 0043: member ticket files are a separate, labelled "Files from
+    // tickets" group in Details, never part of the Plan's own Files.
+    const ticketFiles = within(
+      await within(detailsColumn).findByRole("region", {
+        name: "Files from tickets",
+      }),
+    );
+    expect(ticketFiles.getByText("ticket-spec.md")).toBeTruthy();
+    expect(ticketFiles.getByText(ticketAlpha.reference)).toBeTruthy();
+    expect(within(detailsColumn).getAllByText("ticket-spec.md")).toHaveLength(
+      1,
+    );
+
+    // The Plan's record is the Plan segment.
+    await user.click(screen.getByRole("radio", { name: "Plan" }));
+    expect(
+      screen
+        .queryAllByRole("button", { name: /ticket-spec\.md/i })
+        .filter((button) => !button.closest("[data-details-column]")),
+    ).toHaveLength(0);
 
     // Open Plan-owned file -> opens in Plan's Tabs panel.
     const planFileBtn = await screen.findByRole("button", {
@@ -818,6 +866,7 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
 
     // Switch Ticket B -> Plan: panel stays open; open Plan's own file tab.
     await user.click(screen.getByRole("button", { name: "Go Plan" }));
+    await user.click(await screen.findByRole("radio", { name: "Plan" }));
     const planFileBtn = await screen.findByRole("button", {
       name: /plan-roadmap\.md/i,
     });

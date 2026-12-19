@@ -10,6 +10,7 @@ import {
 import {
   ArchiveRestore,
   ChevronDown,
+  Layers,
   MessageCircle,
   MoreHorizontal,
   Network,
@@ -286,7 +287,11 @@ export function PlanHeader({
     />
   );
   return (
-    <div className="plan-header" ref={header}>
+    <div
+      className="plan-header"
+      data-main-object={hosting || undefined}
+      ref={header}
+    >
       <PaneHeader
         variant={condensed ? "default" : "responsive"}
         title={current.name}
@@ -304,7 +309,10 @@ export function PlanHeader({
         })}
         titleLevel={mode === "overview" ? null : 1}
         icon={
-          view ? (
+          hosting ? (
+            // Design v4: the Plan's own icon leads a main object's header.
+            <Layers aria-hidden="true" />
+          ) : view ? (
             <PlanRing name={current.name} counts={view.counts} decorative />
           ) : (
             <span className="plan-ring-slot" />
@@ -379,7 +387,8 @@ export function PlanHeader({
                 disabled={pending}
                 onClick={reactivate}
               />
-            ) : (
+            ) : mode === "overview" && !compact ? null : (
+              // The Overview has Add tickets beside its Plan | Tickets switch.
               <PaneHeaderButton
                 variant={condensed ? "ghost" : "outline"}
                 icon={<Plus />}

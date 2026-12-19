@@ -27,6 +27,10 @@ holds its own Activity, Implementation evidence and direct files. The spec is
   selects from the Plan tables. The existing member-ticket Plan APIs keep their
   meaning. A Plan's evidence never falls back to a member's pull request, its files
   never include a member's files, and its Activity never includes a member's.
+  Plan Details may list member tickets' files as a separate group, "Files from
+  tickets", each row labelled with its ticket reference and read through the
+  existing member-ticket Plan APIs; that group is never part of the Plan's own
+  Files.
 - **Five automatic Plan events.** `plan_renamed`, `plan_purpose_changed`,
   `plan_spec_changed`, `plan_archived_or_reactivated` and `plan_evidence_changed`
   (added or removed), each written only on a real change and never edited. Not
