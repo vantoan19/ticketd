@@ -1849,7 +1849,7 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
   expect(narrowPanel.querySelector(".git-commit-drawer")).toBeTruthy();
 
   const closeTabBtn = within(narrowPanel).getByRole("button", {
-    name: "Close src/storage.rs",
+    name: "Close storage.rs",
   });
   closeTabBtn.focus();
 
