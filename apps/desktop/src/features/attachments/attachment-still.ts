@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
+import type { ThumbnailAvailability } from "@/features/sync-review/availability";
+import { useVisible } from "@/lib/workspace-reads";
+import { useWorkspaceScope } from "@/lib/workspace-change";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import { prepareReport } from "./html-report";
 import { fileType, purged } from "./file-words";
-import { openPdf } from "./pdf-document";
+import { renderPdfFirstPage } from "./pdf-document";
 import { cardWorkspace, readCardPreview } from "./card-preview";
 import { useNearViewport } from "./use-near-viewport";
 
@@ -118,20 +121,17 @@ async function reportStill(
   return srcdoc;
 }
 
-export async function drawPdfStill(bytes: Uint8Array) {
-  const document = await openPdf(bytes);
-  try {
-    const first = document.pages[0]!;
-    const scale = Math.min(
-      PAPER_WIDTH / first.width,
-      PAPER_MAX_HEIGHT / first.height,
-    );
-    const canvas = window.document.createElement("canvas");
-    await document.render(0, canvas, scale).done;
-    return { url: canvas.toDataURL("image/png"), pages: document.pages.length };
-  } finally {
-    document.destroy();
-  }
+export async function drawPdfStill(bytes: Uint8Array, signal?: AbortSignal) {
+  const canvas = window.document.createElement("canvas");
+  const pages = await renderPdfFirstPage(
+    bytes,
+    canvas,
+    PAPER_WIDTH,
+    PAPER_MAX_HEIGHT,
+    signal,
+  );
+  signal?.throwIfAborted();
+  return { url: canvas.toDataURL("image/png"), pages };
 }
 
 /** The first page of a stored PDF, drawn once as a small image. */
@@ -139,19 +139,23 @@ async function pdfStill(
   workspace: string,
   id: string,
   locator: string,
-  cancelled: () => boolean,
+  signal: AbortSignal,
 ) {
   const key = `${workspace}/${id}/${locator}`;
   const had = keptPages.get(key);
   if (had) return had;
-  const still = await scheduleStillRead(async () => {
-    const page = await drawPdfStill(await attachments.pdf(workspace, id));
-    void attachments.recordPdfPages(workspace, id, page.pages).catch(() => {});
-    return page;
-  }, cancelled);
+  const still = await scheduleStillRead(
+    async () => {
+      const bytes = await attachments.pdf(workspace, id);
+      signal.throwIfAborted();
+      return drawPdfStill(bytes, signal);
+    },
+    () => signal.aborted,
+  );
   // A failure is not kept: it may be only that the file was not here yet, and the
   // card asks again when it is. (`useStill` leaves the tile on a failure.)
-  if (still === undefined) return null;
+  if (signal.aborted || still === undefined) return null;
+  void attachments.recordPdfPages(workspace, id, still.pages).catch(() => {});
   keptPages.set(key, still);
   if (keptPages.size > KEPT) keptPages.delete(keptPages.keys().next().value!);
   return still;
@@ -176,6 +180,7 @@ function loadPicture(
           if (!active) return;
           const info = await readCardPreview(workspace, id, locator);
           if (
+            info.attachment.locator !== locator ||
             info.status !== "available" ||
             !info.media_type?.startsWith("image/")
           )
@@ -239,12 +244,14 @@ function loadPicture(
 
 /**
  * The still for a card or thumbnail, asked for only when it is near the
- * viewport and the file is here. Leave the family tile on a permanent failure.
+ * viewport and the file is here. During a storage recheck, retain the existing
+ * still and wait for confirmation before asking for bytes again.
  */
 export function useStill(
   file: Attachment | undefined,
   wanted: boolean,
   formats: "all" | "all-with-text" | "picture" | "picture-or-pdf" = "all",
+  current = true,
 ): Still | null {
   const candidate = file ? stillKind(file) : null;
   const canReadExcerpt =
@@ -267,52 +274,69 @@ export function useStill(
       : null) ?? (canReadExcerpt ? "text" : null);
   const id = wanted && kind ? file?.id : null;
   const locator = file?.locator ?? "";
+  const scope = useWorkspaceScope();
   const [still, setStill] = useState<Still | null>(null);
-  const [request, setRequest] = useState({ id, kind, locator });
+  const [request, setRequest] = useState({ scope, id, kind, locator });
   if (
+    request.scope !== scope ||
     request.id !== id ||
     request.kind !== kind ||
     request.locator !== locator
   ) {
-    setRequest({ id, kind, locator });
+    setRequest({ scope, id, kind, locator });
     setStill(null);
   }
+  const visible = useVisible();
+  const painted = still?.kind === "image" ? still.loaded : Boolean(still);
   useEffect(() => {
-    if (!id || !kind) return;
+    if (!visible || !current || !id || !kind || painted) return;
     if (kind === "image") return loadPicture(id, locator, setStill);
 
-    let current = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     void (async () => {
       const workspace = await cardWorkspace();
       if (kind === "pdf") {
-        const page = await pdfStill(workspace, id, locator, () => !current);
-        if (current && page) setStill({ kind, ...page });
+        const page = await pdfStill(workspace, id, locator, signal);
+        if (!signal.aborted && page) setStill({ kind, ...page });
         return;
       }
       if (kind === "text") {
-        if (!current) return;
+        if (signal.aborted) return;
         const info = await readCardPreview(workspace, id, locator);
-        if (current && info.status === "unsupported" && info.text_excerpt)
+        if (
+          !signal.aborted &&
+          info.status === "unsupported" &&
+          info.text_excerpt
+        )
           setStill({ kind, text: info.text_excerpt.text });
         return;
       }
-      const srcdoc = await reportStill(workspace, id, locator, () => !current);
-      if (current && srcdoc) setStill({ kind, srcdoc });
+      const srcdoc = await reportStill(
+        workspace,
+        id,
+        locator,
+        () => signal.aborted,
+      );
+      if (!signal.aborted && srcdoc) setStill({ kind, srcdoc });
     })().catch(() => {});
     return () => {
-      current = false;
+      controller.abort();
     };
-  }, [id, kind, locator]);
+  }, [scope, id, kind, locator, visible, current, painted]);
   return still;
 }
 
 /** Share the thumbnail's viewport gate with consumers of its still metadata. */
 export function useNearStill(
   file: Attachment | undefined,
-  available: boolean,
   formats: "picture" | "picture-or-pdf",
+  { available, current }: ThumbnailAvailability = {
+    available: true,
+    current: true,
+  },
 ) {
   const [ref, near] = useNearViewport<HTMLSpanElement>();
-  const still = useStill(file, near && available, formats);
+  const still = useStill(file, near && available, formats, current);
   return { ref, still };
 }

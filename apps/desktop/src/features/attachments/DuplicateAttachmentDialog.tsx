@@ -352,7 +352,7 @@ export function DuplicateAttachmentDialog({
                     />
                     <AttachmentThumbnail
                       file={attachment}
-                      available={available}
+                      storage={{ available, current: true }}
                       size="row"
                     />
                     <span className="flex min-w-0 flex-1 flex-col gap-0">

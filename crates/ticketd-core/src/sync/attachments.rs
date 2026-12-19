@@ -269,6 +269,8 @@ impl Receiving<'_> {
         self.received += written as u64;
         if self.received - self.saved >= PROGRESS_STEP {
             self.saved = self.received;
+            // The desktop rechecks active downloads on its shared poll. Only
+            // start and completion update the Workspace change token.
             self.connection
                 .execute(
                     "UPDATE sync_attachments SET progress = ?5

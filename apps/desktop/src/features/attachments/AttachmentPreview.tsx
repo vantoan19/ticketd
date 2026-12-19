@@ -4,7 +4,6 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -54,7 +53,6 @@ import {
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
-import { syncApi } from "@/lib/sync-api";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentHistory, HistoryTabs } from "./AttachmentHistory";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -84,6 +82,7 @@ import {
   type Preview,
   type PreviewTarget,
 } from "./use-attachment-preview";
+import { useHistoricalPreview } from "./use-historical-preview";
 import "./attachment-preview.css";
 
 export type { AttachmentPreviewCommands } from "./PreviewHeader";
@@ -240,109 +239,6 @@ function KeepVersionPopover({
       </PopoverContent>
     </Popover>
   );
-}
-
-function useHistoricalPreview(
-  preview: Preview,
-  selection: AttachmentRevision | undefined,
-) {
-  const id = preview.file?.id;
-  const workspace = preview.workspace;
-  const [retry, setRetry] = useState(0);
-  const [mediaError, setMediaError] = useState<string>();
-  const autoFetched = useRef(new Set<string>());
-  const [fetching, setFetching] = useState<string>();
-  const [loaded, setLoaded] = useState<{
-    target: string;
-    retry: number;
-    info?: PreviewInfo;
-    failure?: ReturnType<typeof describeFailure>;
-  }>();
-  const revision = selection?.id;
-  const pinned = revision !== undefined && revision === preview.pinned?.id;
-  const target = id && revision ? `${id}~${revision}` : undefined;
-  const selected =
-    loaded?.target === target && loaded?.retry === retry ? loaded : undefined;
-  useEffect(() => {
-    if (!workspace || !id || !revision || !target) return;
-    let ignore = false;
-    void (async () => {
-      const info = await attachments.preview(workspace, target);
-      if (ignore) return;
-      setLoaded({ target, retry, info });
-      if (
-        !pinned ||
-        (info.status !== "missing" && info.status !== "incomplete") ||
-        autoFetched.current.has(target)
-      )
-        return;
-      setFetching(target);
-      try {
-        const settings = await syncApi.settings();
-        if (ignore) return;
-        autoFetched.current.add(target);
-        if (settings.attachment_download !== "on_open") return;
-        await attachments.downloadRevision(id, revision);
-        const downloaded = await attachments.preview(workspace, target);
-        if (!ignore) setLoaded({ target, retry, info: downloaded });
-      } catch (error: unknown) {
-        if (!ignore)
-          setLoaded({
-            target,
-            retry,
-            info,
-            failure: describeFailure(error, "download this version"),
-          });
-      } finally {
-        if (!ignore) setFetching(undefined);
-      }
-    })().catch((error: unknown) => {
-      if (!ignore)
-        setLoaded({
-          target,
-          retry,
-          failure: describeFailure(error, "read this version"),
-        });
-    });
-    return () => {
-      ignore = true;
-      setFetching((current) => (current === target ? undefined : current));
-    };
-  }, [workspace, id, revision, target, retry, pinned]);
-  const info = selected?.info;
-  const snapshot = info?.attachment ?? preview.file;
-  const filename = selection?.filename;
-  const file = useMemo(
-    () =>
-      snapshot && target && filename
-        ? { ...snapshot, id: target, original_filename: filename }
-        : null,
-    [snapshot, target, filename],
-  );
-  const reload = () => setRetry((count) => count + 1);
-  if (!file) return preview;
-  const mediaKey = `${target}/${retry}`;
-  return {
-    ...preview,
-    file,
-    info: info ?? null,
-    error: selected?.failure ?? preview.error,
-    availability: { ...preview.availability, known: true },
-    pictureSize: null,
-    setPictureSize: () => {},
-    retry: reload,
-    mediaFailed: () => setMediaError(mediaKey),
-    attempt: retry,
-    failed: Boolean(selected?.failure) || mediaError === mediaKey,
-    busy: preview.busy || fetching === target,
-    missing: info?.status === "missing" || info?.status === "incomplete",
-    awaited: false,
-    stored: undefined,
-    link:
-      selection?.label && workspace
-        ? `<ticketd://attachment/${workspace}/${target}>`
-        : "",
-  };
 }
 
 const revisionDate = new Intl.DateTimeFormat(undefined, {
@@ -1349,28 +1245,14 @@ export function AttachmentPreview({
                     shownPreview.missing && (
                       <div className="attachment-version-banner text-sm">
                         <span>Viewing {revisionCaption(historical)}</span>
-                        {preview.availability.known && (
-                          <Button
-                            variant="ghost"
-                            size="compact"
-                            disabled={shownPreview.busy}
-                            onClick={() => {
-                              if (!file) return;
-                              void preview.action(
-                                "download this version",
-                                async () => {
-                                  await attachments.downloadRevision(
-                                    file.id,
-                                    historical.id,
-                                  );
-                                  shownPreview.retry();
-                                },
-                              );
-                            }}
-                          >
-                            Download version
-                          </Button>
-                        )}
+                        <Button
+                          variant="ghost"
+                          size="compact"
+                          disabled={shownPreview.busy}
+                          onClick={() => void shownPreview.downloadVersion?.()}
+                        >
+                          Download version
+                        </Button>
                         <Button
                           variant="ghost"
                           size="compact"

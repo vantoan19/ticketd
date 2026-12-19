@@ -248,10 +248,9 @@ export const syncReview = {
   },
   /** Availability of the named managed Attachments; ids it does not know are left out. */
   async availability(ids: string[]): Promise<Availability[]> {
-    return known(
-      availabilitySchema,
-      await structured(invoke("attachment_availability", { ids })),
-    );
+    return z
+      .array(availabilitySchema)
+      .parse(await structured(invoke("attachment_availability", { ids })));
   },
   /** Starts downloading the file's bytes; progress shows through `availability`. */
   async download(id: string): Promise<void> {

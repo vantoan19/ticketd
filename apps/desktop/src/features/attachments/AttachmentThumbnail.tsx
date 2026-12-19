@@ -9,6 +9,7 @@ import {
   FileText,
   FileVideo,
 } from "lucide-react";
+import type { ThumbnailAvailability } from "@/features/sync-review/availability";
 import type { Attachment } from "@/lib/api/attachments";
 import { useNearStill, type Still } from "./attachment-still";
 import { fileType, type FileFamily } from "./file-words";
@@ -48,21 +49,21 @@ type ThumbnailSize =
 export function AttachmentThumbnail({
   file,
   size = "icon",
-  available = true,
+  storage,
 }: {
   file: Attachment;
   size?: ThumbnailSize;
-  available?: boolean;
+  storage?: ThumbnailAvailability | undefined;
 }) {
   const thumbnail = useNearStill(
     file,
-    available,
     size === "navigator" ||
       size === "stack" ||
       size === "strip" ||
       size === "contact"
       ? "picture-or-pdf"
       : "picture",
+    storage,
   );
   return (
     <AttachmentThumbnailFrame

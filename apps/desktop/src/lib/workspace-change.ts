@@ -6,6 +6,14 @@ const WorkspaceChangeContext = createContext(0);
 
 export const WorkspaceChangeProvider = WorkspaceChangeContext.Provider;
 
+const WorkspaceScopeContext = createContext(Symbol());
+export const WorkspaceScopeProvider = WorkspaceScopeContext.Provider;
+
+/** A new identity when the whole Workspace is replaced, e.g. by a restore. */
+export function useWorkspaceScope(): symbol {
+  return useContext(WorkspaceScopeContext);
+}
+
 /** Increases each time workspace data changed; use it as an effect dependency. */
 export function useWorkspaceChange(): number {
   return useContext(WorkspaceChangeContext);

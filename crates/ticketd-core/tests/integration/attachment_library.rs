@@ -315,3 +315,168 @@ fn flat_search_reads_open_times_for_quarantined_files() {
     assert_eq!(by_id[0].attachment.id, quarantined.id);
     assert_eq!(by_id[0].last_opened_at, Some(opened_at));
 }
+
+#[test]
+fn flat_search_protections_preserve_related_ranking_paging_and_retained_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let protected = workspace
+        .import_attachment_bytes("protected", "notes.txt", b"0123456789", |_, _| true)
+        .unwrap();
+    let unused = workspace
+        .import_attachment_bytes("unused", "notes.txt", b"unused", |_, _| true)
+        .unwrap();
+    let ticket = workspace.create_ticket("Original owner").unwrap();
+    workspace
+        .set_ticket_attachment(&ticket.reference, &protected.id, true)
+        .unwrap();
+    workspace
+        .set_trashed(&ticket.reference, true, None)
+        .unwrap();
+
+    let body = format!(
+        "[Notes]({})",
+        workspace.attachment_uri(&protected.id).unwrap()
+    );
+    for kind in ["draft", "undo"] {
+        workspace
+            .retain_draft(&ticketd_core::DraftRetention {
+                owner: format!("recover-{kind}"),
+                kind: kind.into(),
+                revision: 0,
+                payload: None,
+                markdown: vec![body.clone()],
+            })
+            .unwrap();
+    }
+    let kept = workspace
+        .keep_attachment_version(&protected.id, None, "Kept", None, None)
+        .unwrap();
+    let stored = workspace
+        .attachment_revision_path(&protected.id, &kept.id)
+        .unwrap();
+
+    let query = AttachmentQuery {
+        search: "notes".into(),
+        ticket: Some(ticket.reference),
+        limit: 1,
+        ..Default::default()
+    };
+    let search = |query: &AttachmentQuery| {
+        workspace
+            .search_attachments_with_protections(query, Default::default(), &Default::default())
+            .unwrap()
+    };
+    let rows = search(&query);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.attachment, protected);
+    assert!(row.related);
+    assert!(!row.usage.eligible);
+    assert_eq!(
+        row.usage
+            .protections
+            .iter()
+            .map(|protection| (protection.kind.as_str(), protection.trashed))
+            .collect::<Vec<_>>(),
+        [
+            ("draft", false),
+            ("ticket_attachment", true),
+            ("undo", false)
+        ]
+    );
+    let next = search(&AttachmentQuery {
+        offset: 1,
+        ..query.clone()
+    });
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].attachment, unused);
+    assert!(!next[0].related);
+    assert!(next[0].usage.eligible);
+    assert!(next[0].usage.protections.is_empty());
+
+    let full = || {
+        workspace
+            .search_attachments(&query)
+            .unwrap()
+            .remove(0)
+            .usage
+    };
+    let review = || {
+        workspace
+            .attachment_cleanup_review(&protected.id)
+            .unwrap()
+            .usage
+    };
+    assert_eq!(full().retained_revision_bytes, 10);
+    assert_eq!(review().retained_revision_bytes, 10);
+
+    std::fs::write(stored, b"short").unwrap();
+    assert_eq!(full().retained_revision_bytes, 0);
+    assert_eq!(review().retained_revision_bytes, 0);
+    assert_eq!(search(&query)[0].usage, row.usage);
+    assert!(!search(&query)[0].missing);
+}
+
+#[test]
+fn flat_search_protections_recover_completed_uploads_and_keep_quarantine_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let source = dir.path().join("trace.log");
+    std::fs::write(&source, b"completed").unwrap();
+    let faults = rusqlite::Connection::open(&path).unwrap();
+    faults
+        .execute_batch("CREATE TRIGGER reject_upload BEFORE INSERT ON attachments BEGIN SELECT RAISE(ABORT, 'failed metadata save'); END;")
+        .unwrap();
+    assert!(
+        workspace
+            .import_attachment("upload", &source, None)
+            .is_err()
+    );
+    faults.execute_batch("DROP TRIGGER reject_upload;").unwrap();
+
+    let search = |workspace: &Workspace, state| {
+        workspace
+            .search_attachments_with_protections(
+                &AttachmentQuery {
+                    search: "trace".into(),
+                    state,
+                    ..Default::default()
+                },
+                Default::default(),
+                &Default::default(),
+            )
+            .unwrap()
+    };
+    let recovered = search(&workspace, AttachmentState::All);
+    assert_eq!(recovered.len(), 1);
+    let file = &recovered[0].attachment;
+    assert_eq!(file.original_filename, "trace.log");
+    assert_eq!(
+        std::fs::read(workspace.attachment_open_path(&file.id).unwrap()).unwrap(),
+        b"completed"
+    );
+    assert_eq!(
+        workspace
+            .search_files("trace", AttachmentState::All, 50)
+            .unwrap()
+            .names[0]
+            .attachment,
+        *file
+    );
+
+    workspace.quarantine_attachment(&file.id).unwrap();
+    assert_eq!(search(&workspace, AttachmentState::Quarantined).len(), 1);
+    assert!(search(&workspace, AttachmentState::Unused).is_empty());
+    workspace.purge_attachment(&file.id).unwrap();
+    let purged = search(&workspace, AttachmentState::All);
+    assert_eq!(purged.len(), 1);
+    assert_eq!(purged[0].attachment.id, file.id);
+    assert_eq!(
+        purged[0].attachment.purge_state,
+        ticketd_core::AttachmentPurgeState::Purged
+    );
+    assert!(!purged[0].usage.eligible);
+    assert!(search(&workspace, AttachmentState::Quarantined).is_empty());
+}

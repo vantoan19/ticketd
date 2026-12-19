@@ -21,7 +21,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Workspace, embedded_attachments};
+use crate::{Attachment, Error, Workspace, embedded_attachments};
 
 /// Recovery is private authoring state, never a published ticket, Document or Activity.
 /// Revision is compare-and-swap: zero creates an owner; releases retain a tombstone.
@@ -34,6 +34,7 @@ pub struct DraftRetention {
     pub markdown: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentProtection {
     pub kind: String,
@@ -42,6 +43,16 @@ pub struct AttachmentProtection {
     pub trashed: bool,
 }
 
+/// Protection and advisory cleanup eligibility without measuring retained bytes.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentProtectionSummary {
+    pub eligible: bool,
+    pub legacy_drafts_pending: bool,
+    pub protections: Vec<AttachmentProtection>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentUsage {
     /// Advisory only: cleanup must recheck under its write/file coordination.
@@ -302,13 +313,34 @@ pub(crate) fn protection_cte(ids: &str) -> String {
 
 pub(crate) fn read_usage(tx: &Connection, id: &str) -> Result<AttachmentUsage, Error> {
     let file = crate::attachments::read_attachment(tx, id)?;
+    read_usage_for(tx, &file)
+}
+
+pub(crate) fn read_usage_for(tx: &Connection, file: &Attachment) -> Result<AttachmentUsage, Error> {
+    let AttachmentProtectionSummary {
+        eligible,
+        legacy_drafts_pending,
+        protections,
+    } = read_protection_summary(tx, file)?;
+    Ok(AttachmentUsage {
+        eligible,
+        legacy_drafts_pending,
+        protections,
+        retained_revision_bytes: crate::attachment_revisions::retention::retained_bytes(tx, file)?,
+    })
+}
+
+pub(crate) fn read_protection_summary(
+    tx: &Connection,
+    file: &Attachment,
+) -> Result<AttachmentProtectionSummary, Error> {
     let protections = protection_cte("shown");
     let mut statement = tx.prepare(&format!(
         "WITH shown(attachment_id) AS (SELECT ?1), {protections}
          SELECT kind, owner, ticket_id, trashed FROM attachment_protections ORDER BY kind, owner"
     ))?;
     let protections = statement
-        .query_map([id], |r| {
+        .query_map([&file.id], |r| {
             Ok(AttachmentProtection {
                 kind: r.get(0)?,
                 owner: r.get(1)?,
@@ -323,13 +355,12 @@ pub(crate) fn read_usage(tx: &Connection, id: &str) -> Result<AttachmentUsage, E
         [],
         |r| r.get(0),
     )?;
-    Ok(AttachmentUsage {
+    Ok(AttachmentProtectionSummary {
         // Bytes already purged, or being purged, are nothing to clean up.
         eligible: file.purge_state == crate::AttachmentPurgeState::Retained
             && protections.is_empty()
             && !legacy_drafts_pending,
         legacy_drafts_pending,
         protections,
-        retained_revision_bytes: crate::attachment_revisions::retention::retained_bytes(tx, &file)?,
     })
 }
