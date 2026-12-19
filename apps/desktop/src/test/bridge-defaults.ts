@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { vi } from "vitest";
 import type { GithubIntegration } from "@/lib/api/github";
 import type { AttachmentFamily } from "@/lib/api/attachments";
@@ -388,8 +388,13 @@ type FileViewFixtureArgs = Record<string, unknown> & {
 /** Pack row and count fixtures into the navigator's single bridge response. */
 export function mockFileViewReads(
   respond: (command: string, args?: FileViewFixtureArgs) => unknown,
+  mock: {
+    mockImplementation(
+      reply: (command: string, args?: InvokeArgs) => Promise<unknown>,
+    ): unknown;
+  } = vi.mocked(invoke),
 ) {
-  vi.mocked(invoke).mockImplementation(async (command, options) => {
+  mock.mockImplementation(async (command, options) => {
     const response = await respond(
       command,
       options as FileViewFixtureArgs | undefined,

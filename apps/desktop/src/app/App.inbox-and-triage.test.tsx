@@ -527,6 +527,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
       if (command === "open_attachment") return null;
       return bridgeDefault(command, args);
     },
+    bridge.invoke,
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
@@ -669,6 +670,7 @@ test.each(["missing", "quarantined", "unavailable"])(
         }
         return bridgeDefault(command, args);
       },
+      bridge.invoke,
     );
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Files" }));

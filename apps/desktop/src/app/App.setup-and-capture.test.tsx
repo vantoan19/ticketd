@@ -2509,7 +2509,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Documents" }));
   await user.click(await screen.findByRole("button", { name: doc.title }));
@@ -2688,7 +2688,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
       return file;
     }
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
   await user.click(await screen.findByRole("radio", { name: "Recent" }));

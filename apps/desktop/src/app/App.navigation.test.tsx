@@ -772,7 +772,7 @@ test("Settings' way back names the view it returns to", async () => {
         usage: { total: 0, legacy_drafts_pending: false, entries: [] },
       };
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
   // Shell SH-21: it said "Back to tickets" whatever the origin.

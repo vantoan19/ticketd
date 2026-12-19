@@ -407,7 +407,7 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
       };
     }
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
   await user.click(await screen.findByRole("radio", { name: "Recent" }));
@@ -1229,7 +1229,7 @@ test("a link to a ticket that no longer exists shows its error with the way back
         },
       };
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
   await user.click(await screen.findByRole("radio", { name: "Recent" }));

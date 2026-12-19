@@ -548,7 +548,7 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
           check: { status: "valid", format_version: 19, summary },
         };
       return bridgeDefault(command, args);
-    });
+    }, bridge.invoke);
     render(<App />);
     await screen.findByRole("button", { name: /First/ });
     expect(
