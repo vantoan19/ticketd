@@ -37,7 +37,7 @@ impl Preview {
             let position = self.next_position;
             if let Some(mut projection) = self.project(batch, observation, position, |_| None) {
                 if let Projection::Item { item, .. } = &mut projection
-                    && let Some(previous) = self.latest(key(item))
+                    && let Some(previous) = self.latest(item.id())
                 {
                     set_position(item, previous.position());
                 }
@@ -196,7 +196,7 @@ impl Preview {
             .rev()
             .flat_map(|batch| batch.items.iter().rev())
             .filter_map(Projection::item)
-            .find(|item| key(item) == id)
+            .find(|item| item.id() == id)
     }
 
     fn project<'a>(
@@ -368,7 +368,7 @@ impl<'a> SnapshotOverlay<'a> {
             .items
             .iter()
             .enumerate()
-            .map(|(index, item)| (key(item).to_owned(), index))
+            .map(|(index, item)| (item.id().to_owned(), index))
             .collect();
         let next_position = snapshot.items.last().map_or(snapshot.sequence, |item| {
             item.position().max(snapshot.sequence)
@@ -394,7 +394,7 @@ impl<'a> SnapshotOverlay<'a> {
                 return;
             }
         };
-        if let Some(&index) = self.positions.get(key(item))
+        if let Some(&index) = self.positions.get(item.id())
             && let Some(existing) = self.snapshot.items.get_mut(index)
         {
             overlay_item(existing, item, *append_from);
@@ -406,7 +406,7 @@ impl<'a> SnapshotOverlay<'a> {
                 self.snapshot.chat.active_turn = Some(turn.clone());
             }
             self.positions
-                .insert(key(&item).to_owned(), self.snapshot.items.len());
+                .insert(item.id().to_owned(), self.snapshot.items.len());
             self.snapshot.items.push(item);
         }
     }
@@ -489,7 +489,7 @@ impl Projection {
             }
         };
         size_of::<Self>()
-            + key(item).len()
+            + item.id().len()
             + match item {
                 ChatItem::Turn(turn) => {
                     turn.started_at.len()
@@ -539,7 +539,7 @@ fn overlay_item(item: &mut ChatItem, update: &ChatItem, append_from: Option<usiz
 /// Apply accepted live values to a saved transcript entry of the same ID.
 /// Identity, position, owner and creation metadata belong to the saved row.
 pub fn overlay_live_item(item: &mut ChatItem, update: &ChatItem) -> bool {
-    if key(item) != key(update) {
+    if item.id() != update.id() {
         return false;
     }
     match (item, update) {
@@ -682,7 +682,7 @@ impl AttachedHistory {
                 self.0.chat.active_turn = None;
             }
         }
-        if let Some(old) = self.0.items.iter_mut().find(|old| key(old) == key(&item)) {
+        if let Some(old) = self.0.items.iter_mut().find(|old| old.id() == item.id()) {
             *old = item;
         } else if !self.0.earlier
             || self
@@ -700,18 +700,6 @@ impl AttachedHistory {
         let overflow = self.0.items.len().saturating_sub(crate::SNAPSHOT_ITEMS);
         self.0.earlier |= overflow > 0;
         self.0.items.drain(..overflow);
-    }
-}
-
-fn key(item: &ChatItem) -> &str {
-    match item {
-        ChatItem::Turn(turn) => &turn.id,
-        ChatItem::Message(message) => &message.id,
-        ChatItem::Tool(tool) => &tool.id,
-        ChatItem::Interaction(request) => &request.id,
-        ChatItem::Session(session) => &session.id,
-        ChatItem::SubAgentRun(run) => &run.id,
-        ChatItem::Notice(notice) => &notice.id,
     }
 }
 

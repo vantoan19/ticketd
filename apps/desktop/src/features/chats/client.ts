@@ -1,3 +1,8 @@
+import type { Call as WireCall } from "@/lib/api/bindings/Call";
+import type { ChatStep as WireStep } from "@/lib/api/bindings/ChatStep";
+import type { FileView as WireFile } from "@/lib/api/bindings/FileView";
+import type { TurnOriginView as WireOrigin } from "@/lib/api/bindings/TurnOriginView";
+import type { Word as WireWord } from "@/lib/api/bindings/Word";
 import { createContext, useContext } from "react";
 import { z } from "zod";
 import { guideSourceSchema } from "@/features/instructions/guide-source";
@@ -1201,43 +1206,72 @@ const chatHistoryChangeSchema = z.object({
   items: z.array(transcriptItemSchema),
 });
 
-// Some transcript fields use strings in Rust and are checked against their
-// allowed values at runtime. Apply that narrowing only to a broad wire string,
-// keeping the generated fields, optionality, and literal variant tags.
-type NarrowTranscriptStrings<Wire, Input> = Wire extends string
-  ? string extends Wire
-    ? [Extract<Input, string>] extends [never]
-      ? Wire
-      : Extract<Input, string>
-    : Wire
-  : Wire extends readonly unknown[]
-    ? {
-        [K in keyof Wire]: NarrowTranscriptStrings<
-          Wire[K],
-          Extract<Input, readonly unknown[]>[number]
-        >;
-      }
-    : Wire extends { kind: infer Kind extends string }
-      ? NarrowTranscriptFields<
-          Wire,
-          string extends Kind
-            ? NonNullable<Input>
-            : Extract<Input, { kind: Kind }>
-        >
-      : Wire extends object
-        ? NarrowTranscriptFields<Wire, NonNullable<Input>>
-        : Wire;
-type NarrowTranscriptFields<Wire, Input> = {
-  [K in keyof Wire]: NarrowTranscriptStrings<
-    Wire[K],
-    K extends keyof Input ? Input[K] : unknown
-  >;
+// These fields use documented string vocabularies in Rust, validated by the
+// renderer. Every other wire field still passes through the regular check.
+type NarrowFields<Wire, Fields> = {
+  [K in keyof Wire]: K extends keyof Fields ? Wire[K] & Fields[K] : Wire[K];
 };
+type HistoryCall = NarrowFields<
+  WireCall,
+  {
+    verb: TicketdCall["verb"];
+    words: NarrowFields<
+      WireWord,
+      { record: NonNullable<TicketdCall["words"][number]["record"]> | null }
+    >[];
+  }
+>;
+type HistoryStep = NarrowFields<
+  WireStep,
+  {
+    kind: Step["kind"];
+    variant: NonNullable<Step["variant"]> | null;
+    state: NonNullable<Step["state"]>;
+    ticketd: HistoryCall[] | null;
+  }
+>;
+type TranscriptInput = z.input<typeof transcriptItemSchema>;
+type HistoryVariant<K extends TranscriptInput["kind"]> = Extract<
+  TranscriptInput,
+  { kind: K }
+>;
+type HistoryFields = {
+  user: Pick<HistoryVariant<"user">, "delivery">;
+  response: Pick<HistoryVariant<"response">, "state">;
+  steps: { steps: HistoryStep[] };
+  records: {
+    gone: (z.infer<typeof goneSchema> | null)[];
+    net_gone: (z.infer<typeof goneSchema> | null)[];
+  };
+  turn: Pick<HistoryVariant<"turn">, "outcome"> & {
+    origin: NarrowFields<
+      WireOrigin,
+      Pick<NonNullable<HistoryVariant<"turn">["origin"]>, "by">
+    >;
+  };
+  request: Pick<HistoryVariant<"request">, "request" | "state"> & {
+    ticketd: HistoryCall[] | null;
+  };
+  marker: Pick<HistoryVariant<"marker">, "reason">;
+  session: Pick<HistoryVariant<"session">, "history">;
+  sub_agent: Pick<HistoryVariant<"sub_agent">, "status" | "stopped_by">;
+  reasoning: Pick<HistoryVariant<"reasoning">, "state">;
+  plan: Pick<HistoryVariant<"plan">, "state">;
+  files: Pick<HistoryVariant<"files">, "state"> & {
+    files: NarrowFields<WireFile, Pick<ChangedFile, "kind">>[];
+  };
+};
+type HistoryItem<Wire extends WireChatHistoryChange["items"][number]> =
+  Wire extends { kind: keyof HistoryFields }
+    ? NarrowFields<Wire, HistoryFields[Wire["kind"]]>
+    : Wire;
 type ChatHistoryChange = ValidatedWire<
   typeof chatHistoryChangeSchema,
-  NarrowTranscriptStrings<
+  NarrowFields<
     WireChatHistoryChange,
-    z.input<typeof chatHistoryChangeSchema>
+    {
+      items: HistoryItem<WireChatHistoryChange["items"][number]>[];
+    }
   >
 >;
 

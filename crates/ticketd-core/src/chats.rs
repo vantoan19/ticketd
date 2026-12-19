@@ -1176,6 +1176,18 @@ pub enum ChatItem {
 }
 
 impl ChatItem {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Session(item) => &item.id,
+            Self::Message(item) => &item.id,
+            Self::Turn(item) => &item.id,
+            Self::Tool(item) => &item.id,
+            Self::Interaction(item) => &item.id,
+            Self::Notice(item) => &item.id,
+            Self::SubAgentRun(item) => &item.id,
+        }
+    }
+
     pub fn position(&self) -> i64 {
         match self {
             Self::Session(item) => item.position,

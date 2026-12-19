@@ -1198,18 +1198,6 @@ impl Feed {
     }
 }
 
-fn history_item_id(item: &ChatItem) -> &str {
-    match item {
-        ChatItem::Session(record) => &record.id,
-        ChatItem::Message(record) => &record.id,
-        ChatItem::Turn(record) => &record.id,
-        ChatItem::Tool(record) => &record.id,
-        ChatItem::Interaction(record) => &record.id,
-        ChatItem::Notice(record) => &record.id,
-        ChatItem::SubAgentRun(record) => &record.id,
-    }
-}
-
 fn seen_workspace_locked(failure: &ChatFailure) -> bool {
     failure.code == ticketd_core::FailureKind::WorkspaceLocked.code()
 }
@@ -2835,7 +2823,7 @@ impl Chats {
                 .snapshot
                 .items
                 .into_iter()
-                .map(|item| (history_item_id(&item).to_owned(), item))
+                .map(|item| (item.id().to_owned(), item))
                 .collect(),
             state: state.clone(),
             sequence: 0,
@@ -2924,7 +2912,7 @@ impl Chats {
         let mut prefix = Vec::with_capacity(page.items.len());
         let mut updated_approvals = HashSet::new();
         for mut record in page.items {
-            let id = history_item_id(&record).to_owned();
+            let id = record.id().to_owned();
             // The live feed can already have sent a change for a record on
             // this page. Keep that value and put it in its historical place.
             if let ChatItem::Interaction(interaction) = &record
@@ -2952,7 +2940,7 @@ impl Chats {
         // An earlier page can split a Turn or a Sub-agent run. Rebuild the
         // projection context from records already held by the view, plus that page.
         let mut all: Vec<_> = view.records.values().collect();
-        all.sort_unstable_by_key(|record| (record.position(), history_item_id(record)));
+        all.sort_unstable_by_key(|record| (record.position(), record.id()));
         view.tracker.include_earlier(all, view.history_start);
         let fresh = self.fresh(&view.chat.id);
         let mut lent = None;
@@ -2983,7 +2971,7 @@ impl Chats {
         // prepend. Emit those changes in the normal format, on the same feed.
         let mut changes = Vec::new();
         for record in view.records.values().filter(|record| {
-            let id = history_item_id(record);
+            let id = record.id();
             !prefix_ids.contains(id)
                 && (updated_approvals.contains(id) || chat_view::depends_on_history(record))
         }) {
@@ -3159,8 +3147,7 @@ impl Chats {
                                     refresh_while_saving = true;
                                 }
                                 view.tracker.note_for_feed(&mut item);
-                                view.records
-                                    .insert(history_item_id(&item).to_owned(), item.clone());
+                                view.records.insert(item.id().to_owned(), item.clone());
                                 // A run that moved changes how the Steps it ran read.
                                 if let ChatItem::SubAgentRun(run) = &item {
                                     records.extend(view.tracker.sub_agent_steps(&run.sub_agent));
@@ -3179,7 +3166,7 @@ impl Chats {
                 }
                 Update::Chat(Some(ChatUpdate::Preview(mut records))) => {
                     for item in &mut records {
-                        if let Some(saved) = view.records.get(history_item_id(item)) {
+                        if let Some(saved) = view.records.get(item.id()) {
                             let mut merged = saved.clone();
                             if ticketd_chat_host::overlay_live_item(&mut merged, item) {
                                 *item = merged;
@@ -3189,8 +3176,7 @@ impl Chats {
                             view.chat.active_turn = Some(turn.clone());
                         }
                         view.tracker.note_for_feed(item);
-                        view.records
-                            .insert(history_item_id(item).to_owned(), item.clone());
+                        view.records.insert(item.id().to_owned(), item.clone());
                     }
                     records.extend(view.tracker.refolded());
                     records
