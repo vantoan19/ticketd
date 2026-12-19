@@ -3893,6 +3893,25 @@ impl Workspace {
             .collect()
     }
 
+    /// The other Chats in this saved execution folder, in Active then Archived list order.
+    pub fn chat_folder_peers(&self, chat: &Chat) -> Result<Vec<FolderChat>, Error> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT id, title, archived, trashed FROM chats
+             WHERE execution_folder = ?1 AND id <> ?2
+               AND trashed = 0 AND automation_run_id IS NULL
+             ORDER BY archived, CASE WHEN archived = 0 THEN pinned END DESC, {LIST_ORDER}"
+        ))?;
+        let peers = statement.query_map(params![chat.execution_folder, chat.id], |row| {
+            Ok(FolderChat {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                archived: row.get(2)?,
+                trashed: row.get(3)?,
+            })
+        })?;
+        Ok(peers.collect::<Result<_, _>>()?)
+    }
+
     /// The Chats a list shows, as [`Workspace::list_chats`] reads them, each with the
     /// other Chats outside the trash that work in its folder. A fixed number of queries
     /// however many Chats there are.

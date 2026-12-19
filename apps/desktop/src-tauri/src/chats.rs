@@ -995,20 +995,19 @@ fn list_surroundings(
 fn surroundings(
     workspace: &Workspace,
     chat: &Chat,
-    folder_users: &[Chat],
     checked_turn: Option<String>,
     live: &ChatLive,
     missing_folders: &Mutex<HashSet<String>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
     let projects = workspace.list_projects()?;
     let base = base_surroundings(workspace, chat, &projects, checked_turn, missing_folders)?;
-    let shared_with = folder_users
-        .iter()
-        .filter(|other| other.id != chat.id && other.execution_folder == chat.execution_folder)
+    let shared_with = workspace
+        .chat_folder_peers(chat)?
+        .into_iter()
         .map(|other| chat_view::SharedChat {
-            id: other.id.clone(),
-            title: other.title.clone().unwrap_or("Untitled Chat".to_owned()),
-            retention: chat_view::retention(other),
+            id: other.id,
+            title: other.title.unwrap_or_else(|| "Untitled Chat".to_owned()),
+            retention: if other.archived { "archived" } else { "active" },
         })
         .collect();
     let links = links(workspace, &chat.id)?;
@@ -2683,7 +2682,6 @@ impl Chats {
                 let mut around = surroundings(
                     workspace,
                     &view.chat,
-                    &folder_users(workspace)?,
                     self.checked(&view.chat.id),
                     &view.live,
                     &self.missing_folders,
@@ -2747,7 +2745,6 @@ impl Chats {
             let mut around = surroundings(
                 workspace,
                 &chat,
-                &folder_users(workspace)?,
                 self.checked(chat_id),
                 &attached.live,
                 &self.missing_folders,

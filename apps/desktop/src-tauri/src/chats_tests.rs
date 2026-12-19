@@ -4141,6 +4141,197 @@ async fn the_list_is_not_read_again_for_checkpointed_text_and_shared_folders_are
 }
 
 #[tokio::test(start_paused = true)]
+async fn folder_peers_open_and_refresh_without_reading_an_unrelated_chat() {
+    let f = Fixture::new().await;
+    let other_folder = f.dir.path().join("unrelated");
+    std::fs::create_dir(&other_folder).unwrap();
+    let mut workspace = f.core();
+    let target = saved_folder_chat(&mut workspace, Some("Target"), f.dir.path());
+    let peer = saved_folder_chat(&mut workspace, Some("Peer"), f.dir.path());
+    let unrelated = saved_folder_chat(&mut workspace, Some("Unrelated"), &other_folder);
+    drop(workspace);
+    let (_, seen) = f.open(&target).await;
+
+    // A malformed account in the other folder makes a full Chat read fail.
+    let db = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    db.execute(
+        "UPDATE chats SET codex_account = 'malformed' WHERE id = ?1",
+        [&unrelated],
+    )
+    .unwrap();
+    drop(db);
+    assert!(f.core().chat(&unrelated).is_err());
+
+    let (opened, _) = f.open(&target).await;
+    let shared = &opened.snapshot.chat.folder.shared_with;
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].id, peer);
+    assert_eq!(shared[0].title, "Peer");
+
+    f.core()
+        .set_chat_title(&peer, Some("Renamed peer"))
+        .unwrap();
+    crate::wake::CHANGED.notify();
+    wait_until("the existing view refreshes the peer's title", || {
+        seen.lock().unwrap().iter().any(|event| {
+            event["chat"]["folder"]["shared_with"]
+                == json!([{ "id": peer, "title": "Renamed peer", "retention": "active" }])
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn folder_peers_follow_retention_moves_and_workspace_replacement() {
+    let f = Fixture::new().await;
+    let original = f.dir.path().join("original");
+    let moved = f.dir.path().join("moved");
+    std::fs::create_dir(&original).unwrap();
+    let original = original.canonicalize().unwrap();
+    let mut workspace = f.core();
+    let target = saved_folder_chat(&mut workspace, Some("Current Chat"), &original);
+    let pinned = saved_folder_chat(&mut workspace, Some("Pinned peer"), &original);
+    workspace.set_chat_pinned(&pinned, true).unwrap();
+    let untitled = saved_folder_chat(&mut workspace, None, &original);
+    let archived = saved_folder_chat(&mut workspace, Some("Archived peer"), &original);
+    workspace.set_chat_pinned(&archived, true).unwrap();
+    workspace.set_chat_archived(&archived, true).unwrap();
+    let newer_archive = saved_folder_chat(&mut workspace, Some("Newer archive"), &original);
+    workspace.set_chat_archived(&newer_archive, true).unwrap();
+    let ticket = workspace.create_ticket("Observed work").unwrap();
+    let backup = f.dir.path().join("before-move.ticketd-backup");
+    assert!(workspace.backup(&backup).unwrap());
+    let complete = expected_folder_peers(&workspace, &target);
+    assert_eq!(
+        complete
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            &pinned[..],
+            &untitled[..],
+            &newer_archive[..],
+            &archived[..]
+        ]
+    );
+    drop(workspace);
+
+    let (opened, seen) = f.open(&target).await;
+    assert_eq!(opened.snapshot.chat.folder.shared_with, complete);
+    assert!(opened.snapshot.chat.links.is_empty());
+
+    async fn refresh(seen: &Arc<Mutex<Vec<Value>>>, peers: &[chat_view::SharedChat]) {
+        let expected = json!(peers);
+        crate::wake::CHANGED.notify();
+        wait_until("the open Chat publishes its new folder peers", || {
+            seen.lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .any(|event| event["chat"]["folder"]["shared_with"] == expected)
+        })
+        .await;
+    }
+
+    f.chats
+        .set_retention(&archived, Retention::Trash)
+        .await
+        .unwrap();
+    refresh(&seen, &complete[..3]).await;
+    f.chats
+        .set_retention(&archived, Retention::Restore)
+        .await
+        .unwrap();
+    let restored_peers = expected_folder_peers(&f.core(), &target);
+    refresh(&seen, &restored_peers).await;
+
+    // Simulate an accepted link observation that the Workspace has yet to settle.
+    let db = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO chat_link_observations (chat_id, action, kind, target_id, source)
+         VALUES (?1, 'explicit_link', 'ticket', ?2, 'cli')",
+        [&target, &ticket.id],
+    )
+    .unwrap();
+    drop(db);
+    crate::wake::CHANGED.notify();
+    wait_until("the unresolved link appears in the open Chat", || {
+        seen.lock().unwrap().iter().any(|event| {
+            event["chat"]["links"][0]["id"] == ticket.id
+                && event["chat"]["folder"]["shared_with"] == json!(restored_peers)
+        })
+    })
+    .await;
+
+    std::fs::rename(&original, &moved).unwrap();
+    f.chats.recheck_folders().await.unwrap();
+    wait_until("the open Chat sees its missing folder", || {
+        seen.lock().unwrap().iter().any(|event| {
+            event["chat"]["folder"]["missing"] == true
+                && event["chat"]["folder"]["shared_with"] == json!(restored_peers)
+        })
+    })
+    .await;
+    f.chats
+        .set_folder(&target, moved.to_str().unwrap())
+        .await
+        .unwrap();
+    refresh(&seen, &[]).await;
+    let (moved_view, _) = f.open(&target).await;
+    assert!(!moved_view.snapshot.chat.folder.missing);
+    assert!(moved_view.snapshot.chat.folder.shared_with.is_empty());
+
+    std::fs::rename(&moved, &original).unwrap();
+    let live = f.dir.path().join("workspace.sqlite3");
+    f.chats
+        .restore(backup, move |backup| {
+            crate::chat_commands::replace_workspace(&live, &backup, || {
+                ticketd_core::WorkspaceSession::for_file(&live)
+            })
+        })
+        .await
+        .unwrap();
+    let (replacement, _) = f.open(&target).await;
+    assert_eq!(replacement.snapshot.chat.folder.shared_with, complete);
+    assert!(!replacement.snapshot.chat.folder.missing);
+    assert!(replacement.snapshot.chat.links.is_empty());
+}
+
+fn expected_folder_peers(workspace: &Workspace, target: &str) -> Vec<chat_view::SharedChat> {
+    let folder = workspace.chat(target).unwrap().execution_folder;
+    let mut chats = workspace.list_chats(ChatListFilter::Active).unwrap();
+    chats.extend(workspace.list_chats(ChatListFilter::Archived).unwrap());
+    chats
+        .into_iter()
+        .filter(|chat| chat.id != target && chat.execution_folder == folder)
+        .map(|chat| {
+            let retention = chat_view::retention(&chat);
+            chat_view::SharedChat {
+                id: chat.id,
+                title: chat.title.unwrap_or_else(|| "Untitled Chat".to_owned()),
+                retention,
+            }
+        })
+        .collect()
+}
+
+fn saved_folder_chat(workspace: &mut Workspace, title: Option<&str>, folder: &Path) -> String {
+    workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: title.map(str::to_owned),
+                harness: "codex".to_owned(),
+                execution_folder: folder.to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: vec![],
+            },
+        )
+        .unwrap()
+        .id
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_project_can_be_linked_found_and_named_to_the_agent_without_moving_the_chat() {
     let f = Fixture::new().await;
     let store = f.dir.path().join("store");
