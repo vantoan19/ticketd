@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Fragment, type ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -134,6 +135,64 @@ test("streamed text fades in chunk by chunk; what the reply opened with is plain
   expect(document.querySelector(".chat-ai")?.textContent).toContain(
     "Reading the spec, then the tests.",
   );
+});
+
+test("returning to a streaming Chat shows the latest files without replaying chunk fades", async () => {
+  const source = "Reading ![Old](old.png)";
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+        items: [reply("r1", source, "streaming")],
+      },
+    ],
+    records: [],
+  });
+  const tree = (active: boolean) => (
+    <ChatClientContext value={client}>
+      <ChatProvider>
+        <StatusLineRegion>
+          <TestReads>
+            <div hidden={!active}>
+              <ChatsView active={active} />
+            </div>
+          </TestReads>
+        </StatusLineRegion>
+      </ChatProvider>
+    </ChatClientContext>
+  );
+  const { rerender } = render(tree(true));
+  fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Show Chat details/ }),
+  );
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  expect(within(rail).getByRole("button", { name: "Old" })).toBeTruthy();
+  act(() => client.streamText("c1", "r1", " before leaving."));
+  expect(document.querySelector(".chat-ai .chat-chunk")).toBeTruthy();
+
+  rerender(tree(false));
+  act(() =>
+    client.push("c1", reply("r1", "Review ![Current][chart]", "streaming")),
+  );
+  act(() =>
+    client.streamText("c1", "r1", "\n\n[chart]: current.png\n\nReport ready."),
+  );
+  rerender(tree(true));
+
+  expect(await screen.findByText("Report ready.")).toBeTruthy();
+  expect(document.querySelector(".chat-ai .chat-chunk")).toBeNull();
+  const returnedRail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  expect(
+    within(returnedRail).getByRole("button", { name: "Current" }),
+  ).toBeTruthy();
+  expect(
+    within(returnedRail).queryByRole("button", { name: "Old" }),
+  ).toBeNull();
 });
 
 test("the step that runs shimmers; a finished step is still", async () => {

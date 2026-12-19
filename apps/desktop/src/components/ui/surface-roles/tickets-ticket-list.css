@@ -36,6 +36,7 @@
   .ticket-rows li:hover .ticket-select input,
   .ticket-rows li:focus-within .ticket-select input,
   .ticket-rows:has(input:checked) .ticket-select input,
+  .ticket-rows[data-departing-selection] .ticket-select input,
   .ticket-group-header:hover .ticket-group-add,
   .ticket-group-add:focus-within,
   .ticket-rows li:hover .ticket-row-action,

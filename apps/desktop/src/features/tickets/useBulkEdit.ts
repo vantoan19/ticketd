@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { client, type BulkChange, type TicketMetadata } from "@/lib/api/client";
+import {
+  client,
+  type BulkChange,
+  type Ticket,
+  type TicketMetadata,
+} from "@/lib/api/client";
 import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
@@ -57,15 +62,24 @@ export type BulkFailure = {
  * Bulk edit state for the ticket list: the selection, the last failure or
  * confirmation, and request submission. A retry of the same selection and
  * change reuses its request ID so the core can deduplicate it. A batch applies
- * to every selected ticket or to none.
+ * to every selected ticket or to none. A successful batch is reported once with
+ * every returned ticket. A retry that reused its request ID may be a replay of
+ * the first outcome (ADR 0002), older than a later edit, so it is reported
+ * without rows and the refresh supplies current data.
  */
-export function useBulkEdit(refresh: () => Promise<void>) {
+export function useBulkEdit(
+  report: (returned?: readonly Ticket[]) => Promise<void>,
+) {
   const [selection, setSelection] = useState<string[]>([]);
+  const [ownerView, setOwnerView] = useState<string | null>(null);
   const [failure, setFailure] = useState<BulkFailure | null>(null);
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const request = useRef<{ key: string; id: string } | null>(null);
   const lastChange = useRef<Change | null>(null);
+  const viewKeyRef = useRef<string | null>(null);
+  const ownerViewRef = useRef<string | null>(null);
+  const generationRef = useRef(0);
 
   useEffect(() => {
     if (!notice) return;
@@ -74,48 +88,117 @@ export function useBulkEdit(refresh: () => Promise<void>) {
   }, [notice]);
 
   function select(next: string[]) {
+    generationRef.current += 1;
+    const nextOwner = next.length > 0 ? viewKeyRef.current : null;
+    ownerViewRef.current = nextOwner;
+    setOwnerView(nextOwner);
     setSelection(next);
     setFailure(null);
     lastChange.current = null;
   }
 
   const clearSelection = useCallback(() => {
+    generationRef.current += 1;
+    ownerViewRef.current = null;
+    setOwnerView(null);
     setSelection([]);
+    setPending(false);
     setFailure(null);
+    setNotice("");
+    request.current = null;
     lastChange.current = null;
   }, []);
 
+  /**
+   * Binds the list's current view key to this selection. Clears the selection
+   * whenever a list mounts or updates into a different view than the one that
+   * owns the active selection (including across Inbox detours).
+   */
+  const bindView = useCallback(
+    (viewKey: string) => {
+      viewKeyRef.current = viewKey;
+      if (ownerViewRef.current !== null && ownerViewRef.current !== viewKey) {
+        clearSelection();
+      }
+    },
+    [clearSelection],
+  );
+
   async function submit(change: Change) {
+    const startedGen = ++generationRef.current;
+    const startedView = viewKeyRef.current;
+    const submittedSelection = selection;
     const payload = change.kind === "status" ? change.status : change.change;
-    const key = JSON.stringify([selection, change.kind, payload]);
-    if (request.current?.key !== key)
-      request.current = { key, id: crypto.randomUUID() };
-    const requestId = request.current.id;
+    const key = JSON.stringify([submittedSelection, change.kind, payload]);
+    const retried = request.current?.key === key;
+    const current =
+      retried && request.current
+        ? request.current
+        : { key, id: crypto.randomUUID() };
+    request.current = current;
+    const requestId = current.id;
     lastChange.current = change;
     setPending(true);
     setFailure(null);
     setNotice("");
+    const stillActive = () =>
+      viewKeyRef.current === startedView &&
+      generationRef.current === startedGen;
+    let settledGen = startedGen;
     try {
-      if (change.kind === "status")
-        await client.bulkStatus(selection, change.status, requestId);
-      else await client.bulkChange(selection, change.change, requestId);
-      request.current = null;
-      lastChange.current = null;
-      setSelection([]);
-      setNotice(change.summary);
-      await refresh();
+      const returned =
+        change.kind === "status"
+          ? await client.bulkStatus(
+              submittedSelection,
+              change.status,
+              requestId,
+            )
+          : await client.bulkChange(
+              submittedSelection,
+              change.change,
+              requestId,
+            );
+      if (stillActive()) {
+        settledGen = ++generationRef.current;
+        request.current = null;
+        lastChange.current = null;
+        setSelection([]);
+        setNotice(change.summary);
+      }
+      await report(retried ? undefined : returned);
     } catch (reason) {
-      setFailure(bulkFailure(reason, selection));
+      if (stillActive()) {
+        settledGen = ++generationRef.current;
+        setFailure(bulkFailure(reason, submittedSelection));
+      }
     } finally {
-      setPending(false);
+      if (generationRef.current === settledGen) setPending(false);
     }
   }
+
+  const captureSelectionGuard = useCallback(() => {
+    const startView = viewKeyRef.current;
+    const startGeneration = generationRef.current;
+    return () =>
+      viewKeyRef.current === startView &&
+      generationRef.current === startGeneration;
+  }, []);
 
   return {
     selection,
     failure,
     notice,
     pending,
+    bindView,
+    /**
+     * Captures the active view and selection generation before an async read
+     * such as "Select all matching". Returns whether the selection still
+     * belongs to that exact view and has not been modified since capture.
+     */
+    captureSelectionGuard,
+    isCurrentView(viewKey: string) {
+      return ownerView === null || ownerView === viewKey;
+    },
     toggle(reference: string) {
       select(
         selection.includes(reference)
@@ -129,11 +212,7 @@ export function useBulkEdit(refresh: () => Promise<void>) {
     // Stable, so effects that clear the selection do not rerun on every render.
     clearSelection,
     /** Drops the selection and any pending retry, e.g. after a restore. */
-    reset() {
-      select([]);
-      setNotice("");
-      request.current = null;
-    },
+    reset: clearSelection,
     applyStatus: (status: string, summary: string) =>
       submit({ kind: "status", status, summary }),
     applyOrganization: (change: BulkChange, summary: string) =>

@@ -318,6 +318,11 @@ pub enum Error {
     Drive(#[from] drive::DriveError),
     #[error("attachment: {0}")]
     Attachment(String),
+    /// A published upload folder whose recovery record cannot be used. Its bytes are kept.
+    #[error(
+        "attachment: damaged upload {id} ({reason}). Its files were kept; repair or remove the folder named {id} in the Workspace's attachments folder, then try again"
+    )]
+    DamagedUpload { id: String, reason: String },
     /// A file is larger than the workspace upload limit, in bytes.
     #[error("attachment: {}", upload_limit_message(*.limit))]
     UploadLimit { limit: u64 },

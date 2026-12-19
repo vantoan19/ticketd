@@ -52,7 +52,7 @@ function isExpectedProgrammaticScroll(scroller: HTMLElement): boolean {
   );
 }
 
-const SCROLL_KEYS = new Set([
+const SCROLL_KEYS = [
   "PageUp",
   "PageDown",
   "Home",
@@ -60,16 +60,17 @@ const SCROLL_KEYS = new Set([
   "ArrowUp",
   "ArrowDown",
   " ",
-]);
+];
 
 /**
  * Watch for user scrolling input across `scrollers` and cancel immediately if
- * the reader wheels, touches, drags, presses scroll keys, or scrolls away from
- * the last programmatic position.
+ * the reader wheels, touches, drags, or scrolls away from the last programmatic
+ * position. A scroll key can also cancel before it moves the scroller.
  */
 export function watchManualScroll(
   scrollers: readonly HTMLElement[],
   onManualScroll: () => void,
+  { scrollKeys = SCROLL_KEYS } = {},
 ): () => void {
   if (scrollers.length === 0) return () => {};
   let active = true;
@@ -95,7 +96,7 @@ export function watchManualScroll(
     pointerPressed = false;
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!SCROLL_KEYS.has(event.key)) return;
+    if (!scrollKeys.includes(event.key)) return;
     const target = event.target as HTMLElement | null;
     if (
       target &&

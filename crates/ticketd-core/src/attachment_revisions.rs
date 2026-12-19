@@ -126,14 +126,22 @@ pub(crate) fn managed_directory(attachment: &Attachment) -> Option<&str> {
     .then_some(directory)
 }
 
+pub(crate) fn expired_revision() -> Error {
+    Error::Attachment("This file revision has expired.".into())
+}
+
 impl Revision {
     pub(crate) fn expired(&self) -> bool {
         !self.entry.current && self.entry.label.is_none() && self.entry.expired_at.is_some()
     }
 
+    fn available(&self) -> bool {
+        !self.expired() && retention::age_expiry(&self.entry, Utc::now()).is_none()
+    }
+
     fn ensure_available(&self) -> Result<(), Error> {
-        if self.expired() || retention::age_expiry(&self.entry, Utc::now()).is_some() {
-            return Err(Error::Attachment("This file revision has expired.".into()));
+        if !self.available() {
+            return Err(expired_revision());
         }
         Ok(())
     }
@@ -255,6 +263,16 @@ pub(crate) fn read_revision_snapshot(
     revision_id: &str,
 ) -> Result<Attachment, Error> {
     let file = attachments::read_attachment(tx, id)?;
+    recorded_revision(tx, file, revision_id)?.ok_or_else(expired_revision)
+}
+
+/// One recorded revision as an installable snapshot, or `None` once it has expired.
+fn recorded_revision(
+    tx: &Connection,
+    file: Attachment,
+    revision_id: &str,
+) -> Result<Option<Attachment>, Error> {
+    let id = &file.id;
     if file.kind != AttachmentKind::LocalSnapshot {
         return Err(Error::NotFound(revision_id.to_owned()));
     }
@@ -276,8 +294,7 @@ pub(crate) fn read_revision_snapshot(
         None => return Err(Error::NotFound(revision_id.to_owned())),
     };
     mark_current(&mut revision, &file);
-    revision.ensure_available()?;
-    Ok(revision.snapshot(file))
+    Ok(revision.available().then(|| revision.snapshot(file)))
 }
 
 pub(crate) fn kept_revision(
@@ -420,20 +437,6 @@ fn keep_revision(
 }
 
 impl Workspace {
-    /// Recover pending uploads outside `read_scope` only when `id` is not yet recorded,
-    /// avoiding full-folder scans on recorded files while keeping `read_scope` read-only.
-    fn recover_uploads_if_unrecorded(&self, id: &str) -> Result<(), Error> {
-        let recorded: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
-            [id],
-            |row| row.get(0),
-        )?;
-        if !recorded {
-            self.recover_uploads()?;
-        }
-        Ok(())
-    }
-
     /// Resolve a viewer byte target against the file's recorded history.
     pub(crate) fn attachment_content(&self, id: &str) -> Result<Attachment, Error> {
         if id.starts_with("ticketd://attachment/") {
@@ -446,7 +449,7 @@ impl Workspace {
     }
 
     pub fn attachment_history(&self, id: &str) -> Result<Vec<AttachmentRevision>, Error> {
-        self.recover_uploads_if_unrecorded(id)?;
+        self.prepare_known_file(id)?;
         self.read(|_| {
             let file = attachments::read_attachment(&self.connection, id)?;
             let mut history = merge::visible_history(&self.connection, &file)?;
@@ -489,9 +492,27 @@ impl Workspace {
         id: &str,
         revision_id: &str,
     ) -> Result<Attachment, Error> {
-        self.recover_uploads_if_unrecorded(id)?;
+        self.prepare_known_file(id)?;
         crate::read_scope::run(&self.connection, |tx| {
             read_revision_snapshot(tx, id, revision_id)
+        })
+    }
+
+    /// The recorded state of one revision, read directly, or `None` when there is nothing
+    /// to install: the File is no longer registered or the revision has expired. Unlike
+    /// `revision_snapshot` it never recovers interrupted uploads, so a sync download cannot
+    /// register an unrelated upload or take the upload lock.
+    pub(crate) fn recorded_revision_snapshot(
+        &self,
+        id: &str,
+        revision_id: &str,
+    ) -> Result<Option<Attachment>, Error> {
+        self.read(|_| {
+            if !self.attachment_registered(id)? {
+                return Ok(None);
+            }
+            let file = attachments::read_attachment(&self.connection, id)?;
+            recorded_revision(&self.connection, file, revision_id)
         })
     }
 

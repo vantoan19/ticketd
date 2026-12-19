@@ -1362,6 +1362,18 @@ export function asStarting(
 }
 
 /**
+ * The Chat both Main Chat composers decide from: the reported Chat with a
+ * sending message of the Main Chat counted as a starting Turn. A sub-agent's
+ * message never does. One helper so the inline and maximized composers agree.
+ */
+export function effectiveChat(
+  chat: ChatState,
+  items: TranscriptItem[],
+): ChatState {
+  return asStarting(chat, mainItems(items));
+}
+
+/**
  * New Chat uses `start`. In a conversation the turn determines the primary
  * action: `send` when idle or answering a question, `queue` during a turn.
  * Steering is an explicit action, available when `steers` is true.

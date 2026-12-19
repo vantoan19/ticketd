@@ -91,12 +91,7 @@ import {
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { WorkspaceReads, useReplaced } from "@/lib/workspace-reads";
-import {
-  TicketListSync,
-  useTicket,
-  useTicketChanged,
-  type ReturnedTickets,
-} from "@/features/tickets/open-ticket";
+import { useTicket, useTicketChanged } from "@/features/tickets/open-ticket";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import { ExitDialog } from "@/features/sync/ExitDialog";
@@ -132,6 +127,7 @@ import {
   useWorkspaceState,
 } from "@/lib/workspace-state";
 import { ChatProvider } from "@/features/chats/ChatProvider";
+import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
 import { RunNavigation } from "@/features/automations/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -667,7 +663,6 @@ function AppContent() {
     setSelected,
     openExternal,
     clearOpened,
-    patchTicket,
     error,
     loading,
     revision,
@@ -941,19 +936,9 @@ function AppContent() {
       });
     }
   };
-  // Writes made outside a ticket's page (the palette, bulk edits) report that
-  // the Workspace changed, so an open ticket shows them at once. The report
-  // moves the shared version, which reloads the list.
-  const reportTicketChanged = useTicketChanged();
-  // This sits above `TicketListSync`, so its report would not reach the list
-  // row: show the returned Tickets in the list here, as the other write sites do.
-  const reportChange = useCallback(
-    (returned?: ReturnedTickets) => {
-      for (const ticket of [returned ?? []].flat()) patchTicket(ticket);
-      return reportTicketChanged(returned);
-    },
-    [patchTicket, reportTicketChanged],
-  );
+  // Writes made outside a ticket's page (the palette, bulk edits) report to the
+  // Ticket reads, so the loaded List and an open ticket show them at once.
+  const reportChange = useTicketChanged();
   const pendingSourceSetup =
     projectSource?.mode === "setup" ? projectSource : null;
   const scopedProject = projects.find((item) => item.id === navigation.project);
@@ -2020,10 +2005,16 @@ function AppContent() {
                                         className="context-view-wrapper"
                                         hidden={graphOrigin !== null}
                                       >
-                                        <AutomationsView
-                                          openRun={runTarget}
-                                          onRunOpened={() => setRunTarget(null)}
-                                        />
+                                        <ChatPresentationVisible
+                                          value={graphOrigin === null}
+                                        >
+                                          <AutomationsView
+                                            openRun={runTarget}
+                                            onRunOpened={() =>
+                                              setRunTarget(null)
+                                            }
+                                          />
+                                        </ChatPresentationVisible>
                                       </div>
                                     )}
                                     <TicketCommandContext.Provider
@@ -2049,101 +2040,92 @@ function AppContent() {
                                           }}
                                         />
                                       )}
-                                      <TicketListSync value={patchTicket}>
-                                        <InboxTriageProvider
-                                          active={view === "inbox"}
-                                          preserveSelection={preserveInbox}
-                                          onSelectionChange={setInboxSelection}
-                                        >
-                                          <TicketWorkspaceView
-                                            key={`tickets:${recoveryGeneration}`}
-                                            workspace={workspace}
-                                            bulk={bulk}
-                                            fullWidthRequest={
-                                              fullWidthTicketRequest
-                                            }
-                                            projectNotice={
-                                              !scopedProject?.archived && (
-                                                <ProjectRemoteNote
-                                                  project={scopedProject}
-                                                  sourceRevision={
-                                                    sourceRevision
-                                                  }
-                                                  onConnectSource={
-                                                    reviewProjectSource
-                                                  }
-                                                  onProjectChange={() =>
-                                                    void reportChange()
-                                                  }
-                                                />
-                                              )
-                                            }
-                                            hidden={
-                                              ((firstRun ||
-                                                hideForFirstRunPending) &&
-                                                view === "tickets") ||
-                                              (view !== "tickets" &&
-                                                view !== "inbox") ||
-                                              graphOrigin !== null
-                                            }
-                                            coldStartSkeleton={
-                                              coldStartTicketSkeleton
-                                            }
-                                            holdColdSkeleton={
-                                              coldStartTicketSkeleton &&
-                                              firstRunPending
-                                            }
-                                            onColdStartSkeletonDone={
-                                              clearColdStartTicketSkeleton
-                                            }
-                                            inboxTarget={inboxTarget}
-                                            {...(view === "inbox" && {
-                                              inboxBesideRecord:
-                                                nav.place.record,
-                                              inboxBesideChat: nav.place.key,
-                                              onCloseInboxBeside:
-                                                closeInboxBeside,
-                                            })}
-                                            // The Inbox is a triage split: entries open
-                                            // beside it, without leaving the view (S6).
-                                            {...((view === "inbox" ||
-                                              preserveInbox) && {
-                                              inbox: (
-                                                <Inbox
-                                                  places={nav.places}
-                                                  active={view === "inbox"}
-                                                  revision={revision}
-                                                  selected={workspace.selected}
-                                                  onBrowse={() =>
-                                                    nav.goTo("tickets")
-                                                  }
-                                                  select={(
-                                                    reference,
-                                                    noteId,
-                                                  ) => {
-                                                    setInboxTarget(
-                                                      noteId && reference
-                                                        ? {
-                                                            reference,
-                                                            id: noteId,
-                                                            key: Date.now(),
-                                                          }
-                                                        : null,
-                                                    );
-                                                    setSelected(reference);
-                                                  }}
-                                                />
-                                              ),
-                                            })}
-                                            onCreate={(trigger, status) => {
-                                              createTriggerRef.current =
-                                                trigger;
-                                              setCreateStatus(status);
-                                              setCreating(true);
-                                            }}
-                                          />
-                                        </InboxTriageProvider>
-                                      </TicketListSync>
+                                      <InboxTriageProvider
+                                        active={view === "inbox"}
+                                        preserveSelection={preserveInbox}
+                                        onSelectionChange={setInboxSelection}
+                                      >
+                                        <TicketWorkspaceView
+                                          key={`tickets:${recoveryGeneration}`}
+                                          workspace={workspace}
+                                          bulk={bulk}
+                                          fullWidthRequest={
+                                            fullWidthTicketRequest
+                                          }
+                                          projectNotice={
+                                            !scopedProject?.archived && (
+                                              <ProjectRemoteNote
+                                                project={scopedProject}
+                                                sourceRevision={sourceRevision}
+                                                onConnectSource={
+                                                  reviewProjectSource
+                                                }
+                                                onProjectChange={() =>
+                                                  void reportChange()
+                                                }
+                                              />
+                                            )
+                                          }
+                                          hidden={
+                                            ((firstRun ||
+                                              hideForFirstRunPending) &&
+                                              view === "tickets") ||
+                                            (view !== "tickets" &&
+                                              view !== "inbox") ||
+                                            graphOrigin !== null
+                                          }
+                                          coldStartSkeleton={
+                                            coldStartTicketSkeleton
+                                          }
+                                          holdColdSkeleton={
+                                            coldStartTicketSkeleton &&
+                                            firstRunPending
+                                          }
+                                          onColdStartSkeletonDone={
+                                            clearColdStartTicketSkeleton
+                                          }
+                                          inboxTarget={inboxTarget}
+                                          {...(view === "inbox" && {
+                                            inboxBesideRecord: nav.place.record,
+                                            inboxBesideChat: nav.place.key,
+                                            onCloseInboxBeside:
+                                              closeInboxBeside,
+                                          })}
+                                          // The Inbox is a triage split: entries open
+                                          // beside it, without leaving the view (S6).
+                                          {...((view === "inbox" ||
+                                            preserveInbox) && {
+                                            inbox: (
+                                              <Inbox
+                                                places={nav.places}
+                                                active={view === "inbox"}
+                                                revision={revision}
+                                                selected={workspace.selected}
+                                                onBrowse={() =>
+                                                  nav.goTo("tickets")
+                                                }
+                                                select={(reference, noteId) => {
+                                                  setInboxTarget(
+                                                    noteId && reference
+                                                      ? {
+                                                          reference,
+                                                          id: noteId,
+                                                          key: Date.now(),
+                                                        }
+                                                      : null,
+                                                  );
+                                                  setSelected(reference);
+                                                }}
+                                              />
+                                            ),
+                                          })}
+                                          onCreate={(trigger, status) => {
+                                            createTriggerRef.current = trigger;
+                                            setCreateStatus(status);
+                                            setCreating(true);
+                                          }}
+                                        />
+                                      </InboxTriageProvider>
                                     </TicketCommandContext.Provider>
                                   </ViewRegion>
                                 </ShellSlotProvider>

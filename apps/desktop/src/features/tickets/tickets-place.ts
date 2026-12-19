@@ -20,6 +20,8 @@ export interface TicketsPlace {
   /** The open ticket takes the full width rather than sitting beside the list. */
   expanded: boolean;
   scroll: number;
+  /** How many Tickets were loaded at the saved list offset. */
+  scrollTicketCount?: number;
   /** How many list pages were loaded so the saved scroll offset stays reachable. */
   pages?: number;
   /** A Plan scope: the view it is on. */
