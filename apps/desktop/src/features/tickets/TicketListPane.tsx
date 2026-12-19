@@ -794,7 +794,11 @@ function TicketListBody({
                           },
                         })}
                       selectable={!settledList.trash}
-                      selectionDisabled={bulk.pending && viewMatches}
+                      // Rows kept from the last view while this one loads
+                      // belong to that view, so they cannot be selected.
+                      selectionDisabled={
+                        (bulk.pending && viewMatches) || waiting
+                      }
                       bulkSelection={
                         viewMatches ? bulk.selection : EMPTY_SELECTION
                       }

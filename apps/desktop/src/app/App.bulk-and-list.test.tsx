@@ -2385,6 +2385,46 @@ test("switching projects after visiting Inbox drops the earlier project's bulk s
   expect(screen.queryByRole("region", { name: "Bulk edit" })).toBeNull();
 });
 
+test("a row still shown from the last scope cannot join the next scope's selection", async () => {
+  const projectA = { id: "pa", name: "Alpha", path: "/a", paths: ["/a"] };
+  const projectB = { id: "pb", name: "Beta", path: "/b", paths: ["/b"] };
+  const ticketA = bulkTicket(1, { project_id: "pa", title: "Alpha task" });
+  const ticketB = bulkTicket(2, { project_id: "pb", title: "Beta task" });
+  let answerBeta = () => {};
+  await renderBulk({
+    list_projects: () => [projectA, projectB],
+    find_tickets: (args: { filter?: { project?: string | null } }) =>
+      args.filter?.project === "pb"
+        ? new Promise((resolve) => {
+            answerBeta = () => resolve([ticketB]);
+          })
+        : [ticketA],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Alpha" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
+  // Beta's rows are not back yet, so Alpha's stay listed for the loading delay.
+  fireEvent.click(screen.getByRole("button", { name: "Beta" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const kept = screen.getByRole("checkbox", { name: "Select T-KQ1" });
+  expect((kept as HTMLInputElement).disabled).toBe(true);
+  // Space and Mod+A on the kept row select nothing either.
+  const row = screen.getByRole("button", { name: /T-KQ1.*Alpha task/ });
+  fireEvent.keyDown(row, { key: " " });
+  fireEvent.keyDown(row, { key: "a", metaKey: true });
+
+  await act(async () => {
+    answerBeta();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("Beta task")).toBeTruthy();
+  expect(screen.queryByText(/selected/)).toBeNull();
+});
+
 test("a late Select all matching response does not land after changing scope", async () => {
   const projectA = { id: "pa", name: "Alpha", path: "/a", paths: ["/a"] };
   const projectB = { id: "pb", name: "Beta", path: "/b", paths: ["/b"] };
