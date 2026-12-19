@@ -345,23 +345,37 @@ test("Plan keeps its view switch in the header and summarizes all members on Ove
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: /^Board polish/ }));
-  expect(await screen.findByText("1 of 6 done")).toBeTruthy();
-  const overview = screen.getByRole("region", { name: "Board polish" });
-  expect(within(overview).getByText("2 in progress")).toBeTruthy();
-  expect(within(overview).getByText("2 ready")).toBeTruthy();
-  expect(within(overview).queryByText("0 blocked")).toBeNull();
+  const overview = await screen.findByRole("region", {
+    name: "Board polish",
+  });
+  // Progress is Details' (a column in a test window).
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  const details = within(
+    await screen.findByRole("complementary", { name: "Plan details" }),
+  );
+  expect(await details.findByText("1 of 6 done")).toBeTruthy();
+  expect(details.getByText("2 in progress")).toBeTruthy();
+  expect(details.getByText("2 ready")).toBeTruthy();
+  expect(details.queryByText("0 blocked")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
   const switcher = screen.getByRole("radiogroup", { name: "Plan view" });
   const header = switcher.closest("header");
+  // The Overview has Add tickets beside its Plan | Tickets switch, not in the header.
   expect(
-    within(header!).getByRole("button", { name: "Add tickets" }),
+    within(overview).getByRole("button", { name: "Add tickets" }),
   ).toBeTruthy();
+  expect(
+    within(header!).queryByRole("button", { name: "Add tickets" }),
+  ).toBeNull();
   for (const name of ["Board", "Flow", "List"]) {
     fireEvent.click(within(switcher).getByRole("radio", { name }));
     expect(screen.getByRole("radiogroup", { name: "Plan view" })).toBe(
       switcher,
     );
     expect(switcher.closest("header")).toBe(header);
-    expect(screen.queryByText("1 of 6 done")).toBeNull();
+    expect(
+      within(header!).getByRole("button", { name: "Add tickets" }),
+    ).toBeTruthy();
   }
   const row = screen.getByRole("button", { name: /First/ });
   expect(row.closest("li")?.textContent).not.toContain("Desktop app");

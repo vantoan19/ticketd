@@ -238,7 +238,7 @@ test("workspace changes refresh Plan membership, status, counts, and readiness w
   ).toBeTruthy();
   expect(await openTitleEditor()).toHaveProperty("value", "My unsaved title");
   await chooseView("Overview");
-  expect(screen.getByText("0 of 2 done")).toBeTruthy();
+  expect(await progressText("0 of 2 done")).toBeTruthy();
 });
 
 test("Board and Flow show new tickets when their empty Plan summary cannot refresh", async () => {
@@ -310,8 +310,8 @@ test("a delayed previous Plan response cannot replace the current Plan's Board o
       finish([{ ticket: ticket(1), latest_update: null }]);
   });
   expect(screen.getByRole("heading", { name: "Next release" })).toBeTruthy();
-  expect(screen.getByText("Prepare next release")).toBeTruthy();
-  expect(screen.getByText("0 of 1 done")).toBeTruthy();
+  expect(screen.getAllByText("Prepare next release").length).toBeGreaterThan(0);
+  expect(await progressText("0 of 1 done")).toBeTruthy();
   await chooseView("Board");
   await settle();
   const board = within(
@@ -435,6 +435,16 @@ async function openPlan(name = "Launch") {
   await settle();
 }
 /** A ticket open beside the list folds the views into a menu. */
+// Progress is in Plan Details (a column in a test window).
+async function progressText(text: string) {
+  if (!screen.queryByRole("complementary", { name: "Plan details" }))
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  await settle();
+  return within(
+    screen.getByRole("complementary", { name: "Plan details" }),
+  ).getByText(text);
+}
+
 async function chooseView(name: string) {
   const switcher = screen.queryByRole("radiogroup", { name: "Plan view" });
   if (switcher) {
@@ -460,14 +470,13 @@ test("Plans keep their header and remember List or Board without repeating the O
   ).toBe("true");
   expect(screen.getByText("Ship across projects")).toBeTruthy();
   // The Spec is the record column's (Files & Documents), not the head's.
-  expect(screen.getByText("1 of 2 done")).toBeTruthy();
+  expect(await progressText("1 of 2 done")).toBeTruthy();
   await chooseView("Board");
   await settle();
   expect(
     screen.getByRole("region", { name: "Ticket status board" }),
   ).toBeTruthy();
   expect(screen.queryByText("Ship across projects")).toBeNull();
-  expect(screen.queryByText("1 of 2 done")).toBeNull();
   expect(screen.getByRole("button", { name: "Add tickets" })).toBeTruthy();
   await chooseView("Flow");
   await settle();
@@ -579,7 +588,7 @@ test("a cross-project Plan includes parent and subticket cards, pages columns in
     ),
   ).toBeTruthy();
   await chooseView("Overview");
-  expect(screen.getByText("1 of 56 done")).toBeTruthy();
+  expect(await progressText("1 of 56 done")).toBeTruthy();
   await chooseView("List");
   await settle();
   await chooseView("Board");

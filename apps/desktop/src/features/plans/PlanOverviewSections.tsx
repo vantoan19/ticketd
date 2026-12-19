@@ -11,7 +11,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Reference } from "@/components/ui/reference";
-import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
 import {
   agentTask,
@@ -100,9 +99,10 @@ export function PlanOverviewSections({
   const waiting = ordinary(blocked);
   const sections = [
     {
-      label: "Needs you",
+      // Design v4 names the group by its status; a pending request in
+      // another status still leads it.
+      label: "In review",
       items: [...pending, ...ordinary(inReview)],
-      attention: true,
     },
     { label: "In progress", items: ordinary(inProgress) },
     { label: "Ready", items: ordinary(ready) },
@@ -151,7 +151,7 @@ export function PlanOverviewSections({
     done.length > 0 &&
     [inReview, inProgress, ready, blocked, held].every((g) => !g.length) &&
     !pending.length;
-  return sections.map(({ label, items, attention, folded, extra }) => {
+  return sections.map(({ label, items, folded, extra }) => {
     if (!items.length && !extra?.length) return null;
     const content = (
       <>
@@ -180,12 +180,7 @@ export function PlanOverviewSections({
         {content}
       </FoldedWorkSection>
     ) : (
-      <WorkSection
-        key={label}
-        label={label}
-        count={items.length}
-        attention={attention}
-      >
+      <WorkSection key={label} label={label} count={items.length}>
         {content}
       </WorkSection>
     );
@@ -195,19 +190,16 @@ export function PlanOverviewSections({
 function WorkSection({
   label,
   count,
-  attention,
   children,
 }: {
   label: string;
   count: number;
-  attention: boolean | undefined;
   children: ReactNode;
 }) {
   const title = useId();
   return (
     <section aria-labelledby={title}>
       <h2 className="plan-overview-section-heading plan-overview-work-heading">
-        {attention && <StatusDot tone="attention" />}
         <span id={title}>{label}</span>
         <Count>{count}</Count>
       </h2>
@@ -318,10 +310,11 @@ function PlanOverviewRow({
   let meta = "";
   if (blocker) {
     const more = waitsOn.length - 1;
-    meta = `after ${blocker.reference}${more ? ` +${more}` : ""}`;
+    meta = `Waiting on ${blocker.reference}${more ? ` +${more}` : ""}`;
   } else if (group === "Ready") {
     if (subtickets) meta = `Parent of ${subtickets}`;
     else if (unblocks) meta = `Unblocks ${unblocks}`;
+    else meta = "No open blockers";
   }
   const name = [
     `${ticket.reference} ${ticket.title}`,

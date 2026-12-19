@@ -19,8 +19,8 @@ import { bridgeDefault } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
-// The Plan Overview's shell: the Dual-Column Split, the Tickets rail, the #670
-// ticket-open navigator and the narrow `Plan | Tickets` switch. Nothing here
+// The Plan Overview's shell: the `Plan | Tickets` page, the #670 ticket-open
+// navigator and the switch between the panes. Nothing here
 // looks inside the record column (it is another ticket's); only the rail.
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -94,10 +94,6 @@ const ticketFile = {
 };
 
 const observers: { report: (width: number) => void; target?: Element }[] = [];
-const resize = (width: number) =>
-  observers
-    .filter((one) => one.target?.classList.contains("plan-workspace"))
-    .forEach((one) => one.report(width));
 let paneWidth = 1200;
 
 function answer({ archived = false }: { archived?: boolean } = {}) {
@@ -248,29 +244,43 @@ const rail = () => document.querySelector<HTMLElement>(".plan-overview-rail")!;
 const column = () => screen.getByTestId("plan-record-column");
 const overview = () => document.querySelector<HTMLElement>(".plan-overview")!;
 
-test("a wide Overview is two panes, the Plan's record beside its tickets rail", async () => {
+test("the Overview is one column under a Plan | Tickets switch, Tickets first, with Add tickets beside it", async () => {
   await openOverview();
-  expect(overview().dataset.layout).toBe("split");
+  expect(overview().dataset.layout).toBe("single");
   const split = document.querySelector(".plan-overview-split")!;
   expect(split.contains(column())).toBe(true);
   expect(split.contains(rail())).toBe(true);
   expect(rail().contains(column())).toBe(false);
-  // Both panes are on show, and there is no switch between them.
-  expect(column().closest("[hidden]")).toBeNull();
+  // Tickets is chosen; the Plan's record stays mounted but hidden.
+  const plans = screen.getByRole("radio", { name: "Plan" });
+  const tickets = screen.getByRole("radio", { name: "Tickets" });
+  expect(tickets.getAttribute("aria-checked")).toBe("true");
+  expect(plans.getAttribute("aria-checked")).toBe("false");
   expect(rail().hasAttribute("hidden")).toBe(false);
-  expect(screen.queryByRole("radio", { name: "Tickets" })).toBeNull();
-  // The record column gets the title and no links row.
+  expect(column().closest("[hidden]")).not.toBeNull();
+  // The title and purpose lead the Tickets page too.
   expect(
-    within(column()).getByRole("heading", { name: "Launch", level: 1 }),
+    within(rail()).getByRole("heading", { name: "Launch", level: 1 }),
   ).toBeTruthy();
+  // Only the pane on show carries the head, so a name is never read twice.
+  expect(
+    within(column()).queryByRole("heading", { name: "Launch", hidden: true }),
+  ).toBeNull();
   expect(document.querySelector(".plan-overview-links")).toBeNull();
+  // Add tickets lives beside the switch, not in the header.
+  const add = within(overview()).getByRole("button", { name: "Add tickets" });
+  expect(add.closest(".plan-overview-switch")).not.toBeNull();
+  expect(
+    overview().parentElement!.querySelector(
+      ".plan-header [data-slot=pane-header] [aria-label='Add tickets']",
+    ),
+  ).toBeNull();
 });
 
-test("the rail has progress, grouped tickets, changes and ticket files, with no view switch", async () => {
+test("the Tickets page groups tickets by status; progress and ticket files are Details'", async () => {
   await openOverview();
   const inRail = within(rail());
-  await inRail.findByText(/1 of 4 done/);
-  await inRail.findByText("Needs you");
+  await inRail.findByRole("heading", { name: /In review/ });
   for (const label of ["In progress", "Ready"])
     expect(
       inRail.getAllByRole("heading", { name: new RegExp(label) }).length,
@@ -278,44 +288,29 @@ test("the rail has progress, grouped tickets, changes and ticket files, with no 
   expect(
     inRail.getAllByRole("button", { name: /Approve the release/ }).length,
   ).toBeGreaterThan(0);
-  const changes = await inRail.findByRole("heading", {
-    name: "Since you last looked",
-  });
-  const files = await inRail.findByRole("heading", { name: /Ticket files/ });
-  // The order is Progress, tickets, Since you last looked, Ticket files.
-  const order = [
-    inRail.getByText(/of 4 done/),
-    inRail.getByText("Needs you"),
-    changes,
-    files,
-  ];
-  order
-    .slice(1)
-    .forEach((node, index) =>
-      expect(
-        order[index]!.compareDocumentPosition(node) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy(),
-    );
-  expect(inRail.queryByRole("radiogroup")).toBeNull();
+  expect(inRail.queryByText(/of 4 done/)).toBeNull();
+  // What moved since the last look still follows the tickets.
+  await inRail.findByRole("heading", { name: "Since you last looked" });
+  expect(inRail.queryByRole("heading", { name: /Ticket files/ })).toBeNull();
+  expect(inRail.queryByRole("button", { name: /files for T-2/ })).toBeNull();
   expect(inRail.queryByRole("tab")).toBeNull();
 });
 
-test("the rail and the record column never mix: a Plan update and Plan file stay out of the rail, a ticket file out of the column", async () => {
+test("the Tickets page and the record column never mix: a Plan update and Plan file stay out of the tickets, a ticket file out of the column", async () => {
   stand.text = "Wave one merged · Plan deck";
   await openOverview();
   const inRail = within(rail());
-  await inRail.findByRole("heading", { name: /Ticket files/ });
-  await inRail.findByRole("button", { name: "Release checklist, PDF" });
+  await inRail.findByRole("heading", { name: /In review/ });
   expect(within(column()).getByText(/Wave one merged/)).toBeTruthy();
   expect(inRail.queryByText(/Wave one merged/)).toBeNull();
   expect(inRail.queryByText(/Plan deck/)).toBeNull();
+  expect(inRail.queryByText("Release checklist")).toBeNull();
   expect(within(column()).queryByText("Release checklist")).toBeNull();
-  // Member changes are in the rail only.
+  // Member changes are not in the column.
   expect(within(column()).queryByText(/Since you last looked/)).toBeNull();
 });
 
-test("choosing a ticket keeps only the tickets, as the navigator beside it, and Escape restores both panes", async () => {
+test("choosing a ticket keeps only the tickets, as the navigator beside it, and Escape restores the page", async () => {
   await openOverview();
   fireEvent.click(
     (
@@ -349,60 +344,38 @@ test("choosing a ticket keeps only the tickets, as the navigator beside it, and 
 
   fireEvent.keyDown(detail, { key: "Escape" });
   await waitFor(() => expect(handle.workspace!.selected).toBeNull());
-  await waitFor(() => expect(overview().dataset.layout).toBe("split"));
+  await waitFor(() => expect(overview().dataset.layout).toBe("single"));
   expect(screen.getByTestId("plan-record-column")).toBeTruthy();
 });
 
-test("below the stack width a Plan | Tickets switch shows one pane at a time, both kept mounted", async () => {
-  paneWidth = 700;
+test("the Plan | Tickets switch shows one pane at a time, both kept mounted", async () => {
   stand.unread = true;
-  render(
-    <TestReads>
-      <Harness />
-    </TestReads>,
-  );
-  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(1));
-  act(() => {
-    resize(700);
-    handle.workspace!.scope("all", "all", plan.id);
-    handle.workspace!.setPlanView("overview");
-  });
-  await waitFor(() => expect(overview().dataset.layout).toBe("narrow"));
-  expect(
-    document.querySelector(".plan-overview-switch-summary")?.textContent,
-  ).toBe("1 of 4 done");
+  await openOverview();
   const plans = screen.getByRole("radio", { name: /^Plan/ });
   const tickets = screen.getByRole("radio", { name: /^Tickets/ });
-  expect(plans.getAttribute("aria-checked")).toBe("true");
   // A Plan update newer than the last look lights the 6px dot on `Plan`.
   expect(within(plans).getByText(/new update/)).toBeTruthy();
   expect(within(tickets).queryByText(/new update/)).toBeNull();
-  expect(column().closest("[hidden]")).toBeNull();
-  expect(rail().hasAttribute("hidden")).toBe(true);
-  // The hidden pane is still mounted.
-  expect(within(rail()).queryByText("Needs you")).not.toBeNull();
-
-  fireEvent.click(tickets);
-  await waitFor(() => expect(rail().hasAttribute("hidden")).toBe(false));
+  expect(rail().hasAttribute("hidden")).toBe(false);
   expect(column().closest("[hidden]")).not.toBeNull();
+  // The hidden pane is still mounted.
+  expect(column()).toBeTruthy();
+
   fireEvent.click(plans);
   await waitFor(() => expect(rail().hasAttribute("hidden")).toBe(true));
+  expect(column().closest("[hidden]")).toBeNull();
+  expect(
+    within(column()).getByRole("heading", { name: "Launch", level: 1 }),
+  ).toBeTruthy();
+  fireEvent.click(tickets);
+  await waitFor(() => expect(rail().hasAttribute("hidden")).toBe(false));
+  expect(
+    within(rail()).queryByRole("heading", { name: /In review/ }),
+  ).not.toBeNull();
 });
 
-test("the narrow Plan segment has no dot when nothing is unread", async () => {
-  paneWidth = 700;
-  render(
-    <TestReads>
-      <Harness />
-    </TestReads>,
-  );
-  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(1));
-  act(() => {
-    resize(700);
-    handle.workspace!.scope("all", "all", plan.id);
-    handle.workspace!.setPlanView("overview");
-  });
-  await waitFor(() => expect(overview().dataset.layout).toBe("narrow"));
+test("the Plan segment has no dot when nothing is unread", async () => {
+  await openOverview();
   expect(
     within(screen.getByRole("radio", { name: /^Plan/ })).queryByText(
       /new update/,
@@ -414,14 +387,14 @@ test("an archived Plan keeps both panes, its title muted, and a loading Plan sho
   answer({ archived: true });
   await openOverview();
   expect(
-    within(column())
+    within(rail())
       .getByRole("heading", { name: "Launch" })
       .getAttribute("data-archived"),
   ).toBe("true");
   expect(within(rail()).queryByRole("status")).toBeNull();
 });
 
-test("while the Plan loads the rail shows a skeleton and the column its head", async () => {
+test("while the Plan loads the Tickets page shows its head and a skeleton", async () => {
   vi.useFakeTimers();
   try {
     const base = bridge.invoke.getMockImplementation()!;
@@ -444,21 +417,17 @@ test("while the Plan loads the rail shows a skeleton and the column its head", a
     act(() => handle.workspace!.setPlanView("overview"));
 
     act(() => void vi.advanceTimersByTime(299));
-    expect(screen.queryByRole("status", { name: "Loading Plan" })).toBeNull();
     expect(
       screen.queryByRole("status", { name: "Loading tickets" }),
     ).toBeNull();
 
     act(() => void vi.advanceTimersByTime(1));
-    const planLoading = screen.getByRole("status", { name: "Loading Plan" });
     expect(
       screen.getByRole("status", { name: "Loading tickets" }),
     ).toBeTruthy();
     expect(
-      [...planLoading.querySelectorAll('[data-slot="skeleton"]')].every((el) =>
-        el.hasAttribute("data-immediate"),
-      ),
-    ).toBe(true);
+      within(rail()).getByRole("heading", { name: "Launch", level: 1 }),
+    ).toBeTruthy();
   } finally {
     vi.useRealTimers();
   }

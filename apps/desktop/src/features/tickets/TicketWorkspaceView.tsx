@@ -101,8 +101,6 @@ const DETAIL_PANEL_STYLE = {
 const STACK_MIN_WIDTH = 880;
 /** The width that fits the list and two tickets (300 + 2 x 440); narrower, the list steps aside. */
 const BESIDE_THREE_MIN_WIDTH = 1180;
-/** The Plan Overview keeps its two columns down to a 1080px window's panel (a 326px rail leaves the record 480px). */
-const PLAN_SPLIT_MIN_WIDTH = 800;
 const BOARD_SPLIT: Layout = { list: 44, detail: 56 };
 const NOOP_SUBSCRIBE = () => () => {};
 const NULL_TAB_SNAPSHOT = () => null;
@@ -201,7 +199,6 @@ export function TicketWorkspaceView({
   // The content panel’s width, not the window’s: collapsing the sidebar gives it back.
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const roomForThree = !useNarrowPane(workspaceRef, BESIDE_THREE_MIN_WIDTH);
-  const overviewNarrow = useNarrowPane(planMainRef, PLAN_SPLIT_MIN_WIDTH);
   // Overview and Flow are scoped to one visit. List and Board use the layout
   // the Plan was given, else the shared preference.
   const planScope = workspace.trash ? "" : workspace.navigation.plan;
@@ -840,7 +837,8 @@ export function TicketWorkspaceView({
     canvasWidth: planLayoutWidth,
     tabsPanelOpen: planTabsPanelOpen,
     panelWidth: planPanelWidth,
-    defaultOpen: false,
+    // Design v4: the Plan boards show Details open, once the width is known.
+    defaultOpen: planLayoutWidth > 0,
     enabled: planMainObjectActive,
     ownerKey: planOwnerKey,
   });
@@ -1257,7 +1255,6 @@ export function TicketWorkspaceView({
                             }
                             onActivitySeen={reportPlanActivity}
                             header={besideList ? planHeader : null}
-                            narrow={overviewNarrow}
                             onScroll={workspace.rememberOverview}
                             selected={selected ?? activePlanTicketRef}
                             onOpen={(reference, trigger, options) => {
@@ -1471,6 +1468,8 @@ export function TicketWorkspaceView({
                 plan={scopedPlan}
                 view={planState.view}
                 onNavigate={closePlanDetails}
+                onOpenFile={openPlanAttachmentInTabs}
+                onOpenTicket={openTicketFromPlan}
               />
             </MainObjectDetailsPopover>
           )}
@@ -1486,7 +1485,12 @@ export function TicketWorkspaceView({
             aria-label="Plan details"
           >
             <div className="main-details-header">Details</div>
-            <PlanDetailsSidebar plan={scopedPlan} view={planState.view} />
+            <PlanDetailsSidebar
+              plan={scopedPlan}
+              view={planState.view}
+              onOpenFile={openPlanAttachmentInTabs}
+              onOpenTicket={openTicketFromPlan}
+            />
           </aside>
         )}
       {planMainObjectActive && scopedPlan && planTabStore && (

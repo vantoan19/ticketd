@@ -7,7 +7,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Pencil } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -33,10 +34,10 @@ import "./plan-overview-split.css";
 type NarrowPane = "plan" | "tickets";
 
 /**
- * The Plan Overview, a Dual-Column Split: the Plan's own record on the left,
- * the member tickets on the right. Beside an open ticket (`header` given) only
- * the tickets stay, as the navigator. Narrower than the workspace's stack
- * width, a `Plan | Tickets` switch shows one at a time; both stay mounted.
+ * The Plan Overview (Design v4 plan boards): one column under a `Plan |
+ * Tickets` switch with Add tickets beside it. Tickets, grouped by status, is
+ * what opens; Plan is the Plan's own record. Both stay mounted. Beside an open
+ * ticket (`header` given) only the tickets stay, as the navigator.
  */
 export function PlanOverview({
   plan,
@@ -69,7 +70,10 @@ export function PlanOverview({
   onActivitySeen: ReportPlanActivity;
   /** The Plan's compact header, when a ticket is open beside this pane. */
   header?: ReactNode;
-  /** The workspace is too narrow for two columns. */
+  /**
+   * Shown in a Tabs panel tab (Design v4 `inTab`): the Plan record is chosen
+   * first and the switch carries the "3 of 8 done" summary, not Add tickets.
+   */
   narrow?: boolean;
   /** How far the Overview is scrolled, as it changes. */
   onScroll?: (top: number) => void;
@@ -78,12 +82,12 @@ export function PlanOverview({
   const waitingPlan = useWaitingDelay(!view && !loadError, plan.id);
   const titleId = useId();
   const beside = Boolean(header);
-  const layout = beside ? "navigator" : narrow ? "narrow" : "split";
-  const [pane, setPane] = useState<NarrowPane>("plan");
+  const layout = beside ? "navigator" : "single";
+  const [pane, setPane] = useState<NarrowPane>(narrow ? "plan" : "tickets");
   const [unread, setUnread] = useState(false);
   const shown = useVisible() && activityVisible;
-  const planShown = !narrow || pane === "plan";
-  const ticketsShown = beside || !narrow || pane === "tickets";
+  const planShown = !beside && pane === "plan";
+  const ticketsShown = beside || pane === "tickets";
   // Start the record and Activity feed in the same tick as the Plan view so
   // the column has no multi-round waterfall while `show_plan` settles.
   const { record: preloadedRecord } = usePlanRecord(plan.id, !beside);
@@ -111,6 +115,7 @@ export function PlanOverview({
     return () => observer.disconnect();
   }, [beside]);
   const current = view?.plan.id === plan.id ? view.plan : plan;
+  // The title leads both panes; only the first carries the page's heading id.
   const doneCount = view?.counts.done ?? 0;
   const totalCount = view
     ? view.counts.done +
@@ -118,10 +123,10 @@ export function PlanOverview({
       view.counts.in_review +
       view.counts.in_progress
     : 0;
-  const head = (
+  const head = (id?: string) => (
     <header className="plan-overview-head">
       <h1
-        id={titleId}
+        {...(id && { id })}
         className="ui-section-title plan-overview-title"
         data-archived={current.archived || undefined}
         tabIndex={-1}
@@ -135,12 +140,54 @@ export function PlanOverview({
     view && view.members.length > 0 ? (
       <PlanOverviewWrapUp view={view} plans={plans} state={state} />
     ) : null;
+  // Design v4: the switch scrolls with the page, so each pane carries one.
+  const switchRow = (
+    <div className="plan-overview-switch">
+      <SegmentedControl<NarrowPane>
+        aria-label="Show"
+        variant="section"
+        value={pane}
+        onValueChange={setPane}
+        options={[
+          {
+            value: "plan",
+            label: "Plan",
+            ...(unread && { unread: "new update" }),
+          },
+          {
+            value: "tickets",
+            label: "Tickets",
+          },
+        ]}
+      />
+      {narrow && view ? (
+        <span className="plan-overview-switch-summary">
+          {doneCount} of {totalCount} done
+        </span>
+      ) : (
+        // An empty Plan's empty state already offers Add tickets.
+        !current.archived &&
+        !(view && view.members.length === 0) && (
+          <Button
+            variant="outline"
+            size="compact"
+            disabled={state.pending}
+            onClick={() => state.setAdding(true)}
+          >
+            <Plus aria-hidden="true" />
+            Add tickets
+          </Button>
+        )
+      )}
+    </div>
+  );
   const remember = (event: { currentTarget: HTMLElement }) =>
     onScroll?.(event.currentTarget.scrollTop);
   return (
     <section
       className="plan-overview"
       data-layout={layout}
+      data-compact={narrow || undefined}
       {...(beside
         ? { "aria-label": current.name }
         : { "aria-labelledby": titleId })}
@@ -149,55 +196,34 @@ export function PlanOverview({
     >
       {header}
       <StatusLineRegion host={paneRef}>
-        {layout === "narrow" && (
-          <div className="plan-overview-switch">
-            <SegmentedControl<NarrowPane>
-              aria-label="Show"
-              value={pane}
-              onValueChange={setPane}
-              options={[
-                {
-                  value: "plan",
-                  label: "Plan",
-                  ...(unread && { unread: "new update" }),
-                },
-                {
-                  value: "tickets",
-                  label: "Tickets",
-                  ...(view && { count: view.members.length }),
-                },
-              ]}
-            />
-            {view && totalCount > 0 && (
-              <span className="plan-overview-switch-summary">
-                {doneCount} of {totalCount} done
-              </span>
-            )}
-          </div>
-        )}
         <div className="plan-overview-split" data-layout={layout}>
           {!beside && (
             <div
-              className="plan-overview-record plan-overview-scroll"
+              className={
+                planShown
+                  ? "plan-overview-record plan-overview-scroll"
+                  : "plan-overview-record"
+              }
               ref={scrollRef}
               hidden={!planShown}
               onScroll={remember}
             >
               <div className="plan-overview-column">
+                {switchRow}
                 {view ? (
                   <PlanRecordColumn
                     view={view}
                     state={state}
-                    head={head}
-                    wrapUp={wrapUp}
+                    head={planShown ? head(titleId) : null}
+                    wrapUp={narrow ? wrapUp : null}
                     visible={shown && planShown}
                     shortcutsActive={shown && planShown && selected === null}
                     onUnreadChange={setUnread}
                   />
                 ) : (
                   <>
-                    {head}
-                    {loadError ? (
+                    {planShown ? head(titleId) : null}
+                    {!planShown ? null : loadError ? (
                       <FailureState failure={loadError} onRetry={reload} />
                     ) : (
                       <WaitingGate when={waitingPlan}>
@@ -222,15 +248,17 @@ export function PlanOverview({
             aria-label="Plan tickets"
           >
             <div
+              // The scroller whose position is remembered is the one on show.
               className={
-                beside
+                beside || !planShown
                   ? "plan-overview-rail-scroll plan-overview-scroll"
                   : "plan-overview-rail-scroll"
               }
               ref={beside ? scrollRef : undefined}
-              onScroll={beside ? remember : undefined}
+              onScroll={beside || !planShown ? remember : undefined}
             >
               <div className="plan-overview-rail-column">
+                {!beside && switchRow}
                 <PlanTicketsRail
                   plan={plan}
                   state={state}
@@ -242,6 +270,9 @@ export function PlanOverview({
                   activityVisible={shown && ticketsShown}
                   onActivitySeen={onActivitySeen}
                   failureHere={beside || !planShown}
+                  head={beside || planShown ? null : head(titleId)}
+                  page={!beside}
+                  lead={beside || narrow ? null : wrapUp}
                 />
               </div>
             </div>
