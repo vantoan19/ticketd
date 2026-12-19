@@ -1,7 +1,8 @@
 use std::{
     fs::{self, File},
-    io::{BufReader, Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use serde::Serialize;
@@ -101,17 +102,12 @@ pub struct AttachmentHtmlSession {
     locator: String,
     quarantined: bool,
     workspace_generation: String,
+    revoked: AtomicBool,
 }
 
 impl AttachmentHtmlSession {
     pub fn read(&self, workspace: &Workspace, path: &str) -> Result<AttachmentHtmlEntry, Error> {
-        if crate::chats::journal::workspace_generation(&workspace.connection)?
-            != self.workspace_generation
-        {
-            return Err(Error::Attachment(
-                "The Workspace changed. Reopen this HTML preview.".into(),
-            ));
-        }
+        self.check_workspace(workspace)?;
         let Some(bundle) = &self.bundle else {
             return workspace.attachment_html_entry(&self.workspace, &self.target, path);
         };
@@ -120,21 +116,73 @@ impl AttachmentHtmlSession {
         let (snapshot_path, file) = open_snapshot(&workspace.connection, &attachment)
             .map_err(|failure| Error::Attachment(failure.message))?;
         let entry = bundle.read(&snapshot_path, &file, path)?;
-        // Recheck availability and the target pointer after decoding. The first
-        // read already ran any recovery needed for the current Attachment.
-        let latest = match self.target.split_once('~') {
-            Some((id, revision)) => workspace.revision_snapshot(id, revision)?,
-            None => crate::attachments::read_attachment(&workspace.connection, &self.target)?,
-        };
-        self.check_target(&latest)?;
+        // The first read already ran any recovery needed for the current Attachment.
+        self.check_target(&self.current_target(workspace)?)?;
         Ok(entry)
     }
 
+    pub fn is_bundle(&self) -> bool {
+        self.bundle.is_some()
+    }
+
+    /// Serialize a nonblocking ZIP response write with target changes. The caller
+    /// keeps its Workspace guard until this returns to fence Workspace replacement.
+    /// Never wait for a socket while holding the SQLite writer lock.
+    pub fn with_bundle_delivery<T>(
+        &self,
+        workspace: &Workspace,
+        write_ready: impl FnOnce() -> T,
+    ) -> Result<T, Error> {
+        let Some(bundle) = &self.bundle else {
+            return Err(Error::Attachment(CHANGED_ZIP.into()));
+        };
+        let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
+        self.check_workspace(workspace)?;
+        let attachment = self.current_target(workspace)?;
+        self.check_target(&attachment)?;
+        let (path, file) = open_retained_snapshot(&workspace.connection, &attachment)
+            .map_err(|failure| Error::Attachment(failure.message))?;
+        bundle.check(&path, &file)?;
+        Ok(write_ready())
+    }
+
+    fn check_workspace(&self, workspace: &Workspace) -> Result<(), Error> {
+        if self.revoked.load(Ordering::Acquire) {
+            return Err(Error::Attachment(CHANGED_ZIP.into()));
+        }
+        if crate::chats::journal::workspace_generation(&workspace.connection)?
+            != self.workspace_generation
+            || workspace.attachment_workspace_id()? != self.workspace
+        {
+            if self.bundle.is_some() {
+                self.revoked.store(true, Ordering::Release);
+            }
+            return Err(Error::Attachment(
+                "The Workspace changed. Reopen this HTML preview.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn current_target(&self, workspace: &Workspace) -> Result<Attachment, Error> {
+        crate::read_scope::run(&workspace.connection, |connection| {
+            match self.target.split_once('~') {
+                Some((id, revision)) => {
+                    crate::attachment_revisions::read_revision_snapshot(connection, id, revision)
+                }
+                None => crate::attachments::read_attachment(connection, &self.target),
+            }
+        })
+    }
+
     fn check_target(&self, attachment: &Attachment) -> Result<(), Error> {
-        if attachment.locator != self.locator
+        if self.revoked.load(Ordering::Acquire)
+            || attachment.kind != AttachmentKind::LocalSnapshot
+            || attachment.locator != self.locator
             || attachment.quarantined != self.quarantined
             || attachment.purge_state != crate::AttachmentPurgeState::Retained
         {
+            self.revoked.store(true, Ordering::Release);
             return Err(Error::Attachment(CHANGED_ZIP.into()));
         }
         Ok(())
@@ -447,6 +495,7 @@ impl Workspace {
                 bundle,
                 locator: preview.attachment.locator,
                 quarantined: preview.attachment.quarantined,
+                revoked: AtomicBool::new(false),
                 workspace_generation: crate::chats::journal::workspace_generation(
                     &self.connection,
                 )?,
@@ -530,14 +579,7 @@ impl Workspace {
         if is_zip_name(&attachment.original_filename) {
             let (_, file) = open_snapshot(&self.connection, &attachment)
                 .map_err(|failure| Error::Attachment(failure.message))?;
-            let bundle =
-                ZipBundle::inspect(&file).map_err(|failure| Error::Attachment(failure.message))?;
-            if !bundle.has_pages() {
-                return Err(Error::Attachment(
-                    "This ZIP archive has no HTML pages to preview.".into(),
-                ));
-            }
-            return bundle.read(path, BufReader::new(&file));
+            return ZipBundle::checked_entry(&file, path);
         }
         if path != HTML_PREVIEW_ENTRY {
             return Err(Error::Attachment(
@@ -1183,6 +1225,13 @@ pub(crate) fn open_snapshot(
         ));
     }
 
+    open_retained_snapshot(connection, attachment)
+}
+
+fn open_retained_snapshot(
+    connection: &rusqlite::Connection,
+    attachment: &Attachment,
+) -> Result<(PathBuf, File), SnapshotFailure> {
     retained_snapshot(connection, attachment, |path| {
         let file = File::open(path).map_err(snapshot_io)?;
         verify_snapshot_size(&file.metadata().map_err(snapshot_io)?, attachment)?;
