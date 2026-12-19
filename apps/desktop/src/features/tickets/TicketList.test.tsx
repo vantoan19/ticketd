@@ -13,6 +13,7 @@ import { TicketList } from "./TicketList";
 import type { RowScope } from "./ticket-row";
 import type { ChangeSignal } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import {
@@ -260,8 +261,8 @@ test.each([
         changes_requested_until: [],
       },
     ];
-    const staleRead = Promise.withResolvers<typeof privateFlag>();
-    const restoredRead = Promise.withResolvers<typeof privateFlag>();
+    const staleRead = deferred<typeof privateFlag>();
+    const restoredRead = deferred<typeof privateFlag>();
     const readAttention = vi
       .fn(() => restoredRead.promise)
       .mockResolvedValueOnce(privateFlag)
