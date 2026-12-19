@@ -85,7 +85,10 @@ import { AttachmentLibraryMenu } from "./AttachmentLibraryMenu";
 import { AttachmentPreview, AttachmentPreviewPane } from "./AttachmentPreview";
 import { AttachmentListRows } from "./AttachmentListRows";
 import {
+  attachmentEntryAvailabilityIds,
+  localAttachmentIds,
   attachmentEntryIds,
+  attachmentStackIds,
   type AttachmentListEntry,
   type AttachmentStack,
 } from "./attachment-list-entries";
@@ -234,12 +237,14 @@ function Library({
       source: stack.source,
       navigatorFilters: filtersKey,
       ...((tagFilter || fileType !== "all" || searching) && {
-        ids: stack.files.map(({ attachment }) => attachment.id),
+        ids: attachmentStackIds(stack),
       }),
     };
   }
   function selectStack(stack: AttachmentStack) {
-    const anchor = stack.files[0]?.attachment.id;
+    const anchor = stack.compact
+      ? stack.compact.members[0]?.id
+      : stack.files[0]?.attachment.id;
     if (anchor)
       setSelection({
         kind: "sheet",
@@ -449,20 +454,37 @@ function Library({
     fileType,
     tagFilter,
     groupedByTag,
+    Boolean(openedContactSet || sheet),
   );
-  const countRead = useFileTypeCounts(
-    quarantined,
-    readNavigator,
-    holdLiveChanges,
-    tagFilter,
-  );
-  const counts = countRead.value ?? null;
   const browse = useBrowseFiles(
     { fileType, sort, quarantined, tagFilter },
     showBrowse && readNavigator,
     holdLiveChanges,
-    countRead.current ? counts?.[fileType] : undefined,
   );
+  const relatedCounts = showCurrent ? current.work?.counts : browse.counts;
+  const countsAreCurrent = showCurrent ? current.isCurrent : browse.current;
+  const latestCounts =
+    !searching && countsAreCurrent && relatedCounts && "Ok" in relatedCounts
+      ? relatedCounts.Ok
+      : undefined;
+  const countRead = useFileTypeCounts(
+    quarantined,
+    searching && readNavigator,
+    holdLiveChanges,
+    tagFilter,
+    latestCounts,
+  );
+  const counts = latestCounts ?? countRead.value ?? null;
+  const countFailure = searching
+    ? countRead.failure
+    : relatedCounts && "Err" in relatedCounts
+      ? describeFailure(relatedCounts.Err, "load file type counts")
+      : null;
+  const retryCounts = searching
+    ? countRead.retry
+    : showCurrent
+      ? current.retry
+      : browse.retry;
   // Remember how many browse pages are loaded, and reload them on return if
   // the shared read cache evicted earlier pages before scroll restores.
   useEffect(() => {
@@ -529,7 +551,7 @@ function Library({
     () => (matches ? applyAttachmentOpens(matches.names, openedHere) : []),
     [matches, openedHere],
   );
-  const searchEntries = useMemo<AttachmentStack[]>(
+  const searchEntries = useMemo(
     () =>
       matches?.homes.map(({ source, files }) => ({
         id: `stack:search:${source.kind}:${source.id}`,
@@ -573,7 +595,7 @@ function Library({
   const currentStack = followsStack
     ? navigatorEntries.find(
         (entry): entry is AttachmentStack =>
-          "files" in entry && entry.id === selection?.stackId,
+          "id" in entry && entry.id === selection?.stackId,
       )
     : undefined;
   const missingStack = followsStack && !currentStack;
@@ -581,7 +603,7 @@ function Library({
     currentStack && openedContactSet
       ? {
           ...openedContactSet,
-          ids: currentStack.files.map(({ attachment }) => attachment.id),
+          ids: attachmentStackIds(currentStack),
         }
       : openedContactSet;
   const sheetSet = useAttachmentContactSheet(
@@ -611,8 +633,7 @@ function Library({
     if (!sheet) return;
     const stack = navigatorEntries.find(
       (entry): entry is AttachmentStack =>
-        "files" in entry &&
-        entry.files.some(({ attachment }) => attachment.id === file.id),
+        "id" in entry && attachmentStackIds(entry).includes(file.id),
     );
     const stackId = stack?.id ?? sheet.stackId;
     if (stackId) current.folds.setOpen(stackId, true);
@@ -658,7 +679,12 @@ function Library({
     readNavigator &&
       (groupedByTag ||
         Boolean(tagFilter) ||
-        visibleFiles.some((row) => Boolean(row.tags?.length))),
+        visibleFiles.some((row) => Boolean(row.tags?.length)) ||
+        (showCurrent &&
+          current.groups.some(
+            ({ open, stacks }) =>
+              open && stacks.some(({ has_tags }) => has_tags),
+          ))),
   );
   const tagSections = groupedByTag
     ? groupLibraryRows(
@@ -698,15 +724,36 @@ function Library({
   // pending home read resolves for the file that opened it.
   if (viewer && !viewer.files && previewSet && selected?.id === viewer.file.id)
     setViewer({ ...viewer, files: browseFilesFor(viewer.file) });
-  const availability = useAvailability(
-    visibleFiles
-      .filter(({ attachment }) => attachment.kind === "local_snapshot")
-      .map(({ attachment }) => attachment.id),
-  );
+  let availabilityIds: string[];
+  if (tagOccurrences) {
+    availabilityIds = localAttachmentIds(tagOccurrences.map(({ row }) => row));
+  } else if (showCurrent) {
+    availabilityIds = attachmentEntryAvailabilityIds(
+      [
+        ...current.groups.flatMap(({ open, entries }) => (open ? entries : [])),
+        ...(current.finished.open ? current.finishedEntries : []),
+        ...(current.unused.open ? current.unused.rows : []),
+      ],
+      current.folds.isOpen,
+    );
+  } else if (showRecent && sort === "added") {
+    availabilityIds = attachmentEntryAvailabilityIds(
+      recentGroups.flatMap(({ entries }) => entries),
+      current.folds.isOpen,
+    );
+  } else if (searching && matches) {
+    availabilityIds = attachmentEntryAvailabilityIds(
+      [...searchNames, ...searchWorkEntries],
+      searchFolds.isOpen,
+    );
+  } else {
+    availabilityIds = localAttachmentIds(visibleFiles);
+  }
+  const availability = useAvailability(availabilityIds, listShown);
   const isThumbnailAvailable = (id: string) => {
     const state = availability.of(id)?.state;
     return (
-      availability.known &&
+      availability.knownFor(id) &&
       state !== "not_downloaded" &&
       state !== "downloading"
     );
@@ -730,13 +777,25 @@ function Library({
               searchFolds.isOpen,
             )
           : visibleFiles.map(({ attachment }) => attachment.id);
+  const selectedRow = selected?.id;
+  const stackFallback =
+    chosenFile?.stackId ??
+    sheet?.stackId ??
+    (selectedRow && !visibleIds.includes(selectedRow)
+      ? navigatorEntries.find(
+          (entry): entry is AttachmentStack =>
+            "id" in entry && attachmentStackIds(entry).includes(selectedRow),
+        )?.id
+      : undefined);
   const roving = useGroupedListFocus(
     list,
     visibleIds,
     "attachments-move",
     tagOccurrences
       ? tagOccurrences.find(({ row }) => row.attachment.id === selected?.id)?.id
-      : (selected?.id ?? sheet?.stackId),
+      : selectedRow && visibleIds.includes(selectedRow)
+        ? selectedRow
+        : stackFallback,
   );
   function restore(file: Attachment) {
     void attachments
@@ -995,7 +1054,7 @@ function Library({
         {...(occurrenceId && { occurrenceId })}
         homeInSet={homeInSet}
         availability={availability.of(file.id)}
-        availabilityKnown={availability.known}
+        availabilityKnown={availability.knownFor(file.id)}
         open={selected?.id === file.id}
         roving={roving.item(occurrenceId ?? file.id)}
         onOpen={() => selectFile(file, false, from)}
@@ -1075,6 +1134,10 @@ function Library({
               isThumbnailAvailable={isThumbnailAvailable}
               onSelectStack={selectStack}
               selectedStackId={sheet?.stackId}
+              openedHere={openedHere}
+              defer={holdLiveChanges}
+              onStackSettled={restoreListScroll}
+              onStackMembers={current.onStackMembers}
             />
           )}
           onCleanup={() => setCleanup(true)}
@@ -1225,12 +1288,13 @@ function Library({
   // browser clamps a higher one, and the clamped position would then be saved
   // over it. Until then (or the last page is in) the saved offset stays.
   const moreRows = showCurrent ? false : showBrowse ? browse.more > 0 : more;
-  useLayoutEffect(() => {
+  function restoreListScroll() {
     const scroller = list.current;
     if (scrollRestored.current || !listShown || !scopeKnown || !scroller)
       return;
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    if (moreRows && max < scrolled.current) return;
+    const waitingForRows = scroller.querySelector("[data-loading-file-rows]");
+    if ((moreRows || waitingForRows) && max < scrolled.current) return;
     scrollRestored.current = true;
     const target = scrolled.current;
     restoringScroll.current = true;
@@ -1244,12 +1308,13 @@ function Library({
       !sawRestoreScroll.current && scroller.scrollTop !== target
         ? scroller.scrollTop
         : null;
-  });
+  }
+  useLayoutEffect(restoreListScroll);
   const resultCount =
     showCurrent && current.work
       ? current.work.current + current.finishedCount + current.unusedCount
-      : showBrowse && countRead.current
-        ? counts?.[fileType]
+      : showBrowse
+        ? latestCounts?.[fileType]
         : searchTotal;
   if (tagSections && scopeKnown) {
     const total = resultCount ?? tagSections.total;
@@ -1453,10 +1518,10 @@ function Library({
               });
           }}
         >
-          {countRead.failure && (
+          {countFailure && (
             <FailureAlert
-              failure={countRead.failure}
-              onRetry={countRead.retry}
+              failure={countFailure}
+              onRetry={retryCounts}
               size="compact"
             />
           )}

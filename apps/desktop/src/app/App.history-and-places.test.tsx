@@ -34,7 +34,11 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { planFlowFixture } from "@/test/plan-work-fixture";
 import {
   altBack,
@@ -387,7 +391,7 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
     added_at: "2026-11-14T10:46:00Z",
   };
   let deleted = false;
-  bridge.invoke.mockImplementation((command: string, args?: object) => {
+  mockFileViewReads((command: string, args?: object) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
     if (command === "attachment_preview") {
@@ -403,7 +407,7 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
       };
     }
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
   await user.click(await screen.findByRole("radio", { name: "Recent" }));
@@ -1193,7 +1197,7 @@ test("a link to a ticket that no longer exists shows its error with the way back
     locator: "fixture/linked",
     added_at: "2026-11-14T10:46:00Z",
   };
-  bridge.invoke.mockImplementation((command: string, args?: object) => {
+  mockFileViewReads((command: string, args?: object) => {
     if (command === "find_tickets") return [bulkTicket(1)];
     if (command === "show_ticket") {
       if ((args as { reference: string }).reference === "T-KQ9")
@@ -1225,7 +1229,7 @@ test("a link to a ticket that no longer exists shows its error with the way back
         },
       };
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
   await user.click(await screen.findByRole("radio", { name: "Recent" }));

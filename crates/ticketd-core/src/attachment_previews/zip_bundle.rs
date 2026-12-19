@@ -1,18 +1,20 @@
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{BufReader, Read},
+    io::{BufReader, Read, Seek},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use zip::{
     ZipReadOptions,
-    read::{ArchiveOffset, Config, ZipFileEntry},
+    read::{ArchiveOffset, Config, OwnedZipFileEntry},
     unstable::read::ZipIterable,
 };
 
 use super::{
     AttachmentHtmlBundle, AttachmentHtmlEntry, HTML_MEDIA_TYPE, PreviewStatus, SnapshotFailure,
-    is_html_name,
+    is_html_name, snapshot_stamp::SnapshotStamp,
 };
 use crate::Error;
 
@@ -23,27 +25,102 @@ const ZIP_ENTRIES: usize = 2_000;
 // request line framing, and ordinary WebView headers.
 const ZIP_ENCODED_PATH_BYTES: usize = 4 * 1024;
 const BAD_ZIP: &str = "This ZIP archive is damaged or uses an unsupported format.";
+pub(super) const CHANGED_ZIP: &str = "This ZIP archive changed. Reopen its HTML preview.";
 const UNSAFE_ZIP: &str = "This ZIP archive contains an unsafe or ambiguous path.";
 
 pub(super) struct ZipBundle {
-    archive: ZipIterable<BufReader<File>>,
-    files: BTreeMap<String, ZipFileEntry<'static>>,
+    files: BTreeMap<String, OwnedZipFileEntry>,
+}
+
+pub(super) struct LiveZipBundle {
+    path: PathBuf,
+    stamp: SnapshotStamp,
+    directory: ZipBundle,
+    revoked: AtomicBool,
+}
+
+impl LiveZipBundle {
+    pub(super) fn inspect(
+        path: PathBuf,
+        file: &File,
+    ) -> Result<(Self, Option<AttachmentHtmlBundle>), SnapshotFailure> {
+        let stamp = SnapshotStamp::pin(&path, file).map_err(super::snapshot_io)?;
+        let directory = ZipBundle::inspect(file)?;
+        if !stamp.matches(file).map_err(super::snapshot_io)? {
+            return Err(SnapshotFailure::new(
+                PreviewStatus::Unavailable,
+                CHANGED_ZIP,
+            ));
+        }
+        let pages = directory.preview();
+        Ok((
+            Self {
+                path,
+                stamp,
+                directory,
+                revoked: AtomicBool::new(false),
+            },
+            pages,
+        ))
+    }
+
+    pub(super) fn check(&self, snapshot_path: &Path, file: &File) -> Result<(), Error> {
+        if self.revoked.load(Ordering::Acquire)
+            || snapshot_path != self.path
+            || !self.stamp.matches(file)?
+        {
+            self.revoked.store(true, Ordering::Release);
+            return Err(Error::Attachment(CHANGED_ZIP.into()));
+        }
+        Ok(())
+    }
+
+    pub(super) fn read(
+        &self,
+        snapshot_path: &Path,
+        file: &File,
+        path: &str,
+    ) -> Result<AttachmentHtmlEntry, Error> {
+        self.check(snapshot_path, file)?;
+        let entry = self.directory.read(path, BufReader::new(file))?;
+        self.check(snapshot_path, file)?;
+        Ok(entry)
+    }
+}
+
+fn checked_archive_size(file: &File) -> Result<u64, SnapshotFailure> {
+    let size = file.metadata().map_err(super::snapshot_io)?.len();
+    if size > ZIP_SNAPSHOT_BYTES {
+        return Err(SnapshotFailure::new(
+            PreviewStatus::TooLarge,
+            "This ZIP archive exceeds the 50 MiB compressed preview limit.",
+        ));
+    }
+    Ok(size)
 }
 
 impl ZipBundle {
-    pub(super) fn inspect(file: File) -> Result<Self, SnapshotFailure> {
-        let size = file.metadata().map_err(super::snapshot_io)?.len();
-        if size > ZIP_SNAPSHOT_BYTES {
-            return Err(SnapshotFailure::new(
-                PreviewStatus::TooLarge,
-                "This ZIP archive exceeds the 50 MiB compressed preview limit.",
+    pub(super) fn checked_entry(file: &File, path: &str) -> Result<AttachmentHtmlEntry, Error> {
+        let directory =
+            Self::inspect(file).map_err(|failure| Error::Attachment(failure.message))?;
+        if !directory.has_pages() {
+            return Err(Error::Attachment(
+                "This ZIP archive has no HTML pages to preview.".into(),
             ));
         }
+        directory.read(path, BufReader::new(file))
+    }
+
+    pub(super) fn inspect(file: &File) -> Result<Self, SnapshotFailure> {
+        Self::inspect_reader(checked_archive_size(file)?, BufReader::new(file))
+    }
+
+    fn inspect_reader(size: u64, reader: impl Read + Seek) -> Result<Self, SnapshotFailure> {
         // Read entries individually so the count is checked before allocating an index.
         let config = Config {
             archive_offset: ArchiveOffset::Known(0),
         };
-        let mut archive = ZipIterable::try_new(BufReader::new(file), config)
+        let mut archive = ZipIterable::try_new(reader, config)
             .map_err(|_| invalid_zip(BAD_ZIP))?
             .enforce_header_consistency(true);
         if archive.len() > ZIP_ENTRIES {
@@ -85,7 +162,10 @@ impl ZipBundle {
             {
                 continue;
             }
-            if entries.insert(path, entry).is_some() {
+            if entries
+                .insert(path, OwnedZipFileEntry::from(entry))
+                .is_some()
+            {
                 return Err(invalid_zip(UNSAFE_ZIP));
             }
         }
@@ -109,10 +189,11 @@ impl ZipBundle {
                 "This ZIP archive contains a file whose path is too long to preview.",
             ));
         }
-        Ok(Self {
-            archive,
-            files: entries,
-        })
+        Ok(Self { files: entries })
+    }
+
+    pub(super) fn has_pages(&self) -> bool {
+        self.files.keys().any(|path| is_page(path))
     }
 
     pub(super) fn preview(&self) -> Option<AttachmentHtmlBundle> {
@@ -133,21 +214,20 @@ impl ZipBundle {
         })
     }
 
-    pub(super) fn read(mut self, path: &str) -> Result<AttachmentHtmlEntry, Error> {
-        if !self.files.keys().any(|path| is_page(path)) {
-            return Err(Error::Attachment(
-                "This ZIP archive has no HTML pages to preview.".into(),
-            ));
-        }
+    pub(super) fn read(
+        &self,
+        path: &str,
+        mut reader: impl Read + Seek,
+    ) -> Result<AttachmentHtmlEntry, Error> {
         let entry = self
             .files
-            .remove(path)
+            .get(path)
             .ok_or_else(|| Error::Attachment("This HTML preview has no such entry.".into()))?;
         let size = entry.size();
         let corrupt = |_| Error::Attachment(BAD_ZIP.into());
-        let reader = self.archive.files().map_err(corrupt)?.reader_mut();
         let entry = entry
-            .with_reader(reader, ZipReadOptions::default())
+            .as_ref()
+            .with_reader(&mut reader, ZipReadOptions::default())
             .map_err(corrupt)?;
         let mut bytes = Vec::new();
         // The sum of the declared sizes was bounded during inspection. Reject
@@ -167,6 +247,8 @@ impl ZipBundle {
     }
 }
 
+// Managed writes publish new immutable payloads. The change time also catches
+// in-place edits to a payload even when its size and modified time match.
 fn encoded_path_bytes(path: &str) -> usize {
     // Use the URI unreserved set and separators to bound both the initial
     // native URL and the viewer's per-segment encoding of other pages.

@@ -10,7 +10,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
-import { bridgeDefault } from "@/test/bridge-defaults";
+import { bridgeDefault, mockFileViewReads } from "@/test/bridge-defaults";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
@@ -191,7 +191,7 @@ test.each([
     const browseRow = fileRow("trace", "Trace log", null);
     const file = { ...browseRow.attachment, quarantined: true };
     const flatRead = vi.fn();
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
+    mockFileViewReads(async (command, args) => {
       if (command === "attachment_browse_counts")
         return {
           all: 1,

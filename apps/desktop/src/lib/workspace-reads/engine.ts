@@ -69,7 +69,10 @@ export type Reads = {
   prime(returned: Returned): void;
 };
 
-export function createReads(signal: ChangeSignal, moved: () => void): Reads {
+export function createReads(
+  signal: ChangeSignal,
+  moved: (replaced?: boolean) => void,
+): Reads {
   const client = new QueryClient({
     defaultOptions: {
       queries: {
@@ -211,6 +214,7 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
   // started after the last `supersede` is reused rather than restarted. A page
   // that was being added is read once the loaded ones are back (`readWanted`).
   const deferred = (query: Query) =>
+    query.state.data !== undefined &&
     shown(query) &&
     !query.observers.some(
       ({ options }) => options.meta?.visible && !options.meta.defer,
@@ -356,7 +360,7 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
       // Resetting drops every value (and the late answer of a call in flight)
       // and reads again what is visible.
       const settled = client.resetQueries();
-      moved();
+      moved(true);
       await settled.catch(() => {});
     },
   };

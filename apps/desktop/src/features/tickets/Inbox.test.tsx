@@ -94,6 +94,7 @@ vi.mock("@tauri-apps/api/core", () => ({
         timestamp: hours(0),
       }));
     if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
     if (command === "record_attachment_open") return hours(0);
     if (command === "attachment_preview")
       return {

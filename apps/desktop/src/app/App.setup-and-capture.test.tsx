@@ -39,7 +39,11 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 import {
   bridge,
@@ -2491,7 +2495,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
     locator: "kept",
     added_at: doc.created_at,
   };
-  bridge.invoke.mockImplementation((command: string, args) => {
+  mockFileViewReads((command: string, args) => {
     if (command === "recent_documents")
       return [{ id: doc.id, heading: doc.title }];
     if (command === "open_document" || command === "show_document") return doc;
@@ -2505,7 +2509,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Documents" }));
   await user.click(await screen.findByRole("button", { name: doc.title }));
@@ -2662,7 +2666,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
     added_at: "2026-11-16T00:00:00Z",
   };
   let fail = true;
-  bridge.invoke.mockImplementation((command: string, args) => {
+  mockFileViewReads((command: string, args) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
     if (command === "attachment_preview")
@@ -2684,7 +2688,7 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
       return file;
     }
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
   await user.click(await screen.findByRole("radio", { name: "Recent" }));

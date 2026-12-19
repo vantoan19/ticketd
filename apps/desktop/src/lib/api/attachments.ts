@@ -228,6 +228,20 @@ const attachmentBrowseCountsSchema = lazySchema(() =>
 export type AttachmentBrowseCounts = z.infer<
   typeof attachmentBrowseCountsSchema
 >;
+const attachmentCountsReadSchema = lazySchema(() =>
+  z.union([
+    z.object({ Ok: attachmentBrowseCountsSchema }),
+    z.object({ Err: z.unknown() }),
+  ]),
+);
+const attachmentBrowsePageSchema = lazySchema(() =>
+  z.object({
+    rows: z.array(attachmentBrowseRowSchema),
+    next_offset: z.number().int().nonnegative().nullable(),
+    counts: attachmentCountsReadSchema.optional(),
+  }),
+);
+
 const attachmentFilesSearchSchema = lazySchema(() =>
   z.object({
     names: z.array(attachmentBrowseRowSchema),
@@ -249,18 +263,39 @@ const attachmentFilesSearchSchema = lazySchema(() =>
   }),
 );
 export type AttachmentFilesSearch = z.infer<typeof attachmentFilesSearchSchema>;
+const attachmentCurrentStackSchema = lazySchema(() =>
+  z.object({
+    source: attachmentHomeSchema,
+    members: z.array(
+      z.object({
+        id: z.string(),
+        unread: z.boolean(),
+        local: z.boolean(),
+      }),
+    ),
+    newest: z.string().nullable(),
+    has_tags: z.boolean(),
+  }),
+);
+export type AttachmentCurrentStack = z.infer<
+  typeof attachmentCurrentStackSchema
+>;
+
 const attachmentCurrentWorkSchema = lazySchema(() =>
   z.object({
     groups: z.array(
       z.object({
         plan: attachmentHomePlanSchema.nullable(),
         files: z.array(attachmentBrowseRowSchema),
+        stacks: z.array(attachmentCurrentStackSchema).default([]),
+        folded_count: z.number().int().positive().optional(),
       }),
     ),
     current: z.number().int().nonnegative(),
     finished: z.number().int().nonnegative(),
     unused: z.number().int().nonnegative(),
     unused_size_bytes: z.number().int().nonnegative(),
+    counts: attachmentCountsReadSchema.optional(),
   }),
 );
 export type AttachmentCurrentWork = z.infer<typeof attachmentCurrentWorkSchema>;
@@ -815,13 +850,23 @@ export const attachments = {
   async currentWork(
     fileType: AttachmentBrowseType,
     tagFilter?: LibraryTagFilter,
+    includeStackMembers = false,
+    foldedGroups: readonly (string | null)[] = [],
   ) {
     return attachmentCurrentWorkSchema.parse(
       await invoke(
         "current_work_attachments",
-        fileType === "all" && !tagFilter
+        fileType === "all" &&
+          !tagFilter &&
+          !includeStackMembers &&
+          !foldedGroups.length
           ? undefined
-          : { fileType, ...(tagFilter && { tagFilter }) },
+          : {
+              fileType,
+              ...(tagFilter && { tagFilter }),
+              ...(includeStackMembers && { includeStackMembers }),
+              ...(foldedGroups.length > 0 && { foldedGroups }),
+            },
       ),
     );
   },
@@ -832,7 +877,7 @@ export const attachments = {
     offset: number,
     tagFilter?: LibraryTagFilter,
   ) {
-    return z.array(attachmentBrowseRowSchema).parse(
+    return attachmentBrowsePageSchema.parse(
       await invoke("browse_attachments", {
         fileType,
         sort,
@@ -849,20 +894,15 @@ export const attachments = {
     offset: number,
     tagFilter?: LibraryTagFilter,
   ) {
-    return z
-      .object({
-        rows: z.array(attachmentBrowseRowSchema),
-        next_offset: z.number().int().nonnegative().nullable(),
-      })
-      .parse(
-        await invoke("attachment_stack_page", {
-          scope,
-          fileType,
-          offset,
-          limit: 50,
-          ...(tagFilter && { tagFilter }),
-        }),
-      );
+    return attachmentBrowsePageSchema.parse(
+      await invoke("attachment_stack_page", {
+        scope,
+        fileType,
+        offset,
+        limit: 50,
+        ...(tagFilter && { tagFilter }),
+      }),
+    );
   },
   async browseCounts(quarantined: boolean, tagFilter?: LibraryTagFilter) {
     return attachmentBrowseCountsSchema.parse(

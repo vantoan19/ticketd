@@ -460,6 +460,12 @@ impl Workspace {
             if Uuid::parse_str(&name).is_err() {
                 continue;
             }
+            #[cfg(test)]
+            DISCOVERY_WORK.with(|work| {
+                let mut sample = work.get();
+                sample.registrations += 1;
+                work.set(sample);
+            });
             self.recover_upload_locked(root, &name)?;
         }
         Ok(())
@@ -533,7 +539,17 @@ impl Workspace {
             return Ok(());
         }
         let _lock = lock_uploads(&root)?;
-        self.recover_uploads_locked(&root)
+        #[cfg(test)]
+        let started = std::time::Instant::now();
+        let result = self.recover_uploads_locked(&root);
+        #[cfg(test)]
+        DISCOVERY_WORK.with(|work| {
+            let mut sample = work.get();
+            sample.passes += 1;
+            sample.locked += started.elapsed();
+            work.set(sample);
+        });
+        result
     }
 
     /// Register every complete published upload before a discovery read opens its snapshot.
@@ -549,6 +565,15 @@ impl Workspace {
             return Ok(());
         }
         self.recover_uploads()
+    }
+
+    /// Discover published uploads once, then answer related File reads from one snapshot.
+    pub fn read_after_attachment_discovery<T>(
+        &self,
+        read: impl FnOnce(&Workspace) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.prepare_discovery()?;
+        self.read(read)
     }
 
     pub(crate) fn attachment_backup_lock(&self) -> Result<File, Error> {
@@ -583,8 +608,8 @@ impl Workspace {
     }
 
     /// The Files on the ticket, including its independent link attribution when known.
+    /// Upload recovery cannot create a saved Ticket link.
     pub fn ticket_files(&self, reference: &str) -> Result<Vec<TicketFile>, Error> {
-        self.recover_uploads()?;
         let ticket_id = relationships::id(&self.connection, reference)?;
         let origin = provenance::projection(Kind::Attachment, "a.id", "NULL");
         let link_origin = provenance::projection(Kind::AttachmentLink, "a.id", "t.ticket_id");
@@ -1121,4 +1146,102 @@ pub(crate) fn validate_attachment_reference(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DiscoveryWork {
+    passes: usize,
+    registrations: usize,
+    locked: std::time::Duration,
+}
+
+#[cfg(test)]
+thread_local! {
+    static DISCOVERY_WORK: std::cell::Cell<DiscoveryWork> =
+        std::cell::Cell::new(DiscoveryWork::default());
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::{DISCOVERY_WORK, Workspace};
+    use crate::{
+        AttachmentBrowseSort, AttachmentBrowseType, AttachmentStackScope, Error, LibraryTagFilter,
+    };
+
+    #[test]
+    fn related_file_navigator_reads_share_one_recovery_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let ticket = workspace.create_ticket("Current File home").unwrap();
+        let files = (0..48)
+            .map(|index| {
+                workspace
+                    .import_attachment_bytes(&index.to_string(), "report.txt", b"report", |_, _| {
+                        true
+                    })
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        workspace
+            .set_ticket_attachment(&ticket.reference, &files[0].id, true)
+            .unwrap();
+        let filter = LibraryTagFilter::default();
+        let file_type = AttachmentBrowseType::All;
+
+        for (fixture, local_count) in [("dense", 48), ("sparse", 4)] {
+            if fixture == "sparse" {
+                let root = workspace.attachment_directory().unwrap();
+                for file in &files[local_count..] {
+                    std::fs::rename(root.join(&file.id), dir.path().join(&file.id)).unwrap();
+                }
+            }
+            for navigator in ["Current work", "Recent", "Recent stacks"] {
+                let rows = |w: &Workspace| -> Result<serde_json::Value, Error> {
+                    Ok(match navigator {
+                        "Current work" => serde_json::to_value(
+                            w.current_work_attachment_navigator(file_type, &filter, false)?,
+                        )?,
+                        "Recent" => serde_json::to_value(w.browse_attachments_filtered(
+                            file_type,
+                            AttachmentBrowseSort::Added,
+                            false,
+                            50,
+                            0,
+                            &filter,
+                        )?)?,
+                        _ => serde_json::to_value(w.attachment_stack_page(
+                            AttachmentStackScope::Recent,
+                            file_type,
+                            50,
+                            0,
+                            &filter,
+                        )?)?,
+                    })
+                };
+                let read = |w: &Workspace| {
+                    Ok((
+                        rows(w)?,
+                        w.attachment_browse_counts_filtered(false, &filter)?,
+                    ))
+                };
+                DISCOVERY_WORK.with(|work| work.set(Default::default()));
+                let separate = read(&workspace).unwrap();
+                let before = DISCOVERY_WORK.with(|work| work.replace(Default::default()));
+                let shared = workspace.read_after_attachment_discovery(read).unwrap();
+                let after = DISCOVERY_WORK.with(|work| work.get());
+
+                assert_eq!(before.passes, 2, "{fixture} {navigator} {before:?}");
+                assert_eq!(after.passes, 1, "{fixture} {navigator} {after:?}");
+                assert_eq!(before.registrations, local_count * 2);
+                assert_eq!(after.registrations, local_count);
+                assert_eq!(shared, separate);
+                assert_eq!(shared.1.all, 48);
+                println!(
+                    "{fixture} {navigator}: lock-held time {:?} -> {:?}",
+                    before.locked, after.locked
+                );
+            }
+        }
+    }
 }

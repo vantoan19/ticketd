@@ -173,8 +173,10 @@ pub use attachment_browse::{AttachmentBrowseCounts, AttachmentBrowseSort, Attach
 mod attachment_cleanup;
 mod attachment_current_work;
 pub use attachment_current_work::{
-    AttachmentBrowseRow, AttachmentContactSheetSource, AttachmentCurrentWork,
-    AttachmentFilesSearch, AttachmentSearchSource, AttachmentSearchStack, AttachmentWorkGroup,
+    AttachmentBrowseRow, AttachmentContactSheetSource, AttachmentCurrentStack,
+    AttachmentCurrentWork, AttachmentCurrentWorkNavigator, AttachmentFilesSearch,
+    AttachmentNavigatorGroup, AttachmentSearchSource, AttachmentSearchStack, AttachmentStackMember,
+    AttachmentWorkGroup,
 };
 mod attachment_home;
 pub use attachment_home::{AttachmentHome, AttachmentHomePlan};
@@ -195,9 +197,10 @@ mod attachments;
 mod upload_destination;
 mod versions;
 pub use attachment_previews::{
-    AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentMedia, AttachmentPreview,
-    HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PreviewStatus, PreviewUsage,
-    PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt, TextScope,
+    AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlSession, AttachmentMedia,
+    AttachmentPreview, HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PreviewStatus,
+    PreviewUsage, PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt,
+    TextScope,
 };
 pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};

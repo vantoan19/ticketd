@@ -616,17 +616,45 @@ pub fn record_attachment_pdf_pages(
         .map_err(BridgeFailure::from)
 }
 
+type FileTypeCounts = Result<ticketd_core::AttachmentBrowseCounts, BridgeFailure>;
+
+#[derive(serde::Serialize)]
+pub struct CurrentWorkWithCounts {
+    #[serde(flatten)]
+    work: ticketd_core::AttachmentCurrentWorkNavigator,
+    counts: FileTypeCounts,
+}
+
+#[derive(serde::Serialize)]
+pub struct AttachmentPageWithCounts {
+    #[serde(flatten)]
+    page: ticketd_core::AttachmentStackPage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    counts: Option<FileTypeCounts>,
+}
+
 #[tauri::command]
 pub fn current_work_attachments(
     file_type: Option<ticketd_core::AttachmentBrowseType>,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
-) -> Result<ticketd_core::AttachmentCurrentWork, BridgeFailure> {
+    include_stack_members: Option<bool>,
+    folded_groups: Option<Vec<Option<String>>>,
+) -> Result<CurrentWorkWithCounts, BridgeFailure> {
+    let filter = tag_filter.unwrap_or_default();
     open_workspace()
         .and_then(|w| {
-            w.current_work_attachments_filtered(
-                file_type.unwrap_or_default(),
-                &tag_filter.unwrap_or_default(),
-            )
+            w.read_after_attachment_discovery(|w| {
+                let work = w.current_work_attachment_navigator_with_folds(
+                    file_type.unwrap_or_default(),
+                    &filter,
+                    include_stack_members.unwrap_or_default(),
+                    folded_groups.as_deref().unwrap_or_default(),
+                )?;
+                let counts = w
+                    .attachment_browse_counts_filtered(false, &filter)
+                    .map_err(BridgeFailure::from);
+                Ok(CurrentWorkWithCounts { work, counts })
+            })
         })
         .map_err(BridgeFailure::from)
 }
@@ -682,17 +710,31 @@ pub fn browse_attachments(
     limit: u32,
     offset: u32,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
-) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
+) -> Result<AttachmentPageWithCounts, BridgeFailure> {
+    let filter = tag_filter.unwrap_or_default();
     open_workspace()
         .and_then(|w| {
-            w.browse_attachments_filtered(
-                file_type,
-                sort,
-                quarantined,
-                limit,
-                offset,
-                &tag_filter.unwrap_or_default(),
-            )
+            w.read_after_attachment_discovery(|w| {
+                let limit = limit.min(100);
+                let rows = w.browse_attachments_filtered(
+                    file_type,
+                    sort,
+                    quarantined,
+                    limit,
+                    offset,
+                    &filter,
+                )?;
+                let next_offset = (limit > 0 && rows.len() == limit as usize)
+                    .then(|| offset.saturating_add(limit));
+                let counts = (offset == 0).then(|| {
+                    w.attachment_browse_counts_filtered(quarantined, &filter)
+                        .map_err(BridgeFailure::from)
+                });
+                Ok(AttachmentPageWithCounts {
+                    page: ticketd_core::AttachmentStackPage { rows, next_offset },
+                    counts,
+                })
+            })
         })
         .map_err(BridgeFailure::from)
 }
@@ -704,16 +746,20 @@ pub fn attachment_stack_page(
     limit: u32,
     offset: u32,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
-) -> Result<ticketd_core::AttachmentStackPage, BridgeFailure> {
+) -> Result<AttachmentPageWithCounts, BridgeFailure> {
+    let filter = tag_filter.unwrap_or_default();
     open_workspace()
         .and_then(|w| {
-            w.attachment_stack_page(
-                scope,
-                file_type,
-                limit,
-                offset,
-                &tag_filter.unwrap_or_default(),
-            )
+            w.read_after_attachment_discovery(|w| {
+                let page = w.attachment_stack_page(scope, file_type, limit, offset, &filter)?;
+                let counts = (offset == 0
+                    && matches!(scope, ticketd_core::AttachmentStackScope::Recent))
+                .then(|| {
+                    w.attachment_browse_counts_filtered(false, &filter)
+                        .map_err(BridgeFailure::from)
+                });
+                Ok(AttachmentPageWithCounts { page, counts })
+            })
         })
         .map_err(BridgeFailure::from)
 }

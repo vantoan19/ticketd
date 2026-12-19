@@ -1,4 +1,7 @@
-import { attachmentBrowseFixture } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { useState } from "react";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
@@ -10,6 +13,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -20,7 +24,9 @@ import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { TicketFiles } from "@/features/tickets/TicketFiles";
 import type { Ticket } from "@/lib/api/client";
 import { TestOpenTicket } from "@/features/tickets/open-ticket/testing";
+import { useReplaced } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { SyncStatusContext } from "@/features/sync/sync-status";
 import { syncStatus } from "@/features/sync/sync-fixtures";
 
@@ -67,7 +73,9 @@ beforeEach(() => {
       item.id === id ? { ...item, state: "downloading", progress: 0 } : item,
     );
   });
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command, args) => {
+    if (command === "inspect_attachment")
+      return files.find((file) => file.id === (args as { id: string }).id);
     if (command === "browse_attachments")
       return files.map((attachment) =>
         attachmentBrowseFixture(attachment, "file"),
@@ -162,6 +170,49 @@ test("the preview of a file that is not downloaded offers Download in place of t
     0,
   );
   expect(screen.queryByRole("button", { name: /^Download/ })).toBeNull();
+});
+
+test("a remote File opened by ID retries its metadata before offering Download", async () => {
+  const bridge = vi.mocked(invoke);
+  const serve = bridge.getMockImplementation()!;
+  let attempts = 0;
+  let workspaceReads = 0;
+  const heldWorkspace = deferred<string>();
+  bridge.mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id" && ++workspaceReads === 2)
+      return heldWorkspace.promise;
+    if (command === "inspect_attachment" && ++attempts <= 2)
+      throw new Error("The File record could not be read");
+    return serve(command, args);
+  });
+  render(<AttachmentPreview target={{ id: "a" }} onClose={() => {}} />);
+  const failure = await screen.findByRole("alert", undefined, {
+    timeout: 3000,
+  });
+  expect(failure.textContent).toMatch(/couldn.t load the file/i);
+  expect(screen.queryByRole("button", { name: /^Download/ })).toBeNull();
+  expect(syncReview.download).not.toHaveBeenCalled();
+  expect(bridge).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.anything(),
+  );
+
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(attempts).toBe(2));
+  await screen.findByRole("alert");
+  await act(async () => heldWorkspace.resolve("workspace"));
+  fireEvent.click(
+    within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Download · 193 B" }),
+  );
+  expect(attempts).toBe(3);
+  expect(syncReview.download).toHaveBeenCalledExactlyOnceWith("a");
+  expect(bridge).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.anything(),
+  );
 });
 
 test("the preview of a file waiting in S3 names S3, not Google Drive", async () => {
@@ -487,6 +538,7 @@ test("a file whose storage needs sign-in offers Sign in through the sync recover
   const signedIn = syncStatus();
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "sync_recover") return signedIn;
+    if (command === "inspect_attachment") return files[0];
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "sync_settings")
       return {
@@ -524,4 +576,113 @@ test("a download in progress reads as one measure and never as fractions of a by
   expect(await screen.findByText("35 of 193 B")).toBeTruthy();
   expect(screen.getByText("Downloading…", { selector: "h3" })).toBeTruthy();
   expect(screen.queryByText(/\.\d+ B/)).toBeNull();
+});
+
+test("Files wait for a successful storage read after failure or Workspace replacement", async () => {
+  const image = file("snapshot", "Reference.png");
+  const reply = (
+    state: Availability["state"],
+    progress: number | null = null,
+  ) => [{ id: image.id, state, progress }];
+  const signal = fakeChangeSignal();
+  function Files() {
+    const replace = useReplaced();
+    return (
+      <>
+        <button onClick={() => void replace()}>Replace Workspace</button>
+        <AttachmentLibrary />
+      </>
+    );
+  }
+  const bridge = vi.mocked(invoke);
+  const served = bridge.getMockImplementation()!;
+  mockFileViewReads(async (command, args) =>
+    command === "browse_attachments"
+      ? [attachmentBrowseFixture(image, "file")]
+      : served(command, args),
+  );
+  const storage = vi.mocked(syncReview.availability);
+  const previews = () =>
+    bridge.mock.calls.filter(([command]) => command === "attachment_preview");
+  storage.mockRejectedValue(new Error("unavailable"));
+  render(
+    <TestReads signal={signal}>
+      <Files />
+    </TestReads>,
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: image.display_name });
+  await waitFor(() => expect(storage).toHaveBeenCalledWith([image.id]));
+  await act(async () => {});
+  expect(previews()).toEqual([]);
+  expect(syncReview.download).not.toHaveBeenCalled();
+
+  storage.mockResolvedValue(reply("not_downloaded"));
+  act(() => signal.change());
+  await screen.findByText(/Not downloaded/);
+
+  storage.mockResolvedValue(reply("downloading", 32));
+  act(() => signal.change());
+  const progress = await screen.findByRole("progressbar", {
+    name: `Downloading ${image.display_name}`,
+  });
+  expect(progress.getAttribute("aria-valuenow")).toBe("32");
+
+  let resolveOld!: (value: Availability[]) => void;
+  storage.mockImplementationOnce(
+    () => new Promise((resolve) => (resolveOld = resolve)),
+  );
+  const before = storage.mock.calls.length;
+  act(() => signal.change());
+  await waitFor(() => expect(storage).toHaveBeenCalledTimes(before + 1));
+
+  storage.mockRejectedValue(new Error("replacement unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Replace Workspace" }));
+  await waitFor(() =>
+    expect(storage.mock.calls.length).toBeGreaterThan(before + 1),
+  );
+  await screen.findByRole("button", { name: image.display_name });
+  await act(async () => resolveOld(reply("downloaded")));
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(previews()).toEqual([]);
+  expect(syncReview.download).not.toHaveBeenCalled();
+
+  storage.mockResolvedValue(reply("not_downloaded"));
+  act(() => signal.change());
+  await screen.findByText(/Not downloaded/);
+  expect(previews()).toEqual([]);
+});
+
+test("opening a File with a failed storage check offers Retry before reading any payload", async () => {
+  const storage = vi.mocked(syncReview.availability);
+  storage.mockRejectedValue(new Error("Storage lookup failed"));
+  mode = "on_open";
+  vi.mocked(syncReview.download).mockReturnValue(new Promise(() => {}));
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  fireEvent.click(await screen.findByRole("button", { name: "recording.mp4" }));
+  const title = await screen.findByText(
+    /couldn.t check where the file is stored/i,
+    { selector: "p" },
+  );
+  const failure = title.closest<HTMLElement>('[role="alert"]')!;
+  expect(failure).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.anything(),
+  );
+  expect(syncReview.download).not.toHaveBeenCalled();
+
+  storage.mockResolvedValue([
+    { id: "a", state: "not_downloaded", progress: null },
+  ]);
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(syncReview.download).toHaveBeenCalledWith("a"));
+  expect(
+    await screen.findByRole("heading", { name: "Downloading…" }),
+  ).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.anything(),
+  );
 });

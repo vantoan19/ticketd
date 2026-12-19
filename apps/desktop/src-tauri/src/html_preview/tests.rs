@@ -34,8 +34,15 @@ async fn external_links_require_a_live_preview() {
     let host = PreviewHost::default();
     let session = host
         .open(
-            || Ok(("index.html".into(), Vec::new())),
-            std::sync::Arc::new(|_| unreachable!("link authorization does not read attachments")),
+            || {
+                Ok((
+                    "index.html".into(),
+                    Vec::new(),
+                    std::sync::Arc::new(|_| {
+                        unreachable!("link authorization does not read attachments")
+                    }),
+                ))
+            },
             "tauri://localhost".into(),
         )
         .await
@@ -215,6 +222,9 @@ async fn fetch(
         .unwrap();
     let mut bytes = Vec::new();
     stream.read_to_end(&mut bytes).await.unwrap();
+    if bytes.is_empty() {
+        return (String::new(), bytes);
+    }
     let head = bytes.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
     (
         String::from_utf8(bytes[..head].to_vec()).unwrap(),
@@ -442,15 +452,373 @@ async fn open_attachment(
 ) -> Result<PreviewSession, crate::BridgeFailure> {
     let db = db.to_owned();
     let identity = identity.to_owned();
-    let read_db = db.clone();
-    let read_identity = identity.clone();
-    let read_id = id.clone();
     host.open(
-        move || authorize_attachment(&Workspace::open(db)?, &identity, &id),
-        std::sync::Arc::new(move |path| {
-            Workspace::open(&read_db)?.attachment_html_entry(&read_identity, &read_id, path)
-        }),
+        move || authorize_attachment(move || Workspace::open(&db).map(Box::new), &identity, &id),
         "tauri://localhost".to_owned(),
     )
     .await
+}
+
+#[tokio::test]
+async fn a_live_zip_cannot_serve_a_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let first = b"body { color: red; }";
+    let second = b"body { color: tan; }";
+    let file = workspace
+        .import_attachment_bytes("zip", "bundle.zip", &zip_with_css(first), |_, _| true)
+        .unwrap();
+    let revision = &workspace.attachment_history(&file.id).unwrap()[0].id;
+    let version = format!("{}~{revision}", file.id);
+    let host = PreviewHost::default();
+    let current = open_attachment(&host, &db, &identity, file.id.clone())
+        .await
+        .unwrap();
+    let historic = open_attachment(&host, &db, &identity, version)
+        .await
+        .unwrap();
+    let asset = |session: &PreviewSession| format!("/p/{}/style.css", session.token);
+    assert_eq!(fetch(&current, "GET", &asset(&current), "").await.1, first);
+
+    let replacement = dir.path().join("replacement.zip");
+    std::fs::write(&replacement, zip_with_css(second)).unwrap();
+    workspace
+        .update_attachment_content(&file.id, &replacement, None)
+        .unwrap();
+    let (headers, payload) = fetch(&current, "GET", &asset(&current), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
+    assert_eq!(
+        fetch(&historic, "GET", &asset(&historic), "").await.1,
+        first
+    );
+
+    let fresh = open_attachment(&host, &db, &identity, file.id.clone())
+        .await
+        .unwrap();
+    assert_eq!(fetch(&fresh, "GET", &asset(&fresh), "").await.1, second);
+    workspace.quarantine_attachment(&file.id).unwrap();
+    let fresh_asset = asset(&fresh);
+    let historic_asset = asset(&historic);
+    let (one, two) = tokio::join!(
+        fetch(&fresh, "GET", &fresh_asset, ""),
+        fetch(&historic, "GET", &historic_asset, "")
+    );
+    for (headers, payload) in [one, two] {
+        assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(payload.is_empty());
+    }
+    workspace.purge_attachment(&file.id).unwrap();
+    assert!(fetch(&fresh, "GET", &asset(&fresh), "").await.1.is_empty());
+}
+
+fn zip_with_css(css: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("index.html", options).unwrap();
+    zip.write_all(FIRST).unwrap();
+    zip.start_file("style.css", options).unwrap();
+    zip.write_all(css).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[tokio::test]
+async fn a_live_zip_rejects_same_size_edits_and_workspace_switches() {
+    use std::sync::{Arc, Mutex};
+
+    let dir = tempfile::tempdir().unwrap();
+    let original_db = dir.path().join("original.sqlite3");
+    let mut original = Workspace::open(&original_db).unwrap();
+    let identity = original.attachment_workspace_id().unwrap();
+    let first = zip_with_css(b"body { color: red; }");
+    let second = zip_with_css(b"body { color: tan; }");
+    assert_eq!(first.len(), second.len());
+    let file = original
+        .import_attachment_bytes("zip", "bundle.zip", &first, |_, _| true)
+        .unwrap();
+    let history = original.attachment_history(&file.id).unwrap();
+    let bytes = original
+        .attachment_revision_path(&file.id, &history[0].id)
+        .unwrap();
+
+    let host = PreviewHost::default();
+    let changed = open_attachment(&host, &original_db, &identity, file.id.clone())
+        .await
+        .unwrap();
+    let asset = |session: &PreviewSession| format!("/p/{}/style.css", session.token);
+    assert_eq!(
+        fetch(&changed, "GET", &asset(&changed), "").await.1,
+        b"body { color: red; }"
+    );
+
+    #[cfg(unix)]
+    {
+        let modified = std::fs::metadata(&bytes).unwrap().modified().unwrap();
+        std::fs::write(&bytes, &second).unwrap();
+        // A stored length and mtime do not detect an edit that preserves both.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&bytes)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+    }
+    #[cfg(windows)]
+    {
+        // Opening a writer would make the identity insufficient to prove that
+        // the cached offsets still describe the bytes.
+        assert!(std::fs::write(&bytes, &second).is_err());
+        // The live handle shares delete access, so a managed rename remains possible.
+        std::fs::rename(&bytes, bytes.with_extension("previous.zip")).unwrap();
+        std::fs::write(&bytes, &second).unwrap();
+    }
+    let (headers, payload) = fetch(&changed, "GET", &asset(&changed), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
+
+    let active_db = Arc::new(Mutex::new(original_db.clone()));
+    let open_db = Arc::clone(&active_db);
+    let active = host
+        .open(
+            move || {
+                authorize_attachment(
+                    move || Workspace::open(open_db.lock().unwrap().as_path()).map(Box::new),
+                    &identity,
+                    &file.id,
+                )
+            },
+            "tauri://localhost".into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fetch(&active, "GET", &asset(&active), "").await.1,
+        b"body { color: tan; }"
+    );
+    let other_dir = tempfile::tempdir().unwrap();
+    *active_db.lock().unwrap() = other_dir.path().join("other.sqlite3");
+    let (headers, payload) = fetch(&active, "GET", &asset(&active), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
+
+    *active_db.lock().unwrap() = original_db;
+    let (headers, payload) = fetch(&active, "GET", &asset(&active), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
+
+    tokio::time::pause();
+    tokio::time::advance(super::SESSION_IDLE_TIMEOUT + std::time::Duration::from_secs(1)).await;
+    tokio::task::yield_now().await;
+    let address = active.origin.strip_prefix("http://").unwrap();
+    assert!(TcpStream::connect(address).await.is_err());
+}
+
+#[tokio::test]
+async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocation() {
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::oneshot;
+
+    for (archive, change) in [
+        (true, "quarantine"),
+        (true, "quarantine and restore"),
+        (true, "Workspace switch"),
+        (false, "quarantine"),
+        (false, "quarantine and restore"),
+        (false, "Workspace switch"),
+        (false, "replacement"),
+        (false, "purge"),
+        (false, "close"),
+        (false, "expiry"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&db).unwrap();
+        let identity = workspace.attachment_workspace_id().unwrap();
+        let file = workspace
+            .import_attachment_bytes(
+                "zip",
+                if archive { "bundle.zip" } else { "report.html" },
+                &if archive {
+                    zip_with_css(b"old authorization")
+                } else {
+                    FIRST.to_vec()
+                },
+                |_, _| true,
+            )
+            .unwrap();
+        let file_id = if change == "quarantine and restore" {
+            // Quarantine moves the current payload. The kept payload does not
+            // move, so even a change-time stamp cannot detect the lifecycle.
+            let revision = &workspace.attachment_history(&file.id).unwrap()[0].id;
+            let replacement = dir.path().join(if archive {
+                "replacement.zip"
+            } else {
+                "replacement.html"
+            });
+            let bytes = if archive {
+                zip_with_css(b"new current")
+            } else {
+                SECOND.to_vec()
+            };
+            std::fs::write(&replacement, bytes).unwrap();
+            workspace
+                .update_attachment_content(&file.id, &replacement, None)
+                .unwrap();
+            format!("{}~{revision}", file.id)
+        } else {
+            file.id.clone()
+        };
+        let active_db = Arc::new(Mutex::new(db));
+        let open_db = active_db.clone();
+        let (read_finished, finished_read) = oneshot::channel();
+        let (resume_delivery, delivery_resumed) = oneshot::channel();
+        let read_finished = Mutex::new(Some(read_finished));
+        let delivery_resumed = Mutex::new(Some(delivery_resumed));
+        let host = PreviewHost::default();
+        let session = host
+            .open(
+                move || {
+                    let (entry, pages, read) = authorize_attachment(
+                        move || Workspace::open(open_db.lock().unwrap().as_path()).map(Box::new),
+                        &identity,
+                        &file_id,
+                    )?;
+                    let held = std::sync::Arc::new(move |path: &str| {
+                        let payload = read(path)?;
+                        if let Some(ready) = read_finished.lock().unwrap().take() {
+                            ready.send(()).unwrap();
+                            delivery_resumed
+                                .lock()
+                                .unwrap()
+                                .take()
+                                .unwrap()
+                                .blocking_recv()
+                                .unwrap();
+                        }
+                        Ok(payload)
+                    });
+                    Ok((entry, pages, held))
+                },
+                "tauri://localhost".into(),
+            )
+            .await
+            .unwrap();
+        let token = session.token.clone();
+        let fetch_asset = tokio::spawn(async move {
+            let path = if archive {
+                format!("/p/{}/style.css", session.token)
+            } else {
+                path(&session.token)
+            };
+            fetch(&session, "GET", &path, "").await
+        });
+        tokio::time::timeout(super::REQUEST_TIMEOUT, finished_read)
+            .await
+            .unwrap_or_else(|_| panic!("{change}: checked response did not reach the hold point"))
+            .unwrap();
+        if change == "Workspace switch" {
+            let replaced = dir.path().join("replacement.sqlite3");
+            drop(Workspace::open(&replaced).unwrap());
+            *active_db.lock().unwrap() = replaced;
+        } else if change == "replacement" {
+            let replacement = dir.path().join("replacement.html");
+            std::fs::write(&replacement, SECOND).unwrap();
+            workspace
+                .update_attachment_content(&file.id, &replacement, None)
+                .unwrap();
+        } else if change == "close" {
+            host.close(&token);
+        } else if change == "expiry" {
+            tokio::time::pause();
+            tokio::time::advance(super::SESSION_IDLE_TIMEOUT).await;
+            tokio::task::yield_now().await;
+        } else {
+            workspace.quarantine_attachment(&file.id).unwrap();
+            if change == "quarantine and restore" {
+                workspace.restore_attachment(&file.id).unwrap();
+            } else if change == "purge" {
+                workspace.purge_attachment(&file.id).unwrap();
+            }
+        }
+        resume_delivery.send(()).unwrap();
+        let (headers, payload) = fetch_asset.await.unwrap();
+        assert!(
+            headers.starts_with("HTTP/1.1 404 Not Found\r\n")
+                || (matches!(change, "close" | "expiry") && headers.is_empty()),
+            "{change}: {headers}"
+        );
+        assert!(payload.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_damaged_zip_marker_store_leaves_unrelated_cleanup_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let note = workspace
+        .import_attachment_bytes("plain", "not-a-zip.txt", b"plain text", |_, _| true)
+        .unwrap();
+    let bundle = workspace
+        .import_attachment_bytes(
+            "zip",
+            "bundle.zip",
+            &zip_with_css(b"only while authorized"),
+            |_, _| true,
+        )
+        .unwrap();
+    let revision = &workspace.attachment_history(&bundle.id).unwrap()[0].id;
+    let saved_zip = format!("{}~{revision}", bundle.id);
+    let replacement = dir.path().join("new-current.txt");
+    std::fs::write(&replacement, b"plain current bytes").unwrap();
+    workspace
+        .update_attachment_content(&bundle.id, &replacement, None)
+        .unwrap();
+
+    let host = PreviewHost::default();
+    let old = open_attachment(&host, &db, &identity, saved_zip.clone())
+        .await
+        .unwrap();
+    let asset = |session: &PreviewSession| format!("/p/{}/style.css", session.token);
+    assert_eq!(
+        fetch(&old, "GET", &asset(&old), "").await.1,
+        b"only while authorized"
+    );
+    let store = dir
+        .path()
+        .join("workspace.sqlite3.attachments.preview-revocations");
+    let saved_store = dir.path().join("saved-markers");
+    std::fs::rename(&store, &saved_store).unwrap();
+    std::fs::write(&store, b"occupied cache directory path").unwrap();
+    assert!(
+        workspace
+            .quarantine_attachment(&note.id)
+            .unwrap()
+            .quarantined
+    );
+    assert!(!workspace.restore_attachment(&note.id).unwrap().quarantined);
+    let (headers, payload) = fetch(&old, "GET", &asset(&old), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
+    assert!(workspace.quarantine_attachment(&bundle.id).is_err());
+    assert!(!workspace.attachment(&bundle.id).unwrap().quarantined);
+
+    std::fs::remove_file(&store).unwrap();
+    std::fs::rename(saved_store, &store).unwrap();
+    let (headers, payload) = fetch(&old, "GET", &asset(&old), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
+    let fresh = open_attachment(&host, &db, &identity, saved_zip)
+        .await
+        .unwrap();
+    assert_eq!(
+        fetch(&fresh, "GET", &asset(&fresh), "").await.1,
+        b"only while authorized"
+    );
 }
