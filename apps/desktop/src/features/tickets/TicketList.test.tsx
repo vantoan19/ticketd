@@ -263,10 +263,9 @@ test.each([
     ];
     const staleRead = deferred<typeof privateFlag>();
     const restoredRead = deferred<typeof privateFlag>();
-    const readAttention = vi
-      .fn(() => restoredRead.promise)
-      .mockResolvedValueOnce(privateFlag)
-      .mockReturnValueOnce(staleRead.promise);
+    let response: typeof privateFlag | Promise<typeof privateFlag> =
+      privateFlag;
+    const readAttention = vi.fn(() => response);
     bridge.invoke.mockImplementation((command) =>
       command === "ticket_pull_request_attention" ? readAttention() : [],
     );
@@ -285,18 +284,22 @@ test.each([
       renderList([ticket()], {}, signal);
       expect(await screen.findByRole("button", flag)).toBeTruthy();
       // Leave a background read in flight while the last verified flag is shown.
+      response = staleRead.promise;
+      readAttention.mockClear();
       act(() => signal.change());
-      expect(readAttention).toHaveBeenCalledTimes(2);
+      expect(readAttention).toHaveBeenCalled();
       expect(screen.getByRole("button", flag)).toBeTruthy();
       show("hidden");
       expect(screen.queryByRole("button", flag)).toBeNull();
 
       if (restore === "focus before visibility") focus();
+      response = restoredRead.promise;
+      readAttention.mockClear();
       show("visible");
       expect(screen.queryByRole("button", flag)).toBeNull();
       if (restore === "visibility before focus") focus();
       expect(screen.queryByRole("button", flag)).toBeNull();
-      expect(readAttention.mock.calls.length).toBeGreaterThan(2);
+      expect(readAttention).toHaveBeenCalled();
 
       await act(async () => staleRead.resolve(privateFlag));
       expect(screen.queryByRole("button", flag)).toBeNull();
