@@ -4265,10 +4265,11 @@ async fn folder_peers_follow_retention_moves_and_workspace_replacement() {
 
     std::fs::rename(&original, &moved).unwrap();
     f.chats.recheck_folders().await.unwrap();
+    let missing_peers = expected_folder_peers(&f.core(), &target);
     wait_until("the open Chat sees its missing folder", || {
         seen.lock().unwrap().iter().any(|event| {
             event["chat"]["folder"]["missing"] == true
-                && event["chat"]["folder"]["shared_with"] == json!(restored_peers)
+                && event["chat"]["folder"]["shared_with"] == json!(missing_peers)
         })
     })
     .await;
