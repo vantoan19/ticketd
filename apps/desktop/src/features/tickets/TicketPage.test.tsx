@@ -10,7 +10,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Ticket } from "@/lib/api/client";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  unknownCommands,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 import { TickingChanges } from "@/test/ticking-changes";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { OpenTicket } from "./open-ticket";
@@ -117,6 +121,8 @@ test("leaving the Board peek layout keeps the current file preview open", async 
   bridge.invoke.mockImplementation(async (command: string, args?: object) => {
     if (command === "ticket_attachments") return [attachment];
     if (command === "attachment_workspace_id") return "workspace-test";
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, [attachment.id]);
     if (command === "attachment_preview")
       return {
         attachment,

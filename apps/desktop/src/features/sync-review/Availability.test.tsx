@@ -1,13 +1,13 @@
+// @vitest-environment jsdom
+import { renderWithReads as render } from "@/test/render-with-reads";
 import { attachmentBrowseFixture } from "@/test/bridge-defaults";
 import { useState } from "react";
 import { revealFailureDetails } from "@/test/failure-details";
-// @vitest-environment jsdom
 
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -86,15 +86,17 @@ beforeEach(() => {
         poll_interval_secs: 60,
         attachment_download: mode,
       };
-    if (command === "attachment_preview")
+    if (command === "attachment_preview") {
+      const id = (args as { id: string }).id;
       return {
-        attachment: files[0],
-        status: "missing",
-        media_type: "video/mp4",
+        attachment: files.find((file) => file.id === id),
+        status: id === "c" ? "unsupported" : "missing",
+        media_type: null,
         message: null,
-        can_open: false,
+        can_open: id === "c",
         usage: { total: 0, entries: [], legacy_drafts_pending: false },
       };
+    }
     throw new Error(`Unexpected ${command}`);
   });
 });
@@ -282,7 +284,12 @@ test("a download that finishes after the file's state was read again frees the v
         }
       : served(command, args),
   );
-  render(<AttachmentPreview target={{ id: "a" }} onClose={() => {}} />);
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentPreview target={{ id: "a" }} onClose={() => {}} />
+    </TestReads>,
+  );
   fireEvent.click(await screen.findByRole("button", { name: /^Download/ }));
   await waitFor(() => expect(syncReview.download).toHaveBeenCalledWith("a"));
   const reads = () =>
@@ -291,8 +298,9 @@ test("a download that finishes after the file's state was read again frees the v
       .mock.calls.filter(([command]) => command === "attachment_preview")
       .length;
   const before = reads();
-  // The poll sees the file arrive before the download call answers.
+  // The shared Workspace signal reports arrival before the download call answers.
   states = [{ id: "a", state: "downloaded", progress: null }];
+  await act(async () => signal.change());
   await waitFor(() => expect(reads()).toBeGreaterThan(before), {
     timeout: 4000,
   });
@@ -477,7 +485,7 @@ test("availability that cannot be read again keeps what was last known", async (
 
   vi.mocked(syncReview.availability).mockRejectedValue(new Error("busy"));
   act(() => signal.change());
-  // Well inside the two-second download poll: the change itself re-read it.
+  // The shared signal re-reads the shown Files.
   await waitFor(
     () => expect(syncReview.availability).toHaveBeenCalledTimes(2),
     {

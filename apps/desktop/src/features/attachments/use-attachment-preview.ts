@@ -109,6 +109,8 @@ export function usePreview(
     setBusy(false);
   }
   const resolvedId = id ?? (workspace ? file?.id : undefined);
+  const [confirmedStorageTarget, setConfirmedStorageTarget] =
+    useState<string>();
   const availability = useAvailability(
     resolvedId && file?.kind !== "external_reference" ? [resolvedId] : [],
     active,
@@ -121,19 +123,39 @@ export function usePreview(
   const availabilityOmitted = Boolean(
     resolvedId && availability.omittedFor(resolvedId),
   );
-  const canReadBytes = Boolean(resolvedId && availability.hereFor(resolvedId));
+  const storageTarget =
+    visible && resolvedId && availability.hereFor(resolvedId)
+      ? `${visit}/${resolvedId}`
+      : undefined;
+  const storageCurrent = Boolean(
+    resolvedId && availability.currentFor(resolvedId),
+  );
+  // A new visit waits for any missed storage change. Once confirmed, later
+  // background refreshes can keep the running viewer while the answer arrives.
+  if (storageTarget !== confirmedStorageTarget) {
+    const confirmed = storageCurrent ? storageTarget : undefined;
+    if (confirmed !== confirmedStorageTarget)
+      setConfirmedStorageTarget(confirmed);
+  }
+  const canReadBytes = Boolean(
+    storageTarget &&
+    (storageCurrent || confirmedStorageTarget === storageTarget),
+  );
   const availabilityFailure = resolvedId
     ? availability.failureFor(resolvedId)
     : undefined;
   // The bytes are still in the sync storage, or on their way: there is nothing to preview
   // yet. Once they arrive the preview is read again.
   const awaited = stored !== undefined && stored.state !== "downloaded";
-  const error =
-    (awaited && previewError?.source === "read"
-      ? null
-      : previewError?.failure) ??
-    resolveError ??
-    (file ? null : inspectError);
+  const missingRecord =
+    availabilityOmitted && inspectError?.code === "not_found";
+  const error = missingRecord
+    ? inspectError
+    : ((awaited && previewError?.source === "read"
+        ? null
+        : previewError?.failure) ??
+      resolveError ??
+      (file && !availabilityOmitted ? null : inspectError));
   const absent =
     visible &&
     workspace &&
@@ -220,7 +242,10 @@ export function usePreview(
         if (availabilityOmitted) void retryAvailability(id);
       },
       (reason: unknown) => {
-        if (active) setInspectError(describeFailure(reason, "load the file"));
+        if (!active) return;
+        const failure = describeFailure(reason, "load the file");
+        if (availabilityOmitted && failure.code === "not_found") setInfo(null);
+        setInspectError(failure);
       },
     );
     return () => {
@@ -388,7 +413,10 @@ export function useReadAhead(
   const availability = useAvailability(ready ? ids : []);
   const eligible = key
     .split("\n")
-    .filter((id) => id && availability.hereFor(id))
+    .filter(
+      (id) =>
+        ready && id && availability.hereFor(id) && availability.currentFor(id),
+    )
     .join("\n");
   const scope = useWorkspaceScope();
   const visible = useVisible();
