@@ -8050,14 +8050,15 @@ async fn an_unconfirmed_permission_restart_rechecks_the_old_runtime_before_recov
         ChatItem::Interaction(saved)
             if saved.id == interaction && saved.state == ChatInteractionState::Expired
     )));
-    assert_eq!(
+    eventually(|| {
         f.core()
             .chat(&f.chat.id)
             .unwrap()
             .effective_settings
-            .as_deref(),
-        Some(r#"{"permission":"ask"}"#)
-    );
+            .as_deref()
+            == Some(r#"{"permission":"ask"}"#)
+    })
+    .await;
 
     assert!(f.send("also queued").await.queued);
     assert_eq!(f.fake.opens().len(), 1);
