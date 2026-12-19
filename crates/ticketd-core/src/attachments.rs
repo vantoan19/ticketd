@@ -493,7 +493,7 @@ impl Workspace {
         }
     }
 
-    fn attachment_registered(&self, id: &str) -> Result<bool, Error> {
+    pub(crate) fn attachment_registered(&self, id: &str) -> Result<bool, Error> {
         Ok(self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
             [id],

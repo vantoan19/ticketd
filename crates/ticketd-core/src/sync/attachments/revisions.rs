@@ -463,25 +463,6 @@ impl Workspace {
         )
     }
 
-    /// The recorded state of one revision, read directly. Unlike `revision_snapshot` it never
-    /// recovers interrupted uploads, so a sync download cannot register an unrelated upload
-    /// or take the upload lock.
-    fn recorded_revision_snapshot(
-        &self,
-        id: &str,
-        revision_id: &str,
-    ) -> Result<crate::Attachment, Error> {
-        self.read(|_| {
-            let file = attachments::read_attachment(&self.connection, id)?;
-            let revision = attachment_revisions::history(&self.connection, &file)?
-                .into_iter()
-                .find(|revision| revision.entry.id == revision_id)
-                .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
-            revision.ensure_available()?;
-            Ok(revision.snapshot(file))
-        })
-    }
-
     fn fetch_historical_payload(
         &self,
         remote: &dyn RemoteStorage,
@@ -489,7 +470,11 @@ impl Workspace {
         id: &str,
         stored: &StoredRevision,
     ) -> Result<(), Error> {
-        let snapshot = self.recorded_revision_snapshot(id, &stored.revision.entry.id)?;
+        let Some(snapshot) = self.recorded_revision_snapshot(id, &stored.revision.entry.id)? else {
+            // Report why there is nothing to fetch: the File is gone, or the revision expired.
+            attachments::read_attachment(&self.connection, id)?;
+            return Err(attachment_revisions::expired_revision());
+        };
         let object = stored
             .object
             .as_ref()
@@ -527,9 +512,9 @@ impl Workspace {
         // never held across the transfer above.
         let _lock = attachments::lock_uploads(&root)?;
         let latest = match self.recorded_revision_snapshot(id, &stored.revision.entry.id) {
-            Ok(latest) => latest,
-            // The File or revision is gone, or the revision expired, while downloading.
-            Err(Error::NotFound(_) | Error::Attachment(_)) => return Ok(()),
+            Ok(Some(latest)) => latest,
+            // The File is gone, or the revision expired or is gone, while downloading.
+            Ok(None) | Err(Error::NotFound(_)) => return Ok(()),
             Err(error) => return Err(error),
         };
         if latest.locator != snapshot.locator

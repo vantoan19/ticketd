@@ -126,14 +126,35 @@ pub(crate) fn managed_directory(attachment: &Attachment) -> Option<&str> {
     .then_some(directory)
 }
 
+/// One recorded revision of `file` as an installable snapshot, or `None` once it has expired.
+fn recorded_revision(
+    connection: &Connection,
+    file: Attachment,
+    revision_id: &str,
+) -> Result<Option<Attachment>, Error> {
+    let revision = history(connection, &file)?
+        .into_iter()
+        .find(|revision| revision.entry.id == revision_id)
+        .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
+    Ok(revision.available().then(|| revision.snapshot(file)))
+}
+
+pub(crate) fn expired_revision() -> Error {
+    Error::Attachment("This file revision has expired.".into())
+}
+
 impl Revision {
     pub(crate) fn expired(&self) -> bool {
         !self.entry.current && self.entry.label.is_none() && self.entry.expired_at.is_some()
     }
 
-    pub(crate) fn ensure_available(&self) -> Result<(), Error> {
-        if self.expired() || retention::age_expiry(&self.entry, Utc::now()).is_some() {
-            return Err(Error::Attachment("This file revision has expired.".into()));
+    fn available(&self) -> bool {
+        !self.expired() && retention::age_expiry(&self.entry, Utc::now()).is_none()
+    }
+
+    fn ensure_available(&self) -> Result<(), Error> {
+        if !self.available() {
+            return Err(expired_revision());
         }
         Ok(())
     }
@@ -432,12 +453,25 @@ impl Workspace {
         self.prepare_known_file(id)?;
         self.read(|_| {
             let file = attachments::read_attachment(&self.connection, id)?;
-            let revision = history(&self.connection, &file)?
-                .into_iter()
-                .find(|revision| revision.entry.id == revision_id)
-                .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
-            revision.ensure_available()?;
-            Ok(revision.snapshot(file))
+            recorded_revision(&self.connection, file, revision_id)?.ok_or_else(expired_revision)
+        })
+    }
+
+    /// The recorded state of one revision, read directly, or `None` when there is nothing
+    /// to install: the File is no longer registered or the revision has expired. Unlike
+    /// `revision_snapshot` it never recovers interrupted uploads, so a sync download cannot
+    /// register an unrelated upload or take the upload lock.
+    pub(crate) fn recorded_revision_snapshot(
+        &self,
+        id: &str,
+        revision_id: &str,
+    ) -> Result<Option<Attachment>, Error> {
+        self.read(|_| {
+            if !self.attachment_registered(id)? {
+                return Ok(None);
+            }
+            let file = attachments::read_attachment(&self.connection, id)?;
+            recorded_revision(&self.connection, file, revision_id)
         })
     }
 
