@@ -5,22 +5,25 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { FindFilter, Ticket } from "@/lib/api/client";
 import type { PlaceStore } from "@/app/navigation";
 import { setPreference } from "@/lib/preferences";
 import { Visibility } from "@/lib/workspace-reads";
 import { MotionProvider } from "@/components/ui/motion";
 import { Projects } from "@/features/projects/Projects";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import { compactFixture } from "@/test/ticket-row-fixtures";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketListPane } from "./TicketListPane";
 import { useBulkEdit } from "./useBulkEdit";
-import { progressSummary } from "./ticket-row";
+import { progressSummary, readiness, readinessLabel } from "./ticket-row";
 import { useTicketWorkspace } from "./useTicketWorkspace";
 
 const bridge = vi.hoisted(() => ({
@@ -1356,13 +1359,13 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
       });
       workspaceRef = workspace;
       const todo = workspace.board.columns.find((c) => c.status === "Todo");
+      const card = todo?.tickets.find((item) => item.reference === "T-KQ200");
       return (
         <>
           <output aria-label="todo-error">{todo?.error || "none"}</output>
           <output aria-label="todo-count">{todo?.tickets.length ?? 0}</output>
           <output aria-label="card-progress">
-            {todo?.tickets.find((c) => c.reference === "T-KQ200")
-              ?.progress_summary?.brief.text ?? "missing"}
+            {(card && progressSummary(card)?.brief.text) ?? "missing"}
           </output>
         </>
       );
@@ -1418,6 +1421,160 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
     });
     expect(screen.getByLabelText("todo-error").textContent).toBe("none");
     expect(countCalls).toBe(countBeforeRetry);
+  } finally {
+    setPreference("ticketLayout", "list");
+  }
+});
+
+test("a move from the second Board page keeps the confirmed order after another move fails", async () => {
+  const signal = fakeChangeSignal();
+  const sortedTicket = (
+    number: number,
+    reference: string,
+    status = "Todo",
+  ): Ticket => ({
+    ...listTicket(String(number), reference, `Ticket ${number}`, null),
+    local_number: number,
+    status,
+    availability: status === "Todo" ? "Ready" : null,
+  });
+  const moving = {
+    ...sortedTicket(2, "T-ZZ900"),
+    body: "Full description from the saved Ticket.",
+  };
+  const blocker = sortedTicket(54, "T-KQ54", "In review");
+  const blocked = {
+    ...sortedTicket(3, "T-KQ3"),
+    availability: "Blocked",
+    prerequisites: [
+      {
+        reference: blocker.reference,
+        title: blocker.title,
+        status: blocker.status,
+        trashed: false,
+        unresolved: true,
+      },
+    ],
+  };
+  let saved = [
+    blocker,
+    ...Array.from({ length: 49 }, (_, index) =>
+      sortedTicket(53 - index, `T-KQ${53 - index}`),
+    ),
+    sortedTicket(4, "T-KQ4", "Done"),
+    blocked,
+    moving,
+    sortedTicket(1, "T-KQ1", "Done"),
+  ];
+  let refuseMove = false;
+  bridge.directRows = true;
+  bridge.invoke.mockImplementation(
+    async (
+      command: string,
+      args?: {
+        filter?: FindFilter;
+        reference?: string;
+        patch?: { status: string; expected_status: string };
+      },
+    ) => {
+      const filter = args?.filter;
+      const matches = saved.filter(
+        (item) => !filter?.status || item.status === filter.status,
+      );
+      if (command === "find_ticket_rows" && filter) {
+        return matches
+          .slice(filter.offset, filter.offset + filter.limit)
+          .map((item) => compactFixture(item));
+      }
+      if (command === "count_tickets") {
+        return {
+          ...countTotals(matches.length),
+          todo: matches.filter((item) => item.status === "Todo").length,
+          in_review: matches.filter((item) => item.status === "In review")
+            .length,
+          done: matches.filter((item) => item.status === "Done").length,
+        };
+      }
+      if (command === "show_ticket") {
+        return saved.find((item) => item.reference === args?.reference);
+      }
+      if (command === "change_ticket" && args?.patch) {
+        if (refuseMove) throw new Error("Database busy");
+        const { status, expected_status } = args.patch;
+        const current = saved.find((item) => item.reference === args.reference);
+        if (!current || current.status !== expected_status)
+          throw new Error("Ticket changed");
+        const updated = { ...current, status, availability: null };
+        saved = saved.map((item) => (item.id === updated.id ? updated : item));
+        return updated;
+      }
+      return bridgeDefault(
+        command,
+        args as Parameters<typeof bridgeDefault>[1],
+      );
+    },
+  );
+
+  setPreference("ticketLayout", "board");
+  try {
+    const { result } = renderHook(() => useTicketWorkspace(vi.fn(), vi.fn()), {
+      wrapper: ({ children }) => (
+        <TestReads signal={signal}>{children}</TestReads>
+      ),
+    });
+    const cards = (status: string) =>
+      result.current.board.columns.find((item) => item.status === status)!
+        .tickets;
+    const order = (status: string) =>
+      cards(status).map((item) => item.reference);
+    await waitFor(() => expect(cards("Todo")).toHaveLength(50));
+    await act(async () => {
+      void result.current.board.loadMore("Todo");
+    });
+    await waitFor(() => expect(cards("Todo")).toHaveLength(51));
+    expect(order("Todo").slice(-2)).toEqual(["T-KQ3", "T-ZZ900"]);
+    expect(readinessLabel(readiness(cards("Todo").at(-2)!))).toBe(
+      "Blocked by T-KQ54",
+    );
+
+    await act(async () => {
+      await result.current.statusAction.choose(cards("Todo").at(-1)!, "Done");
+    });
+    const confirmed = ["T-KQ4", "T-ZZ900", "T-KQ1"];
+    expect(result.current.statusAction.notice).toBe("Moved T-ZZ900 to Done");
+    expect(order("Done")).toEqual(confirmed);
+
+    refuseMove = true;
+    await act(async () => {
+      await result.current.statusAction.choose(
+        cards("Done")[1]!,
+        "In progress",
+      );
+    });
+    expect(result.current.statusAction.failures["T-ZZ900"]?.sentence).toContain(
+      "It is still Done.",
+    );
+    expect(order("Done")).toEqual(confirmed);
+
+    await act(async () => signal.change());
+    expect(order("Done")).toEqual(confirmed);
+    expect(readinessLabel(readiness(cards("Todo").at(-1)!))).toBe(
+      "Blocked by T-KQ54",
+    );
+
+    bridge.invoke.mockClear();
+    await act(async () => result.current.setStatus("Done"));
+    expect(order("Todo")).toEqual([]);
+    expect(order("Done")).toEqual(confirmed);
+    expect(
+      bridge.invoke.mock.calls.filter(([command]) =>
+        command === "find_ticket_rows" ||
+        command === "find_tickets_with_updates" ||
+        command === "show_ticket",
+      ),
+    ).toEqual([["find_ticket_rows", {
+      filter: expect.objectContaining({ status: "Done", offset: 0 }),
+    }]]);
   } finally {
     setPreference("ticketLayout", "list");
   }

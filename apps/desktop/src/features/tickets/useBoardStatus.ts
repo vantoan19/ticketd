@@ -4,6 +4,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { ticketStatuses } from "@/lib/statuses";
 import type { useTicketBoard } from "./useTicketBoard";
 import { ticketStatusChoices } from "./ticket-source";
 
@@ -69,13 +70,15 @@ export function useBoardStatus(workspace: {
   }
   /** Shows the move at once; null when the card was not on the board. */
   function moveAtOnce(ticket: BrowseTicket, status: string): BoardMove | null {
+    const target = ticketStatuses.find((choice) => choice === status);
+    if (!target) return null;
     const height = document
       .querySelector<HTMLElement>(
         `[data-ticket-reference="${ticket.reference}"]`,
       )
       ?.getBoundingClientRect().height;
     const from = {
-      ...latest.current.board.placeTicket({ ...ticket, status }),
+      ...latest.current.board.placeTicket({ ...ticket, status: target }),
       ...(height && { height }),
     };
     if (from.index < 0) return null;
