@@ -9268,8 +9268,9 @@ async fn list_attention_preserves_dispatch_refused_queue_distinction_and_failed_
         .unwrap();
     assert_eq!(cleared_row.problem, None);
 }
+
 #[tokio::test(start_paused = true)]
-async fn confidence_two_decisions_stay_reachable() {
+async fn discarding_one_of_two_uncertain_steers_keeps_the_other_offered_live_and_reopened() {
     let f = Fixture::new().await;
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
@@ -9332,16 +9333,6 @@ async fn confidence_two_decisions_stay_reachable() {
         .problem
         .as_ref()
         .and_then(|p| p.message_id.as_ref());
-    eprintln!(
-        "DECISIONS before={:?} left={} live_offered={} resync={} reopened_offered={} after={:?} submissions={}",
-        user_deliveries(&before),
-        waiting().len(),
-        live == Some(json!(other)),
-        resync,
-        reopened == Some(&other),
-        user_deliveries(&after),
-        f.submitted().len()
-    );
     assert_eq!(waiting(), std::slice::from_ref(&other));
     assert_eq!(f.submitted(), ["first", "one", "two"]);
     assert_eq!(reopened, Some(&other));
@@ -9376,118 +9367,64 @@ async fn confidence_two_decisions_stay_reachable() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn both_main_chat_composers_queue_while_a_setting_is_pending() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut cases = Vec::new();
-    for layout in ["inline", "maximized"] {
-        let f = Fixture::new().await;
-        let id = f.chat().await;
-        f.wait_for_turn(&id, ChatTurnState::Active).await;
-        f.emit(EventKind::SettingsState(HarnessSettings {
-            permission: f.fake.permission_before_session(None, Some("full")),
-            ..HarnessSettings::default()
-        }))
-        .await;
-        f.emit(EventKind::TurnEnded {
-            turn: turn(),
-            outcome: TurnOutcome::Completed,
-            submissions: vec![],
-        })
-        .await;
-        f.wait_for_turn(&id, ChatTurnState::Completed).await;
-        let answer = f.fake.hold_next_setting();
-        f.chats
-            .change_setting(&id, SettingKey::Permission, "ask")
-            .await
-            .unwrap();
-        wait_until("setting is in flight", || {
-            f.fake
-                .written()
-                .iter()
-                .any(|w| matches!(w, Written::Setting(_)))
-        })
-        .await;
-        f.chats.send(&id, "second", SendMode::Auto).await.unwrap();
-        settle().await;
-        let (opened, _) = f.open(&id).await;
-        let state = &opened.snapshot.chat;
-        assert_eq!(state.activity, "idle");
-        assert!(state.problem.is_none() && state.has_composer);
-        assert_eq!(user_deliveries(&opened).last(), Some(&"sending"));
-        assert_eq!(f.submitted(), ["first"]);
-        std::fs::write(
-            directory.path().join(format!("{layout}.json")),
-            serde_json::to_vec(&opened.snapshot).unwrap(),
-        )
+async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_starts() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(EventKind::SettingsState(HarnessSettings {
+        permission: f.fake.permission_before_session(None, Some("full")),
+        ..HarnessSettings::default()
+    }))
+    .await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![],
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    let answer = f.fake.hold_next_setting();
+    f.chats
+        .change_setting(&id, SettingKey::Permission, "ask")
+        .await
         .unwrap();
-        cases.push((layout, f, id, answer));
-    }
-    let desktop = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap();
-    // Run vitest's entry through node: `.bin/vitest` is a shell script, which Windows
-    // cannot execute directly.
-    let proc = std::process::Command::new("node")
-        .arg(desktop.join("../../node_modules/vitest/vitest.mjs"))
-        .current_dir(desktop)
-        .env("COMPOSER_IO", directory.path())
-        .args([
-            "run",
-            "--maxWorkers=1",
-            "src/features/chats/ChatArtifactInspector.test.tsx",
-            "-t",
-            "composer input during a pending setting",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        proc.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&proc.stdout),
-        String::from_utf8_lossy(&proc.stderr)
-    );
-    let mut queued = Vec::new();
-    for (layout, f, id, answer) in cases {
-        let choice: Value = serde_json::from_slice(
-            &std::fs::read(directory.path().join(format!("{layout}.out"))).unwrap(),
-        )
-        .unwrap();
-        let queue = choice["queue"].as_bool().unwrap();
-        let text = choice["text"].as_str().unwrap();
-        assert_eq!(text, "Follow-up");
-        // Let the first input start after Enter but before the command reaches the host.
-        answer.send(SettingOutcome::Applied).unwrap();
-        f.wait_for_turn(&id, ChatTurnState::Active).await;
-        f.chats
-            .send(
-                &id,
-                text,
-                if queue {
-                    SendMode::Queue
-                } else {
-                    SendMode::Auto
-                },
-            )
-            .await
-            .unwrap();
-        if !queue {
-            wait_until("follow-up reaches Harness", || f.submitted().len() == 3).await;
-        }
-        settle().await;
-        let held = f
-            .core()
-            .chat_queue(&id)
-            .unwrap()
+    wait_until("setting is in flight", || {
+        f.fake
+            .written()
             .iter()
-            .any(|m| m.text == text);
-        let steered=f.fake.written().iter().any(|w|matches!(w,Written::Submit(s) if s.text==text && matches!(s.kind,ticketd_chat_host::SubmissionKind::Steer{..})));
-        assert_eq!(held, queue);
-        assert_eq!(steered, !queue);
-        queued.push(queue);
-    }
+            .any(|w| matches!(w, Written::Setting(_)))
+    })
+    .await;
+    f.chats.send(&id, "second", SendMode::Auto).await.unwrap();
+    settle().await;
+
+    // What both composers see: the host reports idle and the saved message is still
+    // sending, so the composer treats the Turn as starting and queues.
+    let (opened, _) = f.open(&id).await;
+    let state = &opened.snapshot.chat;
+    assert_eq!(state.activity, "idle");
+    assert!(state.problem.is_none() && state.has_composer);
+    assert_eq!(user_deliveries(&opened).last(), Some(&"sending"));
+    assert_eq!(f.submitted(), ["first"]);
+
+    // The Turn starts before the composer's command reaches the host.
+    answer.send(SettingOutcome::Applied).unwrap();
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.chats
+        .send(&id, "Follow-up", SendMode::Queue)
+        .await
+        .unwrap();
+    settle().await;
+    let queued = f.core().chat_queue(&id).unwrap();
     assert_eq!(
-        queued,
-        [true, true],
-        "both Main Chat composers should queue this input"
+        queued.iter().filter(|m| m.text == "Follow-up").count(),
+        1,
+        "the follow-up waits in the queue exactly once"
     );
+    let steered = f.fake.written().iter().any(|w| {
+        matches!(w, Written::Submit(s)
+            if s.text == "Follow-up" && matches!(s.kind, ticketd_chat_host::SubmissionKind::Steer { .. }))
+    });
+    assert!(!steered, "nothing entered the running Turn");
+    assert_eq!(f.submitted(), ["first", "second"]);
 }

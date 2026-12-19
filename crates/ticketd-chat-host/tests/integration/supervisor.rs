@@ -10523,7 +10523,7 @@ mod background {
 }
 
 #[tokio::test(start_paused = true)]
-async fn confidence_enter_chat_when_host_now_running() {
+async fn an_automatic_follow_up_steers_while_a_queued_one_waits() {
     for auto in [false, true] {
         let f = Fixture::new(FakeAdapter::codex());
         f.send("open").await;
@@ -10535,12 +10535,6 @@ async fn confidence_enter_chat_when_host_now_running() {
         settle().await;
         let sent = f.submits();
         let parked = f.queued();
-        eprintln!(
-            "ROUTING automatic={auto} submissions={} steered={} queue={parked:?}",
-            sent.len(),
-            sent.get(1)
-                .is_some_and(|m| matches!(m.kind, SubmissionKind::Steer { .. }))
-        );
         if auto {
             assert_eq!(sent.len(), 2);
             assert!(matches!(sent[1].kind, SubmissionKind::Steer { .. }));
@@ -10553,7 +10547,7 @@ async fn confidence_enter_chat_when_host_now_running() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn confidence_steer_loss_orderings() {
+async fn a_steer_lost_in_either_order_is_uncertain_with_one_notice() {
     let mut notice_counts = Vec::new();
     for first in ["loss event first", "submit result first"] {
         let f = Fixture::new(FakeAdapter::codex());
@@ -10580,13 +10574,6 @@ async fn confidence_steer_loss_orderings() {
             .filter(|n| n.contains("pending follow-up") && n.contains("may not have reached"))
             .count();
         let pending = saved.awaits_decision();
-        eprintln!(
-            "ORDER {first} attempts={} delivery={:?} awaits_decision={pending} submits={} queued={} specific_notices={n} notices={shown:?}",
-            saved.attempts.len(),
-            saved.attempts[0].delivery,
-            f.submits().len(),
-            f.queued().len()
-        );
         assert_eq!(saved.attempts.len(), 1);
         assert!(pending);
         assert_eq!(saved.attempts[0].delivery, ChatDelivery::Uncertain);
@@ -10602,7 +10589,7 @@ async fn confidence_steer_loss_orderings() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn confidence_turn_receipt_separates_two_steers() {
+async fn a_turn_receipt_confirms_only_the_steer_it_names() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("open").await;
     f.fake.script_submit(SubmitReply::Timeout);
@@ -10622,13 +10609,6 @@ async fn confidence_turn_receipt_separates_two_steers() {
     let first = f.message(&confirmed.id);
     let second = f.message(&unknown.id);
     let shown = notices(&f);
-    eprintln!(
-        "RECEIPT firstReceived={} firstNeedsDecision={} secondNeedsDecision={} submits={} notices={shown:?}",
-        first.attempts[0].received(),
-        first.awaits_decision(),
-        second.awaits_decision(),
-        f.submits().len()
-    );
     assert!(first.attempts[0].received() && !first.awaits_decision());
     assert!(second.awaits_decision());
     assert_eq!(f.submits().len(), 3);
@@ -10638,7 +10618,7 @@ async fn confidence_turn_receipt_separates_two_steers() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn confidence_steer_standard_loss() {
+async fn a_steer_lost_with_the_process_always_has_its_notice() {
     let mut distribution = [0_usize; 2];
     for _ in 0..16 {
         let f = Fixture::new(FakeAdapter::codex());
@@ -10661,10 +10641,6 @@ async fn confidence_steer_standard_loss() {
         assert!(specific <= 1);
         distribution[specific] += 1;
     }
-    eprintln!(
-        "STANDARD LOSS without_notice={} with_notice={}",
-        distribution[0], distribution[1]
-    );
     assert_eq!(
         distribution,
         [0, 16],
@@ -10673,7 +10649,7 @@ async fn confidence_steer_standard_loss() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn confidence_steer_uncertain_result_survives_a_restart_without_a_resend() {
+async fn an_uncertain_steer_survives_a_restart_without_a_resend() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("initial").await;
     let reply = f.fake.hold_next_submit();
@@ -10703,7 +10679,7 @@ async fn confidence_steer_uncertain_result_survives_a_restart_without_a_resend()
 }
 
 #[tokio::test(start_paused = true)]
-async fn confidence_steer_late_loss_result_is_settled_once_even_after_a_stop() {
+async fn a_late_loss_result_settles_the_steer_once_even_after_a_stop() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("initial").await;
     let reply = f.fake.hold_next_submit();

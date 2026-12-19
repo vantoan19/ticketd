@@ -35,6 +35,9 @@ pub enum SubmitReply {
     Timeout,
     /// The process dies before replying.
     LoseProcess,
+    /// The submit result reports the lost contact, but the loss event itself has not
+    /// been emitted: unlike [`SubmitReply::LoseProcess`], which emits it first. A test
+    /// then chooses when the event arrives, to cover both orders.
     ReportLossBeforeEvent,
 }
 

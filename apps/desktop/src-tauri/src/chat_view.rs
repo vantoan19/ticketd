@@ -953,7 +953,8 @@ pub struct Tracker {
     /// The latest note that the person stopped sub-agents with no turn running: where it
     /// stands in the history and how many.
     sub_agents_stopped: Option<(i64, i64)>,
-    /// Every submission whose delivery the person has to decide about, in history order.
+    /// Every submission whose delivery the person has to decide about, in the order this
+    /// view noted them (not necessarily history order).
     /// Settling one removes only that message; the Chat offers the latest remaining one,
     /// the same one a fresh read of the history finds.
     uncertain: Vec<Uncertain>,
