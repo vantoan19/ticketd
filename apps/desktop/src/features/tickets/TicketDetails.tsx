@@ -116,7 +116,7 @@ export function TicketDetails({
   onMentionReady: (reference: string) => void;
   /** The followed mention ends: the selected ticket moved to or from Trash. */
   onClearMention: () => void;
-  /** A complete Ticket already read for the list, retained while its fresh read runs. */
+  /** The listed record can preview agent work. Only a complete Ticket can seed the detail. */
   preview?: BrowseTicket | undefined;
   projects: Project[];
   plans: Plan[];

@@ -27,6 +27,7 @@ import { githubSource } from "@/test/source-fixtures";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { SourceHealth } from "@/lib/api/sources";
 import { chooseFilter } from "@/test/filters";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { setPreference } from "@/lib/preferences";
 import {
   act,
@@ -2256,7 +2257,7 @@ test("the ticket detail bounds one document scroller and keeps properties in the
     id: "1",
     reference: "T-KQ1",
     title: "First",
-    body: "",
+    body: "Body fetched on open.",
     status: "Todo",
     trashed: false,
     tags: [],
@@ -2267,9 +2268,10 @@ test("the ticket detail bounds one document scroller and keeps properties in the
     parent: null,
     children: [],
   };
+  const open = deferred<typeof ticket>();
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "find_tickets") return [ticket];
-    if (command === "show_ticket") return ticket;
+    if (command === "show_ticket") return open.promise;
     return command === "count_tickets" ? bridgeDefault(command) : [];
   });
   const { container } = render(<App />);
@@ -2298,11 +2300,16 @@ test("the ticket detail bounds one document scroller and keeps properties in the
     "show_ticket",
     expect.objectContaining({ reference: ticket.reference }),
   );
+  expect(screen.queryByText(ticket.body)).toBeNull();
+  await act(async () => {
+    open.resolve(ticket);
+    await vi.advanceTimersByTimeAsync(0);
+  });
   const content = bounded[0]!.querySelector<HTMLElement>(".detail-content")!;
   const reading = content.querySelector<HTMLElement>(
     ":scope > .detail-document",
   )!;
-  expect(reading).toBeTruthy();
+  expect(within(reading).getByText(ticket.body)).toBeTruthy();
   expect(content.querySelector(":scope > .ticket-properties")).toBeNull();
   expect(
     within(reading).getByRole("group", { name: "Ticket properties" }),
