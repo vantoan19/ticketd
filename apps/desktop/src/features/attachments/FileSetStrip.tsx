@@ -23,7 +23,6 @@ export function FileSetStrip({
     <div className="attachment-set-strip" role="group" aria-label="File set">
       {files.map((file, index) => {
         const active = file.id === currentId;
-        const stored = availability.of(file.id)?.state;
         return (
           <div key={file.id} className="attachment-set-file">
             <Tooltip content={file.display_name} side="top">
@@ -38,10 +37,7 @@ export function FileSetStrip({
                 <AttachmentThumbnail
                   file={file}
                   size="strip"
-                  available={
-                    availability.knownFor(file.id) &&
-                    (stored === undefined || stored === "downloaded")
-                  }
+                  available={availability.hereFor(file.id)}
                 />
               </Button>
             </Tooltip>

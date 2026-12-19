@@ -11,7 +11,7 @@ use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
-use ticketd_core::{AttachmentHtmlEntry, Error, Workspace};
+use ticketd_core::{AttachmentHtmlBundle, AttachmentHtmlEntry, Error, Workspace};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -103,20 +103,25 @@ impl Default for PreviewHost {
 impl PreviewHost {
     async fn open(
         &self,
-        authorize: impl FnOnce() -> Result<(String, Vec<String>, EntryReader), Error> + Send + 'static,
+        authorize: impl FnOnce() -> Result<(AttachmentHtmlBundle, EntryReader), Error> + Send + 'static,
         parent_origin: String,
     ) -> Result<PreviewSession, BridgeFailure> {
         let permit = Arc::clone(&self.reads)
             .acquire_owned()
             .await
             .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
-        let (default_entry, pages, read) = blocking(move || {
+        let (manifest, read) = blocking(move || {
             let _permit = permit;
             authorize()
         })
         .await
         .map_err(|_| BridgeFailure::plain("Could not check the HTML preview."))?
         .map_err(BridgeFailure::from)?;
+
+        let AttachmentHtmlBundle {
+            default_entry,
+            pages,
+        } = manifest;
 
         let token = capability()?;
         let nonce = capability()?;
@@ -781,7 +786,7 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
     open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
     identity: &str,
     id: &str,
-) -> Result<(String, Vec<String>, EntryReader), Error> {
+) -> Result<(AttachmentHtmlBundle, EntryReader), Error> {
     let (pages, session) = open()?.open_attachment_html_preview(identity, id)?;
     let session = Arc::new(session);
     let open = Arc::new(open);
@@ -793,8 +798,7 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
         guard
     });
     Ok((
-        pages.default_entry,
-        pages.pages,
+        pages,
         Arc::new(move |path| {
             Ok(CheckedEntry {
                 entry: session.read(&*open()?, path)?,

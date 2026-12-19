@@ -6,6 +6,7 @@ import {
   type Query,
   type QueryKey,
 } from "@tanstack/react-query";
+import { createBatchReads } from "./batch";
 import type { ChangeSignal } from "./change-signal";
 import { fillsFor, type Fill, type Returned } from "./catalog";
 // Declared reads fill from returned Tickets only once they are declared.
@@ -26,6 +27,9 @@ notifyManager.setScheduler((callback) => queueMicrotask(callback));
  */
 export type Reads = {
   readonly client: QueryClient;
+  readonly batch: ReturnType<typeof createBatchReads>;
+  /** Keeps a failure visible while an initially unanswered read is retried. */
+  failure(queryKey: QueryKey): unknown;
   /** The Workspace changed behind our back: make every visible read stale. */
   changed(): void;
   /** The desktop's own write succeeded; see `useWrote`. */
@@ -95,7 +99,7 @@ export function createReads(
   // write, a replace). A read that failed at the current count has seen every
   // change there was, so only a later one is a reason to read it again.
   let epoch = 0;
-  const failedAt = new Map<string, number>();
+  const failures = new Map<string, { epoch: number; error: unknown }>();
   // How many reads of an entry have answered, with a value or a failure.
   const answers = new Map<string, number>();
 
@@ -153,18 +157,19 @@ export function createReads(
     const hash = event.query.queryHash;
     if (event.type === "removed") {
       wanted.delete(hash);
-      failedAt.delete(hash);
+      failures.delete(hash);
       answers.delete(hash);
       return;
     }
     if (event.type !== "updated") return;
     const { query, action } = event;
     if (action.type === "error" && !isCancelledError(action.error)) {
-      failedAt.set(hash, epoch);
+      failures.set(hash, { epoch, error: action.error });
       answers.set(hash, (answers.get(hash) ?? 0) + 1);
       // The pages before it could not be read, so the page cannot follow them.
       wanted.delete(hash);
     } else if (action.type === "success") {
+      failures.delete(hash);
       // A fill is a success too, but not an answer to a read.
       if (!action.manual) answers.set(hash, (answers.get(hash) ?? 0) + 1);
       if (wanted.size > 0) queueMicrotask(() => readWanted(query));
@@ -248,6 +253,8 @@ export function createReads(
 
   return {
     client,
+    batch: createBatchReads(),
+    failure: (queryKey) => failures.get(hashKey(queryKey))?.error,
     prime(returned) {
       applyFills(fillsFor(returned));
     },
@@ -257,7 +264,7 @@ export function createReads(
     mayRead(query) {
       return !(
         query.state.status === "error" &&
-        (failedAt.get(query.queryHash) ?? -1) >= epoch
+        (failures.get(query.queryHash)?.epoch ?? -1) >= epoch
       );
     },
     changed() {
@@ -355,6 +362,7 @@ export function createReads(
       // again, as for a write, so the poll starts no second wave.
       await signal.catchUp().catch(() => {});
       wanted.clear();
+      failures.clear();
       epoch += 1;
       // Resetting drops every value (and the late answer of a call in flight)
       // and reads again what is visible.

@@ -52,6 +52,17 @@ export function usePreview(
   const [pinned, setPinned] = useState<AttachmentRevision>();
   const [info, setInfo] = useState<PreviewInfo | null>(prefetched);
   const [pictureSize, setPictureSize] = useState<Size | null>(null);
+  const [bundle, setBundle] = useState<{
+    scope: symbol;
+    locator: string;
+    pages: number;
+  }>();
+  const recordBundle = useCallback(
+    (locator: string, pages: number) => {
+      setBundle({ scope, locator, pages });
+    },
+    [scope],
+  );
   const [copy, setCopy] = useState<DriveCopyInspection | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -107,6 +118,10 @@ export function usePreview(
   });
   const stored = resolvedId ? availability.of(resolvedId) : undefined;
   const availabilityKnown = !resolvedId || availability.knownFor(resolvedId);
+  const availabilityOmitted = Boolean(
+    resolvedId && availability.omittedFor(resolvedId),
+  );
+  const canReadBytes = Boolean(resolvedId && availability.hereFor(resolvedId));
   const availabilityFailure = resolvedId
     ? availability.failureFor(resolvedId)
     : undefined;
@@ -192,15 +207,17 @@ export function usePreview(
 
   // An ID-only caller may need metadata to describe a remote file. This
   // record lookup does not open the payload.
-  const needsRemoteMetadata = awaited && !file;
+  const needsMetadata = (awaited && !file) || availabilityOmitted;
+  const retryAvailability = availability.retryFor;
   useEffect(() => {
-    if (!visible || !workspace || !id || !needsRemoteMetadata) return;
+    if (!visible || !workspace || !id || !needsMetadata) return;
     let active = true;
     void attachments.inspect(id).then(
       (attachment) => {
         if (!active) return;
         setFile(attachment);
         setInspectError(null);
+        if (availabilityOmitted) void retryAvailability(id);
       },
       (reason: unknown) => {
         if (active) setInspectError(describeFailure(reason, "load the file"));
@@ -209,12 +226,20 @@ export function usePreview(
     return () => {
       active = false;
     };
-  }, [workspace, id, needsRemoteMetadata, attempt, scope, visible]);
+  }, [
+    workspace,
+    id,
+    needsMetadata,
+    availabilityOmitted,
+    retryAvailability,
+    attempt,
+    scope,
+    visible,
+  ]);
 
   useEffect(() => {
     const current = ++generation.current;
-    if (!visible || !workspace || !resolvedId || !availabilityKnown || awaited)
-      return;
+    if (!visible || !workspace || !resolvedId || !canReadBytes) return;
     let read = false;
     void (async () => {
       const preview = await attachments.preview(workspace, resolvedId);
@@ -240,16 +265,7 @@ export function usePreview(
     return () => {
       generation.current += 1;
     };
-  }, [
-    identity,
-    workspace,
-    resolvedId,
-    attempt,
-    availabilityKnown,
-    awaited,
-    scope,
-    visible,
-  ]);
+  }, [identity, workspace, resolvedId, attempt, canReadBytes, scope, visible]);
   async function action(verb: string, run: () => Promise<void>) {
     // The same file's metadata may reload while this runs (its download finished);
     // only a new visit (stepping to a file, even back to this one) hands the viewer's
@@ -275,7 +291,7 @@ export function usePreview(
   function mediaFailed() {
     setFailed(true);
     setPictureSize(null);
-    if (!file || !workspace || !availabilityKnown || awaited) return;
+    if (!file || !workspace || !canReadBytes) return;
     const current = generation.current;
     // A decode error alone cannot distinguish unsupported codecs from lost bytes.
     void attachments
@@ -321,6 +337,11 @@ export function usePreview(
     info,
     pictureSize,
     setPictureSize,
+    recordBundle,
+    bundlePages: (locator: string) =>
+      bundle?.scope === scope && bundle.locator === locator
+        ? bundle.pages
+        : undefined,
     copy,
     workspace,
     attempt,
@@ -337,6 +358,7 @@ export function usePreview(
     viewCurrent: () => setCurrentVisit(visit),
     availability,
     availabilityKnown,
+    availabilityOmitted,
     availabilityFailure,
     stored,
     awaited,
@@ -366,12 +388,7 @@ export function useReadAhead(
   const availability = useAvailability(ready ? ids : []);
   const eligible = key
     .split("\n")
-    .filter(
-      (id) =>
-        id &&
-        availability.knownFor(id) &&
-        (!availability.of(id) || availability.of(id)?.state === "downloaded"),
-    )
+    .filter((id) => id && availability.hereFor(id))
     .join("\n");
   const scope = useWorkspaceScope();
   const visible = useVisible();

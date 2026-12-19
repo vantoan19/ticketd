@@ -5,57 +5,87 @@ import type { ReferenceReplacement } from "@/features/attachments/AttachmentPrev
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
 import { attachments } from "@/lib/api/attachments";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useWorkspaceScope } from "@/lib/workspace-change";
+import { useAvailability } from "@/features/sync-review/availability";
+import { attachmentLinkRead, useRead, useVisible } from "@/lib/workspace-reads";
 
 /** Pictures larger than this keep their label; the preview still opens them. */
 const INLINE_LIMIT = 5 * 1024 * 1024;
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
-/**
- * Where a stored attachment image can be drawn from, once it is known to be
- * a local picture small enough to show inline; null keeps the label.
- */
 function useInlineImage(uri: string) {
-  const change = useWorkspaceChange();
-  const [shown, setShown] = useState<{ uri: string; url: string } | null>(null);
+  const scope = useWorkspaceScope();
+  const visible = useVisible();
+  const link = useRead(attachmentLinkRead, uri);
+  const file = link.value;
+  const kept = file?.kept_version;
+  const candidate =
+    file?.kind === "local_snapshot" &&
+    !file.quarantined &&
+    file.size_bytes !== null &&
+    file.size_bytes <= INLINE_LIMIT &&
+    IMAGE_FILE.test(file.original_filename)
+      ? file
+      : null;
+  const availability = useAvailability(
+    candidate && !kept ? [candidate.id] : [],
+  );
+  const workspace = uri.split("/")[3];
+  const target =
+    candidate && (kept ? `${candidate.id}~${kept.id}` : candidate.id);
+  const locator = candidate?.locator;
+  const eligible = Boolean(
+    candidate &&
+    link.current &&
+    (kept ||
+      (availability.currentFor(candidate.id) &&
+        availability.hereFor(candidate.id))),
+  );
+  const [image, setImage] = useState<{
+    scope: symbol;
+    uri: string;
+    url: string;
+  }>();
   useEffect(() => {
-    let current = true;
-    void (async () => {
-      const file = await attachments.resolve(uri);
-      if (
-        file.kind !== "local_snapshot" ||
-        file.quarantined ||
-        file.size_bytes === null ||
-        file.size_bytes > INLINE_LIMIT ||
-        !IMAGE_FILE.test(file.original_filename)
-      ) {
-        if (current) setShown(null);
-        return;
-      }
-      const workspace = await attachments.workspaceId();
-      const id = file.kept_version
-        ? `${file.id}~${file.kept_version.id}`
-        : file.id;
-      const info = await attachments.preview(workspace, id);
-      if (current)
-        setShown(
-          info.status === "available" && info.media_type?.startsWith("image/")
+    if (!visible || !eligible || !target || !workspace) return;
+    let active = true;
+    void attachments.preview(workspace, target).then(
+      (info) => {
+        if (!active) return;
+        setImage(
+          info.attachment.locator === locator &&
+            info.status === "available" &&
+            info.media_type?.startsWith("image/")
             ? {
+                scope,
                 uri,
                 url: attachments.mediaUrl(
                   workspace,
-                  id,
+                  target,
                   info.attachment.locator,
                 ),
               }
-            : null,
+            : undefined,
         );
-    })().catch(() => {});
+      },
+      () => {
+        if (active) setImage(undefined);
+      },
+    );
     return () => {
-      current = false;
+      active = false;
     };
-  }, [uri, change]);
-  return shown?.uri === uri ? shown.url : null;
+  }, [visible, eligible, target, workspace, scope, uri, locator]);
+
+  return candidate &&
+    !link.failure &&
+    (kept ||
+      (!availability.failureFor(candidate.id) &&
+        availability.hereFor(candidate.id))) &&
+    image?.scope === scope &&
+    image.uri === uri
+    ? image.url
+    : null;
 }
 
 /**

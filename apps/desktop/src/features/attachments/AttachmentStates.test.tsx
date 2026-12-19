@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { IDBFactory } from "fake-indexeddb";
+import { renderWithReads as render } from "@/test/render-with-reads";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -77,7 +77,12 @@ test("a viewer replaces the stable file and shows the previous image in History"
   vi.mocked(open).mockResolvedValue("replacement.png");
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_history")
       return updated
         ? [
@@ -172,9 +177,14 @@ test.each(["available", "unsupported"])(
       configurable: true,
       value: { writeText },
     });
-    vi.mocked(invoke).mockImplementation(async (command) => {
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command === "attachment_workspace_id") return "workspace";
-      if (command === "attachment_availability") return [];
+      if (command === "attachment_availability")
+        return (args as { ids: string[] }).ids.map((id) => ({
+          id,
+          state: "downloaded",
+          progress: null,
+        }));
       if (command === "attachment_history") return [kept];
       if (command === "attachment_preview")
         return preview(status, {
@@ -274,9 +284,14 @@ test("history groups adjacent expired revisions without offering their bytes", a
     saved_at: `2026-11-${day}T13:00:00Z`,
     expired_at: "2026-12-10T13:00:00Z",
   });
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_preview") return preview("unsupported");
     if (command === "attachment_history")
       return [
@@ -320,7 +335,12 @@ test("an available pinned version stays restorable while History cannot load", a
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "resolve_attachment_uri")
       return { ...notes, kept_version: kept };
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_history")
       throw new Error("History read failed");
     if (command === "attachment_preview")
@@ -459,7 +479,7 @@ test.each(["Restore", "Back to current"])(
 );
 
 test("a missing file is flagged in the library and its preview offers a real way back", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "current_work_attachments")
       return {
         groups: [],
@@ -470,7 +490,12 @@ test("a missing file is flagged in the library and its preview offers a real way
       };
     if (command === "search_attachments")
       return [{ attachment: notes, usage, related: false, missing: true }];
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview") return preview("missing");
     throw new Error(`Unexpected ${command}`);

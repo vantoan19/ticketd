@@ -176,10 +176,10 @@ pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
     let committed = workspace.is_file()
         && backup_archive::digest(&mut File::open(workspace)?)? == journal.database_sha256;
     if committed {
+        crate::attachment_previews::authorization::clear_after_restore(workspace);
         if retired.exists() {
             fs::remove_dir_all(&retired)?;
         }
-        crate::attachment_previews::authorization::clear_after_restore(workspace);
     } else if retired.exists() {
         if root.exists() {
             fs::remove_dir_all(&root)?;

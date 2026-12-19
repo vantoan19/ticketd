@@ -2,11 +2,11 @@
 import { useState } from "react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { renderWithReads as render } from "@/test/render-with-reads";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -17,8 +17,7 @@ import { attachments } from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
-import { useReplaced } from "@/lib/workspace-reads";
+import { useReplaced, Visibility } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ChatFileStage } from "./ChatFileStage";
@@ -365,8 +364,9 @@ test("Chat proof thumbnails show the payload linked by each attachment URI", asy
 
   const client = createMockChatClient();
   const onOpen = vi.fn();
-  const transcript = (change: number) => (
-    <WorkspaceChangeProvider value={change}>
+  const signal = fakeChangeSignal();
+  const transcript = (
+    <TestReads signal={signal}>
       <ChatClientContext value={client}>
         <ChatMarkdown
           chatId="c1"
@@ -378,9 +378,9 @@ test("Chat proof thumbnails show the payload linked by each attachment URI", asy
           onOpen={onOpen}
         />
       </ChatClientContext>
-    </WorkspaceChangeProvider>
+    </TestReads>
   );
-  const view = render(transcript(0));
+  render(transcript);
 
   const keptImage = await waitFor(() =>
     within(screen.getByRole("button", { name: "Open Kept" })).getByAltText(""),
@@ -402,7 +402,7 @@ test("Chat proof thumbnails show the payload linked by each attachment URI", asy
   const currentCard = screen.getByRole("button", { name: "Open Current" });
 
   current = { ...file, locator: "replacement/bytes/shot.png" };
-  view.rerender(transcript(1));
+  act(() => signal.change());
 
   await waitFor(() => {
     expect(currentCard.querySelector("img")?.getAttribute("src")).toBe(
@@ -766,12 +766,14 @@ function OpenableProof({ uri }: { uri: string }) {
   return (
     <>
       <button onClick={() => void replace()}>Replace Workspace</button>
-      <ChatMarkdown
-        chatId="c1"
-        folder="/work/project"
-        source={`![Shot](${uri})\n\n[Audit](docs/audit.pdf)`}
-        onOpen={setOpened}
-      />
+      <Visibility hidden={Boolean(opened)}>
+        <ChatMarkdown
+          chatId="c1"
+          folder="/work/project"
+          source={`![Shot](${uri})\n\n[Audit](docs/audit.pdf)`}
+          onOpen={setOpened}
+        />
+      </Visibility>
       {opened && <ChatFileStage chatId="c1" tab={{ ...opened, key: "shot" }} />}
     </>
   );
@@ -921,4 +923,58 @@ test("a linked kept version can be downloaded independently of current File stor
   ).toBeTruthy();
   expect(download).toHaveBeenCalledExactlyOnceWith(file.id, kept.id);
   expect(preview).toHaveBeenCalledWith("ws", "shot~kept");
+});
+
+test("a single linked Workspace image stays a label until storage confirms its bytes", async () => {
+  const signal = fakeChangeSignal();
+  const shot = {
+    id: "shot",
+    display_name: "Screenshot",
+    original_filename: "shot.png",
+    kind: "local_snapshot" as const,
+    size_bytes: 12,
+    locator: "shot/bytes/shot.png",
+  };
+  vi.spyOn(attachments, "resolve").mockResolvedValue(shot);
+  const availability = vi
+    .spyOn(syncReview, "availability")
+    .mockRejectedValueOnce(new Error("Storage check failed"))
+    .mockResolvedValueOnce([
+      { id: shot.id, state: "downloaded", progress: null },
+    ])
+    .mockResolvedValue([]);
+  const inspect = vi.spyOn(attachments, "preview").mockResolvedValue({
+    attachment: shot,
+    status: "available",
+    media_type: "image/png",
+    message: null,
+    can_open: true,
+    usage: { total: 0, entries: [], legacy_drafts_pending: false },
+  });
+  vi.spyOn(attachments, "mediaUrl").mockReturnValue("/preview/shot");
+  render(
+    <TestReads signal={signal}>
+      <ChatMarkdown
+        chatId="c1"
+        folder="/work/project"
+        source="![Screenshot](ticketd://attachment/ws/shot)"
+        onOpen={vi.fn()}
+      />
+    </TestReads>,
+  );
+
+  await act(async () => {});
+  expect(availability).toHaveBeenCalledWith(["shot"]);
+  expect(screen.getByText("Screenshot")).toBeTruthy();
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(inspect).not.toHaveBeenCalled();
+
+  await act(async () => signal.change());
+  expect(await screen.findByRole("img", { name: "Screenshot" })).toBeTruthy();
+  expect(inspect).toHaveBeenCalledExactlyOnceWith("ws", "shot");
+
+  await act(async () => signal.change());
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(screen.getByText("Screenshot")).toBeTruthy();
+  expect(inspect).toHaveBeenCalledTimes(1);
 });

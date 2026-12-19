@@ -17,7 +17,6 @@ import type {
 } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { setPreference } from "@/lib/preferences";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { useReplaced } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -96,7 +95,13 @@ test("the Files pane clears the opened file's dot and leaves other rows unread",
     opened: false,
     last_opened_at: null,
   }));
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "current_work_attachments") {
       return {
         current: files.length,
@@ -400,12 +405,12 @@ test.each([4, 1001])(
       }
       return bridgeDefault(command);
     });
-    const library = (change: number) => (
-      <WorkspaceChangeProvider value={change}>
+    const signal = fakeChangeSignal();
+    render(
+      <TestReads signal={signal}>
         <AttachmentLibrary />
-      </WorkspaceChangeProvider>
+      </TestReads>,
     );
-    const view = render(library(0), { wrapper: TestReads });
     const stack = await screen.findByRole("button", {
       name: `Review the release, ${count} files`,
       description: /Not opened yet/,
@@ -431,7 +436,7 @@ test.each([4, 1001])(
     expect(stack.isConnected).toBe(false);
 
     requests.length = 0;
-    view.rerender(library(1));
+    act(() => signal.change());
     await act(async () => {});
     expect(requests).toEqual([]);
     fireEvent.keyDown(group, { key: "ArrowRight" });
@@ -463,12 +468,12 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
     return bridgeDefault(command);
   });
   const stackName = /Review the release.*4 files/;
-  const library = (change: number) => (
-    <WorkspaceChangeProvider value={change}>
+  const signal = fakeChangeSignal();
+  const view = render(
+    <TestReads signal={signal}>
       <AttachmentLibrary />
-    </WorkspaceChangeProvider>
+    </TestReads>,
   );
-  const view = render(library(0), { wrapper: TestReads });
   const stack = await screen.findByRole("button", {
     name: stackName,
     expanded: false,
@@ -506,7 +511,7 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
   expect(stack.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
   progress = 65;
-  view.rerender(library(1));
+  act(() => signal.change());
   await act(async () => {});
   fireEvent.keyDown(stack, { key: "ArrowRight" });
   expect(stack.getAttribute("aria-expanded")).toBe("true");
@@ -542,6 +547,12 @@ test("a stack stays unread until its final file opens in the viewer", async () =
   const dark = row("Dark");
   const files = [row("Before"), row("After"), dark, last];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "current_work_attachments") {
       return {
         current: files.length,
@@ -660,6 +671,12 @@ test("Finished work and Unused load on opening, page in, and offer Clean up", as
     used_in: 0,
   }));
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "current_work_attachments")
       return {
         current: 0,
@@ -1014,7 +1031,12 @@ test("a folded stack retains download progress if the next expanded storage read
     }
     return bridgeDefault(command);
   });
-  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
   const stack = await screen.findByRole("button", {
     name: "Review the release, 4 files",
   });
@@ -1029,18 +1051,12 @@ test("a folded stack retains download progress if the next expanded storage read
     ),
   ).toBe("43");
   fireEvent.keyDown(stack, { key: "ArrowLeft" });
-  await waitFor(() =>
-    expect(requested.at(-1)).toEqual(["Trace 1", "Trace 2", "Trace 3"]),
-  );
+  await act(async () => signal.change());
+  expect(requested.at(-1)).toEqual(["Trace 1", "Trace 2", "Trace 3"]);
   expect(screen.queryByRole("progressbar", progress)).toBeNull();
   failExpanded = true;
   await act(async () => fireEvent.keyDown(stack, { key: "ArrowRight" }));
-  expect(requested.at(-1)).toEqual([
-    "Trace 1",
-    "Trace 2",
-    "Trace 3",
-    "Trace 4",
-  ]);
+  await waitFor(() => expect(requested.at(-1)).toEqual(["Trace 4"]));
   expect(
     (await screen.findByRole("progressbar", progress)).getAttribute(
       "aria-valuenow",

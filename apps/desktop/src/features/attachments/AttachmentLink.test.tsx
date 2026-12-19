@@ -1,6 +1,7 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { renderWithReads as render } from "@/test/render-with-reads";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
@@ -23,6 +24,8 @@ test("reading keeps authored attachment text inline and resolves only on explici
   };
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "owning-workspace";
+    if (command === "attachment_availability")
+      return [{ id: file.id, state: "downloaded", progress: null }];
     if (command === "attachment_preview")
       return {
         attachment: file,

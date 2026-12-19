@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -108,6 +109,7 @@ type ReportProps = {
   file: Attachment;
   onRetry: () => void;
   onEscape?: (() => void) | undefined;
+  onBundlePages?: ((locator: string, pages: number) => void) | undefined;
   commands?: Ref<HtmlStageCommands> | undefined;
 };
 
@@ -137,6 +139,7 @@ function HtmlReport({
   file,
   onRetry,
   onEscape,
+  onBundlePages,
   commands,
 }: ReportProps) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -156,6 +159,9 @@ function HtmlReport({
     revision: number;
     failure: FailureDescription;
   } | null>(null);
+  const recordPages = useEffectEvent((pages: number) => {
+    if (pages) onBundlePages?.(file.locator, pages);
+  });
   useEffect(() => {
     let active = true;
     let session: HtmlPreviewSession | undefined;
@@ -168,6 +174,7 @@ function HtmlReport({
         if (active) {
           session = result;
           setOpened({ revision: sessionRevision, session });
+          recordPages(result.pages.length);
         } else {
           close(result.token);
         }

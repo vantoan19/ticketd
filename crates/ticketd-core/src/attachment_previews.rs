@@ -79,6 +79,9 @@ pub struct AttachmentPreview {
     pub html: bool,
     /// The pages of a local ZIP bundle eligible for the isolated live viewer.
     pub html_bundle: Option<AttachmentHtmlBundle>,
+    /// The desktop viewer can defer ZIP validation to its live authorization.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub html_bundle_pending: bool,
     /// A stored PDF (by its `%PDF-` header, not its name) small enough to read whole
     /// with `attachment_pdf`. The viewer renders its pages in the WebView; it is never
     /// media.
@@ -103,7 +106,7 @@ pub struct AttachmentHtmlSession {
     locator: String,
     quarantined: bool,
     workspace_generation: String,
-    authorization: Option<Uuid>,
+    authorization: Option<authorization::Generation>,
     revoked: AtomicBool,
 }
 
@@ -113,13 +116,14 @@ impl AttachmentHtmlSession {
         let Some(bundle) = &self.bundle else {
             return workspace.attachment_html_entry(&self.workspace, &self.target, path);
         };
-        let attachment = workspace.preview_attachment(&self.workspace, &self.target)?;
-        self.check_target(workspace, &attachment)?;
+        let attachment = self.fence_errors(self.current_target(workspace))?;
+        self.check_live_target(workspace, &attachment)?;
         let (snapshot_path, file) = open_snapshot(&workspace.connection, &attachment)
             .map_err(|failure| Error::Attachment(failure.message))?;
         let entry = bundle.read(&snapshot_path, &file, path)?;
         // The first read already ran any recovery needed for the current Attachment.
-        self.check_target(workspace, &self.current_target(workspace)?)?;
+        let current = self.fence_errors(self.current_target(workspace))?;
+        self.check_live_target(workspace, &current)?;
         Ok(entry)
     }
 
@@ -129,7 +133,7 @@ impl AttachmentHtmlSession {
 
     /// Serialize a nonblocking ZIP response write with target changes. The caller
     /// keeps its Workspace guard until this returns to fence Workspace replacement.
-    /// Never wait for a socket while holding the SQLite writer lock.
+    /// The delivery gate remains held through the write after SQLite is released.
     pub fn with_bundle_delivery<T>(
         &self,
         workspace: &Workspace,
@@ -138,14 +142,24 @@ impl AttachmentHtmlSession {
         let Some(bundle) = &self.bundle else {
             return Err(Error::Attachment(CHANGED_ZIP.into()));
         };
-        let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
-        self.check_workspace(workspace)?;
-        let attachment = self.current_target(workspace)?;
-        self.check_target(workspace, &attachment)?;
-        let (path, file) = open_retained_snapshot(&workspace.connection, &attachment)
-            .map_err(|failure| Error::Attachment(failure.message))?;
-        bundle.check(&path, &file)?;
-        Ok(write_ready())
+        let gate = {
+            let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
+            self.check_workspace(workspace)?;
+            let gate = self.fence_errors(authorization::delivery_lock(&workspace.connection))?;
+            let attachment = self.fence_errors(self.current_target(workspace))?;
+            self.check_target(workspace, &attachment, gate.as_ref())?;
+            let (path, file) = open_retained_snapshot(&workspace.connection, &attachment)
+                .map_err(|failure| Error::Attachment(failure.message))?;
+            bundle.check(&path, &file)?;
+            gate
+        };
+        let written = write_ready();
+        drop(gate);
+        Ok(written)
+    }
+
+    fn fence_errors<T>(&self, result: Result<T, Error>) -> Result<T, Error> {
+        result.inspect_err(|_| self.revoked.store(true, Ordering::Release))
     }
 
     fn check_workspace(&self, workspace: &Workspace) -> Result<(), Error> {
@@ -177,14 +191,40 @@ impl AttachmentHtmlSession {
         })
     }
 
-    fn check_target(&self, workspace: &Workspace, attachment: &Attachment) -> Result<(), Error> {
+    fn check_live_target(
+        &self,
+        workspace: &Workspace,
+        attachment: &Attachment,
+    ) -> Result<(), Error> {
+        let gate = self.fence_errors(authorization::delivery_lock(&workspace.connection))?;
+        self.check_target(workspace, attachment, gate.as_ref())
+    }
+
+    fn check_target(
+        &self,
+        workspace: &Workspace,
+        attachment: &Attachment,
+        gate: Option<&File>,
+    ) -> Result<(), Error> {
+        let generation = self
+            .fence_errors(
+                gate.map(|gate| {
+                    authorization::current(
+                        &workspace.connection,
+                        gate,
+                        &attachment.id,
+                        self.target.contains('~'),
+                    )
+                })
+                .transpose(),
+            )?
+            .flatten();
         if self.revoked.load(Ordering::Acquire)
             || attachment.kind != AttachmentKind::LocalSnapshot
             || attachment.locator != self.locator
             || attachment.quarantined != self.quarantined
             || attachment.purge_state != crate::AttachmentPurgeState::Retained
-            || !authorization::current(&workspace.connection, &attachment.id)
-                .is_ok_and(|generation| generation == self.authorization)
+            || generation != self.authorization
         {
             self.revoked.store(true, Ordering::Release);
             return Err(Error::Attachment(CHANGED_ZIP.into()));
@@ -299,6 +339,7 @@ impl AttachmentMedia {
 enum AttachmentPreviewMode {
     Card,
     Full,
+    Viewer,
     Live,
 }
 
@@ -320,6 +361,17 @@ impl Workspace {
         id: &str,
     ) -> Result<AttachmentPreview, Error> {
         self.preview_attachment_for(workspace, id, AttachmentPreviewMode::Full)
+            .map(|(preview, _)| preview)
+    }
+
+    /// Metadata for the desktop viewer, which authorizes and validates a ZIP
+    /// only when it opens the isolated HTML stage.
+    pub fn attachment_viewer_preview(
+        &self,
+        workspace: &str,
+        id: &str,
+    ) -> Result<AttachmentPreview, Error> {
+        self.preview_attachment_for(workspace, id, AttachmentPreviewMode::Viewer)
             .map(|(preview, _)| preview)
     }
 
@@ -368,19 +420,23 @@ impl Workspace {
         }
         let local_zip = attachment.kind == AttachmentKind::LocalSnapshot
             && is_zip_name(&attachment.original_filename);
-        let (html_bundle, live_bundle) =
-            if local_zip && !is_pdf && !static_only && status == PreviewStatus::Unsupported {
-                match self.preview_zip(&attachment, mode) {
-                    Ok(preview) => preview,
-                    Err(failure) => {
-                        status = failure.status;
-                        message = Some(failure.message);
-                        (None, None)
-                    }
+        let inspect_zip =
+            local_zip && !is_pdf && !static_only && status == PreviewStatus::Unsupported;
+        let html_bundle_pending = inspect_zip
+            && mode == AttachmentPreviewMode::Viewer
+            && attachment.size_bytes != Some(0);
+        let (html_bundle, live_bundle) = if inspect_zip && mode != AttachmentPreviewMode::Viewer {
+            match self.preview_zip(&attachment, mode) {
+                Ok(preview) => preview,
+                Err(failure) => {
+                    status = failure.status;
+                    message = Some(failure.message);
+                    (None, None)
                 }
-            } else {
-                (None, None)
-            };
+            }
+        } else {
+            (None, None)
+        };
         // A log over the media limit is still a text file: its end shows, so it gets the
         // text check too. Anything else that is too large stays too large.
         let mut text_excerpt = if !local_zip
@@ -453,6 +509,7 @@ impl Workspace {
             text_excerpt,
             html,
             html_bundle,
+            html_bundle_pending,
             pdf,
             text,
         };
@@ -491,11 +548,30 @@ impl Workspace {
                     .unwrap_or_else(|| "This Attachment has no HTML preview.".into()),
             ));
         };
-        let authorization = if bundle.is_some() {
+        let authorization = if let Some(bundle) = &bundle {
             let _guard = crate::write_scope::begin_immediate(&self.connection)?;
+            let kept = id.split_once('~');
+            let current = match kept {
+                Some((file, revision)) => crate::attachment_revisions::read_revision_snapshot(
+                    &self.connection,
+                    file,
+                    revision,
+                )?,
+                None => crate::attachments::read_attachment(&self.connection, id)?,
+            };
+            if current.locator != preview.attachment.locator
+                || current.quarantined != preview.attachment.quarantined
+                || current.purge_state != crate::AttachmentPurgeState::Retained
+            {
+                return Err(Error::Attachment(CHANGED_ZIP.into()));
+            }
+            let (path, file) = open_retained_snapshot(&self.connection, &current)
+                .map_err(|failure| Error::Attachment(failure.message))?;
+            bundle.check(&path, &file)?;
             Some(authorization::acquire(
                 &self.connection,
-                &preview.attachment.id,
+                &current.id,
+                kept.is_some(),
             )?)
         } else {
             None
@@ -842,7 +918,7 @@ pub(crate) fn is_html_name(name: &str) -> bool {
     })
 }
 
-fn is_zip_name(name: &str) -> bool {
+pub(crate) fn is_zip_name(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("zip"))
 }
@@ -1355,6 +1431,58 @@ pub(crate) fn reject_link(path: &Path) -> Result<(), SnapshotFailure> {
 mod tests {
     use super::*;
     use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn a_desktop_zip_open_inspects_once_and_delivery_leaves_sqlite_writable() {
+        use std::io::{Cursor, Write};
+
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&database).unwrap();
+        let identity = workspace.attachment_workspace_id().unwrap();
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        archive.start_file("index.html", options).unwrap();
+        archive.write_all(b"<h1>Report</h1>").unwrap();
+        for number in 1..2000 {
+            archive
+                .start_file(format!("asset-{number}.css"), options)
+                .unwrap();
+            archive.write_all(b"body { color: tan; }").unwrap();
+        }
+        let bytes = archive.finish().unwrap().into_inner();
+        let file = workspace
+            .import_attachment_bytes("report", "report.zip", &bytes, |_, _| true)
+            .unwrap();
+
+        zip_bundle::INSPECTIONS.with(|count| count.set(0));
+        let facts = workspace
+            .attachment_viewer_preview(&identity, &file.id)
+            .unwrap();
+        assert!(facts.html_bundle_pending);
+        zip_bundle::INSPECTIONS.with(|count| assert_eq!(count.get(), 0));
+        let (pages, session) = workspace
+            .open_attachment_html_preview(&identity, &file.id)
+            .unwrap();
+        assert_eq!(pages.pages, ["index.html"]);
+        for number in 1..=32 {
+            let asset = session
+                .read(&workspace, &format!("asset-{number}.css"))
+                .unwrap();
+            assert_eq!(asset.bytes, b"body { color: tan; }");
+            session
+                .with_bundle_delivery(&workspace, || {
+                    let mut writer = Workspace::open(&database).unwrap();
+                    writer
+                        .connection
+                        .busy_timeout(std::time::Duration::ZERO)
+                        .unwrap();
+                    writer.rename_attachment(&file.id, "renamed").unwrap();
+                })
+                .unwrap();
+        }
+        zip_bundle::INSPECTIONS.with(|count| assert_eq!(count.get(), 1));
+    }
 
     #[test]
     fn a_windows_denial_can_resolve_at_the_restored_location() {

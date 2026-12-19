@@ -207,7 +207,6 @@ function WorkspaceStage({
   const preview = useHistoricalPreview(current, current.pinned, active);
   const { file, busy } = preview;
   const revision = current.pinned;
-  const versionOwner = current.file?.id;
   const stage = useRef<HTMLDivElement>(null);
   const htmlCommands = useRef<HtmlStageCommands>(null);
   const dismissTextFind = useRef<() => boolean>(null);
@@ -246,21 +245,13 @@ function WorkspaceStage({
       action={
         file && (
           <>
-            {revision && versionOwner && preview.missing && (
+            {revision && preview.downloadVersion && preview.missing && (
               <Button
                 type="button"
                 variant="ghost"
                 size="compact"
                 disabled={busy}
-                onClick={() =>
-                  void current.action("download this version", async () => {
-                    await attachments.downloadRevision(
-                      versionOwner,
-                      revision.id,
-                    );
-                    preview.retry();
-                  })
-                }
+                onClick={() => void preview.downloadVersion?.()}
               >
                 Download version
               </Button>

@@ -108,14 +108,24 @@ export function useHistoricalPreview(
     [snapshot, target, filename],
   );
   const reload = () => setRetry((count) => count + 1);
-  if (!file) return preview;
+  const downloadVersion =
+    id && revision
+      ? () =>
+          preview.action("download this version", async () => {
+            await attachments.downloadRevision(id, revision);
+            reload();
+          })
+      : undefined;
+  if (!file) return { ...preview, downloadVersion };
   const mediaKey = `${target}/${retry}`;
   return {
     ...preview,
+    downloadVersion,
     file,
     info: info ?? null,
     error: selected?.failure ?? preview.error,
     availabilityKnown: true,
+    availabilityOmitted: false,
     availabilityFailure: undefined,
     pictureSize: null,
     setPictureSize: () => {},

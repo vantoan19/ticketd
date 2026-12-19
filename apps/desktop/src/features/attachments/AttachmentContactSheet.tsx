@@ -259,16 +259,11 @@ function ContactSheetTiles({
         aria-label="Contact sheet files"
       >
         {rows.map((row) => {
-          const state = availability.of(row.attachment.id)?.state;
           return (
             <li key={row.attachment.id}>
               <ContactSheetTile
                 row={row}
-                available={
-                  availability.knownFor(row.attachment.id) &&
-                  state !== "not_downloaded" &&
-                  state !== "downloading"
-                }
+                available={availability.hereFor(row.attachment.id)}
                 onSelect={onSelect}
               />
             </li>

@@ -129,7 +129,9 @@ export function AttachmentListRows({
           key={file.id}
           file={file}
           storage={availability.of(file.id)}
-          storageKnown={availability.knownFor(file.id)}
+          storageKnown={
+            availability.knownFor(file.id) && !availability.omittedFor(file.id)
+          }
           onOpen={onOpen}
           actionsOf={actionsOf}
         />

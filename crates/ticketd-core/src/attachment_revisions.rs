@@ -163,7 +163,7 @@ impl Revision {
 
     pub(crate) fn store(&self, tx: &Connection, attachment_id: &str) -> Result<(), Error> {
         let entry = &self.entry;
-        tx.execute(
+        let updated = tx.execute(
             "INSERT INTO attachment_revisions
                 (attachment_id, id, payload_id, filename, size_bytes, first_saved_at, saved_at, author, label, replaced_at, expired_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
@@ -180,6 +180,12 @@ impl Revision {
             params![attachment_id, entry.id, self.payload_id, entry.filename, entry.size_bytes,
                 entry.first_saved_at, entry.saved_at, entry.author, entry.label, entry.replaced_at, entry.expired_at],
         )?;
+        if updated > 0
+            && entry.expired_at.is_some()
+            && crate::attachment_previews::is_zip_name(&entry.filename)
+        {
+            crate::attachment_previews::authorization::drain_delivery(tx)?;
+        }
         Ok(())
     }
 }
@@ -912,6 +918,11 @@ fn set_current_at(tx: &Connection, snapshot: &Attachment, now: DateTime<Utc>) ->
         && let Some(at) = &successor.entry.first_saved_at
     {
         retention::record_replacement(tx, &snapshot.id, &displaced.entry.id, at)?;
+    }
+    if previous.locator != snapshot.locator
+        && crate::attachment_previews::is_zip_name(&previous.original_filename)
+    {
+        crate::attachment_previews::authorization::revoke(tx, &snapshot.id, false)?;
     }
     tx.execute(
         "UPDATE attachments SET original_filename = ?2, size_bytes = ?3, locator = ?4 WHERE id = ?1",
