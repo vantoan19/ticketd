@@ -136,13 +136,6 @@ export const boardColumnCardsRead = pagedRead<
   more: ({ status }) => `load more ${status} tickets`,
 });
 
-export const boardColumnCountRead = read({
-  key: "board-column-count",
-  call: ({ status, filter }: BoardColumnArgs) =>
-    client.countTickets({ ...filter, status }),
-  failure: ({ status }) => `count ${status} tickets`,
-});
-
 export const sourceCountsRead = read({
   key: "ticket-source-counts",
   call: (filter: FindFilter) => client.countBySource(filter),
