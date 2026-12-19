@@ -136,11 +136,10 @@ export type AttachmentContactSheetSource = {
   kind: AttachmentHome["kind"] | "plan";
   id: string;
 };
-export const attachmentUsageSchema = lazySchema(() =>
+const attachmentProtectionSummarySchema = lazySchema(() =>
   z.object({
     eligible: z.boolean(),
     legacy_drafts_pending: z.boolean(),
-    retained_revision_bytes: z.number().nonnegative().optional(),
     protections: z.array(
       z.object({
         kind: z.string(),
@@ -149,6 +148,14 @@ export const attachmentUsageSchema = lazySchema(() =>
         trashed: z.boolean(),
       }),
     ),
+  }),
+);
+export type AttachmentProtectionSummary = z.infer<
+  typeof attachmentProtectionSummarySchema
+>;
+export const attachmentUsageSchema = lazySchema(() =>
+  attachmentProtectionSummarySchema.extend({
+    retained_revision_bytes: z.number().nonnegative().optional(),
   }),
 );
 export type AttachmentUsage = z.infer<typeof attachmentUsageSchema>;
@@ -169,7 +176,7 @@ const attachmentSearchResultSchema = lazySchema(() =>
     .object({
       attachment: attachmentSchema,
       tags: z.array(z.string()).optional(),
-      usage: attachmentUsageSchema,
+      usage: attachmentProtectionSummarySchema,
       related: z.boolean(),
       /** A kept local file whose stored copy is no longer on this computer. */
       missing: z.boolean().optional(),

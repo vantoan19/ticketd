@@ -205,7 +205,9 @@ pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};
 pub mod drive;
 mod embedded_attachments;
-pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftRetention};
+pub use attachment_retention::{
+    AttachmentProtection, AttachmentProtectionSummary, AttachmentUsage, DraftRetention,
+};
 pub use attachments::{
     Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
     DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
