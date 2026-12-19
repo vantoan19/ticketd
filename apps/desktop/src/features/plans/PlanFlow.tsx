@@ -263,7 +263,8 @@ export function PlanFlow({
     const schedule = () => {
       if (pendingFrame === null) pendingFrame = requestAnimationFrame(measure);
     };
-    schedule();
+    // Mount the paths with the cards so their draw delay starts on the first paint.
+    measure();
     const observer = flow.edges.length ? new ResizeObserver(schedule) : null;
     if (observer) {
       // Transforms do not report a resize. Measure again as cards finish rising.

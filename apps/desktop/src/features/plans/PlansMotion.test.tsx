@@ -176,14 +176,14 @@ test("a Flow's lane headings and tickets arrive in turn, left to right", async (
   ]);
 });
 
-test("a Flow's dependency lines draw along their length once the cards are in", async () => {
+test("a Flow's dependency lines mount with the cards, ready to draw along their length", async () => {
+  vi.stubGlobal("requestAnimationFrame", () => 1);
   placeLanes();
   const { container } = flow();
   await screen.findByRole("button", { name: /T-A1/ });
-  await waitFor(() =>
-    expect(container.querySelectorAll("path[data-edge]")).toHaveLength(2),
-  );
-  for (const line of container.querySelectorAll("path[data-edge]")) {
+  const lines = container.querySelectorAll("path[data-edge]");
+  expect(lines).toHaveLength(2);
+  for (const line of lines) {
     expect(line.getAttribute("data-slot")).toBe("drawn-path");
     expect(line.getAttribute("pathLength")).toBe("1");
   }
