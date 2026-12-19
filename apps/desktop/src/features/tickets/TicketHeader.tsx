@@ -721,6 +721,7 @@ export function TicketHeader({
                               void trash.setTrashed(
                                 ticket.reference,
                                 !ticket.trashed,
+                                { title: ticket.title },
                               )
                             }
                           />

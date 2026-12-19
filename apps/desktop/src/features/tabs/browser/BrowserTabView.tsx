@@ -860,14 +860,6 @@ export function BrowserTabView({
         className={cn("browser-page", loadError !== null && "blank")}
         data-slot="browser-viewport"
       >
-        {loading && (
-          <div
-            className="browser-progress"
-            role="progressbar"
-            aria-label="Loading page"
-          />
-        )}
-
         {loadError ? (
           <EmptyState
             role="alert"

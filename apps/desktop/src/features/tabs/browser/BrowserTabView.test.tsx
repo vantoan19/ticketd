@@ -204,10 +204,10 @@ describe("BrowserTabView", () => {
       expect(client.openTab).toHaveBeenCalledTimes(1);
     });
 
-    // Initially loading: progress bar visible and Reload button swaps to Stop.
+    // Initially loading: Reload swaps to Stop (Design v4 draws no progress line).
     expect(
-      screen.getByRole("progressbar", { name: "Loading page" }),
-    ).toBeTruthy();
+      screen.queryByRole("progressbar", { name: "Loading page" }),
+    ).toBeNull();
     const stopButton = screen.getByRole("button", { name: "Stop" });
     fireEvent.click(stopButton);
     expect(client.stop).toHaveBeenCalledWith("browser-1");
@@ -229,9 +229,6 @@ describe("BrowserTabView", () => {
       title: "T-1 · ticketd web",
     });
 
-    expect(
-      screen.queryByRole("progressbar", { name: "Loading page" }),
-    ).toBeNull();
     expect(onTabChange).toHaveBeenCalledWith({ title: "T-1 · ticketd web" });
 
     // Back, Forward, Reload, and Open in your browser buttons.
