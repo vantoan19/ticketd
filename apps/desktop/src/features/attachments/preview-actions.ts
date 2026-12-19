@@ -8,6 +8,7 @@ export function storedBlocked(preview: Preview): string | null {
   if (preview.stored?.state === "downloading") return "Downloading…";
   if (preview.signedOut) return "Sign in to download it.";
   if (preview.awaited) return "Download it first.";
+  if (!preview.availabilityKnown) return "Checking where the file is stored…";
   if (!preview.external && preview.info?.status === "unavailable")
     return "ticketd can’t read the stored copy.";
   return null;

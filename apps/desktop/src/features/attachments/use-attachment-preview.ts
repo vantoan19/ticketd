@@ -90,6 +90,7 @@ export function usePreview(
     latest.current = { visit, fileId: file?.id };
   });
   const stored = file ? availability.of(file.id) : undefined;
+  const availabilityKnown = !file || availability.knownFor(file.id);
   // The bytes are still in the sync storage, or on their way: there is nothing to preview
   // yet. Once they arrive the preview is read again.
   const awaited = stored !== undefined && stored.state !== "downloaded";
@@ -255,6 +256,7 @@ export function usePreview(
     downloadManually,
     viewCurrent: () => setCurrentVisit(visit),
     availability,
+    availabilityKnown,
     stored,
     awaited,
     signedOut,
@@ -264,7 +266,7 @@ export function usePreview(
     // A file still in the sync storage reads as missing here; it is waiting, not lost.
     missing:
       !awaited &&
-      availability.known &&
+      availabilityKnown &&
       (info?.status === "missing" || info?.status === "incomplete"),
     link:
       workspace && file ? `<ticketd://attachment/${workspace}/${file.id}>` : "",

@@ -129,7 +129,7 @@ export function AttachmentListRows({
           key={file.id}
           file={file}
           storage={availability.of(file.id)}
-          storageKnown={availability.known}
+          storageKnown={availability.knownFor(file.id)}
           onOpen={onOpen}
           actionsOf={actionsOf}
         />

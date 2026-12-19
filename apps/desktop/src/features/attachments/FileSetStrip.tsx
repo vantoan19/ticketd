@@ -39,7 +39,7 @@ export function FileSetStrip({
                   file={file}
                   size="strip"
                   available={
-                    availability.known &&
+                    availability.knownFor(file.id) &&
                     (stored === undefined || stored === "downloaded")
                   }
                 />
