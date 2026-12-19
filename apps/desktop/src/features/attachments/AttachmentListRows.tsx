@@ -16,9 +16,10 @@ import { formatDateTime, listTime } from "@/lib/format";
 import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
 import { FileUnreadDot } from "./AttachmentRow";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
-import type {
-  AttachmentListEntry,
-  AttachmentStack,
+import {
+  stackThumbnailFiles,
+  type AttachmentListEntry,
+  type AttachmentStack,
 } from "./attachment-list-entries";
 
 export function AttachmentListRows({
@@ -245,10 +246,7 @@ function CollapsedStack({
       }
     }
   }
-  const stills = [
-    ...files.filter(({ family }) => family === "image"),
-    ...files.filter(({ family }) => family !== "image"),
-  ].slice(0, 3);
+  const stills = stackThumbnailFiles(files);
   const time = newest ? listTime(newest) : null;
   return (
     <>

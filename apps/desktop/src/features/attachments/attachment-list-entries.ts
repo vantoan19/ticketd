@@ -58,3 +58,35 @@ export function attachmentEntryIds(
       : [entry.attachment.id],
   );
 }
+
+/** Prefer image stills, keeping the original File order within each choice. */
+export function stackThumbnailFiles(
+  files: readonly AttachmentBrowseRow[],
+): AttachmentBrowseRow[] {
+  const images: AttachmentBrowseRow[] = [];
+  const other: AttachmentBrowseRow[] = [];
+  const limit = 3;
+  for (const file of files) {
+    if (file.family === "image") {
+      images.push(file);
+      if (images.length === limit) return images;
+    } else if (other.length < limit) {
+      other.push(file);
+    }
+  }
+  return [...images, ...other.slice(0, limit - images.length)];
+}
+
+/** Folded stacks only read the Files that can supply their stills. */
+export function attachmentEntryFiles(
+  entries: readonly AttachmentListEntry[],
+  isOpen: (id: string, defaultOpen: boolean) => boolean,
+): AttachmentBrowseRow[] {
+  return entries.flatMap((entry) =>
+    "files" in entry
+      ? isOpen(entry.id, false)
+        ? entry.files
+        : stackThumbnailFiles(entry.files)
+      : [entry],
+  );
+}

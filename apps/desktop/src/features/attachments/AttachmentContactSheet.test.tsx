@@ -541,12 +541,26 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
   const stack = await screen.findByRole("button", {
     name: "Release checklist, 4 files",
   });
+  const availabilityRequests = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.flatMap(([command, args]) =>
+        command === "attachment_availability" ? [args] : [],
+      );
+  await waitFor(() => {
+    expect(availabilityRequests().at(-1)).toEqual({ ids: ["0", "1", "2"] });
+  });
   fireEvent.click(stack);
   const sheet = screen.getByRole("region", { name: "Contact sheet" });
   const tiles = await within(sheet).findByRole("list", {
     name: "Contact sheet files",
   });
   expect(within(tiles).getAllByRole("button")).toHaveLength(4);
+  await waitFor(() => {
+    expect(availabilityRequests().at(-1)).toEqual({
+      ids: ["0", "1", "2", "3"],
+    });
+  });
   expect(invoke).toHaveBeenCalledWith(
     "search_files",
     expect.objectContaining({ fileType: "pictures" }),

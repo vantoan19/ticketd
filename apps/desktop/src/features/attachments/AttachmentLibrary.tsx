@@ -85,6 +85,7 @@ import { AttachmentLibraryMenu } from "./AttachmentLibraryMenu";
 import { AttachmentPreview, AttachmentPreviewPane } from "./AttachmentPreview";
 import { AttachmentListRows } from "./AttachmentListRows";
 import {
+  attachmentEntryFiles,
   attachmentEntryIds,
   type AttachmentListEntry,
   type AttachmentStack,
@@ -698,8 +699,31 @@ function Library({
   // pending home read resolves for the file that opened it.
   if (viewer && !viewer.files && previewSet && selected?.id === viewer.file.id)
     setViewer({ ...viewer, files: browseFilesFor(viewer.file) });
+  let availabilityFiles = visibleFiles;
+  if (tagOccurrences) {
+    availabilityFiles = tagOccurrences.map(({ row }) => row);
+  } else if (showCurrent) {
+    availabilityFiles = attachmentEntryFiles(
+      [
+        ...current.groups.flatMap(({ open, entries }) => (open ? entries : [])),
+        ...current.finishedEntries,
+        ...current.unused.rows,
+      ],
+      current.folds.isOpen,
+    );
+  } else if (showRecent && sort === "added") {
+    availabilityFiles = attachmentEntryFiles(
+      recentGroups.flatMap(({ entries }) => entries),
+      current.folds.isOpen,
+    );
+  } else if (searching && matches) {
+    availabilityFiles = attachmentEntryFiles(
+      [...searchNames, ...searchWorkEntries],
+      searchFolds.isOpen,
+    );
+  }
   const availability = useAvailability(
-    visibleFiles
+    availabilityFiles
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
       .map(({ attachment }) => attachment.id),
   );
