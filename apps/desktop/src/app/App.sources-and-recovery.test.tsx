@@ -385,45 +385,107 @@ test("setting up the source from a project pre-fills discovery and resumes backf
   ).toBeNull();
 });
 
-test("a known ticket keeps its saved wrapped title and body while a fresh detail read is pending", async () => {
+test("a known ticket keeps its saved wrapped title and body while a fresh detail read is pending", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let workspaceToken = 1;
+  const workspaceChanges = vi
+    .spyOn(bridge.token, "next")
+    .mockImplementation(() => workspaceToken);
+  onTestFinished(() => {
+    workspaceChanges.mockRestore();
+  });
   const ticket = bulkTicket(1, {
     title:
       "A wrapped title from the existing list that needs several lines in a narrow document column",
     body: "The saved body remains readable while the detail read is pending.",
   });
-  let resolve!: (value: unknown) => void;
+  let holdRefresh = false;
+  let resolveRefresh!: (value: typeof ticket) => void;
+  const refresh = new Promise<typeof ticket>((resolve) => {
+    resolveRefresh = resolve;
+  });
+  const refreshTicket = vi.fn(() => refresh);
   await renderReviewApp({
     find_tickets: [ticket],
-    show_ticket: () =>
-      new Promise((r) => {
-        resolve = r;
-      }),
+    show_ticket: () => (holdRefresh ? refreshTicket() : ticket),
   });
-  fireEvent.click(
+  const row = () =>
     screen.getByRole("button", {
       name: /A wrapped title from the existing list/,
-    }),
-  );
+    });
+  fireEvent.click(row());
+  expect(await screen.findByText(ticket.body)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
+
+  holdRefresh = true;
+  fireEvent.click(row());
+  workspaceToken++;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(refreshTicket).toHaveBeenCalled();
   const title = screen.getByRole("textbox", { name: "Title" });
   expect(title).toHaveProperty("value", ticket.title);
-  expect(title).toHaveProperty("disabled", true);
+  expect(title).toHaveProperty("disabled", false);
   expect(screen.getByText(ticket.body)).toBeTruthy();
   const document = title.closest(".detail-content")!;
-  expect(document.hasAttribute("inert")).toBe(true);
-  expect(
-    screen.getByText("Loading the latest ticket. Showing its saved copy."),
-  ).toBeTruthy();
+  expect(document.hasAttribute("inert")).toBe(false);
+  const refreshed = {
+    ...ticket,
+    title: `${ticket.title} (updated)`,
+    body: "The refreshed body replaces the saved copy.",
+  };
   await act(async () => {
-    resolve(ticket);
+    resolveRefresh(refreshed);
   });
-  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
-    "value",
-    ticket.title,
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
+      "value",
+      refreshed.title,
+    ),
   );
+  expect(screen.getByText(refreshed.body)).toBeTruthy();
   expect(
     screen.getByRole("textbox", { name: "Title" }).closest(".detail-content"),
   ).toBe(document);
   expect(document.hasAttribute("inert")).toBe(false);
+});
+
+test("opening a trashed ticket shows its saved title and body while the detail read is pending", async () => {
+  const ticket = bulkTicket(1, {
+    title:
+      "A wrapped title from Trash that needs several lines in a narrow document column",
+    body: "The archived body remains readable while the detail read is pending.",
+    trashed: true,
+  });
+  let finishRead!: (value: typeof ticket) => void;
+  const detail = new Promise<typeof ticket>((resolve) => {
+    finishRead = resolve;
+  });
+  await renderReviewApp({
+    list_trash: [ticket],
+    show_ticket: () => detail,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Trash" }));
+  fireEvent.click(await screen.findByRole("button", { name: /T-KQ1/ }));
+
+  const title = screen.getByRole("heading", { name: ticket.title });
+  const document = title.closest(".detail-content")!;
+  expect(document.hasAttribute("inert")).toBe(true);
+  expect(screen.getByText(ticket.body)).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+  expect(
+    screen.getByText("Loading the latest ticket. Showing its saved copy."),
+  ).toBeTruthy();
+
+  await act(async () => {
+    finishRead(ticket);
+  });
+  await waitFor(() => expect(document.hasAttribute("inert")).toBe(false));
+  expect(screen.getByRole("heading", { name: ticket.title })).toBe(title);
+  expect(screen.getByText(ticket.body)).toBeTruthy();
 });
 
 test("Source refresh and its persisted failure keep raw diagnostics behind Details", async () => {
