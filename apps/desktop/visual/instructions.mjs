@@ -697,7 +697,7 @@ async function documentsAndChat(page, capture) {
   await page
     .getByRole("button", { name: /^The session expires while/ })
     .click();
-  await page.getByRole("button", { name: /^Folder Scratch folder/ }).click();
+  await page.getByRole("button", { name: /^Context window:/ }).click();
   const context = named(page, "dialog", "Chat context");
   const contextGuide = named(context, "region", "Workflow guide");
   await text(contextGuide, "Everyday workflow").waitFor();
@@ -1134,29 +1134,34 @@ async function planHeaders(page, capture) {
   await named(page, "radiogroup", "Plan view").waitFor();
   await capture("H-Plan-list");
 
-  await openTicketFromList(page);
+  await page.locator('[data-ticket-reference="T-HL1"]').click();
+  const tabsPanel = named(page, "complementary", "Tabs");
+  await tabsPanel.getByRole("tab", { name: "T-HL1", selected: true }).waitFor();
+  await button(tabsPanel, "Open T-HL1 as main view").waitFor();
   await capture("H-Plan-list-ticket");
-  if (narrow) return stackedWayBack(page, "Header lanes");
-  const list = page.locator("#list");
-  const header = list.locator("header").first();
-  const detail = page.locator("#detail");
-  assert.equal(await named(page, "radiogroup", "Plan view").count(), 0);
-  await button(header, "List").waitFor();
-  await button(header, "Add tickets").waitFor();
-  await button(header, "Start chat with this plan").waitFor();
-  pixels((await box(header)).height, 48, "Plan header height");
-  await sameLine(
-    header,
-    page.locator("#detail .detail-header"),
-    "Plan and ticket headers",
-  );
-  await sameLine(list, detail, "Pane tops");
-  const pane = await box(list);
-  pixels((await box(header)).width, pane.width, "Plan header spans its pane");
-  assert(
-    Math.abs(pane.width - 400) <= 1,
-    "Plan list starts at 400px, got " + pane.width,
-  );
+  if (!narrow) {
+    const planMain = page.locator(
+      ".plan-workspace > .main-object-workspace > .main-object-main",
+    );
+    const header = planMain.locator(".plan-header").first();
+    await named(page, "radiogroup", "Plan view").waitFor();
+    await button(header, "Add tickets").waitFor();
+    await button(header, "Start chat with this plan").waitFor();
+    pixels((await box(header)).height, 48, "Plan header height");
+    await sameLine(header, tabsPanel.locator(".tph"), "Plan and Tabs headers");
+    await sameLine(planMain, tabsPanel, "Plan and Tabs panes");
+    assert.equal(
+      await tabsPanel.evaluate(
+        (node) => getComputedStyle(node).borderLeftWidth,
+      ),
+      "1px",
+      "Tabs panel divider",
+    );
+  }
+  await button(tabsPanel, "Close T-HL1").click();
+  await button(tabsPanel, "Open T-HL1 as main view").waitFor({
+    state: "hidden",
+  });
 }
 
 async function filteredList(page, capture) {
@@ -1197,52 +1202,34 @@ async function flowWithTicket(page, capture) {
   const card = named(page, "button", /^T-HL1 /);
   await card.waitFor();
   await capture("H-Flow");
-  // Enter on the card opens its ticket; the Plan stays on Flow.
+  // Enter on the card opens its ticket in the Plan's Tabs panel; the Plan stays on Flow.
   await card.focus();
   await page.keyboard.press("Enter");
-  await heading(page, "T-HL1").waitFor();
+  const tabsPanel = named(page, "complementary", "Tabs");
+  await tabsPanel.getByRole("tab", { name: "T-HL1", selected: true }).waitFor();
+  await button(tabsPanel, "Open T-HL1 as main view").waitFor();
   await capture("H-Flow-ticket");
-  if (narrow) return stackedWayBack(page, "Flow"); // The ticket replaces the Flow.
-  const list = page.locator("#list");
-  const header = list.locator("header").first();
-  const detail = page.locator("#detail");
-  assert.equal(await named(page, "radiogroup", "Plan view").count(), 0);
-  await button(header, "Flow").waitFor();
-  pixels((await box(header)).height, 48, "Plan header height");
-  await sameLine(
-    header,
-    page.locator("#detail .detail-header"),
-    "Plan and ticket headers",
-  );
-  await sameLine(list, detail, "Pane tops");
-  assert(
-    (await box(detail)).width >= 520 - 1,
-    "Ticket keeps its minimum width",
-  );
-  assert(
-    (await box(list)).width >= 520 - 1,
-    "Flow pane keeps its share beside a ticket",
-  );
-  assert.equal(
-    await button(header, "Add tickets").getAttribute("data-variant"),
-    "ghost",
-    "Compact Plan Add tickets uses ghost variant",
-  );
-  await button(detail, "Copy reference").waitFor();
-  // The lanes share the narrower pane instead of scrolling sideways.
-  const scroll = page.locator(".plan-flow-scroll");
-  assert(
-    (await scroll.evaluate((node) => node.scrollWidth - node.clientWidth)) <= 1,
-    "Flow lanes scroll sideways",
-  );
-  assert.equal(await card.getAttribute("aria-pressed"), "true");
-  // Escape returns to the full Flow with the card still selected.
-  await page.keyboard.press("Escape");
+  if (!narrow) {
+    const planMain = page.locator(
+      ".plan-workspace > .main-object-workspace > .main-object-main",
+    );
+    const header = planMain.locator(".plan-header").first();
+    await named(page, "radiogroup", "Plan view").waitFor();
+    pixels((await box(header)).height, 48, "Plan header height");
+    await sameLine(header, tabsPanel.locator(".tph"), "Plan and Tabs headers");
+    await sameLine(planMain, tabsPanel, "Flow and Tabs panes");
+    await button(tabsPanel, "Copy reference").waitFor();
+    assert.equal(await card.getAttribute("aria-pressed"), "true");
+  }
+  await button(tabsPanel, "Close T-HL1").click();
+  await button(tabsPanel, "Open T-HL1 as main view").waitFor({
+    state: "hidden",
+  });
   await named(page, "radiogroup", "Plan view").waitFor();
   assert.equal(await card.getAttribute("aria-pressed"), "true");
 }
 
-// A Plan's Overview with a ticket open wears the compact header over its own pane.
+// A Plan's Overview opens clicked tickets in its Tabs panel beside the Plan.
 async function planOverviewTicket(page, capture) {
   await openNavigation(page);
   await page.getByRole("button", { name: /^Header lanes/ }).click();
@@ -1255,37 +1242,31 @@ async function planOverviewTicket(page, capture) {
       .click();
   }
   await page.locator('[data-overview-reference="T-HL1"]').first().click();
-  await heading(page, "T-HL1").waitFor();
+  const tabsPanel = named(page, "complementary", "Tabs");
+  await tabsPanel.getByRole("tab", { name: "T-HL1", selected: true }).waitFor();
+  await button(tabsPanel, "Open T-HL1 as main view").waitFor();
   await capture("H-Overview-ticket");
-  if (narrow) return stackedWayBack(page, "Header lanes");
-  const list = page.locator("#list");
-  const header = list.locator("header").first();
-  const detail = page.locator("#detail");
-  assert.equal(await named(page, "radiogroup", "Plan view").count(), 0);
-  await button(header, "Overview").waitFor();
-  const addTickets = button(header, "Add tickets");
-  await addTickets.waitFor();
-  assert.equal(
-    await addTickets.getAttribute("data-variant"),
-    "ghost",
-    "Compact Plan Add tickets uses ghost variant",
-  );
-  pixels((await box(header)).height, 48, "Plan header height");
-  await sameLine(
-    header,
-    page.locator("#detail .detail-header"),
-    "Overview and ticket headers",
-  );
-  await sameLine(list, detail, "Pane tops");
-  pixels(
-    (await box(header)).width,
-    (await box(list)).width,
-    "Plan header spans its pane",
-  );
+  if (!narrow) {
+    const planMain = page.locator(
+      ".plan-workspace > .main-object-workspace > .main-object-main",
+    );
+    const header = planMain.locator(".plan-header").first();
+    await named(page, "radiogroup", "Plan view").waitFor();
+    pixels((await box(header)).height, 48, "Plan header height");
+    await sameLine(
+      header,
+      tabsPanel.locator(".tph"),
+      "Overview and Tabs headers",
+    );
+    await sameLine(planMain, tabsPanel, "Overview and Tabs panes");
+  }
+  await button(tabsPanel, "Close T-HL1").click();
+  await button(tabsPanel, "Open T-HL1 as main view").waitFor({
+    state: "hidden",
+  });
 }
 
-// Linked tickets open in the Artifact inspector: a rail beside the Chat at
-// desktop width and a drawer at compact width.
+// Linked tickets open in Chat's Tabs panel beside the Chat.
 async function chatWithTicket(page, capture) {
   await openNavigation(page);
   await page.getByText("Chats", { exact: true }).click();
@@ -1295,45 +1276,35 @@ async function chatWithTicket(page, capture) {
     const links = named(page, "group", "Linked records");
     await button(links, "Open T-HL1 First").click();
   } else {
-    await page.getByRole("button", { name: /^T-HL1 First,/ }).click();
-    const context = named(page, "dialog", "Chat context");
-    await button(context, "Open T-HL1 First").click();
+    const detailsToggle = page.getByRole("button", { name: /^Details/ });
+    if (
+      (await detailsToggle.getAttribute("aria-pressed")) !== "true" &&
+      (await detailsToggle.getAttribute("aria-expanded")) !== "true"
+    ) {
+      await detailsToggle.click();
+    }
+    const details = named(page, "complementary", "Chat details");
+    await button(details, "Open T-HL1 First").click();
   }
-  const inspector = named(
-    page,
-    narrow ? "dialog" : "complementary",
-    "Artifact inspector",
-  );
-  const ticket = inspector.locator(".chat-beside-ticket");
-  await inspector.getByRole("tab", { name: "T-HL1", selected: true }).waitFor();
-  await heading(ticket, "T-HL1").waitFor();
-  await button(ticket, "Ticket actions").waitFor();
+  const tabsPanel = named(page, "complementary", "Tabs");
+  await tabsPanel.getByRole("tab", { name: "T-HL1", selected: true }).waitFor();
+  await button(tabsPanel, "Open T-HL1 as main view").waitFor();
+  await button(tabsPanel, "Actions for T-HL1").waitFor();
   await capture("H-Chat-ticket");
-  if (narrow) {
-    assert.equal(
-      await button(inspector, "Maximize inspector").isVisible(),
-      false,
-      "Compact ticket drawer hides Maximize inspector",
-    );
-  } else {
+  if (!narrow) {
     const chat = page.locator(".chat-layout > .chat-pane");
     await sameLine(
       chat.locator(".detail-header"),
-      inspector.locator(".inspect-header"),
-      "Chat and inspector headers",
+      tabsPanel.locator(".tph"),
+      "Chat and Tabs headers",
     );
-    await sameLine(chat, inspector, "Chat and inspector panes");
+    await sameLine(chat, tabsPanel, "Chat and Tabs panes");
     assert.equal(
-      await inspector.evaluate(
+      await tabsPanel.evaluate(
         (node) => getComputedStyle(node).borderLeftWidth,
       ),
       "1px",
-      "Inspector divider",
-    );
-    assert.equal(
-      await ticket.evaluate((node) => getComputedStyle(node).borderLeftWidth),
-      "0px",
-      "Embedded ticket draws no second divider",
+      "Tabs panel divider",
     );
     assert.equal(
       await chat.evaluate((node) => getComputedStyle(node).borderRightWidth),
@@ -1341,9 +1312,14 @@ async function chatWithTicket(page, capture) {
       "Chat pane draws no second divider",
     );
   }
-  await page.keyboard.press("Escape");
-  await inspector.waitFor({ state: "hidden" });
-  await heading(page, "Discuss the first ticket").waitFor();
+  await button(tabsPanel, "Close T-HL1").click();
+  await button(tabsPanel, "Open T-HL1 as main view").waitFor({
+    state: "hidden",
+  });
+  await text(tabsPanel, "No tabs yet").waitFor();
+  if (!narrow) {
+    await heading(page, "Discuss the first ticket").waitFor();
+  }
 }
 
 await mkdir(target, { recursive: true });

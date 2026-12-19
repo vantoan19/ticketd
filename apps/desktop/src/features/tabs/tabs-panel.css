@@ -2,6 +2,7 @@
   position: relative;
   flex: none;
   width: var(--tabs-panel-width);
+  max-width: 100%;
   min-width: 0;
   height: 100%;
   display: flex;

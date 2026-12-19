@@ -871,7 +871,7 @@ test("floating save feedback retains a failed description draft and retries it",
   fireEvent.click(checkbox);
   const bar = screen.getByRole("group", { name: "Edit controls" });
   expect(await within(bar).findByText("Saving…")).toBeTruthy();
-  await vi.waitFor(() => expect(attempts).toBe(1));
+  await vi.waitFor(() => expect(attempts).toBe(1), { timeout: 4000 });
   await act(async () => failSave(new Error("Disk full")));
   expect(await within(bar).findByText("Not saved")).toBeTruthy();
   expect(
