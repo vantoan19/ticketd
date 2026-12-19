@@ -16,16 +16,31 @@ export function useAttachmentWork(
   fileType: AttachmentBrowseType,
   tagFilter: LibraryTagFilter | undefined,
   groupedByTag: boolean,
+  contactSetActive: boolean,
 ) {
+  const folds = useGroupFolds("fileGroups");
+  const foldedGroups =
+    groupedByTag || contactSetActive
+      ? []
+      : Object.keys(folds.groups)
+          .filter((id) => !folds.isOpen(id))
+          .sort()
+          .flatMap<string | null>((id) =>
+            id === "open-tickets"
+              ? [null]
+              : id.startsWith("plan:")
+                ? [id.slice("plan:".length)]
+                : [],
+          );
   const read = useFilesCurrentWork(
     fileType,
     active,
     holdLiveChanges,
     tagFilter,
     groupedByTag,
+    foldedGroups,
   );
   const work = read.value ?? null;
-  const folds = useGroupFolds("fileGroups");
   const [renderedMembers, setRenderedMembers] = useState(
     () => new Map<string, readonly string[]>(),
   );
@@ -87,16 +102,18 @@ export function useAttachmentWork(
       files,
       id,
       open: folds.isOpen(id),
-      count: entries.reduce(
-        (count, entry) =>
-          count +
-          ("id" in entry
-            ? entry.compact
-              ? entry.compact.members.length
-              : entry.files.length
-            : 1),
-        0,
-      ),
+      count:
+        group.folded_count ??
+        entries.reduce(
+          (count, entry) =>
+            count +
+            ("id" in entry
+              ? entry.compact
+                ? entry.compact.members.length
+                : entry.files.length
+              : 1),
+          0,
+        ),
       entries,
     };
   });

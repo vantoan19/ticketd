@@ -20,17 +20,29 @@ import {
 } from "@/lib/workspace-reads";
 import { ATTACHMENT_PAGE } from "./use-attachment-search";
 
+type CurrentWorkFilter = {
+  fileType: AttachmentBrowseType;
+  tagFilter: LibraryTagFilter | undefined;
+  includeStackMembers: boolean;
+};
+
 const currentWork = read({
   key: "files-current-work",
-  call: ({
-    fileType,
-    tagFilter,
-    includeStackMembers,
+  call: async ({
+    filter,
+    foldedGroups,
   }: {
-    fileType: AttachmentBrowseType;
-    tagFilter: LibraryTagFilter | undefined;
-    includeStackMembers: boolean;
-  }) => attachments.currentWork(fileType, tagFilter, includeStackMembers),
+    filter: CurrentWorkFilter;
+    foldedGroups: readonly (string | null)[];
+  }) => ({
+    filter: JSON.stringify(filter),
+    work: await attachments.currentWork(
+      filter.fileType,
+      filter.tagFilter,
+      filter.includeStackMembers,
+      foldedGroups,
+    ),
+  }),
   failure: "load Current work",
 });
 
@@ -137,12 +149,23 @@ export function useFilesCurrentWork(
   defer: boolean,
   tagFilter: LibraryTagFilter | undefined,
   includeStackMembers: boolean,
+  foldedGroups: readonly (string | null)[],
 ) {
-  return useRead(
+  const filter = { fileType, tagFilter, includeStackMembers };
+  const state = useRead(
     currentWork,
-    { fileType, tagFilter, includeStackMembers },
-    { active, defer },
+    { filter, foldedGroups },
+    { active, defer, keepPreviousData: true },
   );
+  // A fold should keep the existing headers and their focus while rows load.
+  // Changing filters still clears the old result.
+  return {
+    ...state,
+    value:
+      state.value?.filter === JSON.stringify(filter)
+        ? state.value.work
+        : undefined,
+  };
 }
 
 export function useFileTypeCounts(

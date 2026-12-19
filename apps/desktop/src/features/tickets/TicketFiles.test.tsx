@@ -47,6 +47,67 @@ const makeAttachment = (index: number, filename = `artifact-${index}.log`) => ({
   locator: `f-${index}/bytes/${filename}`,
 });
 
+test.each([8, 1001])(
+  "TicketFiles checks only the visible cards before expanding %i attachments",
+  async (count) => {
+    const image = makeAttachment(1, `visible-${count}.png`);
+    const files = Array.from({ length: count }, (_, index) =>
+      index === 0 ? image : makeAttachment(index + 1),
+    );
+    const requested: string[] = [];
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "ticket_attachments") return files;
+      if (command === "document_context_links") return [[], []];
+      if (command === "attachment_workspace_id") return "workspace-test";
+      if (command === "attachment_availability") {
+        const ids = (args as { ids: string[] }).ids;
+        requested.push(...ids);
+        return ids.map((id) => ({
+          id,
+          state: id === image.id ? "downloaded" : "not_downloaded",
+          progress: null,
+        }));
+      }
+      if (command === "attachment_preview")
+        return {
+          attachment: image,
+          status: "available",
+          media_type: "image/png",
+          message: null,
+          can_open: true,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      return null;
+    });
+    render(
+      <TestOpenTicket ticket={ticket}>
+        <TicketFiles wide />
+      </TestOpenTicket>,
+    );
+    const expand = await screen.findByRole("button", {
+      name: `Show all ${count}`,
+    });
+    await screen.findAllByText("Not downloaded · 2 KB");
+    expect(new Set(requested).size).toBe(3);
+    expect([...new Set(requested)]).toEqual(["f-1", "f-2", "f-3"]);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "attachment_preview",
+        expect.objectContaining({ id: image.id, staticOnly: true }),
+      ),
+    );
+    if (count === 8) {
+      requested.length = 0;
+      fireEvent.click(expand);
+      const last = screen.getByRole("button", { name: "artifact-8.log" });
+      await waitFor(() =>
+        expect(new Set(requested)).toEqual(new Set(files.map(({ id }) => id))),
+      );
+      expect(last.hasAttribute("disabled")).toBe(false);
+    }
+  },
+);
+
 test("FileCard renders full unbroken filename for 2-line overflow-wrap: anywhere clamp without middle truncation", () => {
   const longName =
     "load-test-results-2026-11-25-checkout-captures-final-verification.html";

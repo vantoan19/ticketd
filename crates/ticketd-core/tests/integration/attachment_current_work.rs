@@ -526,3 +526,96 @@ fn folded_current_work_returns_three_rows_with_complete_stack_membership() {
         assert_eq!(tags.groups[0].files, *complete);
     }
 }
+
+#[test]
+fn folded_current_work_preserves_group_order_counts_and_expanded_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let first_plan = workspace.create_plan("Earlier group").unwrap();
+    let second_plan = workspace.create_plan("Later group").unwrap();
+    let mut ids = Vec::new();
+    for (index, plan) in [
+        Some(&first_plan),
+        Some(&first_plan),
+        Some(&second_plan),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ticket = workspace.create_ticket(&format!("Home {index}")).unwrap();
+        if let Some(plan) = plan {
+            workspace
+                .set_plan(&ticket.reference, Some(&plan.id), None)
+                .unwrap();
+        }
+        let file = import(&mut workspace, &format!("trace-{index}.log"), b"trace");
+        workspace
+            .set_ticket_attachment(&ticket.reference, &file.id, true)
+            .unwrap();
+        if index != 1 {
+            workspace
+                .set_attachment_tag(&file.id, "review", true)
+                .unwrap();
+        } else {
+            std::fs::remove_file(workspace.attachment_open_path(&file.id).unwrap()).unwrap();
+        }
+        ids.push(file.id);
+    }
+
+    let filter = LibraryTagFilter::default();
+    let all = AttachmentBrowseType::All;
+    let expanded = workspace
+        .current_work_attachment_navigator(all, &filter, false)
+        .unwrap();
+    assert_eq!(expanded.current, 4);
+    assert_eq!(expanded.groups[0].plan.as_ref().unwrap().id, second_plan.id);
+    assert_eq!(expanded.groups[1].plan.as_ref().unwrap().id, first_plan.id);
+    assert!(expanded.groups[1].files[0].missing);
+    assert_eq!(expanded.groups[1].files[0].attachment.id, ids[1]);
+    assert!(expanded.groups[2].plan.is_none());
+
+    let closed = [Some(first_plan.id.clone()), None];
+    let partial = workspace
+        .current_work_attachment_navigator_with_folds(all, &filter, false, &closed)
+        .unwrap();
+    assert_eq!(partial.current, expanded.current);
+    assert_eq!(
+        partial
+            .groups
+            .iter()
+            .map(|group| &group.plan)
+            .collect::<Vec<_>>(),
+        expanded
+            .groups
+            .iter()
+            .map(|group| &group.plan)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(partial.groups[0].files, expanded.groups[0].files);
+    assert_eq!(partial.groups[1].folded_count, Some(2));
+    assert_eq!(partial.groups[2].folded_count, Some(1));
+    assert!(
+        partial.groups[1..]
+            .iter()
+            .all(|group| group.files.is_empty() && group.stacks.is_empty())
+    );
+    assert!(
+        serde_json::to_vec(&partial).unwrap().len() < serde_json::to_vec(&expanded).unwrap().len()
+    );
+
+    let review = LibraryTagFilter {
+        tags: vec!["review".into()],
+        ..Default::default()
+    };
+    let filtered = workspace
+        .current_work_attachment_navigator_with_folds(all, &review, false, &closed)
+        .unwrap();
+    assert_eq!(filtered.current, 3);
+    assert_eq!(filtered.groups[1].folded_count, Some(1));
+    let tags = workspace
+        .current_work_attachment_navigator_with_folds(all, &review, true, &closed)
+        .unwrap();
+    assert_eq!(tags.groups[1].folded_count, None);
+    assert_eq!(tags.groups[1].files[0].attachment.id, ids[0]);
+}

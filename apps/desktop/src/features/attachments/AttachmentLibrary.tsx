@@ -454,6 +454,7 @@ function Library({
     fileType,
     tagFilter,
     groupedByTag,
+    Boolean(openedContactSet || sheet),
   );
   const browse = useBrowseFiles(
     { fileType, sort, quarantined, tagFilter },
@@ -1292,8 +1293,8 @@ function Library({
     if (scrollRestored.current || !listShown || !scopeKnown || !scroller)
       return;
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const waitingForStack = scroller.querySelector("[data-loading-stack]");
-    if ((moreRows || waitingForStack) && max < scrolled.current) return;
+    const waitingForRows = scroller.querySelector("[data-loading-file-rows]");
+    if ((moreRows || waitingForRows) && max < scrolled.current) return;
     scrollRestored.current = true;
     const target = scrolled.current;
     restoringScroll.current = true;

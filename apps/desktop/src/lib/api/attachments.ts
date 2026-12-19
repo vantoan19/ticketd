@@ -288,6 +288,7 @@ const attachmentCurrentWorkSchema = lazySchema(() =>
         plan: attachmentHomePlanSchema.nullable(),
         files: z.array(attachmentBrowseRowSchema),
         stacks: z.array(attachmentCurrentStackSchema).default([]),
+        folded_count: z.number().int().positive().optional(),
       }),
     ),
     current: z.number().int().nonnegative(),
@@ -850,16 +851,21 @@ export const attachments = {
     fileType: AttachmentBrowseType,
     tagFilter?: LibraryTagFilter,
     includeStackMembers = false,
+    foldedGroups: readonly (string | null)[] = [],
   ) {
     return attachmentCurrentWorkSchema.parse(
       await invoke(
         "current_work_attachments",
-        fileType === "all" && !tagFilter && !includeStackMembers
+        fileType === "all" &&
+          !tagFilter &&
+          !includeStackMembers &&
+          !foldedGroups.length
           ? undefined
           : {
               fileType,
               ...(tagFilter && { tagFilter }),
               ...(includeStackMembers && { includeStackMembers }),
+              ...(foldedGroups.length > 0 && { foldedGroups }),
             },
       ),
     );

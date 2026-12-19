@@ -638,15 +638,17 @@ pub fn current_work_attachments(
     file_type: Option<ticketd_core::AttachmentBrowseType>,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
     include_stack_members: Option<bool>,
+    folded_groups: Option<Vec<Option<String>>>,
 ) -> Result<CurrentWorkWithCounts, BridgeFailure> {
     let filter = tag_filter.unwrap_or_default();
     open_workspace()
         .and_then(|w| {
             w.read_after_attachment_discovery(|w| {
-                let work = w.current_work_attachment_navigator(
+                let work = w.current_work_attachment_navigator_with_folds(
                     file_type.unwrap_or_default(),
                     &filter,
                     include_stack_members.unwrap_or_default(),
+                    folded_groups.as_deref().unwrap_or_default(),
                 )?;
                 let counts = w
                     .attachment_browse_counts_filtered(false, &filter)
