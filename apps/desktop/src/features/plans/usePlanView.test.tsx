@@ -10,7 +10,6 @@ import {
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { usePlanView } from "@/features/plans/usePlanView";
-import { TicketListSync } from "@/features/tickets/open-ticket";
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import type { Ticket } from "@/lib/api/client";
 import { plansClient } from "@/lib/api/plans";
@@ -114,11 +113,11 @@ const turns = async () => {
 // The App wiring: the workspace owns the shared version and the list, and the
 // Plan view sits beside it as TicketWorkspaceView places it.
 function Pane() {
-  const workspace = useTicketWorkspace(vi.fn(), vi.fn());
+  useTicketWorkspace(vi.fn(), vi.fn());
   const plan = usePlanView("plan-1");
   const [renamed, setRenamed] = useState(false);
   return (
-    <TicketListSync value={workspace.patchTicket}>
+    <>
       <button
         type="button"
         onClick={() =>
@@ -142,7 +141,7 @@ function Pane() {
         {plan.view?.members.length ?? "none"}
       </output>
       <output aria-label="after">{renamed ? plan.view?.plan.name : ""}</output>
-    </TicketListSync>
+    </>
   );
 }
 
