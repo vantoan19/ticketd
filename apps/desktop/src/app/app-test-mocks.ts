@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { vi } from "vitest";
-import { compactFixture } from "@/test/ticket-row-fixtures";
+import { withTicketRowFixtures } from "@/test/ticket-row-fixtures";
 import type { Ticket } from "@/lib/api/client";
 
 // Pure mock definitions with zero imports from App or any mocked module so `vi.mock` factories
@@ -25,11 +25,7 @@ export const bridge = {
 };
 
 export const tauriCoreMock = {
-  invoke: async (command: string, args: unknown) => {
-    if (command === "find_ticket_rows") {
-      const tickets: Ticket[] = await bridge.invoke("find_tickets", args);
-      return tickets.map((ticket) => compactFixture(ticket));
-    }
+  invoke: withTicketRowFixtures(async (command: string, args: unknown) => {
     if (command === "find_tickets_with_updates") {
       const tickets: unknown[] = await bridge.invoke("find_tickets", args);
       if (args && typeof args === "object" && "projection" in args) {
@@ -53,7 +49,7 @@ export const tauriCoreMock = {
     }
     if (command === "workspace_change_token") return bridge.token.next();
     return bridge.invoke(command, args);
-  },
+  }),
 };
 
 // The desktop sends the sync status when it changes; a test sends it here.
