@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { attachments, type HtmlPreviewSession } from "@/lib/api/attachments";
+import { syncReview } from "@/lib/sync-review-api";
 import { ChatFileTabs } from "./ChatFileTabs";
 import { createChatFileTabs } from "./chat-file-tabs";
 import { backKey } from "./sub-agent-words";
@@ -79,6 +80,9 @@ test.each(["report.html", "bundle.zip"])(
     };
     vi.spyOn(attachments, "workspaceId").mockResolvedValue("workspace");
     vi.spyOn(attachments, "resolve").mockResolvedValue(file);
+    vi.spyOn(syncReview, "availability").mockResolvedValue([
+      { id: file.id, state: "downloaded", progress: null },
+    ]);
     vi.spyOn(attachments, "preview").mockResolvedValue({
       attachment: file,
       status: "available",
