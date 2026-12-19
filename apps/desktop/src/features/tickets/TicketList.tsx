@@ -3,16 +3,19 @@ import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { useNow } from "@/lib/use-now";
 import {
   memo,
+  useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactElement,
   type ReactNode,
 } from "react";
-import { m, type MotionStyle } from "motion/react";
+import { m, useIsPresent, type MotionStyle } from "motion/react";
 import {
   AlarmClock,
   Bot,
@@ -189,6 +192,60 @@ function RowMenu({
   );
 }
 
+function createRowFocus() {
+  let focused: string | undefined;
+  let tabStop: string | undefined;
+  const listeners = new Map<string, () => void>();
+
+  function moveTabStop(id: string | undefined) {
+    if (tabStop === id) return;
+    const previous = tabStop;
+    tabStop = id;
+    if (previous !== undefined) listeners.get(previous)?.();
+    if (id !== undefined) listeners.get(id)?.();
+  }
+
+  return {
+    focus(id: string) {
+      focused = id;
+      moveTabStop(id);
+    },
+    reconcile(ordered: Ticket[], selected: string | null) {
+      // The last focused row remains the Tab stop while it is listed.
+      moveTabStop(
+        ordered.find((ticket) => ticket.id === focused)?.id ??
+          ordered.find((ticket) => ticket.reference === selected)?.id ??
+          ordered[0]?.id,
+      );
+    },
+    isTabStop: (id: string) => tabStop === id,
+    subscribe(id: string, notify: () => void) {
+      listeners.set(id, notify);
+      return () => listeners.delete(id);
+    },
+  };
+}
+
+function TicketRowFocus({
+  id,
+  focus,
+  renderRow,
+}: {
+  id: string;
+  focus: ReturnType<typeof createRowFocus>;
+  renderRow: (keyboard: boolean, onFocus: () => void) => ReactElement;
+}) {
+  const present = useIsPresent();
+  const subscribe = useCallback(
+    (notify: () => void) => focus.subscribe(id, notify),
+    [focus, id],
+  );
+  const keyboard = useSyncExternalStore(subscribe, () => focus.isTabStop(id));
+  return renderRow(present && keyboard, () => {
+    if (present) focus.focus(id);
+  });
+}
+
 export function TicketList({
   tickets,
   selected,
@@ -339,9 +396,7 @@ export function TicketList({
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
   );
   const rows = useRef(new Map<string, HTMLButtonElement>());
-  // The list is one Tab stop (roving tabindex, list R-08): the row last
-  // focused, else the open ticket, else the first row.
-  const [focusedRow, setFocusedRow] = useState<string | null>(null);
+  const [rowFocus] = useState(createRowFocus);
   // Groups and rows share one list so a row that changes group keeps its
   // element and the list keeps its scroll position.
   const entries: (
@@ -361,10 +416,10 @@ export function TicketList({
     "ticket" in entry ? [entry.ticket] : [],
   );
   const hideContext = hideSharedContext && hasSharedContext(ordered, scope);
-  const tabStop =
-    ordered.find((ticket) => ticket.id === focusedRow)?.id ??
-    ordered.find((ticket) => ticket.reference === selected)?.id ??
-    ordered[0]?.id;
+  useLayoutEffect(
+    () => rowFocus.reconcile(ordered, selected),
+    [rowFocus, ordered, selected],
+  );
   const focusRow = (ticket: Ticket | undefined) => {
     if (ticket) rows.current.get(ticket.id)?.focus();
   };
@@ -550,14 +605,6 @@ export function TicketList({
                 ? "Source unavailable"
                 : null;
             const warningId = `ticket-work-warning-${ticket.id}`;
-            const workPicker = hasAgentSignal && (
-              <TicketAgentPicker
-                agents={agents}
-                reference={ticket.reference}
-                keyboard={ticket.id === tabStop}
-                warning={workWarning}
-              />
-            );
             const chat = ticketChats.get(ticket.reference);
             const projectedAttention = pullRequestAttention.get(
               ticket.reference,
@@ -584,15 +631,22 @@ export function TicketList({
               prAttention,
               reminder: attention?.reminders.get(ticket.reference),
             };
-            return (
-              <Item
-                key={ticket.id}
-                variant={navigator ? "navigator" : "ledger"}
-                asChild
-              >
+            const action = rowAction?.(ticket);
+            // A row released from its hold travels to its new group.
+            const motion = rowMotion(arriving ? "travel" : "smooth");
+            const workPicker = (keyboard: boolean) =>
+              hasAgentSignal && (
+                <TicketAgentPicker
+                  agents={agents}
+                  reference={ticket.reference}
+                  keyboard={keyboard}
+                  warning={workWarning}
+                />
+              );
+            const renderRow = (keyboard: boolean, onFocus: () => void) => (
+              <Item variant={navigator ? "navigator" : "ledger"} asChild>
                 <m.li
-                  // A row released from its hold travels to its new group.
-                  {...rowMotion(arriving ? "travel" : "smooth")}
+                  {...motion}
                   data-arrive="row"
                   {...(hasAgentSignal &&
                     !navigator && {
@@ -611,7 +665,7 @@ export function TicketList({
                     )
                       sticky.onArrivalEnd(ticket.id);
                   }}
-                  onFocusCapture={() => setFocusedRow(ticket.id)}
+                  onFocusCapture={onFocus}
                   onPointerEnter={() => sticky.onPointerEnter(ticket.id)}
                   onPointerLeave={sticky.onPointerLeave}
                 >
@@ -681,7 +735,7 @@ export function TicketList({
                               ? warningId
                               : undefined
                       }
-                      tabIndex={ticket.id === tabStop ? 0 : -1}
+                      tabIndex={keyboard ? 0 : -1}
                       onClick={(event) => {
                         if (event.detail <= 1) {
                           if (isPromoteClick(event)) {
@@ -790,18 +844,18 @@ export function TicketList({
                   {navigator && (
                     <RowDetails
                       {...details}
-                      workPicker={workPicker}
+                      workPicker={workPicker(keyboard)}
                       primaryTag={primaryTag}
                       icons={tags?.icons}
-                      keyboard={ticket.id === tabStop}
+                      keyboard={keyboard}
                     />
                   )}
-                  {!navigator && workPicker && (
+                  {!navigator && hasAgentSignal && (
                     <span
                       className="ticket-row-work"
                       data-warning={workWarning ? "" : undefined}
                     >
-                      {workPicker}
+                      {workPicker(keyboard)}
                       {workWarning && (
                         <span
                           className="ticket-row-work-warning"
@@ -822,23 +876,17 @@ export function TicketList({
                         tag={primaryTag}
                         iconSurface="list"
                         disclosure="focus"
-                        keyboard={ticket.id === tabStop}
+                        keyboard={keyboard}
                       />
                     </span>
                   )}
                   {!navigator && !!tags?.lane.length && (
                     <span className="ticket-row-tags-lane">
-                      <RowTags
-                        tags={tags.lane}
-                        ledger
-                        keyboard={ticket.id === tabStop}
-                      />
+                      <RowTags tags={tags.lane} ledger keyboard={keyboard} />
                     </span>
                   )}
                   {rowAction && (
-                    <span className="ticket-row-action">
-                      {rowAction(ticket)}
-                    </span>
+                    <span className="ticket-row-action">{action}</span>
                   )}
                   {ticket.reference === selected && (
                     // The open ticket's highlight glides between rows.
@@ -847,6 +895,14 @@ export function TicketList({
                   {arriving && <Arrival at={1} />}
                 </m.li>
               </Item>
+            );
+            return (
+              <TicketRowFocus
+                key={ticket.id}
+                id={ticket.id}
+                focus={rowFocus}
+                renderRow={renderRow}
+              />
             );
           })}
         </Presence>

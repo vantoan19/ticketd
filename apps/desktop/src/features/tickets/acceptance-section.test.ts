@@ -1,5 +1,61 @@
-import { expect, test } from "vitest";
+import type { Processor } from "unified";
+import { expect, test, vi } from "vitest";
 import { acceptanceSection, reviewCheckSummary } from "./acceptance-section";
+import { describeTicketMarkdown } from "./description-folds";
+
+const parseMarkdown = vi.hoisted(() => vi.fn());
+
+vi.mock(import("remark-parse"), async (importOriginal) => {
+  const { default: remarkParse } = await importOriginal();
+  return {
+    default(this: Processor, ...options: Parameters<typeof remarkParse>) {
+      remarkParse.apply(this, options);
+      const parse = this.parser!;
+      this.parser = (source, file) => {
+        parseMarkdown(source);
+        return parse(source, file);
+      };
+    },
+  };
+});
+
+test("the description reader analyzes acceptance and folds with one parse", () => {
+  const before = "## Repeated\r\n\r\n```md\r\n## Acceptance example\r\n```";
+  const acceptance =
+    "## Acceptance criteria\r\n\r\n- [x] Reviewed 😀\r\n  - [ ] Nested check";
+  const after = `## Repeated\r\n\r\n${"Long prose. ".repeat(170).trimEnd()}`;
+  const source = [
+    "Opening 😀 ".repeat(125).trimEnd(),
+    before,
+    acceptance,
+    after,
+  ].join("\r\n\r\n");
+  parseMarkdown.mockClear();
+
+  const result = describeTicketMarkdown(source);
+
+  expect(result.acceptance).toEqual({
+    start: source.indexOf(acceptance),
+    end: source.indexOf(after),
+    done: 1,
+    total: 2,
+  });
+  expect(
+    result.folds.map(({ id, start, end, label }) => ({
+      id,
+      text: source.slice(start, end),
+      label,
+    })),
+  ).toEqual([
+    {
+      id: "before-acceptance",
+      text: before,
+      label: "1 more section: Repeated",
+    },
+    { id: "after-acceptance", text: after, label: "1 more section: Repeated" },
+  ]);
+  expect(parseMarkdown).toHaveBeenCalledTimes(1);
+});
 
 test("counts the Acceptance criteria checklist up to the next peer heading", () => {
   const acceptance =

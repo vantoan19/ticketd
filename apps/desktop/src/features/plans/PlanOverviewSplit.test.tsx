@@ -218,7 +218,7 @@ function Harness() {
   useEffect(() => {
     handle.workspace = workspace;
   }, [workspace]);
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   return (
     <TicketWorkspaceView
       workspace={workspace}

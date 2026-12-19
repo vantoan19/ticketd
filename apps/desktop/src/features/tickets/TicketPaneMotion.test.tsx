@@ -136,7 +136,7 @@ const api: { select: (reference: string | null) => void } = {
 };
 function Harness() {
   const workspace = useTicketWorkspace(vi.fn(), vi.fn());
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   useEffect(() => {
     api.select = workspace.setSelected;
   }, [workspace.setSelected]);

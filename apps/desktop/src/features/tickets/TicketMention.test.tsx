@@ -83,7 +83,7 @@ let show: (reference: string) => Promise<Ticket>;
 let listStamp = 0;
 function Harness() {
   const workspace = useTicketWorkspace(vi.fn(), vi.fn());
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
     api.select = workspace.setSelected;

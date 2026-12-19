@@ -11,7 +11,6 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TicketHeader } from "./TicketHeader";
-import { TicketListSync } from "./open-ticket";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { reminderSummary } from "./reminder-summary";
 import {
@@ -94,31 +93,28 @@ function header(
     select: vi.fn(),
     ...overrides,
   };
-  const listed = vi.fn();
   render(
     <TestReads primed={props.ticket ? { ticket: props.ticket } : {}}>
-      <TicketListSync value={listed}>
-        <StatusLineRegion>
-          {requestChat ? (
-            <ChatFeatureContext
-              value={{
-                requestChat,
-                overview: NO_CHAT_OVERVIEW,
-                revision: 0,
-                openRequest: null,
-                chatRequest: null,
-              }}
-            >
-              <TicketHeader {...props} />
-            </ChatFeatureContext>
-          ) : (
+      <StatusLineRegion>
+        {requestChat ? (
+          <ChatFeatureContext
+            value={{
+              requestChat,
+              overview: NO_CHAT_OVERVIEW,
+              revision: 0,
+              openRequest: null,
+              chatRequest: null,
+            }}
+          >
             <TicketHeader {...props} />
-          )}
-        </StatusLineRegion>
-      </TicketListSync>
+          </ChatFeatureContext>
+        ) : (
+          <TicketHeader {...props} />
+        )}
+      </StatusLineRegion>
     </TestReads>,
   );
-  return { ...props, listed };
+  return props;
 }
 function openActions() {
   fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
@@ -393,15 +389,16 @@ test("the actions menu opens the graph, the duplicate dialog, and trash", async 
     screen.getByRole("button", { name: "Ticket actions" }),
   );
   await chooseAction("Move to Trash");
-  await waitFor(() => expect(props.listed).toHaveBeenCalled());
-  expect(bridge.invoke).toHaveBeenCalledWith("set_trashed", {
-    reference: "T-KQ1",
-    trashed: true,
-  });
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("set_trashed", {
+      reference: "T-KQ1",
+      trashed: true,
+    }),
+  );
 });
 
 test("Move to Trash says so in the status line with Undo, never in the header", async () => {
-  const props = header();
+  header();
   const heading = screen.getByRole("heading", { name: "T-KQ1" });
   const headerRow = heading.closest(".detail-header")!;
   const childrenBefore = headerRow.childElementCount;
@@ -419,7 +416,6 @@ test("Move to Trash says so in the status line with Undo, never in the header", 
       trashed: false,
     }),
   );
-  await waitFor(() => expect(props.listed).toHaveBeenCalledTimes(2));
 });
 
 test("a trashed ticket offers Restore without graph or duplicate actions", async () => {

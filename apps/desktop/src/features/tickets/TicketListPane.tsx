@@ -66,6 +66,8 @@ import {
   type TicketWorkspace,
 } from "@/features/tickets/useTicketWorkspace";
 
+const EMPTY_SELECTION: string[] = [];
+
 type Props = Parameters<typeof TicketListBody>[0];
 
 /**
@@ -377,7 +379,7 @@ function TicketListBody({
   useEffect(() => {
     visibleTicketsRef.current = visibleTickets;
   });
-  const previousView = useRef(viewKey);
+  const { bindView } = bulk;
   // "Show 50 more" (P17): the next rows arrive where the button was. For a
   // moment a click there is ignored, so a double click never opens a ticket
   // that slid under the pointer, and keyboard focus moves to the first new
@@ -404,16 +406,15 @@ function TicketListBody({
     }
     list.focus();
   }, [shownCount, listRef]);
-  const { clearSelection } = bulk;
-  useEffect(() => {
-    if (previousView.current === viewKey) return;
-    previousView.current = viewKey;
-    clearSelection();
-  }, [viewKey, clearSelection]);
-  // Failures and confirmations stay mounted so the bar can post them to the
-  // status line; the bar itself shows only while tickets are selected.
+  useLayoutEffect(() => {
+    bindView(viewKey);
+  }, [viewKey, bindView]);
+  const viewMatches = bulk.isCurrentView(viewKey);
+  // Show bulk affordances (skip link, checked rows, floating bar) only when any
+  // active bulk state belongs to this view, preventing a first-commit flash on switch.
   const showBulk =
     !trash &&
+    viewMatches &&
     (bulk.selection.length > 0 || bulk.failure || bulk.notice || bulk.pending);
   const filterProps = { ...filterPropsOf(workspace), menu: filtersMenu };
   // What an empty list or board says (P9): one state for the whole view.
@@ -797,8 +798,14 @@ function TicketListBody({
                           },
                         })}
                       selectable={!settledList.trash}
-                      selectionDisabled={bulk.pending}
-                      bulkSelection={bulk.selection}
+                      // Rows kept from the last view while this one loads
+                      // belong to that view, so they cannot be selected.
+                      selectionDisabled={
+                        (bulk.pending && viewMatches) || waiting
+                      }
+                      bulkSelection={
+                        viewMatches ? bulk.selection : EMPTY_SELECTION
+                      }
                       onToggle={bulk.toggle}
                       onSelectMany={bulk.selectAll}
                       menu={{ projects, plans, bulk }}
@@ -873,8 +880,8 @@ function TicketListBody({
         onOpenChange={setMarkingDuplicate}
       />
       <ListOverlays>
-        {/* Always mounted in the list so the bar can sink away when cleared. */}
-        {!trash && workspace.layout === "list" && (
+        {/* Mounted while the list owns or has no active bulk state so exit animation stays smooth. */}
+        {!trash && workspace.layout === "list" && viewMatches && (
           <BulkControls
             bulk={bulk}
             visible={visibleTickets}

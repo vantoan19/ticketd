@@ -145,6 +145,7 @@ import { FileName, PathCode } from "@/features/chats/FileName";
 import {
   ChatFilesContext,
   SentLinksContext,
+  linkedMessageFiles,
   scopeIsPath,
   splitStepPath,
 } from "@/features/chats/files";
@@ -162,6 +163,7 @@ import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { Arrives } from "@/features/chats/arrivals";
 import {
   ArrivalsContext,
+  ChatPresentationVisible,
   useArrivals,
   useChunkStarts,
 } from "@/features/chats/use-arrivals";
@@ -531,7 +533,12 @@ const Response = memo(function Response({
   save?: () => void;
 }) {
   // Streamed text fades in chunk by chunk as it arrives; no typewriter.
-  const chunkStarts = useChunkStarts(item.text, item.state === "streaming");
+  const visible = useContext(ChatPresentationVisible);
+  const chunkStarts = useChunkStarts(
+    item.text,
+    item.state === "streaming",
+    visible,
+  );
   return (
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
@@ -2461,12 +2468,18 @@ export function Transcript({
   const folderPath = chat.folder.path;
   const missing = chat.folder.missing;
   const preview = actions.openPreview;
+  const fileItems = useRef(items);
+  useLayoutEffect(() => {
+    fileItems.current = items;
+  }, [items]);
   const files = useMemo(
     () => ({
       folder,
       chatId,
       ...(!missing && { folderPath }),
       ...(preview && { preview }),
+      linkedFiles: (source: string) =>
+        linkedMessageFiles(source, fileItems.current),
       // With the folder missing there is nothing to open.
       ...(!missing && {
         open: (path: string) => client.openFile(chatId, path),

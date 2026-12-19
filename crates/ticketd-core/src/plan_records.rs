@@ -911,7 +911,7 @@ impl Workspace {
 
     /// Direct Plan files only, in the order they were registered.
     pub fn plan_attachments(&self, plan_id: &str) -> Result<Vec<Attachment>, Error> {
-        self.recover_uploads()?;
+        self.prepare_discovery()?;
         read_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
             files(tx, plan_id)

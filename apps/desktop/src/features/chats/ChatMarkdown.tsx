@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -576,17 +575,15 @@ export function ChatMarkdown({
   const openTicket = useContext(TicketNavigation);
   const sendToChat = useContext(ChatSendToChatContext);
   const { links, trashed } = useContext(SentLinksContext);
-  const { open: openWorkspaceFile } = useContext(ChatFilesContext);
-  const messageFiles = useMemo(
-    () => [...linkedMessageFiles(source).values()],
-    [source],
-  );
+  const { open: openWorkspaceFile, linkedFiles = linkedMessageFiles } =
+    useContext(ChatFilesContext);
   const openMessageFile = useCallback<OpenChatFile>(
     (target, opener) => {
+      const messageFiles = [...linkedFiles(source).values()];
       if (messageFiles.length > 1) onOpen(target, opener, messageFiles);
       else onOpen(target, opener);
     },
-    [onOpen, messageFiles],
+    [linkedFiles, onOpen, source],
   );
 
   const openAttachment = useCallback(
