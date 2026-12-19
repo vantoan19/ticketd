@@ -28,7 +28,7 @@ export type PreviewTarget =
   { uri: string } | { id: string; initial?: Attachment };
 
 type PreviewError = {
-  source: "read" | "action";
+  source: "metadata" | "read" | "action";
   failure: FailureDescription;
 };
 
@@ -171,11 +171,13 @@ export function usePreview(
       setWorkspace(owningWorkspace);
       setPinned(resolvedFile?.kept_version);
       if (resolvedFile) setFile(resolvedFile);
-      setError((previous) => (previous?.source === "read" ? null : previous));
+      setError((previous) =>
+        previous?.source === "metadata" ? null : previous,
+      );
     })().catch((reason: unknown) => {
       if (active)
         setError({
-          source: "read",
+          source: "metadata",
           failure: describeFailure(reason, "load the preview"),
         });
     });
@@ -192,12 +194,16 @@ export function usePreview(
     let active = true;
     void attachments.inspect(id).then(
       (attachment) => {
-        if (active) setFile(attachment);
+        if (!active) return;
+        setFile(attachment);
+        setError((previous) =>
+          previous?.source === "metadata" ? null : previous,
+        );
       },
       (reason: unknown) => {
         if (active)
           setError({
-            source: "read",
+            source: "metadata",
             failure: describeFailure(reason, "load the file"),
           });
       },
@@ -217,7 +223,7 @@ export function usePreview(
       if (generation.current !== current) return;
       setFile(preview.attachment);
       setInfo(preview);
-      setError((previous) => (previous?.source === "read" ? null : previous));
+      setError((previous) => (previous?.source === "action" ? previous : null));
       read = true;
       setCopy(null);
       if (preview.attachment.kind === "external_reference") {
