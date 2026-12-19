@@ -472,9 +472,20 @@ impl Workspace {
             return Ok(());
         }
         let manifest = root.join(name).join(UPLOAD_MANIFEST);
-        let completed: CompletedUpload = serde_json::from_slice(&fs::read(manifest)?)?;
+        let completed: CompletedUpload = match fs::read(manifest)
+            .map_err(|error| format!("its recovery record could not be read: {error}"))
+            .and_then(|bytes| {
+                serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("its recovery record is not valid: {error}"))
+            }) {
+            Ok(completed) => completed,
+            Err(reason) => return Err(damaged_upload(name, reason)),
+        };
         if completed.attachment.id != name {
-            return Err(Error::Attachment("upload recovery identity does not match its directory; preserve the snapshot and repair its recovery record".into()));
+            return Err(damaged_upload(
+                name,
+                "its recovery record names a different upload".into(),
+            ));
         }
         match self.record_completed_upload(&completed) {
             Ok(()) | Err(Error::RequestConflict(_)) => Ok(()),
@@ -975,6 +986,21 @@ pub(crate) fn attachment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attach
             }
         },
     })
+}
+
+/// The one error for a published upload folder that cannot be recovered. Logs the ID and
+/// kind only, never the record's contents.
+fn damaged_upload(id: &str, reason: String) -> Error {
+    let error = Error::DamagedUpload {
+        id: id.to_owned(),
+        reason,
+    };
+    tracing::warn!(
+        error_kind = error.diagnostic_name(),
+        upload_id = id,
+        "damaged upload"
+    );
+    error
 }
 
 pub(crate) fn lock_uploads(root: &Path) -> Result<File, Error> {

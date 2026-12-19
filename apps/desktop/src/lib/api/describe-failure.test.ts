@@ -86,6 +86,22 @@ describe("describeFailure", () => {
     ).toBeNull();
   });
 
+  it("names a damaged upload by its ID, says its files were kept, and offers Retry after repair", () => {
+    const id = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+    const described = describeFailure(
+      {
+        code: "damaged_upload",
+        message: `attachment: damaged upload ${id} (its recovery record is not valid: x). Its files were kept`,
+      },
+      "load files",
+    );
+    expect(described.sentence).toBe(
+      `A damaged upload (ID ${id}) stopped this. Its files were kept; repair or remove its folder in the Workspace's attachments folder, then try again.`,
+    );
+    expect(described.action).toBe("retry");
+    expect(described.details).toContain(id);
+  });
+
   it("describes workspace_locked with Retry and preserves raw lock details", () => {
     expect(
       describeFailure(

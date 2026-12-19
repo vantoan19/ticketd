@@ -1544,12 +1544,10 @@ fn damaged_or_mismatched_manifest_errors_for_missing_id_without_disrupting_recor
         );
 
         let history_err = workspace.attachment_history(&broken_id).unwrap_err();
-        if mismatch {
-            assert!(
-                history_err.to_string().contains("does not match"),
-                "{history_err}"
-            );
-        }
+        assert!(
+            history_err.to_string().contains(&broken_id),
+            "{history_err}"
+        );
         assert!(
             workspace
                 .attachment_revision_path(&broken_id, &broken_id)
@@ -1999,6 +1997,48 @@ fn damage_manifest(root: &std::path::Path, id: &str, mismatch: bool) {
         std::fs::write(&manifest, serde_json::to_vec(&parsed).unwrap()).unwrap();
     } else {
         std::fs::write(&manifest, b"{not valid json").unwrap();
+    }
+}
+
+#[test]
+fn a_damaged_upload_error_names_the_upload_and_keeps_its_bytes() {
+    for mismatch in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let broken = publish_interrupted_upload(
+            &mut workspace,
+            &path,
+            "damaged-error",
+            "broken.txt",
+            b"keep these bytes",
+        );
+        let root = attachments_root(&path);
+        damage_manifest(&root, &broken, mismatch);
+        let manifest = root.join(&broken).join(".ticketd-upload.json");
+        let manifest_before = std::fs::read(&manifest).unwrap();
+
+        for error in [
+            workspace.attachment_history(&broken).unwrap_err(),
+            workspace.attachments(50, 0).unwrap_err(),
+        ] {
+            assert!(
+                matches!(&error, ticketd_core::Error::DamagedUpload { id, .. } if *id == broken),
+                "{error:?}"
+            );
+            assert_eq!(error.kind().code(), "damaged_upload");
+            assert_eq!(error.bridge_code(), "damaged_upload");
+            let message = error.to_string();
+            assert!(message.contains(&broken), "{message}");
+            assert!(message.contains("files were kept"), "{message}");
+            assert!(message.contains("repair or remove"), "{message}");
+        }
+        assert_eq!(registered_count(&path, &broken).0, 0);
+        assert_eq!(std::fs::read(&manifest).unwrap(), manifest_before);
+        assert_eq!(
+            std::fs::read(root.join(&broken).join("bytes/broken.txt")).unwrap(),
+            b"keep these bytes"
+        );
     }
 }
 
