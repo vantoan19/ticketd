@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ImageIcon } from "lucide-react";
 import { FailureCaption } from "@/components/ui/failure-alert";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
+import { attachmentVersionPreviewRead } from "@/features/attachments/file-reads";
 import type { ReferenceReplacement } from "@/features/attachments/AttachmentPreview";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
@@ -13,7 +14,12 @@ import {
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange, useWorkspaceScope } from "@/lib/workspace-change";
 import { useAvailability } from "@/features/sync-review/availability";
-import { attachmentLinkRead, useRead, useVisible } from "@/lib/workspace-reads";
+import {
+  attachmentLinkRead,
+  skip,
+  useRead,
+  useVisible,
+} from "@/lib/workspace-reads";
 
 import { InlineImageLink } from "./inline-image-link";
 
@@ -51,6 +57,12 @@ function useInlineImage(uri: string) {
       (availability.currentFor(candidate.id) &&
         availability.hereFor(candidate.id))),
   );
+  const isKept = Boolean(kept);
+  const retained = useRead(
+    attachmentVersionPreviewRead,
+    isKept && target && workspace ? { workspace, target } : skip,
+    { active: eligible },
+  );
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
     scope: symbol;
@@ -62,11 +74,34 @@ function useInlineImage(uri: string) {
     failure?: FailureDescription;
   }>();
   const key = JSON.stringify([uri, target, locator]);
+  const [retainedVisit, setRetainedVisit] = useState<{
+    scope: symbol;
+    key: string;
+  }>();
+  const sameRetainedVisit =
+    retainedVisit?.scope === scope && retainedVisit.key === key;
+  const retainedFacts = retained.value;
+  const canDrawRetained = eligible && retained.current;
+  const retainedUrl =
+    (canDrawRetained || sameRetainedVisit) &&
+    retainedFacts?.status === "available" &&
+    retainedFacts.media_type?.startsWith("image/") &&
+    retainedFacts.attachment.locator === locator &&
+    target &&
+    workspace
+      ? attachments.mediaUrl(workspace, target, locator)
+      : undefined;
+  if (canDrawRetained && retainedUrl && !sameRetainedVisit) {
+    setRetainedVisit({ scope, key });
+  } else if (retainedVisit && !sameRetainedVisit) {
+    setRetainedVisit(undefined);
+  }
   const selected =
     result?.scope === scope && result.key === key ? result : undefined;
   const answered = selected?.change === change && selected.attempt === attempt;
   useEffect(() => {
-    if (!visible || !eligible || !target || !workspace || answered) return;
+    if (isKept || !visible || !eligible || !target || !workspace || answered)
+      return;
     let active = true;
     void attachments.preview(workspace, target).then(
       (info) => {
@@ -100,6 +135,7 @@ function useInlineImage(uri: string) {
       active = false;
     };
   }, [
+    isKept,
     visible,
     eligible,
     target,
@@ -117,7 +153,7 @@ function useInlineImage(uri: string) {
     candidate && !kept ? availability.failureFor(candidate.id) : undefined;
   const here = candidate && (kept || availability.hereFor(candidate.id));
   return {
-    url: here ? selected?.url : undefined,
+    url: here ? (isKept ? retainedUrl : selected?.url) : undefined,
     replacing: Boolean(
       here &&
       !selected &&
@@ -125,12 +161,17 @@ function useInlineImage(uri: string) {
       result.uri === uri &&
       result.url,
     ),
-    failure: link.failure ?? storageFailure ?? selected?.failure,
+    failure:
+      link.failure ??
+      storageFailure ??
+      (isKept ? retained.failure : selected?.failure),
     retry: link.failure
       ? link.retry
       : storageFailure && candidate
         ? () => availability.retryFor(candidate.id)
-        : () => setAttempt((count) => count + 1),
+        : isKept
+          ? retained.retry
+          : () => setAttempt((count) => count + 1),
   };
 }
 

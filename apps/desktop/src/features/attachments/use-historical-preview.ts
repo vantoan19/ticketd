@@ -22,7 +22,9 @@ export function useHistoricalPreview(
     key: string;
   }>();
   const autoFetched = useRef(new Set<string>());
-  const [fetching, setFetching] = useState<{ scope: symbol; target: string }>();
+  const [fetching, setFetching] = useState<
+    readonly { scope: symbol; target: string }[]
+  >([]);
   const [downloadError, setDownloadError] = useState<{
     scope: symbol;
     target: string;
@@ -37,12 +39,45 @@ export function useHistoricalPreview(
     { active },
   );
   const wrote = useWrote();
-  const info = read.value;
+  const facts = read.value;
+  const current = visible && read.current;
+  const [visit, setVisit] = useState<{
+    scope: symbol;
+    target: string | undefined;
+    locator?: string;
+  }>({
+    scope,
+    target,
+  });
+  const sameVisit = visit.scope === scope && visit.target === target;
+  if (
+    !sameVisit ||
+    (current && facts && visit.locator !== facts.attachment.locator)
+  ) {
+    const locator = current ? facts?.attachment.locator : undefined;
+    setVisit({ scope, target, ...(locator !== undefined && { locator }) });
+  }
+  // A stale answer can keep an already authorized stage on screen. Opening a
+  // stage for the first time requires current facts for this version.
+  const info =
+    current || (sameVisit && visit.locator === facts?.attachment.locator)
+      ? facts
+      : undefined;
   const missing = info?.status === "missing" || info?.status === "incomplete";
-  const canDownload = visible && read.current && missing && pinned;
+  const canDownload = current && missing && pinned;
+  const selectionRef = useRef<{ scope: symbol; target: string | undefined }>(
+    null,
+  );
+
   useLayoutEffect(() => {
     autoFetched.current.clear();
   }, [scope]);
+  useLayoutEffect(() => {
+    selectionRef.current = { scope, target };
+    return () => {
+      selectionRef.current = null;
+    };
+  }, [scope, target]);
   useEffect(() => {
     if (
       !canDownload ||
@@ -52,34 +87,42 @@ export function useHistoricalPreview(
       autoFetched.current.has(target)
     )
       return;
-    let active = true;
-    setFetching({ scope, target });
+    const request = { scope, target };
+    let eligible = true;
+    let started = false;
+    const sameWorkspace = () => selectionRef.current?.scope === scope;
+    const finish = () => {
+      setFetching((pending) => pending.filter((entry) => entry !== request));
+    };
+    setFetching((pending) => [...pending, request]);
     void (async () => {
       const settings = await syncApi.settings();
-      if (!active) return;
+      if (!eligible) return;
       autoFetched.current.add(target);
       if (settings.attachment_download !== "on_open") return;
+      started = true;
       await attachments.downloadRevision(id, revision);
-      await wrote();
+      if (sameWorkspace()) await wrote();
     })()
       .catch((reason: unknown) => {
-        if (active)
+        if (
+          (eligible || started) &&
+          sameWorkspace() &&
+          selectionRef.current?.target === target
+        )
           setDownloadError({
-            scope,
-            target,
+            ...request,
             failure: describeFailure(reason, "download this version"),
           });
       })
       .finally(() => {
-        if (active) setFetching(undefined);
+        if (selectionRef.current) finish();
       });
     return () => {
-      active = false;
-      setFetching((current) =>
-        current?.scope === scope && current.target === target
-          ? undefined
-          : current,
-      );
+      eligible = false;
+      // Rechecking facts can cancel permission to start while settings load.
+      // An admitted download owns its pending state until it settles.
+      if (!started) finish();
     };
   }, [canDownload, id, revision, target, scope, wrote]);
   const snapshot = info?.attachment ?? preview.file;
@@ -130,7 +173,10 @@ export function useHistoricalPreview(
     attempt,
     failed: mediaError?.scope === scope && mediaError.key === mediaKey,
     busy:
-      preview.busy || (fetching?.scope === scope && fetching.target === target),
+      preview.busy ||
+      fetching.some(
+        (request) => request.scope === scope && request.target === target,
+      ),
     missing,
     awaited: false,
     stored: undefined,

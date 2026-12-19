@@ -482,3 +482,60 @@ test("a linked Markdown image keeps Retry outside its authored link", async () =
     bridge.mock.calls.some(([command]) => command === "plugin:opener|open_url"),
   ).toBe(false);
 });
+
+test("two pictures and the opened kept viewer share one read of the same revision", async () => {
+  const image = {
+    ...log,
+    id: "image-1",
+    display_name: "review.png",
+    original_filename: "review.png",
+    locator: "image-1/bytes/review.png",
+    kept_version: {
+      id: "kept",
+      filename: "review.png",
+      size_bytes: log.size_bytes,
+      first_saved_at: null,
+      saved_at: null,
+      author: null,
+      label: "Reviewed",
+      current: false,
+    },
+  };
+  const address = uri("image-1~kept");
+  const bridge = vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "resolve_attachment_uri") return image;
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview")
+      return {
+        attachment: image,
+        status: "available",
+        media_type: "image/png",
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return null;
+  });
+  render(
+    <MarkdownDocument
+      source={`![First review](${address})\n\nText between the pictures.\n\n![Second review](${address})`}
+    />,
+  );
+  expect(await screen.findByRole("img", { name: "First review" })).toBeTruthy();
+  expect(
+    await screen.findByRole("img", { name: "Second review" }),
+  ).toBeTruthy();
+  const reads = () =>
+    bridge.mock.calls.filter(([command]) => command === "attachment_preview");
+  expect(reads()).toEqual([
+    ["attachment_preview", { workspace: "workspace", id: "image-1~kept" }],
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Open First review" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(
+    await within(dialog).findByRole("img", { name: image.display_name }),
+  ).toBeTruthy();
+  expect(reads()).toHaveLength(1);
+});

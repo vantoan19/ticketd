@@ -16,6 +16,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { Visibility } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -797,3 +798,139 @@ test("a kept version waits for Retry or a Workspace change and keeps readable co
   expect(screen.getByText("Kept notes")).toBeTruthy();
   expect(attempts).toBe(3);
 });
+
+test("an automatic kept-version download stays busy and reports failure across a Workspace refresh", async () => {
+  const { signal, target } = keptReport();
+  const download = deferred<void>();
+  const refreshed = deferred<unknown>();
+  let reads = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "resolve_attachment_uri") return target.link;
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview")
+      return ++reads === 1 ? preview("missing") : refreshed.promise;
+    if (command === "sync_settings")
+      return {
+        attachment_download: "on_open",
+        desktop_name: "Laptop",
+        device_code: "LT",
+        poll_interval_secs: 120,
+      };
+    if (command === "download_attachment_revision") return download.promise;
+    return null;
+  });
+  render(
+    <TestReads signal={signal}>
+      <AttachmentPreview target={{ uri: target.uri }} onClose={() => {}} />
+    </TestReads>,
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("download_attachment_revision", {
+      id: target.link.id,
+      revision: target.link.kept_version.id,
+    }),
+  );
+  const button = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Download version",
+  });
+  expect(button.disabled).toBe(true);
+
+  await act(async () => signal.change());
+  await waitFor(() => expect(reads).toBe(2));
+  expect(button.disabled).toBe(true);
+  await act(async () => download.reject(new Error("Download interrupted.")));
+  expect(
+    await screen.findByText("Couldn't download this version", { exact: false }),
+  ).toBeTruthy();
+  expect(button.disabled).toBe(false);
+  await act(async () => refreshed.resolve(preview("missing")));
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(
+        ([command]) => command === "download_attachment_revision",
+      ),
+  ).toHaveLength(1);
+});
+
+test("a reopened kept report waits for current facts before starting another ZIP session", async () => {
+  const { signal, target } = keptReport();
+  const token = "a".repeat(64);
+  const host = "http://127.0.0.1:43000";
+  const refreshing = deferred<unknown>();
+  let failFacts = false;
+  const facts = preview("unsupported", {
+    attachment: target.link,
+    html_bundle_pending: true,
+  });
+  const api = vi.mocked(invoke);
+  api.mockImplementation(async (command) => {
+    if (command === "resolve_attachment_uri") return target.link;
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview")
+      return failFacts ? refreshing.promise : facts;
+    if (command === "open_html_preview")
+      return {
+        url: `${host}/p/${token}/index.html`,
+        origin: host,
+        token,
+        nonce: "b".repeat(64),
+        linkNonce: "c".repeat(64),
+        pages: ["index.html"],
+      };
+    return null;
+  });
+  const view = (show: boolean) => (
+    <TestReads signal={signal}>
+      {show && (
+        <AttachmentPreview target={{ uri: target.uri }} onClose={() => {}} />
+      )}
+    </TestReads>
+  );
+  const { rerender } = render(view(true));
+  expect(await screen.findByLabelText("Report: report.zip")).toBeTruthy();
+  const sessions = () =>
+    api.mock.calls.filter(([command]) => command === "open_html_preview");
+  expect(sessions()).toHaveLength(1);
+
+  rerender(view(false));
+  failFacts = true;
+  await act(async () => signal.change());
+  rerender(view(true));
+  await act(async () => refreshing.reject(new Error("ZIP facts unavailable")));
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(sessions()).toHaveLength(1);
+
+  failFacts = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByLabelText("Report: report.zip")).toBeTruthy();
+  expect(sessions()).toHaveLength(2);
+});
+
+function keptReport() {
+  const link = {
+    ...notes,
+    display_name: "report.zip",
+    original_filename: "report.zip",
+    locator: "notes/bytes/report.zip",
+    kept_version: {
+      id: "kept",
+      filename: "report.zip",
+      size_bytes: notes.size_bytes,
+      first_saved_at: null,
+      saved_at: null,
+      author: null,
+      label: "Reviewed",
+      current: false,
+    },
+  };
+  return {
+    signal: fakeChangeSignal(),
+    target: {
+      uri: `ticketd://attachment/workspace/${link.id}~${link.kept_version.id}`,
+      link,
+    },
+  };
+}
