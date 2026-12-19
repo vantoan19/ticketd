@@ -2540,22 +2540,30 @@ fn a_slow_download_shows_it_is_moving_well_before_a_megabyte_arrived() {
     let mut b = desks.joined("Desk B", AttachmentDownload::OnOpen);
     b.sync_now(&desks.remote).unwrap();
 
-    let token = b.change_token().unwrap();
     assert_eq!(b.sync_status().unwrap().attachment_downloads.count, 0);
 
-    // An open and the status publisher both see bytes arriving before a
-    // download has changed any Workspace record.
+    // Claiming the download moves the token. Later progress must be visible
+    // while the token stays at the value from the claim.
+    let started = std::sync::Mutex::new(None);
     let seen = std::sync::Mutex::new(None);
     let slow = Hooked {
         remote: desks.remote.clone(),
-        during_download: Box::new(|| {}),
+        during_download: Box::new(|| {
+            let other = Workspace::open(desks.directory.path().join("Desk B")).unwrap();
+            let downloading = other.sync_status().unwrap().attachment_downloads;
+            assert_eq!((downloading.count, downloading.bytes_left), (1, 200 * 1024));
+            *started.lock().unwrap() = Some(other.change_token().unwrap());
+        }),
         during_listing: None,
         halfway: Some(Box::new(|| {
             let other = Workspace::open(desks.directory.path().join("Desk B")).unwrap();
             let found = other
                 .attachment_availability(std::slice::from_ref(&attachment))
                 .unwrap();
-            assert_eq!(other.change_token().unwrap(), token);
+            assert_eq!(
+                other.change_token().unwrap(),
+                started.lock().unwrap().unwrap()
+            );
             let downloading = other.sync_status().unwrap().attachment_downloads;
             assert_eq!((downloading.count, downloading.bytes_left), (1, 100 * 1024));
             *seen.lock().unwrap() = found[0].progress;
