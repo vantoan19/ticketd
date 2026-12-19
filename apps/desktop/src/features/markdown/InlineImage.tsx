@@ -43,10 +43,9 @@ function useInlineImage(uri: string) {
   );
   const [image, setImage] = useState<{
     scope: symbol;
-    key: string;
+    uri: string;
     url: string;
   }>();
-  const key = `${uri}/${locator ?? ""}`;
   useEffect(() => {
     if (!visible || !eligible || !target || !workspace) return;
     let active = true;
@@ -54,10 +53,12 @@ function useInlineImage(uri: string) {
       (info) => {
         if (!active) return;
         setImage(
-          info.status === "available" && info.media_type?.startsWith("image/")
+          info.attachment.locator === locator &&
+            info.status === "available" &&
+            info.media_type?.startsWith("image/")
             ? {
                 scope,
-                key,
+                uri,
                 url: attachments.mediaUrl(
                   workspace,
                   target,
@@ -74,9 +75,15 @@ function useInlineImage(uri: string) {
     return () => {
       active = false;
     };
-  }, [visible, eligible, target, workspace, scope, key]);
+  }, [visible, eligible, target, workspace, scope, uri, locator]);
 
-  return eligible && image?.scope === scope && image.key === key
+  return candidate &&
+    !link.failure &&
+    (kept ||
+      (!availability.failureFor(candidate.id) &&
+        availability.hereFor(candidate.id))) &&
+    image?.scope === scope &&
+    image.uri === uri
     ? image.url
     : null;
 }

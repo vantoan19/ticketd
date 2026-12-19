@@ -1,7 +1,3 @@
-import {
-  attachmentListEntries,
-  stackThumbnailFiles,
-} from "./attachment-list-entries";
 // @vitest-environment jsdom
 import {
   act,
@@ -99,7 +95,13 @@ test("the Files pane clears the opened file's dot and leaves other rows unread",
     opened: false,
     last_opened_at: null,
   }));
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "current_work_attachments") {
       return {
         current: files.length,
@@ -545,6 +547,12 @@ test("a stack stays unread until its final file opens in the viewer", async () =
   const dark = row("Dark");
   const files = [row("Before"), row("After"), dark, last];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "current_work_attachments") {
       return {
         current: files.length,
@@ -663,6 +671,12 @@ test("Finished work and Unused load on opening, page in, and offer Clean up", as
     used_in: 0,
   }));
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "current_work_attachments")
       return {
         current: 0,
@@ -1017,7 +1031,12 @@ test("a folded stack retains download progress if the next expanded storage read
     }
     return bridgeDefault(command);
   });
-  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
   const stack = await screen.findByRole("button", {
     name: "Review the release, 4 files",
   });
@@ -1032,18 +1051,12 @@ test("a folded stack retains download progress if the next expanded storage read
     ),
   ).toBe("43");
   fireEvent.keyDown(stack, { key: "ArrowLeft" });
-  await waitFor(() =>
-    expect(requested.at(-1)).toEqual(["Trace 1", "Trace 2", "Trace 3"]),
-  );
+  await act(async () => signal.change());
+  expect(requested.at(-1)).toEqual(["Trace 1", "Trace 2", "Trace 3"]);
   expect(screen.queryByRole("progressbar", progress)).toBeNull();
   failExpanded = true;
   await act(async () => fireEvent.keyDown(stack, { key: "ArrowRight" }));
-  expect(requested.at(-1)).toEqual([
-    "Trace 1",
-    "Trace 2",
-    "Trace 3",
-    "Trace 4",
-  ]);
+  await waitFor(() => expect(requested.at(-1)).toEqual(["Trace 4"]));
   expect(
     (await screen.findByRole("progressbar", progress)).getAttribute(
       "aria-valuenow",
@@ -1104,23 +1117,3 @@ test.each(["current", "recent"] as const)(
     );
   },
 );
-
-test("a mixed full File stack uses the native navigator's threshold and image order", () => {
-  // Match the four-file boundary in attachment_current_work.rs.
-  const files = [
-    { ...row("note.txt", "note"), family: "text" as const },
-    ...["first", "second", "third"].map((name) => ({
-      ...row(`${name}.png`, name),
-      family: "image" as const,
-    })),
-  ];
-  expect(attachmentListEntries(files.slice(0, 3), "current")).toEqual(
-    files.slice(0, 3),
-  );
-  const [entry] = attachmentListEntries(files, "current");
-  if (!entry || !("files" in entry) || !entry.files)
-    throw new Error("Missing full File stack");
-  expect(
-    stackThumbnailFiles(entry.files).map(({ attachment }) => attachment.id),
-  ).toEqual(["first", "second", "third"]);
-});

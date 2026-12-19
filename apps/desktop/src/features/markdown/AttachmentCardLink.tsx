@@ -43,11 +43,20 @@ export function AttachmentCardLink({
   const availability = useAvailability(
     file && !kept && file.kind === "local_snapshot" ? [file.id] : [],
   );
-  if (file === null && !openInPane)
+  if ((file === null || (!file && resolved.failure)) && !openInPane)
     return (
-      <AttachmentLink uri={uri} onReplace={onReplace}>
-        {label ?? "Attachment"}
-      </AttachmentLink>
+      <>
+        <AttachmentLink uri={uri} onReplace={onReplace}>
+          {label ?? "Attachment"}
+        </AttachmentLink>
+        {resolved.failure && (
+          <FailureCaption
+            failure={resolved.failure}
+            onRetry={resolved.retry}
+            showSentence
+          />
+        )}
+      </>
     );
   const fallback = label ?? "Attachment";
   const fallbackType = fileType(fallback);

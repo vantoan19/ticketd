@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
+import { renderWithReads as render } from "@/test/render-with-reads";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   within,
 } from "@testing-library/react";
@@ -278,6 +278,10 @@ function walkBridge() {
       return found;
     }
     if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability")
+      return files
+        .filter(({ id }) => (args as { ids: string[] }).ids.includes(id))
+        .map(({ id }) => ({ id, state: "downloaded", progress: null }));
     if (command === "attachment_preview") {
       const id = (args as { id: string }).id;
       return {

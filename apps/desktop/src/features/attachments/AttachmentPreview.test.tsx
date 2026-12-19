@@ -24,7 +24,6 @@ import type {
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { setPreference } from "@/lib/preferences";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakePdf } from "@/test/fake-pdf";
