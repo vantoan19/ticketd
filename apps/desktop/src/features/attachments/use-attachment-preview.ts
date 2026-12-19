@@ -28,7 +28,7 @@ export type PreviewTarget =
   { uri: string } | { id: string; initial?: Attachment };
 
 type PreviewError = {
-  source: "metadata" | "read" | "action";
+  source: "read" | "action";
   failure: FailureDescription;
 };
 
@@ -57,6 +57,12 @@ export function usePreview(
   const [attempt, setAttempt] = useState(0);
   const refreshDrive = useCallback(() => setAttempt((value) => value + 1), []);
   const [failed, setFailed] = useState(false);
+  const [resolveError, setResolveError] = useState<FailureDescription | null>(
+    null,
+  );
+  const [inspectError, setInspectError] = useState<FailureDescription | null>(
+    null,
+  );
   const [previewError, setError] = useState<PreviewError | null>(null);
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
@@ -86,6 +92,8 @@ export function usePreview(
     setPictureSize(null);
     setCopy(null);
     setFailed(false);
+    setResolveError(null);
+    setInspectError(null);
     setError(null);
     setBusy(false);
   }
@@ -106,9 +114,11 @@ export function usePreview(
   // yet. Once they arrive the preview is read again.
   const awaited = stored !== undefined && stored.state !== "downloaded";
   const error =
-    awaited && previewError?.source === "read"
+    (awaited && previewError?.source === "read"
       ? null
-      : (previewError?.failure ?? null);
+      : previewError?.failure) ??
+    resolveError ??
+    (file ? null : inspectError);
   const absent =
     visible &&
     workspace &&
@@ -171,15 +181,9 @@ export function usePreview(
       setWorkspace(owningWorkspace);
       setPinned(resolvedFile?.kept_version);
       if (resolvedFile) setFile(resolvedFile);
-      setError((previous) =>
-        previous?.source === "metadata" ? null : previous,
-      );
+      setResolveError(null);
     })().catch((reason: unknown) => {
-      if (active)
-        setError({
-          source: "metadata",
-          failure: describeFailure(reason, "load the preview"),
-        });
+      if (active) setResolveError(describeFailure(reason, "load the preview"));
     });
     return () => {
       active = false;
@@ -196,16 +200,10 @@ export function usePreview(
       (attachment) => {
         if (!active) return;
         setFile(attachment);
-        setError((previous) =>
-          previous?.source === "metadata" ? null : previous,
-        );
+        setInspectError(null);
       },
       (reason: unknown) => {
-        if (active)
-          setError({
-            source: "metadata",
-            failure: describeFailure(reason, "load the file"),
-          });
+        if (active) setInspectError(describeFailure(reason, "load the file"));
       },
     );
     return () => {
@@ -295,6 +293,8 @@ export function usePreview(
     setInfo(null);
     setPictureSize(null);
     setFailed(false);
+    setResolveError(null);
+    setInspectError(null);
     setError(null);
     setAttempt((value) => value + 1);
   }

@@ -183,7 +183,8 @@ impl AttachmentHtmlSession {
             || attachment.locator != self.locator
             || attachment.quarantined != self.quarantined
             || attachment.purge_state != crate::AttachmentPurgeState::Retained
-            || authorization::current(&workspace.connection, &attachment.id)? != self.authorization
+            || !authorization::current(&workspace.connection, &attachment.id)
+                .is_ok_and(|generation| generation == self.authorization)
         {
             self.revoked.store(true, Ordering::Release);
             return Err(Error::Attachment(CHANGED_ZIP.into()));
