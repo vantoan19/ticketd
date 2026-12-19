@@ -621,13 +621,15 @@ pub fn current_work_attachments(
     file_type: Option<ticketd_core::AttachmentBrowseType>,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
     include_stack_members: Option<bool>,
+    folded_groups: Option<Vec<Option<String>>>,
 ) -> Result<ticketd_core::AttachmentCurrentWorkNavigator, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
-            w.current_work_attachment_navigator(
+            w.current_work_attachment_navigator_with_folds(
                 file_type.unwrap_or_default(),
                 &tag_filter.unwrap_or_default(),
                 include_stack_members.unwrap_or_default(),
+                folded_groups.as_deref().unwrap_or_default(),
             )
         })
         .map_err(BridgeFailure::from)

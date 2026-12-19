@@ -28,6 +28,7 @@ export type GroupedListItemProps = {
 export function useGroupFolds(list: "documentGroups" | "fileGroups") {
   const groups = usePreferences()[list];
   return {
+    groups,
     isOpen: (id: string, defaultOpen = true) =>
       Object.hasOwn(groups, id) ? (groups[id] ?? defaultOpen) : defaultOpen,
     setOpen: (id: string, open: boolean) =>
