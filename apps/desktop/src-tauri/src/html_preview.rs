@@ -11,7 +11,7 @@ use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
-use ticketd_core::{AttachmentHtmlEntry, Error, HTML_PREVIEW_ENTRY, PreviewStatus, Workspace};
+use ticketd_core::{AttachmentHtmlEntry, Error, Workspace};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -96,15 +96,14 @@ impl Default for PreviewHost {
 impl PreviewHost {
     async fn open(
         &self,
-        authorize: impl FnOnce() -> Result<(String, Vec<String>), Error> + Send + 'static,
-        read: EntryReader,
+        authorize: impl FnOnce() -> Result<(String, Vec<String>, EntryReader), Error> + Send + 'static,
         parent_origin: String,
     ) -> Result<PreviewSession, BridgeFailure> {
         let permit = Arc::clone(&self.reads)
             .acquire_owned()
             .await
             .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
-        let (default_entry, pages) = blocking(move || {
+        let (default_entry, pages, read) = blocking(move || {
             let _permit = permit;
             authorize()
         })
@@ -132,7 +131,7 @@ impl PreviewHost {
             page_response: HtmlResponse::new(&parent_origin, &token, &nonce, &link_nonce),
             pages: pages.clone(),
             lease: lease.clone(),
-            read,
+            read: Mutex::new(Some(read)),
             connections: Arc::clone(&self.connections),
             reads: Arc::clone(&self.reads),
         };
@@ -296,7 +295,7 @@ struct Server {
     page_response: HtmlResponse,
     pages: Vec<String>,
     lease: watch::Sender<Option<Instant>>,
-    read: EntryReader,
+    read: Mutex<Option<EntryReader>>,
     connections: Arc<Semaphore>,
     reads: Arc<Semaphore>,
 }
@@ -310,7 +309,13 @@ impl Server {
             tokio::select! {
                 biased;
                 _ = activity.changed() => {
-                    deadline = Self::deadline(*activity.borrow_and_update());
+                    let last = *activity.borrow_and_update();
+                    if last.is_none()
+                        && let Ok(mut read) = self.read.lock()
+                    {
+                        read.take();
+                    }
+                    deadline = Self::deadline(last);
                 }
                 _ = sleep_until(deadline) => {
                     // A request may renew the lease after the watch arm was polled.
@@ -387,7 +392,9 @@ impl Server {
             let Ok(permit) = Arc::clone(&self.reads).acquire_owned().await else {
                 return Ok(());
             };
-            let read = Arc::clone(&self.read);
+            let Some(read) = self.read.lock().ok().and_then(|read| read.clone()) else {
+                return Ok(());
+            };
             let known_page = self.pages.contains(&request.path);
             let result = blocking(move || (read(&request.path), permit)).await;
             if let Ok((Ok(entry), _permit)) = result {
@@ -655,26 +662,17 @@ async fn response(
     stream.shutdown().await
 }
 
-fn authorize_attachment(
-    workspace: &Workspace,
+fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
     identity: &str,
     id: &str,
-) -> Result<(String, Vec<String>), Error> {
-    let preview = workspace.attachment_preview(identity, id)?;
-    if let Some(bundle) = preview.html_bundle {
-        // A bundle can still be navigable when its default entry fails to read.
-        return Ok((bundle.default_entry, bundle.pages));
-    }
-    if preview.html {
-        return Ok((HTML_PREVIEW_ENTRY.to_owned(), Vec::new()));
-    }
-    if preview.status == PreviewStatus::Unsupported && !preview.pdf {
-        // Keep the checked read's explanation for unsupported standalone reports.
-        workspace.attachment_html_entry(identity, id, HTML_PREVIEW_ENTRY)?;
-    }
-    Err(Error::Attachment(preview.message.unwrap_or_else(|| {
-        "This Attachment has no HTML preview.".into()
-    })))
+) -> Result<(String, Vec<String>, EntryReader), Error> {
+    let (pages, session) = open()?.open_attachment_html_preview(identity, id)?;
+    Ok((
+        pages.default_entry,
+        pages.pages,
+        Arc::new(move |path| session.read(&*open()?, path)),
+    ))
 }
 
 #[tauri::command]
@@ -693,16 +691,8 @@ pub(crate) async fn open_html_preview(
         "http" | "https" => url.origin().ascii_serialization(),
         _ => return Err(BridgeFailure::plain("Could not locate the desktop viewer.")),
     };
-    let read_workspace = workspace.clone();
-    let read_id = id.clone();
     host.open(
-        move || {
-            let current = open_workspace()?;
-            authorize_attachment(&current, &workspace, &id)
-        },
-        Arc::new(move |path| {
-            open_workspace()?.attachment_html_entry(&read_workspace, &read_id, path)
-        }),
+        move || authorize_attachment(open_workspace, &workspace, &id),
         parent_origin,
     )
     .await
