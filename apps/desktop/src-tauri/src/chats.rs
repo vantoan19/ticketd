@@ -21,13 +21,13 @@ use ticketd_chat_host::{
 use ticketd_core::harnesses::ResumePolicy;
 use ticketd_core::{
     BackgroundTaskState, BackupCheck, Chat, ChatAgentChange, ChatAttachmentContent,
-    ChatBackgroundTask, ChatCreationReplay, ChatDelivery, ChatInputStanding, ChatItem, ChatLink,
-    ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner, ChatQueueEdit, ChatRecord, ChatRole,
-    ChatStartPicks, ChatSubmissionIntent, ChatTurnState, MAX_BACKUP_FILE_BYTES, ManagedWorktree,
-    NewChat, NewManagedWorktree, Project, ReviewHandoff, Workspace, WorkspaceGuard,
-    WorktreeAvailability, WorktreeBranchChoices,
+    ChatBackgroundTask, ChatCreationReplay, ChatDelivery, ChatHistoryPage, ChatInputStanding,
+    ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner, ChatQueueEdit,
+    ChatRecord, ChatRole, ChatStartPicks, ChatSubmissionIntent, ChatTurnState,
+    MAX_BACKUP_FILE_BYTES, ManagedWorktree, NewChat, NewManagedWorktree, Project, ReviewHandoff,
+    Workspace, WorkspaceGuard, WorktreeAvailability, WorktreeBranchChoices,
 };
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::background_task_output::{self, Source as OutputSource, TaskOutput};
@@ -1170,12 +1170,32 @@ struct Feed {
     seen_retry: watch::Sender<bool>,
     /// Dropped to end the feed.
     _end: oneshot::Sender<()>,
+    earlier: mpsc::Sender<EarlierPage>,
+}
+
+struct EarlierPage {
+    before: i64,
+    generation: u64,
+    page: ChatHistoryPage,
+    done: oneshot::Sender<Outcome<()>>,
 }
 
 impl Feed {
     fn set_seen_retry(&self, retry: bool) {
         self.seen_retry
             .send_if_modified(|pending| std::mem::replace(pending, retry) != retry);
+    }
+}
+
+fn history_item_id(item: &ChatItem) -> &str {
+    match item {
+        ChatItem::Session(record) => &record.id,
+        ChatItem::Message(record) => &record.id,
+        ChatItem::Turn(record) => &record.id,
+        ChatItem::Tool(record) => &record.id,
+        ChatItem::Interaction(record) => &record.id,
+        ChatItem::Notice(record) => &record.id,
+        ChatItem::SubAgentRun(record) => &record.id,
     }
 }
 
@@ -1220,6 +1240,8 @@ struct View {
     live: ChatLive,
     tracker: Tracker,
     history_start: Option<i64>,
+    /// Current raw rows, so split Turns and runs can be projected after a prepend.
+    records: HashMap<String, ChatItem>,
     state: ChatState,
     sequence: u64,
     /// The item last sent under each id, so an unchanged one is not sent again.
@@ -2764,6 +2786,7 @@ impl Chats {
             .collect();
         let id = self.next_feed.fetch_add(1, Ordering::SeqCst);
         let (resync, resynced) = oneshot::channel();
+        let (earlier, earlier_pages) = mpsc::channel(1);
         let (seen, seen_pending) = {
             let restore = lock(&self.restore_state);
             if restore.replacing || restore.generation != restore_generation {
@@ -2781,6 +2804,7 @@ impl Chats {
                     chat_id: chat_id.to_owned(),
                     seen_retry,
                     _end: resync,
+                    earlier,
                 },
             );
             (seen, seen_pending)
@@ -2798,6 +2822,12 @@ impl Chats {
             live: attached.live,
             tracker,
             history_start,
+            records: attached
+                .snapshot
+                .items
+                .into_iter()
+                .map(|item| (history_item_id(&item).to_owned(), item))
+                .collect(),
             state: state.clone(),
             sequence: 0,
             sent,
@@ -2813,7 +2843,7 @@ impl Chats {
                     subscription,
                     projects,
                     workspace_changes,
-                    resynced,
+                    (resynced, earlier_pages),
                     sink,
                 )
                 .await;
@@ -2829,6 +2859,137 @@ impl Chats {
                 cursor: 0,
             },
         })
+    }
+
+    /// Reads one bounded page without interrupting the view's live subscription.
+    pub async fn earlier(
+        self: &Arc<Self>,
+        chat_id: &str,
+        subscription: u64,
+        before: i64,
+    ) -> Outcome<()> {
+        let (_, generation) = self.host_with_generation()?;
+        let sender = lock(&self.feeds)
+            .get(&subscription)
+            .filter(|feed| feed.chat_id == chat_id)
+            .map(|feed| feed.earlier.clone())
+            .ok_or_else(|| failed("This Chat view has closed."))?;
+        let chats = self.clone();
+        let chat_id = chat_id.to_owned();
+        let page = blocking(move || -> Outcome<ChatHistoryPage> {
+            Ok(chats.workspace()?.chat_history(
+                &chat_id,
+                before,
+                ticketd_chat_host::SNAPSHOT_ITEMS,
+            )?)
+        })
+        .await
+        .map_err(|_| failed("Could not read earlier messages."))??;
+        self.check_restore_generation(generation)?;
+        let (done, response) = oneshot::channel();
+        sender
+            .send(EarlierPage {
+                before,
+                generation,
+                page,
+                done,
+            })
+            .await
+            .map_err(|_| failed("This Chat view has closed."))?;
+        response
+            .await
+            .map_err(|_| failed("This Chat view has closed."))?
+    }
+
+    fn render_record_links(&self, item: Item, lent: &mut Option<WorkspaceGuard>) -> Item {
+        if matches!(item, Item::Records { .. })
+            && let Ok(workspace) = self.lend(lent)
+        {
+            return with_gone(workspace, item);
+        }
+        item
+    }
+
+    fn prepend_history(&self, view: &mut View, page: ChatHistoryPage) -> Value {
+        let start = page.items.first().map(ChatItem::position);
+        let mut prefix = Vec::with_capacity(page.items.len());
+        let mut updated_approvals = HashSet::new();
+        for record in page.items {
+            let id = history_item_id(&record).to_owned();
+            // The live feed can already have sent a change for a record on
+            // this page. Keep that value and put it in its historical place.
+            if let ChatItem::Interaction(interaction) = &record
+                && let Some(tool_id) = &interaction.tool_id
+            {
+                updated_approvals.insert(tool_id.clone());
+            }
+            prefix.push(id.clone());
+            view.records.entry(id).or_insert(record);
+        }
+        view.history_start = start.or(view.history_start);
+
+        // An earlier page can split a Turn or a Sub-agent run. Rebuild the
+        // projection context from records already held by the view, plus that page.
+        let mut all: Vec<_> = view.records.values().collect();
+        all.sort_unstable_by_key(|record| (record.position(), history_item_id(record)));
+        view.tracker.include_earlier(all, view.history_start);
+        let fresh = self.fresh(&view.chat.id);
+        let mut lent = None;
+        let mut prefix_ids = HashSet::new();
+        let items: Vec<_> = prefix
+            .iter()
+            .filter_map(|id| view.records.get(id))
+            .flat_map(|record| {
+                chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker)
+            })
+            .filter_map(|item| {
+                let item = self.render_record_links(item, &mut lent);
+                let item = serde_json::to_value(item).ok()?;
+                let id = item["id"].as_str()?.to_owned();
+                prefix_ids.insert(id.clone());
+                view.sent.insert(id, item.clone());
+                Some(item)
+            })
+            .collect();
+
+        view.sequence += 1;
+        let mut changes = vec![json!({
+            "kind": "history",
+            "seq": view.sequence,
+            "history_start": view.history_start,
+            "earlier": page.earlier,
+            "items": items,
+        })];
+        // Only rows with cross-record context can read differently after a
+        // prepend. Emit those changes in the normal format, on the same feed.
+        for record in view.records.values().filter(|record| {
+            let id = history_item_id(record);
+            !prefix_ids.contains(id)
+                && (updated_approvals.contains(id) || chat_view::depends_on_history(record))
+        }) {
+            for item in chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker) {
+                let item = self.render_record_links(item, &mut lent);
+                let Ok(item) = serde_json::to_value(item) else {
+                    continue;
+                };
+                let Some(id) = item["id"].as_str() else {
+                    continue;
+                };
+                if view.sent.get(id).is_none_or(|previous| previous == &item) {
+                    continue;
+                }
+                view.sent.insert(id.to_owned(), item.clone());
+                view.sequence += 1;
+                changes.push(json!({"kind": "item", "seq": view.sequence, "item": item}));
+            }
+        }
+        let state = self.state(view, &mut lent, false);
+        if state != view.state {
+            view.state = state;
+            view.sequence += 1;
+            changes.push(json!({"kind": "chat", "seq": view.sequence, "chat": view.state}));
+        }
+        Value::Array(changes)
     }
 
     /// Detaches a view. The Chat's work continues.
@@ -2849,7 +3010,7 @@ impl Chats {
         mut subscription: Subscription,
         mut projects: watch::Receiver<Arc<Vec<Project>>>,
         mut workspace_changes: watch::Receiver<()>,
-        mut resynced: oneshot::Receiver<()>,
+        (mut resynced, mut earlier): (oneshot::Receiver<()>, mpsc::Receiver<EarlierPage>),
         sink: Sink,
     ) {
         let number = |view: &mut View, mut change: Value| {
@@ -2865,6 +3026,7 @@ impl Chats {
                 Chat(Option<ChatUpdate>),
                 Projects,
                 Workspace,
+                Earlier(EarlierPage),
             }
             let pending = *view.seen_retry.borrow();
             let update = tokio::select! {
@@ -2873,6 +3035,7 @@ impl Chats {
                 Ok(()) = workspace_changes.changed() => Update::Workspace,
                 // Closed by the view (nobody is listening) or asked to resync.
                 _ = &mut resynced => Update::Chat(None),
+                Some(page) = earlier.recv() => Update::Earlier(page),
                 Ok(()) = view.seen_retry.changed() => {
                     retry_seen.reset();
                     continue;
@@ -2888,6 +3051,30 @@ impl Chats {
             let mut hidden = false;
             let mut refresh_while_saving = false;
             let records = match update {
+                Update::Earlier(EarlierPage {
+                    before,
+                    generation,
+                    page,
+                    done,
+                }) => {
+                    if let Err(error) = self.check_restore_generation(generation) {
+                        let _ = done.send(Err(error));
+                        continue;
+                    }
+                    if view.history_start != Some(before) {
+                        let _ = done.send(Err(failed("This Chat view has already moved.")));
+                        continue;
+                    }
+                    if done.is_closed() {
+                        continue;
+                    }
+                    let changes = self.prepend_history(&mut view, page);
+                    if !sink(changes) {
+                        return;
+                    }
+                    let _ = done.send(Ok(()));
+                    continue;
+                }
                 Update::Projects => {
                     let projects = projects.borrow_and_update().clone();
                     refresh_project_surroundings(&mut view.around, &view.chat, &projects);
@@ -2951,6 +3138,8 @@ impl Chats {
                                     refresh_while_saving = true;
                                 }
                                 view.tracker.note_for_feed(&mut item);
+                                view.records
+                                    .insert(history_item_id(&item).to_owned(), item.clone());
                                 // A run that moved changes how the Steps it ran read.
                                 if let ChatItem::SubAgentRun(run) = &item {
                                     records.extend(view.tracker.sub_agent_steps(&run.sub_agent));
@@ -2973,6 +3162,8 @@ impl Chats {
                             view.chat.active_turn = Some(turn.clone());
                         }
                         view.tracker.note_for_feed(item);
+                        view.records
+                            .insert(history_item_id(item).to_owned(), item.clone());
                     }
                     records.extend(view.tracker.refolded());
                     records
@@ -2982,6 +3173,9 @@ impl Chats {
                     turn_id,
                     delta,
                 })) => {
+                    if let Some(ChatItem::Message(message)) = view.records.get_mut(&message_id) {
+                        message.text.push_str(&delta);
+                    }
                     // The view's text grows past what was last sent for it.
                     view.sent.remove(&message_id);
                     let change = if view.tracker.stream_text(&message_id, &turn_id, &delta) {
@@ -3050,7 +3244,12 @@ impl Chats {
                                 break;
                             }
                             moved.sort_by_key(|message| message.position);
-                            records.extend(moved.into_iter().map(ChatItem::Message));
+                            records.extend(moved.into_iter().map(|message| {
+                                let id = message.id.clone();
+                                let item = ChatItem::Message(message);
+                                view.records.insert(id, item.clone());
+                                item
+                            }));
                         }
                         records
                     }
@@ -3084,13 +3283,7 @@ impl Chats {
                     hidden = true;
                 }
                 for item in shown {
-                    let item = match &item {
-                        Item::Records { .. } => match self.lend(&mut lent) {
-                            Ok(workspace) => with_gone(workspace, item),
-                            Err(_) => item,
-                        },
-                        _ => item,
-                    };
+                    let item = self.render_record_links(item, &mut lent);
                     let Ok(item) = serde_json::to_value(&item) else {
                         continue;
                     };
