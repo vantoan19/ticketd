@@ -257,6 +257,36 @@ test("scrolling near the beginning loads successive pages of older replies", asy
   expect(conversation().getAllByText("Recent message 0")).toHaveLength(1);
 });
 
+test("an intersecting history edge waits for a delivered page's command to settle", async () => {
+  const approachTop = observeEarlierHistory();
+  const acknowledge = deferred<void>();
+  const client = await open(
+    one({ id: "c1", title: "Long Chat" }, [
+      reply("first", "The very first reply"),
+      ...Array.from({ length: 400 }, (_, index) =>
+        reply(`reply-${index}`, `Reply number ${index}`),
+      ),
+    ]),
+  );
+  const load = client.loadEarlier;
+  const earlier = vi
+    .spyOn(client, "loadEarlier")
+    .mockImplementationOnce(async (...args) => {
+      await load(...args);
+      await acknowledge.promise;
+    });
+  expect(approachTop()).toBe(1);
+  await conversation().findByText("Reply number 0");
+  // The edge is still in range. A new observer would fire and lose that
+  // intersection while the command is still pending.
+  expect(approachTop()).toBe(0);
+  expect(earlier).toHaveBeenCalledOnce();
+  await act(async () => acknowledge.resolve());
+  expect(approachTop()).toBe(1);
+  expect(await conversation().findByText("The very first reply")).toBeTruthy();
+  expect(earlier).toHaveBeenCalledTimes(2);
+});
+
 test.each(["mock client", "desktop client"])(
   "a page that starts partway through a turn keeps the visible note in place (%s)",
   async (source) => {

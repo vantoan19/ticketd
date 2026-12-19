@@ -567,6 +567,18 @@ pub struct Snapshot {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum ChatHistoryChange {
+    History {
+        seq: u64,
+        history_start: i64,
+        earlier: bool,
+        items: Vec<Item>,
+    },
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Opened {
     /// Names the feed, to close it.
@@ -2907,11 +2919,11 @@ impl Chats {
         item
     }
 
-    fn prepend_history(&self, view: &mut View, page: ChatHistoryPage) -> Value {
-        let start = page.items.first().map(ChatItem::position);
+    fn prepend_history(&self, view: &mut View, before: i64, page: ChatHistoryPage) -> Value {
+        let start = page.items.first().map_or(before, ChatItem::position);
         let mut prefix = Vec::with_capacity(page.items.len());
         let mut updated_approvals = HashSet::new();
-        for record in page.items {
+        for mut record in page.items {
             let id = history_item_id(&record).to_owned();
             // The live feed can already have sent a change for a record on
             // this page. Keep that value and put it in its historical place.
@@ -2921,9 +2933,21 @@ impl Chats {
                 updated_approvals.insert(tool_id.clone());
             }
             prefix.push(id.clone());
-            view.records.entry(id).or_insert(record);
+            match view.records.entry(id) {
+                std::collections::hash_map::Entry::Occupied(mut existing) => {
+                    // A journal change already carries the saved position. A preview
+                    // for an unseen item can only supply its mutable fields.
+                    if existing.get().position() != record.position() {
+                        ticketd_chat_host::overlay_live_item(&mut record, existing.get());
+                        existing.insert(record);
+                    }
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(record);
+                }
+            }
         }
-        view.history_start = start.or(view.history_start);
+        view.history_start = Some(start);
 
         // An earlier page can split a Turn or a Sub-agent run. Rebuild the
         // projection context from records already held by the view, plus that page.
@@ -2932,33 +2956,32 @@ impl Chats {
         view.tracker.include_earlier(all, view.history_start);
         let fresh = self.fresh(&view.chat.id);
         let mut lent = None;
-        let mut prefix_ids = HashSet::new();
         let items: Vec<_> = prefix
             .iter()
             .filter_map(|id| view.records.get(id))
             .flat_map(|record| {
                 chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker)
             })
-            .filter_map(|item| {
-                let item = self.render_record_links(item, &mut lent);
-                let item = serde_json::to_value(item).ok()?;
-                let id = item["id"].as_str()?.to_owned();
-                prefix_ids.insert(id.clone());
-                view.sent.insert(id, item.clone());
-                Some(item)
-            })
+            .map(|item| self.render_record_links(item, &mut lent))
             .collect();
 
         view.sequence += 1;
-        let mut changes = vec![json!({
-            "kind": "history",
-            "seq": view.sequence,
-            "history_start": view.history_start,
-            "earlier": page.earlier,
-            "items": items,
-        })];
+        let history = json!(ChatHistoryChange::History {
+            seq: view.sequence,
+            history_start: start,
+            earlier: page.earlier,
+            items,
+        });
+        let mut prefix_ids = HashSet::new();
+        for item in history["items"].as_array().into_iter().flatten() {
+            if let Some(id) = item["id"].as_str() {
+                prefix_ids.insert(id);
+                view.sent.insert(id.to_owned(), item.clone());
+            }
+        }
         // Only rows with cross-record context can read differently after a
         // prepend. Emit those changes in the normal format, on the same feed.
+        let mut changes = Vec::new();
         for record in view.records.values().filter(|record| {
             let id = history_item_id(record);
             !prefix_ids.contains(id)
@@ -2986,6 +3009,7 @@ impl Chats {
             view.sequence += 1;
             changes.push(json!({"kind": "chat", "seq": view.sequence, "chat": view.state}));
         }
+        changes.insert(0, history);
         Value::Array(changes)
     }
 
@@ -3065,7 +3089,7 @@ impl Chats {
                     if done.is_closed() {
                         continue;
                     }
-                    let changes = self.prepend_history(&mut view, page);
+                    let changes = self.prepend_history(&mut view, before, page);
                     if !sink(changes) {
                         return;
                     }
@@ -3155,6 +3179,12 @@ impl Chats {
                 }
                 Update::Chat(Some(ChatUpdate::Preview(mut records))) => {
                     for item in &mut records {
+                        if let Some(saved) = view.records.get(history_item_id(item)) {
+                            let mut merged = saved.clone();
+                            if ticketd_chat_host::overlay_live_item(&mut merged, item) {
+                                *item = merged;
+                            }
+                        }
                         if let ChatItem::Turn(turn) = item {
                             view.chat.active_turn = Some(turn.clone());
                         }

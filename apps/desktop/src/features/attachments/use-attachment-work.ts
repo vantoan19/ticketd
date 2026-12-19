@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { useGroupFolds } from "@/components/ui/use-grouped-list";
 import type { AttachmentBrowseType } from "@/lib/api/attachments";
@@ -25,6 +26,21 @@ export function useAttachmentWork(
   );
   const work = read.value ?? null;
   const folds = useGroupFolds("fileGroups");
+  const [renderedMembers, setRenderedMembers] = useState(
+    () => new Map<string, readonly string[]>(),
+  );
+  const onStackMembers = useCallback(
+    (stack: string, members?: readonly string[]) => {
+      setRenderedMembers((previous) => {
+        if (!members && !previous.has(stack)) return previous;
+        const next = new Map(previous);
+        if (members) next.set(stack, members);
+        else next.delete(stack);
+        return next;
+      });
+    },
+    [],
+  );
   const finishedCount = work?.finished ?? 0;
   const unusedCount = work?.unused ?? 0;
   const currentCounts = active && read.current;
@@ -60,7 +76,6 @@ export function useAttachmentWork(
       id,
       group.stacks.map((stack) => ({
         ...stack,
-        ids: stack.members.map(({ id }) => id),
         filtered: Boolean(tagFilter || fileType !== "all"),
         unread: stack.members.some(
           ({ id, unread }) => unread && !openedHere.has(id),
@@ -75,8 +90,10 @@ export function useAttachmentWork(
       count: entries.reduce(
         (count, entry) =>
           count +
-          ("files" in entry
-            ? (entry.compact?.ids.length ?? entry.files.length)
+          ("id" in entry
+            ? entry.compact
+              ? entry.compact.members.length
+              : entry.files.length
             : 1),
         0,
       ),
@@ -92,13 +109,25 @@ export function useAttachmentWork(
   const visibleIds = [
     ...groups.flatMap((group) => [
       group.id,
-      ...(group.open ? attachmentEntryIds(group.entries, folds.isOpen) : []),
+      ...(group.open
+        ? attachmentEntryIds(group.entries, folds.isOpen, renderedMembers)
+        : []),
     ]),
     ...(finishedCount > 0
-      ? ["finished", ...attachmentEntryIds(finishedEntries, folds.isOpen)]
+      ? [
+          "finished",
+          ...(finished.open
+            ? attachmentEntryIds(finishedEntries, folds.isOpen)
+            : []),
+        ]
       : []),
     ...(unusedCount > 0
-      ? ["unused", ...unused.rows.map(({ attachment }) => attachment.id)]
+      ? [
+          "unused",
+          ...(unused.open
+            ? unused.rows.map(({ attachment }) => attachment.id)
+            : []),
+        ]
       : []),
   ];
   return {
@@ -114,6 +143,7 @@ export function useAttachmentWork(
     unusedTotal: currentCounts ? unusedCount : undefined,
     finishedCount,
     visibleIds,
+    onStackMembers,
     visibleFiles,
   };
 }

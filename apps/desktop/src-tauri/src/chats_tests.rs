@@ -1579,6 +1579,101 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     assert_eq!(replies, ["The latest reply"]);
 }
 
+#[tokio::test]
+async fn an_earlier_tool_keeps_its_saved_metadata_during_a_live_update() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let (_, full_feed) = f.open(&id).await;
+    let agent = "history-agent";
+    let native_item = "old-step";
+    f.start_sub_agent(agent, json!({"description": "Read reports"}))
+        .await;
+    let detail = || {
+        Some(ProviderDetail::new(
+            "commandExecution",
+            r#"{"type":"commandExecution","command":"ls"}"#,
+        ))
+    };
+    f.emit(EventKind::SubAgentToolUpdated {
+        sub_agent: NativeSubAgentId::new(agent),
+        item: NativeItemId::new(native_item),
+        title: "commandExecution".into(),
+        status: ToolStatus::Running,
+        output: None,
+        detail: detail(),
+    })
+    .await;
+    wait_until("the sub-agent's Step was saved", || {
+        saw_saved_step(&full_feed.lock().unwrap(), ":old-step", "running")
+    })
+    .await;
+    f.end_sub_agent(agent).await;
+    f.append_completed_steps(&id, ticketd_chat_host::SNAPSHOT_ITEMS);
+    let (recent, feed) = f.open(&id).await;
+    let before = recent.snapshot.history_start.unwrap();
+    assert!(recent.snapshot.earlier);
+
+    // Hold the Workspace writer while an accepted harness update is already
+    // visible. The earlier-page read can still see the saved row in WAL mode.
+    let writer = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.emit(EventKind::ToolUpdated {
+        turn: turn(),
+        item: NativeItemId::new(native_item),
+        title: "commandExecution".into(),
+        status: ToolStatus::Succeeded,
+        output: Some("latest tool output".into()),
+        detail: detail(),
+    })
+    .await;
+    let matches_step = |item: &Value| {
+        item["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with(":old-step"))
+    };
+    wait_until("the accepted Step is projected before it can save", || {
+        feed.lock().unwrap().iter().any(|update| {
+            let item = &update["item"];
+            matches_step(item) && item["steps"][0]["state"] == "done"
+        })
+    })
+    .await;
+    f.chats
+        .earlier(&id, recent.subscription, before)
+        .await
+        .unwrap();
+    let page = feed
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|change| change["kind"] == "history")
+        .unwrap()
+        .clone();
+    let revealed = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| matches_step(item))
+        .unwrap();
+    let (full, _) = f
+        .open_with_history(&id, page["history_start"].as_i64(), false)
+        .await;
+    let expected = full
+        .snapshot
+        .items
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap())
+        .find(matches_step)
+        .unwrap();
+    assert_eq!(expected["owner"], agent);
+    assert_eq!(expected["turn_id"], "history-agent:run-1");
+    assert!(expected["steps"][0]["started_at"].is_string());
+    assert_eq!(expected["steps"][0]["state"], "done");
+    assert_eq!(*revealed, expected);
+    writer.execute_batch("ROLLBACK").unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn queued_input_is_shown_as_the_queue_and_can_be_withdrawn() {
     let f = Fixture::new().await;

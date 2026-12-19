@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { pdfDocument } from "@/test/pdf-document";
 import { AttachmentCard } from "./AttachmentCard";
 import { fitName } from "./file-name";
 import { deferred } from "@/lib/workspace-reads/test-support";
@@ -28,25 +29,6 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   getDocument,
 }));
 
-function pdfDocument(pages: number, pending?: Promise<void>) {
-  const cancel = vi.fn();
-  const draw = vi.fn(() => ({ promise: pending ?? Promise.resolve(), cancel }));
-  const viewport = vi.fn(({ scale }: { scale: number }) => ({
-    width: 612 * scale,
-    height: 792 * scale,
-  }));
-  const getPage = vi.fn().mockResolvedValue({
-    getViewport: viewport,
-    cleanup: vi.fn(),
-    render: draw,
-  });
-  const destroy = vi.fn().mockResolvedValue(undefined);
-  getDocument.mockReturnValue({
-    promise: Promise.resolve({ numPages: pages, getPage }),
-    destroy,
-  });
-  return { getPage, viewport, draw, destroy, cancel };
-}
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -324,7 +306,7 @@ test("a PDF's still is its first page as paper, and the caption gains the page c
       ? "workspace"
       : new Uint8Array([37, 80, 68, 70]),
   );
-  const pdf = pdfDocument(12);
+  const pdf = pdfDocument(getDocument, 12);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
     "data:image/png;base64,AAAA",
   );
@@ -353,7 +335,7 @@ test("a PDF that could not be read is tried again, and nothing is asked before a
     if (!here) throw new Error("not downloaded yet");
     return new Uint8Array([37, 80, 68, 70]);
   });
-  pdfDocument(2);
+  pdfDocument(getDocument, 2);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
     "data:image/png;base64,AAAA",
   );
@@ -428,7 +410,7 @@ test("leaving a PDF card cancels its pending render and the next visit tries aga
       : new Uint8Array([37, 80, 68, 70]),
   );
   const pending = deferred<void>();
-  const first = pdfDocument(12, pending.promise);
+  const first = pdfDocument(getDocument, 12, pending.promise);
   const png = vi
     .spyOn(HTMLCanvasElement.prototype, "toDataURL")
     .mockReturnValue("data:image/png;base64,AAAA");
@@ -447,7 +429,7 @@ test("leaving a PDF card cancels its pending render and the next visit tries aga
       expect.anything(),
     );
 
-    const revisit = pdfDocument(12);
+    const revisit = pdfDocument(getDocument, 12);
     render(card);
     arrive();
     expect(await screen.findByText("PDF · 12 pages · 4 KB")).toBeTruthy();
@@ -466,7 +448,7 @@ test("revisiting a PDF reuses its thumbnail until the payload is replaced", asyn
       ? "workspace"
       : new Uint8Array([37, 80, 68, 70]),
   );
-  const original = pdfDocument(25);
+  const original = pdfDocument(getDocument, 25);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
     "data:image/png;base64,AAAA",
   );
@@ -476,7 +458,7 @@ test("revisiting a PDF reuses its thumbnail until the payload is replaced", asyn
   expect(await screen.findByText("PDF · 25 pages · 4 KB")).toBeTruthy();
   first.unmount();
 
-  const replacement = pdfDocument(1);
+  const replacement = pdfDocument(getDocument, 1);
   const revisit = render(card);
   arrive();
   expect(await screen.findByText("PDF · 25 pages · 4 KB")).toBeTruthy();

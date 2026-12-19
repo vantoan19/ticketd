@@ -39,8 +39,12 @@ impl Default for AttachmentQuery {
     }
 }
 
+/// The core's search API defaults to the full usage report.
+pub type AttachmentSearchResult<Usage = AttachmentUsage> = AttachmentSearchMatch<Usage>;
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AttachmentSearchResult<Usage = AttachmentUsage> {
+pub struct AttachmentSearchMatch<Usage> {
     pub attachment: Attachment,
     #[serde(default)]
     pub tags: Vec<String>,

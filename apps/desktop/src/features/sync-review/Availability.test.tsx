@@ -10,6 +10,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -68,7 +69,9 @@ beforeEach(() => {
       item.id === id ? { ...item, state: "downloading", progress: 0 } : item,
     );
   });
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "inspect_attachment")
+      return files.find((file) => file.id === (args as { id: string }).id);
     if (command === "browse_attachments")
       return files.map((attachment) =>
         attachmentBrowseFixture(attachment, "file"),
@@ -488,6 +491,7 @@ test("a file whose storage needs sign-in offers Sign in through the sync recover
   const signedIn = syncStatus();
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "sync_recover") return signedIn;
+    if (command === "inspect_attachment") return files[0];
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "sync_settings")
       return {
@@ -600,4 +604,38 @@ test("Files wait for a successful storage read after failure or Workspace replac
   act(() => signal.change());
   await screen.findByText(/Not downloaded/);
   expect(previews()).toEqual([]);
+});
+
+test("opening a File with a failed storage check offers Retry before reading any payload", async () => {
+  const storage = vi.mocked(syncReview.availability);
+  storage.mockRejectedValue(new Error("Storage lookup failed"));
+  mode = "on_open";
+  vi.mocked(syncReview.download).mockReturnValue(new Promise(() => {}));
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  fireEvent.click(await screen.findByRole("button", { name: "recording.mp4" }));
+  const title = await screen.findByText(
+    /couldn.t check where the file is stored/i,
+    { selector: "p" },
+  );
+  const failure = title.closest<HTMLElement>('[role="alert"]')!;
+  expect(failure).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.anything(),
+  );
+  expect(syncReview.download).not.toHaveBeenCalled();
+
+  storage.mockResolvedValue([
+    { id: "a", state: "not_downloaded", progress: null },
+  ]);
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(syncReview.download).toHaveBeenCalledWith("a"));
+  expect(
+    await screen.findByRole("heading", { name: "Downloading…" }),
+  ).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.anything(),
+  );
 });

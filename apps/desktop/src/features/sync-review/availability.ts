@@ -7,13 +7,21 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { useVisible } from "@/lib/workspace-reads/visibility-context";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
 import { useWorkspaceChange, useWorkspaceScope } from "@/lib/workspace-change";
 
 const POLL_MS = 2000;
 const MAX_AVAILABILITY_IDS = 1000; // The native attachment_availability limit.
 
-type Answers = Map<string, Availability | undefined>;
+type ReadAnswer =
+  | { state: "answered"; item: Availability | undefined }
+  | { state: "failed"; failure: FailureDescription };
+type Answers = Map<string, ReadAnswer>;
 type Waiting = {
   ids: string[];
   resolve: (items: Answers) => void;
@@ -45,10 +53,16 @@ function readAvailability(scope: symbol, ids: string[]): Promise<Answers> {
             (items) => {
               const indexed = new Map<string, Availability>();
               for (const item of items) indexed.set(item.id, item);
-              for (const id of ids) answers.set(id, indexed.get(id));
+              for (const id of ids)
+                answers.set(id, { state: "answered", item: indexed.get(id) });
             },
-            () => {
-              // A failed batch contributes no answers.
+            (reason: unknown) => {
+              const failure = describeFailure(
+                reason,
+                "check where the file is stored",
+              );
+              for (const id of ids)
+                answers.set(id, { state: "failed", failure });
             },
           ),
         );
@@ -57,7 +71,8 @@ function readAvailability(scope: symbol, ids: string[]): Promise<Answers> {
       for (const item of waiting) {
         const found: Answers = new Map();
         for (const id of item.ids) {
-          if (answers.has(id)) found.set(id, answers.get(id));
+          const answer = answers.get(id);
+          if (answer) found.set(id, answer);
         }
         item.resolve(found);
       }
@@ -82,22 +97,40 @@ export function storageWord(availability: Availability | undefined): string {
  * keyed by id, and the action that fetches one. It follows Workspace changes
  * and, while a file is downloading, asks again every two seconds.
  */
-export function useAvailability(ids: string[]): {
+export function useAvailability(
+  ids: string[],
+  enabled = true,
+): {
   of: (id: string) => Availability | undefined;
   download: (id: string) => Promise<void>;
   /** True if this ID was answered successfully or does not need a storage read. */
   knownFor: (id: string) => boolean;
+  failureFor: (id: string) => FailureDescription | undefined;
+  retry: () => void;
 } {
   const key = ids.join("\n");
   const idsToRead = useMemo(() => new Set(key ? key.split("\n") : []), [key]);
   const change = useWorkspaceChange();
   const scope = useWorkspaceScope();
-  const [result, setResult] = useState<{ scope: symbol; found: Answers }>();
-  const found = result?.scope === scope ? result.found : undefined;
+  const visible = useVisible() && enabled;
+  const [result, setResult] = useState<{
+    scope: symbol;
+    found: Map<string, Availability | undefined>;
+    failures: Map<string, FailureDescription>;
+  }>();
+  const current = result?.scope === scope ? result : undefined;
   // Downloads this view asked for that have not answered yet.
   const [pending, setPending] = useState<{ scope: symbol; ids: string[] }>();
   const requested = pending?.scope === scope ? pending.ids : [];
   const [tick, setTick] = useState(0);
+  const retry = useCallback(() => setTick((value) => value + 1), []);
+  const answered = useRef<{
+    key: string;
+    scope: symbol;
+    change: number;
+    tick: number;
+    waiting: boolean;
+  }>(undefined);
   const waiting = requested.length > 0;
   const currentScope = useRef<symbol | undefined>(scope);
   useLayoutEffect(() => {
@@ -108,31 +141,56 @@ export function useAvailability(ids: string[]): {
   }, [scope]);
   const applyAnswers = useEffectEvent((origin: symbol, next: Answers) => {
     if (scope !== origin) return false;
-    // Missing map entries came from failed batches. Keep the last answer for
-    // those IDs. An explicit undefined is a successful omission.
-    for (const id of idsToRead) {
-      if (!next.has(id) && found?.has(id)) next.set(id, found.get(id));
+    // Keep answers for folded members so a failed refresh after unfolding can
+    // still show their last confirmed state. Only the requested IDs are read.
+    const found = new Map(current?.found);
+    const failures = new Map(current?.failures);
+    for (const [id, answer] of next) {
+      if (answer.state === "answered") {
+        found.set(id, answer.item);
+        failures.delete(id);
+      } else failures.set(id, answer.failure);
     }
-    setResult({ scope, found: next });
+    setResult({ scope, found, failures });
     return (
       waiting ||
-      Array.from(next.values()).some((item) => item?.state === "downloading")
+      [...idsToRead].some((id) => found.get(id)?.state === "downloading")
     );
   });
+  const polling =
+    waiting ||
+    [...idsToRead].some(
+      (id) => current?.found.get(id)?.state === "downloading",
+    );
+  const needsPoll = useEffectEvent(() => polling);
   useEffect(() => {
-    if (!idsToRead.size) return;
+    if (!visible || !idsToRead.size) return;
     let active = true;
     let timer: number | undefined;
-    void readAvailability(scope, [...idsToRead]).then((next) => {
-      if (active && applyAnswers(scope, next)) {
-        timer = window.setTimeout(() => setTick((v) => v + 1), POLL_MS);
-      }
-    });
+    const poll = () => {
+      timer = window.setTimeout(retry, POLL_MS);
+    };
+    const last = answered.current;
+    if (
+      last?.scope === scope &&
+      last.change === change &&
+      last.key === key &&
+      last.tick === tick &&
+      last.waiting === waiting
+    ) {
+      if (needsPoll()) poll();
+    } else {
+      void readAvailability(scope, [...idsToRead]).then((next) => {
+        if (!active) return;
+        answered.current = { scope, change, key, tick, waiting };
+        if (applyAnswers(scope, next)) poll();
+      });
+    }
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [idsToRead, change, scope, tick, waiting]);
+  }, [idsToRead, key, change, scope, tick, waiting, visible, retry]);
   const download = useCallback(
     async (id: string) => {
       if (currentScope.current !== scope) return;
@@ -159,13 +217,16 @@ export function useAvailability(ids: string[]): {
   );
   return {
     of: (id) => {
-      const item = idsToRead.has(id) ? found?.get(id) : undefined;
+      const item = idsToRead.has(id) ? current?.found.get(id) : undefined;
       // The host marks the file as downloading a moment after it was asked to.
       return item?.state === "not_downloaded" && requested.includes(id)
         ? { ...item, state: "downloading" }
         : item;
     },
     download,
-    knownFor: (id) => !idsToRead.has(id) || found?.has(id) === true,
+    knownFor: (id) => !idsToRead.has(id) || current?.found.has(id) === true,
+    failureFor: (id) =>
+      idsToRead.has(id) ? current?.failures.get(id) : undefined,
+    retry,
   };
 }

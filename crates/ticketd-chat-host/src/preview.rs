@@ -524,19 +524,28 @@ impl Projection {
 }
 
 fn overlay_item(item: &mut ChatItem, update: &ChatItem, append_from: Option<usize>) {
-    // The Workspace keeps the identity, position, owner and creation metadata
-    // of an existing row when applying an observation.
+    if let (Some(offset), ChatItem::Message(saved), ChatItem::Message(update)) =
+        (append_from, &mut *item, update)
+    {
+        // The snapshot may already include this checkpoint, or its final text.
+        if !saved.complete && saved.text.len() == offset {
+            saved.text.push_str(&update.text);
+        }
+    } else {
+        overlay_live_item(item, update);
+    }
+}
+
+/// Apply accepted live values to a saved transcript entry of the same ID.
+/// Identity, position, owner and creation metadata belong to the saved row.
+pub fn overlay_live_item(item: &mut ChatItem, update: &ChatItem) -> bool {
+    if key(item) != key(update) {
+        return false;
+    }
     match (item, update) {
         (ChatItem::Message(saved), ChatItem::Message(update)) => {
-            if let Some(offset) = append_from {
-                // The snapshot may already include this checkpoint, or its final text.
-                if !saved.complete && saved.text.len() == offset {
-                    saved.text.push_str(&update.text);
-                }
-            } else {
-                saved.text.clone_from(&update.text);
-                saved.complete = update.complete;
-            }
+            saved.text.clone_from(&update.text);
+            saved.complete = update.complete;
         }
         (ChatItem::Tool(saved), ChatItem::Tool(update)) => {
             saved.name.clone_from(&update.name);
@@ -545,14 +554,15 @@ fn overlay_item(item: &mut ChatItem, update: &ChatItem, append_from: Option<usiz
             saved.output.clone_from(&update.output);
             saved.output_truncated = update.output_truncated;
         }
-        (ChatItem::Interaction(saved), ChatItem::Interaction(update))
-            if update.state != ChatInteractionState::Pending =>
-        {
-            saved.state = update.state;
-            saved.response.clone_from(&update.response);
+        (ChatItem::Interaction(saved), ChatItem::Interaction(update)) => {
+            if update.state != ChatInteractionState::Pending {
+                saved.state = update.state;
+                saved.response.clone_from(&update.response);
+            }
         }
-        _ => {}
+        _ => return false,
     }
+    true
 }
 
 pub(crate) fn assistant_message(

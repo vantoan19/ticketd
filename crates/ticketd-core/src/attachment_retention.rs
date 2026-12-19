@@ -34,6 +34,7 @@ pub struct DraftRetention {
     pub markdown: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentProtection {
     pub kind: String,
@@ -43,6 +44,7 @@ pub struct AttachmentProtection {
 }
 
 /// Protection and advisory cleanup eligibility without measuring retained bytes.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentProtectionSummary {
     pub eligible: bool,
@@ -50,6 +52,7 @@ pub struct AttachmentProtectionSummary {
     pub protections: Vec<AttachmentProtection>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentUsage {
     /// Advisory only: cleanup must recheck under its write/file coordination.

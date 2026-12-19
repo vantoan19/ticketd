@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { pdfDocument } from "@/test/pdf-document";
 import { ChatSentAttachments } from "./ChatTranscriptMedia";
 import { ChatClientContext } from "./client";
 import { createMockChatClient } from "./mock-client";
@@ -20,18 +21,7 @@ afterEach(() => {
 test.each([1, 25, 100, 1000])(
   "a sent %i-page PDF loads only page one for its thumbnail",
   async (numPages) => {
-    const getPage = vi.fn().mockResolvedValue({
-      getViewport: ({ scale }: { scale: number }) => ({
-        width: 612 * scale,
-        height: 792 * scale,
-      }),
-      cleanup: vi.fn(),
-      render: () => ({ promise: Promise.resolve() }),
-    });
-    getDocument.mockReturnValue({
-      promise: Promise.resolve({ numPages, getPage }),
-      destroy: vi.fn().mockResolvedValue(undefined),
-    });
+    const { getPage } = pdfDocument(getDocument, numPages);
     const url = "data:image/png;base64,AAAA";
     vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(url);
     const client = createMockChatClient();

@@ -208,7 +208,7 @@ export function useChat(id: string) {
           setHistory((current) =>
             opened.earlier && current?.id === id && current.error
               ? current
-              : { id, loading: false },
+              : { id, loading: page !== undefined },
           );
 
           let unsubscribe: (() => void) | undefined;
@@ -234,7 +234,7 @@ export function useChat(id: string) {
               }
               if (change.kind === "history" && next !== latest) {
                 waitingForPage = false;
-                setHistory({ id, loading: false });
+                if (!page) setHistory({ id, loading: false });
               }
               latest = next;
               setSnapshot(next);
@@ -275,7 +275,9 @@ export function useChat(id: string) {
         }
         client.loadEarlier(id, latest.history_start, feedSignal).then(
           () => {
-            if (!request.signal.aborted) settled();
+            if (request.signal.aborted) return;
+            settled();
+            if (stopFeed && !waitingForPage) setHistory({ id, loading: false });
           },
           (reason: unknown) => {
             if (request.signal.aborted) return;

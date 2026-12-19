@@ -21,10 +21,13 @@ import { applyAttachmentOpens } from "./attachment-opens";
 import { FilesListLoading } from "./FilesListLoading";
 import { useAttachmentContactSheet } from "./file-reads";
 import {
-  stackThumbnailFiles,
+  attachmentStackIds,
+  attachmentStackThumbnails,
   type AttachmentListEntry,
   type AttachmentStack,
 } from "./attachment-list-entries";
+
+type StackMembersChanged = (stack: string, members?: readonly string[]) => void;
 
 export function AttachmentListRows({
   entries,
@@ -39,6 +42,7 @@ export function AttachmentListRows({
   openedHere,
   defer = false,
   onStackSettled,
+  onStackMembers,
 }: {
   entries: readonly AttachmentListEntry[];
   label: string;
@@ -56,11 +60,12 @@ export function AttachmentListRows({
   openedHere?: ReadonlyMap<string, string>;
   defer?: boolean;
   onStackSettled?: () => void;
+  onStackMembers?: StackMembersChanged;
 }) {
   return (
     <ul className="attachment-rows" aria-label={label}>
       {entries.map((entry) =>
-        "files" in entry ? (
+        "id" in entry ? (
           <AttachmentStackRow
             key={entry.id}
             stack={entry}
@@ -75,6 +80,7 @@ export function AttachmentListRows({
             openedHere={openedHere}
             defer={defer}
             onStackSettled={onStackSettled}
+            onStackMembers={onStackMembers}
           />
         ) : (
           renderRow(entry)
@@ -97,6 +103,7 @@ function AttachmentStackRow({
   openedHere,
   defer,
   onStackSettled,
+  onStackMembers,
 }: {
   stack: AttachmentStack;
   open: boolean;
@@ -114,13 +121,16 @@ function AttachmentStackRow({
   openedHere: ReadonlyMap<string, string> | undefined;
   defer: boolean;
   onStackSettled: (() => void) | undefined;
+  onStackMembers: StackMembersChanged | undefined;
 }) {
   const main = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const captionId = useId();
-  const { source, files, compact } = stack;
-  const unread = compact?.unread ?? files.some((file) => !file.opened);
-  const size = compact?.members.length ?? files.length;
+  const { source, compact } = stack;
+  const unread = compact
+    ? compact.unread
+    : stack.files.some((file) => !file.opened);
+  const size = compact ? compact.members.length : stack.files.length;
   const count = `${size} ${size === 1 ? "file" : "files"}`;
   const reference =
     source.kind === "ticket"
@@ -231,16 +241,18 @@ function AttachmentStackRow({
         >
           {compact ? (
             <DeferredStackRows
+              stackId={stack.id}
               source={source}
-              ids={compact.ids}
+              ids={attachmentStackIds(stack)}
               filtered={compact.filtered}
               defer={defer}
               onStackSettled={onStackSettled}
+              onStackMembers={onStackMembers}
               openedHere={openedHere}
               renderRow={renderMember}
             />
           ) : (
-            files.map(renderMember)
+            stack.files.map(renderMember)
           )}
         </ul>
       )}
@@ -249,6 +261,7 @@ function AttachmentStackRow({
 }
 
 function DeferredStackRows({
+  stackId,
   source,
   ids,
   filtered,
@@ -256,7 +269,9 @@ function DeferredStackRows({
   openedHere,
   renderRow,
   onStackSettled,
+  onStackMembers,
 }: {
+  stackId: string;
   source: AttachmentStack["source"];
   ids: readonly string[];
   filtered: boolean;
@@ -264,6 +279,7 @@ function DeferredStackRows({
   openedHere: ReadonlyMap<string, string> | undefined;
   renderRow: (row: AttachmentBrowseRow) => ReactNode;
   onStackSettled: (() => void) | undefined;
+  onStackMembers: StackMembersChanged | undefined;
 }) {
   // The full contact sheet can include more than this navigator stack.
   const members = useAttachmentContactSheet(
@@ -275,6 +291,12 @@ function DeferredStackRows({
   const ordered = members.value && ids.flatMap((id) => byId.get(id) ?? []);
   const rows =
     ordered && openedHere ? applyAttachmentOpens(ordered, openedHere) : ordered;
+  const rendered = rows?.map(({ attachment }) => attachment.id).join("\n");
+  useLayoutEffect(() => {
+    if (!onStackMembers || !rendered) return;
+    onStackMembers(stackId, rendered.split("\n"));
+    return () => onStackMembers(stackId);
+  }, [onStackMembers, rendered, stackId]);
   useLayoutEffect(() => {
     if (members.value || members.failure) onStackSettled?.();
   });
@@ -317,10 +339,10 @@ function CollapsedStack({
   query: string;
   isThumbnailAvailable: (id: string) => boolean;
 }) {
-  const { source, files } = stack;
+  const { source } = stack;
   let newest = stack.compact?.newest ?? null;
   let newestTime = -Infinity;
-  for (const { attachment } of stack.compact ? [] : files) {
+  for (const { attachment } of stack.compact ? [] : stack.files) {
     const addedAt = attachment.added_at;
     if (addedAt) {
       const time = Date.parse(addedAt);
@@ -330,7 +352,7 @@ function CollapsedStack({
       }
     }
   }
-  const stills = stackThumbnailFiles(files);
+  const stills = attachmentStackThumbnails(stack);
   const time = newest ? listTime(newest) : null;
   return (
     <>

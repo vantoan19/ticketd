@@ -553,23 +553,32 @@ async fn a_live_zip_rejects_same_size_edits_and_workspace_switches() {
         b"body { color: red; }"
     );
 
-    let modified = std::fs::metadata(&bytes).unwrap().modified().unwrap();
-    std::fs::write(&bytes, second).unwrap();
-    // An equal recorded length and mtime do not identify the original file.
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(&bytes)
-        .unwrap()
-        .set_times(std::fs::FileTimes::new().set_modified(modified))
-        .unwrap();
     #[cfg(unix)]
     {
-        let (headers, payload) = fetch(&changed, "GET", &asset(&changed), "").await;
-        assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
-        assert!(payload.is_empty());
+        let modified = std::fs::metadata(&bytes).unwrap().modified().unwrap();
+        std::fs::write(&bytes, &second).unwrap();
+        // A stored length and mtime do not detect an edit that preserves both.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&bytes)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
     }
+    #[cfg(windows)]
+    {
+        // Opening a writer would make the identity insufficient to prove that
+        // the cached offsets still describe the bytes.
+        assert!(std::fs::write(&bytes, &second).is_err());
+        // The live handle shares delete access, so a managed rename remains possible.
+        std::fs::rename(&bytes, bytes.with_extension("previous.zip")).unwrap();
+        std::fs::write(&bytes, &second).unwrap();
+    }
+    let (headers, payload) = fetch(&changed, "GET", &asset(&changed), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
 
-    let active_db = Arc::new(Mutex::new(original_db));
+    let active_db = Arc::new(Mutex::new(original_db.clone()));
     let open_db = Arc::clone(&active_db);
     let active = host
         .open(
@@ -594,9 +603,90 @@ async fn a_live_zip_rejects_same_size_edits_and_workspace_switches() {
     assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
     assert!(payload.is_empty());
 
+    *active_db.lock().unwrap() = original_db;
+    let (headers, payload) = fetch(&active, "GET", &asset(&active), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
+
     tokio::time::pause();
     tokio::time::advance(super::SESSION_IDLE_TIMEOUT + std::time::Duration::from_secs(1)).await;
     tokio::task::yield_now().await;
     let address = active.origin.strip_prefix("http://").unwrap();
     assert!(TcpStream::connect(address).await.is_err());
+}
+
+#[tokio::test]
+async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::oneshot;
+
+    for workspace_switch in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&db).unwrap();
+        let identity = workspace.attachment_workspace_id().unwrap();
+        let file = workspace
+            .import_attachment_bytes(
+                "zip",
+                "bundle.zip",
+                &zip_with_css(b"old authorization"),
+                |_, _| true,
+            )
+            .unwrap();
+        let active_db = Arc::new(Mutex::new(db));
+        let open_db = active_db.clone();
+        let file_id = file.id.clone();
+        let (read_finished, finished_read) = oneshot::channel();
+        let (resume_delivery, delivery_resumed) = oneshot::channel();
+        let read_finished = Mutex::new(Some(read_finished));
+        let delivery_resumed = Mutex::new(Some(delivery_resumed));
+        let host = PreviewHost::default();
+        let session = host
+            .open(
+                move || {
+                    let (entry, pages, read) = authorize_attachment(
+                        move || Workspace::open(open_db.lock().unwrap().as_path()).map(Box::new),
+                        &identity,
+                        &file_id,
+                    )?;
+                    let held = std::sync::Arc::new(move |path: &str| {
+                        let payload = read(path)?;
+                        if let Some(ready) = read_finished.lock().unwrap().take() {
+                            ready.send(()).unwrap();
+                            delivery_resumed
+                                .lock()
+                                .unwrap()
+                                .take()
+                                .unwrap()
+                                .blocking_recv()
+                                .unwrap();
+                        }
+                        Ok(payload)
+                    });
+                    Ok((entry, pages, held))
+                },
+                "tauri://localhost".into(),
+            )
+            .await
+            .unwrap();
+        let fetch_asset = tokio::spawn(async move {
+            let path = format!("/p/{}/style.css", session.token);
+            fetch(&session, "GET", &path, "").await
+        });
+        finished_read.await.unwrap();
+        if workspace_switch {
+            let replaced = dir.path().join("replacement.sqlite3");
+            drop(Workspace::open(&replaced).unwrap());
+            *active_db.lock().unwrap() = replaced;
+        } else {
+            workspace.quarantine_attachment(&file.id).unwrap();
+        }
+        resume_delivery.send(()).unwrap();
+        let (headers, payload) = fetch_asset.await.unwrap();
+        assert!(
+            headers.starts_with("HTTP/1.1 404 Not Found\r\n"),
+            "{headers}"
+        );
+        assert!(payload.is_empty());
+    }
 }
