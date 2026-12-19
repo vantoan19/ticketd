@@ -680,6 +680,7 @@ export function TicketPage({
             trashed={ticket.trashed}
             select={select}
             foldEmpty
+            defaultView={tabPlan ? "all" : "updates"}
             composeOnOpen={composer.requested}
             latestNoteId={ticket.latest_update?.activity_id}
             representedUpdate={

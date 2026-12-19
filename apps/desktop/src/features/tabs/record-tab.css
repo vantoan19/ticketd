@@ -96,6 +96,16 @@
   min-height: 0;
 }
 
+/* No reserved scrollbar gutter: the design's column is 22px from both edges (WebKit ignores the gutter
+   next to the styled scrollbar anyway, so this makes Chromium agree). */
+.record-tab-plan-body
+  :is(
+    .plan-overview-scroll,
+    .plan-overview-record,
+    .plan-overview-rail-scroll
+  ) {
+  scrollbar-gutter: auto;
+}
 .record-tab-plan-body .plan-overview-column {
   padding: 20px 22px 26px;
 }
@@ -148,6 +158,12 @@
 }
 .record-tab-ticket-body .ticket-context-property:has(+ .ticket-context-add) {
   padding-inline-end: calc(16px + var(--context-gap));
+}
+/* The hidden reminder sits before Add: nothing to overlap, so Add keeps just the gap. */
+.record-tab-ticket-body
+  .ticket-context-property:has([aria-label^="Manage reminder"])
+  + .ticket-context-add {
+  margin-inline-start: 0;
 }
 .record-tab-ticket-body
   .ticket-context-add
@@ -748,16 +764,30 @@
 
 /* Evidence: one 32px `.recordlink` line (icon, name); value and age stay in the row's menu. */
 .record-tab-plan-body .plan-record-column .evidence-item {
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 15px minmax(0, 1fr) auto;
   min-height: 32px;
   margin-inline: 0;
   padding-inline: 0;
   gap: 8px;
 }
 .record-tab-plan-body .evidence-item-value,
-.record-tab-plan-body .evidence-item-meta,
 .record-tab-plan-body .evidence-item-name > :not(.evidence-item-title) {
   display: none;
+}
+/* `.recordlink` meta: the kind ("Branch") at the right edge, under the row's actions. */
+.record-tab-plan-body .evidence-item-meta {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.record-tab-plan-body
+  .evidence-item:is(:hover, :focus-within)
+  .evidence-item-meta {
+  opacity: 0;
 }
 .record-tab-plan-body .evidence-item-name {
   font-size: var(--text-ui);
@@ -861,4 +891,85 @@
 .record-tab-plan-body .ticket-files-grid .file-card-caption {
   flex: none;
   margin-top: 0;
+}
+
+/* Plan tab Activity: `.activityline` is "Codex  12m" (bold name, 8px, age), and the section header's
+   6px margin collapses into the 12px above the line. */
+.record-tab-plan-body .activity > .ui-timeline {
+  margin-block-start: 6px;
+}
+.record-tab-plan-body .activity-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.record-tab-plan-body .activity-author > [aria-hidden="true"] {
+  display: none;
+}
+/* Evidence row: 32px (`.recordlink`), the row's own 5px padding made it 34. */
+.record-tab-plan-body .plan-record-column .evidence-item {
+  padding-block: 4px;
+}
+/* The count sits 5px after the title (`.sectionline .count`). */
+:is(.record-tab-plan-body, .record-tab-ticket-body)
+  .ui-section-header
+  .ui-count {
+  margin-inline-start: 5px;
+}
+
+/* Ticket tab Activity: the spine variant's 24px badge pushes the text 9px right of `.activityline`; the
+   badge is the generic message-circle (not the agent's mark) and Reply stays in the row's menu. */
+.record-tab-ticket-body
+  .activity
+  .ui-timeline[data-variant]
+  .ui-comment-row
+  > .ui-event-row-badge {
+  width: 15px;
+  height: 24px;
+}
+.record-tab-ticket-body
+  .activity
+  .ui-comment-row
+  > .ui-event-row-badge:has(.harness-mark) {
+  position: relative;
+}
+.record-tab-ticket-body
+  .activity
+  .ui-comment-row
+  > .ui-event-row-badge
+  .harness-mark {
+  visibility: hidden;
+}
+.record-tab-ticket-body
+  .activity
+  .ui-comment-row
+  > .ui-event-row-badge:has(.harness-mark)::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 4.5px;
+  inset-inline-start: 0;
+  width: 15px;
+  height: 15px;
+  background: var(--muted-foreground);
+  /* Lucide `message-circle`, as the design's `.activityline` icon. */
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.record-tab-ticket-body
+  .activity
+  .activity-row-actions
+  > button:has(.lucide-reply) {
+  display: none;
+}
+
+/* Files rows: the meta ends at the right edge (`.recordlink`); the row's Remove button overlays it on hover. */
+.record-tab-ticket-body .ticket-files-list-item {
+  position: relative;
+}
+.record-tab-ticket-body .ticket-files-list-action {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  margin: 0;
+  background: var(--surface);
 }

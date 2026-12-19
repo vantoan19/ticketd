@@ -69,6 +69,7 @@ import { workspaceClient } from "@/lib/api/workspace";
 import { writeClipboard } from "@/lib/clipboard";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { planEvidenceRestRead } from "../plan-reads";
+import { useInRecordTab } from "@/features/tabs/record-tab-context";
 import "@/features/tickets/evidence.css";
 
 const blank: EvidenceInput = {
@@ -102,6 +103,7 @@ export function PlanEvidence({
 }) {
   const { entries: sources } = useSources();
   const statusLine = useStatusLine();
+  const inTab = useInRecordTab();
   const evidenceHistory = useEvidenceHistory();
   const formId = useId();
   const [expanded, setExpanded] = useState(false);
@@ -370,10 +372,14 @@ export function PlanEvidence({
           onOpenFailed={openFailed}
         />
         <span className="evidence-item-meta">
-          <Time
-            value={item.versions?.length ? item.updated_at : item.created_at}
-            format="ago"
-          />
+          {inTab ? (
+            typeNames[item.kind]
+          ) : (
+            <Time
+              value={item.versions?.length ? item.updated_at : item.created_at}
+              format="ago"
+            />
+          )}
         </span>
         <span className="evidence-item-actions">
           <span className="evidence-reveal">
