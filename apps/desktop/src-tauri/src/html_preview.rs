@@ -41,7 +41,14 @@ const RETIRED_TIMEOUT: Duration = Duration::from_secs(60);
 
 const EXTERNAL_LINK_INTERVAL: Duration = Duration::from_secs(1);
 
-type EntryReader = Arc<dyn Fn(&str) -> Result<AttachmentHtmlEntry, Error> + Send + Sync>;
+type EntryReader = Arc<dyn Fn(&str) -> Result<CheckedEntry, Error> + Send + Sync>;
+type DeliveryGuard =
+    dyn Fn(&mut dyn FnMut() -> io::Result<usize>) -> Result<io::Result<usize>, Error> + Send + Sync;
+
+struct CheckedEntry {
+    entry: AttachmentHtmlEntry,
+    delivery: Option<Arc<DeliveryGuard>>,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -346,6 +353,7 @@ impl Server {
     }
 
     async fn respond(&self, mut stream: TcpStream) -> io::Result<()> {
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
         let Some(head) = read_head(&mut stream).await? else {
             return response(
                 &mut stream,
@@ -397,19 +405,26 @@ impl Server {
             };
             let known_page = self.pages.contains(&request.path);
             let result = blocking(move || (read(&request.path), permit)).await;
-            if let Ok((Ok(entry), _permit)) = result {
-                response(
-                    &mut stream,
-                    StatusCode::OK,
-                    ResponseBody::Entry {
-                        entry: &entry,
-                        page: &self.page_response,
-                        range: request.range,
-                        iframe_navigation: request.iframe_navigation,
-                    },
-                    request.head,
-                )
-                .await
+            if let Ok((Ok(checked), _permit)) = result {
+                let body = ResponseBody::Entry {
+                    entry: &checked.entry,
+                    page: &self.page_response,
+                    range: request.range,
+                    iframe_navigation: request.iframe_navigation,
+                };
+                if let Some(delivery) = checked.delivery {
+                    response_with_lease(
+                        stream,
+                        body,
+                        request.head,
+                        self.lease.subscribe(),
+                        deadline,
+                        delivery,
+                    )
+                    .await
+                } else {
+                    response(&mut stream, StatusCode::OK, body, request.head).await
+                }
             } else if known_page {
                 response(
                     &mut stream,
@@ -590,12 +605,11 @@ enum ResponseBody<'a> {
     PageUnavailable(&'a HtmlResponse),
 }
 
-async fn response(
-    stream: &mut TcpStream,
+fn response_parts(
     mut status: StatusCode,
     body: ResponseBody<'_>,
     head: bool,
-) -> io::Result<()> {
+) -> (String, [&[u8]; 3]) {
     let (media_type, csp, mut parts, range) = match body {
         ResponseBody::Entry {
             entry,
@@ -653,13 +667,114 @@ async fn response(
         headers.push_str("Allow: GET, HEAD\r\n");
     }
     headers.push_str("\r\n");
+    if head || status == StatusCode::NO_CONTENT {
+        parts = [&[], &[], &[]];
+    }
+    (headers, parts)
+}
+
+async fn response(
+    stream: &mut TcpStream,
+    status: StatusCode,
+    body: ResponseBody<'_>,
+    head: bool,
+) -> io::Result<()> {
+    let (headers, parts) = response_parts(status, body, head);
     stream.write_all(headers.as_bytes()).await?;
-    if !head && status != StatusCode::NO_CONTENT {
-        for bytes in parts {
-            stream.write_all(bytes).await?;
-        }
+    for bytes in parts {
+        stream.write_all(bytes).await?;
     }
     stream.shutdown().await
+}
+
+async fn response_with_lease(
+    stream: TcpStream,
+    body: ResponseBody<'_>,
+    head: bool,
+    lease: watch::Receiver<Option<Instant>>,
+    deadline: Instant,
+    delivery: Arc<DeliveryGuard>,
+) -> io::Result<()> {
+    // Copy a bounded chunk into the blocking worker. The body stays borrowed
+    // and only socket writes that can make immediate progress take the guard.
+    const CHUNK: usize = 256 * 1024;
+    let stream = Arc::new(stream);
+    let (headers, [first, second, third]) = response_parts(StatusCode::OK, body, head);
+    let mut parts = [headers.as_bytes(), first, second, third].into_iter();
+    let mut remaining = parts.next().unwrap_or_default();
+    let mut sent = 0;
+    loop {
+        let mut chunk = Vec::with_capacity(
+            CHUNK.min(
+                remaining.len()
+                    + parts
+                        .as_slice()
+                        .iter()
+                        .map(|part| part.len())
+                        .sum::<usize>(),
+            ),
+        );
+        while chunk.len() < CHUNK {
+            if remaining.is_empty() {
+                let Some(next) = parts.next() else { break };
+                remaining = next;
+            }
+            let count = remaining.len().min(CHUNK - chunk.len());
+            let (prefix, rest) = remaining.split_at(count);
+            chunk.extend_from_slice(prefix);
+            remaining = rest;
+        }
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        let chunk = Arc::new(chunk);
+        let mut written = 0;
+        while written < chunk.len() {
+            stream.writable().await?;
+            let result = blocking({
+                let stream = Arc::clone(&stream);
+                let chunk = Arc::clone(&chunk);
+                let delivery = Arc::clone(&delivery);
+                let lease = lease.clone();
+                move || {
+                    delivery(&mut || {
+                        let activity = lease.borrow();
+                        if Instant::now() >= deadline
+                            || !activity
+                                .is_some_and(|last| Instant::now() < Server::deadline(Some(last)))
+                        {
+                            return Err(io::ErrorKind::ConnectionAborted.into());
+                        }
+                        stream.try_write(&chunk[written..])
+                    })
+                }
+            })
+            .await
+            .map_err(io::Error::other)?;
+            match result {
+                Ok(Ok(0)) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(Ok(count)) => {
+                    sent += count;
+                    written += count;
+                }
+                Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Ok(Err(error)) => return Err(error),
+                Err(_) if sent == 0 => {
+                    let mut stream = Arc::try_unwrap(stream).map_err(|_| {
+                        io::Error::other("Could not finish the HTML preview response.")
+                    })?;
+                    return response(
+                        &mut stream,
+                        StatusCode::NOT_FOUND,
+                        ResponseBody::Empty,
+                        head,
+                    )
+                    .await;
+                }
+                Err(_) => return Ok(()),
+            }
+        }
+    }
 }
 
 fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
@@ -668,10 +783,24 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
     id: &str,
 ) -> Result<(String, Vec<String>, EntryReader), Error> {
     let (pages, session) = open()?.open_attachment_html_preview(identity, id)?;
+    let session = Arc::new(session);
+    let open = Arc::new(open);
+    let delivery: Option<Arc<DeliveryGuard>> = session.is_bundle().then(|| {
+        let session = Arc::clone(&session);
+        let open = Arc::clone(&open);
+        let guard: Arc<DeliveryGuard> =
+            Arc::new(move |write| session.with_bundle_delivery(&*open()?, write));
+        guard
+    });
     Ok((
         pages.default_entry,
         pages.pages,
-        Arc::new(move |path| session.read(&*open()?, path)),
+        Arc::new(move |path| {
+            Ok(CheckedEntry {
+                entry: session.read(&*open()?, path)?,
+                delivery: delivery.clone(),
+            })
+        }),
     ))
 }
 

@@ -33,9 +33,7 @@ pub(super) struct ZipBundle {
 
 pub(super) struct LiveZipBundle {
     path: PathBuf,
-    #[cfg(unix)]
     stamp: SnapshotStamp,
-    #[cfg(unix)]
     directory: ZipBundle,
 }
 
@@ -44,32 +42,30 @@ impl LiveZipBundle {
         path: PathBuf,
         file: &File,
     ) -> Result<(Self, Option<AttachmentHtmlBundle>), SnapshotFailure> {
-        #[cfg(unix)]
-        let (stamp, directory) = {
-            let size = checked_archive_size(file)?;
-            let stamp = SnapshotStamp::read(file).map_err(super::snapshot_io)?;
-            let directory = ZipBundle::inspect_reader(size, BufReader::new(file))?;
-            if SnapshotStamp::read(file).map_err(super::snapshot_io)? != stamp {
-                return Err(SnapshotFailure::new(
-                    PreviewStatus::Unavailable,
-                    CHANGED_ZIP,
-                ));
-            }
-            (stamp, directory)
-        };
-        #[cfg(not(unix))]
+        let stamp = SnapshotStamp::pin(&path, file).map_err(super::snapshot_io)?;
         let directory = ZipBundle::inspect(file)?;
+        if !stamp.matches(file).map_err(super::snapshot_io)? {
+            return Err(SnapshotFailure::new(
+                PreviewStatus::Unavailable,
+                CHANGED_ZIP,
+            ));
+        }
         let pages = directory.preview();
         Ok((
             Self {
                 path,
-                #[cfg(unix)]
                 stamp,
-                #[cfg(unix)]
                 directory,
             },
             pages,
         ))
+    }
+
+    pub(super) fn check(&self, snapshot_path: &Path, file: &File) -> Result<(), Error> {
+        if snapshot_path != self.path || !self.stamp.matches(file)? {
+            return Err(Error::Attachment(CHANGED_ZIP.into()));
+        }
+        Ok(())
     }
 
     pub(super) fn read(
@@ -78,33 +74,10 @@ impl LiveZipBundle {
         file: &File,
         path: &str,
     ) -> Result<AttachmentHtmlEntry, Error> {
-        if snapshot_path != self.path {
-            return Err(Error::Attachment(CHANGED_ZIP.into()));
-        }
-        #[cfg(unix)]
-        {
-            if SnapshotStamp::read(file)? != self.stamp {
-                return Err(Error::Attachment(CHANGED_ZIP.into()));
-            }
-            let entry = self.directory.read(path, BufReader::new(file))?;
-            if SnapshotStamp::read(file)? != self.stamp {
-                return Err(Error::Attachment(CHANGED_ZIP.into()));
-            }
-            Ok(entry)
-        }
-        #[cfg(not(unix))]
-        {
-            // Stable filesystem metadata lacks a change time on this platform.
-            // Check the freshly opened archive instead of reusing offsets.
-            let directory =
-                ZipBundle::inspect(file).map_err(|failure| Error::Attachment(failure.message))?;
-            if !directory.has_pages() {
-                return Err(Error::Attachment(
-                    "This ZIP archive has no HTML pages to preview.".into(),
-                ));
-            }
-            directory.read(path, BufReader::new(file))
-        }
+        self.check(snapshot_path, file)?;
+        let entry = self.directory.read(path, BufReader::new(file))?;
+        self.check(snapshot_path, file)?;
+        Ok(entry)
     }
 }
 
@@ -120,6 +93,17 @@ fn checked_archive_size(file: &File) -> Result<u64, SnapshotFailure> {
 }
 
 impl ZipBundle {
+    pub(super) fn checked_entry(file: &File, path: &str) -> Result<AttachmentHtmlEntry, Error> {
+        let directory =
+            Self::inspect(file).map_err(|failure| Error::Attachment(failure.message))?;
+        if !directory.has_pages() {
+            return Err(Error::Attachment(
+                "This ZIP archive has no HTML pages to preview.".into(),
+            ));
+        }
+        directory.read(path, BufReader::new(file))
+    }
+
     pub(super) fn inspect(file: &File) -> Result<Self, SnapshotFailure> {
         Self::inspect_reader(checked_archive_size(file)?, BufReader::new(file))
     }
@@ -270,6 +254,14 @@ struct SnapshotStamp {
 
 #[cfg(unix)]
 impl SnapshotStamp {
+    fn pin(_path: &Path, file: &File) -> std::io::Result<Self> {
+        Self::read(file)
+    }
+
+    fn matches(&self, file: &File) -> std::io::Result<bool> {
+        Ok(*self == Self::read(file)?)
+    }
+
     fn read(file: &File) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
 
@@ -281,6 +273,54 @@ impl SnapshotStamp {
             modified: metadata.modified()?,
             changed: (metadata.ctime(), metadata.ctime_nsec()),
         })
+    }
+}
+
+#[cfg(windows)]
+struct SnapshotStamp {
+    id: fs_id::FileID,
+    // Share delete access for managed rename and cleanup. Holding this handle
+    // excludes writers and writable mappings on this exact file.
+    _pinned: File,
+}
+
+#[cfg(windows)]
+impl SnapshotStamp {
+    fn pin(path: &Path, file: &File) -> std::io::Result<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 1;
+        const FILE_SHARE_DELETE: u32 = 4;
+        let pinned = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(path)?;
+        let id = fs_id::FileID::new(&pinned)?;
+        if id.internal_file_id() == 0 || id != fs_id::FileID::new(file)? {
+            return Err(std::io::Error::other(CHANGED_ZIP));
+        }
+        Ok(Self {
+            id,
+            _pinned: pinned,
+        })
+    }
+
+    fn matches(&self, file: &File) -> std::io::Result<bool> {
+        Ok(self.id == fs_id::FileID::new(file)?)
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+struct SnapshotStamp;
+
+#[cfg(not(any(unix, windows)))]
+impl SnapshotStamp {
+    fn pin(_path: &Path, _file: &File) -> std::io::Result<Self> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn matches(&self, _file: &File) -> std::io::Result<bool> {
+        Ok(false)
     }
 }
 
