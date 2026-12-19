@@ -81,13 +81,16 @@ test("read-only workspace file toolbar displays muted directory prefix, foregrou
       kind: "external_reference",
       locator: "src/auth/session.ts",
     },
-    status: "ready",
-    kind: "text",
-    text: "export const session = true;",
-    total_bytes: 28,
-    shown_bytes: 28,
-    partial: false,
+    status: "unsupported",
+    media_type: null,
+    message: null,
+    can_open: true,
+    text: { total_bytes: 28, shown_bytes: 28, partial: false },
+    usage: { total: 0, entries: [], legacy_drafts_pending: false },
   });
+  vi.spyOn(attachments, "text").mockResolvedValue(
+    "export const session = true;",
+  );
   const openSpy = vi.spyOn(attachments, "open").mockResolvedValue(undefined);
   show(
     {

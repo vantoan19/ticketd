@@ -239,14 +239,15 @@ function TicketRecordStage({
     >
       <div className="reader-bar" data-reader-bar="ticket">
         <span className="reader-bar-ref">{reference}</span>
-        <CopyButton label="Copy reference" text={reference} size="icon-compact" />
+        <CopyButton
+          label="Copy reference"
+          text={reference}
+          size="icon-compact"
+        />
         <span className="reader-bar-spacer" aria-hidden="true" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <IconButton
-              label={`Actions for ${reference}`}
-              size="icon-compact"
-            >
+            <IconButton label={`Actions for ${reference}`} size="icon-compact">
               <MoreHorizontal aria-hidden="true" />
             </IconButton>
           </DropdownMenuTrigger>
