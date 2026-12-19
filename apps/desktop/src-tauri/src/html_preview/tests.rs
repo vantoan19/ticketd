@@ -7,7 +7,7 @@ use super::{
     MAX_CONNECTIONS_PER_ORIGIN, PreviewHost, PreviewSession, authorize_attachment,
     connection_permit,
 };
-use ticketd_core::{AttachmentHtmlBundle, Workspace};
+use ticketd_core::{AttachmentHtmlBundle, AttachmentHtmlPreview, PreviewStatus, Workspace};
 
 const FIRST: &[u8] = b"\xEF\xBB\xBF<!-- header -->\n<!DOCTYPE html><main>First report</main>";
 const SECOND: &[u8] = b"<!doctype html><main>Second report</main>";
@@ -35,7 +35,7 @@ async fn external_links_require_a_live_preview() {
     let session = host
         .open(
             || {
-                Ok((
+                Ok(AttachmentHtmlPreview::Session((
                     AttachmentHtmlBundle {
                         default_entry: "index.html".into(),
                         pages: Vec::new(),
@@ -43,11 +43,12 @@ async fn external_links_require_a_live_preview() {
                     std::sync::Arc::new(|_| {
                         unreachable!("link authorization does not read attachments")
                     }),
-                ))
+                )))
             },
             "tauri://localhost".into(),
         )
         .await
+        .map(expect_session)
         .unwrap();
     tokio::time::pause();
 
@@ -449,6 +450,24 @@ async fn open_attachment(
     identity: &str,
     id: String,
 ) -> Result<PreviewSession, crate::BridgeFailure> {
+    open_attachment_result(host, db, identity, id)
+        .await
+        .map(expect_session)
+}
+
+fn expect_session(preview: AttachmentHtmlPreview<PreviewSession>) -> PreviewSession {
+    let AttachmentHtmlPreview::Session(session) = preview else {
+        panic!("expected a live HTML preview");
+    };
+    session
+}
+
+async fn open_attachment_result(
+    host: &PreviewHost,
+    db: &std::path::Path,
+    identity: &str,
+    id: String,
+) -> Result<AttachmentHtmlPreview<PreviewSession>, crate::BridgeFailure> {
     let db = db.to_owned();
     let identity = identity.to_owned();
     host.open(
@@ -456,6 +475,65 @@ async fn open_attachment(
         "tauri://localhost".to_owned(),
     )
     .await
+}
+
+#[tokio::test]
+async fn ordinary_and_rejected_zips_return_file_fallbacks_without_opening_a_session() {
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("readme.txt", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"Ordinary archive").unwrap();
+    let ordinary = zip.finish().unwrap().into_inner();
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for entry in 0..2001 {
+        zip.start_file(format!("{entry}.html"), SimpleFileOptions::default())
+            .unwrap();
+    }
+    let too_large = zip.finish().unwrap().into_inner();
+    let host = PreviewHost::default();
+    for (name, bytes, expected_status, expected_message) in [
+        (
+            "ordinary",
+            ordinary.as_slice(),
+            PreviewStatus::Unsupported,
+            None,
+        ),
+        (
+            "invalid",
+            b"Not a ZIP archive",
+            PreviewStatus::InvalidArchive,
+            Some("This ZIP archive is damaged or uses an unsupported format."),
+        ),
+        (
+            "too large",
+            too_large.as_slice(),
+            PreviewStatus::TooLarge,
+            Some("This ZIP archive exceeds the preview limit of 2,000 entries."),
+        ),
+    ] {
+        let file = workspace
+            .import_attachment_bytes(name, "bundle.zip", bytes, |_, _| true)
+            .unwrap();
+        let AttachmentHtmlPreview::Archive {
+            archive_status,
+            message,
+        } = open_attachment_result(&host, &db, &identity, file.id)
+            .await
+            .unwrap()
+        else {
+            panic!("{name} ZIP should give a file fallback");
+        };
+        assert_eq!(archive_status, expected_status, "{name}");
+        assert_eq!(message.as_deref(), expected_message, "{name}");
+        assert!(host.registry.lock().unwrap().listeners.is_empty());
+    }
 }
 
 #[tokio::test]
@@ -594,6 +672,7 @@ async fn a_live_zip_rejects_same_size_edits_and_workspace_switches() {
             "tauri://localhost".into(),
         )
         .await
+        .map(expect_session)
         .unwrap();
     assert_eq!(
         fetch(&active, "GET", &asset(&active), "").await.1,
@@ -664,11 +743,14 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
         let session = host
             .open(
                 move || {
-                    let (manifest, read) = authorize_attachment(
+                    let AttachmentHtmlPreview::Session((manifest, read)) = authorize_attachment(
                         move || Workspace::open(open_db.lock().unwrap().as_path()).map(Box::new),
                         &identity,
                         &file_id,
-                    )?;
+                    )?
+                    else {
+                        panic!("the ZIP with HTML should open a live session");
+                    };
                     let held = std::sync::Arc::new(move |path: &str| {
                         let payload = read(path)?;
                         if let Some(ready) = read_finished.lock().unwrap().take() {
@@ -683,11 +765,12 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
                         }
                         Ok(payload)
                     });
-                    Ok((manifest, held))
+                    Ok(AttachmentHtmlPreview::Session((manifest, held)))
                 },
                 "tauri://localhost".into(),
             )
             .await
+            .map(expect_session)
             .unwrap();
         let fetch_asset = tokio::spawn(async move {
             let path = format!("/p/{}/style.css", session.token);

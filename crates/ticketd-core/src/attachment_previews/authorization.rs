@@ -213,6 +213,7 @@ pub(crate) fn revoke(connection: &Connection, id: &str, include_kept: bool) -> R
         gate.sync_all()?;
         tracing::warn!(
             error_kind = error.kind().code(),
+            error = %error,
             "html preview marker store unavailable"
         );
     }

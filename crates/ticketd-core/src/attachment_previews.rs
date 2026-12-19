@@ -98,6 +98,18 @@ pub struct AttachmentHtmlBundle {
     pub pages: Vec<String>,
 }
 
+/// The result of checking a candidate report for the viewer. A ZIP can instead
+/// return facts for the ordinary File view without opening a live preview.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum AttachmentHtmlPreview<T> {
+    Session(T),
+    Archive {
+        archive_status: PreviewStatus,
+        message: Option<String>,
+    },
+}
+
 /// A live preview authorized for one Workspace and Attachment target.
 pub struct AttachmentHtmlSession {
     workspace: String,
@@ -522,7 +534,7 @@ impl Workspace {
         &self,
         workspace: &str,
         id: &str,
-    ) -> Result<(AttachmentHtmlBundle, AttachmentHtmlSession), Error> {
+    ) -> Result<AttachmentHtmlPreview<(AttachmentHtmlBundle, AttachmentHtmlSession)>, Error> {
         let (preview, bundle) =
             self.preview_attachment_for(workspace, id, AttachmentPreviewMode::Live)?;
         let pages = if let Some(pages) = preview.html_bundle {
@@ -534,9 +546,21 @@ impl Workspace {
             }
         } else {
             if bundle.is_some() {
-                return Err(Error::Attachment(
-                    "This ZIP archive has no HTML pages to preview.".into(),
-                ));
+                return Ok(AttachmentHtmlPreview::Archive {
+                    archive_status: PreviewStatus::Unsupported,
+                    message: None,
+                });
+            }
+            if is_zip_name(&preview.attachment.original_filename)
+                && matches!(
+                    preview.status,
+                    PreviewStatus::InvalidArchive | PreviewStatus::TooLarge
+                )
+            {
+                return Ok(AttachmentHtmlPreview::Archive {
+                    archive_status: preview.status,
+                    message: preview.message,
+                });
             }
             if preview.status == PreviewStatus::Unsupported && !preview.pdf {
                 // Keep the checked read's explanation for unsupported standalone reports.
@@ -576,7 +600,7 @@ impl Workspace {
         } else {
             None
         };
-        Ok((
+        Ok(AttachmentHtmlPreview::Session((
             pages,
             AttachmentHtmlSession {
                 workspace: workspace.to_owned(),
@@ -590,7 +614,7 @@ impl Workspace {
                     &self.connection,
                 )?,
             },
-        ))
+        )))
     }
 
     /// The bytes of a stored PDF, for the viewer to render page by page. It reads through
@@ -1461,9 +1485,12 @@ mod tests {
             .unwrap();
         assert!(facts.html_bundle_pending);
         zip_bundle::INSPECTIONS.with(|count| assert_eq!(count.get(), 0));
-        let (pages, session) = workspace
+        let AttachmentHtmlPreview::Session((pages, session)) = workspace
             .open_attachment_html_preview(&identity, &file.id)
-            .unwrap();
+            .unwrap()
+        else {
+            panic!("the ZIP with HTML should open a live session");
+        };
         assert_eq!(pages.pages, ["index.html"]);
         for number in 1..=32 {
             let asset = session
