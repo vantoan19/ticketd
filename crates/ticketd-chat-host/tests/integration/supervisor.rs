@@ -3999,6 +3999,55 @@ async fn live_state_is_readable_without_a_view_and_cleared_when_the_chat_stops()
     assert!(f.host.live().is_empty());
 }
 
+/// The journal's stored observation batches, one payload text each.
+fn journal_batches(f: &Fixture) -> Vec<String> {
+    let journal = f.path.with_extension("sqlite3.chat-journal.sqlite3");
+    let connection =
+        rusqlite::Connection::open_with_flags(journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut rows = connection
+        .prepare("SELECT CAST(payload AS TEXT) FROM chat_pending_observations ORDER BY position")
+        .unwrap();
+    rows.query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unconfirmed_steer_and_its_notice_are_one_journal_batch() {
+    for loss_event_first in [true, false] {
+        let mut f = Fixture::new(FakeAdapter::codex());
+        f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+        f.send("initial").await;
+        let reply = f.fake.hold_next_submit();
+        f.send("pending follow-up").await;
+        assert_eq!(f.submits().len(), 2);
+        // With storage down the journal keeps every batch, so they can be read back.
+        f.storage_up.store(false, Ordering::SeqCst);
+        if loss_event_first {
+            f.fake.lose_process().await;
+            settle().await;
+            let _ = reply.send(SubmitReply::Timeout);
+        } else {
+            reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
+            settle().await;
+            f.fake.lose_process().await;
+        }
+        settle().await;
+        let uncertain: Vec<_> = journal_batches(&f)
+            .into_iter()
+            .filter(|batch| batch.contains("\"submission_uncertain\""))
+            .collect();
+        assert_eq!(uncertain.len(), 1, "one batch for the unconfirmed steer");
+        assert!(
+            uncertain[0].contains("\"observation\":\"notice\"")
+                && uncertain[0].contains("pending follow-up"),
+            "the notice naming the steer is in the same batch"
+        );
+    }
+}
+
 fn notices(f: &Fixture) -> Vec<String> {
     f.items()
         .into_iter()
@@ -10618,7 +10667,7 @@ async fn a_turn_receipt_confirms_only_the_steer_it_names() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_steer_lost_with_the_process_always_has_its_notice() {
+async fn a_steer_lost_with_the_process_has_its_notice_in_every_event_order() {
     let mut distribution = [0_usize; 2];
     for _ in 0..16 {
         let f = Fixture::new(FakeAdapter::codex());

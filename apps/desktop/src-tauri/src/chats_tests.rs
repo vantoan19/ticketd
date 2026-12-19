@@ -9410,8 +9410,12 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
     // The Turn starts before the composer's command reaches the host.
     answer.send(SettingOutcome::Applied).unwrap();
     f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let file = AttachmentInput {
+        name: "notes.txt".to_owned(),
+        data_url: "data:text/plain;base64,bm90ZXM=".to_owned(),
+    };
     f.chats
-        .send(&id, "Follow-up", SendMode::Queue)
+        .send_linking(&id, "Follow-up", SendMode::Queue, &[], vec![file], None)
         .await
         .unwrap();
     settle().await;
@@ -9421,6 +9425,15 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
         1,
         "the follow-up waits in the queue exactly once"
     );
+    let follow_up = queued.iter().find(|m| m.text == "Follow-up").unwrap();
+    assert_eq!(follow_up.attachments.len(), 1, "with exactly one copy of its file");
+    assert_eq!(follow_up.attachments[0].name, "notes.txt");
+    let bytes = f
+        .core()
+        .chat_message_attachment_contents(&id, &follow_up.id)
+        .unwrap();
+    assert_eq!(bytes.len(), 1);
+    assert_eq!(bytes[0].bytes(), b"notes");
     let steered = f.fake.written().iter().any(|w| {
         matches!(w, Written::Submit(s)
             if s.text == "Follow-up" && matches!(s.kind, ticketd_chat_host::SubmissionKind::Steer { .. }))

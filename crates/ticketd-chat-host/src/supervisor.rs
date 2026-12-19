@@ -363,6 +363,15 @@ struct SteerInFlight {
 }
 
 /// The start of the person's words, short enough to quote in a notice.
+/// A stored notice for the person; one place for its shape.
+fn notice_observation(text: String, from_harness: bool) -> ChatObservation {
+    ChatObservation::Notice {
+        notice_id: Uuid::new_v4().to_string(),
+        text,
+        from_harness,
+    }
+}
+
 fn notice_excerpt(text: &str) -> String {
     text.trim().chars().take(60).collect()
 }
@@ -4241,14 +4250,13 @@ impl Supervisor {
                     attempt_id,
                     detail: Some(detail),
                 },
-                ChatObservation::Notice {
-                    notice_id: Uuid::new_v4().to_string(),
-                    text: format!(
+                notice_observation(
+                    format!(
                         "The steer \"{words}\" may not have reached the harness when {cause}. \
                          It was not sent again; send it again if you still want it."
                     ),
-                    from_harness: false,
-                },
+                    false,
+                ),
             ]);
         }
     }
@@ -5082,11 +5090,7 @@ impl Supervisor {
     }
 
     fn record_notice(&mut self, text: String, from_harness: bool) {
-        self.record(vec![ChatObservation::Notice {
-            notice_id: Uuid::new_v4().to_string(),
-            text,
-            from_harness,
-        }]);
+        self.record(vec![notice_observation(text, from_harness)]);
     }
 
     fn live(&mut self) -> ChatLive {

@@ -2177,6 +2177,10 @@ for (const stage of ["idle", "starting", "running"] as const) {
           steering: { available: true, images_refused: false },
           queue: [],
           problem: null,
+          // The "starting" stage mirrors the snapshot asserted by the Rust test
+          // `follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_starts`:
+          // idle, no problem, a composer, and the last message still sending.
+          has_composer: true,
         };
         if (stage === "starting")
           demo.items = [
@@ -2248,6 +2252,7 @@ async function openComposer(
     steering: { available: true, images_refused: false },
     queue: [],
     problem: null,
+    has_composer: true,
   };
   change(demo);
   const { client } = setup(demo);
@@ -2301,56 +2306,70 @@ for (const layout of ["inline", "maximized"] as const) {
       });
       fireEvent.keyDown(box, { key: "Enter", metaKey: true });
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-      expect(send.mock.calls[0]?.[1]).toBe("Follow-up");
+      // `send` while a turn runs is the Steer; Queue is the other call.
+      expect(send).toHaveBeenCalledWith(expect.any(String), "Follow-up", []);
       expect(queue).not.toHaveBeenCalled();
     });
 
-    test("a harness that cannot steer only queues, even with Cmd+Enter", async () => {
-      const { box, queue, send } = await openComposer(layout, (demo) => {
-        demo.chat = {
-          ...demo.chat,
-          activity: "working",
-          turn_running: true,
-          steering: { available: false, images_refused: false },
-        };
-      });
-      fireEvent.keyDown(box, { key: "Enter", metaKey: true });
-      fireEvent.keyDown(box, { key: "Enter" });
-      await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
-      expect(send).not.toHaveBeenCalled();
-    });
+    for (const key of ["Enter", "Cmd+Enter"] as const) {
+      const press = (box: HTMLElement) =>
+        fireEvent.keyDown(box, {
+          key: "Enter",
+          ...(key === "Cmd+Enter" && { metaKey: true }),
+        });
 
-    test("an image the running turn cannot take prevents Steer and waits in the queue", async () => {
-      const { box, queue, send, target } = await openComposer(
-        layout,
-        (demo) => {
+      test(`${key} with a harness that cannot steer only queues`, async () => {
+        const { box, queue, send } = await openComposer(layout, (demo) => {
           demo.chat = {
             ...demo.chat,
             activity: "working",
             turn_running: true,
-            steering: { available: true, images_refused: true },
+            steering: { available: false, images_refused: false },
           };
-        },
-      );
-      const png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jhQAAAABJRU5ErkJggg==";
-      const image = new File(
-        [Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0))],
-        "shot.png",
-        { type: "image/png" },
-      );
-      fireEvent.paste(box, {
-        clipboardData: {
-          files: [image],
-          items: [{ kind: "file", type: "image/png", getAsFile: () => image }],
-        },
+        });
+        press(box);
+        await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
+        expect(queue).toHaveBeenCalledWith(expect.any(String), "Follow-up", []);
+        expect(send).not.toHaveBeenCalled();
       });
-      await target.findByRole("img", { name: "shot.png" });
-      fireEvent.keyDown(box, { key: "Enter", metaKey: true });
-      fireEvent.keyDown(box, { key: "Enter" });
-      await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
-      expect(send).not.toHaveBeenCalled();
-    });
+
+      test(`${key} with an image the running turn cannot take queues it and does not steer`, async () => {
+        const { box, queue, send, target } = await openComposer(
+          layout,
+          (demo) => {
+            demo.chat = {
+              ...demo.chat,
+              activity: "working",
+              turn_running: true,
+              steering: { available: true, images_refused: true },
+            };
+          },
+        );
+        const png =
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jhQAAAABJRU5ErkJggg==";
+        const image = new File(
+          [Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0))],
+          "shot.png",
+          { type: "image/png" },
+        );
+        fireEvent.paste(box, {
+          clipboardData: {
+            files: [image],
+            items: [
+              { kind: "file", type: "image/png", getAsFile: () => image },
+            ],
+          },
+        });
+        await target.findByRole("img", { name: "shot.png" });
+        press(box);
+        await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
+        expect(queue.mock.calls[0]?.[1]).toBe("Follow-up");
+        expect(queue.mock.calls[0]?.[3]).toEqual([
+          expect.objectContaining({ name: "shot.png" }),
+        ]);
+        expect(send).not.toHaveBeenCalled();
+      });
+    }
 
     test("a draft with a file sent while the turn is starting queues once with the file", async () => {
       const { box, queue, send, target } = await openComposer(layout, (demo) => {
@@ -2367,7 +2386,9 @@ for (const layout of ["inline", "maximized"] as const) {
       fireEvent.keyDown(box, { key: "Enter" });
       await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
       expect(send).not.toHaveBeenCalled();
-      expect(queue.mock.calls[0]?.[3]).toHaveLength(1);
+      expect(queue.mock.calls[0]?.[3]).toEqual([
+        expect.objectContaining({ name: "notes.txt" }),
+      ]);
     });
   });
 }
