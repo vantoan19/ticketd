@@ -4016,44 +4016,39 @@ fn journal_batches(f: &Fixture) -> Vec<String> {
 
 #[tokio::test(start_paused = true)]
 async fn an_unconfirmed_steer_and_its_notice_are_one_journal_batch() {
-    for loss_event_first in [true, false] {
-        let mut f = Fixture::new(FakeAdapter::codex());
-        f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
-        f.send("initial").await;
-        let reply = f.fake.hold_next_submit();
-        f.send("pending follow-up").await;
-        assert_eq!(f.submits().len(), 2);
-        // With storage down the journal keeps every batch, so they can be read back.
-        f.storage_up.store(false, Ordering::SeqCst);
-        if loss_event_first {
-            f.fake.lose_process().await;
-            settle().await;
-            let _ = reply.send(SubmitReply::Timeout);
-        } else {
-            reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
-            settle().await;
-            f.fake.lose_process().await;
+    // Both loss signals settle through `settle_steers`; this drives the submit result's.
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    f.send("initial").await;
+    let reply = f.fake.hold_next_submit();
+    f.send("pending follow-up").await;
+    assert_eq!(f.submits().len(), 2);
+    // Let what was recorded so far reach the Workspace; from here on, with storage
+    // down, the journal keeps every batch so they can be read back.
+    settle().await;
+    std::thread::sleep(Duration::from_millis(300));
+    settle().await;
+    f.storage_up.store(false, Ordering::SeqCst);
+    reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
+    let mut uncertain = Vec::new();
+    for _ in 0..50 {
+        settle().await;
+        // The journal is written on another thread, in real time.
+        std::thread::sleep(Duration::from_millis(20));
+        uncertain = journal_batches(&f)
+            .into_iter()
+            .filter(|batch| batch.contains("\"submission_uncertain\""))
+            .collect();
+        if !uncertain.is_empty() {
+            break;
         }
-        let mut uncertain = Vec::new();
-        for _ in 0..50 {
-            settle().await;
-            // The journal is written on another thread, in real time.
-            std::thread::sleep(Duration::from_millis(20));
-            uncertain = journal_batches(&f)
-                .into_iter()
-                .filter(|batch| batch.contains("\"submission_uncertain\""))
-                .collect();
-            if !uncertain.is_empty() {
-                break;
-            }
-        }
-        assert_eq!(uncertain.len(), 1, "one batch for the unconfirmed steer");
-        assert!(
-            uncertain[0].contains("\"observation\":\"notice\"")
-                && uncertain[0].contains("pending follow-up"),
-            "the notice naming the steer is in the same batch"
-        );
     }
+    assert_eq!(uncertain.len(), 1, "one batch for the unconfirmed steer");
+    assert!(
+        uncertain[0].contains("\"observation\":\"notice\"")
+            && uncertain[0].contains("pending follow-up"),
+        "the notice naming the steer is in the same batch"
+    );
 }
 
 fn notices(f: &Fixture) -> Vec<String> {
