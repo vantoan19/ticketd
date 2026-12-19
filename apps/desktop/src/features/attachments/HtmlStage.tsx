@@ -28,6 +28,7 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import {
   attachments,
   type Attachment,
+  type HtmlPreviewArchiveFallback,
   type HtmlPreviewSession,
 } from "@/lib/api/attachments";
 import { toFailure } from "@/lib/api/bridge-failure";
@@ -110,6 +111,7 @@ type ReportProps = {
   onRetry: () => void;
   onEscape?: (() => void) | undefined;
   onBundlePages?: ((locator: string, pages: number) => void) | undefined;
+  onArchiveFallback?: (fallback: HtmlPreviewArchiveFallback) => void;
   commands?: Ref<HtmlStageCommands> | undefined;
 };
 
@@ -128,7 +130,7 @@ export function HtmlStage({
 }: ReportProps & { attempt: number }) {
   return (
     <HtmlReport
-      key={`${props.workspace}/${props.file.id}/${attempt}`}
+      key={`${props.workspace}/${props.file.id}/${props.file.locator}/${attempt}`}
       {...props}
     />
   );
@@ -140,6 +142,7 @@ function HtmlReport({
   onRetry,
   onEscape,
   onBundlePages,
+  onArchiveFallback,
   commands,
 }: ReportProps) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -162,6 +165,11 @@ function HtmlReport({
   const recordPages = useEffectEvent((pages: number) => {
     if (pages) onBundlePages?.(file.locator, pages);
   });
+  const showArchiveFallback = useEffectEvent(
+    (fallback: HtmlPreviewArchiveFallback) => {
+      onArchiveFallback?.(fallback);
+    },
+  );
   useEffect(() => {
     let active = true;
     let session: HtmlPreviewSession | undefined;
@@ -171,7 +179,9 @@ function HtmlReport({
     };
     attachments.openHtmlPreview(workspace, file.id).then(
       (result) => {
-        if (active) {
+        if ("archive_status" in result) {
+          if (active) showArchiveFallback(result);
+        } else if (active) {
           session = result;
           setOpened({ revision: sessionRevision, session });
           recordPages(result.pages.length);

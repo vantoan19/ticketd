@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -12,7 +13,11 @@ import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Progress } from "@/components/ui/progress";
 import { storageName } from "@/features/sync/storage-name";
 import { useSyncStatus } from "@/features/sync/sync-status";
-import { attachments, type Attachment } from "@/lib/api/attachments";
+import {
+  attachments,
+  type Attachment,
+  type HtmlPreviewArchiveFallback,
+} from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
 import { DriveAccessRecovery } from "./DriveAccessRecovery";
 import { HtmlStage, type HtmlStageCommands } from "./HtmlStage";
@@ -126,7 +131,23 @@ export function PreviewStage({
   narrowPicture?: boolean;
   renaming: boolean;
 }) {
-  const { file, info, busy, error, external, awaited, failed } = preview;
+  const { file, info: facts, busy, error, external, awaited, failed } = preview;
+  const previewKey = `${preview.workspace}/${file?.id}/${file?.locator}/${preview.attempt}`;
+  const [archiveFallback, setArchiveFallback] = useState<{
+    previewKey: string;
+    result: HtmlPreviewArchiveFallback;
+  }>();
+  if (archiveFallback && archiveFallback.previewKey !== previewKey)
+    setArchiveFallback(undefined);
+  const info =
+    facts?.html_bundle_pending && archiveFallback?.previewKey === previewKey
+      ? {
+          ...facts,
+          status: archiveFallback.result.archive_status,
+          message: archiveFallback.result.message,
+          html_bundle_pending: false,
+        }
+      : facts;
   const { apply, status: syncStatus } = useSyncStatus();
   const scroller = useRef<HTMLDivElement | null>(null);
   const stageKeys: StageKeys = useRef(null);
@@ -454,6 +475,9 @@ export function PreviewStage({
         onRetry={preview.retry}
         onEscape={onHtmlEscape}
         onBundlePages={preview.recordBundle}
+        onArchiveFallback={(result) =>
+          setArchiveFallback({ previewKey, result })
+        }
         commands={htmlStageCommands}
       />
     );

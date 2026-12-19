@@ -37,6 +37,19 @@ const htmlPreviewSessionSchema = lazySchema(() =>
 );
 export type HtmlPreviewSession = z.infer<typeof htmlPreviewSessionSchema>;
 
+const htmlPreviewArchiveFallbackSchema = lazySchema(() =>
+  z.object({
+    archive_status: z.enum(["unsupported", "invalid_archive", "too_large"]),
+    message: z.string().nullable(),
+  }),
+);
+export type HtmlPreviewArchiveFallback = z.infer<
+  typeof htmlPreviewArchiveFallbackSchema
+>;
+const openHtmlPreviewSchema = lazySchema(() =>
+  z.union([htmlPreviewSessionSchema, htmlPreviewArchiveFallbackSchema]),
+);
+
 export const attachmentSchema = lazySchema(() =>
   z.object({
     id: z.string(),
@@ -744,7 +757,7 @@ export const attachments = {
     return z.string().parse(await invoke("attachment_html", { workspace, id }));
   },
   async openHtmlPreview(workspace: string, id: string) {
-    return htmlPreviewSessionSchema.parse(
+    return openHtmlPreviewSchema.parse(
       await invoke("open_html_preview", { workspace, id }),
     );
   },

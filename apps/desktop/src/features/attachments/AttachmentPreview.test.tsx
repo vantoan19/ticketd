@@ -3458,6 +3458,78 @@ test.each([
   },
 );
 
+test.each([
+  ["unsupported", null, "ticketd can't show what's inside a ZIP archive."],
+  [
+    "invalid_archive",
+    "This ZIP archive is damaged or uses an unsupported format.",
+    "This ZIP archive is damaged or uses an unsupported format.",
+  ],
+  [
+    "too_large",
+    "This ZIP archive exceeds the 100 MiB uncompressed preview limit.",
+    "This ZIP archive exceeds the 100 MiB uncompressed preview limit.",
+  ],
+])(
+  "deferred ZIP validation restores the %s file fallback",
+  async (status, message, sentence) => {
+    const calls = vi.mocked(invoke);
+    calls.mockImplementation(async (command) => {
+      if (command === "attachment_workspace_id") return "workspace";
+      if (command === "attachment_preview")
+        return { ...bundlePreview, html_bundle_pending: true };
+      if (command === "open_html_preview")
+        return { archive_status: status, message };
+      return null;
+    });
+    render(
+      <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+    );
+    const card = await screen.findByRole("region", {
+      name: "File information",
+    });
+    expect(
+      within(card).getByText((text) => text.startsWith(sentence)),
+    ).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: "Export…" }),
+    ).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByLabelText("Report: Mock screens")).toBeNull();
+    expect(
+      calls.mock.calls.filter(([command]) => command === "open_html_preview"),
+    ).toHaveLength(1);
+  },
+);
+
+test("a deferred ZIP can retry a failed live preview open", async () => {
+  const open = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Listener unavailable"))
+    .mockResolvedValueOnce({ ...reportSession, pages: ["index.html"] });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return { ...bundlePreview, html_bundle_pending: true };
+    if (command === "open_html_preview") return open();
+    return null;
+  });
+  render(
+    <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+  );
+
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByRole("region", { name: "File information" })).toBeNull();
+  fireEvent.click(retry);
+  const frame = await screen.findByLabelText("Report: Mock screens");
+  expect(frame.getAttribute("src")).toBe(reportSession.url);
+  expect(open).toHaveBeenCalledTimes(2);
+});
+
 test("an omitted File waits for known-ID recovery and a fresh local storage answer", async () => {
   let registered = false;
   const storageReads: string[] = [];
