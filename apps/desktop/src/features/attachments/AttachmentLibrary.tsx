@@ -1105,6 +1105,7 @@ function Library({
               selectedStackId={sheet?.stackId}
               openedHere={openedHere}
               defer={holdLiveChanges}
+              onStackSettled={restoreListScroll}
             />
           )}
           onCleanup={() => setCleanup(true)}
@@ -1255,12 +1256,13 @@ function Library({
   // browser clamps a higher one, and the clamped position would then be saved
   // over it. Until then (or the last page is in) the saved offset stays.
   const moreRows = showCurrent ? false : showBrowse ? browse.more > 0 : more;
-  useLayoutEffect(() => {
+  function restoreListScroll() {
     const scroller = list.current;
     if (scrollRestored.current || !listShown || !scopeKnown || !scroller)
       return;
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    if (moreRows && max < scrolled.current) return;
+    const waitingForStack = scroller.querySelector("[data-loading-stack]");
+    if ((moreRows || waitingForStack) && max < scrolled.current) return;
     scrollRestored.current = true;
     const target = scrolled.current;
     restoringScroll.current = true;
@@ -1274,7 +1276,8 @@ function Library({
       !sawRestoreScroll.current && scroller.scrollTop !== target
         ? scroller.scrollTop
         : null;
-  });
+  }
+  useLayoutEffect(restoreListScroll);
   const resultCount =
     showCurrent && current.work
       ? current.work.current + current.finishedCount + current.unusedCount
