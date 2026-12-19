@@ -437,3 +437,48 @@ test("an open viewer keeps the file it opened on when the text under its card ch
     within(screen.getByRole("dialog")).getByText(log.display_name),
   ).toBeTruthy();
 });
+
+test("a linked Markdown image keeps Retry outside its authored link", async () => {
+  const href = "https://example.test/report";
+  const image = {
+    ...log,
+    id: "image-1",
+    original_filename: "report.png",
+    locator: "image-1/bytes/report.png",
+  };
+  let failed = true;
+  const bridge = vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "resolve_attachment_uri") {
+      if (failed) throw new Error("The link lookup failed.");
+      return image;
+    }
+    if (command === "attachment_availability")
+      return [{ id: image.id, state: "downloaded", progress: null }];
+    if (command === "attachment_preview")
+      return {
+        attachment: image,
+        status: "available",
+        media_type: "image/png",
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return null;
+  });
+  render(
+    <MarkdownDocument source={`[![Report](${uri(image.id)})](${href})`} />,
+  );
+
+  const link = await screen.findByRole("link", { name: "Report" });
+  expect(link.getAttribute("href")).toBe(href);
+  expect(within(link).queryByRole("button")).toBeNull();
+  const failure = screen.getByRole("alert");
+  expect(link.contains(failure)).toBe(false);
+
+  failed = false;
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  expect(await within(link).findByRole("img", { name: "Report" })).toBeTruthy();
+  expect(
+    bridge.mock.calls.some(([command]) => command === "plugin:opener|open_url"),
+  ).toBe(false);
+});

@@ -64,8 +64,8 @@ export function usePreview(
   const pinned = linkedFile?.kept_version;
   const neighbor = id ? warm?.get(id) : undefined;
   const prefetched =
-    neighbor?.attachment.locator === initial?.locator
-      ? (neighbor ?? null)
+    neighbor && (!initial || neighbor.attachment.locator === initial.locator)
+      ? neighbor
       : null;
   const initialFile = initial ?? linkedFile ?? prefetched?.attachment ?? null;
   const [file, setFile] = useState<Attachment | null>(initialFile);

@@ -62,6 +62,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AttachmentImage as InlineAttachmentImage } from "./InlineImage";
+import { InlineImageLink } from "./inline-image-link";
 import { BlockHeader } from "./BlockHeader";
 import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
 import { extensionLabel, fileType } from "@/features/attachments/file-words";
@@ -713,14 +714,40 @@ function TrashedMark({
   return trashed ? <> (Trash)</> : null;
 }
 
-function DocumentLink({
-  href,
-  children,
-  node,
-}: {
+function hasLinkedAttachmentImage(node: ExtraProps["node"]): boolean {
+  if (!node) return false;
+  if (node.tagName === "img") {
+    const source = node.properties.src;
+    return (
+      typeof source === "string" && source.startsWith("ticketd://attachment/")
+    );
+  }
+  return node.children.some(
+    (child) => child.type === "element" && hasLinkedAttachmentImage(child),
+  );
+}
+
+type DocumentLinkProps = {
   href?: string | undefined;
   children?: React.ReactNode;
-} & ExtraProps) {
+} & ExtraProps;
+
+function DocumentLink(props: DocumentLinkProps) {
+  const [notices, setNotices] = useState<HTMLSpanElement | null>(null);
+  if (!props.href || !hasLinkedAttachmentImage(props.node)) {
+    return <MarkdownLink {...props} />;
+  }
+  return (
+    <>
+      <InlineImageLink value={notices}>
+        <MarkdownLink {...props} />
+      </InlineImageLink>
+      <span ref={setNotices} />
+    </>
+  );
+}
+
+function MarkdownLink({ href, children, node }: DocumentLinkProps) {
   const { select, revision } = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);

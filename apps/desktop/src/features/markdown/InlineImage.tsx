@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { ImageIcon } from "lucide-react";
 import { FailureCaption } from "@/components/ui/failure-alert";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
@@ -13,6 +14,8 @@ import {
 import { useWorkspaceChange, useWorkspaceScope } from "@/lib/workspace-change";
 import { useAvailability } from "@/features/sync-review/availability";
 import { attachmentLinkRead, useRead, useVisible } from "@/lib/workspace-reads";
+
+import { InlineImageLink } from "./inline-image-link";
 
 /** Pictures larger than this keep their label; the preview still opens them. */
 const INLINE_LIMIT = 5 * 1024 * 1024;
@@ -148,10 +151,36 @@ export function AttachmentImage({
 }) {
   const { url, replacing, failure, retry } = useInlineImage(uri);
   const openInPane = useContext(AttachmentOpenInPane);
+  const notices = useContext(InlineImageLink);
   const [failed, setFailed] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState<{
+    uri: string;
+    replace: typeof onReplace;
+  }>();
   const label = alt || "Attachment";
   const picture = url && failed !== url;
+  const failureCaption = failure && (
+    <FailureCaption as="span" failure={failure} onRetry={retry} showSentence />
+  );
+  const image = picture && (
+    <img src={url} alt={alt} onError={() => setFailed(url)} />
+  );
+  if (notices !== undefined) {
+    return (
+      <>
+        {image ? <span className="markdown-image">{image}</span> : label}
+        {notices &&
+          failureCaption &&
+          createPortal(
+            // Portals bubble through their React parents, including the authored link.
+            <span onClick={(event) => event.stopPropagation()}>
+              {failureCaption}
+            </span>,
+            notices,
+          )}
+      </>
+    );
+  }
   return (
     <>
       {!picture && !replacing ? (
@@ -165,29 +194,18 @@ export function AttachmentImage({
           aria-label={`Open ${label}`}
           onClick={(event) => {
             if (openInPane) openInPane(uri, label, event.currentTarget);
-            else setOpen(true);
+            else setOpened({ uri, replace: onReplace });
           }}
         >
-          {picture ? (
-            <img src={url} alt={alt} onError={() => setFailed(url)} />
-          ) : (
-            label
-          )}
+          {image || label}
         </button>
       )}
-      {failure && (
-        <FailureCaption
-          as="span"
-          failure={failure}
-          onRetry={retry}
-          showSentence
-        />
-      )}
-      {open && (
+      {failureCaption}
+      {opened && (
         <PlacePreview
-          uri={uri}
-          onClose={() => setOpen(false)}
-          onReplace={onReplace}
+          uri={opened.uri}
+          onClose={() => setOpened(undefined)}
+          onReplace={opened.replace}
         />
       )}
     </>
