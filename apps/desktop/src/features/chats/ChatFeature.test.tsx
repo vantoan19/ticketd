@@ -709,7 +709,8 @@ test("T-AX238: header Folder popover and Chat details Context rail render branch
     () => {
       expect(within(contextSection).getByText("↑2")).toBeTruthy();
       expect(within(contextSection).getByText("↓1")).toBeTruthy();
-      expect(within(contextSection).getByText("3 changed")).toBeTruthy();
+      // Design v4: the branch row shows only ahead/behind; Files lists the changes.
+      expect(within(contextSection).queryByText("3 changed")).toBeNull();
     },
     { timeout: 1500 },
   );

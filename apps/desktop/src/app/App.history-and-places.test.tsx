@@ -1884,12 +1884,9 @@ test("a linked ticket takes the Chat details slot and gives it back on Escape or
       name: new RegExp(`^${chat.chat.title}`),
     }),
   );
-  const rail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  const liveRadio = within(rail).getByRole("radio", { name: "Live" });
-  fireEvent.click(liveRadio);
-  expect(liveRadio.getAttribute("aria-checked")).toBe("true");
+  // Design v4: the Activity filter only shows once something has finished or
+  // runs in the background, which this Chat has not.
+  await screen.findByRole("complementary", { name: "Chat details" });
   const conversation = screen.getByRole("region", { name: chat.chat.title });
   const contextTrigger = await findChatContextTrigger(conversation);
 
@@ -1950,9 +1947,9 @@ test("Escape from the pinned Chat details returns to Main Chat after Tree Switch
   fireEvent.click(child);
   await screen.findByRole("heading", { name: "Check edge-case clock skew" });
 
-  const filter = sidebar.getByRole("radio", { name: "All" });
-  filter.focus();
-  fireEvent.keyDown(filter, { key: "Escape" });
+  const activity = sidebar.getByRole("button", { name: /^Activity/ });
+  activity.focus();
+  fireEvent.keyDown(activity, { key: "Escape" });
 
   expect(
     await screen.findByRole("heading", { name: chat.chat.title }),
