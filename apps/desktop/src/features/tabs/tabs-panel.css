@@ -177,7 +177,7 @@
 
 .tabs-tab:has(> .tabs-tab-trigger:focus-visible) {
   outline: 2px solid var(--ring);
-  outline-offset: -1px;
+  outline-offset: 0;
 }
 
 .tabs-tab-trigger {
@@ -678,7 +678,7 @@
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
-  color: var(--muted-foreground);
+  color: var(--foreground);
 }
 
 .main-tab-file-actions {
