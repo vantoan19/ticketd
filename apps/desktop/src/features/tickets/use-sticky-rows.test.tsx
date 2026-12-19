@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Ticket } from "@/lib/api/client";
+import { progressSummary } from "./ticket-row";
 import { useStickyRows } from "./use-sticky-rows";
 
 const base = {
@@ -50,7 +51,7 @@ const mount = (initial: Props) =>
       ),
     { initialProps: initial },
   );
-const rows = (tickets: Ticket[]) =>
+const rows = (tickets: BrowseTicket[]) =>
   tickets.map((item) => `${item.reference}:${item.title}:${item.status}`);
 
 afterEach(() => vi.useRealTimers());
@@ -202,7 +203,7 @@ it("a held row keeps its update caption when the newest copy has none", () => {
   hook.rerender({ tickets: [other], record: fresh, scopeKey: "a" });
   const held = hook.result.current.tickets[0];
   expect(held?.status).toBe("In review");
-  expect(held?.progress_summary).toEqual(summary);
+  expect(held && progressSummary(held)).toEqual(summary);
 });
 
 it("copies are compared as times, not as text", () => {
