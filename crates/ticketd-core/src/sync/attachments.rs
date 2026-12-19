@@ -172,7 +172,7 @@ pub(super) fn pending_uploads(
     limit: usize,
 ) -> Result<(u64, Vec<SyncItem>), Error> {
     // Status includes files awaiting first publication through history as well.
-    let pending = format!(
+    let pending_filter = format!(
         r#"{RETAINED_LOCAL}
          AND a.id NOT IN (SELECT id FROM sync_attachments)
          AND ({ORIGINAL_LOCATOR} OR NOT EXISTS (
@@ -182,22 +182,23 @@ pub(super) fn pending_uploads(
          ))"#
     );
     if limit == 0 {
-        let total =
-            connection.query_row(&format!("SELECT COUNT(*) {pending}"), [MANIFEST], |row| {
-                row.get(0)
-            })?;
+        let total = connection.query_row(
+            &format!("SELECT COUNT(*) {pending_filter}"),
+            [MANIFEST],
+            |row| row.get(0),
+        )?;
         return Ok((total, Vec::new()));
     }
 
     let mut statement = connection.prepare(&format!(
-        "SELECT a.rowid, a.id, a.display_name, a.size_bytes {pending}
+        "SELECT a.rowid, a.id, a.display_name, a.size_bytes {pending_filter}
          ORDER BY a.rowid LIMIT ?2"
     ))?;
     let mut rows = statement.query(params![MANIFEST, limit])?;
     let mut page = Vec::new();
-    let mut after = None;
+    let mut last_rowid = None;
     while let Some(row) = rows.next()? {
-        after = Some(row.get::<_, i64>(0)?);
+        last_rowid = Some(row.get::<_, i64>(0)?);
         page.push(SyncItem {
             kind: RecordKind::Attachment,
             id: row.get(1)?,
@@ -210,10 +211,10 @@ pub(super) fn pending_uploads(
     let mut total = page.len() as u64;
     // A short page already counted everything. A full page only needs the
     // remaining rows, in the same read snapshot as the names.
-    if let Some(after) = after.filter(|_| page.len() == limit) {
+    if let Some(last_rowid) = last_rowid.filter(|_| page.len() == limit) {
         total += connection.query_row(
-            &format!("SELECT COUNT(*) {pending} AND a.rowid > ?2"),
-            params![MANIFEST, after],
+            &format!("SELECT COUNT(*) {pending_filter} AND a.rowid > ?2"),
+            params![MANIFEST, last_rowid],
             |row| row.get::<_, u64>(0),
         )?;
     }

@@ -937,6 +937,12 @@ macro_rules! named_pending_records {
                 RecordKind::Attachment | RecordKind::RecordOrigin => None,
             }
         }
+
+        #[cfg(test)]
+        #[test]
+        fn pending_record_kinds_match_capture_spellings() {
+            $(assert_eq!(RecordKind::$kind.as_str(), $stored_kind);)+
+        }
     };
 }
 

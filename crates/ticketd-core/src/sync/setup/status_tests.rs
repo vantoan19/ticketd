@@ -176,14 +176,14 @@ fn connected_status_keeps_exact_record_totals_at_the_page_boundary() {
     for provider in PROVIDERS {
         let (_dir, mut workspace) = connected(provider);
         let mut expected = Vec::new();
-        for count in [49, 50, 51] {
+        let mut measure_records = |count| {
             while expected.len() < count {
                 let ticket = workspace
                     .create_ticket(&format!("Ticket {}", expected.len()))
                     .unwrap();
                 expected.push(ticket.id);
             }
-            let (status, _) = measured_status(&workspace);
+            let (status, work) = measured_status(&workspace);
             assert_eq!(status.pending_total, count as u64);
             assert_eq!(
                 status
@@ -193,15 +193,35 @@ fn connected_status_keeps_exact_record_totals_at_the_page_boundary() {
                     .collect::<Vec<_>>(),
                 expected.iter().take(50).collect::<Vec<_>>()
             );
+            (status.pending_uploads, work.rows)
+        };
+        measure_records(49);
+        let (full_page, full_page_rows) = measure_records(50);
+        let record_count = 500;
+        for count in [51, record_count] {
+            let (page, rows) = measure_records(count);
+            assert_eq!(page, full_page);
+            assert_eq!(
+                rows, full_page_rows,
+                "{provider:?}: {count} pending records"
+            );
         }
-        // A full records page still counts files without reading their names.
-        workspace
-            .import_attachment_bytes("file-after-records", "file.txt", b"bytes", |_, _| true)
-            .unwrap();
-        let (status, _) = measured_status(&workspace);
-        assert_eq!(
-            (status.pending_total, status.pending_uploads.len()),
-            (53, 50)
-        );
+
+        // A full records page still counts Files and their origins without reading names.
+        let file_count = 32;
+        for index in 0..file_count {
+            workspace
+                .import_attachment_bytes(
+                    &format!("file-after-records-{index}"),
+                    &format!("file-{index}.txt"),
+                    b"bytes",
+                    |_, _| true,
+                )
+                .unwrap();
+        }
+        let (status, work) = measured_status(&workspace);
+        assert_eq!(status.pending_total, record_count as u64 + 2 * file_count);
+        assert_eq!(status.pending_uploads, full_page);
+        assert_eq!(work.rows, full_page_rows, "{provider:?}: pending Files");
     }
 }
