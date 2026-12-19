@@ -548,7 +548,9 @@ test("a linked Ticket refresh supersedes an in-flight Chat overview read", async
   expect(list).not.toHaveBeenCalled();
 });
 
-test("Chats distinguishes an unknown list from empty and keeps known rows after a failed refresh", async () => {
+test("Chats distinguishes an unknown list from empty and keeps known rows after a failed refresh", async ({
+  onTestFinished,
+}) => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
@@ -566,6 +568,13 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
       await waiting;
       throw new Error("Synthetic initial Chat read failure");
     });
+  // Keep the shared Workspace poll from consuming the one-shot refresh failure.
+  const poll = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(fakeChangeSignal());
+  onTestFinished(() => {
+    poll.mockRestore();
+  });
   bridge.invoke.mockImplementation(bridgeDefault);
   render(
     <ChatClientContext value={client}>
