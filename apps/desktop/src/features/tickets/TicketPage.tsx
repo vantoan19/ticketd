@@ -64,6 +64,7 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Plan } from "@/lib/api/plans";
 import type { LatestUpdate } from "@/lib/api/progress";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
+import { TicketTabChatLine } from "@/features/tabs/TicketTabChatLine";
 import { onTicketUpdate } from "./activity-composer-request";
 
 type NoteTarget = { id: string; key: number };
@@ -84,6 +85,7 @@ export function TicketPage({
   noteTarget,
   mention,
   onMention,
+  tabPlan,
 }: {
   /** Only the selected ticket reads its links, evidence, and backlinks. */
   active: boolean;
@@ -104,6 +106,8 @@ export function TicketPage({
   /** The description mention being followed, once the ticket has been fetched. */
   mention: (MentionTarget & { key: number }) | null;
   onMention: (target: MentionTarget) => void;
+  /** Set in a Tab: the Plan opens beside the ticket and the Chat is a line. */
+  tabPlan?: ((planId: string) => void) | undefined;
 }) {
   // A known saved list copy (`opening`) reserves geometry until the fresh
   // read of the record settles.
@@ -266,6 +270,7 @@ export function TicketPage({
   const properties = (subtickets?: ReactNode, forceInline?: boolean) => (
     <TicketContextLine
       rail={forceInline ? false : rail}
+      openPlan={tabPlan}
       subtickets={subtickets}
       projects={projects}
       plans={plans}
@@ -378,6 +383,9 @@ export function TicketPage({
   const context = (
     <>
       {!rail && properties()}
+      {!rail && tabPlan && !ticket.trashed && (
+        <TicketTabChatLine ticketId={ticket.id} reference={ticket.reference} />
+      )}
       {decisionCard}
     </>
   );

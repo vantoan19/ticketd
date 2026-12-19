@@ -684,11 +684,14 @@ function LinkButton({
 function SessionFormatting({
   onAttach,
   floating = false,
+  tab = false,
   more,
   onMenuOpenChange,
 }: {
   onAttach: (() => void) | undefined;
   floating?: boolean;
+  /** The Document-in-a-Tab row: see `MarkdownEditorProps.tabTools`. */
+  tab?: boolean;
   /** The "…" menu opened or closed (Export reads the selection then). */
   onMenuOpenChange: (open: boolean) => void;
   /** Copy Markdown and Export: the last group of "…". */
@@ -704,6 +707,66 @@ function SessionFormatting({
     editor.tf.toggleMark(key);
     editor.tf.focus();
   };
+  if (tab)
+    return (
+      <span
+        className="editor-formatting"
+        role="toolbar"
+        aria-label="Formatting"
+      >
+        <IconButton
+          type="button"
+          label="Heading"
+          onMouseDown={keepFocus}
+          onClick={() => toggleHeading(editor)}
+        >
+          <Heading2 />
+        </IconButton>
+        <IconButton
+          type="button"
+          label="Bold"
+          shortcut="⌘B"
+          onMouseDown={keepFocus}
+          onClick={mark("bold")}
+        >
+          <BoldIcon />
+        </IconButton>
+        <IconButton
+          type="button"
+          label="Italic"
+          shortcut="⌘I"
+          onMouseDown={keepFocus}
+          onClick={mark("italic")}
+        >
+          <ItalicIcon />
+        </IconButton>
+        <LinkButton open={linkOpen} onOpenChange={setLinkOpen} />
+        <IconButton
+          type="button"
+          label="Bullet list"
+          onMouseDown={keepFocus}
+          onClick={() => insert(editor, "ul")}
+        >
+          <List />
+        </IconButton>
+        <IconButton
+          type="button"
+          label="Numbered list"
+          onMouseDown={keepFocus}
+          onClick={() => insert(editor, "ol")}
+        >
+          <ListOrdered />
+        </IconButton>
+        <IconButton
+          type="button"
+          label="Inline code"
+          onMouseDown={keepFocus}
+          onClick={mark("code")}
+        >
+          <Code />
+        </IconButton>
+      </span>
+    );
   return (
     <span className="editor-formatting" role="toolbar" aria-label="Formatting">
       <IconButton
@@ -1163,6 +1226,11 @@ export interface MarkdownEditorProps {
   chrome?: "session" | "compact" | "floating";
   /** Where the editor's controls render; see `chrome`. */
   chromeHost?: HTMLElement | null;
+  /**
+   * A Document in a Tab: one plain row of Heading, Bold, Italic, Link, lists
+   * and Code, with no "…" menu or source switch.
+   */
+  tabTools?: boolean;
   /** Another field currently owns the shared controls host. */
   controlsHidden?: boolean;
   /** Whether the controls offer an Insert attachment action. */
@@ -1189,6 +1257,7 @@ export function MarkdownEditor({
   paragraphAfterQuote = false,
   chrome = "compact",
   chromeHost,
+  tabTools = false,
   controlsHidden = false,
   showAttachmentButton = true,
   onEscape,
@@ -1917,7 +1986,7 @@ export function MarkdownEditor({
               </>
             ))
           : attach}
-        {sourceToggle}
+        {!tabTools && sourceToggle}
       </span>
     );
     return chromeHost ? createPortal(row, chromeHost) : row;
@@ -2105,6 +2174,7 @@ export function MarkdownEditor({
             controls(
               <SessionFormatting
                 floating={chrome === "floating"}
+                tab={tabTools}
                 onAttach={showAttachmentButton ? beginAttachment : undefined}
                 more={moreItems}
                 onMenuOpenChange={captureExport}

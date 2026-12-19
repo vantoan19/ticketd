@@ -874,6 +874,8 @@ describe("T-UB775: Edit a Document beside the main object", () => {
 
     // Edit title and body, click Done to save immediately
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    // Starting to edit keeps the tab, before anything is typed.
+    expect(onKeepPreview).toHaveBeenCalledTimes(1);
     const compactToolbar = document.querySelector<HTMLElement>(
       ".document-compact-toolbar",
     )!;
