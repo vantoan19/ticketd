@@ -25,6 +25,8 @@ import { DocumentNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { setPreference } from "@/lib/preferences";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import type { Availability } from "@/lib/sync-review-api";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakePdf } from "@/test/fake-pdf";
 import { openPdf, PdfUnreadable } from "./pdf-document";
@@ -2534,6 +2536,58 @@ test("the Copy link confirmation clears when the viewer steps to another file", 
   expect(write).toHaveBeenLastCalledWith(
     `<ticketd://attachment/workspace/${reportFile.id}>`,
   );
+});
+
+test("read-ahead waits for the current preview and the neighbors' storage states", async () => {
+  serveWalk();
+  const served = vi.mocked(invoke).getMockImplementation()!;
+  const current = deferred<void>();
+  const neighbors = deferred<Availability[]>();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (
+      command === "attachment_preview" &&
+      (args as { id: string }).id === reportFile.id
+    )
+      await current.promise;
+    if (command === "attachment_availability") {
+      const { ids } = args as { ids: string[] };
+      if (ids.includes(pdfFile.id)) return neighbors.promise;
+      return ids.map((id) => ({ id, state: "downloaded", progress: null }));
+    }
+    return served(command, args);
+  });
+  const readAhead = () =>
+    vi.mocked(invoke).mock.calls.flatMap(([command, args]) => {
+      if (command !== "attachment_preview") return [];
+      const { id } = args as { id: string };
+      return id === reportFile.id ? [] : [id];
+    });
+
+  render(<Walk start={1} />, { storage: "controlled" });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  });
+  expect(invoke).toHaveBeenCalledWith("attachment_preview", {
+    workspace: "workspace",
+    id: reportFile.id,
+  });
+  expect(readAhead()).toEqual([]);
+
+  await act(async () => current.resolve());
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("attachment_availability", {
+      ids: expect.arrayContaining([shot.id, pdfFile.id]),
+    }),
+  );
+  expect(readAhead()).toEqual([]);
+
+  await act(async () =>
+    neighbors.resolve([
+      { id: shot.id, state: "downloaded", progress: null },
+      { id: pdfFile.id, state: "not_downloaded", progress: null },
+    ]),
+  );
+  expect(readAhead()).toEqual([shot.id]);
 });
 
 test("a neighbor whose preview fails to read does not stop the read-ahead of the next one", async () => {

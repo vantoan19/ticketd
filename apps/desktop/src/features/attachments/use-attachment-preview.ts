@@ -362,10 +362,9 @@ export function useReadAhead(
   ready: boolean,
   warm: Map<string, PreviewInfo>,
 ) {
-  const key = ids.join("\n");
-  const availability = useAvailability(ready ? ids : []);
-  const eligible = key
-    .split("\n")
+  const requested = ready ? ids : [];
+  const availability = useAvailability(requested);
+  const eligible = requested
     .filter(
       (id) =>
         id &&
