@@ -700,7 +700,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
   bridge.invoke.mockImplementation(
     (
       command: string,
-      args: { id?: string; query?: { search: string } } = {},
+      args: { id?: string; ids?: string[]; query?: { search: string } } = {},
     ) => {
       if (command === "browse_attachments")
         return files.map((file) => attachmentBrowseFixture(file, "file"));
@@ -720,6 +720,10 @@ test("Files folds search in its header and shares the Documents navigator keys a
           .map((file) => attachmentBrowseFixture(file, "text"));
         return { names, homes: [], names_count: names.length, work_count: 0 };
       }
+      if (command === "attachment_availability")
+        return files
+          .filter(({ id }) => args.ids?.includes(id))
+          .map(({ id }) => ({ id, state: "downloaded", progress: null }));
       if (command === "attachment_preview")
         return {
           attachment: files.find((file) => file.id === args.id),
@@ -827,7 +831,12 @@ test.each(["missing", "quarantined", "unavailable"])(
     bridge.invoke.mockImplementation(
       (
         command: string,
-        args: { id?: string; reference?: string; quarantined?: boolean } = {},
+        args: {
+          id?: string;
+          ids?: string[];
+          reference?: string;
+          quarantined?: boolean;
+        } = {},
       ) => {
         if (command === "find_tickets") return [owner];
         if (command === "show_ticket") return owner;
@@ -839,6 +848,10 @@ test.each(["missing", "quarantined", "unavailable"])(
         if (command === "browse_attachments")
           return Boolean(args.quarantined) === file().quarantined
             ? [attachmentBrowseFixture(file(), "text")]
+            : [];
+        if (command === "attachment_availability")
+          return args.ids?.includes(file().id)
+            ? [{ id: file().id, state: "downloaded", progress: null }]
             : [];
         if (command === "attachment_preview")
           return {
