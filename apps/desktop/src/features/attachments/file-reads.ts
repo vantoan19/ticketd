@@ -21,10 +21,12 @@ const currentWork = read({
   call: ({
     fileType,
     tagFilter,
+    includeStackMembers,
   }: {
     fileType: AttachmentBrowseType;
     tagFilter: LibraryTagFilter | undefined;
-  }) => attachments.currentWork(fileType, tagFilter),
+    includeStackMembers: boolean;
+  }) => attachments.currentWork(fileType, tagFilter, includeStackMembers),
   failure: "load Current work",
 });
 
@@ -130,8 +132,13 @@ export function useFilesCurrentWork(
   active: boolean,
   defer: boolean,
   tagFilter: LibraryTagFilter | undefined,
+  includeStackMembers: boolean,
 ) {
-  return useRead(currentWork, { fileType, tagFilter }, { active, defer });
+  return useRead(
+    currentWork,
+    { fileType, tagFilter, includeStackMembers },
+    { active, defer },
+  );
 }
 
 export function useFileTypeCounts(
@@ -150,10 +157,12 @@ export function useAttachmentHomeSet(anchor: string | null) {
 export function useAttachmentContactSheet(
   source: AttachmentContactSheetSource | null,
   members?: readonly string[],
+  defer = false,
 ) {
   return useRead(
     contactSheet,
     source ? { source: { kind: source.kind, id: source.id }, members } : skip,
+    { defer },
   );
 }
 

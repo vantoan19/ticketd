@@ -620,12 +620,14 @@ pub fn record_attachment_pdf_pages(
 pub fn current_work_attachments(
     file_type: Option<ticketd_core::AttachmentBrowseType>,
     tag_filter: Option<ticketd_core::LibraryTagFilter>,
-) -> Result<ticketd_core::AttachmentCurrentWork, BridgeFailure> {
+    include_stack_members: Option<bool>,
+) -> Result<ticketd_core::AttachmentCurrentWorkNavigator, BridgeFailure> {
     open_workspace()
         .and_then(|w| {
-            w.current_work_attachments_filtered(
+            w.current_work_attachment_navigator(
                 file_type.unwrap_or_default(),
                 &tag_filter.unwrap_or_default(),
+                include_stack_members.unwrap_or_default(),
             )
         })
         .map_err(BridgeFailure::from)
