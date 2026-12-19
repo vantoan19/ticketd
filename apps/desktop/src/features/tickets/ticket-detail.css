@@ -680,6 +680,9 @@
 }
 /* Design v4: a 12px muted chevron after the status, as on the fold rows. */
 .ticket-context-chevron {
+  display: inline-block;
+  flex: none;
+  vertical-align: -1px;
   width: 12px;
   height: 12px;
   margin-inline-start: 2px;

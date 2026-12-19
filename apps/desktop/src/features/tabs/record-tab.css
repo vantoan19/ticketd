@@ -625,8 +625,13 @@
 /* ---- Plan tab: Design v4 `.read.compact` rhythm ---- */
 
 /* `.stepsbar`: a 26px `.rsegment` (12px/500, 22px thumbs, 10px inset) and the done count. */
+/* The switch now sits inside the column, whose 24px flex gap would add to its 16px; a tab keeps one
+   24px gap at every panel width and pulls the title back to 16px below the switch. */
+.record-tab-plan-body :is(.plan-overview-column, .plan-overview-rail-column) {
+  gap: 24px;
+}
 .record-tab-plan-body .plan-overview-switch {
-  margin-block-end: 16px;
+  margin-block-end: -8px;
 }
 .record-tab-plan-body .plan-overview-switch .ui-segmented {
   height: 26px;
@@ -921,7 +926,6 @@
   .ui-section-header[data-variant="compact"]
   > :is(h1, h2, h3, h4)
   > [data-slot="count"] {
-  display: inline;
   height: auto;
   padding: 0;
   background: none;

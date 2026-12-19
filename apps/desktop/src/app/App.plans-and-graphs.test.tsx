@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { recordActorName } from "@/features/tickets/record-origin";
 import { vi } from "vitest";
 
 vi.mock(
@@ -593,7 +594,10 @@ test.each([
     const update = await screen.findByRole("article", {
       name: `Update by ${agent}`,
     });
-    expect(within(update).getByText(agent)).toBeTruthy();
+    // Activity shows the agent's display name (Design v4): "codex" reads "Codex".
+    expect(
+      within(update).getByText(recordActorName(agent) ?? agent),
+    ).toBeTruthy();
     expect(publisherMark(update.closest('[data-slot="comment-row"]')!)).toBe(
       viewBox,
     );

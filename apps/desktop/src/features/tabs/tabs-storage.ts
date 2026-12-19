@@ -1,4 +1,6 @@
 export const DEFAULT_TABS_PANEL_WIDTH = 520;
+/** Design v4 `PW_NARROW`: the default width once the window is too narrow for the Details column. */
+export const NARROW_TABS_PANEL_WIDTH = 480;
 export const MIN_TABS_PANEL_WIDTH = 410;
 export const MIN_MAIN_WIDTH = 480;
 export const DETAILS_COLUMN_WIDTH = 260;
@@ -59,9 +61,16 @@ export function clampTabsPanelWidth(
   if (!Number.isFinite(canvasWidth) || canvasWidth <= 0) {
     return Math.max(MIN_TABS_PANEL_WIDTH, baseline);
   }
+  // The untouched default narrows to 480 where Details docks into a popover anyway.
+  const preferred =
+    baseline === DEFAULT_TABS_PANEL_WIDTH &&
+    Math.round(canvasWidth) - DEFAULT_TABS_PANEL_WIDTH - DETAILS_COLUMN_WIDTH <
+      MIN_MAIN_WIDTH
+      ? NARROW_TABS_PANEL_WIDTH
+      : baseline;
   return Math.max(
     MIN_TABS_PANEL_WIDTH,
-    Math.min(baseline, maxTabsPanelWidth(canvasWidth)),
+    Math.min(preferred, maxTabsPanelWidth(canvasWidth)),
   );
 }
 

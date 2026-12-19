@@ -30,6 +30,10 @@ describe("tabs geometry & 480px Details boundary", () => {
     expect(clampTabsPanelWidth(520, 1260)).toBe(520);
     expect(clampTabsPanelWidth(300, 1260)).toBe(410);
     expect(clampTabsPanelWidth(900, 1260)).toBe(780); // 1260 - 480
+    // Design v4: the untouched default is 480 once Details can't sit beside it;
+    // a width the person chose is kept.
+    expect(clampTabsPanelWidth(520, 1000)).toBe(480);
+    expect(clampTabsPanelWidth(500, 1000)).toBe(500);
     // Very narrow canvas still respects 410 min panel width.
     expect(clampTabsPanelWidth(520, 820)).toBe(410);
     // Unmeasured canvas (0) preserves desired width >= 410.
@@ -42,9 +46,12 @@ describe("tabs geometry & 480px Details boundary", () => {
     expect(remainingMainWidth(1260, true, 520)).toBe(480);
     expect(isDetailsDockedPopover(1260, true, 520)).toBe(false);
 
-    // 1px narrower => 479 => docked popover
-    expect(remainingMainWidth(1259, true, 520)).toBe(479);
-    expect(isDetailsDockedPopover(1259, true, 520)).toBe(true);
+    // 1px narrower, the untouched default narrows to 480 (Design v4), so
+    // Details still fits beside it until the canvas drops below 1220.
+    expect(remainingMainWidth(1259, true, 520)).toBe(519);
+    expect(isDetailsDockedPopover(1259, true, 520)).toBe(false);
+    expect(remainingMainWidth(1219, true, 520)).toBe(479);
+    expect(isDetailsDockedPopover(1219, true, 520)).toBe(true);
 
     // Widening panel by 1px on 1260 canvas crosses into popover mode
     expect(remainingMainWidth(1260, true, 521)).toBe(479);
