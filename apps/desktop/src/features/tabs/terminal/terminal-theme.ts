@@ -55,9 +55,7 @@ export function readTerminalTheme(element: Element): ITheme {
     theme.selectionForeground = foreground;
     theme.brightWhite = foreground;
   }
-  const black = dark
-    ? readToken(style, "--surface") || background
-    : foreground;
+  const black = dark ? readToken(style, "--surface") || background : foreground;
   if (black) {
     theme.black = black;
   }

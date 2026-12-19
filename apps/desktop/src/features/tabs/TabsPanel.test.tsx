@@ -395,11 +395,7 @@ describe("TabsPanel shell, geometry & interactions", () => {
     );
     const panel = screen.getByRole("complementary", { name: "Tabs" });
     expect(panel.hasAttribute("data-expanded")).toBe(true);
-    expect(
-      screen.queryByRole("separator", { name: "Resize Tabs" }),
-    ).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Restore layout" }),
-    ).toBeTruthy();
+    expect(screen.queryByRole("separator", { name: "Resize Tabs" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Restore layout" })).toBeTruthy();
   });
 });
