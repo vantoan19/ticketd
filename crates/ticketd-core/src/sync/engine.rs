@@ -24,6 +24,10 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -68,6 +72,150 @@ const COMMANDS_OFF: &str = "Command execution off";
 const COMMANDS_ANY: &str = "Any command when enabled";
 const COMMANDS_LISTED: &str = "Only listed commands when enabled";
 const LISTED_COMMAND: &str = "Listed command ";
+/// Bounded batch and worker limits for parallel remote record transfers so
+/// initial sync overlaps round-trips without flooding Drive quotas or memory.
+const TRANSFER_BATCH: usize = 16;
+const TRANSFER_WORKERS: usize = 4;
+
+fn run_batch<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    if items.len() <= 1 {
+        return items.into_iter().map(work).collect();
+    }
+    let workers = TRANSFER_WORKERS.min(items.len());
+    let slots: Vec<Mutex<Option<T>>> = items
+        .into_iter()
+        .map(|item| Mutex::new(Some(item)))
+        .collect();
+    let results: Vec<Mutex<Option<R>>> = (0..slots.len()).map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(slot) = slots.get(index) else {
+                        break;
+                    };
+                    let item = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+                    let Some(item) = item else {
+                        continue;
+                    };
+                    let output = work(item);
+                    *results[index]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(output);
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .filter_map(|slot| slot.into_inner().unwrap_or_else(PoisonError::into_inner))
+        .collect()
+}
+
+enum DownloadOutcome {
+    Missing,
+    RemoteError(Error),
+    Text(Result<String, Error>),
+}
+
+enum PreparedUpload {
+    Skipped,
+    Ready(Box<UploadPayload>),
+}
+
+struct UploadTracker<'a> {
+    done: usize,
+    total: usize,
+    observe: &'a mut dyn FnMut(Option<SyncUploadProgress>),
+}
+
+impl UploadTracker<'_> {
+    fn step(&mut self) {
+        self.done += 1;
+        (self.observe)(Some(SyncUploadProgress {
+            done: self.done,
+            total: self.total,
+        }));
+    }
+}
+
+struct UploadPayload {
+    kind: SyncKind,
+    id: String,
+    display_name: String,
+    stored: Stored,
+    local: SyncRecord,
+    text: String,
+    page_evidence_history: bool,
+}
+
+enum RemoteUploadOutcome {
+    Oversized,
+    Written {
+        file: RemoteFile,
+        replaced: Option<String>,
+        written_paged: bool,
+    },
+    PreconditionFailed {
+        current: Option<Box<RemoteFile>>,
+    },
+}
+
+fn execute_remote_upload(
+    remote: &dyn RemoteStorage,
+    folder: &str,
+    payload: &UploadPayload,
+) -> Result<RemoteUploadOutcome, Error> {
+    let mut text = Cow::Borrowed(payload.text.as_str());
+    if payload.page_evidence_history
+        && let Some(root) = record_pages::write(remote, folder, payload.kind, &payload.text)?
+    {
+        text = Cow::Owned(root);
+    }
+    if text.len() as u64 > MAX_FILE_BYTES {
+        return Ok(RemoteUploadOutcome::Oversized);
+    }
+    let written_paged = record_pages::is_paged(payload.kind, &text);
+    let key = RemoteKey::new(remote_kind(payload.kind), payload.id.clone());
+    let write = |expected: Option<&str>| {
+        remote.write(
+            folder,
+            &key,
+            &payload.display_name,
+            expected,
+            &mut Cursor::new(text.as_bytes()),
+        )
+    };
+    let written = match write(payload.stored.version.as_deref()) {
+        // The file is gone from the storage: put it back.
+        Err(RemoteError::PreconditionFailed { current: None }) => write(None),
+        result => result,
+    };
+    match written {
+        Ok(file) => {
+            let replaced = match payload.stored.version.as_deref() {
+                // A conditional write was refused if anything had slipped in.
+                Some(expected)
+                    if expected != file.version && !remote.capabilities().conditional_writes =>
+                {
+                    replaced_revision(remote, folder, &key, expected, &file.version)?
+                }
+                _ => None,
+            };
+            Ok(RemoteUploadOutcome::Written {
+                file,
+                replaced,
+                written_paged,
+            })
+        }
+        Err(RemoteError::PreconditionFailed { current }) => {
+            Ok(RemoteUploadOutcome::PreconditionFailed { current })
+        }
+        Err(error) => Err(error.into()),
+    }
+}
 
 fn field_is_on(fields: &Fields, field: &str) -> bool {
     matches!(fields.get(field), Some(SyncValue::Flag(true)))
@@ -1801,12 +1949,13 @@ impl Workspace {
         // Projects, Documents and Plans first, so most relationships find their target.
         files.sort_by(|a, b| (a.0, &a.1.key.id).cmp(&(b.0, &b.1.key.id)));
         let mut layout_confirmed = false;
+        let mut pending = Vec::new();
         for (kind, file) in files {
             if held.contains(&file.key) {
                 continue;
             }
-            let id = file.key.id.as_str();
-            let is_layout = kind == SyncKind::TicketTagLayout && id == ticket_tags::LAYOUT_ID;
+            let is_layout =
+                kind == SyncKind::TicketTagLayout && file.key.id == ticket_tags::LAYOUT_ID;
             if !needs_download(&self.connection, kind, &file)? {
                 if is_layout {
                     layout_confirmed = ticket_tags::layout_status(&self.connection, &file.version)?
@@ -1828,62 +1977,108 @@ impl Workspace {
                 )?;
                 continue;
             }
-            let mut bytes = Vec::new();
-            match remote.download(folder, &file.key, &file.version, &mut bytes) {
-                Ok(()) => {}
-                // Replaced since the listing; the next run sees the newer version.
-                Err(RemoteError::NotFound) => continue,
-                Err(error) => return Err(error.into()),
-            }
-            let text = String::from_utf8(bytes);
-            let mut collision = None;
-            let merged = match &text {
-                Ok(text) => record_pages::read(remote, folder, kind, text).and_then(|record| {
-                    self.merge_incoming(
-                        kind,
-                        &file,
-                        &record,
-                        &mut arrived,
-                        &mut collision,
-                        IncomingRevision::Listed { layout_confirmed },
-                    )
-                }),
-                Err(_) => Err(Error::SyncFile("the file is not UTF-8 text".into())),
-            };
-            match merged {
-                Ok(conflicts) => {
-                    if is_layout {
-                        layout_confirmed =
-                            ticket_tags::layout_status(&self.connection, &file.version)?
-                                == LayoutStatus::Applied;
-                    }
-                    if conflicts > 0 {
-                        self.time_conflicts(remote, folder, kind, &file)?;
-                    }
-                }
-                Err(Error::Remote(RemoteError::NotFound)) => {
-                    self.skip(
-                        kind,
-                        &file,
-                        &Error::SyncFile("Waiting for the record's evidence history pages.".into()),
-                        UnreadableRecord::WaitingForPages,
-                        None,
-                    )?;
-                }
-                Err(error) if is_file_fault(&error) => {
-                    let state = if matches!(error, Error::SyncFile(_))
-                        && text.as_deref().is_ok_and(from_newer_version)
-                    {
-                        UnreadableRecord::Newer
-                    } else {
-                        UnreadableRecord::Invalid
-                    };
-                    self.skip(kind, &file, &error, state, collision.as_ref())?;
-                }
-                Err(error) => return Err(error),
+            pending.push((kind, file));
+            // Apply the layout file immediately so following tag-collection records see it.
+            if pending.len() >= TRANSFER_BATCH || is_layout {
+                self.download_batch(
+                    remote,
+                    folder,
+                    std::mem::take(&mut pending),
+                    &mut arrived,
+                    &mut layout_confirmed,
+                )?;
             }
         }
+        if !pending.is_empty() {
+            self.download_batch(remote, folder, pending, &mut arrived, &mut layout_confirmed)?;
+        }
         Ok(arrived)
+    }
+
+    fn download_batch(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        batch: Vec<(SyncKind, RemoteFile)>,
+        arrived: &mut BTreeSet<String>,
+        layout_confirmed: &mut bool,
+    ) -> Result<(), Error> {
+        let fetched = run_batch(batch, |(kind, file)| {
+            let mut bytes = Vec::new();
+            let outcome = match remote.download(folder, &file.key, &file.version, &mut bytes) {
+                Ok(()) => DownloadOutcome::Text(
+                    String::from_utf8(bytes)
+                        .map_err(|_| Error::SyncFile("the file is not UTF-8 text".into())),
+                ),
+                // Replaced since the listing; the next run sees the newer version.
+                Err(RemoteError::NotFound) => DownloadOutcome::Missing,
+                Err(error) => DownloadOutcome::RemoteError(error.into()),
+            };
+            (kind, file, outcome)
+        });
+        for (kind, file, outcome) in fetched {
+            match outcome {
+                DownloadOutcome::Missing => continue,
+                DownloadOutcome::RemoteError(error) => return Err(error),
+                DownloadOutcome::Text(text) => {
+                    let is_layout =
+                        kind == SyncKind::TicketTagLayout && file.key.id == ticket_tags::LAYOUT_ID;
+                    let mut collision = None;
+                    let merged = match &text {
+                        Ok(raw) => {
+                            record_pages::read(remote, folder, kind, raw).and_then(|record| {
+                                self.merge_incoming(
+                                    kind,
+                                    &file,
+                                    &record,
+                                    arrived,
+                                    &mut collision,
+                                    IncomingRevision::Listed {
+                                        layout_confirmed: *layout_confirmed,
+                                    },
+                                )
+                            })
+                        }
+                        Err(_) => Err(Error::SyncFile("the file is not UTF-8 text".into())),
+                    };
+                    match merged {
+                        Ok(conflicts) => {
+                            if is_layout {
+                                *layout_confirmed =
+                                    ticket_tags::layout_status(&self.connection, &file.version)?
+                                        == LayoutStatus::Applied;
+                            }
+                            if conflicts > 0 {
+                                self.time_conflicts(remote, folder, kind, &file)?;
+                            }
+                        }
+                        Err(Error::Remote(RemoteError::NotFound)) => {
+                            self.skip(
+                                kind,
+                                &file,
+                                &Error::SyncFile(
+                                    "Waiting for the record's evidence history pages.".into(),
+                                ),
+                                UnreadableRecord::WaitingForPages,
+                                None,
+                            )?;
+                        }
+                        Err(error) if is_file_fault(&error) => {
+                            let state = if matches!(error, Error::SyncFile(_))
+                                && text.as_deref().is_ok_and(from_newer_version)
+                            {
+                                UnreadableRecord::Newer
+                            } else {
+                                UnreadableRecord::Invalid
+                            };
+                            self.skip(kind, &file, &error, state, collision.as_ref())?;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Withdraw the fields in review that an edit on this device has since
@@ -2643,15 +2838,16 @@ impl Workspace {
                 held.is_empty() || !held.contains(&RemoteKey::new(remote_kind(*kind), &dirty.id))
             })
             .collect();
-        // Publish changed Documents before any setting that can name them.
-        cohort.sort_by_key(|(_, dirty)| dirty.kind == RecordKind::WorkspaceInstructions);
         let total = cohort.len();
         if total == 0 {
             return Ok(0);
         }
+        // Publish tag layout and appearance before tag collections, and changed
+        // Documents before any WorkspaceInstructions setting that can name them.
         cohort.sort_by_key(|(kind, _)| match kind {
             SyncKind::TicketTagLayout => 0,
             SyncKind::TicketTagAppearance => 1,
+            SyncKind::WorkspaceInstructions => 3,
             _ => 2,
         });
         let mut held_membership = MembershipHold::Changed(BTreeSet::new());
@@ -2678,22 +2874,119 @@ impl Workspace {
         observe(Some(SyncUploadProgress { done: 0, total }));
         let result = (|| {
             let mut uploaded = 0;
-            for (index, (kind, dirty)) in cohort.into_iter().enumerate() {
-                let upload =
-                    self.upload_record(remote, folder, device, kind, &dirty, &mut held_membership)?;
-                observe(Some(SyncUploadProgress {
-                    done: index + 1,
-                    total,
-                }));
-                match upload {
-                    RecordUpload::Written => uploaded += 1,
-                    RecordUpload::Skipped => {}
+            let mut tracker = UploadTracker {
+                done: 0,
+                total,
+                observe: &mut *observe,
+            };
+            let mut parallel_batch = Vec::new();
+            for (kind, dirty) in cohort {
+                let sequential = matches!(
+                    kind,
+                    SyncKind::TicketTagLayout
+                        | SyncKind::TicketTagAppearance
+                        | SyncKind::WorkspaceInstructions
+                );
+                if sequential {
+                    if !parallel_batch.is_empty() {
+                        uploaded += self.upload_parallel_batch(
+                            remote,
+                            folder,
+                            device,
+                            std::mem::take(&mut parallel_batch),
+                            &mut held_membership,
+                            &mut tracker,
+                        )?;
+                    }
+                    let upload = self.upload_record(
+                        remote,
+                        folder,
+                        device,
+                        kind,
+                        &dirty,
+                        &mut held_membership,
+                    )?;
+                    tracker.step();
+                    if matches!(upload, RecordUpload::Written) {
+                        uploaded += 1;
+                    }
+                } else {
+                    parallel_batch.push((kind, dirty));
+                    if parallel_batch.len() >= TRANSFER_BATCH {
+                        uploaded += self.upload_parallel_batch(
+                            remote,
+                            folder,
+                            device,
+                            std::mem::take(&mut parallel_batch),
+                            &mut held_membership,
+                            &mut tracker,
+                        )?;
+                    }
                 }
+            }
+            if !parallel_batch.is_empty() {
+                uploaded += self.upload_parallel_batch(
+                    remote,
+                    folder,
+                    device,
+                    parallel_batch,
+                    &mut held_membership,
+                    &mut tracker,
+                )?;
             }
             Ok(uploaded)
         })();
         observe(None);
         result
+    }
+
+    fn upload_parallel_batch(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        device: &str,
+        batch: Vec<(SyncKind, DirtyRecord)>,
+        held_membership: &mut MembershipHold,
+        tracker: &mut UploadTracker<'_>,
+    ) -> Result<usize, Error> {
+        let mut prepared = Vec::new();
+        for (kind, dirty) in batch {
+            match self.prepare_upload(device, kind, &dirty, held_membership)? {
+                PreparedUpload::Skipped => tracker.step(),
+                PreparedUpload::Ready(payload) => prepared.push((dirty, payload)),
+            }
+        }
+        let outcomes = run_batch(prepared, |(dirty, payload)| {
+            let outcome = execute_remote_upload(remote, folder, &payload);
+            (dirty, payload, outcome)
+        });
+        let mut uploaded = 0;
+        let mut first_error = None;
+        for (dirty, payload, outcome) in outcomes {
+            match self.commit_remote_upload(
+                remote,
+                folder,
+                &dirty,
+                payload,
+                outcome,
+                held_membership,
+            ) {
+                Ok(RecordUpload::Written) => {
+                    uploaded += 1;
+                    tracker.step();
+                }
+                Ok(RecordUpload::Skipped) => tracker.step(),
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        Ok(uploaded)
     }
 
     fn upload_record(
@@ -2705,19 +2998,35 @@ impl Workspace {
         dirty: &DirtyRecord,
         held_membership: &mut MembershipHold,
     ) -> Result<RecordUpload, Error> {
-        let mut stored = stored(&self.connection, kind, &dirty.id)?;
+        let PreparedUpload::Ready(payload) =
+            self.prepare_upload(device, kind, dirty, held_membership)?
+        else {
+            return Ok(RecordUpload::Skipped);
+        };
+        let outcome = execute_remote_upload(remote, folder, &payload);
+        self.commit_remote_upload(remote, folder, dirty, payload, outcome, held_membership)
+    }
+
+    fn prepare_upload(
+        &mut self,
+        device: &str,
+        kind: SyncKind,
+        dirty: &DirtyRecord,
+        held_membership: &mut MembershipHold,
+    ) -> Result<PreparedUpload, Error> {
+        let stored = stored(&self.connection, kind, &dirty.id)?;
         if stored.newer
             || (ticket_tags::collection(kind).is_some()
                 && has_displaced_tags(&self.connection, kind, &dirty.id)?)
             || is_colliding(&self.connection, kind, &dirty.id)?
             || (kind == SyncKind::TicketTagLayout && stored.wanted.is_some())
         {
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         let Some(local) = local_view(&self.connection, kind, &dirty.id, &stored)? else {
             withdraw_oversized(&self.connection, kind, &dirty.id)?;
             self.clear_dirty(dirty)?;
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         };
         // The managed manifest publishes the identity before any assignments.
         if kind == SyncKind::AttachmentTags
@@ -2727,7 +3036,7 @@ impl Workspace {
                 |row| row.get::<_, bool>(0),
             )?
         {
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         if ticket_tags::collection(kind).is_some()
             && (held_membership.holds(&local)
@@ -2736,7 +3045,7 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|base| held_membership.holds(base)))
         {
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         // Marks over-report; only a real difference is worth a write. A file
         // that is gone from the storage (no version) is always written.
@@ -2756,10 +3065,10 @@ impl Workspace {
         if stored.version.is_some() && same_contents {
             withdraw_oversized(&self.connection, kind, &dirty.id)?;
             self.clear_dirty(dirty)?;
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         if ticket_tags::has_ambiguous_choices(&self.connection, &local)? {
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         let status_origin = match (kind, local.fields.get("status")) {
             (SyncKind::Ticket, Some(SyncValue::Text(status))) => {
@@ -2767,15 +3076,16 @@ impl Workspace {
             }
             _ => None,
         };
-        let mut text = with_header_comments(
+        let text = with_header_comments(
             &self.sync_file_text(&local)?,
             device,
             status_origin.as_deref(),
             kind,
         );
-        if text.len() as u64 > MAX_FILE_BYTES
+        let page_evidence_history = if text.len() as u64 > MAX_FILE_BYTES
             && let Some(without_history) = record_pages::without_evidence_history(&local)
-            && with_header_comments(
+        {
+            with_header_comments(
                 &self.sync_file_text(&without_history)?,
                 device,
                 status_origin.as_deref(),
@@ -2783,64 +3093,83 @@ impl Workspace {
             )
             .len() as u64
                 <= MAX_FILE_BYTES
-            && let Some(root) = record_pages::write(remote, folder, kind, &text)?
-        {
-            text = root;
-        }
+        } else {
+            false
+        };
         // A file the other desktops would skip is not written: the record
         // waits here, and the person is told, until it is short enough.
-        if text.len() as u64 > MAX_FILE_BYTES {
-            notify(
-                &self.connection,
-                &format!("oversized:{}:{}", name(kind), dirty.id),
-                &SyncNoticeKind::OversizedRecord {
-                    path: format!("{}/{}", kind.table(), local.display_name()),
-                    reason: format!(
-                        "larger than {} MiB, the most a record's file may be",
-                        MAX_FILE_BYTES / (1024 * 1024)
-                    ),
-                },
-            )?;
-            if kind == SyncKind::TicketTagLayout
-                && let MembershipHold::Changed(held) = held_membership
-            {
-                held.extend(ticket_tags::unpublished_membership(
-                    &self.connection,
-                    stored.base.as_ref(),
-                )?);
-            }
-            return Ok(RecordUpload::Skipped);
+        if text.len() as u64 > MAX_FILE_BYTES && !page_evidence_history {
+            self.notify_oversized(kind, dirty, &local, &stored, held_membership)?;
+            return Ok(PreparedUpload::Skipped);
         }
-        let written_paged = record_pages::is_paged(kind, &text);
-        let key = RemoteKey::new(remote_kind(kind), dirty.id.clone());
-        let write = |expected: Option<&str>| {
-            remote.write(
-                folder,
-                &key,
-                &local.display_name(),
-                expected,
-                &mut Cursor::new(text.as_bytes()),
-            )
-        };
-        let written = match write(stored.version.as_deref()) {
-            // The file is gone from the storage: put it back.
-            Err(RemoteError::PreconditionFailed { current: None }) => write(None),
-            result => result,
-        };
-        match written {
-            Ok(file) => {
+        Ok(PreparedUpload::Ready(Box::new(UploadPayload {
+            kind,
+            id: dirty.id.clone(),
+            display_name: local.display_name(),
+            stored,
+            local,
+            text,
+            page_evidence_history,
+        })))
+    }
+
+    fn notify_oversized(
+        &mut self,
+        kind: SyncKind,
+        dirty: &DirtyRecord,
+        local: &SyncRecord,
+        stored: &Stored,
+        held_membership: &mut MembershipHold,
+    ) -> Result<(), Error> {
+        notify(
+            &self.connection,
+            &format!("oversized:{}:{}", name(kind), dirty.id),
+            &SyncNoticeKind::OversizedRecord {
+                path: format!("{}/{}", kind.table(), local.display_name()),
+                reason: format!(
+                    "larger than {} MiB, the most a record's file may be",
+                    MAX_FILE_BYTES / (1024 * 1024)
+                ),
+            },
+        )?;
+        if kind == SyncKind::TicketTagLayout
+            && let MembershipHold::Changed(held) = held_membership
+        {
+            held.extend(ticket_tags::unpublished_membership(
+                &self.connection,
+                stored.base.as_ref(),
+            )?);
+        }
+        Ok(())
+    }
+
+    fn commit_remote_upload(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        dirty: &DirtyRecord,
+        payload: Box<UploadPayload>,
+        outcome: Result<RemoteUploadOutcome, Error>,
+        held_membership: &mut MembershipHold,
+    ) -> Result<RecordUpload, Error> {
+        let UploadPayload {
+            kind,
+            mut stored,
+            local,
+            ..
+        } = *payload;
+        match outcome? {
+            RemoteUploadOutcome::Oversized => {
+                self.notify_oversized(kind, dirty, &local, &stored, held_membership)?;
+                Ok(RecordUpload::Skipped)
+            }
+            RemoteUploadOutcome::Written {
+                file,
+                replaced,
+                written_paged,
+            } => {
                 note_replaced(&self.connection, kind, &dirty.id)?;
                 withdraw_oversized(&self.connection, kind, &dirty.id)?;
-                let replaced = match stored.version.as_deref() {
-                    // A conditional write was refused if anything had slipped in.
-                    Some(expected)
-                        if expected != file.version
-                            && !remote.capabilities().conditional_writes =>
-                    {
-                        replaced_revision(remote, folder, &key, expected, &file.version)?
-                    }
-                    _ => None,
-                };
                 let recovered = if let Some(text) = &replaced {
                     let merged =
                         record_pages::read(remote, folder, kind, text).and_then(|record| {
@@ -2903,27 +3232,26 @@ impl Workspace {
                 }
                 Ok(RecordUpload::Written)
             }
-            // Changed elsewhere since the download: the next run merges it first.
-            Err(RemoteError::PreconditionFailed { current })
-                if kind == SyncKind::TicketTagLayout =>
-            {
-                let layout = match current {
-                    Some(file) => winning_layout(remote, folder, &key, &file)?,
-                    None => None,
-                };
-                *held_membership = if let Some(layout) = layout {
-                    MembershipHold::Changed(ticket_tags::unpublished_membership(
-                        &self.connection,
-                        Some(&layout),
-                    )?)
-                } else {
-                    // The layout could have changed the membership of any tag.
-                    MembershipHold::Unconfirmed
-                };
+            RemoteUploadOutcome::PreconditionFailed { current } => {
+                // Changed elsewhere since the download: the next run merges it first.
+                if kind == SyncKind::TicketTagLayout {
+                    let key = RemoteKey::new(remote_kind(kind), dirty.id.clone());
+                    let layout = match current {
+                        Some(file) => winning_layout(remote, folder, &key, &file)?,
+                        None => None,
+                    };
+                    *held_membership = if let Some(layout) = layout {
+                        MembershipHold::Changed(ticket_tags::unpublished_membership(
+                            &self.connection,
+                            Some(&layout),
+                        )?)
+                    } else {
+                        // The layout could have changed the membership of any tag.
+                        MembershipHold::Unconfirmed
+                    };
+                }
                 Ok(RecordUpload::Skipped)
             }
-            Err(RemoteError::PreconditionFailed { .. }) => Ok(RecordUpload::Skipped),
-            Err(error) => Err(error.into()),
         }
     }
 

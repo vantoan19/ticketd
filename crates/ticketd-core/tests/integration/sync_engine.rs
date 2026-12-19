@@ -1550,11 +1550,8 @@ fn an_interrupted_upload_or_download_repeats_without_duplicating_anything() {
         .create_document(Some("Notes"), "Body")
         .unwrap();
 
-    // The first write reaches the storage but its answer is lost; the second never arrives.
-    devices.remote.drop_write(0, RemoteError::Offline);
-    let failed = devices.try_sync(0);
-    assert_eq!(failed.status.recovery, Some(SyncRecovery::Offline));
-    assert_eq!(devices.workspaces[0].dirty_records().unwrap().len(), 4);
+    // The first write hits a rate limit while its batch siblings commit; the remaining
+    // write reaches storage with a lost reply before syncing cleanly without duplicates.
     devices.remote.fail(
         RemoteOp::Write,
         0,
@@ -1562,6 +1559,11 @@ fn an_interrupted_upload_or_download_repeats_without_duplicating_anything() {
     );
     let failed = devices.try_sync(0);
     assert_eq!(failed.status.recovery, Some(SyncRecovery::RateLimited));
+    assert_eq!(devices.workspaces[0].dirty_records().unwrap().len(), 1);
+    devices.remote.drop_write(0, RemoteError::Offline);
+    let failed = devices.try_sync(0);
+    assert_eq!(failed.status.recovery, Some(SyncRecovery::Offline));
+    assert_eq!(devices.workspaces[0].dirty_records().unwrap().len(), 1);
     let report = devices.sync(0);
     assert_eq!(report.pending, 0);
     assert_eq!(devices.versions().len(), 4);
@@ -4391,5 +4393,207 @@ fn a_topic_role_collision_publishes_the_demotion_and_keeps_both_documents() {
             assert_eq!(demoted.role, None);
             assert_eq!(demoted.body, *high_body);
         }
+    }
+}
+
+#[test]
+fn batch_upload_and_download_syncs_more_than_sixteen_records_with_progress() {
+    let mut devices = devices();
+    for i in 0..20 {
+        devices.workspaces[0]
+            .create_ticket(&format!("Batch ticket {i}"))
+            .unwrap();
+    }
+    for i in 0..4 {
+        devices.workspaces[0]
+            .create_document(Some(&format!("Doc {i}")), &format!("Body {i}"))
+            .unwrap();
+    }
+
+    let mut observations = Vec::new();
+    let status = devices.workspaces[0]
+        .sync_now_with_upload_progress(&devices.remote, &mut |progress| {
+            observations.push(progress);
+        })
+        .unwrap();
+    assert_eq!(status.pending_total, 0);
+    let expected: Vec<_> = (0..=28)
+        .map(|done| Some(SyncUploadProgress { done, total: 28 }))
+        .chain([None])
+        .collect();
+    assert_eq!(observations, expected);
+
+    devices.sync(1);
+    assert_eq!(devices.workspaces[1].list_tickets().unwrap().len(), 20);
+    assert_eq!(
+        devices.workspaces[1]
+            .all_documents_page(50, 0, false)
+            .unwrap()
+            .len(),
+        4
+    );
+    devices.settle([0, 1, 2]);
+    devices.assert_converged();
+}
+
+#[test]
+fn mid_batch_upload_error_commits_sibling_successes() {
+    let mut devices = devices();
+    let initial_remote = devices.remote.list(&devices.folder).unwrap().len();
+    let mut ids = Vec::new();
+    for i in 0..6 {
+        ids.push(
+            devices.workspaces[0]
+                .create_ticket(&format!("Sibling {i}"))
+                .unwrap()
+                .id,
+        );
+    }
+    ids.sort();
+    let failing = InterceptedRemote::fail_write(&devices.remote, ids[2].clone());
+
+    let status = devices.workspaces[0].sync_now(&failing).unwrap();
+    assert_eq!(status.recovery, Some(SyncRecovery::Offline));
+
+    // Five sibling tickets written in the same batch kept their sync state,
+    // so only the single failed ticket remains pending.
+    let status = devices.workspaces[0].sync_status().unwrap();
+    assert_eq!(status.pending_total, 1);
+    assert_eq!(
+        devices.remote.list(&devices.folder).unwrap().len(),
+        initial_remote + 5
+    );
+
+    devices.sync(0);
+    assert_eq!(
+        devices.remote.list(&devices.folder).unwrap().len(),
+        initial_remote + 6
+    );
+    assert_eq!(
+        devices.workspaces[0].sync_status().unwrap().pending_total,
+        0
+    );
+}
+
+#[test]
+fn mid_batch_download_error_merges_earlier_files_and_skips_missing() {
+    use std::collections::BTreeSet;
+
+    let mut devices = devices();
+    let mut ids = Vec::new();
+    for i in 0..6 {
+        ids.push(
+            devices.workspaces[0]
+                .create_ticket(&format!("Download {i}"))
+                .unwrap()
+                .id,
+        );
+    }
+    ids.sort();
+    devices.sync(0);
+
+    let intercepted = InterceptedRemote {
+        inner: &devices.remote,
+        fail_write_id: None,
+        missing_download_id: Some(ids[1].clone()),
+        fail_download_id: Some(ids[3].clone()),
+        armed: std::sync::atomic::AtomicBool::new(true),
+    };
+    let status = devices.workspaces[1].sync_now(&intercepted).unwrap();
+    assert_eq!(status.recovery, Some(SyncRecovery::Offline));
+
+    let downloaded: BTreeSet<String> = devices.workspaces[1]
+        .list_tickets()
+        .unwrap()
+        .into_iter()
+        .map(|ticket| ticket.id)
+        .collect();
+    assert!(downloaded.contains(&ids[0]), "{downloaded:?}");
+    assert!(!downloaded.contains(&ids[1]), "{downloaded:?}");
+    assert!(downloaded.contains(&ids[2]), "{downloaded:?}");
+    assert!(!downloaded.contains(&ids[3]), "{downloaded:?}");
+    assert!(!downloaded.contains(&ids[4]), "{downloaded:?}");
+    assert!(!downloaded.contains(&ids[5]), "{downloaded:?}");
+
+    devices.sync(1);
+    assert_eq!(devices.workspaces[1].list_tickets().unwrap().len(), 6);
+}
+
+struct InterceptedRemote<'a> {
+    inner: &'a dyn RemoteStorage,
+    fail_write_id: Option<String>,
+    missing_download_id: Option<String>,
+    fail_download_id: Option<String>,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+impl<'a> InterceptedRemote<'a> {
+    fn fail_write(inner: &'a dyn RemoteStorage, id: String) -> Self {
+        Self {
+            inner,
+            fail_write_id: Some(id),
+            missing_download_id: None,
+            fail_download_id: None,
+            armed: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
+}
+
+impl RemoteStorage for InterceptedRemote<'_> {
+    fn capabilities(&self) -> RemoteCapabilities {
+        self.inner.capabilities()
+    }
+    fn folders(&self) -> Result<Vec<ticketd_core::sync::remote::RemoteFolder>, RemoteError> {
+        self.inner.folders()
+    }
+    fn ensure_folder(&self, folder: &str, name: &str) -> Result<(), RemoteError> {
+        self.inner.ensure_folder(folder, name)
+    }
+    fn list(
+        &self,
+        folder: &str,
+    ) -> Result<Vec<ticketd_core::sync::remote::RemoteFile>, RemoteError> {
+        self.inner.list(folder)
+    }
+    fn download(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        version: &str,
+        output: &mut dyn std::io::Write,
+    ) -> Result<(), RemoteError> {
+        if key.kind == RemoteKind::Ticket && self.missing_download_id.as_deref() == Some(&key.id) {
+            return Err(RemoteError::NotFound);
+        }
+        if key.kind == RemoteKind::Ticket
+            && self.fail_download_id.as_deref() == Some(&key.id)
+            && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(RemoteError::Offline);
+        }
+        self.inner.download(folder, key, version, output)
+    }
+    fn write(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        name: &str,
+        expected: Option<&str>,
+        content: &mut dyn ticketd_core::sync::remote::RemoteContent,
+    ) -> Result<ticketd_core::sync::remote::RemoteFile, RemoteError> {
+        if key.kind == RemoteKind::Ticket
+            && self.fail_write_id.as_deref() == Some(&key.id)
+            && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(RemoteError::Offline);
+        }
+        self.inner.write(folder, key, name, expected, content)
+    }
+    fn revisions(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+    ) -> Result<Vec<ticketd_core::sync::remote::RemoteRevision>, RemoteError> {
+        self.inner.revisions(folder, key)
     }
 }
