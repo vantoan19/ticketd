@@ -40,6 +40,8 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
+import * as changeSignals from "@/lib/workspace-reads/change-signal";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { MotionProvider } from "@/components/ui/motion";
 import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
 import { freezeMotionClock } from "@/test/motion-clock";
@@ -506,9 +508,12 @@ test("a linked Ticket refresh supersedes an in-flight Chat overview read", async
   });
   const read = vi.spyOn(client, "listAttentionChats");
   const list = vi.spyOn(client, "listChats");
-  const token = vi.spyOn(bridge.token, "next").mockReturnValue(1);
+  const signal = fakeChangeSignal();
+  const poll = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(signal);
   onTestFinished(() => {
-    token.mockRestore();
+    poll.mockRestore();
   });
   bridge.invoke.mockImplementation(bridgeDefault);
   render(
@@ -535,10 +540,8 @@ test("a linked Ticket refresh supersedes an in-flight Chat overview read", async
     })),
   });
   // The linked Ticket moves behind the desktop without a Chat overview event.
-  token.mockReturnValue(2);
-  await waitFor(() => expect(ticketStatus()).toBe("In review"), {
-    timeout: 4000,
-  });
+  await act(async () => signal.change());
+  expect(ticketStatus()).toBe("In review");
   expect(read).toHaveBeenCalledTimes(2);
   await act(async () => finish(original));
   expect(ticketStatus()).toBe("In review");

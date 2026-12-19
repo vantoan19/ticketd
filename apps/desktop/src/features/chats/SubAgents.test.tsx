@@ -1021,7 +1021,7 @@ test("SubAgentView marks the Ticket chip open beside the Chat with aria-current"
       <ChatProvider>
         <TestReads>
           <ChatsView
-            active={false}
+            active={beside === null}
             beside={beside}
             besideChat={chat.chat.id}
             onBeside={() => {}}
