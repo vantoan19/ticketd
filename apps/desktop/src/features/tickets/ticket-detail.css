@@ -573,3 +573,108 @@
   .ticket-agent-header-short {
   display: inline;
 }
+
+/* Design v4 `.read`: the page of a ticket with Details open reads like the Tab
+   body (it borrows its `.record-tab-ticket-body` rhythm), but as a 704px
+   column with 28px sides and the full 25px title. */
+.detail-scroll.record-tab-ticket-body {
+  padding: 0;
+  --text-ticket-title: 25px;
+  --text-ticket-title-line: 32px;
+  --ticket-document-gutter: 28px;
+}
+.detail-scroll.record-tab-ticket-body
+  > .detail-content:not([data-rail])
+  > .detail-document {
+  max-width: calc(648px + 2 * var(--ticket-document-padding));
+}
+/* `.read h1` margin-bottom 14 before the Chat line. */
+.ticket-detail.main-object-main .ticket-tab-chat-line {
+  margin-top: 14px;
+}
+.detail-scroll.record-tab-ticket-body > .detail-content > .detail-document {
+  padding-block: 26px 30px;
+}
+/* Sections of the page (Evidence too): `.sectionline` 28px, 22px above, 6px below. */
+.detail-scroll.record-tab-ticket-body .evidence-section {
+  margin-block-start: 22px;
+}
+.detail-scroll.record-tab-ticket-body
+  .evidence-section
+  > [data-slot="section-header"] {
+  min-height: 28px;
+  margin-block-end: 6px;
+  gap: 6px;
+}
+.detail-scroll.record-tab-ticket-body
+  .evidence-section
+  > [data-slot="section-header"]
+  h2 {
+  font-size: var(--text-ui);
+  line-height: var(--text-doc-line);
+  font-weight: 500;
+}
+/* Evidence rows: `.recordlink`, an icon, the name, and the result at the right. */
+.detail-scroll.record-tab-ticket-body .evidence-proof-tray {
+  padding: 0;
+  gap: 0;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+.detail-scroll.record-tab-ticket-body .evidence-tray-subheading {
+  display: none;
+}
+.detail-scroll.record-tab-ticket-body .evidence-item {
+  grid-template-columns: 15px minmax(0, 1fr) auto;
+  min-height: 32px;
+  margin-inline: 0;
+  padding: 4px 0;
+  gap: 8px;
+}
+.detail-scroll.record-tab-ticket-body .evidence-item-meta {
+  display: none;
+}
+.detail-scroll.record-tab-ticket-body .evidence-item-value {
+  grid-column: 3;
+  justify-self: end;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.detail-scroll.record-tab-ticket-body .evidence-item-name {
+  font-size: var(--text-ui);
+  line-height: var(--text-doc-line);
+}
+.detail-scroll.record-tab-ticket-body .evidence-item-name strong {
+  font-weight: 400;
+}
+.detail-scroll.record-tab-ticket-body .evidence-item-actions {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+/* The sections own their 22px above (`.sectionline`); the old 38px gaps go. */
+.detail-scroll.record-tab-ticket-body
+  > .detail-content
+  > .detail-document
+  > :is(.detail-connected) {
+  margin-block-start: 0;
+}
+.detail-scroll.record-tab-ticket-body
+  > .detail-content
+  > .detail-document
+  > .detail-connected
+  + .detail-connected,
+.detail-scroll.record-tab-ticket-body
+  > .detail-content
+  > .detail-document
+  > .activity {
+  margin-block-start: 22px;
+}
+.detail-scroll.record-tab-ticket-body
+  .ticket-description
+  .markdown-document
+  li.task-list-item:last-child {
+  margin-block-end: 0;
+}

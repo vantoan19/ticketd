@@ -1,10 +1,18 @@
-import { Bell, Eye, Folder, Layers, MessageSquare, Plus } from "lucide-react";
-import { useContext } from "react";
-import { Button } from "@/components/ui/button";
+import {
+  Bell,
+  ChevronDown,
+  Eye,
+  Folder,
+  Layers,
+  List,
+  MessageSquare,
+  Paperclip,
+  Plus,
+} from "lucide-react";
+import { useContext, useEffect, useState } from "react";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { statusLabel } from "@/features/chats/model";
 import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
-import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { PlanNavigation } from "@/features/documents/navigation";
 import { MainObjectDetailsSection } from "@/features/tabs/MainObjectWorkspace";
 import {
@@ -13,13 +21,19 @@ import {
 } from "@/features/tabs/record-tab-navigation";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
+import { acceptanceSection } from "./acceptance-section";
+import { withoutBom } from "./mention-passage";
+import { revealTicketDescription } from "./description-navigation";
+import { scrollDetailToElement } from "./detail-scroll";
 import { linkLabel } from "./linked-work";
+import { TicketCommandPicker } from "./TicketCommandPicker";
 import { LinkedWorkDialogs } from "./LinkedWork";
 import { useOpenTicket } from "./open-ticket";
 import { useFollow } from "./use-follow";
 import { reminderSummary } from "./reminder-summary";
 import { StatusIcon } from "./StatusIcon";
 import { useLinkedWork } from "./useLinkedWork";
+import "./properties.css";
 
 const TAG_TONES = ["red", "blue", "teal", "purple", "green", "orange"] as const;
 
@@ -28,6 +42,50 @@ function tagTone(tag: string): (typeof TAG_TONES)[number] {
   let hash = 0;
   for (const char of tag) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return TAG_TONES[hash % TAG_TONES.length] ?? "red";
+}
+
+const PAGE_SECTIONS = [
+  {
+    key: "files",
+    label: "Files",
+    icon: Paperclip,
+    selector: 'section.ticket-files [data-slot="section-header"] h2',
+  },
+  {
+    key: "activity",
+    label: "Activity",
+    icon: MessageSquare,
+    selector: 'section.activity [data-slot="section-header"] h2',
+  },
+] as const;
+
+/** The page sections that are on screen now, watched as the page changes. */
+function usePageSections(): {
+  files: boolean;
+  activity: boolean;
+} {
+  const read = () => ({
+    files: Boolean(document.querySelector(PAGE_SECTIONS[0].selector)),
+    activity: Boolean(document.querySelector(PAGE_SECTIONS[1].selector)),
+  });
+  const [present, setPresent] = useState(read);
+  useEffect(() => {
+    const root =
+      document.querySelector(".ticket-detail .detail-scroll") ?? document.body;
+    const update = () =>
+      setPresent((previous) => {
+        const next = read();
+        return previous.files === next.files &&
+          previous.activity === next.activity
+          ? previous
+          : next;
+      });
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+  return present;
 }
 
 /**
@@ -47,7 +105,7 @@ export function TicketDetailsSidebar({
   /** Called after navigating from a docked popover so it closes cleanly. */
   onNavigate?: (() => void) | undefined;
 }) {
-  const { record: ticket } = useOpenTicket();
+  const { record: ticket, changed } = useOpenTicket();
   const reminder = useOpenTicket("reminder");
   const follow = useFollow(ticket.trashed ? null : ticket.reference);
   const work = useLinkedWork();
@@ -58,10 +116,11 @@ export function TicketDetailsSidebar({
 
   const project = projects.find((item) => item.id === ticket.project_id);
   const plan = plans.find((item) => item.id === ticket.plan_id);
-  const projectFolder =
-    project && !project.archived ? (project.path ?? null) : null;
-  const chatAbout = useChatAboutTicket(ticket, projectFolder);
 
+  const picker = { ticket, projects, plans, refresh: changed };
+  const present = usePageSections();
+  const hasAcceptance =
+    (acceptanceSection(withoutBom(ticket.body))?.total ?? 0) > 0;
   const relationships = work.rows;
   const reminderText =
     reminder.value && !ticket.trashed ? reminderSummary(reminder.value) : null;
@@ -74,23 +133,52 @@ export function TicketDetailsSidebar({
         <div role="list" aria-label="Ticket properties">
           <div className="main-details-fact" role="listitem">
             <span className="main-details-fact-key">Status</span>
-            <span className="main-details-fact-value">
-              <span className="main-details-fact-icon" aria-hidden="true">
-                <StatusIcon status={ticket.status} size={14} decorative />
-              </span>
-              <span className="main-details-fact-text">{ticket.status}</span>
-            </span>
+            <TicketCommandPicker
+              {...picker}
+              scope="Status"
+              trigger={
+                <button
+                  type="button"
+                  className="main-details-fact-value main-details-fact-value-btn"
+                  aria-label={`Status: ${ticket.status}`}
+                  disabled={ticket.trashed}
+                >
+                  <span className="main-details-fact-icon" aria-hidden="true">
+                    <StatusIcon status={ticket.status} size={15} decorative />
+                  </span>
+                  <span className="main-details-fact-text">
+                    {ticket.status}
+                  </span>
+                  <ChevronDown
+                    size={12}
+                    className="ticket-details-chevron"
+                    aria-hidden="true"
+                  />
+                </button>
+              }
+            />
           </div>
           <div className="main-details-fact" role="listitem">
             <span className="main-details-fact-key">Project</span>
-            <span className="main-details-fact-value">
-              <span className="main-details-fact-icon" aria-hidden="true">
-                <Folder size={14} />
-              </span>
-              <span className="main-details-fact-text">
-                {project ? project.name : "No project"}
-              </span>
-            </span>
+            <TicketCommandPicker
+              {...picker}
+              scope="Project"
+              trigger={
+                <button
+                  type="button"
+                  className="main-details-fact-value main-details-fact-value-btn"
+                  aria-label={`Project: ${project ? project.name : "none"}`}
+                  disabled={ticket.trashed}
+                >
+                  <span className="main-details-fact-icon" aria-hidden="true">
+                    <Folder size={14} />
+                  </span>
+                  <span className="main-details-fact-text">
+                    {project ? project.name : "No project"}
+                  </span>
+                </button>
+              }
+            />
           </div>
           <div className="main-details-fact" role="listitem">
             <span className="main-details-fact-key">Plan</span>
@@ -114,33 +202,59 @@ export function TicketDetailsSidebar({
                 <span className="main-details-fact-text">{plan.name}</span>
               </button>
             ) : (
-              <span className="main-details-fact-value">
-                <span className="main-details-fact-icon" aria-hidden="true">
-                  <Layers size={14} />
-                </span>
-                <span className="main-details-fact-text">
-                  {plan ? plan.name : "No plan"}
-                </span>
-              </span>
+              <TicketCommandPicker
+                {...picker}
+                scope="Plan"
+                trigger={
+                  <button
+                    type="button"
+                    className="main-details-fact-value main-details-fact-value-btn"
+                    aria-label={`Plan: ${plan ? plan.name : "none"}`}
+                    disabled={ticket.trashed}
+                  >
+                    <span className="main-details-fact-icon" aria-hidden="true">
+                      <Layers size={14} />
+                    </span>
+                    <span className="main-details-fact-text">
+                      {plan ? plan.name : "No plan"}
+                    </span>
+                  </button>
+                }
+              />
             )}
           </div>
-          {ticket.tags.length > 0 && (
-            <div className="main-details-fact" role="listitem">
-              <span className="main-details-fact-key">Tags</span>
-              <span className="main-details-tagset">
-                {ticket.tags.map((tag) => (
-                  <span key={tag} className="main-details-tag">
-                    <span
-                      className="main-details-tag-dot"
-                      data-tag-tone={tagTone(tag)}
-                      aria-hidden="true"
-                    />
-                    {tag}
-                  </span>
-                ))}
-              </span>
-            </div>
-          )}
+          <div className="main-details-fact" role="listitem">
+            <span className="main-details-fact-key">Tags</span>
+            <TicketCommandPicker
+              {...picker}
+              scope="Tags"
+              trigger={
+                <button
+                  type="button"
+                  className="main-details-fact-value main-details-fact-value-btn"
+                  aria-label={`Tags: ${ticket.tags.length ? ticket.tags.join(", ") : "none"}`}
+                  disabled={ticket.trashed}
+                >
+                  {ticket.tags.length > 0 ? (
+                    <span className="main-details-tagset">
+                      {ticket.tags.map((tag) => (
+                        <span key={tag} className="main-details-tag">
+                          <span
+                            className="main-details-tag-dot"
+                            data-tag-tone={tagTone(tag)}
+                            aria-hidden="true"
+                          />
+                          {tag}
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="main-details-fact-text">No tags</span>
+                  )}
+                </button>
+              }
+            />
+          </div>
         </div>
       </MainObjectDetailsSection>
 
@@ -167,26 +281,10 @@ export function TicketDetailsSidebar({
         </MainObjectDetailsSection>
       )}
 
-      <MainObjectDetailsSection
-        title="Linked"
-        count={relationships.length}
-        actions={
-          !ticket.trashed ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              aria-label="Link a ticket"
-              onClick={() => work.openLink("related")}
-            >
-              <Plus size={12} aria-hidden="true" />
-            </Button>
-          ) : undefined
-        }
-      >
-        {relationships.length === 0 ? (
+      <MainObjectDetailsSection title="Linked" count={relationships.length}>
+        {relationships.length === 0 && ticket.trashed ? (
           <p className="main-details-empty">Nothing linked</p>
-        ) : (
+        ) : relationships.length === 0 ? null : (
           <ul className="main-details-list" aria-label="Linked tickets">
             {relationships.map((row) => (
               <li key={`${row.kind}:${row.reference}`}>
@@ -216,28 +314,21 @@ export function TicketDetailsSidebar({
             ))}
           </ul>
         )}
+        {!ticket.trashed && (
+          <button
+            type="button"
+            className="main-details-row"
+            onClick={() => work.openLink("related")}
+          >
+            <span className="main-details-row-icon" aria-hidden="true">
+              <Plus size={14} />
+            </span>
+            <span className="main-details-row-label">Link ticket</span>
+          </button>
+        )}
       </MainObjectDetailsSection>
 
-      <MainObjectDetailsSection
-        title="Chats"
-        count={chats.length}
-        actions={
-          chatAbout ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              aria-label="Chat about this ticket"
-              onClick={() => {
-                onNavigate?.();
-                chatAbout();
-              }}
-            >
-              <Plus size={12} aria-hidden="true" />
-            </Button>
-          ) : undefined
-        }
-      >
+      <MainObjectDetailsSection title="Chats" count={chats.length}>
         {chats.length === 0 ? (
           <p className="main-details-empty">No linked Chats</p>
         ) : (
@@ -282,6 +373,58 @@ export function TicketDetailsSidebar({
           </ul>
         )}
       </MainObjectDetailsSection>
+
+      {(hasAcceptance || present.files || present.activity) && (
+        <MainObjectDetailsSection title="On this page">
+          <ul className="main-details-list" aria-label="On this page">
+            {hasAcceptance && (
+              <li>
+                <button
+                  type="button"
+                  className="main-details-row"
+                  onClick={() => {
+                    onNavigate?.();
+                    revealTicketDescription(ticket.id, "acceptance");
+                  }}
+                >
+                  <span className="main-details-row-icon" aria-hidden="true">
+                    <List size={14} />
+                  </span>
+                  <span className="main-details-row-label">
+                    Acceptance criteria
+                  </span>
+                </button>
+              </li>
+            )}
+            {PAGE_SECTIONS.filter(({ key }) => present[key]).map(
+              ({ key, label, icon: Icon, selector }) => (
+                <li key={key}>
+                  <button
+                    type="button"
+                    className="main-details-row"
+                    onClick={() => {
+                      onNavigate?.();
+                      const target =
+                        document.querySelector<HTMLElement>(selector);
+                      const scroller =
+                        target?.closest<HTMLElement>(".detail-scroll");
+                      if (!target) return;
+                      target.tabIndex = -1;
+                      target.focus({ preventScroll: true });
+                      if (scroller) scrollDetailToElement(scroller, target, 24);
+                    }}
+                  >
+                    <span className="main-details-row-icon" aria-hidden="true">
+                      <Icon size={14} />
+                    </span>
+                    <span className="main-details-row-label">{label}</span>
+                  </button>
+                </li>
+              ),
+            )}
+          </ul>
+        </MainObjectDetailsSection>
+      )}
     </div>
   );
 }

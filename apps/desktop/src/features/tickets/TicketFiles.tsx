@@ -57,7 +57,10 @@ export function TicketFiles({
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<Attachment | null>(null);
   const [previewDoc, setPreviewDoc] = useState<DocumentLink | null>(null);
-  const [view, setView] = useState<FilesView>(compact ? "list" : "grid");
+  const [chosenView, setView] = useState<FilesView>("grid");
+  // The compact page has no switch: it is always the list, even if it opened
+  // before Details did.
+  const view = compact ? "list" : chosenView;
   const [all, setAll] = useState(false);
   const [lastAddRequest, setLastAddRequest] = useState(addRequest);
   const id = useId();

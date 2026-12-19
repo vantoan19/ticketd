@@ -470,8 +470,7 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
       .map((b) => b.getAttribute("aria-label") || b.textContent);
     expect(tailLabels).toEqual(["Ticket actions", "Details", "Tabs"]);
 
-    // Wide (1400px): Details opens inline as 260px column with Properties, Linked, Chats.
-    await user.click(within(header).getByRole("button", { name: "Details" }));
+    // Wide (1400px): Details is open by default inline as 260px column with Properties, Linked, Chats.
     const detailsColumn = await screen.findByRole("complementary", {
       name: "Ticket details",
     });

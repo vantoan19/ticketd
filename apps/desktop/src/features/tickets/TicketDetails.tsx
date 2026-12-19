@@ -37,6 +37,7 @@ import {
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
+import "@/features/tabs/record-tab.css";
 import { TicketDetailsSidebar } from "@/features/tickets/TicketDetailsSidebar";
 import { useBackLayer } from "@/lib/back-layers";
 import { attachQuietScroll, attachSmartStickyRail } from "./detail-scroll";
@@ -199,7 +200,8 @@ export function TicketDetails({
       canvasWidth: layoutWidth,
       tabsPanelOpen,
       panelWidth,
-      defaultOpen: false,
+      // Open when there is room (Design v4); an unmeasured pane stays closed.
+      defaultOpen: layoutWidth > 0,
       enabled: ticketMainActive,
       ownerKey: ticketOwnerKey,
     });
@@ -511,7 +513,7 @@ export function TicketDetails({
                 />
                 <div
                   ref={setScroller}
-                  className="detail-scroll q-scroll"
+                  className={`detail-scroll q-scroll${ticketMainActive && detailsOpen ? " record-tab-ticket-body" : ""}`}
                   onScroll={(event) => {
                     const scroller = event.currentTarget;
                     const title = scroller.querySelector<HTMLElement>(
@@ -584,6 +586,7 @@ export function TicketDetails({
                           mention?.reference === reference ? mention : null
                         }
                         actions={pageActions}
+                        detailsHosted={ticketMainActive && detailsOpen}
                       />
                     );
                   })}
@@ -696,6 +699,7 @@ const OpenedPage = memo(function OpenedPage({
   inboxTarget,
   mention,
   actions,
+  detailsHosted,
 }: {
   reference: string;
   active: boolean;
@@ -715,6 +719,7 @@ const OpenedPage = memo(function OpenedPage({
   /** The mention being followed, when it is on this page. */
   mention: FollowedMention | null;
   actions: PageActions;
+  detailsHosted: boolean;
 }) {
   return (
     <OpenTicket reference={reference} seed={seed} hidden={hidden}>
@@ -736,6 +741,7 @@ const OpenedPage = memo(function OpenedPage({
         )}
         mention={mention && !mention.noteId && mention.ready ? mention : null}
         onMention={actions.mention}
+        detailsHosted={detailsHosted}
       />
     </OpenTicket>
   );

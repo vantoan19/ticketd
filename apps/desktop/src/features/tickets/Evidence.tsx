@@ -102,7 +102,10 @@ export function Evidence({
   addRequest = 0,
   showRequest = 0,
   addTrigger,
+  compact = false,
 }: {
+  /** Design v4 page: a quiet + (not "Add") and plain rows. */
+  compact?: boolean;
   trashed: boolean;
   /**
    * With no evidence the section folds away; the context line offers Evidence….
@@ -516,12 +519,12 @@ export function Evidence({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="quiet"
+                  size={compact ? "icon-compact" : "quiet"}
                   aria-label="Add evidence"
                   onClick={(event) => startAdding(event.currentTarget)}
                 >
                   <Plus aria-hidden="true" data-icon="inline-start" />
-                  Add
+                  {!compact && "Add"}
                 </Button>
               )}
             </>
