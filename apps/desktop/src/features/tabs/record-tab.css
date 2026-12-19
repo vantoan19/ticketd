@@ -110,3 +110,161 @@
   font-weight: 600;
   letter-spacing: var(--text-ticket-title-tracking);
 }
+
+/* Design v4 `.read.compact`: a plain property row, not chips. */
+.record-tab-ticket-body .ticket-context-line {
+  --context-gap: 8px;
+  margin: 14px 0 18px;
+}
+.record-tab-ticket-body
+  .ticket-context-line
+  .rail-row:not(:has(.ticket-context-tags)),
+.record-tab-ticket-body
+  .ticket-context-add
+  [data-slot="dropdown-menu-trigger"] {
+  height: 24px;
+  min-height: 24px;
+  padding-inline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+.record-tab-ticket-body
+  .ticket-context-line
+  .rail-row:not(:has(.ticket-context-tags)):is(:hover, [data-state="open"]),
+.record-tab-ticket-body
+  .ticket-context-add
+  [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+}
+.record-tab-ticket-body .ticket-context-add {
+  inline-size: 16px;
+  margin-inline-start: calc(-1 * (16px + var(--context-gap)));
+}
+.record-tab-ticket-body .ticket-context-property:has(+ .ticket-context-add) {
+  padding-inline-end: calc(16px + var(--context-gap));
+}
+.record-tab-ticket-body
+  .ticket-context-add
+  [data-slot="dropdown-menu-trigger"] {
+  width: 16px;
+  padding-inline: 0;
+}
+
+/* The ticket's Chat as one plain line under the properties. */
+.ticket-tab-chat-line {
+  display: flex;
+  width: 100%;
+  min-height: 24px;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  text-align: start;
+}
+.ticket-tab-chat-line:hover {
+  color: var(--foreground);
+}
+.ticket-tab-chat-line:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ticket-tab-chat-line > svg,
+.ticket-tab-chat-status > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.ticket-tab-chat-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticket-tab-chat-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The description's Edit button shows on hover or focus, not as a row of its own. */
+@media (pointer: fine) {
+  .record-tab-ticket-body .ticket-description {
+    position: relative;
+  }
+  .record-tab-ticket-body .ticket-description-edit {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    margin: 0;
+    opacity: 0;
+    transition: opacity var(--dur-1) var(--ease-out);
+  }
+  .record-tab-ticket-body
+    .ticket-description:is(:hover, :focus-within)
+    > .ticket-description-edit {
+    opacity: 1;
+  }
+}
+
+/* Design v4 `.read label i`: a 14px box that fills when done; no strike. */
+.record-tab-ticket-body
+  :is(.markdown-check, .rich-document li > input[type="checkbox"]) {
+  width: 14px;
+  height: 14px;
+  inset-block-start: calc((1lh - 14px) / 2);
+}
+.record-tab-ticket-body
+  :is(
+    .markdown-check[data-checked],
+    .rich-document li > input[type="checkbox"]:checked
+  ) {
+  background: var(--primary);
+  box-shadow: none;
+}
+.record-tab-ticket-body .markdown-check[data-checked] {
+  color: var(--primary-foreground);
+}
+.record-tab-ticket-body .rich-document li > input[type="checkbox"]::after {
+  background: var(--primary-foreground);
+}
+.record-tab-ticket-body .markdown-check svg,
+.record-tab-ticket-body .rich-document li > input[type="checkbox"]::after {
+  width: 10px;
+  height: 10px;
+}
+.record-tab-ticket-body
+  :is(
+    li:has(> .markdown-check[data-checked]) > .markdown-task-text,
+    .rich-document
+      li:has(> input[type="checkbox"]:checked)
+      > div[data-slate-node]
+  ) {
+  background-size: 0 1px;
+  color: var(--foreground);
+}
+.record-tab-ticket-body
+  .markdown-document
+  li
+  > p:has(> .markdown-check[data-checked]) {
+  color: var(--foreground);
+  text-decoration: none;
+}
+.record-tab-ticket-body
+  .ticket-description
+  li.task-list-item
+  > :is(.markdown-check, p:first-of-type > .markdown-check) {
+  inset-block-start: calc(3px + (1lh - 14px) / 2);
+}

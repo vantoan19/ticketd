@@ -20,6 +20,11 @@
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 
+/* A control that cannot act is dimmed, as Design v4's .ib.off. */
+.bt .ui-button:disabled {
+  opacity: 0.55;
+}
+
 /* Mono address bar (.url) */
 .browser-url {
   flex: 1 1 0;
@@ -148,48 +153,6 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: text;
-}
-
-/* Indeterminate loading progress hairline */
-.browser-progress {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  z-index: 2;
-  overflow: hidden;
-  pointer-events: none;
-  background: var(--group-hairline);
-}
-
-.browser-progress::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 36%;
-  background: var(--interactive);
-  animation: browser-progress-sweep var(--dur-shimmer) var(--ease-in-out)
-    infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .browser-progress::after {
-    width: 100%;
-    transform: none;
-    animation: none;
-    opacity: 0.45;
-  }
-}
-
-@keyframes browser-progress-sweep {
-  0% {
-    transform: translateX(-100%);
-  }
-
-  100% {
-    transform: translateX(320%);
-  }
 }
 
 /* Still screenshot placeholder shown while overlays paint above the page */

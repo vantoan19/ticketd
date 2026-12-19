@@ -1,0 +1,53 @@
+import { ArrowUpRight, MessageSquare } from "lucide-react";
+import { ChatStatus } from "@/features/chats/ChatStatus";
+import { statusLabel } from "@/features/chats/model";
+import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
+import { topChat } from "@/features/chats/use-ticket-chats";
+
+/**
+ * The ticket's Chat as one plain line under its properties in a Tab: the
+ * Chat's title on the left, its status and an arrow on the right. It opens the
+ * Chat. Nothing is drawn while the ticket has no Chat.
+ */
+export function TicketTabChatLine({
+  ticketId,
+  reference,
+}: {
+  ticketId: string;
+  reference: string;
+}) {
+  const { requestChat } = useChatFeature();
+  const { list } = useLinkedChats({ kind: "ticket", id: ticketId });
+  const chats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
+  const chat = topChat(chats) ?? chats[0];
+  if (!chat) return null;
+  return (
+    <button
+      type="button"
+      className="ticket-tab-chat-line"
+      aria-label={`Open Chat ${chat.title}, ${statusLabel(chat.status)}`}
+      onClick={() =>
+        requestChat({
+          kind: "open",
+          chatId: chat.id,
+          retention: chat.retention,
+          from: reference,
+        })
+      }
+    >
+      <MessageSquare aria-hidden="true" />
+      <span className="ticket-tab-chat-title">{chat.title}</span>
+      <span className="ticket-tab-chat-status">
+        <ChatStatus
+          status={{
+            ...chat.status,
+            word: statusLabel(chat.status),
+            detail: null,
+          }}
+          activity={chat.activity}
+        />
+        <ArrowUpRight aria-hidden="true" />
+      </span>
+    </button>
+  );
+}

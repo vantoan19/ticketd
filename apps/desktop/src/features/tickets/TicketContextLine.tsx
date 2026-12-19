@@ -241,6 +241,7 @@ export function TicketContextLine({
   subtickets,
   addTriggerRef,
   additionalActions,
+  openPlan,
 }: {
   projects: Project[];
   plans: Plan[];
@@ -251,6 +252,11 @@ export function TicketContextLine({
   subtickets?: ReactNode;
   addTriggerRef?: (button: HTMLButtonElement | null) => void;
   additionalActions?: ReactNode;
+  /**
+   * In a Tab the Plan is a link that opens the Plan beside the ticket; the
+   * Chats line sits under the properties instead of in them.
+   */
+  openPlan?: ((planId: string) => void) | undefined;
 }) {
   const { record: ticket, changed } = useOpenTicket();
   const reminder = useOpenTicket("reminder");
@@ -350,6 +356,18 @@ export function TicketContextLine({
         scope === "Plan" ? "muted" : undefined,
       );
     }
+  } else if (openPlan && plan) {
+    addRow(
+      "Plan",
+      <RailRow
+        icon={<Layers aria-hidden="true" />}
+        aria-label={`Open Plan ${planName}`}
+        title={`Open Plan ${planName}`}
+        onClick={() => openPlan(plan.id)}
+      >
+        <CrossfadeText>{planName ?? plan.name}</CrossfadeText>
+      </RailRow>,
+    );
   } else if (assignmentName) {
     const scope = projectName ? "Project" : "Plan";
     const trigger = (
@@ -507,7 +525,7 @@ export function TicketContextLine({
       </RailRow>,
     );
   }
-  if (!rail && chatsRow) addRow("Chats", chatsRow);
+  if (!rail && !openPlan && chatsRow) addRow("Chats", chatsRow);
   if (ticket.tags.length > 0) {
     const hiddenCount = Math.max(0, ticket.tags.length - visibleTagLimit);
     addRow(
