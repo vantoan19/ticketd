@@ -829,3 +829,36 @@
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
 }
+.record-tab-plan-body .ticket-files-grid .file-card-open {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.record-tab-plan-body .ticket-files-grid .file-card-band {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: start;
+}
+.record-tab-plan-body .ticket-files-grid .file-card-band > * {
+  min-width: 0;
+}
+.record-tab-plan-body .ticket-files-grid .file-card-caption {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.record-tab-plan-body .ticket-files-grid .file-card-band {
+  flex-direction: row;
+  gap: 8px;
+}
+.record-tab-plan-body .ticket-files-grid .file-card-name {
+  display: block;
+  flex: 1 1 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+.record-tab-plan-body .ticket-files-grid .file-card-caption {
+  flex: none;
+  margin-top: 0;
+}
