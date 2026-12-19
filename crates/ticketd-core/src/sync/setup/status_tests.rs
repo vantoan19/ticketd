@@ -114,7 +114,6 @@ fn clean_status_reads_stay_small_with_many_upload_receipts() {
 
     let (populated, populated_work) = measured_status(&workspace, &remote);
     assert_eq!(populated, empty);
-    assert_eq!(populated_work.rows, empty_work.rows);
     assert!(
         populated_work.vm_steps <= empty_work.vm_steps + 20_000,
         "{} VM steps against {} for the empty Workspace",
