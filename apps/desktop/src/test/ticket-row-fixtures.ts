@@ -27,7 +27,7 @@ export function compactFixture(
   );
   return {
     id,
-    local_number,
+    local_number: local_number ?? 1,
     reference,
     title,
     status,
@@ -41,7 +41,11 @@ export function compactFixture(
     duplicate_of: duplicate_of ?? null,
     latest_update: latest,
     source: source
-      ? { ...source, unavailable: Boolean(source.unavailable) }
+      ? {
+          ...source,
+          place_label: source.place_label ?? "",
+          unavailable: Boolean(source.unavailable),
+        }
       : null,
     prerequisites: {
       total: (prerequisites ?? []).length,

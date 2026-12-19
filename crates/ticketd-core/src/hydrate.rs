@@ -310,7 +310,32 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
             ))
         },
     )?;
-    let mut descriptions = HashMap::new();
+    let external_ids: Vec<_> = pills
+        .iter()
+        .filter(|(_, values)| {
+            values
+                .first()
+                .is_some_and(|value| value.5 == Ownership::External)
+        })
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let unavailable = source::tracking::unavailable_ticket_ids(connection, &external_ids)?;
+    let duplicate_ids: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row.status == Status::Duplicate
+                && pills.contains_key(&row.id)
+                && !duplicate_of.contains_key(&row.id)
+        })
+        .map(|row| row.id.as_str())
+        .collect();
+    let mut targets = source::tracking::duplicate_targets(connection, &duplicate_ids)?;
+    let descriptions = source::cached_descriptions(
+        connection,
+        pills
+            .values()
+            .filter_map(|values| values.first().map(|value| value.0.as_str())),
+    )?;
     for row in rows.iter_mut() {
         let id = row.id.as_str();
         row.tags = all(&mut tags, id);
@@ -334,36 +359,22 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
             category,
         )) = first(&mut pills, id)
         {
-            let description = match descriptions.entry(provider.clone()) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(crate::source::cached_description(connection, &provider)?)
-                }
-            };
+            let description = descriptions.get(&provider).map(std::ops::Deref::deref);
             let (provider_name, place, number, place_label) =
-                crate::source::display_parts(description.as_deref(), &provider, &locator, &display);
+                crate::source::display_parts(description, &provider, &locator, &display);
             Some(SourcePill {
                 provider,
                 provider_name: cached_name.unwrap_or(provider_name),
-                provider_icon_svg: cached_icon.or_else(|| {
-                    description
-                        .as_ref()
-                        .and_then(|value| value.presentation.icon_svg.clone())
-                }),
+                provider_icon_svg: cached_icon
+                    .or_else(|| description.and_then(|value| value.presentation.icon_svg.clone())),
                 place,
                 place_label,
                 number,
                 display,
                 ownership,
-                unavailable: ownership == Ownership::External
-                    && source::availability_projection(connection, id)?
-                        .is_some_and(|value| value.unavailable.is_some()),
+                unavailable: unavailable.contains(id),
                 status_choices: source::tracking::status_choices(ownership, category),
-                duplicate_target: if row.status == Status::Duplicate && row.duplicate_of.is_none() {
-                    source::duplicate_target(connection, id)?
-                } else {
-                    None
-                },
+                duplicate_target: targets.remove(id),
             })
         } else {
             None

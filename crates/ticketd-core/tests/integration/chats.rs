@@ -128,6 +128,9 @@ fn list_rows_keep_the_last_result_after_work_starts() {
     for (row, full) in rows.iter().zip(full) {
         assert_eq!(row.reference, full.ticket.reference);
         assert_eq!(row.latest_update, full.latest_update, "{}", row.reference);
+        let detail = workspace.show_ticket_with_update(&row.reference).unwrap();
+        assert_eq!(detail.ticket, full.ticket);
+        assert_eq!(detail.latest_update, row.latest_update);
     }
 }
 

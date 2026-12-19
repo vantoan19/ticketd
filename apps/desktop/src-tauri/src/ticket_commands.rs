@@ -4,10 +4,21 @@ use ticketd_core::{
     TicketPatch, WriteRequest, WriteResult,
 };
 
+#[derive(serde::Serialize)]
+pub(super) struct ShownTicket {
+    #[serde(flatten)]
+    ticket: Ticket,
+    progress_summary: Option<ticketd_core::LatestUpdate>,
+}
+
 #[tauri::command]
-pub(super) fn show_ticket(reference: String) -> Result<Ticket, BridgeFailure> {
+pub(super) fn show_ticket(reference: String) -> Result<ShownTicket, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.show_ticket(&reference))
+        .and_then(|w| w.show_ticket_with_update(&reference))
+        .map(|result| ShownTicket {
+            ticket: result.ticket,
+            progress_summary: result.latest_update,
+        })
         .map_err(BridgeFailure::from)
 }
 

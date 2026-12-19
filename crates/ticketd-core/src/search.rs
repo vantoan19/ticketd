@@ -760,6 +760,144 @@ mod tests {
     use crate::document_links::query_plan_tests::inspect_query_plans;
 
     #[test]
+    fn compact_source_reads_do_not_grow_with_duplicate_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("sources.sqlite3")).unwrap();
+        let mut ids = Vec::new();
+        let mut canonical = String::new();
+        for index in 0..51 {
+            let ticket = workspace.create_ticket(&format!("Issue {index}")).unwrap();
+            if index == 0 {
+                canonical = ticket.reference;
+            }
+            let display = format!("sample/repo#{index}");
+            workspace.connection.execute(
+                "INSERT INTO external_identities (ticket_id, provider, external_id, locator, display, url, origin)
+                 VALUES (?1, 'github', ?2, ?3, ?3, '', 'imported')",
+                params![ticket.id, index.to_string(), display],
+            ).unwrap();
+            workspace
+                .connection
+                .execute(
+                    "INSERT INTO external_ownership (ticket_id, authority) VALUES (?1, 'external')",
+                    [&ticket.id],
+                )
+                .unwrap();
+            workspace
+                .connection
+                .execute(
+                    "INSERT INTO source_sync (ticket_id, state_category) VALUES (?1, ?2)",
+                    params![ticket.id, if index == 0 { "open" } else { "duplicate" }],
+                )
+                .unwrap();
+            ids.push(ticket.id);
+        }
+        for id in &ids[1..] {
+            workspace
+                .connection
+                .execute(
+                    "UPDATE tickets SET status = 'Duplicate' WHERE id = ?1",
+                    [id],
+                )
+                .unwrap();
+            workspace.connection.execute(
+                "INSERT INTO external_duplicate_targets (ticket_id, provider, external_id, display, locator)
+                 VALUES (?1, 'github', '0', 'sample/repo#0', 'sample/repo#0')",
+                [id],
+            ).unwrap();
+        }
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO github_repository_rules (repository,host,labels,revision,saved_at)
+             VALUES ('github.com/sample/repo','github.com','[]','','')",
+                [],
+            )
+            .unwrap();
+        workspace.connection.execute(
+            "INSERT INTO source_connection_removals (ticket_id, removed_at) VALUES (?1, '2026-12-01')",
+            [&ids[1]],
+        ).unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE external_duplicate_targets SET external_id = '5' WHERE ticket_id = ?1",
+                [&ids[4]],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE external_duplicate_targets SET external_id = '4' WHERE ticket_id = ?1",
+                [&ids[5]],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE external_duplicate_targets SET external_id = '2' WHERE ticket_id = ?1",
+                [&ids[6]],
+            )
+            .unwrap();
+        let filter = TicketFilter {
+            status: Some(Status::Duplicate),
+            ..Default::default()
+        };
+        let (one, one_trace) = inspect_query_plans(&workspace, |w| {
+            w.find_ticket_rows(&TicketFilter {
+                limit: 1,
+                ..filter.clone()
+            })
+        })
+        .unwrap();
+        let (rows, trace) =
+            inspect_query_plans(&workspace, |w| w.find_ticket_rows(&filter)).unwrap();
+        let full = workspace.find_tickets(&filter).unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(rows.len(), 50);
+        use crate::source::{DuplicateTarget, TargetProblem};
+        let by_id = |index: usize| {
+            rows.iter()
+                .find(|row| row.id == ids[index])
+                .unwrap()
+                .source
+                .as_ref()
+                .unwrap()
+        };
+        assert!(by_id(1).unavailable);
+        assert!(!by_id(2).unavailable);
+        assert!(matches!(
+            by_id(4).duplicate_target,
+            Some(DuplicateTarget::External {
+                ticket: None,
+                problem: Some(TargetProblem::Cycle),
+                ..
+            })
+        ));
+        assert!(matches!(
+            &by_id(6).duplicate_target,
+            Some(DuplicateTarget::External { ticket: Some(reference), problem: None, .. })
+                if reference == &canonical
+        ));
+        for (row, ticket) in rows.iter().zip(full) {
+            let source = row.source.as_ref().unwrap();
+            let full = ticket.source.as_ref().unwrap();
+            assert_eq!(source.provider_name, full.provider_name);
+            assert_eq!(source.place, full.place);
+            assert_eq!(source.place_label, full.place_label);
+            assert_eq!(source.number, full.number);
+            assert_eq!(source.status_choices, full.status_choices);
+            assert_eq!(source.unavailable, full.unavailable.is_some());
+            assert_eq!(source.duplicate_target, full.duplicate_target);
+        }
+        assert_eq!(
+            trace.statement_count(),
+            one_trace.statement_count(),
+            "a 50-row page should issue the same number of SELECTs as a one-row page"
+        );
+    }
+
+    #[test]
     fn fifty_browse_rows_keep_progress_and_use_bounded_reads_and_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("rows.sqlite3")).unwrap();
@@ -814,22 +952,22 @@ mod tests {
                     assert_eq!(row.latest_update, full.latest_update);
                     assert_eq!(row.local_number, full.ticket.local_number.unwrap());
                 }
-                assert!(full_trace.statement_count() >= 50);
-                assert!(rows_trace.statement_count() < 10);
+                assert!(
+                    full_trace.statement_count() >= 50 && rows_trace.statement_count() < 10,
+                    "{:?}, {bytes} description bytes: {} full SELECTs, {} compact SELECTs",
+                    filter.status,
+                    full_trace.statement_count(),
+                    rows_trace.statement_count(),
+                );
 
                 let full_bytes = serde_json::to_vec(&full).unwrap().len();
                 let row_bytes = serde_json::to_vec(&rows).unwrap().len();
-                #[allow(clippy::print_stdout)]
-                {
-                    println!(
-                        "{:?}, {bytes} description bytes: {full_bytes} -> {row_bytes} encoded bytes, {} -> {} SELECT statements",
-                        filter.status,
-                        full_trace.statement_count(),
-                        rows_trace.statement_count(),
-                    );
-                }
                 if bytes > 0 {
-                    assert!(row_bytes * 5 <= full_bytes);
+                    assert!(
+                        row_bytes * 5 <= full_bytes,
+                        "{:?}, {bytes} description bytes: {full_bytes} full bytes, {row_bytes} compact bytes",
+                        filter.status,
+                    );
                 }
                 let opened = workspace.show_ticket(&rows[0].reference).unwrap();
                 assert_eq!(opened.body, body);

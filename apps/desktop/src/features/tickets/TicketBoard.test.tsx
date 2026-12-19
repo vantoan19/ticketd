@@ -102,6 +102,7 @@ function external(overrides: Partial<TicketSource> = {}): TicketSource {
 }
 let saved: Ticket[];
 let change = 0;
+let countOverride: (() => Promise<unknown>) | null = null;
 let readOverride: ((filter: FindFilter) => Promise<unknown> | null) | null =
   null;
 let writeOverride:
@@ -140,6 +141,7 @@ beforeEach(() => {
   saved = [ticket(1), ticket(2, "In review")];
   change = 0;
   readOverride = null;
+  countOverride = null;
   writeOverride = null;
   bridge.invoke.mockImplementation(
     async (
@@ -181,7 +183,7 @@ beforeEach(() => {
           }));
       }
       if (command === "count_tickets" && args?.filter)
-        return counts(matching(args.filter));
+        return countOverride?.() ?? counts(matching(args.filter));
       if (command === "show_ticket")
         return saved.find((item) => item.reference === args?.reference);
       if (
@@ -1943,6 +1945,33 @@ test("a move out of Ready keeps its filters, announces departure and focuses the
   expect(document.activeElement?.closest(".ticket-list")).toBeTruthy();
 });
 
+test("a move out of Ready stays out if the destination refresh fails", async () => {
+  render(<App />);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
+  await settle();
+  await showBoard();
+  let reads = 0;
+  readOverride = (filter) =>
+    filter.status === "Done" && reads++ === 0
+      ? Promise.reject(new Error("Done read failed"))
+      : null;
+
+  await chooseStatus("T-KQ1", "Done");
+
+  const done = within(screen.getByRole("region", { name: "Done column" }));
+  expect(done.queryByRole("button", { name: /T-KQ1.*Ticket 1/ })).toBeNull();
+  expect(done.getByLabelText("0 matching tickets")).toBeTruthy();
+  expect(
+    screen.getByText("Moved T-KQ1 to Done. It no longer matches the filters"),
+  ).toBeTruthy();
+  readOverride = null;
+  fireEvent.click(done.getByRole("button", { name: "Retry" }));
+  await settle();
+  expect(done.queryByRole("button", { name: /T-KQ1.*Ticket 1/ })).toBeNull();
+  expect(done.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
 test("a card status action changes only that ticket and leaves the selected detail draft intact", async () => {
   saved = [
     {
@@ -2089,6 +2118,31 @@ test("each status loads a bounded page with accurate totals and its own Load mor
   expect(
     progress.queryByRole("button", { name: /^Show \d+ more In progress$/ }),
   ).toBeNull();
+});
+
+test("a column pages after its grouped count fails and keeps all cards on Retry", async () => {
+  saved = Array.from({ length: 51 }, (_, index) => ticket(index + 1));
+  countOverride = () => Promise.reject(new Error("count unavailable"));
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  render(<App />);
+  await settle();
+
+  const todo = within(screen.getByRole("region", { name: "Todo column" }));
+  const cards = () => todo.getAllByRole("button", { name: /^T-KQ\d+/ });
+  expect(cards()).toHaveLength(50);
+  fireEvent.click(todo.getByRole("button", { name: "Show more Todo" }));
+  await settle();
+  expect(cards()).toHaveLength(51);
+  expect(todo.queryByRole("button", { name: /^Show .*more Todo$/ })).toBeNull();
+
+  countOverride = null;
+  fireEvent.click(todo.getByRole("button", { name: "Retry" }));
+  await settle();
+  expect(cards()).toHaveLength(51);
+  expect(todo.getByLabelText("51 matching tickets")).toBeTruthy();
 });
 
 test("a compact Board page shows blockers and external duplicates without reading details", async () => {

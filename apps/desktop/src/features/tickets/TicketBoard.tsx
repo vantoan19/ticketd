@@ -486,6 +486,7 @@ export function TicketBoard({
           title={`Mark ${statusAction.review.ticket.reference} as a duplicate`}
           description={`${statusAction.review.ticket.reference} keeps its description and history and becomes Duplicate. Review what points at it.`}
           refresh={statusAction.completeDuplicate}
+          onApplyStart={statusAction.beginDuplicate}
           onApplyFailure={statusAction.reconcileDuplicate}
           onOpenChange={(open) => {
             if (!open) statusAction.cancelReview();
@@ -814,11 +815,15 @@ export function TicketBoard({
                               }
                             </p>
                           )}
-                        {total !== null && items.length < total && (
+                        {column.hasNextPage && (
                           <Pager
-                            more={Math.min(BOARD_PAGE, total - items.length)}
+                            more={
+                              total !== null && total > items.length
+                                ? Math.min(BOARD_PAGE, total - items.length)
+                                : undefined
+                            }
                             noun={status}
-                            loading={loading}
+                            loading={column.paging}
                             onMore={() => {
                               arriving.current = {
                                 status,

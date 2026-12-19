@@ -495,7 +495,7 @@ const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
     updated_at: ticketSchema.shape.updated_at,
     tags: ticketSchema.shape.tags,
-    local_number: ticketSchema.shape.local_number,
+    local_number: z.number().int().positive(),
     latest_update: latestUpdateSchema.nullable(),
     first_unresolved: ticketSchema.shape.prerequisites.element.nullable(),
     publication_pending: z.boolean(),
@@ -508,7 +508,7 @@ const ticketRowSchema = lazySchema(() =>
         number: z.string(),
         display: z.string(),
         ownership: z.enum(["external", "local"]),
-        place_label: z.string().optional(),
+        place_label: z.string(),
         provider_icon_svg: z.string().nullable().optional(),
         unavailable: z.boolean(),
         status_choices: z.array(statusSchema),

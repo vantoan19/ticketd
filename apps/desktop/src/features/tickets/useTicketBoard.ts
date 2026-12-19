@@ -19,9 +19,9 @@ import {
   type TicketStatus,
 } from "@/lib/statuses";
 import {
+  fillRead,
   skip,
   updatePagedRead,
-  updateRead,
   usePagedRead,
   usePrime,
   useRead,
@@ -42,6 +42,8 @@ export type BoardColumn = {
   status: TicketStatus;
   tickets: BrowseTicket[];
   total: number | null;
+  hasNextPage: boolean;
+  paging: boolean;
   loading: boolean;
   error: string;
   current: boolean;
@@ -60,6 +62,8 @@ type ColumnHookResult = {
   tickets: BrowseTicket[];
   pageCount: number;
   total: number | null;
+  hasNextPage: boolean;
+  paging: boolean;
   loading: boolean;
   initialSettled: boolean;
   error: string;
@@ -73,9 +77,22 @@ type ColumnHookResult = {
 
 type PendingPlacement = {
   ticket: BrowseTicket;
-  status: TicketStatus;
+  status: TicketStatus | null;
   at?: number;
   atSignature: string;
+};
+
+type MoveCounts = {
+  key: string;
+  counts: StatusCounts | undefined;
+  pending: number;
+};
+
+type CountMove = {
+  snapshot: MoveCounts;
+  from: TicketStatus | undefined;
+  finish: () => void;
+  finished: boolean;
 };
 
 const EMPTY_PATCHES: ReadonlyMap<string, PendingPlacement> = new Map();
@@ -198,7 +215,6 @@ function useBoardColumnRead(
     desiredLimit > 0 &&
     cardsState.value !== undefined &&
     loadedTickets.length < desiredLimit &&
-    (countTotal === null || loadedTickets.length < countTotal) &&
     cardsState.more &&
     cardsState.failure === null;
 
@@ -258,9 +274,7 @@ function useBoardColumnRead(
       cardsState.loadingMore ||
       cardsState.status !== "ready" ||
       !cardsState.more ||
-      cardsState.failure !== null ||
-      countTotal === null ||
-      loadedTickets.length >= countTotal
+      cardsState.failure !== null
     )
       return Promise.resolve();
     return new Promise<void>((resolve) => {
@@ -271,14 +285,7 @@ function useBoardColumnRead(
       });
       cardsState.showMore();
     });
-  }, [
-    skipped,
-    active,
-    cardsState,
-    countTotal,
-    loadedTickets.length,
-    pageCount,
-  ]);
+  }, [skipped, active, cardsState, pageCount]);
 
   if (skipped) {
     return {
@@ -287,6 +294,8 @@ function useBoardColumnRead(
       tickets: EMPTY_TICKETS,
       pageCount: 0,
       total: 0,
+      hasNextPage: false,
+      paging: false,
       loading: false,
       initialSettled: true,
       error: "",
@@ -303,10 +312,7 @@ function useBoardColumnRead(
   const incompleteLimit =
     desiredLimit > 0 &&
     loadedTickets.length < desiredLimit &&
-    (hydratingLimit ||
-      (cardsState.failedMore &&
-        countTotal !== null &&
-        loadedTickets.length < countTotal));
+    (hydratingLimit || cardsState.failedMore);
   const loading =
     active &&
     !failure &&
@@ -329,6 +335,10 @@ function useBoardColumnRead(
     tickets: loadedTickets,
     pageCount,
     total,
+    hasNextPage:
+      cardsState.more &&
+      (cardsState.failure === null || cardsState.loadingMore),
+    paging: cardsState.loadingMore,
     loading,
     initialSettled:
       (cardsState.status === "ready" &&
@@ -379,6 +389,8 @@ function applyColumnPatches(
       status: column.status,
       tickets: column.tickets,
       total: column.total,
+      hasNextPage: column.hasNextPage,
+      paging: column.paging,
       loading: column.loading,
       error: column.error,
       current: column.current,
@@ -386,39 +398,19 @@ function applyColumnPatches(
     }));
   }
 
-  const inTargetBeforePatch = new Set<string>();
-  for (const [, patch] of activePatches) {
-    const existsInTarget = baseColumns
-      .find((col) => col.status === patch.status)
-      ?.tickets.some((item) => item.id === patch.ticket.id);
-    if (existsInTarget) inTargetBeforePatch.add(patch.ticket.id);
-  }
+  const result = baseColumns.map((column) => ({
+    status: column.status,
+    tickets: column.tickets.filter((item) => !activePatches.has(item.id)),
+    total: column.total,
+    hasNextPage: column.hasNextPage,
+    paging: column.paging,
+    loading: column.loading,
+    error: column.error,
+    current: column.current,
+    failed: column.failed,
+  }));
 
-  const result = baseColumns.map((column) => {
-    let total = column.total;
-    const kept: BrowseTicket[] = [];
-    for (const item of column.tickets) {
-      const patch = activePatches.get(item.id);
-      if (!patch) {
-        kept.push(item);
-        continue;
-      }
-      if (patch.status !== column.status && total !== null) {
-        total = Math.max(0, total - 1);
-      }
-    }
-    return {
-      status: column.status,
-      tickets: kept,
-      total,
-      loading: column.loading,
-      error: column.error,
-      current: column.current,
-      failed: column.failed,
-    };
-  });
-
-  for (const [, patch] of activePatches) {
+  for (const patch of activePatches.values()) {
     const target = result.find((column) => column.status === patch.status);
     if (!target) continue;
     const slot = patch.at ?? slotOf(target.tickets, patch.ticket);
@@ -427,9 +419,6 @@ function applyColumnPatches(
       patch.ticket,
       ...target.tickets.slice(slot),
     ];
-    if (!inTargetBeforePatch.has(patch.ticket.id) && target.total !== null) {
-      target.total += 1;
-    }
   }
 
   return result;
@@ -535,10 +524,55 @@ export function useTicketBoard(
     [rawColumns, patches, baseSignature],
   );
 
-  const latestRef = useRef({ rawColumns, displayed, baseSignature, patches });
+  const counts = countsState.status === "ready" ? countsState.value : undefined;
+  const latestRef = useRef({
+    rawColumns,
+    displayed,
+    baseSignature,
+    patches,
+    counts,
+  });
   useLayoutEffect(() => {
-    latestRef.current = { rawColumns, displayed, baseSignature, patches };
-  }, [rawColumns, displayed, baseSignature, patches]);
+    latestRef.current = {
+      rawColumns,
+      displayed,
+      baseSignature,
+      patches,
+      counts,
+    };
+  }, [rawColumns, displayed, baseSignature, patches, counts]);
+
+  const moves = useRef(new Map<string, MoveCounts>());
+  const beginMove = useCallback(
+    (ticket: BrowseTicket): CountMove => {
+      let snapshot = moves.current.get(key);
+      if (!snapshot) {
+        snapshot = { key, counts: latestRef.current.counts, pending: 0 };
+        moves.current.set(key, snapshot);
+      }
+      snapshot.pending += 1;
+      const current = snapshot;
+      const from = latestRef.current.rawColumns.find(
+        (column) =>
+          !column.skipped &&
+          column.status === ticket.status &&
+          column.tickets.some((item) => item.id === ticket.id),
+      )?.status;
+      const move = {
+        snapshot: current,
+        from,
+        finished: false,
+        finish() {
+          if (move.finished) return;
+          move.finished = true;
+          current.pending -= 1;
+          if (current.pending === 0) moves.current.delete(key);
+        },
+      };
+      return move;
+    },
+    [key],
+  );
 
   const refresh = useCallback(async () => {
     if (!active) return;
@@ -582,7 +616,12 @@ export function useTicketBoard(
 
   const matches = useCallback(
     async (ticket: Ticket): Promise<boolean> => {
-      if (requestFilter.status && requestFilter.status !== ticket.status)
+      if (
+        ticket.trashed ||
+        (requestFilter.status && requestFilter.status !== ticket.status) ||
+        (requestFilter.availability &&
+          requestFilter.availability !== ticket.availability)
+      )
         return false;
       // Ask the core with the same filters. A newly moved card can be beyond the loaded prefix.
       for (let offset = 0; ; offset += PAGE_SIZE) {
@@ -601,27 +640,36 @@ export function useTicketBoard(
   );
 
   const confirmTicket = useCallback(
-    (ticket: Ticket) => {
+    (ticket: Ticket, move?: CountMove) => {
       patchGeneration.current += 1;
       setFreshTracker((current) => {
         const ids = new Set(current.ids);
         ids.add(ticket.id);
         return { ...current, ids, fresh: NO_FRESH };
       });
-      const targetStatus = ticket.trashed
-        ? null
-        : (ticket.status as TicketStatus);
+      const targetStatus =
+        ticket.trashed ||
+        (requestFilter.availability &&
+          requestFilter.availability !== ticket.availability)
+          ? null
+          : (ticket.status as TicketStatus);
       const existingAt = latestRef.current.patches.get(ticket.id)?.at;
+      const columns = latestRef.current.rawColumns;
+      const wasOnBoard =
+        (move?.snapshot.key === key && move.from !== undefined) ||
+        columns.some(
+          (column) =>
+            !column.skipped &&
+            column.tickets.some((item) => item.id === ticket.id),
+        );
       const fills: Fill[] = [];
-      let departed: TicketStatus | undefined;
-      let arrived: TicketStatus | undefined;
-      for (const col of latestRef.current.rawColumns) {
+
+      for (const col of columns) {
         if (col.skipped) continue;
         const colArgs = { status: col.status, filter: requestFilter };
         const inCol = col.tickets.some((item) => item.id === ticket.id);
         if (col.status !== targetStatus) {
           if (!inCol) continue;
-          if (col.current) departed = col.status;
           fills.push(
             updatePagedRead(boardColumnCardsRead, colArgs, (page) => {
               const rows = page.rows.filter((item) => item.id !== ticket.id);
@@ -642,8 +690,7 @@ export function useTicketBoard(
               return changed ? { ...page, rows } : page;
             }),
           );
-        } else {
-          arrived = col.status;
+        } else if (wasOnBoard) {
           const insertAt = existingAt ?? slotOf(col.tickets, ticket);
           let remaining = insertAt;
           let inserted = false;
@@ -668,26 +715,33 @@ export function useTicketBoard(
           );
         }
       }
-      // Readiness can change for other tickets after a move. Let the grouped
-      // refresh determine membership when the Board filters on it.
-      if (departed && !requestFilter.availability) {
+      // A count started while the move was saving may already include it.
+      // Reconcile against the pre-write counts, even if a follow-up read fails.
+      const snapshot = move?.finished ? undefined : move?.snapshot;
+      const departed = move?.from;
+      move?.finish();
+      if (
+        snapshot?.key === key &&
+        snapshot.counts &&
+        departed &&
+        departed !== targetStatus &&
+        !requestFilter.availability
+      ) {
         const from = statusCountKey[departed];
-        const to = arrived && statusCountKey[arrived];
-        fills.push(
-          updateRead(statusCountsRead, requestFilter, (counts) => {
-            if (counts[from] === 0) return counts;
-            const next = {
-              ...counts,
-              [from]: counts[from] - 1,
-              total: counts.total - 1,
-            };
-            if (to) {
-              next[to] += 1;
-              next.total += 1;
-            }
-            return next;
-          }),
-        );
+        if (snapshot.counts[from] > 0) {
+          const next = {
+            ...snapshot.counts,
+            [from]: snapshot.counts[from] - 1,
+          };
+          if (
+            targetStatus &&
+            (!requestFilter.status || requestFilter.status === targetStatus)
+          )
+            next[statusCountKey[targetStatus]] += 1;
+          else next.total -= 1;
+          snapshot.counts = next;
+          fills.push(fillRead(statusCountsRead, requestFilter, next));
+        }
       }
       if (fills.length > 0) prime({ fills });
       setPatchState((current) => {
@@ -724,7 +778,12 @@ export function useTicketBoard(
             : new Map<string, PendingPlacement>();
         base.set(ticket.id, {
           ticket,
-          status: ticket.status as TicketStatus,
+          status:
+            requestFilter.availability &&
+            (ticket.status !== "Todo" ||
+              requestFilter.availability !== ticket.availability)
+              ? null
+              : (ticket.status as TicketStatus),
           ...(at !== undefined && { at }),
           atSignature,
         });
@@ -732,7 +791,7 @@ export function useTicketBoard(
       });
       return from;
     },
-    [key],
+    [key, requestFilter.availability],
   );
 
   return {
@@ -744,6 +803,7 @@ export function useTicketBoard(
     loadMore,
     matches,
     confirmTicket,
+    beginMove,
     placeTicket,
     key,
   };

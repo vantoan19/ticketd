@@ -7,6 +7,7 @@ import {
 import { getGithubRepositories } from "@/lib/api/github";
 import { sourcesClient } from "@/lib/api/sources";
 import type { TicketStatus } from "@/lib/statuses";
+import { progressSummary } from "./ticket-row";
 import { pagedRead, read } from "@/lib/workspace-reads";
 
 export const PAGE_SIZE = 50;
@@ -151,19 +152,17 @@ export const sourceHealthRead = read({
 });
 
 /**
- * Use the returned Ticket for immediate row changes. The next list read
- * refreshes progress, which has different eligibility from the full Ticket's
- * latest Activity. A legacy full row can keep its summary when the IDs agree.
+ * Use the returned Ticket's eligible progress when available. Write results
+ * without a summary can retain the existing brief when its Activity ID agrees.
  */
 export function mergeTicketPreservingSummary(
   existing: BrowseTicket,
   updated: Ticket,
 ): Ticket {
-  const summary =
-    "body" in existing ? existing.progress_summary : existing.latest_update;
+  if (progressSummary(updated) !== undefined) return updated;
+  const summary = progressSummary(existing);
   return summary !== undefined &&
-    (!("body" in existing) ||
-      summary?.activity_id === updated.latest_update?.activity_id)
+    summary?.activity_id === updated.latest_update?.activity_id
     ? { ...updated, progress_summary: summary }
     : updated;
 }

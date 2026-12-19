@@ -515,7 +515,7 @@ pub(super) fn clear_discovery_matches(
     Ok(())
 }
 
-fn select_connection<'a>(
+pub(super) fn select_connection<'a>(
     sources: &'a [ConfiguredSource],
     affinity: Option<&str>,
     provider: &str,

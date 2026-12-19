@@ -77,6 +77,7 @@ export function Duplicates({
   returnFocus,
   onDone,
   onCancel,
+  onApplyStart,
   onApplyFailure,
   startSeparate = false,
   initialCanonical = "",
@@ -100,6 +101,7 @@ export function Duplicates({
   /** Called when Cancel discards the review (Escape keeps it). */
   onCancel?: () => void;
   /** Reconcile a possibly committed write without treating it as confirmed success. */
+  onApplyStart?: () => () => void;
   onApplyFailure?: () => Promise<void>;
 }) {
   const canonicalInput = useRef<HTMLInputElement>(null);
@@ -252,6 +254,7 @@ export function Duplicates({
     setPending(true);
     setApplying(true);
     setError(null);
+    const finishApply = onApplyStart?.();
     try {
       const decisions: DependencyDecision[] = preview.edges.map(
         (edge, index) => ({ edge, choice: choices[index] as Choice }),
@@ -295,6 +298,7 @@ export function Duplicates({
         // Keep the write's error and request identity when its saved state cannot be read.
       }
     } finally {
+      finishApply?.();
       setPending(false);
       setApplying(false);
     }

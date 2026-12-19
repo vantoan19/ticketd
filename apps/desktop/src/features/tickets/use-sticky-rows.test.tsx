@@ -2,6 +2,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { BrowseTicket, Ticket } from "@/lib/api/client";
+import { compactFixture } from "@/test/ticket-row-fixtures";
 import { progressSummary } from "./ticket-row";
 import { useStickyRows } from "./use-sticky-rows";
 
@@ -32,7 +33,7 @@ const ticket = (
   }) as unknown as Ticket;
 
 type Props = {
-  tickets: Ticket[];
+  tickets: BrowseTicket[];
   /** The copies of Tickets known besides the list's. */
   record: Ticket | undefined;
   scopeKey: string;
@@ -257,3 +258,54 @@ it("pointing at a row re-renders nothing, and the row under the pointer holds it
   )!;
   expect(view.result.current.status(shown)).toBe("In progress");
 });
+
+it.each(["new progress", "removed progress", "work start"] as const)(
+  "a held compact row shows the current eligible progress after %s",
+  (change) => {
+    const original = {
+      activity_id: "result",
+      brief: { text: "Previous result", truncated: false },
+      reported_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      editing_agent: null,
+      supporting_document_id: null,
+    };
+    const compact = compactFixture({ ...listed, local_number: 1 }, original);
+    const hook = mount({
+      tickets: [compact, other],
+      record: undefined,
+      scopeKey: "a",
+    });
+
+    const summary =
+      change === "new progress"
+        ? {
+            ...original,
+            activity_id: "new-result",
+            brief: { text: "New result", truncated: false },
+          }
+        : change === "removed progress"
+          ? null
+          : original;
+    const raw =
+      change === "work start"
+        ? { ...original, activity_id: "work-start" }
+        : summary;
+    hook.rerender({
+      tickets: [other],
+      record: {
+        ...listed,
+        status: "Done",
+        updated_at: "2026-01-02T00:00:00Z",
+        latest_update: raw,
+        progress_summary: summary,
+      },
+      scopeKey: "a",
+    });
+    const held = hook.result.current.tickets.find(
+      (item) => item.id === listed.id,
+    );
+    expect(held?.status).toBe("Done");
+    expect(held && progressSummary(held)).toEqual(summary);
+  },
+);

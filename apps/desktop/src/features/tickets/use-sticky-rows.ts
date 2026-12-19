@@ -16,8 +16,8 @@ const time = (ticket: BrowseTicket) => {
  * returned), when it is strictly newer than the list's copy (compared as
  * times), and otherwise the list's copy. On a tie the list's copy wins: tags
  * and availability do not move `updated_at`, and a cached copy of a Ticket
- * nobody views may never have been read again. The summary of its latest update, which only the
- * list carries, stays while it still names the Ticket's latest update.
+ * nobody views may never have been read again. A full read includes the current
+ * eligible progress, including when a work start is the latest Activity.
  *
  * `watching` is the open Ticket when its row is held and dropped: the one
  * reference whose changes the list has to follow to keep that row current.

@@ -18,11 +18,13 @@ const read = vi.hoisted(() => ({
   countFilters: [] as FindFilter[],
   failCounts: false,
   pendingCount: null as Promise<void> | null,
+  pendingCards: null as Promise<void> | null,
   pending: null as (() => Promise<void>) | null,
 }));
 vi.mock("@/lib/api/client", () => ({
   client: {
     findTicketRows: async (filter: FindFilter) => {
+      if (read.pendingCards) await read.pendingCards;
       if (read.pending) await read.pending();
       if (read.failNext) throw new Error("read failed");
       return read.tickets.filter(
@@ -76,6 +78,7 @@ beforeEach(() => {
   read.countFilters = [];
   read.failCounts = false;
   read.pendingCount = null;
+  read.pendingCards = null;
   read.pending = null;
 });
 
@@ -308,7 +311,9 @@ it("confirmTicket updates declared column reads and totals directly and survives
   await settled(result);
 
   await act(async () => {
-    result.current.confirmTicket({ ...ticket(1, "Done") });
+    const move = result.current.beginMove(ticket(1));
+    result.current.confirmTicket(ticket(1, "Done"), move);
+    move.finish();
   });
 
   const todoAfterConfirm = result.current.columns.find(
@@ -348,6 +353,7 @@ it("a grouped count sent before a saved move cannot replace confirmed totals", a
     { wrapper: wrap() },
   );
   await waitFor(() => expect(result.current.board.columns[0]?.total).toBe(1));
+  const move = result.current.board.beginMove(ticket(1));
   const stale = deferred<void>();
   read.pendingCount = stale.promise;
   act(() => {
@@ -359,7 +365,8 @@ it("a grouped count sent before a saved move cannot replace confirmed totals", a
   read.failCounts = true;
   await act(async () => {
     const wrote = result.current.wrote();
-    result.current.board.confirmTicket(read.tickets[0]!);
+    result.current.board.confirmTicket(read.tickets[0]!, move);
+    move.finish();
     await wrote;
   });
   await waitFor(() =>
@@ -381,6 +388,44 @@ it("a grouped count sent before a saved move cannot replace confirmed totals", a
     true,
   );
   expect(totals()).toEqual([0, 0, 0, 2, 0, 0]);
+});
+
+it("a grouped refresh that observes the move does not apply it again on confirmation", async () => {
+  const moving = ticket(1, "Todo");
+  const moved = { ...moving, status: "Done" };
+  read.tickets = [moving, ticket(2, "Todo"), ticket(3, "Done")];
+  const { result } = renderHook(
+    () => ({ board: useTicketBoard(filter, true), wrote: useWrote() }),
+    { wrapper: wrap() },
+  );
+  const totals = () =>
+    result.current.board.columns.map((column) => column.total);
+  await waitFor(() => expect(totals()).toEqual([2, 0, 0, 1, 0, 0]));
+  const move = result.current.board.beginMove(moving);
+  act(() => result.current.board.placeTicket(moved));
+
+  const cardReads = deferred<void>();
+  const overlappingCount = deferred<void>();
+  read.pendingCards = cardReads.promise;
+  read.pendingCount = overlappingCount.promise;
+  read.tickets = [moved, ticket(2, "Todo"), ticket(3, "Done")];
+  act(() => void result.current.board.refresh());
+  await waitFor(() => expect(read.countFilters).toHaveLength(2));
+  await act(async () => overlappingCount.resolve());
+  read.pendingCards = null;
+  read.failCounts = true;
+  await act(async () => {
+    const wrote = result.current.wrote();
+    result.current.board.confirmTicket(moved, move);
+    move.finish();
+    await wrote;
+  });
+  expect(totals()).toEqual([1, 0, 0, 2, 0, 0]);
+  await act(async () => cardReads.resolve());
+  expect(totals()).toEqual([1, 0, 0, 2, 0, 0]);
+  read.failCounts = false;
+  await act(async () => result.current.board.retryFailed());
+  expect(totals()).toEqual([1, 0, 0, 2, 0, 0]);
 });
 
 it("late grouped totals cannot replace the current filter or a replacement Workspace", async () => {

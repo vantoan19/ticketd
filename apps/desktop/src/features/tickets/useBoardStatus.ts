@@ -8,6 +8,8 @@ import { ticketStatuses } from "@/lib/statuses";
 import type { useTicketBoard } from "./useTicketBoard";
 import { ticketStatusChoices } from "./ticket-source";
 
+type CountMove = ReturnType<ReturnType<typeof useTicketBoard>["beginMove"]>;
+
 type Attempt = { ticket: Ticket; status: string; id: string };
 type Intent = { ticket: BrowseTicket; status: string };
 type Review = { ticket: Ticket; status: string };
@@ -49,6 +51,7 @@ export function useBoardStatus(workspace: {
   if (notice.scope !== workspace.board.key)
     setNotice({ scope: workspace.board.key, message: "" });
   const [review, setReview] = useState<Review | null>(null);
+  const duplicateCountMove = useRef<CountMove | undefined>(undefined);
   const returnFocus = useRef<HTMLElement | null>(null);
 
   function clearNotice() {
@@ -117,12 +120,13 @@ export function useBoardStatus(workspace: {
   async function reconcile(
     reference: string,
     written: boolean | { landed: (read: Ticket) => boolean },
+    countMove?: CountMove,
   ) {
     // Successful request replays contain historical results, so only a new read is current.
     const current = await client.showTicket(reference);
     if (written === true || (written && written.landed(current))) {
       const reported = latest.current.changed(current);
-      latest.current.board.confirmTicket(current);
+      latest.current.board.confirmTicket(current, countMove);
       await reported;
     } else {
       latest.current.patchTicket(current);
@@ -142,8 +146,9 @@ export function useBoardStatus(workspace: {
     wrote: boolean,
     previous?: string,
     target?: string,
+    countMove?: CountMove,
   ) {
-    const current = await reconcile(reference, wrote);
+    const current = await reconcile(reference, wrote, countMove);
     const replaced = target !== undefined && current.status !== target;
     for (;;) {
       const board = latest.current.board;
@@ -176,13 +181,20 @@ export function useBoardStatus(workspace: {
     clearNotice();
     attempts.current.set(reference, attempt);
     const move = from ?? moveAtOnce(attempt.ticket, attempt.status);
+    const countMove = latest.current.board.beginMove(attempt.ticket);
     try {
       await client.changeTicket(
         reference,
         { status: attempt.status, expected_status: attempt.ticket.status },
         attempt.id,
       );
-      await saved(reference, true, attempt.ticket.status, attempt.status);
+      await saved(
+        reference,
+        true,
+        attempt.ticket.status,
+        attempt.status,
+        countMove,
+      );
       attempts.current.delete(reference);
       return true;
     } catch (reason) {
@@ -190,9 +202,13 @@ export function useBoardStatus(workspace: {
         "Its saved status couldn't be checked. Retry to check again.";
       try {
         // The reply may have been lost after the core committed the move.
-        const current = await reconcile(reference, {
-          landed: (read) => read.status === attempt.status,
-        });
+        const current = await reconcile(
+          reference,
+          {
+            landed: (read) => read.status === attempt.status,
+          },
+          countMove,
+        );
         putBack(current, move);
         placement =
           current.status === attempt.ticket.status
@@ -214,6 +230,7 @@ export function useBoardStatus(workspace: {
       }));
       return false;
     } finally {
+      countMove.finish();
       trackMove(reference, null);
       lock(reference, false);
       restoreFocus(reference);
@@ -314,13 +331,36 @@ export function useBoardStatus(workspace: {
       setReview(null);
       void submit({ ticket, status, id: crypto.randomUUID() }, null);
     },
+    beginDuplicate() {
+      const move = review
+        ? latest.current.board.beginMove(review.ticket)
+        : undefined;
+      duplicateCountMove.current = move;
+      return () => {
+        move?.finish();
+        if (duplicateCountMove.current === move)
+          duplicateCountMove.current = undefined;
+      };
+    },
     completeDuplicate: () =>
-      review ? saved(review.ticket.reference, true) : Promise.resolve(),
+      review
+        ? saved(
+            review.ticket.reference,
+            true,
+            undefined,
+            undefined,
+            duplicateCountMove.current,
+          )
+        : Promise.resolve(),
     reconcileDuplicate: async () => {
       if (review)
-        await reconcile(review.ticket.reference, {
-          landed: (read) => read.status === review.status,
-        });
+        await reconcile(
+          review.ticket.reference,
+          {
+            landed: (read) => read.status === review.status,
+          },
+          duplicateCountMove.current,
+        );
     },
     retry(reference: string) {
       if (busy.current.has(reference)) return;

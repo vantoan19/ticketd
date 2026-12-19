@@ -19,6 +19,7 @@ test("reads a page of list rows without bodies", async () => {
   };
   const row = {
     id: "1",
+    local_number: 1,
     reference: "T-KQ1",
     title: "Work",
     status: "Todo",
@@ -40,6 +41,7 @@ test("reads a page of list rows without bodies", async () => {
       provider: "github",
       provider_name: "GitHub",
       place: "owner/repo",
+      place_label: "owner / repo",
       number: "#98",
       display: "owner/repo#98",
       ownership: "external",
@@ -62,4 +64,10 @@ test("reads a page of list rows without bodies", async () => {
   bridge.invoke.mockResolvedValueOnce([row]);
   await expect(client.findTicketRows(filter)).resolves.toEqual([row]);
   expect(bridge.invoke).toHaveBeenCalledWith("find_ticket_rows", { filter });
+  bridge.invoke.mockResolvedValueOnce([{ ...row, local_number: undefined }]);
+  await expect(client.findTicketRows(filter)).rejects.toThrow(/local_number/);
+  bridge.invoke.mockResolvedValueOnce([
+    { ...row, source: { ...row.source, place_label: undefined } },
+  ]);
+  await expect(client.findTicketRows(filter)).rejects.toThrow(/place_label/);
 });
