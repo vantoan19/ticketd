@@ -13,10 +13,14 @@ import { inboxClient, type Entry } from "@/lib/api/inbox";
 import {
   unavailableChatClient,
   useChatClient,
+  type AttentionChats,
   type ChatClient,
   type ChatSummary,
 } from "@/features/chats/client";
-import { useChatFeature } from "@/features/chats/use-chats";
+import {
+  ChatSummaryListContext,
+  useChatFeature,
+} from "@/features/chats/use-chats";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useNow } from "@/lib/use-now";
 import {
@@ -37,9 +41,10 @@ type TicketRead = {
 
 type ChatRead = {
   waitingChats: ChatSummary[];
-  chats: ChatSummary[];
+  summaries: AttentionChats | null;
   loading: boolean;
   error: FailureDescription | null;
+  listError: FailureDescription | null;
 };
 
 type InboxRead = Omit<Attention, "needsCount" | "reload">;
@@ -65,9 +70,10 @@ const emptyTicketRead: TicketRead = {
 
 const emptyChatRead: ChatRead = {
   waitingChats: [],
-  chats: [],
+  summaries: null,
   loading: true,
   error: null,
+  listError: null,
 };
 
 function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
@@ -78,7 +84,7 @@ function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
     reminders: ticket.reminders,
     latestStatusChanges: ticket.latestStatusChanges,
     waitingChats: chat.waitingChats,
-    chats: chat.chats,
+    chats: chat.summaries?.active ?? [],
     loading: ticket.loading || chat.loading,
     error: ticket.error ?? chat.error,
   };
@@ -143,15 +149,33 @@ async function readTicket(
 async function readChat(scope: AttentionScope): Promise<ChatRead> {
   // An Inbox mounted on its own has no Chat client.
   // The Chat overview counts active and archived Chats, never Trash.
-  const { active, archived } =
+  const summaries =
     scope.chats === unavailableChatClient
       ? { active: [], archived: [] }
       : await scope.chats.listAttentionChats();
   return {
-    waitingChats: waitingChats([...active, ...archived]),
-    chats: active,
+    waitingChats: waitingChats([...summaries.active, ...summaries.archived]),
+    summaries,
     loading: false,
     error: null,
+    listError: null,
+  };
+}
+
+function failedTicket(previous: TicketRead, reason: unknown): TicketRead {
+  return {
+    ...previous,
+    loading: false,
+    error: describeFailure(reason, "load the Inbox"),
+  };
+}
+
+function failedChat(previous: ChatRead, reason: unknown): ChatRead {
+  return {
+    ...previous,
+    loading: false,
+    error: describeFailure(reason, "load waiting Chats"),
+    listError: describeFailure(reason, "load Chats"),
   };
 }
 
@@ -159,22 +183,19 @@ async function readChat(scope: AttentionScope): Promise<ChatRead> {
  * Tracks one async read scoped to `scope`, resetting synchronously when `scope`
  * changes and dropping stale or abandoned completions.
  */
-function useScopedRead<
-  TScope,
-  TRead extends { loading: boolean; error: FailureDescription | null },
->({
+function useScopedRead<TScope, TRead>({
   scope,
   empty,
   trigger,
   read,
-  errorAction,
+  failed,
   rethrowError = false,
 }: {
   scope: TScope;
   empty: TRead;
   trigger: string;
   read: (scope: TScope, canCommit: () => boolean) => Promise<TRead>;
-  errorAction: string;
+  failed: (previous: TRead, reason: unknown) => TRead;
   rethrowError?: boolean;
 }) {
   const [snapshot, setSnapshot] = useState<ScopedSnapshot<
@@ -220,14 +241,10 @@ function useScopedRead<
         publish(next);
         return next;
       } catch (reason) {
-        const failed = {
-          ...previous(),
-          loading: false,
-          error: describeFailure(reason, errorAction),
-        };
-        publish(failed);
+        const next = failed(previous(), reason);
+        publish(next);
         if (rethrowError) throw reason;
-        return failed;
+        return next;
       }
     }
 
@@ -236,7 +253,7 @@ function useScopedRead<
     return () => {
       active = false;
     };
-  }, [scope, empty, trigger, read, errorAction, rethrowError]);
+  }, [scope, empty, trigger, read, failed, rethrowError]);
 
   return {
     state,
@@ -245,7 +262,7 @@ function useScopedRead<
   };
 }
 
-/** One shared projection for the list and sidebar; all inputs remain host-owned. */
+/** Shares fresh Chat summaries with Chats and projects attention for Inbox and its badge. */
 export function InboxAttentionProvider({
   children,
   revision = 0,
@@ -258,18 +275,19 @@ export function InboxAttentionProvider({
   const chats = useChatClient();
   const now = useNow();
   const [attempt, setAttempt] = useState(0);
+  const [chatAttempt, setChatAttempt] = useState(0);
   const scope = useMemo(
     () => ({ chats, workspaceGeneration }),
     [chats, workspaceGeneration],
   );
   const ticketTrigger = `${change}:${revision}:${attempt}`;
-  const chatTrigger = `${ticketTrigger}:${chatRevision}`;
+  const chatTrigger = `${ticketTrigger}:${chatRevision}:${chatAttempt}`;
   const ticketRead = useScopedRead({
     scope,
     empty: emptyTicketRead,
     trigger: ticketTrigger,
     read: readTicket,
-    errorAction: "load the Inbox",
+    failed: failedTicket,
     rethrowError: true,
   });
   const chatRead = useScopedRead({
@@ -277,9 +295,18 @@ export function InboxAttentionProvider({
     empty: emptyChatRead,
     trigger: chatTrigger,
     read: readChat,
-    errorAction: "load waiting Chats",
+    failed: failedChat,
   });
   const state = combineInboxRead(ticketRead.state, chatRead.state);
+  const { summaries, listError } = chatRead.state;
+  const chatList = useMemo(
+    () => ({
+      summaries,
+      error: listError,
+      retry: () => setChatAttempt((value) => value + 1),
+    }),
+    [summaries, listError],
+  );
 
   const needsCount =
     state.waitingChats.length +
@@ -331,7 +358,9 @@ export function InboxAttentionProvider({
         },
       }}
     >
-      {children}
+      <ChatSummaryListContext value={chatList}>
+        {children}
+      </ChatSummaryListContext>
     </InboxAttentionContext>
   );
 }

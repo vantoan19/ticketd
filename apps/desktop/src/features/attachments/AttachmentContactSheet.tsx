@@ -265,7 +265,7 @@ function ContactSheetTiles({
               <ContactSheetTile
                 row={row}
                 available={
-                  availability.known &&
+                  availability.knownFor(row.attachment.id) &&
                   state !== "not_downloaded" &&
                   state !== "downloading"
                 }

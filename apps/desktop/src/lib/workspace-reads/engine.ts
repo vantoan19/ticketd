@@ -69,7 +69,10 @@ export type Reads = {
   prime(returned: Returned): void;
 };
 
-export function createReads(signal: ChangeSignal, moved: () => void): Reads {
+export function createReads(
+  signal: ChangeSignal,
+  moved: (replaced?: boolean) => void,
+): Reads {
   const client = new QueryClient({
     defaultOptions: {
       queries: {
@@ -348,7 +351,7 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
       // Resetting drops every value (and the late answer of a call in flight)
       // and reads again what is visible.
       const settled = client.resetQueries();
-      moved();
+      moved(true);
       await settled.catch(() => {});
     },
   };
