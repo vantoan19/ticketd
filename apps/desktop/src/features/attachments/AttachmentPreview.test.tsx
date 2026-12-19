@@ -49,12 +49,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(view: ReactElement, options?: RenderOptions) {
+function render(
+  view: ReactElement,
+  options?: RenderOptions & { storage?: "controlled" },
+) {
+  const { storage, ...renderOptions } = options ?? {};
   const serve = vi.mocked(invoke).getMockImplementation();
-  vi.mocked(invoke).mockImplementation(async (command, args, options) =>
-    command === "attachment_tags" ? [] : serve?.(command, args, options),
-  );
-  return renderView(view, { wrapper: TestReads, ...options });
+  vi.mocked(invoke).mockImplementation(async (command, args, options) => {
+    if (command === "attachment_tags") return [];
+    if (command === "attachment_availability" && storage !== "controlled")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
+    return serve?.(command, args, options);
+  });
+  return renderView(view, { wrapper: TestReads, ...renderOptions });
 }
 
 test.each([false, true])(
@@ -3199,6 +3210,7 @@ test("a report is not read until the storage has said it is on this computer", a
   });
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+    { storage: "controlled" },
   );
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith(
@@ -3245,7 +3257,7 @@ test("a preview that recovers after a download drops its old read error", async 
       />
     </WorkspaceChangeProvider>
   );
-  const { rerender } = render(viewer(0));
+  const { rerender } = render(viewer(0), { storage: "controlled" });
   await screen.findByText("Couldn't load the preview");
   availability = "downloaded";
   rerender(viewer(1));
@@ -3281,7 +3293,7 @@ test("a successful preview read preserves a newer Open failure", async () => {
       />
     </WorkspaceChangeProvider>
   );
-  const { rerender } = render(viewer(0));
+  const { rerender } = render(viewer(0), { storage: "controlled" });
   await screen.findByRole("heading", { name: "Downloading…" });
   await act(async () => {});
   availability = "downloaded";
