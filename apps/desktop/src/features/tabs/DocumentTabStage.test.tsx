@@ -636,6 +636,17 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     );
     expect(readerBar).toBeTruthy();
     expect(docRow.getAttribute("aria-current")).toBe("true");
+    const docReaderBar = document.querySelector<HTMLElement>(
+      "[data-document-reader-bar]",
+    )!;
+    expect(
+      docReaderBar.querySelector(".document-reader-bar-title")?.textContent,
+    ).toBe("Document");
+    expect(
+      within(docReaderBar)
+        .getByRole("button", { name: "Document actions" })
+        .getAttribute("data-size"),
+    ).toBe("icon-compact");
 
     // Verify NO Open ↗ button exists (Document never takes over as a main object)
     const tabPanel = document.querySelector<HTMLElement>(".tabs-panel")!;
@@ -863,6 +874,16 @@ describe("T-UB775: Edit a Document beside the main object", () => {
 
     // Edit title and body, click Done to save immediately
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const compactToolbar = document.querySelector<HTMLElement>(
+      ".document-compact-toolbar",
+    )!;
+    const compactTitle =
+      document.querySelector<HTMLElement>(".document-title")!;
+    expect(compactToolbar).toBeTruthy();
+    expect(
+      compactToolbar.compareDocumentPosition(compactTitle) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Title"), {
       target: { value: "Updated sign-in checks" },
     });

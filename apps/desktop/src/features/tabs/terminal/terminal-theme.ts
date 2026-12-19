@@ -53,8 +53,13 @@ export function readTerminalTheme(element: Element): ITheme {
   if (foreground) {
     theme.foreground = foreground;
     theme.selectionForeground = foreground;
-    theme.black = foreground;
     theme.brightWhite = foreground;
+  }
+  const black = dark
+    ? readToken(style, "--surface") || background
+    : foreground;
+  if (black) {
+    theme.black = black;
   }
   if (cursor) theme.cursor = cursor;
   if (selectionBackground) theme.selectionBackground = selectionBackground;

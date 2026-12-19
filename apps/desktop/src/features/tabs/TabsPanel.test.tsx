@@ -71,14 +71,18 @@ describe("TabsPanel shell, geometry & interactions", () => {
     const panel = screen.getByRole("complementary", { name: "Tabs" });
     expect(panel.style.getPropertyValue("--tabs-panel-width")).toBe("520px");
     expect(within(panel).getByText("No tabs yet")).toBeTruthy();
+    expect(panel.querySelector('[data-slot="kbd"]')).toBeTruthy();
+    expect(within(panel).getByText("opens a Terminal")).toBeTruthy();
     const addBtn = within(panel).getByRole("button", { name: "New tab" });
     expect(addBtn.hasAttribute("disabled")).toBe(true);
-    expect(
-      within(panel).getByRole("button", { name: "Expand Tabs panel" }),
-    ).toBeTruthy();
+    expect(addBtn.getAttribute("data-size")).toBe("icon-compact");
+    const expandBtn = within(panel).getByRole("button", {
+      name: "Expand Tabs",
+    });
+    expect(expandBtn.getAttribute("data-size")).toBe("icon-compact");
   });
 
-  test("applies v4 preview & length-bucket classes and static close buttons", () => {
+  test("applies v4 preview & length-bucket classes, roving tabIndex, and close buttons", () => {
     render(
       <TabsPanel
         open
@@ -98,9 +102,15 @@ describe("TabsPanel shell, geometry & interactions", () => {
 
     const tablist = screen.getByRole("tablist", { name: "Tabs" });
     const triggers = within(tablist).getAllByRole("tab");
+    const panelBody = screen.getByRole("tabpanel");
     expect(triggers).toHaveLength(3);
     expect(triggers[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(triggers[0]?.tabIndex).toBe(-1);
+    expect(triggers[0]?.getAttribute("aria-controls")).toBe(panelBody.id);
     expect(triggers[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(triggers[1]?.tabIndex).toBe(0);
+    expect(triggers[1]?.getAttribute("aria-controls")).toBe(panelBody.id);
+    expect(triggers[2]?.getAttribute("aria-controls")).toBe(panelBody.id);
 
     const rows = tablist.querySelectorAll(".tabs-tab");
     expect(rows[0]?.classList.contains("tabs-tab-mid")).toBe(false);
@@ -114,13 +124,108 @@ describe("TabsPanel shell, geometry & interactions", () => {
 
     expect(rows[2]?.classList.contains("tabs-tab-long")).toBe(true);
 
+    const inactiveClose = within(tablist).getByRole("button", {
+      name: "Close main.ts",
+    });
+    const activeClose = within(tablist).getByRole("button", {
+      name: "Close route-map.ts",
+    });
+    expect(inactiveClose.tabIndex).toBe(-1);
+    expect(activeClose.tabIndex).toBe(0);
+  });
+
+  test("supports keyboard arrow/Home/End auto-select, Delete close, and omits inapplicable context menu items", async () => {
+    const onSelectTab = vi.fn();
+    const onCloseTab = vi.fn();
+    const onCloseOtherTabs = vi.fn();
+    const onCloseTabsToRight = vi.fn();
+    const { rerender } = render(
+      <TabsPanel
+        open
+        tabs={[shortTab, midTab, longTab]}
+        activeKey={shortTab.key}
+        width={520}
+        canvasWidth={1400}
+        expanded={false}
+        onToggleExpand={() => {}}
+        onSelectTab={onSelectTab}
+        onCloseTab={onCloseTab}
+        onCloseOtherTabs={onCloseOtherTabs}
+        onCloseTabsToRight={onCloseTabsToRight}
+        onResizeWidth={() => {}}
+      >
+        <div>Body</div>
+      </TabsPanel>,
+    );
+
+    const triggers = screen.getAllByRole("tab");
+    triggers[0]!.focus();
+    fireEvent.keyDown(triggers[0]!, { key: "ArrowRight" });
+    expect(onSelectTab).toHaveBeenLastCalledWith(midTab.key);
+    expect(document.activeElement).toBe(triggers[1]);
+
+    fireEvent.keyDown(triggers[1]!, { key: "End" });
+    expect(onSelectTab).toHaveBeenLastCalledWith(longTab.key);
+    expect(document.activeElement).toBe(triggers[2]);
+
+    fireEvent.keyDown(triggers[2]!, { key: "Home" });
+    expect(document.activeElement).toBe(triggers[0]);
+
+    fireEvent.keyDown(triggers[0]!, { key: "Delete" });
+    expect(onCloseTab).toHaveBeenCalledWith(shortTab.key);
+
+    // Right-clicking inactive last tab shows row Context Ring and omits Close tabs to the right
+    fireEvent.contextMenu(triggers[2]!);
+    const lastMenu = await screen.findByRole("menu", {
+      name: "rate-limiter-config.ts actions",
+    });
     expect(
-      within(tablist).getByRole("button", { name: "Close main.ts" }),
+      triggers[2]!.closest(".tabs-tab")?.getAttribute("data-ctx-target"),
+    ).toBe("row");
+    expect(
+      within(lastMenu).getByRole("menuitem", { name: "Close other tabs" }),
     ).toBeTruthy();
     expect(
-      within(tablist).getByRole("button", { name: "Close route-map.ts" }),
+      within(lastMenu).queryByRole("menuitem", {
+        name: "Close tabs to the right",
+      }),
+    ).toBeNull();
+    fireEvent.keyDown(lastMenu, { key: "Escape" });
+
+    // Single tab omits both Close other tabs and Close tabs to the right
+    rerender(
+      <TabsPanel
+        open
+        tabs={[shortTab]}
+        activeKey={shortTab.key}
+        width={520}
+        canvasWidth={1400}
+        expanded={false}
+        onToggleExpand={() => {}}
+        onSelectTab={onSelectTab}
+        onCloseTab={onCloseTab}
+        onCloseOtherTabs={onCloseOtherTabs}
+        onCloseTabsToRight={onCloseTabsToRight}
+        onResizeWidth={() => {}}
+      >
+        <div>Body</div>
+      </TabsPanel>,
+    );
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "main.ts" }));
+    const soloMenu = await screen.findByRole("menu", {
+      name: "main.ts actions",
+    });
+    expect(
+      within(soloMenu).getByRole("menuitem", { name: "Close tab" }),
     ).toBeTruthy();
-    expect(screen.getByRole("tabpanel")).toBeTruthy();
+    expect(
+      within(soloMenu).queryByRole("menuitem", { name: "Close other tabs" }),
+    ).toBeNull();
+    expect(
+      within(soloMenu).queryByRole("menuitem", {
+        name: "Close tabs to the right",
+      }),
+    ).toBeNull();
   });
 
   test("keeps a preview tab on double-click, fast tap (<360ms), Enter key, or context menu Keep", async () => {
@@ -194,10 +299,11 @@ describe("TabsPanel shell, geometry & interactions", () => {
     );
 
     const separator = screen.getByRole("separator", {
-      name: "Resize Tabs panel",
+      name: "Resize Tabs",
     });
     expect(separator.getAttribute("aria-valuemin")).toBe("410");
     expect(separator.getAttribute("aria-valuemax")).toBe("820"); // 1300 - 480
+    expect(separator.getAttribute("aria-valuetext")).toBe("520 pixels");
 
     // Keyboard: ArrowLeft widens by 10, Shift+ArrowLeft widens by 40
     fireEvent.keyDown(separator, { key: "ArrowLeft" });
@@ -216,9 +322,17 @@ describe("TabsPanel shell, geometry & interactions", () => {
 
     // Pointer drag: moving left by 60px widens from 520 to 580
     fireEvent.pointerDown(separator, { clientX: 700, pointerId: 1 });
+    expect(separator.getAttribute("data-dragging")).toBe("true");
+    expect(document.documentElement.classList.contains("tabs-resizing")).toBe(
+      true,
+    );
     fireEvent.pointerMove(window, { clientX: 640, pointerId: 1 });
     expect(onResizeWidth).toHaveBeenLastCalledWith(580);
     fireEvent.pointerUp(window, { clientX: 640, pointerId: 1 });
+    expect(separator.hasAttribute("data-dragging")).toBe(false);
+    expect(document.documentElement.classList.contains("tabs-resizing")).toBe(
+      false,
+    );
     expect(onResizeCommit).toHaveBeenLastCalledWith(580);
     expect(localStorage.getItem(TABS_PANEL_WIDTH_STORAGE_KEY)).toBe("580");
   });
@@ -259,7 +373,7 @@ describe("TabsPanel shell, geometry & interactions", () => {
     expect(strip.classList.contains("overflow-start")).toBe(true);
     expect(strip.classList.contains("overflow-end")).toBe(true);
 
-    const expandBtn = screen.getByRole("button", { name: "Expand Tabs panel" });
+    const expandBtn = screen.getByRole("button", { name: "Expand Tabs" });
     fireEvent.click(expandBtn);
     expect(onToggleExpand).toHaveBeenCalledTimes(1);
 
@@ -282,10 +396,10 @@ describe("TabsPanel shell, geometry & interactions", () => {
     const panel = screen.getByRole("complementary", { name: "Tabs" });
     expect(panel.hasAttribute("data-expanded")).toBe(true);
     expect(
-      screen.queryByRole("separator", { name: "Resize Tabs panel" }),
+      screen.queryByRole("separator", { name: "Resize Tabs" }),
     ).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Restore Tabs panel" }),
+      screen.getByRole("button", { name: "Restore layout" }),
     ).toBeTruthy();
   });
 });

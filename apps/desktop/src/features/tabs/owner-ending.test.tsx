@@ -199,9 +199,7 @@ describe("OwnerEndingDialog & useOwnerEndingGuard", () => {
     ).toBeTruthy();
     expect(within(dialog).getByText("1 terminal is running")).toBeTruthy();
     expect(
-      within(dialog).getByText(
-        "This will stop npm run dev and close any Browser tabs for this Chat.",
-      ),
+      within(dialog).getByText("This will stop npm run dev for this Chat."),
     ).toBeTruthy();
 
     // Cancel preserves terminals, Browser tabs, persisted storage, and does not archive.
@@ -422,9 +420,7 @@ describe("OwnerEndingDialog & useOwnerEndingGuard", () => {
     expect(within(dialog).getByText("Fix sign-in cache")).toBeTruthy();
     expect(within(dialog).getByText("1 terminal is running")).toBeTruthy();
     expect(
-      within(dialog).getByText(
-        "This will stop vitest and close any Browser tabs for this ticket.",
-      ),
+      within(dialog).getByText("This will stop vitest for this ticket."),
     ).toBeTruthy();
 
     fireEvent.click(

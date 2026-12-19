@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   TerminalTabIcon,
   TerminalTabView,
+  readTerminalTheme,
   terminalTabTooltip,
   type XtermHandle,
   type XtermHandleFactory,
@@ -180,7 +181,7 @@ describe("TerminalTabView", () => {
       );
     });
 
-    expect(screen.getByText("/Users/dev/project")).toBeTruthy();
+    expect(screen.getByText("~/project")).toBeTruthy();
     expect(screen.getByText("zsh")).toBeTruthy();
 
     // Base64 output decodes into xterm writes
@@ -210,7 +211,7 @@ describe("TerminalTabView", () => {
       expect.objectContaining({ status: { kind: "running" } }),
       true,
     );
-    expect(screen.getByText("/Users/dev/project")).toBeTruthy();
+    expect(screen.getByText("~/project")).toBeTruthy();
   });
 
   test("auto-closes tab when shell exits with code 0", async () => {
@@ -255,7 +256,7 @@ describe("TerminalTabView", () => {
     mock.emit({ kind: "exit", id: "term-1", code: 2 });
     expect(onAutoClose).not.toHaveBeenCalled();
     expect(screen.getByText("Shell exited with code 2")).toBeTruthy();
-    expect(screen.queryByText("/Users/dev/project")).toBeNull();
+    expect(screen.queryByText("~/project")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Restart" }));
     await waitFor(() => {
@@ -268,7 +269,7 @@ describe("TerminalTabView", () => {
     });
     expect(fakeXterm.getResetCount()).toBe(1);
     expect(screen.queryByText("Shell exited with code 2")).toBeNull();
-    expect(screen.getByText("/Users/dev/project")).toBeTruthy();
+    expect(screen.getByText("~/project")).toBeTruthy();
   });
 
   test("unmounting keeps shell running and remounting reattaches via terminal_attach", async () => {
@@ -331,7 +332,32 @@ describe("TerminalTabView", () => {
         running: true,
         failed: false,
       }),
-    ).toBe("psql · Hidden from agents · Running · /Users/dev/project");
+    ).toBe("psql · Hidden from agents · Running · ~/project");
+  });
+
+  test("renders hidden badge outside term-tab-symbol when both failed and hidden, and maps dark ANSI black to --surface", () => {
+    const { container } = render(
+      <TerminalTabIcon running={false} failed hidden />,
+    );
+    const symbol = container.querySelector(".term-tab-symbol");
+    const badge = container.querySelector(".term-tab-hidden-badge");
+    expect(symbol?.querySelector("[data-terminal-error-icon]")).toBeTruthy();
+    expect(badge).toBeTruthy();
+    expect(symbol?.contains(badge)).toBe(false);
+
+    const darkHost = document.createElement("div");
+    darkHost.setAttribute("data-theme-preview", "dark");
+    darkHost.style.setProperty("--background", "#0a0a0a");
+    darkHost.style.setProperty("--surface", "#141414");
+    darkHost.style.setProperty("--foreground", "#ededed");
+    document.body.appendChild(darkHost);
+    try {
+      const darkTheme = readTerminalTheme(darkHost);
+      expect(darkTheme.black).toBe("#141414");
+      expect(darkTheme.foreground).toBe("#ededed");
+    } finally {
+      darkHost.remove();
+    }
   });
 
   test("preserves describeFailure details behind FailureDetails when spawn fails", async () => {

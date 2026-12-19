@@ -4,6 +4,7 @@ import {
   ListX,
   Maximize2,
   Minimize2,
+  Pin,
   Plus,
   X,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
+import { Kbd } from "@/components/ui/kbd";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
@@ -30,6 +32,7 @@ import {
   maxTabsPanelWidth,
   writeTabsPanelWidth,
 } from "@/features/tabs/tabs-storage";
+import { shortcutLabel } from "@/lib/shortcuts";
 import "./tabs-panel.css";
 
 export type TabsPanelItem = {
@@ -88,7 +91,10 @@ function TabContextMenu({
       )}
       {preview && onKeep && (
         <>
-          <Item onSelect={onKeep}>Keep tab</Item>
+          <Item onSelect={onKeep}>
+            <Pin aria-hidden="true" />
+            Keep tab
+          </Item>
           <Separator />
         </>
       )}
@@ -96,14 +102,14 @@ function TabContextMenu({
         <X aria-hidden="true" />
         Close tab
       </Item>
-      {onCloseOthers && (
-        <Item disabled={!hasOthers} onSelect={onCloseOthers}>
+      {onCloseOthers && hasOthers && (
+        <Item onSelect={onCloseOthers}>
           <ListX aria-hidden="true" />
           Close other tabs
         </Item>
       )}
-      {onCloseToRight && (
-        <Item disabled={!hasRight} onSelect={onCloseToRight}>
+      {onCloseToRight && hasRight && (
+        <Item onSelect={onCloseToRight}>
           <ArrowRightToLine aria-hidden="true" />
           Close tabs to the right
         </Item>
@@ -138,7 +144,7 @@ export function TabsPanel({
   onResizeWidth,
   onResizeCommit,
   newTabControl,
-  emptyState = "No tabs yet",
+  emptyState,
   panelRef,
   onKeyDown,
   children,
@@ -171,6 +177,13 @@ export function TabsPanel({
   const [dragging, setDragging] = useState(false);
   const [overflow, setOverflow] = useState({ start: false, end: false });
 
+  useEffect(() => {
+    document.documentElement.classList.toggle("tabs-resizing", dragging);
+    return () => {
+      document.documentElement.classList.remove("tabs-resizing");
+    };
+  }, [dragging]);
+
   const clamped = clampTabsPanelWidth(width, canvasWidth);
   const maxWidth = maxTabsPanelWidth(canvasWidth);
   const maxAria = Number.isFinite(maxWidth)
@@ -184,8 +197,8 @@ export function TabsPanel({
       return;
     }
     const maxScroll = strip.scrollWidth - strip.clientWidth;
-    const start = strip.scrollLeft > 2;
-    const end = maxScroll > 2 && strip.scrollLeft < maxScroll - 2;
+    const start = strip.scrollLeft > 1;
+    const end = maxScroll > 1 && strip.scrollLeft < maxScroll - 1;
     setOverflow((previous) =>
       previous.start === start && previous.end === end
         ? previous
@@ -229,9 +242,19 @@ export function TabsPanel({
   const handleResizerPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (expanded || event.button !== 0) return;
     event.preventDefault();
+    const target = event.currentTarget;
+    const pointerId = event.pointerId;
+    if (typeof target.setPointerCapture === "function") {
+      try {
+        target.setPointerCapture(pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not have an active pointer id.
+      }
+    }
     const startX = event.clientX;
     const startWidth = clamped;
     let latest = startWidth;
+    let finished = false;
     setDragging(true);
 
     const onMove = (moveEvent: globalThis.PointerEvent) => {
@@ -243,9 +266,24 @@ export function TabsPanel({
     };
 
     const finish = () => {
+      if (finished) return;
+      finished = true;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
+      target.removeEventListener("lostpointercapture", finish);
+      if (
+        typeof target.hasPointerCapture === "function" &&
+        typeof target.releasePointerCapture === "function"
+      ) {
+        try {
+          if (target.hasPointerCapture(pointerId)) {
+            target.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore if capture was already released.
+        }
+      }
       setDragging(false);
       commitWidth(latest);
     };
@@ -253,6 +291,7 @@ export function TabsPanel({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
+    target.addEventListener("lostpointercapture", finish);
   };
 
   const handleResizerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -281,6 +320,8 @@ export function TabsPanel({
     [onKeepTab],
   );
 
+  const activeTab = tabs.find((tab) => tab.key === activeKey) ?? tabs[0];
+
   const handleStripKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLButtonElement) {
       const strip = stripRef.current;
@@ -289,6 +330,14 @@ export function TabsPanel({
       );
       const currentIndex = triggers.indexOf(event.target);
       if (currentIndex >= 0 && triggers.length > 0) {
+        if (event.key === "Delete") {
+          const currentTab = tabs[currentIndex];
+          if (currentTab) {
+            event.preventDefault();
+            onCloseTab(currentTab.key);
+          }
+          return;
+        }
         let nextIndex = -1;
         if (event.key === "ArrowRight") {
           nextIndex = (currentIndex + 1) % triggers.length;
@@ -301,6 +350,10 @@ export function TabsPanel({
         }
         if (nextIndex >= 0) {
           event.preventDefault();
+          const nextTab = tabs[nextIndex];
+          if (nextTab && nextTab.key !== activeTab?.key) {
+            onSelectTab(nextTab.key);
+          }
           triggers[nextIndex]?.focus({ preventScroll: true });
         }
       }
@@ -309,9 +362,17 @@ export function TabsPanel({
 
   if (!open) return null;
 
-  const activeTab = tabs.find((tab) => tab.key === activeKey) ?? tabs[0];
   const activeTabId = activeTab ? `${baseId}-tab-${activeTab.key}` : undefined;
   const panelBodyId = `${baseId}-panel`;
+  const resolvedEmptyState = emptyState ?? (
+    <div className="tabs-empty-copy">
+      <p className="tabs-empty-title">No tabs yet</p>
+      <p className="tabs-empty-hint">
+        <Kbd>{shortcutLabel("tabs-open-terminal")}</Kbd>
+        <span>opens a Terminal</span>
+      </p>
+    </div>
+  );
 
   return (
     <aside
@@ -331,13 +392,14 @@ export function TabsPanel({
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize Tabs panel"
+          aria-label="Resize Tabs"
           aria-valuemin={MIN_TABS_PANEL_WIDTH}
           aria-valuemax={maxAria}
           aria-valuenow={clamped}
+          aria-valuetext={`${clamped} pixels`}
           tabIndex={0}
           className="tabs-resizer"
-          data-dragging={dragging ? "" : undefined}
+          data-dragging={dragging ? "true" : undefined}
           onPointerDown={handleResizerPointerDown}
           onKeyDown={handleResizerKeyDown}
         />
@@ -365,8 +427,9 @@ export function TabsPanel({
                 type="button"
                 role="tab"
                 id={`${baseId}-tab-${tab.key}`}
+                tabIndex={isActive ? 0 : -1}
                 aria-selected={isActive}
-                aria-controls={isActive ? panelBodyId : undefined}
+                aria-controls={panelBodyId}
                 className="tabs-tab-trigger"
                 onClick={(event) => {
                   const now = performance.now();
@@ -420,7 +483,7 @@ export function TabsPanel({
             return (
               <ContextMenuTarget
                 key={tab.key}
-                ring="card"
+                ring="row"
                 selected={isActive}
                 label={`${tab.title} actions`}
                 menu={() => (
@@ -454,6 +517,12 @@ export function TabsPanel({
                   )}
                   data-tab-key={tab.key}
                   data-preview={tab.preview ? "" : undefined}
+                  onClick={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (tab.key !== activeTab?.key) {
+                      onSelectTab(tab.key);
+                    }
+                  }}
                 >
                   {tab.tooltip ? (
                     <Tooltip
@@ -465,17 +534,20 @@ export function TabsPanel({
                   ) : (
                     tabTrigger
                   )}
-                  <button
-                    type="button"
-                    className="tabs-tab-close"
-                    aria-label={`Close ${tab.title}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onCloseTab(tab.key);
-                    }}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </button>
+                  <Tooltip content="Close tab">
+                    <button
+                      type="button"
+                      className="tabs-tab-close"
+                      tabIndex={isActive ? 0 : -1}
+                      aria-label={`Close ${tab.title}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onCloseTab(tab.key);
+                      }}
+                    >
+                      <X size={13} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  </Tooltip>
                 </div>
               </ContextMenuTarget>
             );
@@ -483,15 +555,12 @@ export function TabsPanel({
         </div>
         <div className="tph-actions">
           {newTabControl ?? (
-            <Tooltip
-              content="New tab (Terminal and Browser tabs arrive in later slices)"
-              fallbackSide="bottom"
-            >
+            <Tooltip content="New tab" fallbackSide="bottom">
               <span className="inline-flex">
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon-compact"
                   aria-label="New tab"
                   disabled
                 >
@@ -501,7 +570,8 @@ export function TabsPanel({
             </Tooltip>
           )}
           <IconButton
-            label={expanded ? "Restore Tabs panel" : "Expand Tabs panel"}
+            size="icon-compact"
+            label={expanded ? "Restore layout" : "Expand Tabs"}
             aria-pressed={expanded}
             onClick={onToggleExpand}
           >
@@ -514,7 +584,7 @@ export function TabsPanel({
         </div>
       </div>
       {tabs.length === 0 ? (
-        <div className="tabs-empty">{emptyState}</div>
+        <div className="tabs-empty">{resolvedEmptyState}</div>
       ) : (
         <div
           role="tabpanel"

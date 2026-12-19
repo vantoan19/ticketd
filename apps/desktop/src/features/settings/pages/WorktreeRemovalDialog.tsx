@@ -13,6 +13,7 @@ import {
   type WorktreeRemovalPreview,
   type WorktreeRunningTerminal,
 } from "@/lib/api/worktree-storage";
+import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import { worktreeName } from "@/lib/worktree-name";
 import { formatBytes } from "../settings-format";
 
@@ -212,7 +213,7 @@ export function WorktreeRemovalDialog({
     state.kind === "preview" || state.kind === "removing"
       ? state.preview
       : null;
-  const path = preview?.path ?? worktree.path;
+  const path = homeRelative(withoutVerbatim(preview?.path ?? worktree.path));
   const pathParts = path.split(/(?<=[\\/])/);
   let blockedReason: string | null = null;
   if (state.kind === "removing") blockedReason = "Removing the checkout…";

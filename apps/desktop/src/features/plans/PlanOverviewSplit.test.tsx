@@ -368,6 +368,9 @@ test("below the stack width a Plan | Tickets switch shows one pane at a time, bo
     handle.workspace!.setPlanView("overview");
   });
   await waitFor(() => expect(overview().dataset.layout).toBe("narrow"));
+  expect(
+    document.querySelector(".plan-overview-switch-summary")?.textContent,
+  ).toBe("1 of 4 done");
   const plans = screen.getByRole("radio", { name: /^Plan/ });
   const tickets = screen.getByRole("radio", { name: /^Tickets/ });
   expect(plans.getAttribute("aria-checked")).toBe("true");

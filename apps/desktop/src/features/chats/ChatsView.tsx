@@ -1050,9 +1050,10 @@ export function ChatsView({
         }
       >
         {rail && (
-          <div className="chats-rail flex w-12 flex-none flex-col items-center gap-1 border-r pt-2">
+          <div className="chats-rail flex w-12 flex-none flex-col items-center gap-1 border-r pt-2.5">
             <IconButton
               ref={expandButton}
+              size="icon-compact"
               label="Expand Chat list"
               aria-expanded={false}
               aria-controls={listId}
@@ -1060,7 +1061,11 @@ export function ChatsView({
             >
               <PanelLeftOpen aria-hidden />
             </IconButton>
-            <IconButton label="New Chat" onClick={startNew}>
+            <IconButton
+              size="icon-compact"
+              label="New Chat"
+              onClick={startNew}
+            >
               <SquarePen aria-hidden />
             </IconButton>
           </div>

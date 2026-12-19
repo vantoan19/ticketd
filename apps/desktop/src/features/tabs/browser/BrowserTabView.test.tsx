@@ -298,17 +298,29 @@ describe("BrowserTabView", () => {
     });
 
     expect(screen.getByText("Couldn’t open localhost:5174")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Nothing is running on port 5174. Start the dev server, then try again.",
+      ),
+    ).toBeTruthy();
     // Native webview is hidden so the React failed-load card is visible.
     expect(client.setVisible).toHaveBeenCalledWith("browser-1", false);
 
-    // Raw error is hidden behind Details until clicked.
+    // Raw error is hidden behind Details until clicked; Details is a plain ghost button (no chevron)
+    // and reveals details in the footnote slot below the actions row.
     expect(
       screen.queryByText("ERR_CONNECTION_REFUSED on 127.0.0.1:5174"),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
-    expect(
-      screen.getByText("ERR_CONNECTION_REFUSED on 127.0.0.1:5174"),
-    ).toBeTruthy();
+    const detailsButton = screen.getByRole("button", { name: "Details" });
+    expect(detailsButton.getAttribute("aria-expanded")).toBe("false");
+    expect(detailsButton.querySelector("svg")).toBeNull();
+    fireEvent.click(detailsButton);
+    expect(detailsButton.getAttribute("aria-expanded")).toBe("true");
+    const detailsText = screen.getByText(
+      "ERR_CONNECTION_REFUSED on 127.0.0.1:5174",
+    );
+    expect(detailsText.closest(".ui-empty-footnote")).not.toBeNull();
+    expect(detailsText.closest(".ui-empty-actions")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => {
@@ -792,5 +804,101 @@ describe("BrowserTabView", () => {
         "Internal ticketd preview addresses cannot open in the Browser.",
       ),
     ).toBeTruthy();
+  });
+
+  it("disables Reload on blank tabs, guards empty Linux fallback, and clears notices on Back/Forward/Reload", async () => {
+    const { client, emit } = createMockBrowserClient();
+
+    // Blank tab disables Reload and Open in your browser.
+    const blank = render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-blank"
+          owner={OWNER}
+          initialUrl=""
+          active
+          browserSupported
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+    expect(
+      (screen.getByRole("button", { name: "Reload" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    blank.unmount();
+
+    // Linux fallback with empty URL omits the Open in your browser action and URL footnote.
+    const linuxBlank = render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-linux-blank"
+          owner={OWNER}
+          initialUrl=""
+          active
+          browserSupported={false}
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+    expect(
+      screen.getByText("Browser tabs aren’t available on Linux yet"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Open in your browser" }),
+    ).toBeNull();
+    expect(
+      linuxBlank.container.querySelector(".browser-fallback-url"),
+    ).toBeNull();
+    linuxBlank.unmount();
+
+    // Clicking Back, Forward, or Reload clears an active notice.
+    render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-clear-notice"
+          owner={OWNER}
+          initialUrl="https://example.com/"
+          active
+          browserSupported
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+    await waitFor(() => {
+      expect(client.openTab).toHaveBeenCalledTimes(1);
+    });
+    emit({
+      kind: "navigation-state",
+      tabId: "browser-clear-notice",
+      owner: OWNER,
+      url: "https://example.com/page",
+      loading: false,
+      canGoBack: true,
+      canGoForward: true,
+    });
+
+    for (const label of ["Back", "Forward", "Reload"] as const) {
+      emit({
+        kind: "popup-blocked",
+        tabId: "browser-clear-notice",
+        owner: OWNER,
+        url: "https://ads.example.com/promo",
+      });
+      expect(screen.getByText(/Pop-up blocked/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      expect(screen.queryByText(/Pop-up blocked/)).toBeNull();
+      if (label === "Reload") {
+        emit({
+          kind: "navigation-state",
+          tabId: "browser-clear-notice",
+          owner: OWNER,
+          url: "https://example.com/page",
+          loading: false,
+          canGoBack: true,
+          canGoForward: true,
+        });
+      }
+    }
   });
 });

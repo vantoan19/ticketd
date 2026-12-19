@@ -1,6 +1,7 @@
 import { FileText, Globe, Layers, Terminal, Ticket } from "lucide-react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -12,7 +13,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
-import { TooltipLayer } from "@/components/ui/tooltip";
+import { Tooltip, TooltipLayer } from "@/components/ui/tooltip";
 import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
 import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
 import { PreviewStage } from "@/features/attachments/PreviewStage";
@@ -22,7 +23,11 @@ import {
   storedBlocked,
 } from "@/features/attachments/preview-actions";
 import { usePreview } from "@/features/attachments/use-attachment-preview";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { useTicket } from "@/features/tickets/open-ticket/use-ticket";
 import { attachments } from "@/lib/api/attachments";
+import { homeRelative, withoutVerbatim } from "@/lib/paths";
+import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import "@/features/attachments/attachment-preview.css";
 import { DocumentTabStage } from "./DocumentTabStage";
 import { TabsPanel, type TabsPanelItem } from "./TabsPanel";
@@ -50,30 +55,79 @@ function isEditablePanelTarget(target: EventTarget | null): boolean {
   );
 }
 
+function LiveTicketTabIcon({
+  reference,
+  fallbackStatus,
+}: {
+  reference: string;
+  fallbackStatus?: string | undefined;
+}) {
+  const status = useTicket(reference).value?.status ?? fallbackStatus;
+  if (status) {
+    return <StatusIcon status={status} size={15} decorative />;
+  }
+  return <Ticket size={15} aria-hidden="true" />;
+}
+
+/** Ticket tab icon: shows the live ticket status glyph when available, falling back to a Ticket icon. */
+export function TicketTabIcon({
+  reference,
+  fallbackStatus,
+}: {
+  reference?: string | undefined;
+  fallbackStatus?: string | undefined;
+}) {
+  const hasReads = useContext(ReadsContext) !== null;
+  if (hasReads && reference) {
+    return (
+      <LiveTicketTabIcon
+        reference={reference}
+        fallbackStatus={fallbackStatus}
+      />
+    );
+  }
+  if (fallbackStatus) {
+    return <StatusIcon status={fallbackStatus} size={15} decorative />;
+  }
+  return <Ticket size={15} aria-hidden="true" />;
+}
+
 function defaultTabIcon(tab: MainObjectTab): ReactNode {
   switch (tab.kind) {
     case "attachment":
     case "file":
-      return <FileText size={13} />;
+      return <FileText size={15} />;
     case "record":
-      if (tab.recordKind === "ticket") return <Ticket size={13} />;
-      if (tab.recordKind === "plan") return <Layers size={13} />;
-      return <FileText size={13} />;
+      if (tab.recordKind === "ticket") {
+        return <TicketTabIcon reference={tab.reference ?? tab.id} />;
+      }
+      if (tab.recordKind === "plan") return <Layers size={15} />;
+      return <FileText size={15} />;
     case "terminal":
-      return <Terminal size={13} />;
+      return <Terminal size={15} />;
     case "browser":
-      return <Globe size={13} />;
+      return <Globe size={15} />;
   }
 }
 
-function defaultTabTooltip(tab: MainObjectTab): string | undefined {
+function defaultTabTooltip(
+  tab: MainObjectTab,
+): { content: string; always?: boolean } | undefined {
   switch (tab.kind) {
     case "file":
-      return tab.path;
-    case "browser":
-      return tab.url;
+      return { content: tab.path };
+    case "browser": {
+      const content = [
+        tab.title,
+        tab.url && tab.url !== tab.title ? tab.url : "",
+        tab.preview ? "Preview" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return content ? { content, always: true } : undefined;
+    }
     case "terminal":
-      return tab.cwd;
+      return tab.cwd ? { content: tab.cwd } : undefined;
     default:
       return undefined;
   }
@@ -120,28 +174,41 @@ function AttachmentTabStage({
     >
       {file && (
         <div className="main-tab-file-toolbar">
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            disabled={busy || openBlocked(preview) !== null}
-            onClick={() =>
-              void preview.action("open the file", () =>
-                attachments.open(file.id),
-              )
-            }
-          >
-            Open externally
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            disabled={busy || storedBlocked(preview) !== null}
-            onClick={() => exportFile(preview, file)}
-          >
-            Export…
-          </Button>
+          {(() => {
+            const filePath =
+              file.kind === "external_reference"
+                ? homeRelative(withoutVerbatim(file.locator))
+                : file.original_filename || file.display_name;
+            return (
+              <Tooltip content={filePath} overflowOnly>
+                <span className="main-tab-file-path">{filePath}</span>
+              </Tooltip>
+            );
+          })()}
+          <div className="main-tab-file-actions">
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={busy || openBlocked(preview) !== null}
+              onClick={() =>
+                void preview.action("open the file", () =>
+                  attachments.open(file.id),
+                )
+              }
+            >
+              Open externally
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={busy || storedBlocked(preview) !== null}
+              onClick={() => exportFile(preview, file)}
+            >
+              Export…
+            </Button>
+          </div>
         </div>
       )}
       {preview.error && preview.info && !preview.awaited && (
@@ -366,8 +433,9 @@ export function MainObjectTabsPanel({
   const items = useMemo<TabsPanelItem[]>(() => {
     return tabState.open.map((tab) => {
       const customTooltip = extensions.tabTooltip?.(tab);
-      const tooltip = customTooltip?.content ?? defaultTabTooltip(tab);
-      const tooltipAlways = customTooltip?.always;
+      const fallbackTooltip = customTooltip ? undefined : defaultTabTooltip(tab);
+      const tooltip = customTooltip?.content ?? fallbackTooltip?.content;
+      const tooltipAlways = customTooltip?.always ?? fallbackTooltip?.always;
       const leadingMenu = extensions.tabLeadingContextMenu?.({
         owner,
         tab,
@@ -478,7 +546,7 @@ export function MainObjectTabsPanel({
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={newTabControl}
-        emptyState={extensions.emptyState ?? "No tabs yet"}
+        emptyState={extensions.emptyState}
         onSelectTab={(key) => {
           saveCurrentScroll();
           store.select(key);

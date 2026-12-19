@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { homeDir } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -82,6 +83,7 @@ export function TerminalPage({
 
   const [loading, setLoading] = useState(true);
   const [defaultFolder, setDefaultFolder] = useState<string | null>(null);
+  const [homeFolder, setHomeFolder] = useState<string | null>(null);
   const [loadFailure, setLoadFailure] = useState<FailureDescription | null>(
     null,
   );
@@ -98,6 +100,22 @@ export function TerminalPage({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+    void homeDir()
+      .then((dir) => {
+        if (!current || typeof dir !== "string") return;
+        const cleaned = withoutVerbatim(dir).trim();
+        if (!cleaned) return;
+        const trimmed = cleaned.replace(/[\\/]+$/, "");
+        setHomeFolder(trimmed || cleaned);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
     };
   }, []);
 
@@ -193,7 +211,11 @@ export function TerminalPage({
                 }
                 description={
                   defaultFolder === null ? (
-                    "Your home folder on this computer."
+                    homeFolder ? (
+                      <span className="font-mono">{homeFolder}</span>
+                    ) : (
+                      "Your home folder on this computer."
+                    )
                   ) : (
                     <PathText path={defaultFolder} layout="folder" />
                   )

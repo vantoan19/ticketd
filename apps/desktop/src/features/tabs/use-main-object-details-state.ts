@@ -9,8 +9,9 @@ import { isDetailsDockedPopover } from "./tabs-storage";
  * Shared state machine for main-object Details column vs docked popover under
  * the 480px remaining-main-width rule (`canvas - panelWidth - 260 >= 480`).
  *
- * Crossing the 480px threshold live (window resize or Tabs divider drag)
- * transitions an open Details column into a docked popover and back.
+ * Crossing into docked mode (`false -> true`, via resize or opening Tabs)
+ * steps Details aside quietly instead of ambushing the user with an open
+ * popover; widening back above 480px restores the remembered column preference.
  */
 export function useMainObjectDetailsState({
   canvasWidth,
@@ -59,6 +60,7 @@ export function useMainObjectDetailsState({
 
   const [prevDocked, setPrevDocked] = useState(detailsDocked);
   const [prevTabsOpen, setPrevTabsOpen] = useState(tabsPanelOpen);
+  const enteredDocked = !prevDocked && detailsDocked;
   const tabsJustOpened = !prevTabsOpen && tabsPanelOpen;
 
   if (prevDocked !== detailsDocked || prevTabsOpen !== tabsPanelOpen) {
@@ -66,8 +68,9 @@ export function useMainObjectDetailsState({
     setPrevTabsOpen(tabsPanelOpen);
     if (!detailsDocked) {
       setDockedPreference(undefined);
-    } else if (tabsJustOpened) {
-      // Opening Tabs on a narrow canvas must not ambush with an open popover dialog.
+    } else if (enteredDocked || tabsJustOpened) {
+      // Stepping into docked mode (resize or opening Tabs) steps Details aside
+      // quietly instead of ambushing the user with an open popover dialog.
       setDockedPreference(false);
     }
   }
@@ -76,7 +79,7 @@ export function useMainObjectDetailsState({
     enabled &&
     Boolean(
       detailsDocked
-        ? (dockedPreference ?? columnPreference ?? false)
+        ? (dockedPreference ?? false)
         : (columnPreference ?? defaultOpen),
     );
 

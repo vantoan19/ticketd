@@ -239,11 +239,14 @@ function TicketRecordStage({
     >
       <div className="reader-bar" data-reader-bar="ticket">
         <span className="reader-bar-ref">{reference}</span>
-        <CopyButton label="Copy reference" text={reference} />
+        <CopyButton label="Copy reference" text={reference} size="icon-compact" />
         <span className="reader-bar-spacer" aria-hidden="true" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <IconButton label={`Actions for ${reference}`} size="icon-sm">
+            <IconButton
+              label={`Actions for ${reference}`}
+              size="icon-compact"
+            >
               <MoreHorizontal aria-hidden="true" />
             </IconButton>
           </DropdownMenuTrigger>
@@ -512,14 +515,14 @@ function PlanRecordStage({
       data-record-plan-id={planId}
     >
       <div className="reader-bar" data-reader-bar="plan">
-        <Layers size={14} aria-hidden="true" className="reader-bar-icon" />
-        <span className="reader-bar-title">{resolvedPlan.name}</span>
+        <Layers size={15} aria-hidden="true" className="reader-bar-icon" />
+        <span className="reader-bar-title">Plan</span>
         <span className="reader-bar-spacer" aria-hidden="true" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
               label={`Actions for ${resolvedPlan.name}`}
-              size="icon-sm"
+              size="icon-compact"
             >
               <MoreHorizontal aria-hidden="true" />
             </IconButton>

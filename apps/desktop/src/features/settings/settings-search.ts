@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from "@/lib/platform";
 import { SCOPE_CAPTIONS } from "@/lib/shortcuts";
 import { BUY_ME_A_COFFEE_URL } from "@/lib/support-links";
 import {
@@ -78,8 +79,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   },
   {
     title: "Open links",
-    description:
-      "Links in Chats, tickets and Documents. ⌘-click always opens your browser.",
+    description: `Links in Chats, tickets and Documents. ${isWindowsPlatform() ? "Ctrl-click" : "⌘-click"} always opens your browser.`,
     keywords:
       "browser web link links ask each time in ticketd default browser external",
     section: "browser",

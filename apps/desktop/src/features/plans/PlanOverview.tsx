@@ -111,6 +111,13 @@ export function PlanOverview({
     return () => observer.disconnect();
   }, [beside]);
   const current = view?.plan.id === plan.id ? view.plan : plan;
+  const doneCount = view?.counts.done ?? 0;
+  const totalCount = view
+    ? view.counts.done +
+      view.counts.todo +
+      view.counts.in_review +
+      view.counts.in_progress
+    : 0;
   const head = (
     <header className="plan-overview-head">
       <h1
@@ -161,6 +168,11 @@ export function PlanOverview({
                 },
               ]}
             />
+            {view && totalCount > 0 && (
+              <span className="plan-overview-switch-summary">
+                {doneCount} of {totalCount} done
+              </span>
+            )}
           </div>
         )}
         <div className="plan-overview-split" data-layout={layout}>

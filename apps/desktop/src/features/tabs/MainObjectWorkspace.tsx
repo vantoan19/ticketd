@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, List, PanelRight, X } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -6,17 +6,22 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { StatusDot } from "@/components/ui/status-dot";
-import { Tooltip } from "@/components/ui/tooltip";
+import { shortcutLabel } from "@/lib/shortcuts";
 import {
   readDetailsSectionOpen,
   useMainObjectOwnerKey,
   writeDetailsSectionOpen,
 } from "./record-tab-navigation";
+import "./tabs-panel.css";
+import "./main-object-details.css";
 
 const MENU_OR_DIALOG_SELECTOR =
   '[role="menu"], [data-radix-popper-content-wrapper], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"], [role="alertdialog"]';
+
+const INTERACTIVE_TARGET_SELECTOR =
+  'button, a[href], input, textarea, select, [role="button"], [role="tab"], [role="menuitem"], [role="radio"], [role="checkbox"], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])';
 
 /**
  * Docked `role="dialog" aria-label="Details"` popover rendered when remaining
@@ -39,6 +44,16 @@ export function MainObjectDetailsPopover({
 
   useEffect(() => {
     if (!open) return;
+    const root = popoverRef.current;
+    if (root) {
+      const firstSection = root.querySelector<HTMLElement>(
+        ".main-details-section-toggle",
+      );
+      const fallback = root.querySelector<HTMLElement>(
+        'button:not(:disabled), [tabindex="0"]',
+      );
+      (firstSection ?? fallback)?.focus({ preventScroll: true });
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
@@ -64,7 +79,13 @@ export function MainObjectDetailsPopover({
       ) {
         return;
       }
+      const clickedInteractive =
+        target instanceof Element &&
+        Boolean(target.closest(INTERACTIVE_TARGET_SELECTOR));
       onClose();
+      if (!clickedInteractive) {
+        returnFocus.current?.focus({ preventScroll: true });
+      }
     };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("pointerdown", onPointerDown, true);
@@ -84,13 +105,26 @@ export function MainObjectDetailsPopover({
       data-details-popover=""
       className="main-details-popover"
     >
+      <div className="pop-heading">
+        <span>Details</span>
+        <IconButton
+          size="icon-compact"
+          label="Close Details"
+          onClick={() => {
+            onClose();
+            returnFocus.current?.focus({ preventScroll: true });
+          }}
+        >
+          <X aria-hidden="true" />
+        </IconButton>
+      </div>
       {children}
     </div>
   );
 }
 
 /**
- * Collapsible section inside Ticket Details (`Properties`, `Relationships`,
+ * Collapsible section inside Ticket Details (`Properties`, `Linked`,
  * `Chats`) and Plan Details (`Progress`, `Spec`, `Recent changes`).
  */
 export function MainObjectDetailsSection({
@@ -144,12 +178,12 @@ export function MainObjectDetailsSection({
           aria-expanded={open}
           onClick={toggle}
         >
-          {open ? (
-            <ChevronDown size={13} aria-hidden="true" />
-          ) : (
-            <ChevronRight size={13} aria-hidden="true" />
-          )}
           <span className="main-details-section-title">{title}</span>
+          <ChevronDown
+            size={14}
+            className="main-details-section-chevron"
+            aria-hidden="true"
+          />
           {count !== undefined && count > 0 && (
             <span className="main-details-section-count">{count}</span>
           )}
@@ -170,6 +204,7 @@ export function MainObjectDetailsSection({
 export function MainObjectHeaderControls({
   detailsLabel,
   detailsOpen,
+  detailsDocked = false,
   detailsId,
   detailsToggleRef,
   detailsAttention = false,
@@ -180,6 +215,7 @@ export function MainObjectHeaderControls({
 }: {
   detailsLabel: string;
   detailsOpen: boolean;
+  detailsDocked?: boolean | undefined;
   detailsId?: string | undefined;
   detailsToggleRef?: RefObject<HTMLButtonElement | null> | undefined;
   detailsAttention?: boolean | undefined;
@@ -190,41 +226,42 @@ export function MainObjectHeaderControls({
 }) {
   return (
     <>
-      <Tooltip
-        content={detailsOpen ? `Hide ${detailsLabel}` : `Show ${detailsLabel}`}
+      <IconButton
+        ref={detailsToggleRef}
+        type="button"
+        data-details-toggle=""
+        variant="ghost"
+        size="icon-compact"
+        label="Details"
+        tooltipLabel={
+          detailsOpen ? `Hide ${detailsLabel}` : `Show ${detailsLabel}`
+        }
+        aria-pressed={detailsOpen}
+        aria-expanded={detailsOpen}
+        aria-haspopup={detailsDocked ? "dialog" : undefined}
+        aria-controls={detailsOpen ? detailsId : undefined}
+        onClick={onToggleDetails}
       >
-        <Button
-          ref={detailsToggleRef}
-          type="button"
-          data-details-toggle=""
-          variant={detailsOpen ? "secondary" : "ghost"}
-          size="compact"
-          aria-label="Details"
-          aria-pressed={detailsOpen}
-          aria-expanded={detailsOpen}
-          aria-controls={detailsOpen ? detailsId : undefined}
-          onClick={onToggleDetails}
-        >
-          {detailsAttention && <StatusDot tone="attention" size={6} />}
-          <span>Details</span>
-        </Button>
-      </Tooltip>
-      <Tooltip content={tabsOpen ? "Hide Tabs" : "Show Tabs"}>
-        <Button
-          type="button"
-          data-tabs-toggle=""
-          variant={tabsOpen ? "secondary" : "ghost"}
-          size="compact"
-          aria-pressed={tabsOpen}
-          aria-expanded={tabsOpen}
-          onClick={onToggleTabs}
-        >
-          {tabsRunningTerminal && (
-            <span className="tabs-alive-dot" aria-hidden="true" />
-          )}
-          <span>Tabs</span>
-        </Button>
-      </Tooltip>
+        <List aria-hidden="true" />
+        {detailsAttention && <StatusDot tone="attention" size={6} />}
+      </IconButton>
+      <IconButton
+        type="button"
+        data-tabs-toggle=""
+        variant="ghost"
+        size="icon-compact"
+        label="Tabs"
+        tooltipLabel={tabsOpen ? "Hide Tabs" : "Show Tabs"}
+        shortcut={shortcutLabel("tabs-open-terminal")}
+        aria-pressed={tabsOpen}
+        aria-expanded={tabsOpen}
+        onClick={onToggleTabs}
+      >
+        <PanelRight aria-hidden="true" />
+        {tabsRunningTerminal && (
+          <span className="tabs-alive-dot" aria-hidden="true" />
+        )}
+      </IconButton>
     </>
   );
 }
