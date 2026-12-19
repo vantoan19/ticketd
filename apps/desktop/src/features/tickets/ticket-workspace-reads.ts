@@ -2,12 +2,7 @@ import { client, type FindFilter, type Ticket } from "@/lib/api/client";
 import { getGithubRepositories } from "@/lib/api/github";
 import { sourcesClient } from "@/lib/api/sources";
 import type { TicketStatus } from "@/lib/statuses";
-import {
-  pagedRead,
-  read,
-  updatePagedRead,
-  type Fill,
-} from "@/lib/workspace-reads";
+import { pagedRead, read } from "@/lib/workspace-reads";
 
 export const PAGE_SIZE = 50;
 
@@ -42,6 +37,17 @@ type TicketPage = {
   rows: Ticket[];
   nextOffset: number | null;
 };
+
+/** The page with `updated` over its row of the same id; the same page if none. */
+function withTicket(page: TicketPage, updated: Ticket): TicketPage {
+  let changed = false;
+  const rows = page.rows.map((item) => {
+    if (item.id !== updated.id) return item;
+    changed = true;
+    return mergeTicketPreservingSummary(item, updated);
+  });
+  return changed ? { ...page, rows } : page;
+}
 
 export type TicketListValue = {
   tickets: Ticket[];
@@ -78,6 +84,8 @@ export const ticketListRead = pagedRead<
     ],
     pageCount: pages.length,
   }),
+  // A Ticket a write returned changes its row in place in every cached list.
+  seededBy: { ticket: (ticket, page) => withTicket(page, ticket) },
   failure: "load tickets",
   more: "load more tickets",
 });
@@ -160,20 +168,4 @@ export function mergeTicketPreservingSummary(
       updated.latest_update?.activity_id
     ? { ...updated, progress_summary: existing.progress_summary }
     : updated;
-}
-
-/** Updates a matching Ticket row inside cached `ticketListRead` pages. */
-export function patchTicketListFill(
-  args: TicketListArgs,
-  updated: Ticket,
-): Fill {
-  return updatePagedRead(ticketListRead, args, (page) => {
-    let changed = false;
-    const rows = page.rows.map((item) => {
-      if (item.id !== updated.id) return item;
-      changed = true;
-      return mergeTicketPreservingSummary(item, updated);
-    });
-    return changed ? { ...page, rows } : page;
-  });
 }
