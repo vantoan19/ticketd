@@ -203,12 +203,13 @@ describe("Chat header v4, Details > Context branch telemetry, and ⋯ menu", () 
 
     const actions = header.querySelector(".detail-actions") as HTMLElement;
     const buttons = Array.from(actions.querySelectorAll("button"));
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual([
-      "",
+    // Design v4: icon-only toggles that keep their accessible names.
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Chat actions",
       "Details",
       "Tabs",
     ]);
-    expect(buttons[0]?.getAttribute("aria-label")).toBe("Chat actions");
+    expect(buttons.every((button) => !button.textContent?.trim())).toBe(true);
 
     const tabsBtn = within(header).getByRole("button", { name: /^Tabs/ });
     expect(tabsBtn.getAttribute("aria-pressed")).toBe("false");
@@ -422,11 +423,16 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
     expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull();
 
     // Below 480px remaining when closed (739 - 260 = 479) -> docked popover
+    // Details steps aside quietly instead of ambushing with a popover.
     resize(layout, 739);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("complementary", { name: "Chat details" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Details/ }));
     expect(await screen.findByRole("dialog", { name: "Details" })).toBeTruthy();
-    expect(
-      screen.queryByRole("complementary", { name: "Chat details" }),
-    ).toBeNull();
 
     // Escape dismisses docked Details popover
     fireEvent.keyDown(document.activeElement ?? layout, { key: "Escape" });
@@ -464,13 +470,17 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
 
     // Widening panel by 10px via keyboard crosses below 480px -> auto-docks Details popover live
     const separator = screen.getByRole("separator", {
-      name: "Resize Tabs panel",
+      name: "Resize Tabs",
     });
     fireEvent.keyDown(separator, { key: "ArrowLeft" });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("complementary", { name: "Chat details" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Details/ }));
     expect(await screen.findByRole("dialog", { name: "Details" })).toBeTruthy();
-    expect(
-      screen.queryByRole("complementary", { name: "Chat details" }),
-    ).toBeNull();
 
     // Selecting a file inside docked Details popover closes popover and opens preview tab
     const detailsDialog = screen.getByRole("dialog", { name: "Details" });
@@ -628,7 +638,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
     );
 
     await user.click(
-      within(panel).getByRole("button", { name: "Expand Tabs panel" }),
+      within(panel).getByRole("button", { name: "Expand Tabs" }),
     );
     expect(panel.hasAttribute("data-expanded")).toBe(true);
     fireEvent.keyDown(panel, { key: "Escape" });

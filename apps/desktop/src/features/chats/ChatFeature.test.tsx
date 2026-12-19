@@ -529,7 +529,7 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
     name: "Details, needs attention",
   });
   expect(toggle.hasAttribute("data-details-toggle")).toBe(true);
-  expect(toggle.getAttribute("data-size")).toBe("compact");
+  expect(toggle.getAttribute("data-size")).toBe("icon-compact");
   const dot = toggle.querySelector(
     '[data-slot="status-dot"][data-tone="attention"]',
   ) as HTMLElement | null;
@@ -591,7 +591,7 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
   const compactToggle = within(compactHeader).getByRole("button", {
     name: /^Details, needs attention/,
   });
-  expect(compactToggle.getAttribute("data-size")).toBe("compact");
+  expect(compactToggle.getAttribute("data-size")).toBe("icon-compact");
   expect(
     compactToggle.querySelector(
       '[data-slot="status-dot"][data-tone="attention"]',
@@ -599,7 +599,7 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
   ).not.toBeNull();
 });
 
-test("chats CSS preserves StatusDot fills, native Button roles, 28px worktree chip, and icon-sm corner dot scoping", () => {
+test("chats CSS preserves StatusDot fills, native Button roles, 28px worktree chip, and shared corner dot scoping", () => {
   const rolesCss = readFileSync(
     join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
     "utf8",
@@ -612,8 +612,13 @@ test("chats CSS preserves StatusDot fills, native Button roles, 28px worktree ch
   expect(rolesCss).not.toMatch(/\.chat-pane \[data-header-context\]\s*\{/);
   expect(rolesCss).not.toContain("padding: 0 6px;");
 
-  expect(chatsCss).toContain(
-    '[data-details-toggle][data-size="icon-sm"] > [data-slot="status-dot"]',
+  const detailsCss = readFileSync(
+    join(__dirname, "../tabs/main-object-details.css"),
+    "utf8",
+  );
+  // The corner dot on the icon-only Details and Tabs toggles is shared by every main object.
+  expect(detailsCss).toContain(
+    '[data-details-toggle] > [data-slot="status-dot"]',
   );
   expect(chatsCss).not.toMatch(
     /\[data-details-toggle\] > \[data-slot="status-dot"\]\[data-tone="attention"\]/,

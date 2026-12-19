@@ -336,7 +336,9 @@ test("a deep approval remains visible in the L2 thread guide and marks collapsed
   expect(leaf.querySelector('[data-tone="attention"]')).toBeTruthy();
   expect(within(leaf).getByText("Review")).toBeTruthy();
 
-  fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Details/, pressed: true }),
+  );
   const toggle = screen.getByRole("button", {
     name: /Details.*approval needed/i,
   });
@@ -706,7 +708,9 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
 
   fireEvent.click(screen.getByRole("button", { name: /^Tabs/ }));
   expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
-  fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Details/, pressed: true }),
+  );
   act(() => client.patch(chat.chat.id, { sub_agents: base.chat.sub_agents }));
   expect(await screen.findByRole("button", { name: /^Details/ })).toBeTruthy();
   expect(
@@ -813,7 +817,9 @@ test("returning from a child with Chat details hidden focuses the Main Chat head
     sidebar.getByRole("button", { name: /^Check edge-case clock skew/ }),
   );
   await screen.findByRole("heading", { name: "Check edge-case clock skew" });
-  fireEvent.click(sidebar.getByRole("button", { name: "Hide Chat details" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Details/, pressed: true }),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Back to Main Chat" }));
   expect(document.activeElement).toBe(
     await screen.findByRole("heading", { name: chat.chat.title }),
@@ -898,7 +904,7 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
   expect(
     panel.getByRole("tab", { name: "Child notes.txt", selected: true }),
   ).toBeTruthy();
-  await user.click(panel.getByRole("button", { name: "Expand Tabs panel" }));
+  await user.click(panel.getByRole("button", { name: "Expand Tabs" }));
   await user.keyboard("{Escape}");
   expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
   await user.keyboard("{Escape}");
@@ -1185,7 +1191,7 @@ test("Chat details v19 rail renders quiet 500 header, Files with typographic min
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
-  const heading = within(rail).getByRole("heading", { name: "Chat details" });
+  const heading = within(rail).getByRole("heading", { name: "Details" });
   expect(heading.className).toContain("font-medium");
   expect(heading.className).not.toContain("font-semibold");
   expect(rail.querySelector(".rail-scroll")).toBeTruthy();
@@ -1201,7 +1207,7 @@ test("Chat details v19 rail renders quiet 500 header, Files with typographic min
   const planSection = within(rail).getByRole("region", { name: "Plan" });
   const planToggle = within(planSection).getByRole("button", { name: "Plan" });
   expect(planToggle.getAttribute("aria-expanded")).toBe("false");
-  expect(within(planSection).getByText("1/3")).toBeTruthy();
+  expect(within(planSection).getByText("1 of 3")).toBeTruthy();
   expect(planSection.querySelector(".plan-split-bar")).toBeTruthy();
   expect(within(planSection).queryByText("Audit rail")).toBeNull();
   fireEvent.click(planToggle);
