@@ -480,7 +480,7 @@ export function useTicketWorkspace(
   const clearMention = useCallback(() => setMention(null), []);
   // The list's scroll for the scope on screen. `settling` holds that scope's key
   // while its list loads, so the scrolling that load causes is not remembered.
-  const scrolled = useRef(0);
+  const scrolled = useRef({ scroll: 0, scrollTicketCount: 0 });
   // Counts every recall and scope change, so that a recalled ticket's check can
   // tell whether it still owns the selection when it answers.
   const recall = useRef(0);
@@ -523,7 +523,7 @@ export function useTicketWorkspace(
       filters: aside.current?.kept ?? shown,
       selected,
       expanded,
-      scroll: scrolled.current,
+      ...scrolled.current,
       ...(savedPages > 1 && { pages: savedPages }),
       planView,
       ...(planLayout && { layout: planLayout }),
@@ -560,18 +560,6 @@ export function useTicketWorkspace(
       if (place) places?.remember("tickets", scopeKey, { ...place, ...patch });
     },
     [places, scopeKey],
-  );
-  /** Remember where the list is scrolled. */
-  const rememberScroll = useCallback(
-    (top: number, interrupt = false) => {
-      if (settling.current) {
-        if (!interrupt || settling.current !== scopeKey) return;
-        settling.current = null;
-      }
-      scrolled.current = top;
-      patchPlace({ scroll: top });
-    },
-    [patchPlace, scopeKey],
   );
   /** Remember where the Board is scrolled, across and in each column. */
   function rememberBoard(next: BoardScroll) {
@@ -926,29 +914,48 @@ export function useTicketWorkspace(
   const scopeTotal =
     trash || scoped ? null : (scopeTotalState.value?.total ?? null);
   const loadedPages = ticketListState.value?.pageCount ?? 0;
+  const listTicketCount = listTickets.length;
+  /** Remember where the list is scrolled. */
+  const rememberScroll = useCallback(
+    (top: number, interrupt = false) => {
+      if (settling.current) {
+        if (!interrupt || settling.current !== scopeKey) return;
+        settling.current = null;
+      }
+      scrolled.current = { scroll: top, scrollTicketCount: listTicketCount };
+      patchPlace(scrolled.current);
+    },
+    [listTicketCount, patchPlace, scopeKey],
+  );
   const restoringPages =
     layout === "list" &&
     loadedPages < pages &&
     ticketListState.more &&
     !ticketListState.failure;
   const settleScroll = useCallback(
-    (loadingNow: boolean, applyList?: (top: number) => boolean) => {
+    (
+      loadingNow: boolean,
+      applyList?: (top: number, resultShortened: boolean) => boolean,
+    ) => {
       if (settling.current && settling.current !== scopeKey) return null;
       if (
         settling.current &&
         (loadingNow || (restoringPages && !revealing.current))
       )
         return null;
-      const top = scrolled.current;
+      const { scroll: top, scrollTicketCount } = scrolled.current;
       // Rows may be present before layout can reach the remembered offset.
-      if (applyList?.(top) === false && !revealing.current) {
+      if (
+        applyList?.(top, listTicketCount < scrollTicketCount) === false &&
+        !revealing.current
+      ) {
         settling.current = scopeKey;
         return null;
       }
       settling.current = null;
       return top;
     },
-    [scopeKey, restoringPages],
+    [listTicketCount, scopeKey, restoringPages],
   );
   const loading =
     layout === "board"
@@ -1395,7 +1402,10 @@ export function useTicketWorkspace(
     }
     owedReading.current = owedBy(place);
     if (key !== scopeKey || !active) {
-      scrolled.current = place?.scroll ?? 0;
+      scrolled.current = {
+        scroll: place?.scroll ?? 0,
+        scrollTicketCount: place?.scrollTicketCount ?? 0,
+      };
       parts.current = {
         ...(place?.board && { board: place.board }),
         ...(place?.overview !== undefined && { overview: place.overview }),

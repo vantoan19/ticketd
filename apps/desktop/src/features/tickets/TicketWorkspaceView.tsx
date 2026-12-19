@@ -684,11 +684,13 @@ export function TicketWorkspaceView({
         : null;
     const content = rows?.querySelector<HTMLElement>(".ticket-rows");
     let clampedTop: number | null = null;
+    let shortened = false;
     const restore = () =>
       settleScroll(
         loading || boardLoading,
         rows
-          ? (top) => {
+          ? (top, resultShortened) => {
+              shortened = resultShortened;
               rows.scrollTop = top;
               markProgrammaticScroll(rows);
               clampedTop =
@@ -720,10 +722,11 @@ export function TicketWorkspaceView({
               contentHeight = nextContentHeight;
               viewportHeight = nextViewportHeight;
               const resizeAloneReachedOffset =
+                shortened &&
                 viewportChanged &&
                 !grew &&
                 rows.scrollHeight - nextViewportHeight >= savedTop - 1;
-              // A viewport-only change keeps the current position and can leave layout restoration pending.
+              // A short result keeps its clamped place on a viewport-only resize.
               if (
                 content.childElementCount !== rowCount ||
                 resizeAloneReachedOffset
@@ -734,7 +737,7 @@ export function TicketWorkspaceView({
           : null;
       // Ticket rows also use Space and the arrows for selection and focus.
       const unwatch = watchManualScroll([rows], stopRestoring, {
-        cancelOnScrollKey: false,
+        scrollKeys: ["PageUp", "PageDown"],
       });
       function cleanup() {
         unwatch();

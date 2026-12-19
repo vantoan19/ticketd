@@ -1524,8 +1524,10 @@ test.each([
   "later pages",
   "row layout",
   "manual scroll",
+  "PageDown at the current scroll limit",
   "keyboard selection",
   "a shorter result and viewport resize",
+  "a viewport resize that exposes the saved offset before row layout finishes",
   "a shorter viewport before row layout finishes",
   "a taller viewport before row layout finishes",
 ])(
@@ -1657,23 +1659,36 @@ test.each([
         fireEvent.wheel(list(), { deltaY: -376 });
         fireEvent.scroll(list(), { target: { scrollTop: 200 } });
       }
-      if (delay === "keyboard selection") {
+      if (
+        delay === "keyboard selection" ||
+        delay === "PageDown at the current scroll limit"
+      ) {
         const row = list().querySelector<HTMLButtonElement>(
           '[data-ticket-reference="T-KQ25"]',
         )!;
         act(() => row.focus());
         expect(document.activeElement).toBe(row);
-        fireEvent.keyDown(row, { key: " " });
-        expect(row.closest("li")?.querySelector("input")).toHaveProperty(
-          "checked",
-          true,
-        );
+        if (delay === "keyboard selection") {
+          fireEvent.keyDown(row, { key: " " });
+          expect(row.closest("li")?.querySelector("input")).toHaveProperty(
+            "checked",
+            true,
+          );
+        } else fireEvent.keyDown(row, { key: "PageDown" });
       }
       if (shorter) {
         viewportHeight = 700;
         viewportResized?.();
         expect(list().scrollTop).toBe(576);
         extraHeight = 200;
+      }
+      if (
+        delay ===
+        "a viewport resize that exposes the saved offset before row layout finishes"
+      ) {
+        viewportHeight = 780;
+        viewportResized?.();
+        expect(list().scrollTop).toBe(576);
       }
       if (
         delay === "a shorter viewport before row layout finishes" ||
@@ -1694,7 +1709,12 @@ test.each([
       await flush();
 
       expect(rows()).toHaveLength(available);
-      const expected = shorter ? 576 : delay === "manual scroll" ? 200 : 600;
+      const expected =
+        shorter || delay === "PageDown at the current scroll limit"
+          ? 576
+          : delay === "manual scroll"
+            ? 200
+            : 600;
       expect(list().scrollTop).toBe(expected);
       expect(
         list().querySelectorAll('[data-ticket-reference][tabindex="0"]'),

@@ -52,7 +52,7 @@ function isExpectedProgrammaticScroll(scroller: HTMLElement): boolean {
   );
 }
 
-const SCROLL_KEYS = new Set([
+const SCROLL_KEYS = [
   "PageUp",
   "PageDown",
   "Home",
@@ -60,7 +60,7 @@ const SCROLL_KEYS = new Set([
   "ArrowUp",
   "ArrowDown",
   " ",
-]);
+];
 
 /**
  * Watch for user scrolling input across `scrollers` and cancel immediately if
@@ -70,7 +70,7 @@ const SCROLL_KEYS = new Set([
 export function watchManualScroll(
   scrollers: readonly HTMLElement[],
   onManualScroll: () => void,
-  { cancelOnScrollKey = true } = {},
+  { scrollKeys = SCROLL_KEYS } = {},
 ): () => void {
   if (scrollers.length === 0) return () => {};
   let active = true;
@@ -96,7 +96,7 @@ export function watchManualScroll(
     pointerPressed = false;
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!SCROLL_KEYS.has(event.key)) return;
+    if (!scrollKeys.includes(event.key)) return;
     const target = event.target as HTMLElement | null;
     if (
       target &&
@@ -120,7 +120,7 @@ export function watchManualScroll(
     scroller.addEventListener("wheel", onWheel, { passive: true });
     scroller.addEventListener("touchmove", onTouchMove, { passive: true });
     scroller.addEventListener("pointerdown", onPointerDown, { passive: true });
-    if (cancelOnScrollKey) scroller.addEventListener("keydown", onKeyDown);
+    scroller.addEventListener("keydown", onKeyDown);
     scroller.addEventListener("scroll", onScroll, { passive: true });
   }
   window.addEventListener("pointerup", onPointerEnd, { passive: true });
