@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ThumbnailAvailability } from "@/features/sync-review/availability";
 import { useVisible } from "@/lib/workspace-reads";
 import { useWorkspaceScope } from "@/lib/workspace-change";
 import { attachments, type Attachment } from "@/lib/api/attachments";
@@ -329,9 +330,11 @@ export function useStill(
 /** Share the thumbnail's viewport gate with consumers of its still metadata. */
 export function useNearStill(
   file: Attachment | undefined,
-  available: boolean,
   formats: "picture" | "picture-or-pdf",
-  current = true,
+  { available, current }: ThumbnailAvailability = {
+    available: true,
+    current: true,
+  },
 ) {
   const [ref, near] = useNearViewport<HTMLSpanElement>();
   const still = useStill(file, near && available, formats, current);

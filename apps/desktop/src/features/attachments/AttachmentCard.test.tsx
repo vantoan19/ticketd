@@ -537,6 +537,35 @@ test("a picture card asks for its file's facts once, not once for the still and 
   expect(asked("attachment_workspace_id")).toHaveLength(1);
 });
 
+test("a confirmed Missing caption survives a stale storage read until availability changes", async () => {
+  const arrive = viewport();
+  const file = stored("missing", "missing.txt");
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    return { ...info(file, null), status: "missing" };
+  });
+  const card = (current: boolean, state: "downloaded" | "not_downloaded") => (
+    <AttachmentCard
+      file={file}
+      storage={{ id: file.id, state, progress: null }}
+      storageCurrent={current}
+      onOpen={() => {}}
+    />
+  );
+  const view = render(card(true, "downloaded"));
+  arrive();
+  await screen.findByText("Missing · 4 KB");
+  vi.mocked(invoke).mockClear();
+
+  view.rerender(card(false, "downloaded"));
+  expect(screen.getByText("Missing · 4 KB")).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+
+  view.rerender(card(true, "not_downloaded"));
+  expect(screen.getByText("Not downloaded · 4 KB")).toBeTruthy();
+  expect(screen.queryByText("Missing · 4 KB")).toBeNull();
+});
+
 test("a loaded still goes away while the file is not in this computer's storage, and returns with it", async () => {
   const arrive = viewport();
   vi.mocked(invoke).mockImplementation(async (command) => {

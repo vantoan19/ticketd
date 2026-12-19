@@ -1023,4 +1023,13 @@ test("a stale storage answer keeps a rendered Chat thumbnail but doesn't start a
   expect(first.querySelector("img")).toBe(shown);
   expect(second.querySelector("img")).toBeNull();
   expect(preview).toHaveBeenCalledTimes(1);
+  const group = second.closest<HTMLElement>(".rich-media-group")!;
+  const failure = within(group).getByRole("alert");
+  availability.mockResolvedValue([
+    { id: workspaceShot.id, state: "downloaded", progress: null },
+  ]);
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(second.querySelector("img")).toBeTruthy());
+  expect(first.querySelector("img")).toBe(shown);
+  expect(within(group).queryByRole("alert")).toBeNull();
 });

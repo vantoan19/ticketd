@@ -15,6 +15,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Tooltip } from "@/components/ui/tooltip";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
+import type { ThumbnailAvailability } from "@/features/sync-review/availability";
 import { LibraryRowTags } from "@/features/tags/LibraryRowTags";
 import { handleLibraryRowTagNavigation } from "@/features/tags/library-tags";
 import type { TicketTagDisplay } from "@/features/tickets/ticket-tag-display";
@@ -55,7 +56,7 @@ export function AttachmentRow({
   homeInSet,
   availability,
   availabilityKnown,
-  availabilityCurrent = true,
+  thumbnailStorage,
   open,
   roving,
   onOpen,
@@ -76,7 +77,7 @@ export function AttachmentRow({
   availability: Availability | undefined;
   /** Until the desktop's copies are known, a file in the sync storage is not called missing. */
   availabilityKnown: boolean;
-  availabilityCurrent?: boolean;
+  thumbnailStorage: ThumbnailAvailability;
   open: boolean;
   roving: GroupedListItemProps;
   onOpen: () => void;
@@ -115,12 +116,7 @@ export function AttachmentRow({
       : notDownloaded
         ? "Not downloaded"
         : null;
-  const thumbnail = useNearStill(
-    file,
-    availabilityKnown && !notDownloaded && !downloading,
-    "picture-or-pdf",
-    availabilityCurrent,
-  );
+  const thumbnail = useNearStill(file, "picture-or-pdf", thumbnailStorage);
   const pages =
     ("pdf_pages" in row ? row.pdf_pages : null) ??
     (thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null);

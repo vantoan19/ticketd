@@ -31,7 +31,10 @@ import {
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
-import { useAvailability } from "@/features/sync-review/availability";
+import {
+  useAvailability,
+  type ThumbnailAvailability,
+} from "@/features/sync-review/availability";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { Attachment, AttachmentBrowseRow } from "@/lib/api/attachments";
@@ -251,8 +254,10 @@ function ContactSheetTiles({
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
       .map(({ attachment }) => attachment.id),
   );
+  const storageFailure = availability.failedRead();
   return (
     <div className="attachment-contact-scroll">
+      {storageFailure && <FailureAlert size="compact" {...storageFailure} />}
       <ul
         className="attachment-contact-grid"
         data-many={rows.length > 4 || undefined}
@@ -263,8 +268,7 @@ function ContactSheetTiles({
             <li key={row.attachment.id}>
               <ContactSheetTile
                 row={row}
-                available={availability.hereFor(row.attachment.id)}
-                current={availability.currentFor(row.attachment.id)}
+                storage={availability.thumbnailFor(row.attachment.id)}
                 onSelect={onSelect}
               />
             </li>
@@ -277,18 +281,16 @@ function ContactSheetTiles({
 
 function ContactSheetTile({
   row,
-  available,
-  current,
+  storage,
   onSelect,
 }: {
   row: AttachmentBrowseRow;
-  available: boolean;
-  current: boolean;
+  storage: ThumbnailAvailability;
   onSelect: (file: Attachment) => void;
 }) {
   const { attachment: file, family } = row;
   const captionId = useId();
-  const thumbnail = useNearStill(file, available, "picture-or-pdf", current);
+  const thumbnail = useNearStill(file, "picture-or-pdf", storage);
   const pages =
     row.pdf_pages ??
     (thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null);

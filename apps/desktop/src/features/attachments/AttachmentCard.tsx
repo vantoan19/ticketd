@@ -106,7 +106,7 @@ export function AttachmentCard({
     showTextExcerpt ? "all-with-text" : "all",
     storageCurrent,
   );
-  const missing = useMissing(file, near && here && storageCurrent);
+  const missing = useMissing(file, here, near && storageCurrent);
   const drive = useDriveType(file, near);
   const [broken, setBroken] = useState<string | null>(null);
   const named = label && label !== file.display_name ? label : undefined;

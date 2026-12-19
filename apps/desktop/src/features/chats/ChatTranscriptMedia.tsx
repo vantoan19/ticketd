@@ -25,7 +25,7 @@ function ChatWorkspaceImageCard({
   image: Attachment;
   onOpen: OpenChatFile;
 }) {
-  const { ref, still } = useNearStill(image, true, "picture");
+  const { ref, still } = useNearStill(image, "picture");
   const picture = still?.kind === "image" ? still : null;
   const title = image.display_name;
   const ext = extensionLabel(image.original_filename);

@@ -58,6 +58,11 @@ export function AttachmentCardLink({
         )}
       </>
     );
+  const failure = resolved.failure
+    ? { failure: resolved.failure, onRetry: resolved.retry }
+    : file && !kept
+      ? availability.failedRead([file.id])
+      : undefined;
   const fallback = label ?? "Attachment";
   const fallbackType = fileType(fallback);
   const card = file ? (
@@ -88,13 +93,7 @@ export function AttachmentCardLink({
   return (
     <>
       {openInPane ? <div data-chat-file-opener="">{card}</div> : card}
-      {resolved.failure && (
-        <FailureCaption
-          failure={resolved.failure}
-          onRetry={resolved.retry}
-          showSentence
-        />
-      )}
+      {failure && <FailureCaption showSentence {...failure} />}
       {opened && (
         <PlacePreview
           uri={opened.uri}

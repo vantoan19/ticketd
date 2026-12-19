@@ -14,6 +14,7 @@ import { pdfDocument } from "@/test/pdf-document";
 import type { Attachment } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { pollWorkspaceChanges } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
@@ -53,21 +54,27 @@ function screenshot(id: string, name = id, size = 4096): Attachment {
 function library(
   files: Attachment[],
   {
-    availability = () =>
-      files.map(({ id }) => ({ id, state: "downloaded", progress: null })),
+    availability = (ids) =>
+      ids.map((id) => ({ id, state: "downloaded", progress: null })),
+    home,
     status = () => "available",
   }: {
-    availability?: () => {
+    availability?: (ids: string[]) => {
       id: string;
       state: string;
       progress: number | null;
     }[];
+    home?: { id: string; title: string };
     status?: (id: string) => string;
   } = {},
 ) {
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_availability") return availability();
+    if (command === "workspace_change_token") return 1;
+    if (command === "attachment_browse_counts")
+      return bridgeDefault(command, args);
+    if (command === "attachment_availability")
+      return availability((args as { ids: string[] }).ids);
     if (command === "current_work_attachments")
       return {
         groups: [
@@ -78,9 +85,9 @@ function library(
               family: "image",
               home: {
                 kind: "ticket",
-                id: attachment.id,
-                reference: `T-${attachment.id}`,
-                title: attachment.display_name,
+                id: home?.id ?? attachment.id,
+                reference: `T-${home?.id ?? attachment.id}`,
+                title: home?.title ?? attachment.display_name,
                 status: "Todo",
                 plan: null,
               },
@@ -291,6 +298,91 @@ test("a failed Files storage check keeps the visible thumbnail and leaves a newl
       { workspace: "workspace", id: "shown", staticOnly: true },
     ],
   ]);
+
+  const failure = screen.getByRole("alert");
+  expect(failure.textContent).toContain("check where the file is stored");
+  available = true;
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  const recovered = await within(next).findByRole("presentation", {
+    hidden: true,
+  });
+  fireEvent.load(recovered);
+  expect(recovered.hidden).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Retry resumes visible download progress after a failed shared poll", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let progress = 10;
+  let failed = false;
+  library(
+    [
+      screenshot("north"),
+      screenshot("south"),
+      screenshot("west"),
+      screenshot("download", "Survey image"),
+    ],
+    {
+      home: { id: "survey", title: "Survey evidence" },
+      availability: (ids) => {
+        if (failed && ids.includes("download"))
+          throw new Error("Storage lookup unavailable");
+        return ids.map((id) =>
+          id === "download"
+            ? { id, state: "downloading", progress }
+            : { id, state: "downloaded", progress: null },
+        );
+      },
+    },
+  );
+  render(
+    <TestReads signal={pollWorkspaceChanges()}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  const tick = async (ms = 2000) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  };
+  const percent = () =>
+    screen
+      .getByRole("progressbar", { name: "Downloading Survey image" })
+      .getAttribute("aria-valuenow");
+  await tick(0);
+  const stack = screen.getByRole("button", {
+    name: "Survey evidence, 4 files",
+  });
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  await tick(0);
+  expect(percent()).toBe("10");
+  failed = true;
+  await tick();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(percent()).toBe("10");
+  fireEvent.keyDown(stack, { key: "ArrowLeft" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  const retry = screen.getByRole("button", { name: "Retry" });
+  expect(percent()).toBe("10");
+
+  failed = false;
+  progress = 45;
+  await tick();
+  expect(percent()).toBe("10");
+  fireEvent.click(retry);
+  await tick(0);
+  expect(percent()).toBe("45");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+  progress = 80;
+  await tick();
+  expect(percent()).toBe("80");
 });
 
 test("oversized and unreadable pictures keep their family glyph", async () => {

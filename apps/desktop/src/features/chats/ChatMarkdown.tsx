@@ -22,7 +22,10 @@ import {
   type MarkdownProofItem,
 } from "@/features/markdown/MarkdownDocument";
 import { TicketNavigation } from "@/features/tickets/navigation";
-import { useAvailability } from "@/features/sync-review/availability";
+import {
+  useAvailability,
+  type ThumbnailAvailability,
+} from "@/features/sync-review/availability";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import { chatImageSource, useChatClient, type LinkedRecord } from "./client";
 import {
@@ -219,7 +222,7 @@ function AttachedProofCard({
   label,
   image = false,
   onOpen,
-  linkCurrent,
+  storage,
   linkFailure,
   onRetryLink,
 }: {
@@ -228,22 +231,17 @@ function AttachedProofCard({
   label: string | undefined;
   image?: boolean;
   onOpen: OpenChatFile;
-  linkCurrent: boolean;
+  storage: ThumbnailAvailability;
   linkFailure: FailureDescription | undefined;
   onRetryLink: () => void;
 }) {
   const kept = attachment?.kept_version;
-  const currentLocal =
-    attachment && !kept && attachment.kind === "local_snapshot";
-  const availability = useAvailability(currentLocal ? [attachment.id] : []);
-  const here = !currentLocal || availability.hereFor(attachment.id);
   const { ref, still } = useNearStill(
     attachment && kept
       ? { ...attachment, id: `${attachment.id}~${kept.id}` }
       : (attachment ?? undefined),
-    here,
     "picture-or-pdf",
-    linkCurrent && (!currentLocal || availability.currentFor(attachment.id)),
+    storage,
   );
   const title =
     label ||
@@ -383,6 +381,39 @@ function ChatMarkdownProofGroup({
     }
   }
 
+  const availability = useAvailability(
+    mediaProofs.length < 2
+      ? []
+      : mediaProofs.flatMap((item) => {
+          const uri =
+            item.kind === "attachment"
+              ? item.uri
+              : item.kind === "image"
+                ? item.src
+                : undefined;
+          const file = uri ? resolved.value(uri) : undefined;
+          return file && file.kind === "local_snapshot" && !file.kept_version
+            ? [file.id]
+            : [];
+        }),
+  );
+  function proofRead(uri: string) {
+    const attachment = resolved.value(uri);
+    const storage =
+      attachment && !attachment.kept_version
+        ? availability.thumbnailFor(attachment.id)
+        : { available: true, current: true };
+    return {
+      attachment,
+      storage: {
+        ...storage,
+        current: storage.current && resolved.current(uri),
+      },
+      linkFailure: resolved.failure(uri),
+      onRetryLink: () => void resolved.retry(uri),
+    };
+  }
+
   if (mediaProofs.length < 2) {
     return (
       <div
@@ -445,9 +476,11 @@ function ChatMarkdownProofGroup({
     );
   }
 
+  const storageFailure = availability.failedRead();
   return (
     <>
       <div className="rich-media-group">
+        {storageFailure && <FailureCaption showSentence {...storageFailure} />}
         <ul className="rich-media-grid">
           {mediaProofs.map((item, index) => {
             if (item.kind === "image") {
@@ -456,10 +489,7 @@ function ChatMarkdownProofGroup({
                   <AttachedProofCard
                     key={`${item.src}-${index}`}
                     uri={item.src}
-                    attachment={resolved.value(item.src)}
-                    linkCurrent={resolved.current(item.src)}
-                    linkFailure={resolved.failure(item.src)}
-                    onRetryLink={() => void resolved.retry(item.src)}
+                    {...proofRead(item.src)}
                     label={item.alt || undefined}
                     image
                     onOpen={onOpen}
@@ -515,10 +545,7 @@ function ChatMarkdownProofGroup({
               <AttachedProofCard
                 key={`${item.uri}-${index}`}
                 uri={item.uri}
-                attachment={resolved.value(item.uri)}
-                linkCurrent={resolved.current(item.uri)}
-                linkFailure={resolved.failure(item.uri)}
-                onRetryLink={() => void resolved.retry(item.uri)}
+                {...proofRead(item.uri)}
                 label={item.label}
                 onOpen={onOpen}
               />

@@ -54,6 +54,7 @@ export function useReadMany<V>(
     );
   });
   return {
+    shown,
     value: (id: string) => outcomes.get(id)?.data,
     current: (id: string) => {
       const entry = outcomes.get(id);

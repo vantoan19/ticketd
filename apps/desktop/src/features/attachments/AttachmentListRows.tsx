@@ -13,6 +13,7 @@ import type {
 } from "@/components/ui/use-grouped-list";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
+import type { ThumbnailAvailability } from "@/features/sync-review/availability";
 import { formatDateTime, listTime } from "@/lib/format";
 import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
 import { FileUnreadDot } from "./AttachmentRow";
@@ -27,10 +28,7 @@ import {
   type AttachmentStack,
 } from "./attachment-list-entries";
 
-type ThumbnailStorage = (id: string) => {
-  available: boolean;
-  current: boolean;
-};
+type ThumbnailStorage = (id: string) => ThumbnailAvailability;
 
 type StackMembersChanged = (stack: string, members?: readonly string[]) => void;
 
@@ -367,7 +365,7 @@ function CollapsedStack({
             key={attachment.id}
             file={attachment}
             size="stack"
-            {...thumbnailStorage(attachment.id)}
+            storage={thumbnailStorage(attachment.id)}
           />
         ))}
       </span>

@@ -19,6 +19,12 @@ const availabilityRead: BatchedRead<Availability> = {
     value.state === "downloading",
 };
 
+/** Whether to keep a preview and whether a new read of its bytes may start. */
+export type ThumbnailAvailability = {
+  available: boolean;
+  current: boolean;
+};
+
 export function storageWord(availability: Availability | undefined): string {
   if (availability?.state === "downloading") return "Downloading…";
   if (availability?.state === "not_downloaded") return "Not downloaded";
@@ -63,6 +69,26 @@ export function useAvailability(ids: string[], enabled = true) {
     },
     [retry, scope],
   );
+  const hereFor = (id: string) =>
+    !requested.has(id) || result.value(id)?.state === "downloaded";
+  const currentFor = (id: string) => !requested.has(id) || result.current(id);
+  function failedRead(ids: Iterable<string> = requested) {
+    if (!result.shown) return;
+    const failures = [...new Set(ids)].flatMap((id) => {
+      const failure = result.failure(id);
+      return failure ? [{ id, failure }] : [];
+    });
+    const retryable = failures.filter(
+      ({ failure }) => failure.action === "retry",
+    );
+    const first = retryable[0] ?? failures[0];
+    return (
+      first && {
+        failure: first.failure,
+        onRetry: () => void Promise.all(retryable.map(({ id }) => retry(id))),
+      }
+    );
+  }
   return {
     of: (id: string) => {
       const item = result.value(id);
@@ -75,9 +101,13 @@ export function useAvailability(ids: string[], enabled = true) {
     // Callers that did not ask about this ID have their own route to its bytes.
     knownFor: (id: string) =>
       !requested.has(id) || result.value(id) !== undefined,
-    hereFor: (id: string) =>
-      !requested.has(id) || result.value(id)?.state === "downloaded",
-    currentFor: (id: string) => !requested.has(id) || result.current(id),
+    hereFor,
+    currentFor,
+    thumbnailFor: (id: string): ThumbnailAvailability => ({
+      available: hereFor(id),
+      current: currentFor(id),
+    }),
+    failedRead,
     omittedFor: (id: string) => result.value(id) === null,
     failureFor: result.failure,
     download,

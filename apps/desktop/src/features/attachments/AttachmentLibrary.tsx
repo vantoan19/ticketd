@@ -733,10 +733,8 @@ function Library({
     availabilityIds = localAttachmentIds(visibleFiles);
   }
   const availability = useAvailability(availabilityIds, listShown);
-  const thumbnailStorage = (id: string) => ({
-    available: availability.hereFor(id),
-    current: availability.currentFor(id),
-  });
+  const thumbnailStorage = availability.thumbnailFor;
+  const storageFailure = availability.failedRead();
   const visibleIds = tagSections
     ? tagSections.groups.flatMap(({ key, items }) => [
         `group:${key}`,
@@ -1036,7 +1034,7 @@ function Library({
         availabilityKnown={
           availability.knownFor(file.id) && !availability.omittedFor(file.id)
         }
-        availabilityCurrent={availability.currentFor(file.id)}
+        thumbnailStorage={thumbnailStorage(file.id)}
         open={selected?.id === file.id}
         roving={roving.item(occurrenceId ?? file.id)}
         onOpen={() => selectFile(file, false, from)}
@@ -1513,6 +1511,9 @@ function Library({
               onRetry={retryStale}
               size="compact"
             />
+          )}
+          {storageFailure && (
+            <FailureAlert size="compact" {...storageFailure} />
           )}
           {body}
         </div>
