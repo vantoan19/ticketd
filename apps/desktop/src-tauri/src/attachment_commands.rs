@@ -773,7 +773,7 @@ pub fn unused_attachments(
 #[derive(serde::Serialize)]
 pub struct AttachmentSearchRow {
     #[serde(flatten)]
-    result: ticketd_core::AttachmentSearchResult,
+    result: ticketd_core::AttachmentSearchResult<ticketd_core::AttachmentProtectionSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     owner_label: Option<String>,
 }
@@ -788,7 +788,7 @@ pub async fn search_attachments(
     blocking(move || {
         open_workspace()
             .and_then(|w| {
-                let rows = w.search_attachments_filtered(
+                let rows = w.search_attachments_with_protections(
                     &query,
                     file_type.unwrap_or_default(),
                     &tag_filter.unwrap_or_default(),
