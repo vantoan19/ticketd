@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)] // Setup failures fail the test.
 
 use ticketd_core::{
-    Attachment, AttachmentContactSheetSource, AttachmentHome, Status, TicketPatch, Workspace,
+    Attachment, AttachmentBrowseType, AttachmentContactSheetSource, AttachmentHome,
+    LibraryTagFilter, Status, TicketPatch, Workspace,
 };
 
 use crate::support::old_workspace;
@@ -395,4 +396,133 @@ fn contact_sheet_keeps_its_selected_home_when_the_opening_file_moves() {
         workspace.attachment_home_set(&opener.id).unwrap(),
         document_rows
     );
+}
+
+#[test]
+fn folded_current_work_returns_three_rows_with_complete_stack_membership() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(&dir.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Fold the same Ticket").unwrap();
+    let device = workspace.attachment_workspace_id().unwrap();
+    let unfiltered = LibraryTagFilter::default();
+    let all = AttachmentBrowseType::All;
+    let mut ids = Vec::new();
+    for name in [
+        "note.txt",
+        "first.png",
+        "second.png",
+        "third.png",
+        "fourth.png",
+        "untagged.png",
+    ] {
+        let file = import(&mut workspace, name, name.as_bytes());
+        workspace
+            .set_ticket_attachment(&ticket.reference, &file.id, true)
+            .unwrap();
+        if name != "untagged.png" {
+            workspace
+                .set_attachment_tag(&file.id, "review", true)
+                .unwrap();
+        }
+        if name != "fourth.png" {
+            workspace.record_attachment_open(&device, &file.id).unwrap();
+        }
+        ids.push(file.id);
+        if ids.len() == 3 {
+            let small = workspace
+                .current_work_attachment_navigator(all, &unfiltered, false)
+                .unwrap();
+            assert_eq!(small.current, 3);
+            assert_eq!(small.groups[0].files.len(), 3);
+            assert!(small.groups[0].stacks.is_empty());
+        }
+        if ids.len() == 4 {
+            let work = workspace
+                .current_work_attachment_navigator(all, &unfiltered, false)
+                .unwrap();
+            assert_eq!(work.current, 4);
+            assert_eq!(work.groups[0].stacks[0].members.len(), 4);
+            assert_eq!(work.groups[0].files.len(), 3);
+        }
+    }
+    let review = LibraryTagFilter {
+        tags: vec!["review".into()],
+        ..Default::default()
+    };
+    let source = AttachmentContactSheetSource::Ticket(ticket.id);
+    for (file_type, filter, expected) in [
+        (all, &unfiltered, ids.as_slice()),
+        (all, &review, &ids[..5]),
+        (AttachmentBrowseType::Pictures, &review, &ids[1..5]),
+    ] {
+        let work = workspace
+            .current_work_attachment_navigator(file_type, filter, false)
+            .unwrap();
+        let full = workspace
+            .current_work_attachments_filtered(file_type, filter)
+            .unwrap();
+        assert_eq!(
+            (
+                work.current,
+                work.finished,
+                work.unused,
+                work.unused_size_bytes
+            ),
+            (
+                full.current,
+                full.finished,
+                full.unused,
+                full.unused_size_bytes
+            )
+        );
+        let group = &work.groups[0];
+        let stack = &group.stacks[0];
+        let complete = &full.groups[0].files;
+        assert_eq!(
+            group
+                .files
+                .iter()
+                .map(|row| row.attachment.id.as_str())
+                .collect::<Vec<_>>(),
+            ids[1..4]
+        );
+        assert_eq!(group.plan, full.groups[0].plan);
+        assert_eq!(Some(&stack.source), complete[0].home.as_ref());
+        assert_eq!(
+            stack.newest.as_ref(),
+            complete
+                .iter()
+                .filter_map(|row| row.attachment.added_at.as_ref())
+                .max()
+        );
+        assert_eq!(
+            stack
+                .members
+                .iter()
+                .map(|member| member.id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            stack
+                .members
+                .iter()
+                .filter(|member| member.unread)
+                .map(|member| &member.id)
+                .collect::<Vec<_>>(),
+            [&ids[4]]
+        );
+        assert!(stack.has_tags);
+        assert_eq!(
+            workspace
+                .attachment_contact_sheet_for_members(&source, expected)
+                .unwrap(),
+            *complete
+        );
+        let tags = workspace
+            .current_work_attachment_navigator(file_type, filter, true)
+            .unwrap();
+        assert!(tags.groups[0].stacks.is_empty());
+        assert_eq!(tags.groups[0].files, *complete);
+    }
 }

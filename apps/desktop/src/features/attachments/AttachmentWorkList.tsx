@@ -23,7 +23,7 @@ export function AttachmentWorkList({
 }) {
   return (
     <>
-      {view.groups.map(({ plan, id, open, files, entries }) => {
+      {view.groups.map(({ plan, id, open, count, entries }) => {
         const label = plan?.name ?? "Open tickets";
         return (
           <section
@@ -33,7 +33,7 @@ export function AttachmentWorkList({
           >
             <GroupHeader
               label={label}
-              count={files.length}
+              count={count}
               open={open}
               onOpenChange={(next) => view.folds.setOpen(id, next)}
               roving={item(id)}

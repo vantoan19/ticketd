@@ -249,12 +249,31 @@ const attachmentFilesSearchSchema = lazySchema(() =>
   }),
 );
 export type AttachmentFilesSearch = z.infer<typeof attachmentFilesSearchSchema>;
+const attachmentCurrentStackSchema = lazySchema(() =>
+  z.object({
+    source: attachmentHomeSchema,
+    members: z.array(
+      z.object({
+        id: z.string(),
+        unread: z.boolean(),
+        local: z.boolean(),
+      }),
+    ),
+    newest: z.string().nullable(),
+    has_tags: z.boolean(),
+  }),
+);
+export type AttachmentCurrentStack = z.infer<
+  typeof attachmentCurrentStackSchema
+>;
+
 const attachmentCurrentWorkSchema = lazySchema(() =>
   z.object({
     groups: z.array(
       z.object({
         plan: attachmentHomePlanSchema.nullable(),
         files: z.array(attachmentBrowseRowSchema),
+        stacks: z.array(attachmentCurrentStackSchema).default([]),
       }),
     ),
     current: z.number().int().nonnegative(),
@@ -815,13 +834,18 @@ export const attachments = {
   async currentWork(
     fileType: AttachmentBrowseType,
     tagFilter?: LibraryTagFilter,
+    includeStackMembers = false,
   ) {
     return attachmentCurrentWorkSchema.parse(
       await invoke(
         "current_work_attachments",
-        fileType === "all" && !tagFilter
+        fileType === "all" && !tagFilter && !includeStackMembers
           ? undefined
-          : { fileType, ...(tagFilter && { tagFilter }) },
+          : {
+              fileType,
+              ...(tagFilter && { tagFilter }),
+              ...(includeStackMembers && { includeStackMembers }),
+            },
       ),
     );
   },
