@@ -1409,6 +1409,26 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     })
     .await;
 
+    f.start_sub_agent("earlier-agent", json!({"description": "Check history"}))
+        .await;
+    f.core()
+        .record_chat_observations(
+            &id,
+            vec![ChatObservation::Tool {
+                tool_id: "earlier-agent-step".to_owned(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "earlier-agent".to_owned(),
+                },
+                name: "commandExecution".to_owned(),
+                input: json!({"command": "ls"}).to_string(),
+                state: ChatToolState::Completed,
+                output: Some("fixture output".to_owned()),
+            }],
+        )
+        .unwrap();
+    f.end_sub_agent("earlier-agent").await;
+
     emit_page(&f, &seen).await;
     f.emit(command_tool("launch", "spawn", ToolStatus::Running))
         .await;
@@ -1468,9 +1488,57 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     }
     let (latest, _) = f.open(&id).await;
     assert!(latest.snapshot.history_start.unwrap() > recent.snapshot.history_start.unwrap());
+    let before = recent.snapshot.history_start.unwrap();
+    assert!(
+        f.chats
+            .earlier("another-chat", recent.subscription, before)
+            .await
+            .is_err()
+    );
+    f.chats
+        .earlier(&id, recent.subscription, before)
+        .await
+        .unwrap();
+    let updates = recent_feed.lock().unwrap().clone();
+    let page = updates
+        .iter()
+        .find(|update| update["kind"] == "history")
+        .unwrap();
+    let mut combined = page["items"].as_array().unwrap().clone();
+    assert!(combined.iter().any(|item| {
+        item["id"] == "earlier-agent-step"
+            && item["owner"] == "earlier-agent"
+            && item["turn_id"] == "earlier-agent:run-1"
+    }));
+    assert!(combined.len() < 200);
+    assert_eq!(page["earlier"], false);
+    combined.extend(
+        recent
+            .snapshot
+            .items
+            .iter()
+            .map(|item| serde_json::to_value(item).unwrap()),
+    );
+    for update in &updates {
+        if update["kind"] != "item" {
+            continue;
+        }
+        let item = &update["item"];
+        let known = combined.iter_mut().find(|known| known["id"] == item["id"]);
+        if let Some(known) = known {
+            *known = item.clone();
+        } else {
+            combined.push(item.clone());
+        }
+    }
+
     let (opened, seen) = f
-        .open_with_history(&id, recent.snapshot.history_start, true)
+        .open_with_history(&id, page["history_start"].as_i64(), false)
         .await;
+    assert_eq!(
+        serde_json::to_value(&opened.snapshot.items).unwrap(),
+        json!(combined)
+    );
     assert!(!opened.snapshot.earlier);
     let messages: Vec<_> = opened
         .snapshot

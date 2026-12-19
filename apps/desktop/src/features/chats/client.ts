@@ -1205,6 +1205,14 @@ export const chatChangeSchema = z.discriminatedUnion("kind", [
     text: z.string(),
   }),
   z.object({ seq: z.number(), kind: z.literal("chat"), chat: chatStateSchema }),
+  /** A page strictly before the view's previous history start. */
+  z.object({
+    seq: z.number(),
+    kind: z.literal("history"),
+    history_start: z.number().int(),
+    earlier: z.boolean(),
+    items: z.array(transcriptItemSchema),
+  }),
   /** The cursor is older than the kept log, or the subscriber fell behind. */
   z.object({ seq: z.number(), kind: z.literal("resync") }),
 ]);
@@ -1401,8 +1409,10 @@ export interface ChatClient {
   openChat(
     id: string,
     signal?: AbortSignal,
-    history?: { start: number; loadEarlier?: boolean },
+    history?: { start: number },
   ): Promise<ChatSnapshot>;
+  /** Delivers one earlier page on the open view's feed. */
+  loadEarlier(id: string, before: number, signal: AbortSignal): Promise<void>;
   /** Changes after `cursor`, in order. Use the same signal as the open. */
   subscribe(
     id: string,

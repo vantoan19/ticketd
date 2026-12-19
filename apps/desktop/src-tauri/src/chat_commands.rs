@@ -730,14 +730,23 @@ pub async fn chat_open(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     history_start: Option<i64>,
-    load_earlier: Option<bool>,
     changes: Channel<Value>,
 ) -> Outcome<Opened> {
     let sink = Arc::new(move |change| changes.send(change).is_ok());
     bridge
         .chats
-        .open(&chat_id, history_start, load_earlier.unwrap_or(false), sink)
+        .open(&chat_id, history_start, false, sink)
         .await
+}
+
+#[tauri::command]
+pub async fn chat_earlier(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    subscription: u64,
+    before: i64,
+) -> Outcome<()> {
+    bridge.chats.earlier(&chat_id, subscription, before).await
 }
 
 #[tauri::command]
@@ -1709,6 +1718,7 @@ command_family![
     chat_folder_use: blocking,
     chat_create,
     chat_open,
+    chat_earlier,
     chat_close,
     chat_send,
     chat_capture_attachment: blocking,
