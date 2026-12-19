@@ -1,6 +1,7 @@
 import type {
   BrowseTicket,
   DuplicateTarget,
+  Ticket,
   TicketSource,
 } from "@/lib/api/client";
 import type { SourceEntry } from "@/lib/api/sources";
@@ -24,9 +25,11 @@ export function attribution(
 }
 
 /** The source of a ticket the provider currently owns; null for local tickets. */
-export function externalSource<
-  Source extends Pick<TicketSource, "ownership">,
->(ticket: { source?: Source | null | undefined }): Source | null {
+export function externalSource(ticket: Ticket): TicketSource | null;
+export function externalSource(
+  ticket: BrowseTicket,
+): NonNullable<BrowseTicket["source"]> | null;
+export function externalSource(ticket: BrowseTicket) {
   return ticket.source?.ownership === "external" ? ticket.source : null;
 }
 

@@ -20,6 +20,7 @@ import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketListPane } from "./TicketListPane";
 import { useBulkEdit } from "./useBulkEdit";
+import { progressSummary } from "./ticket-row";
 import { useTicketWorkspace } from "./useTicketWorkspace";
 
 const bridge = vi.hoisted(() => ({
@@ -795,13 +796,13 @@ test("List jump to row 1,000 of 2,000 reads each page once, continues from loade
       active: true,
     });
     workspaceRef = workspace;
+    const row = workspace.tickets.find((item) => item.reference === "T-KQ1000");
     return (
       <>
         <output aria-label="loaded-count">{workspace.tickets.length}</output>
         <output aria-label="reveal-ref">{workspace.reveal ?? "none"}</output>
         <output aria-label="progress-brief">
-          {workspace.tickets.find((item) => item.reference === "T-KQ1000")
-            ?.progress_summary?.brief.text ?? "missing"}
+          {(row && progressSummary(row)?.brief.text) ?? "missing"}
         </output>
       </>
     );

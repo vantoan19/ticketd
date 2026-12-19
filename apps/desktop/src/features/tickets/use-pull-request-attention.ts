@@ -18,7 +18,9 @@ function reason(label: string, count: number) {
   return `${label} on ${count} pull request${count === 1 ? "" : "s"}.`;
 }
 
-export function usePullRequestAttention(tickets: readonly Ticket[]) {
+export function usePullRequestAttention(
+  tickets: readonly Pick<Ticket, "reference" | "trashed">[],
+) {
   const visible = useVisible();
   const workspaceVersion = useWorkspaceChange();
   const scope = useMemo(
