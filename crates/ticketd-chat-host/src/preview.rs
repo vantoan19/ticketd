@@ -188,7 +188,7 @@ impl Preview {
                 }
             }
         }
-        overlay.preview_tool_ids
+        overlay.preview_tool_ids()
     }
 
     fn latest(&self, id: &str) -> Option<&ChatItem> {
@@ -361,7 +361,7 @@ struct SnapshotOverlay<'a> {
     snapshot: &'a mut ChatSnapshot,
     positions: HashMap<String, usize>,
     next_position: i64,
-    preview_tool_ids: HashSet<String>,
+    original_tool_outputs: HashMap<String, Option<String>>,
 }
 
 impl<'a> SnapshotOverlay<'a> {
@@ -379,7 +379,7 @@ impl<'a> SnapshotOverlay<'a> {
             snapshot,
             positions,
             next_position,
-            preview_tool_ids: HashSet::new(),
+            original_tool_outputs: HashMap::new(),
         }
     }
 
@@ -397,17 +397,26 @@ impl<'a> SnapshotOverlay<'a> {
                 return;
             }
         };
-        if !committed && let ChatItem::Tool(tool) = item {
-            self.preview_tool_ids.insert(tool.id.clone());
-        }
         if let Some(&index) = self.positions.get(key(item))
             && let Some(existing) = self.snapshot.items.get_mut(index)
         {
+            if !committed
+                && let (ChatItem::Tool(saved), ChatItem::Tool(update)) = (&mut *existing, item)
+                && saved.output != update.output
+            {
+                // Keep the saved value until the last overlay without cloning its text.
+                self.original_tool_outputs
+                    .entry(saved.id.clone())
+                    .or_insert_with(|| saved.output.take());
+            }
             overlay_item(existing, item, *append_from);
         } else if append_from.is_none_or(|offset| offset == 0) {
             let mut item = item.clone();
             self.next_position += 1;
             set_position(&mut item, self.next_position);
+            if !committed && let ChatItem::Tool(tool) = &item {
+                self.original_tool_outputs.insert(tool.id.clone(), None);
+            }
             if let ChatItem::Turn(turn) = &item {
                 self.snapshot.chat.active_turn = Some(turn.clone());
             }
@@ -415,6 +424,27 @@ impl<'a> SnapshotOverlay<'a> {
                 .insert(key(&item).to_owned(), self.snapshot.items.len());
             self.snapshot.items.push(item);
         }
+    }
+
+    fn preview_tool_ids(self) -> HashSet<String> {
+        let Self {
+            snapshot,
+            positions,
+            original_tool_outputs,
+            ..
+        } = self;
+        original_tool_outputs
+            .into_iter()
+            .filter_map(|(id, original)| {
+                match positions
+                    .get(&id)
+                    .and_then(|index| snapshot.items.get(*index))
+                {
+                    Some(ChatItem::Tool(tool)) if tool.output != original => Some(id),
+                    _ => None,
+                }
+            })
+            .collect()
     }
 }
 
