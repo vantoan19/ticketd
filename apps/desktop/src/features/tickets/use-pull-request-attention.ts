@@ -36,7 +36,12 @@ export function usePullRequestAttention(tickets: readonly Ticket[]) {
   );
   const active = visible && scope !== "[]";
   const [cacheVersion, setCacheVersion] = useState(0);
-  const [accountVersion, setAccountVersion] = useState(0);
+  const [accountCheck, setAccountCheck] = useState({ active, version: 0 });
+  const accountVersion = accountCheck.version;
+  // A hidden view cannot carry its previous account check into the next render.
+  if (accountCheck.active !== active) {
+    setAccountCheck({ active, version: accountVersion + 1 });
+  }
   const [result, setResult] = useState<{
     scope: string;
     accountVersion: number;
@@ -56,7 +61,11 @@ export function usePullRequestAttention(tickets: readonly Ticket[]) {
         else unlisten = unsubscribe;
       })
       .catch(() => {});
-    const recheckAccount = () => setAccountVersion((current) => current + 1);
+    const recheckAccount = () =>
+      setAccountCheck((current) => ({
+        ...current,
+        version: current.version + 1,
+      }));
     window.addEventListener("focus", recheckAccount);
     window.addEventListener("ticketd:recheck-pull-requests", recheckAccount);
     return () => {
@@ -86,6 +95,7 @@ export function usePullRequestAttention(tickets: readonly Ticket[]) {
 
   const current =
     active &&
+    accountCheck.active === active &&
     result?.scope === scope &&
     result.accountVersion === accountVersion
       ? result

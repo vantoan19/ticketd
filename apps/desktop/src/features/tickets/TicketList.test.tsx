@@ -1,10 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Ticket } from "@/lib/api/client";
 import { TicketList } from "./TicketList";
 import type { RowScope } from "./ticket-row";
+import type { ChangeSignal } from "@/lib/workspace-reads";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import {
@@ -43,9 +51,9 @@ const scope: RowScope = {
   plans: [{ id: "e1", name: "Launch" }],
   projects: [{ id: "p1", name: "Website" }],
 };
-function renderList(tickets: Ticket[], props = {}) {
+function renderList(tickets: Ticket[], props = {}, signal?: ChangeSignal) {
   return render(
-    <TestReads>
+    <TestReads {...(signal && { signal })}>
       <TicketList
         tickets={tickets}
         selected={null}
@@ -231,6 +239,78 @@ test.each([null, "T-KQ1"])(
     await user.keyboard("[Escape]");
     expect(screen.queryByRole("tooltip")).toBeNull();
     expect(document.activeElement).toBe(affected);
+  },
+);
+
+test.each([
+  { restore: "visibility only", outcome: "revoked" },
+  { restore: "visibility before focus", outcome: "rejected" },
+  { restore: "focus before visibility", outcome: "authorized" },
+] as const)(
+  "revalidates List pull request flags on restore ($restore, $outcome)",
+  async ({ restore, outcome }) => {
+    const visible = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("visible");
+    const until = new Date(Date.now() + 60_000).toISOString();
+    const privateFlag = [
+      {
+        reference: "T-KQ1",
+        checks_failed_until: [until],
+        changes_requested_until: [],
+      },
+    ];
+    const staleRead = Promise.withResolvers<typeof privateFlag>();
+    const restoredRead = Promise.withResolvers<typeof privateFlag>();
+    const readAttention = vi
+      .fn(() => restoredRead.promise)
+      .mockResolvedValueOnce(privateFlag)
+      .mockReturnValueOnce(staleRead.promise);
+    bridge.invoke.mockImplementation((command) =>
+      command === "ticket_pull_request_attention" ? readAttention() : [],
+    );
+    const flag = {
+      name: /First ticket/,
+      description: "Checks failed on 1 pull request.",
+    };
+    const focus = () =>
+      act(() => void window.dispatchEvent(new Event("focus")));
+    const show = (visibility: DocumentVisibilityState) => {
+      visible.mockReturnValue(visibility);
+      act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    };
+    try {
+      const signal = fakeChangeSignal();
+      renderList([ticket()], {}, signal);
+      expect(await screen.findByRole("button", flag)).toBeTruthy();
+      // Leave a background read in flight while the last verified flag is shown.
+      act(() => signal.change());
+      expect(readAttention).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", flag)).toBeTruthy();
+      show("hidden");
+      expect(screen.queryByRole("button", flag)).toBeNull();
+
+      if (restore === "focus before visibility") focus();
+      show("visible");
+      expect(screen.queryByRole("button", flag)).toBeNull();
+      if (restore === "visibility before focus") focus();
+      expect(screen.queryByRole("button", flag)).toBeNull();
+      expect(readAttention.mock.calls.length).toBeGreaterThan(2);
+
+      await act(async () => staleRead.resolve(privateFlag));
+      expect(screen.queryByRole("button", flag)).toBeNull();
+      await act(async () => {
+        if (outcome === "rejected") restoredRead.reject(new Error("Offline"));
+        else restoredRead.resolve(outcome === "authorized" ? privateFlag : []);
+      });
+      if (outcome === "authorized") {
+        expect(screen.getByRole("button", flag)).toBeTruthy();
+      } else {
+        expect(screen.queryByRole("button", flag)).toBeNull();
+      }
+    } finally {
+      visible.mockRestore();
+    }
   },
 );
 
