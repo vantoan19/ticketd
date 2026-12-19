@@ -15,7 +15,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   ChatClientContext,
   type TranscriptItem,
@@ -2163,7 +2163,7 @@ test("unfocused Escape on document.body or outer shell landmark cascades from ma
 });
 
 // One effective Turn state: Enter and the primary button choose the same action
-// in the inline and the maximized composer (T-UB783).
+// in the inline and the maximized composer.
 for (const stage of ["idle", "starting", "running"] as const) {
   for (const layout of ["inline", "maximized"] as const) {
     for (const submit of ["enter", "click"] as const) {
@@ -2234,71 +2234,140 @@ for (const stage of ["idle", "starting", "running"] as const) {
   }
 }
 
-import { writeFileSync } from "node:fs";
-for (const layout of ["inline", "maximized"] as const) {
-  test.runIf(process.env.COMPOSER_IO !== undefined)(
-    "composer input during a pending setting " + layout,
-    async () => {
-      const dir = process.env.COMPOSER_IO;
-      const snapshot = JSON.parse(
-        readFileSync(dir + "/" + layout + ".json", "utf8"),
-      );
-      const demo = inspectorChat();
-      // Keep the test conversation's name, id, linked Ticket and inspectable file.
-      demo.chat = {
-        ...demo.chat,
-        ...snapshot.chat,
-        id: demo.chat.id,
-        title: demo.chat.title,
-        links: demo.chat.links,
-      };
-      demo.items = [...(demo.items ?? []), ...snapshot.items];
-      const user = userEvent.setup();
-      const { client } = setup(demo);
-      const queue = vi.spyOn(client, "queue").mockResolvedValue(undefined);
-      const send = vi.spyOn(client, "send").mockResolvedValue(undefined);
-      await openChat("Inspector conversation");
-      const show = screen.queryByRole("button", { name: /^Show Chat details/ });
-      if (show) fireEvent.click(show);
-      const rail = await screen.findByRole("complementary", {
-        name: "Chat details",
-      });
-      await user.click(
-        within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-      );
-      const inspector = await screen.findByRole("complementary", {
-        name: "Artifact inspector",
-      });
-      fireEvent.change(screen.getByRole("textbox"), {
-        target: { value: "Follow-up" },
-      });
-      if (layout === "maximized")
-        await user.click(
-          within(inspector).getByRole("button", { name: "Maximize inspector" }),
-        );
-      const target = layout === "inline" ? screen : within(inspector);
-      const box = target.getByRole("textbox");
-      expect(box).toHaveProperty("value", "Follow-up");
-      const label = target.queryByRole("button", { name: "Queue" })
-        ? "Queue"
-        : target.queryByRole("button", { name: "Send" })
-          ? "Send"
-          : "None";
-      fireEvent.keyDown(box, { key: "Enter" });
-      await waitFor(() =>
-        expect(queue.mock.calls.length + send.mock.calls.length).toBe(1),
-      );
-      const call = queue.mock.calls[0] ?? send.mock.calls[0]!;
-      expect(call[1]).toBe("Follow-up");
-      writeFileSync(
-        dir + "/" + layout + ".out",
-        JSON.stringify({
-          label,
-          queue: queue.mock.calls.length === 1,
-          text: call[1],
-        }),
-      );
-    },
-    120000,
+// The Main Chat composer in either layout, over a Chat in the given state.
+async function openComposer(
+  layout: "inline" | "maximized",
+  change: (demo: ReturnType<typeof inspectorChat>) => void,
+) {
+  const user = userEvent.setup();
+  const demo = inspectorChat();
+  demo.chat = {
+    ...demo.chat,
+    activity: "idle",
+    turn_running: false,
+    steering: { available: true, images_refused: false },
+    queue: [],
+    problem: null,
+  };
+  change(demo);
+  const { client } = setup(demo);
+  const queue = vi.spyOn(client, "queue").mockResolvedValue(undefined);
+  const send = vi.spyOn(client, "send").mockResolvedValue(undefined);
+  await openChat("Inspector conversation");
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
+  const inspector = await screen.findByRole("complementary", {
+    name: "Artifact inspector",
+  });
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Follow-up" },
+  });
+  if (layout === "maximized")
+    await user.click(
+      within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    );
+  const target = layout === "inline" ? screen : within(inspector);
+  return { user, queue, send, target, box: target.getByRole("textbox") };
+}
+
+const sendingMessage = (owner?: string) =>
+  ({
+    id: owner ? "user-owned" : "user-saved",
+    at: "2026-12-09T12:00:00Z",
+    kind: "user",
+    text: "Start now",
+    delivery: "sending",
+    ...(owner && { owner }),
+  }) as const;
+
+for (const layout of ["inline", "maximized"] as const) {
+  describe(`${layout} composer`, () => {
+    test("a message still sending for a sub-agent does not make the Main Chat's turn start", async () => {
+      const { box, queue, send } = await openComposer(layout, (demo) => {
+        demo.items = [...(demo.items ?? []), sendingMessage("sub-agent-1")];
+      });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(queue).not.toHaveBeenCalled();
+    });
+
+    test("Cmd+Enter steers the running turn when the harness can", async () => {
+      const { box, queue, send } = await openComposer(layout, (demo) => {
+        demo.chat = { ...demo.chat, activity: "working", turn_running: true };
+      });
+      fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0]?.[1]).toBe("Follow-up");
+      expect(queue).not.toHaveBeenCalled();
+    });
+
+    test("a harness that cannot steer only queues, even with Cmd+Enter", async () => {
+      const { box, queue, send } = await openComposer(layout, (demo) => {
+        demo.chat = {
+          ...demo.chat,
+          activity: "working",
+          turn_running: true,
+          steering: { available: false, images_refused: false },
+        };
+      });
+      fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    test("an image the running turn cannot take prevents Steer and waits in the queue", async () => {
+      const { box, queue, send, target } = await openComposer(
+        layout,
+        (demo) => {
+          demo.chat = {
+            ...demo.chat,
+            activity: "working",
+            turn_running: true,
+            steering: { available: true, images_refused: true },
+          };
+        },
+      );
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jhQAAAABJRU5ErkJggg==";
+      const image = new File(
+        [Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0))],
+        "shot.png",
+        { type: "image/png" },
+      );
+      fireEvent.paste(box, {
+        clipboardData: {
+          files: [image],
+          items: [{ kind: "file", type: "image/png", getAsFile: () => image }],
+        },
+      });
+      await target.findByRole("img", { name: "shot.png" });
+      fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    test("a draft with a file sent while the turn is starting queues once with the file", async () => {
+      const { box, queue, send, target } = await openComposer(layout, (demo) => {
+        demo.items = [...(demo.items ?? []), sendingMessage()];
+      });
+      const file = new File(["notes"], "notes.txt", { type: "text/plain" });
+      fireEvent.paste(box, { clipboardData: { files: [file] } });
+      await target.findByRole("button", { name: "Remove notes.txt" });
+      // The file is read before the message can go: wait for the button to enable.
+      const button = target.getByRole<HTMLButtonElement>("button", {
+        name: "Queue",
+      });
+      await waitFor(() => expect(button.disabled).toBe(false));
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
+      expect(send).not.toHaveBeenCalled();
+      expect(queue.mock.calls[0]?.[3]).toHaveLength(1);
+    });
+  });
 }

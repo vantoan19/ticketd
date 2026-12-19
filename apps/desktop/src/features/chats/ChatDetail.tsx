@@ -155,7 +155,7 @@ import {
   firstNew,
   mainItems,
   unseenFrom,
-  asStarting,
+  effectiveChat,
   requestAskerTitle,
   isDenyOption,
   isLive,
@@ -2365,7 +2365,7 @@ export function ChatDetail({
     // The transcript and Find share the active Main Chat's loaded turns.
     const loaded = mainItems(items);
     // A message just sent shows its turn starting at once (LIVE-6).
-    const display = asStarting(chat, loaded);
+    const display = effectiveChat(chat, items);
     return { items: loaded, parts: turns(loaded, display), chat: display };
   }, [chat, items]);
   const canFind = visible && !drawerOpen && !maximized && Boolean(snapshot);
