@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    io::{BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{Attachment, AttachmentHome, AttachmentKind, Error, Workspace};
 
 mod zip_bundle;
-use zip_bundle::ZipBundle;
+use zip_bundle::{CHANGED_ZIP, LiveZipBundle, ZipBundle};
 
 /// Independent of a configurable upload limit: WebViews buffer protocol responses.
 pub const MAX_PREVIEW_BYTES: u64 = 100 * 1024 * 1024;
@@ -91,6 +91,54 @@ pub struct AttachmentPreview {
 pub struct AttachmentHtmlBundle {
     pub default_entry: String,
     pub pages: Vec<String>,
+}
+
+/// A live preview authorized for one Workspace and Attachment target.
+pub struct AttachmentHtmlSession {
+    workspace: String,
+    target: String,
+    bundle: Option<LiveZipBundle>,
+    locator: String,
+    quarantined: bool,
+    workspace_generation: String,
+}
+
+impl AttachmentHtmlSession {
+    pub fn read(&self, workspace: &Workspace, path: &str) -> Result<AttachmentHtmlEntry, Error> {
+        if crate::chats::journal::workspace_generation(&workspace.connection)?
+            != self.workspace_generation
+        {
+            return Err(Error::Attachment(
+                "The Workspace changed. Reopen this HTML preview.".into(),
+            ));
+        }
+        let Some(bundle) = &self.bundle else {
+            return workspace.attachment_html_entry(&self.workspace, &self.target, path);
+        };
+        let attachment = workspace.preview_attachment(&self.workspace, &self.target)?;
+        self.check_target(&attachment)?;
+        let (snapshot_path, file) = open_snapshot(&workspace.connection, &attachment)
+            .map_err(|failure| Error::Attachment(failure.message))?;
+        let entry = bundle.read(&snapshot_path, &file, path)?;
+        // Recheck availability and the target pointer after decoding. The first
+        // read already ran any recovery needed for the current Attachment.
+        let latest = match self.target.split_once('~') {
+            Some((id, revision)) => workspace.revision_snapshot(id, revision)?,
+            None => crate::attachments::read_attachment(&workspace.connection, &self.target)?,
+        };
+        self.check_target(&latest)?;
+        Ok(entry)
+    }
+
+    fn check_target(&self, attachment: &Attachment) -> Result<(), Error> {
+        if attachment.locator != self.locator
+            || attachment.quarantined != self.quarantined
+            || attachment.purge_state != crate::AttachmentPurgeState::Retained
+        {
+            return Err(Error::Attachment(CHANGED_ZIP.into()));
+        }
+        Ok(())
+    }
 }
 
 /// A web preview entry, read from checked Attachment storage.
@@ -195,6 +243,13 @@ impl AttachmentMedia {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum AttachmentPreviewMode {
+    Card,
+    Full,
+    Live,
+}
+
 impl Workspace {
     fn preview_attachment(&self, workspace: &str, id: &str) -> Result<Attachment, Error> {
         if workspace != self.attachment_workspace_id()?
@@ -212,7 +267,8 @@ impl Workspace {
         workspace: &str,
         id: &str,
     ) -> Result<AttachmentPreview, Error> {
-        self.preview_attachment_for(workspace, id, false)
+        self.preview_attachment_for(workspace, id, AttachmentPreviewMode::Full)
+            .map(|(preview, _)| preview)
     }
 
     /// File cards use the same availability and still facts with a smaller HTML
@@ -222,15 +278,17 @@ impl Workspace {
         workspace: &str,
         id: &str,
     ) -> Result<AttachmentPreview, Error> {
-        self.preview_attachment_for(workspace, id, true)
+        self.preview_attachment_for(workspace, id, AttachmentPreviewMode::Card)
+            .map(|(preview, _)| preview)
     }
 
     fn preview_attachment_for(
         &self,
         workspace: &str,
         id: &str,
-        static_only: bool,
-    ) -> Result<AttachmentPreview, Error> {
+        mode: AttachmentPreviewMode,
+    ) -> Result<(AttachmentPreview, Option<LiveZipBundle>), Error> {
+        let static_only = mode == AttachmentPreviewMode::Card;
         let attachment = self.preview_attachment(workspace, id)?;
         let (mut status, media_type, mut message) = match self.open_media(&attachment) {
             Ok(media) => (
@@ -258,18 +316,18 @@ impl Workspace {
         }
         let local_zip = attachment.kind == AttachmentKind::LocalSnapshot
             && is_zip_name(&attachment.original_filename);
-        let html_bundle =
+        let (html_bundle, live_bundle) =
             if local_zip && !is_pdf && !static_only && status == PreviewStatus::Unsupported {
-                match self.open_html_bundle(&attachment) {
-                    Ok(bundle) => bundle.preview(),
+                match self.preview_zip(&attachment, mode) {
+                    Ok(preview) => preview,
                     Err(failure) => {
                         status = failure.status;
                         message = Some(failure.message);
-                        None
+                        (None, None)
                     }
                 }
             } else {
-                None
+                (None, None)
             };
         // A log over the media limit is still a text file: its end shows, so it gets the
         // text check too. Anything else that is too large stays too large.
@@ -326,7 +384,7 @@ impl Workspace {
         }
         let text = (status == PreviewStatus::Unsupported && !html && text_excerpt.is_some())
             .then(|| TextScope::of(attachment.size_bytes.unwrap_or(0)));
-        Ok(AttachmentPreview {
+        let preview = AttachmentPreview {
             merged_into: crate::attachment_revisions::merge::active(
                 &self.connection,
                 &attachment.id,
@@ -345,7 +403,55 @@ impl Workspace {
             html_bundle,
             pdf,
             text,
-        })
+        };
+        Ok((preview, live_bundle))
+    }
+
+    /// Authorize a live HTML preview and retain its checked ZIP directory for
+    /// this session. The caller owns the session's lifetime and revocation.
+    pub fn open_attachment_html_preview(
+        &self,
+        workspace: &str,
+        id: &str,
+    ) -> Result<(AttachmentHtmlBundle, AttachmentHtmlSession), Error> {
+        let (preview, bundle) =
+            self.preview_attachment_for(workspace, id, AttachmentPreviewMode::Live)?;
+        let pages = if let Some(pages) = preview.html_bundle {
+            pages
+        } else if preview.html {
+            AttachmentHtmlBundle {
+                default_entry: HTML_PREVIEW_ENTRY.to_owned(),
+                pages: Vec::new(),
+            }
+        } else {
+            if bundle.is_some() {
+                return Err(Error::Attachment(
+                    "This ZIP archive has no HTML pages to preview.".into(),
+                ));
+            }
+            if preview.status == PreviewStatus::Unsupported && !preview.pdf {
+                // Keep the checked read's explanation for unsupported standalone reports.
+                self.attachment_html_entry(workspace, id, HTML_PREVIEW_ENTRY)?;
+            }
+            return Err(Error::Attachment(
+                preview
+                    .message
+                    .unwrap_or_else(|| "This Attachment has no HTML preview.".into()),
+            ));
+        };
+        Ok((
+            pages,
+            AttachmentHtmlSession {
+                workspace: workspace.to_owned(),
+                target: id.to_owned(),
+                bundle,
+                locator: preview.attachment.locator,
+                quarantined: preview.attachment.quarantined,
+                workspace_generation: crate::chats::journal::workspace_generation(
+                    &self.connection,
+                )?,
+            },
+        ))
     }
 
     /// The bytes of a stored PDF, for the viewer to render page by page. It reads through
@@ -422,10 +528,16 @@ impl Workspace {
     ) -> Result<AttachmentHtmlEntry, Error> {
         let attachment = self.preview_attachment(workspace, id)?;
         if is_zip_name(&attachment.original_filename) {
-            return self
-                .open_html_bundle(&attachment)
-                .map_err(|failure| Error::Attachment(failure.message))?
-                .read(path);
+            let (_, file) = open_snapshot(&self.connection, &attachment)
+                .map_err(|failure| Error::Attachment(failure.message))?;
+            let bundle =
+                ZipBundle::inspect(&file).map_err(|failure| Error::Attachment(failure.message))?;
+            if !bundle.has_pages() {
+                return Err(Error::Attachment(
+                    "This ZIP archive has no HTML pages to preview.".into(),
+                ));
+            }
+            return bundle.read(path, BufReader::new(&file));
         }
         if path != HTML_PREVIEW_ENTRY {
             return Err(Error::Attachment(
@@ -440,9 +552,18 @@ impl Workspace {
         })
     }
 
-    fn open_html_bundle(&self, attachment: &Attachment) -> Result<ZipBundle, SnapshotFailure> {
-        let (_, file) = open_snapshot(&self.connection, attachment)?;
-        ZipBundle::inspect(file)
+    fn preview_zip(
+        &self,
+        attachment: &Attachment,
+        mode: AttachmentPreviewMode,
+    ) -> Result<(Option<AttachmentHtmlBundle>, Option<LiveZipBundle>), SnapshotFailure> {
+        let (path, file) = open_snapshot(&self.connection, attachment)?;
+        if mode == AttachmentPreviewMode::Live {
+            let (bundle, pages) = LiveZipBundle::inspect(path, &file)?;
+            Ok((pages, Some(bundle)))
+        } else {
+            Ok((ZipBundle::inspect(&file)?.preview(), None))
+        }
     }
 
     /// The markup for a static file-card still.
