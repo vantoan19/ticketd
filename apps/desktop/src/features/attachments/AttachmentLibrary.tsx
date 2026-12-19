@@ -706,7 +706,7 @@ function Library({
   const isThumbnailAvailable = (id: string) => {
     const state = availability.of(id)?.state;
     return (
-      availability.known &&
+      availability.knownFor(id) &&
       state !== "not_downloaded" &&
       state !== "downloading"
     );
@@ -995,7 +995,7 @@ function Library({
         {...(occurrenceId && { occurrenceId })}
         homeInSet={homeInSet}
         availability={availability.of(file.id)}
-        availabilityKnown={availability.known}
+        availabilityKnown={availability.knownFor(file.id)}
         open={selected?.id === file.id}
         roving={roving.item(occurrenceId ?? file.id)}
         onOpen={() => selectFile(file, false, from)}

@@ -22,7 +22,7 @@ import {
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { useAvailability } from "@/features/sync-review/availability";
 import { attachments, type Attachment } from "@/lib/api/attachments";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useWorkspaceChange, useWorkspaceScope } from "@/lib/workspace-change";
 import { chatImageSource, useChatClient, type LinkedRecord } from "./client";
 import {
   ChatFilesContext,
@@ -231,9 +231,9 @@ function AttachedProofCard({
   const availability = useAvailability(currentLocal ? [attachment.id] : []);
   const storage = currentLocal ? availability.of(attachment.id) : undefined;
   const here =
-    !availability.known ||
-    storage === undefined ||
-    storage.state === "downloaded";
+    !currentLocal ||
+    (availability.knownFor(attachment.id) &&
+      (storage === undefined || storage.state === "downloaded"));
   const { ref, still } = useNearStill(
     attachment && kept
       ? { ...attachment, id: `${attachment.id}~${kept.id}` }
@@ -342,10 +342,14 @@ function ChatMarkdownProofGroup({
   onOpenWorkspaceFile?: ((path: string) => Promise<void>) | undefined;
 }) {
   const change = useWorkspaceChange();
-  const [resolved, setResolved] = useState<
-    Record<string, ResolvedAttachment | null>
-  >({});
-  const fetchedUrisRef = useRef(new Map<string, number>());
+  const scope = useWorkspaceScope();
+  const [resolvedFiles, setResolvedFiles] = useState<{
+    scope: symbol;
+    files: Record<string, ResolvedAttachment | null>;
+  }>();
+  const resolved =
+    resolvedFiles?.scope === scope ? resolvedFiles.files : undefined;
+  const fetchedUrisRef = useRef({ scope, uris: new Map<string, number>() });
   const uriKey = [
     ...new Set(
       proofs.flatMap((item) => {
@@ -363,29 +367,33 @@ function ChatMarkdownProofGroup({
 
   useEffect(() => {
     if (!uriKey) return;
+    if (fetchedUrisRef.current.scope !== scope) {
+      fetchedUrisRef.current = { scope, uris: new Map() };
+    }
+    const fetched = fetchedUrisRef.current.uris;
     const uris = uriKey
       .split("\0")
-      .filter((uri) => fetchedUrisRef.current.get(uri) !== change);
+      .filter((uri) => fetched.get(uri) !== change);
     if (!uris.length) return;
     let active = true;
     for (const uri of uris) {
-      void attachments.resolve(uri).then(
-        (file) => {
-          if (!active) return;
-          fetchedUrisRef.current.set(uri, change);
-          setResolved((prev) => ({ ...prev, [uri]: file }));
-        },
-        () => {
-          if (!active) return;
-          fetchedUrisRef.current.set(uri, change);
-          setResolved((prev) => ({ ...prev, [uri]: null }));
-        },
-      );
+      function settle(file: ResolvedAttachment | null) {
+        if (!active) return;
+        fetched.set(uri, change);
+        setResolvedFiles((previous) => ({
+          scope,
+          files: {
+            ...(previous?.scope === scope ? previous.files : undefined),
+            [uri]: file,
+          },
+        }));
+      }
+      void attachments.resolve(uri).then(settle, () => settle(null));
     }
     return () => {
       active = false;
     };
-  }, [uriKey, change]);
+  }, [uriKey, change, scope]);
 
   const mediaProofs: MarkdownProofItem[] = [];
   const nonMediaAttachments: Extract<
@@ -397,7 +405,7 @@ function ChatMarkdownProofGroup({
       mediaProofs.push(item);
       continue;
     }
-    const found = resolved[item.uri];
+    const found = resolved?.[item.uri];
     const isMedia = found
       ? isMediaOrPdfAttachment(found)
       : isHintedMediaLabel(item.label, item.uri);
@@ -481,7 +489,7 @@ function ChatMarkdownProofGroup({
                   <AttachedProofCard
                     key={`${item.src}-${index}`}
                     uri={item.src}
-                    attachment={resolved[item.src]}
+                    attachment={resolved?.[item.src]}
                     label={item.alt || undefined}
                     image
                     onOpen={onOpen}
@@ -537,7 +545,7 @@ function ChatMarkdownProofGroup({
               <AttachedProofCard
                 key={`${item.uri}-${index}`}
                 uri={item.uri}
-                attachment={resolved[item.uri]}
+                attachment={resolved?.[item.uri]}
                 label={item.label}
                 onOpen={onOpen}
               />
