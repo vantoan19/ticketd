@@ -549,6 +549,19 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
       { chat: chatState({ id: chatId, title: "Common Chat" }), items: [] },
     ],
   });
+  const summaries = await client.listAttentionChats();
+  let finishSummaries!: (rows: typeof summaries) => void;
+  const oldSummaryRead = new Promise<typeof summaries>((resolve) => {
+    finishSummaries = resolve;
+  });
+  const list = vi.spyOn(client, "listAttentionChats");
+  const lateSummaries = {
+    ...summaries,
+    active: summaries.active.map((row) => ({
+      ...row,
+      title: "Old Workspace Chat",
+    })),
+  };
   vi.spyOn(client, "captureAttachment").mockResolvedValue({
     name: "old.txt",
     dataUrl: "data:text/plain;base64,b2xk",
@@ -656,6 +669,11 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
   fireEvent.click(screen.getByRole("button", { name: "Start Chat" }));
   expect(create).toHaveBeenCalledTimes(1);
 
+  list.mockClear();
+  list.mockReturnValueOnce(oldSummaryRead);
+  await act(async () => client.patch(chatId, { title: "Common Chat" }));
+  expect(list).toHaveBeenCalledTimes(1);
+
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(
     within(
@@ -688,6 +706,11 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
   ).toHaveProperty("value", "");
   fireEvent.click(await chat());
   expect(await message()).toHaveProperty("value", "");
+  await act(async () => finishSummaries(lateSummaries));
+  expect(
+    screen.queryByRole("button", { name: /^Old Workspace Chat,/ }),
+  ).toBeNull();
+  expect(await chat()).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Remove old.txt" })).toBeNull();
   expect(screen.queryByText("Old quoted words")).toBeNull();
   expect(screen.queryByText(/Too late/)).toBeNull();

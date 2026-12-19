@@ -10,6 +10,7 @@ import {
 import {
   unavailableChatClient,
   useChatClient,
+  type AttentionChats,
   type ChatOverview,
   type ChatSnapshot,
   type ChatSummary,
@@ -22,6 +23,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { useVisible } from "@/lib/workspace-reads";
 import type { createChatFileTabs } from "./chat-file-tabs";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 
@@ -57,10 +59,21 @@ export const ChatFeatureContext = createContext<ChatFeature>({
 });
 export const useChatFeature = () => useContext(ChatFeatureContext);
 
-/** The Chats of one scope, refetched when the host says a summary changed. */
-export function useChatList(scope: Retention) {
+/** The current Workspace's Active and Archived summaries, also read by Inbox. */
+export const ChatSummaryListContext = createContext<{
+  summaries: AttentionChats | null;
+  error: FailureDescription | null;
+  retry: () => void;
+} | null>(null);
+
+export function useChatList(scope: Retention, active: boolean) {
   const client = useChatClient();
   const { revision } = useChatFeature();
+  const shared = useContext(ChatSummaryListContext);
+  const visible = useVisible();
+  // Trash and standalone Chat views have their own scope read.
+  const readScope =
+    (scope === "trashed" || shared === null) && active && visible;
   const [state, setState] = useState<{
     scope: Retention;
     chats: ChatSummary[];
@@ -69,6 +82,7 @@ export function useChatList(scope: Retention) {
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (!readScope) return;
     let current = true;
     client.listChats(scope).then(
       (chats) =>
@@ -85,7 +99,16 @@ export function useChatList(scope: Retention) {
     return () => {
       current = false;
     };
-  }, [client, scope, revision, attempt]);
+  }, [client, scope, revision, attempt, readScope]);
+  if (scope !== "trashed" && shared) {
+    if (!shared.summaries && !shared.error) return null;
+    return {
+      chats: shared.summaries?.[scope] ?? [],
+      known: shared.summaries !== null,
+      error: shared.error,
+      retry: shared.retry,
+    };
+  }
   // Another scope's rows are never shown under this scope's title.
   const list = state?.scope === scope ? state : null;
   return list && { ...list, retry: () => setAttempt((count) => count + 1) };
