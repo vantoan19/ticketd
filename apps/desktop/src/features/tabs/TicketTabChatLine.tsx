@@ -1,4 +1,4 @@
-import { ArrowUpRight, MessageSquare } from "lucide-react";
+import { ArrowUpRight, LoaderCircle, MessageSquare } from "lucide-react";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { statusLabel } from "@/features/chats/model";
 import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
@@ -21,6 +21,10 @@ export function TicketTabChatLine({
   const chats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const chat = topChat(chats) ?? chats[0];
   if (!chat) return null;
+  // Design v4: a working Chat's line leads with the spinner, not the bubble.
+  const working =
+    chat.status.rank === "working" &&
+    (chat.activity === "working" || chat.activity === "waiting");
   return (
     <button
       type="button"
@@ -35,7 +39,11 @@ export function TicketTabChatLine({
         })
       }
     >
-      <MessageSquare aria-hidden="true" />
+      {working ? (
+        <LoaderCircle className="chat-spin" aria-hidden="true" />
+      ) : (
+        <MessageSquare aria-hidden="true" />
+      )}
       <span className="ticket-tab-chat-title">{chat.title}</span>
       <span className="ticket-tab-chat-status">
         <ChatStatus

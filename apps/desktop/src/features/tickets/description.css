@@ -311,3 +311,75 @@
 .ticket-description-find-count {
   flex: none;
 }
+
+/* Design v4 `.read label i`: a checklist in a ticket description is a 14px box
+   that fills with the primary colour when done; the text is not struck through
+   or dimmed. */
+.description-document .markdown-check,
+.description-document .rich-document li > input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.description-document .markdown-check svg {
+  width: 11px;
+  height: 11px;
+}
+.description-document .markdown-check[data-checked],
+.description-document .rich-document li > input[type="checkbox"]:checked {
+  background: var(--primary);
+  box-shadow: none;
+}
+.description-document .markdown-check[data-checked] {
+  color: var(--primary-foreground);
+}
+.description-document .rich-document li > input[type="checkbox"]::after {
+  width: 11px;
+  height: 11px;
+  background: var(--primary-foreground);
+}
+.description-document
+  .markdown-document
+  li.task-list-item
+  > :is(.markdown-check, p:first-child > .markdown-check),
+.description-document .rich-document li > input[type="checkbox"] {
+  inset-block-start: calc((1lh - 14px) / 2);
+}
+.description-document
+  .markdown-document
+  li:has(> .markdown-check[data-checked])
+  > .markdown-task-text,
+.description-document
+  .rich-document
+  li:has(> input[type="checkbox"]:checked)
+  > div[data-slate-node] {
+  background-size: 0 1px;
+  color: inherit;
+}
+.description-document
+  .markdown-document
+  li
+  > p:has(> .markdown-check[data-checked]) {
+  color: inherit;
+  text-decoration: none;
+}
+/* Design v4 shows no Edit button at rest: it appears on hover or focus (as in a
+   Tab); click the text or press E. Touch keeps it. */
+@media (pointer: fine) {
+  .ticket-detail.main-object-main .ticket-description {
+    position: relative;
+  }
+  .ticket-detail.main-object-main .ticket-description-edit {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    margin: 0;
+    opacity: 0;
+    transition: opacity var(--dur-1) var(--ease-out);
+  }
+  .ticket-detail.main-object-main
+    .ticket-description:is(:hover, :focus-within)
+    > .ticket-description-edit {
+    opacity: 1;
+  }
+}

@@ -893,8 +893,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     const workspace = container.querySelector(".main-object-workspace")!;
     setElementWidth(workspace, 1440);
 
-    // Open Ticket Details and click linked T-UB413 into the shared preview tab.
-    await user.click(await screen.findByRole("button", { name: /^Details$/i }));
+    // Ticket Details is open by default; click linked T-UB413 into the shared preview tab.
     const relLink = await screen.findByRole("button", {
       name: /T-UB413 · Reset saved filters/i,
     });
@@ -958,8 +957,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     const workspace = container.querySelector(".main-object-workspace")!;
     setElementWidth(workspace, 1440);
 
-    // Open Ticket Details and click the Plan property row to open Tabs rollout in a narrow tab.
-    await user.click(await screen.findByRole("button", { name: /^Details$/i }));
+    // Ticket Details is open by default; click the Plan property row to open Tabs rollout in a narrow tab.
     const planButton = await screen.findByRole("button", {
       name: /Open Plan Tabs rollout/i,
     });
@@ -1152,7 +1150,6 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     setElementWidth(ticketWorkspace, 1440);
 
     // Open a tab on the destination Ticket (T-UB413) and mutate T-UB412 status -> source Chat must keep its own tabs & draft!
-    await user.click(screen.getByRole("button", { name: /^Details$/i }));
     const ticketScroll = container.querySelector(
       ".detail-scroll",
     ) as HTMLElement;
@@ -1285,10 +1282,9 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     });
     setElementWidth(container.querySelector(".main-object-workspace")!, 1440);
 
-    await user.click(screen.getByRole("button", { name: /^Details$/i }));
-    const detailsChatRow = await screen.findByRole("button", {
-      name: /Fix the cache after sign-in/i,
-    });
+    const detailsChatRow = await within(
+      await screen.findByRole("complementary", { name: "Ticket details" }),
+    ).findByRole("button", { name: /Fix the cache after sign-in/i });
     await user.click(detailsChatRow);
 
     await waitFor(() => {

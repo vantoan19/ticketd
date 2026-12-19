@@ -304,7 +304,14 @@ export function TicketHeader({
     : outsideResults
       ? "Not in the current results"
       : "No position in the current list";
-  const showPosition = Boolean(onAdjacent) || positionOnly;
+  // Design v4: a ticket opened on its own (from a Chat, a link or a list of
+  // one) has no pager; a real list keeps Previous, Next and its position.
+  const showPosition =
+    (Boolean(onAdjacent) || positionOnly) &&
+    !(
+      onToggleDetails !== undefined &&
+      ((position !== null && position.total <= 1) || backTo !== returnLabel)
+    );
   const sourceURL = ticket?.source?.url;
   const agentCommand = contextCommand(ticket?.reference ?? "");
   const owner = ticket ? externalSource(ticket) : null;

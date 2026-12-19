@@ -199,7 +199,8 @@ export function TicketDetails({
       canvasWidth: layoutWidth,
       tabsPanelOpen,
       panelWidth,
-      defaultOpen: false,
+      // Open when there is room (Design v4); an unmeasured pane stays closed.
+      defaultOpen: layoutWidth > 0,
       enabled: ticketMainActive,
       ownerKey: ticketOwnerKey,
     });
@@ -584,6 +585,7 @@ export function TicketDetails({
                           mention?.reference === reference ? mention : null
                         }
                         actions={pageActions}
+                        detailsHosted={ticketMainActive && detailsOpen}
                       />
                     );
                   })}
@@ -696,6 +698,7 @@ const OpenedPage = memo(function OpenedPage({
   inboxTarget,
   mention,
   actions,
+  detailsHosted,
 }: {
   reference: string;
   active: boolean;
@@ -715,6 +718,7 @@ const OpenedPage = memo(function OpenedPage({
   /** The mention being followed, when it is on this page. */
   mention: FollowedMention | null;
   actions: PageActions;
+  detailsHosted: boolean;
 }) {
   return (
     <OpenTicket reference={reference} seed={seed} hidden={hidden}>
@@ -736,6 +740,7 @@ const OpenedPage = memo(function OpenedPage({
         )}
         mention={mention && !mention.noteId && mention.ready ? mention : null}
         onMention={actions.mention}
+        detailsHosted={detailsHosted}
       />
     </OpenTicket>
   );
