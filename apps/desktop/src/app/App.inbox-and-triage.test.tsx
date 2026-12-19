@@ -338,6 +338,213 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   ).toBeTruthy();
 });
 
+test("Inbox and Chats share one fresh summary pass across Files visits", async ({
+  onTestFinished,
+}) => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ids = Array.from({ length: 100 }, (_, index) => `sample-${index}`);
+  const client = createMockChatClient({
+    chats: ids.map((id, index) => {
+      const at = new Date(
+        Date.UTC(2026, 11, 1, 0, 0, 99 - index),
+      ).toISOString();
+      const approval = index === 10;
+      return {
+        chat: chatState({
+          id,
+          title: index === 0 ? "First title" : `Chat ${index}`,
+          retention: index < 10 ? "active" : "archived",
+          ...(approval && { activity: "waiting" }),
+          links: [
+            {
+              kind: "ticket",
+              id: `ticket-${index}`,
+              reference: `T-C${index}`,
+              title: `Ticket ${index}`,
+              status: "Todo",
+            },
+          ],
+        }),
+        created_at: at,
+        updated_at: at,
+        items: [
+          ...Array.from({ length: approval ? 49 : 50 }, (_, turn) => ({
+            id: `reply-${turn}`,
+            at,
+            kind: "response" as const,
+            text: `Reply ${turn}`,
+            state: "complete" as const,
+          })),
+          ...(approval
+            ? [
+                {
+                  id: "approval",
+                  at,
+                  kind: "request" as const,
+                  request: "approval" as const,
+                  title: "Run check",
+                  state: "pending" as const,
+                  options: [{ id: "allow", label: "Allow" }],
+                  free_text: false,
+                },
+              ]
+            : []),
+        ],
+      };
+    }),
+  });
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(1);
+  onTestFinished(() => {
+    token.mockRestore();
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  const readFresh = client.listAttentionChats.bind(client);
+  const attention = vi.spyOn(client, "listAttentionChats");
+  const list = vi.spyOn(client, "listChats");
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Chats(?:,|$)/ }));
+  const original = await screen.findByRole("button", { name: /^First title,/ });
+  const pane = screen.getByRole("region", { name: "Chat list" });
+  const rowIds = () =>
+    Array.from(pane.querySelectorAll("[data-chat-id]"), (row) =>
+      row.getAttribute("data-chat-id"),
+    );
+  expect(rowIds()).toEqual([ids[10], ...ids.slice(0, 10)]);
+  expect(
+    screen.getByRole("button", { name: "Inbox, 1 needs you" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("region", { name: "Files" });
+  expect(original.closest("[hidden]")).toBeTruthy();
+
+  async function changeTitle(title: string) {
+    attention.mockClear();
+    list.mockClear();
+    bridge.invoke.mockClear();
+    await act(async () => client.patch(ids[0]!, { title }));
+    expect(attention).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
+    const commands = bridge.invoke.mock.calls.map(([command]) => command);
+    expect(commands).not.toContain("inbox_attention");
+    expect(commands).not.toContain("current_work_attachments");
+  }
+
+  await changeTitle("Second title");
+  type Summaries = Awaited<ReturnType<typeof readFresh>>;
+  let finish!: (rows: Summaries) => void;
+  const pending = new Promise<Summaries>((resolve) => {
+    finish = resolve;
+  });
+  attention.mockReturnValueOnce(pending);
+  await changeTitle("Latest title");
+  fireEvent.click(screen.getByRole("button", { name: /^Chats(?:,|$)/ }));
+  expect(screen.getByRole("button", { name: /^Second title,/ })).toBeTruthy();
+  expect(attention).toHaveBeenCalledTimes(1);
+  await act(async () => finish(await readFresh()));
+  await screen.findByRole("button", { name: /^Latest title,/ });
+  expect(attention).toHaveBeenCalledTimes(1);
+  expect(list).not.toHaveBeenCalled();
+  expect(rowIds()).toEqual([ids[10], ...ids.slice(0, 10)]);
+  await changeTitle("Visible update");
+  await screen.findByRole("button", { name: /^Visible update,/ });
+
+  fireEvent.click(within(pane).getByRole("button", { name: /^Chat 1,/ }));
+  await screen.findByRole("heading", { name: "Chat 1" });
+  await act(async () =>
+    client.patch(ids[1]!, { title: "Second Chat updated" }),
+  );
+  await screen.findByRole("heading", { name: "Second Chat updated" });
+
+  attention.mockClear();
+  list.mockClear();
+  fireEvent.keyDown(within(pane).getByRole("button", { name: "Chats" }), {
+    key: "ArrowDown",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Archived Chats" }),
+  );
+  expect(rowIds()).toEqual(ids.slice(10));
+  expect(attention).not.toHaveBeenCalled();
+  expect(list).not.toHaveBeenCalled();
+});
+
+test("a linked Ticket refresh supersedes an in-flight Chat overview read", async ({
+  onTestFinished,
+}) => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "linked",
+          title: "Linked Chat",
+          links: [
+            {
+              kind: "ticket",
+              id: "1",
+              reference: "T-KQ1",
+              title: "Linked Ticket",
+              status: "Todo",
+            },
+          ],
+        }),
+      },
+    ],
+  });
+  const original = await client.listAttentionChats();
+  let finish!: (rows: typeof original) => void;
+  const pending = new Promise<typeof original>((resolve) => {
+    finish = resolve;
+  });
+  const read = vi.spyOn(client, "listAttentionChats");
+  const list = vi.spyOn(client, "listChats");
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(1);
+  onTestFinished(() => {
+    token.mockRestore();
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  const row = await screen.findByRole("button", { name: /^Linked Chat,/ });
+  const ticketStatus = () =>
+    row.querySelector("[data-status]")?.getAttribute("data-status");
+  expect(ticketStatus()).toBe("Todo");
+
+  read.mockClear();
+  read.mockReturnValueOnce(pending);
+  await act(async () => client.patch("linked", { title: "Linked Chat" }));
+  expect(read).toHaveBeenCalledTimes(1);
+
+  read.mockResolvedValue({
+    ...original,
+    active: original.active.map((chat) => ({
+      ...chat,
+      tickets: [{ reference: "T-KQ1", status: "In review" }],
+    })),
+  });
+  // The linked Ticket moves behind the desktop without a Chat overview event.
+  token.mockReturnValue(2);
+  await waitFor(() => expect(ticketStatus()).toBe("In review"), {
+    timeout: 4000,
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => finish(original));
+  expect(ticketStatus()).toBe("In review");
+  expect(list).not.toHaveBeenCalled();
+});
+
 test("Chats distinguishes an unknown list from empty and keeps known rows after a failed refresh", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
@@ -345,16 +552,16 @@ test("Chats distinguishes an unknown list from empty and keeps known rows after 
   const client = createMockChatClient({
     chats: [{ chat: chatState({ id: "known", title: "Known Chat" }) }],
   });
-  const read = client.listChats.bind(client);
+  const read = client.listAttentionChats.bind(client);
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => {
     release = resolve;
   });
   const list = vi
-    .spyOn(client, "listChats")
-    .mockImplementation(async (scope) => {
+    .spyOn(client, "listAttentionChats")
+    .mockImplementation(async () => {
       await waiting;
-      throw new Error(`Synthetic initial ${scope} read failure`);
+      throw new Error("Synthetic initial Chat read failure");
     });
   bridge.invoke.mockImplementation(bridgeDefault);
   render(
