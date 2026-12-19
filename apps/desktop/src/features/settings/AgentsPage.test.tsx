@@ -986,3 +986,55 @@ test("Settings can recheck an unavailable update check for an external Codex", a
     within(installation).queryByRole("button", { name: "Update Codex" }),
   ).toBeNull();
 });
+
+test("AgentPage waits 300 ms before showing Checking Codex, agent skeletons, or New Chat start skeleton", async () => {
+  vi.useFakeTimers();
+  try {
+    const pendingHarnesses = deferred<never>();
+    const pendingOptions = deferred<HarnessOptions>();
+    const client = {
+      ...spied(),
+      harnesses: vi.fn().mockReturnValue(pendingHarnesses.promise),
+      harnessOptions: vi.fn().mockReturnValue(pendingOptions.promise),
+    };
+    const view = render(<Settings client={client} initial="agent:codex" />);
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Checking Codex…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByText("Checking Codex…")).toBeTruthy();
+
+    view.unmount();
+    render(<Settings client={client} initial="agent:claude-code" />);
+    act(() => void vi.advanceTimersByTime(299));
+    expect(
+      screen.queryByRole("status", { name: "Checking claude-code" }),
+    ).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    const checking = screen.getByRole("status", {
+      name: "Checking claude-code",
+    });
+    expect(
+      [...checking.querySelectorAll('[data-slot="skeleton"]')].every((el) =>
+        el.hasAttribute("data-immediate"),
+      ),
+    ).toBe(true);
+
+    cleanup();
+    const readyClient = {
+      ...spied(),
+      harnessOptions: vi.fn().mockReturnValue(pendingOptions.promise),
+    };
+    render(<Settings client={readyClient} initial="agent:claude-code" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    act(() => void vi.advanceTimersByTime(299));
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    const startSkeleton = document.querySelector('[data-slot="skeleton"]');
+    expect(startSkeleton?.hasAttribute("data-immediate")).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});

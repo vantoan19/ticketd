@@ -1619,7 +1619,6 @@ impl ChatHost {
     }
 
     /// Accept new work again when an installer handoff fails to close the app.
-    #[cfg(windows)]
     pub fn cancel_quit(&self) {
         self.inner.persistence.resume_drain();
         self.inner.lifecycle.quitting.store(false, Ordering::SeqCst);

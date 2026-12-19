@@ -363,6 +363,15 @@ struct SteerInFlight {
 }
 
 /// The start of the person's words, short enough to quote in a notice.
+/// A stored notice for the person; one place for its shape.
+fn notice_observation(text: String, from_harness: bool) -> ChatObservation {
+    ChatObservation::Notice {
+        notice_id: Uuid::new_v4().to_string(),
+        text,
+        from_harness,
+    }
+}
+
 fn notice_excerpt(text: &str) -> String {
     text.trim().chars().take(60).collect()
 }
@@ -4086,7 +4095,11 @@ impl Supervisor {
             return;
         }
         // Only a written steer with no answer stays open; every other outcome settles it.
-        if !(current && matches!(outcome, DispatchOutcome::Written)) {
+        // A lost-contact result is the exception: it is settled below, where it can name
+        // the steer, so the entry must still be there when it gets there.
+        let stays_open = (current && matches!(outcome, DispatchOutcome::Written))
+            || matches!(outcome, DispatchOutcome::UnknownAfterLoss);
+        if !stays_open {
             self.steers.remove(&attempt_id);
         }
         match outcome {
@@ -4153,10 +4166,22 @@ impl Supervisor {
             }
             DispatchOutcome::UnknownAfterLoss => {
                 let detail = "contact was lost before the harness replied".to_owned();
-                self.record(vec![ChatObservation::SubmissionUncertain {
-                    attempt_id,
-                    detail: Some(detail.clone()),
-                }]);
+                if dispatch.starts_turn {
+                    self.record(vec![ChatObservation::SubmissionUncertain {
+                        attempt_id,
+                        detail: Some(detail.clone()),
+                    }]);
+                } else if self.steers.contains_key(&attempt_id) {
+                    // One outcome and one notice for this steer, whichever loss signal
+                    // came first. While a Turn is active every dispatch that does not
+                    // start one has a `steers` entry; no entry means the loss event, a
+                    // receipt or a stop already settled it, so it is not settled again
+                    // and there is deliberately no `else`.
+                    self.settle_unconfirmed_steers(
+                        "contact with the harness was lost",
+                        Some(&attempt_id),
+                    );
+                }
                 // The loss may have been seen first, with nothing else in flight: it
                 // was not a quiet end, since this input may have reached the harness.
                 if self.problem.is_none() {
@@ -4218,15 +4243,21 @@ impl Supervisor {
                 continue;
             };
             let detail = format!("{cause} before the harness confirmed this steer");
-            self.record(vec![ChatObservation::SubmissionUncertain {
-                attempt_id,
-                detail: Some(detail),
-            }]);
             let words = notice_excerpt(&steer.text);
-            self.notice(format!(
-                "The steer \"{words}\" may not have reached the harness when {cause}. It was \
-                 not sent again; send it again if you still want it."
-            ));
+            // The outcome and the notice naming it are one journal entry.
+            self.record(vec![
+                ChatObservation::SubmissionUncertain {
+                    attempt_id,
+                    detail: Some(detail),
+                },
+                notice_observation(
+                    format!(
+                        "The steer \"{words}\" may not have reached the harness when {cause}. \
+                         It was not sent again; send it again if you still want it."
+                    ),
+                    false,
+                ),
+            ]);
         }
     }
 
@@ -5059,11 +5090,7 @@ impl Supervisor {
     }
 
     fn record_notice(&mut self, text: String, from_harness: bool) {
-        self.record(vec![ChatObservation::Notice {
-            notice_id: Uuid::new_v4().to_string(),
-            text,
-            from_harness,
-        }]);
+        self.record(vec![notice_observation(text, from_harness)]);
     }
 
     fn live(&mut self) -> ChatLive {

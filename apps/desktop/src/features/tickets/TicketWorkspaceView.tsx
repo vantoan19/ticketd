@@ -50,6 +50,10 @@ import {
   applyBoardScroll,
   isBoardColumnUnavailable,
 } from "@/features/tickets/ticket-board-scroll";
+import {
+  markProgrammaticScroll,
+  watchManualScroll,
+} from "@/features/tickets/reveal-after-layout";
 import { usePlanView } from "@/features/plans/usePlanView";
 import { TicketDetailPane } from "@/features/tickets/TicketDetailPane";
 import { useFiltersMenu } from "@/features/tickets/filters-menu";
@@ -92,6 +96,9 @@ export function TicketWorkspaceView({
   bulk,
   fullWidthRequest = 0,
   hidden,
+  coldStartSkeleton,
+  holdColdSkeleton,
+  onColdStartSkeletonDone,
   inboxTarget,
   onCreate,
   inbox,
@@ -104,6 +111,12 @@ export function TicketWorkspaceView({
   bulk: BulkEdit;
   fullWidthRequest?: number;
   hidden: boolean;
+  /** True when booted from a static Frame 1 skeleton shell before initial tickets settle. */
+  coldStartSkeleton?: boolean;
+  /** Keeps cold-start skeletons waiting while initial workspace-info classification settles. */
+  holdColdSkeleton?: boolean;
+  /** Clears the one-shot cold-start skeleton flag once initial load or navigation settles. */
+  onColdStartSkeletonDone?: () => void;
   inboxTarget: { reference: string; id: string; key: number } | null;
   onCreate: (trigger: HTMLButtonElement, status?: string) => void;
   /**
@@ -158,12 +171,7 @@ export function TicketWorkspaceView({
   const reportPlanActivity = usePlanLastLook(
     hidden || inboxMode ? "" : planScope,
   );
-  const {
-    planView,
-    setPlanView,
-    scrollTop: rememberedScroll,
-    overviewScroll,
-  } = workspace;
+  const { planView, setPlanView, overviewScroll } = workspace;
   useEffect(() => {
     if (!workspace.navigation.plan) return;
     // A new Plan opens with its title in view, not where the last one scrolled.
@@ -173,18 +181,11 @@ export function TicketWorkspaceView({
       node = node.parentElement
     )
       node.scrollTop = 0;
-    // Only a Plan that opens as new starts at the top: a restored one keeps the
-    // scroll it was left at, which is 0 for a new one.
-    const rows = listRef.current?.querySelector(
-      ".ticket-scroll, .plan-overview-scroll",
-    );
-    if (rows)
-      rows.scrollTop = rows.matches(".ticket-scroll")
-        ? rememberedScroll()
-        : overviewScroll();
-  }, [workspace.navigation, rememberedScroll, overviewScroll]);
+    const overview = listRef.current?.querySelector(".plan-overview-scroll");
+    if (overview) overview.scrollTop = overviewScroll();
+  }, [workspace.navigation, overviewScroll]);
   // A scope's list comes back to where it was left, once its rows are shown.
-  const { loading, settleScroll, boardScroll } = workspace;
+  const { loading, settleScroll, boardScroll, rememberScroll } = workspace;
   const boardLoading =
     workspace.layout === "board" &&
     !inboxMode &&
@@ -677,17 +678,93 @@ export function TicketWorkspaceView({
     !narrowTicket;
   useLayoutEffect(() => {
     if (hidden) return;
-    const top = settleScroll(loading || boardLoading);
-    if (!ticketPaneVisible || top === null) return;
-    const rows = listRef.current?.querySelector(".ticket-scroll");
-    if (rows) rows.scrollTop = top;
+    const rows =
+      ticketPaneVisible && workspace.layout === "list"
+        ? listRef.current?.querySelector<HTMLElement>(".ticket-scroll")
+        : null;
+    const content = rows?.querySelector<HTMLElement>(".ticket-rows");
+    let clampedTop: number | null = null;
+    let shortened = false;
+    const restore = () =>
+      settleScroll(
+        loading || boardLoading,
+        rows
+          ? (top, resultShortened) => {
+              shortened = resultShortened;
+              rows.scrollTop = top;
+              markProgrammaticScroll(rows);
+              clampedTop =
+                content && Math.abs(rows.scrollTop - top) > 1 ? top : null;
+              return clampedTop === null;
+            }
+          : undefined,
+      );
+    const top = restore();
+    if (!ticketPaneVisible) return;
+    if (rows && top === null) {
+      const rowCount = content?.childElementCount;
+      let contentHeight = content?.offsetHeight ?? 0;
+      let viewportHeight = rows.clientHeight;
+      markProgrammaticScroll(rows);
+      const stopRestoring = () => {
+        rememberScroll(rows.scrollTop, true);
+        cleanup();
+      };
+      const savedTop = clampedTop;
+      let observer =
+        content && savedTop !== null && typeof ResizeObserver !== "undefined"
+          ? new ResizeObserver(() => {
+              if (!observer) return;
+              const nextContentHeight = content.offsetHeight;
+              const nextViewportHeight = rows.clientHeight;
+              const grew = nextContentHeight > contentHeight;
+              const viewportChanged = nextViewportHeight !== viewportHeight;
+              contentHeight = nextContentHeight;
+              viewportHeight = nextViewportHeight;
+              const resizeAloneReachedOffset =
+                shortened &&
+                viewportChanged &&
+                !grew &&
+                rows.scrollHeight - nextViewportHeight >= savedTop - 1;
+              // A short result keeps its clamped place on a viewport-only resize.
+              if (
+                content.childElementCount !== rowCount ||
+                resizeAloneReachedOffset
+              )
+                stopRestoring();
+              else if (grew && restore() !== null) cleanup();
+            })
+          : null;
+      // Ticket rows also use Space and the arrows for selection and focus.
+      const unwatch = watchManualScroll([rows], stopRestoring, {
+        scrollKeys: ["PageUp", "PageDown"],
+      });
+      function cleanup() {
+        unwatch();
+        observer?.disconnect();
+        observer = null;
+      }
+      if (content && observer) {
+        observer.observe(content);
+        observer.observe(rows);
+      }
+      return cleanup;
+    }
+    if (top === null) return;
     const boardEl =
       listRef.current?.querySelector<HTMLElement>(".ticket-board");
     const across = boardScroll();
     const unavailable = boardUnavailableKey
       ? new Set(boardUnavailableKey.split(","))
       : undefined;
-    if (boardEl && across) applyBoardScroll(boardEl, across, unavailable);
+    if (boardEl && across) {
+      applyBoardScroll(boardEl, across, unavailable);
+      markProgrammaticScroll(boardEl);
+      for (const body of boardEl.querySelectorAll<HTMLElement>(
+        ".board-column-body",
+      ))
+        markProgrammaticScroll(body);
+    }
   }, [
     hidden,
     ticketPaneVisible,
@@ -697,6 +774,8 @@ export function TicketWorkspaceView({
     boardUnavailableKey,
     settleScroll,
     boardScroll,
+    rememberScroll,
+    workspace.navigation,
   ]);
   const planHeaderState = usePlanHeaderState(scopedPlan?.id);
   const planHeader = scopedPlan && !inboxMode && (
@@ -925,7 +1004,6 @@ export function TicketWorkspaceView({
                           <PlanFlow
                             key={`flow:${scopedPlan.id}`}
                             id={scopedPlan.id}
-                            revision={workspace.revision}
                             active={!hidden}
                             openTicket={selected}
                             readPlace={workspace.flowPlace}
@@ -955,6 +1033,15 @@ export function TicketWorkspaceView({
                           !expanded &&
                           !narrowTicket
                         }
+                        {...(coldStartSkeleton !== undefined && {
+                          coldStartSkeleton,
+                        })}
+                        {...(holdColdSkeleton !== undefined && {
+                          holdColdSkeleton,
+                        })}
+                        {...(onColdStartSkeletonDone && {
+                          onColdStartSkeletonDone,
+                        })}
                         workspace={workspace}
                         bulk={bulk}
                         listRef={listRef}

@@ -186,6 +186,10 @@ impl From<ticketd_core::Error> for BridgeFailure {
 static SESSION: workspace_session::Session = workspace_session::Session::new();
 static UPGRADE: upgrade_progress::UpgradeStore = upgrade_progress::UpgradeStore::new();
 
+pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 /// Opens the workspace, telling the window how an upgrade goes (see `upgrade_progress`).
 fn open_default_observed() -> Result<Workspace, ticketd_core::Error> {
     let opened = Workspace::open_default_observed(&|state| UPGRADE.observe(state));
@@ -466,6 +470,7 @@ pub fn run() -> Result<(), tauri::Error> {
             let reveal_event = {
                 let (startup, progressed) = (startup.clone(), progressed.clone());
                 tauri::Listener::once(app, "ticketd://startup-revealed", move |_| {
+                    tracing::info!(elapsed_ms = elapsed_ms(started), "startup window revealed");
                     startup
                         .revealed
                         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -475,6 +480,7 @@ pub fn run() -> Result<(), tauri::Error> {
             let boot_event = {
                 let startup = startup.clone();
                 tauri::Listener::once(app, "ticketd://startup-booted", move |_| {
+                    tracing::info!(elapsed_ms = elapsed_ms(started), "startup webview booted");
                     startup
                         .booted
                         .store(true, std::sync::atomic::Ordering::SeqCst);

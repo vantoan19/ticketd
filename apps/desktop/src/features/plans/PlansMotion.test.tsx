@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MotionProvider } from "@/components/ui/motion";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -123,18 +130,21 @@ test("the Flow's edge-draw timing is named, not a bare multiplier", () => {
 });
 
 function flow() {
-  return render(
-    <MotionProvider>
-      <TooltipProvider>
-        <PlanFlow id="p1" revision={0} onOpen={() => {}} />
-      </TooltipProvider>
-    </MotionProvider>,
-  );
+  return render(<PlanFlow id="p1" onOpen={() => {}} />, {
+    wrapper: ({ children }) => (
+      <TestReads>
+        <MotionProvider>
+          <TooltipProvider>{children}</TooltipProvider>
+        </MotionProvider>
+      </TestReads>
+    ),
+  });
 }
 /** Cards one lane apart, so a line runs from each blocker to its dependent. */
 function placeLanes() {
-  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
-    function (this: Element) {
+  return vi
+    .spyOn(Element.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: Element) {
       const reference = this.getAttribute("aria-label")?.split(" ")[0];
       const lane = reference === "T-B1" ? 1 : reference === "T-C1" ? 2 : 0;
       const x = lane * 344;
@@ -149,8 +159,7 @@ function placeLanes() {
         height: 86,
         toJSON: () => ({}),
       };
-    },
-  );
+    });
 }
 
 test("a Flow's lane headings and tickets arrive in turn, left to right", async () => {
@@ -167,17 +176,127 @@ test("a Flow's lane headings and tickets arrive in turn, left to right", async (
   ]);
 });
 
-test("a Flow's dependency lines draw along their length once the cards are in", async () => {
+test("a Flow's dependency lines mount with the cards, ready to draw along their length", async () => {
+  vi.stubGlobal("requestAnimationFrame", () => 1);
   placeLanes();
   const { container } = flow();
   await screen.findByRole("button", { name: /T-A1/ });
-  await waitFor(() =>
-    expect(container.querySelectorAll("path[data-edge]")).toHaveLength(2),
-  );
-  for (const line of container.querySelectorAll("path[data-edge]")) {
+  const lines = container.querySelectorAll("path[data-edge]");
+  expect(lines).toHaveLength(2);
+  for (const line of lines) {
     expect(line.getAttribute("data-slot")).toBe("drawn-path");
     expect(line.getAttribute("pathLength")).toBe("1");
   }
+});
+
+test("selecting a Flow card with the keyboard highlights its links without measuring cards", async () => {
+  const readRect = placeLanes();
+  const { container } = flow();
+  const first = await screen.findByRole("button", { name: /T-A1/ });
+  const second = screen.getByRole("button", { name: /T-B1/ });
+  const lines = () => [...container.querySelectorAll("path[data-edge]")];
+  await waitFor(() => expect(lines()).toHaveLength(2));
+  const paths = lines().map((line) => line.getAttribute("d"));
+
+  fireEvent.click(first);
+  expect(lines().map((line) => line.hasAttribute("data-hot"))).toEqual([
+    true,
+    false,
+  ]);
+  readRect.mockClear();
+  fireEvent.keyDown(second, { key: "ArrowDown" });
+
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /T-C1/ }),
+  );
+  expect(lines().map((line) => line.hasAttribute("data-hot"))).toEqual([
+    false,
+    true,
+  ]);
+  expect(lines().map((line) => line.getAttribute("d"))).toEqual(paths);
+  expect(readRect).not.toHaveBeenCalled();
+});
+
+test("a Flow measures each card once when several resizes land in the same frame", async () => {
+  bridge.invoke.mockResolvedValue(
+    planFlowFixture(
+      [
+        ticket("T-A1"),
+        ticket("T-B1", ["T-A1"]),
+        ticket("T-C1", ["T-A1", "T-B1"]),
+      ],
+      [["T-A1"], ["T-B1"], ["T-C1"]],
+      [
+        { blocker: "T-A1", dependent: "T-B1" },
+        { blocker: "T-B1", dependent: "T-C1" },
+        { blocker: "T-A1", dependent: "T-C1" },
+      ],
+    ),
+  );
+  let notifyResize = () => {};
+  vi.stubGlobal(
+    "ResizeObserver",
+    class implements ResizeObserver {
+      constructor(notify: ResizeObserverCallback) {
+        notifyResize = () => notify([], this);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  let middleHeight = 86;
+  const readRect = vi
+    .spyOn(Element.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: Element) {
+      const reference = this.getAttribute("aria-label")?.split(" ")[0];
+      if (reference === "T-A1") return new DOMRect(0, 0, 296, 86);
+      if (reference === "T-B1") return new DOMRect(344, 0, 296, middleHeight);
+      if (reference === "T-C1") return new DOMRect(688, 0, 296, 100);
+      return new DOMRect();
+    });
+  const { container, rerender } = flow();
+  const skipLink = () => container.querySelector('path[data-edge="T-A1:T-C1"]');
+  await waitFor(() =>
+    expect(skipLink()?.getAttribute("d")).toContain("328 92 L656 92"),
+  );
+
+  middleHeight = 120;
+  readRect.mockClear();
+  act(() => {
+    notifyResize();
+    notifyResize();
+    notifyResize();
+  });
+  expect(readRect).not.toHaveBeenCalled();
+
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+  });
+  const cardsRead = readRect.mock.contexts.filter(
+    (element) => element instanceof HTMLButtonElement,
+  );
+  expect(cardsRead).toHaveLength(3);
+  expect(new Set(cardsRead).size).toBe(3);
+  expect(skipLink()?.getAttribute("d")).toContain("328 126 L656 126");
+
+  middleHeight = 140;
+  readRect.mockClear();
+  act(() => notifyResize());
+  rerender(<PlanFlow id="p1" active={false} onOpen={() => {}} />);
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+  });
+  expect(readRect).not.toHaveBeenCalled();
+
+  rerender(<PlanFlow id="p1" onOpen={() => {}} />);
+  await waitFor(() =>
+    expect(skipLink()?.getAttribute("d")).toContain("328 146 L656 146"),
+  );
 });
 
 test("a line is measured again when a card lands, so it ends where the card is", async () => {

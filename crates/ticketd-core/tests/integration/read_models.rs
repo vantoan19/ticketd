@@ -4,7 +4,7 @@ use ticketd_core::{
     BatchOperation, Chat, ChatLink, ChatLinkKind, ChatListFilter, ChatSuggestion, ChatSummary,
     FolderChat, InboxAttention, InboxEntry, NewChat, PrerequisiteCounts, ReminderState,
     ReviewState, Status, Ticket, TicketFilter, TicketOrder, TicketPatch, TicketRow,
-    TicketWithUpdate, Workspace,
+    TicketWithUpdate, Workspace, WorkspaceGuard, WorkspaceSession,
 };
 
 /// Ticket `n` of the seeded Workspace, as listed.
@@ -157,9 +157,15 @@ fn seed_inbox_fixture(
     reminders: usize,
     updates: usize,
     rich_reviews: bool,
-) -> (Seeded, Vec<String>) {
+) -> (Seeded<WorkspaceGuard>, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(dir.path().join("inbox.sqlite3")).unwrap();
+    let path = dir.path().join("inbox.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    // Use the desktop's WAL session to avoid thousands of rollback journal files on Windows.
+    let mut workspace = WorkspaceSession::for_file(&path)
+        .unwrap()
+        .workspace()
+        .unwrap();
     let mut refs = Vec::with_capacity(total);
     for start in (0..total).step_by(100) {
         let batch = (start..(start + 100).min(total))
@@ -171,14 +177,13 @@ fn seed_inbox_fixture(
             .collect();
         refs.extend(
             workspace
-                .apply_batch(batch)
+                .apply_batch_following(batch, true)
                 .unwrap()
                 .into_iter()
                 .map(|ticket| ticket.reference),
         );
     }
     for (i, reference) in refs.iter().enumerate() {
-        workspace.set_following(reference, true).unwrap();
         if i < reviews {
             agent_status(&mut workspace, reference, Status::InReview, Some("fixture"));
             if rich_reviews && i.is_multiple_of(5) {
@@ -619,8 +624,8 @@ fn chat_suggestions_continue_review_and_triage_from_the_tickets_under_way() {
     );
 }
 
-struct Seeded {
-    workspace: Workspace,
+struct Seeded<W = Workspace> {
+    workspace: W,
     _dir: tempfile::TempDir,
 }
 

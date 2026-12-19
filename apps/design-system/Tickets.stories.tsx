@@ -92,7 +92,7 @@ function Tickets() {
     () => {},
     () => {},
   );
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   const { setStatus } = workspace;
   useEffect(() => setStatus("Todo"), [setStatus]);
   return (

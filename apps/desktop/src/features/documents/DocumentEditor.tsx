@@ -66,7 +66,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Tooltip } from "@/components/ui/tooltip";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
-import { outlineOf, showsOutline } from "@/features/markdown/outline";
+import {
+  outlineOf,
+  showsOutline,
+  type OutlineHeading,
+} from "@/features/markdown/outline";
 import { flushSync } from "react-dom";
 import { DocumentOutline } from "./DocumentOutline";
 import { DocumentRail } from "./DocumentRail";
@@ -229,6 +233,8 @@ function withoutOpeningTitle(body: string, title: string, heading?: string) {
     .join("\n")
     .replace(/^\s*\n/, "");
 }
+const NO_OUTLINE: readonly OutlineHeading[] = [];
+
 /** The core stores a whitespace-only title as NULL; the saved baseline must match what it stored. */
 const storedTitle = (title: string) => (title.trim() ? title : "");
 /** The core stores a summary trimmed on one line, and nothing when it is blank. */
@@ -712,6 +718,7 @@ function RecoveredDocumentEditor({
       failedTransition.current = null;
       setFailed(false);
       setStatus(movedToTrash ? "Moved to Trash" : "Restored");
+      void wrote();
       // A draft kept while the Document was in Trash can be saved now.
       if (!movedToTrash) void save();
     } catch (error) {
@@ -827,6 +834,7 @@ function RecoveredDocumentEditor({
       await persistRecovery();
       saving.current = false;
       setStatus("Saved on this computer");
+      void wrote();
       onSaved?.(result);
       if (!initial && fallbackWorkspace.current)
         void clearCaptureTextDraft(fallbackWorkspace.current).catch(() => {});
@@ -1146,14 +1154,33 @@ function RecoveredDocumentEditor({
     savedDocument?.heading ||
     initial?.origin_brief?.trim() ||
     "Document";
-  // What Read renders, and the outline of it: the headings people can jump to.
+  // Hold the outline's room at Edit entry, including when opening a recovered draft.
+  const [sourceAtEdit, setSourceAtEdit] = useState(() =>
+    recovered && reader
+      ? withoutOpeningTitle(
+          recovered.draft.body,
+          recovered.draft.title,
+          reader.heading,
+        )
+      : "",
+  );
   const readSource = withoutOpeningTitle(body, title, savedDocument?.heading);
-  const outline = useMemo(() => outlineOf(readSource), [readSource]);
+  const minutes = useMemo(() => readingMinutes(readSource), [readSource]);
+  const outlineSource = writing ? sourceAtEdit : readSource;
+  const outline = useMemo(
+    () => (outlineSource ? outlineOf(outlineSource) : NO_OUTLINE),
+    [outlineSource],
+  );
+  const readingOutline = writing ? NO_OUTLINE : outline;
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
-  const folds = useSectionFolds(initial?.id ?? null, outline);
-  const { current: currentAnchor, goTo } = useCurrentHeading(
-    scroller,
-    outline,
+  const folds = useSectionFolds(initial?.id ?? null, readingOutline);
+  const {
+    current: currentAnchor,
+    goTo,
+    endJump,
+  } = useCurrentHeading(
+    writing ? null : scroller,
+    readingOutline,
     folds.folded,
     folds.introFolded,
   );
@@ -1190,22 +1217,19 @@ function RecoveredDocumentEditor({
     // Only at the reader's first render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // The rail's room stays while editing (the rail itself is hidden), so the column does not move.
-  // Whether the Document has one is decided when Edit starts and kept until Done, so adding or
-  // removing headings while typing never moves the column.
-  const [roomAtEdit, setRoomAtEdit] = useState<boolean | null>(null);
-  const railRoom = expanded && (roomAtEdit ?? showsOutline(outline));
+  const railRoom = expanded && showsOutline(outline);
   const railShown = railRoom && !writing;
   // The heading line left out of the editor, while the body still starts with it.
   const head =
     writing && hiddenHead && body.startsWith(hiddenHead) ? hiddenHead : "";
   /** Opens or closes editing; the heading line the title shows stays out of the editor. */
   const setEditing = (edit: boolean) => {
+    if (edit) endJump();
     const stripped = withoutDerivedHeading(body, title, savedDocument?.heading);
     setHiddenHead(
       edit && initial ? body.slice(0, body.length - stripped.length) : "",
     );
-    setRoomAtEdit(edit ? showsOutline(outline) : null);
+    setSourceAtEdit(edit ? readSource : "");
     setWriting(edit);
   };
   const actionsTrigger = useRef<HTMLButtonElement>(null);
@@ -2165,7 +2189,7 @@ function RecoveredDocumentEditor({
               row={row}
               role={roleMetadata}
               updatedAt={updatedAt}
-              minutes={readingMinutes(readSource)}
+              minutes={minutes}
               storage={(isSaved || reviewRequired) && statusLine}
               tags={tagDisplay.tagsFor(row?.tags ?? [])}
               tagsLocked={locked}

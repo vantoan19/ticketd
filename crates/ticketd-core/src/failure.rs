@@ -30,6 +30,8 @@ pub enum FailureKind {
     ProjectArchived,
     /// A recorded checkout must be selected with its verified ID.
     WorktreeSelectionRequired,
+    /// A published upload folder is damaged; its bytes were kept and it needs repair or removal.
+    DamagedUpload,
     /// A file is larger than the workspace upload limit.
     TooLarge,
     /// An account must be connected or reconnected first.
@@ -54,6 +56,7 @@ impl FailureKind {
             Self::Conflict => "conflict",
             Self::ProjectArchived => "project_archived",
             Self::WorktreeSelectionRequired => "worktree_selection_required",
+            Self::DamagedUpload => "damaged_upload",
             Self::TooLarge => "too_large",
             Self::NotSignedIn => "not_signed_in",
             Self::Offline => "offline",
@@ -102,6 +105,7 @@ impl Error {
             Self::CheckoutTaken(_) => "checkout_taken",
             Self::ConflictingActivitySupport => "conflicting_activity_support",
             Self::ConnectSourceChanged => "connect_source_changed",
+            Self::DamagedUpload { .. } => "damaged_upload",
             Self::Database(_) => "database",
             Self::DependencyCycle { .. } => "dependency_cycle",
             Self::DependencyReviewChanged => "dependency_review_changed",
@@ -212,6 +216,7 @@ impl Error {
             Self::Trashed(_) => "trashed",
             Self::UnknownInstructionTopic(_) => "unknown_instruction_topic",
             Self::UploadLimit { .. } => "upload_limit",
+            Self::UploadLock { .. } => "upload_lock",
             Self::WorkspaceUnavailable { .. } => "workspace_unavailable",
             Self::Worktree(_) => "worktree",
             Self::WorktreeSelectionRequired => "worktree_selection_required",
@@ -260,7 +265,7 @@ impl Error {
                 kind if kind.is_workspace() => kind,
                 _ => FailureKind::Failed,
             },
-            Self::RestoreLock { .. } => FailureKind::WorkspaceLocked,
+            Self::RestoreLock { .. } | Self::UploadLock { .. } => FailureKind::WorkspaceLocked,
             Self::InstalledWorkspaceUnavailable { .. } => {
                 FailureKind::InstalledWorkspaceUnavailable
             }
@@ -296,6 +301,7 @@ impl Error {
                 | RemoteError::Other(_) => FailureKind::Failed,
             },
             Self::UploadLimit { .. } => FailureKind::TooLarge,
+            Self::DamagedUpload { .. } => FailureKind::DamagedUpload,
             Self::ProjectArchived(_) => FailureKind::ProjectArchived,
             Self::WorktreeSelectionRequired => FailureKind::WorktreeSelectionRequired,
             Self::TicketChanged(_)
@@ -484,6 +490,16 @@ mod tests {
             Error::Backup("timed out".into()).kind(),
             FailureKind::Failed
         );
+        // Contention on `.uploads.lock` during pre-migration backup reports `workspace_locked`.
+        let upload_locked = failed(Error::UploadLock {
+            source: std::io::ErrorKind::WouldBlock.into(),
+        });
+        assert_eq!(upload_locked.kind(), FailureKind::WorkspaceLocked);
+        assert_eq!(upload_locked.kind().code(), "workspace_locked");
+        assert!(
+            upload_locked.to_string().to_lowercase().contains("upload"),
+            "{upload_locked}"
+        );
     }
 
     #[test]
@@ -534,6 +550,12 @@ mod tests {
             FailureKind::TooLarge
         );
         assert_eq!(Error::EmptyTitle.kind(), FailureKind::Failed);
+        let damaged = Error::DamagedUpload {
+            id: "u-1".into(),
+            reason: "unreadable record".into(),
+        };
+        assert_eq!(damaged.kind(), FailureKind::DamagedUpload);
+        assert_eq!(damaged.bridge_code(), "damaged_upload");
     }
 
     #[test]

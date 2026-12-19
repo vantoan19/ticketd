@@ -1,6 +1,5 @@
 import {
   useContext,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,7 +9,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { FailureState } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
   AvailabilityMark,
   GraphNodeCard,
@@ -22,17 +21,17 @@ import { graphMarkdownLink } from "@/lib/record-link";
 import { Appear, DrawnPath } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
+import { WaitingGate } from "@/components/ui/waiting";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { FlowPlace } from "@/features/tickets/tickets-place";
-import { plansClient, type PlanFlowSnapshot } from "@/lib/api/plans";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
+import type { PlanFlowSnapshot } from "@/lib/api/plans";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useWaitingDelay } from "@/lib/waiting";
+import { skip, useRead } from "@/lib/workspace-reads";
+import { planFlowRead } from "./plan-reads";
 import { flowLinkPath, type FlowBox } from "./flow-model";
 import "./plan-flow.css";
 
@@ -96,7 +95,6 @@ const FIRST_TICKET_STEPS = 2;
 
 export function PlanFlow({
   id,
-  revision,
   active = true,
   openTicket = null,
   readPlace,
@@ -105,7 +103,6 @@ export function PlanFlow({
   onOpen,
 }: {
   id: string;
-  revision: number;
   active?: boolean;
   /** The ticket currently open beside Flow, if any; keeps its card highlighted. */
   openTicket?: string | null;
@@ -114,9 +111,6 @@ export function PlanFlow({
   emptyPlan?: ReactNode;
   onOpen: (reference: string) => void;
 }) {
-  const [snapshot, setSnapshot] = useState<PlanFlowSnapshot | null>(null);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string | null>(
     () => openTicket ?? readPlace?.()?.selected ?? null,
   );
@@ -127,10 +121,25 @@ export function PlanFlow({
     setSeenOpenTicket(openTicket);
     if (openTicket) setSelected(openTicket);
   }
-  const version = useWorkspaceChange();
   const graphNavigation = useContext(ContextGraphNavigation);
   const openGraph = workspaceGraphEnabled ? graphNavigation : null;
   const hasFullGraph = openGraph !== null;
+  const read = useRead(planFlowRead, id ? id : skip, { active });
+  const rawSnapshot = read.value ?? null;
+  const omitted = Boolean(rawSnapshot?.omitted);
+  const snapshot = rawSnapshot && !rawSnapshot.omitted ? rawSnapshot : null;
+  const failure = omitted
+    ? {
+        ...describeFailure(
+          new Error("Flow window exceeded"),
+          "load this Plan’s Flow",
+        ),
+        sentence: hasFullGraph
+          ? "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members, or open the full graph."
+          : "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members.",
+      }
+    : read.failure;
+  const waiting = useWaitingDelay(!snapshot && !failure, id);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
   const selectedRef = useRef(selected);
@@ -147,40 +156,10 @@ export function PlanFlow({
   };
   const frame = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLButtonElement>());
-  const remeasure = useRef(() => {});
+  const remeasure = useRef<(() => void) | null>(null);
   const [lines, setLines] = useState<
-    { key: string; d: string; hot: boolean }[]
+    { key: string; d: string; edge: FlowWork["edges"][number] }[]
   >([]);
-  useEffect(() => {
-    let active = true;
-    void plansClient.flow(id).then(
-      (value) => {
-        if (!active) return;
-        setSnapshot(value.omitted ? null : value);
-        setFailure(
-          value.omitted
-            ? {
-                ...describeFailure(
-                  new Error("Flow window exceeded"),
-                  "load this Plan’s Flow",
-                ),
-                sentence: hasFullGraph
-                  ? "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members, or open the full graph."
-                  : "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members.",
-              }
-            : null,
-        );
-      },
-      (reason) => {
-        if (!active) return;
-        setSnapshot(null);
-        setFailure(describeFailure(reason, "load this Plan’s Flow"));
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [id, revision, version, attempt, hasFullGraph]);
   const work = snapshot?.work ?? emptyFlow;
   const flow = useMemo(() => {
     const members = new Map(
@@ -217,62 +196,88 @@ export function PlanFlow({
   }, [active, snapshot, readPlace]);
   useLayoutEffect(() => {
     const element = frame.current;
-    if (!element) return;
-    function measure() {
-      const bounds = element!.getBoundingClientRect();
-      const relative = (rect: DOMRect): FlowBox => ({
-        left: rect.left - bounds.left,
-        right: rect.right - bounds.left,
-        top: rect.top - bounds.top,
-        bottom: rect.bottom - bounds.top,
+    if (!element || !active) return;
+    const laneOf = new Map(
+      flow.lanes.flatMap((lane, index) =>
+        lane.map((ticket) => [ticket.reference, index] as const),
+      ),
+    );
+    let pendingFrame: number | null = null;
+    const measure = () => {
+      pendingFrame = null;
+      if (!flow.edges.length) {
+        setLines((previous) => (previous.length ? [] : previous));
+        return;
+      }
+      const bounds = element.getBoundingClientRect();
+      const boxes = new Map<string, FlowBox>();
+      const boxOf = (reference: string) => {
+        const measured = boxes.get(reference);
+        if (measured) return measured;
+        const rect = cards.current.get(reference)?.getBoundingClientRect();
+        if (!rect) return;
+        const box = {
+          left: rect.left - bounds.left,
+          right: rect.right - bounds.left,
+          top: rect.top - bounds.top,
+          bottom: rect.bottom - bounds.top,
+        };
+        boxes.set(reference, box);
+        return box;
+      };
+      const next = flow.edges.flatMap((edge) => {
+        const source = boxOf(edge.blocker);
+        const target = boxOf(edge.dependent);
+        // Cycles and same-lane relationships are explained on the cards; Flow never points left.
+        if (!source || !target || target.left <= source.right) return [];
+        // A link that skips a lane goes around the cards of the lanes it skips.
+        const between = flow.lanes
+          .slice(
+            (laneOf.get(edge.blocker) ?? 0) + 1,
+            laneOf.get(edge.dependent) ?? 0,
+          )
+          .flatMap((lane) =>
+            lane.flatMap((ticket) => {
+              const box = boxOf(ticket.reference);
+              return box ? [box] : [];
+            }),
+          );
+        return [
+          {
+            key: `${edge.blocker}:${edge.dependent}`,
+            d: flowLinkPath(source, target, between),
+            edge,
+          },
+        ];
       });
-      const laneOf = new Map(
-        flow.lanes.flatMap((lane, index) =>
-          lane.map((ticket) => [ticket.reference, index] as const),
-        ),
+      setLines((previous) =>
+        previous.length === next.length &&
+        previous.every(
+          (line, index) =>
+            line.key === next[index]?.key && line.d === next[index]?.d,
+        )
+          ? previous
+          : next,
       );
-      setLines(
-        flow.edges.flatMap((edge) => {
-          const source = cards.current
-            .get(edge.blocker)
-            ?.getBoundingClientRect();
-          const target = cards.current
-            .get(edge.dependent)
-            ?.getBoundingClientRect();
-          // Cycles and same-lane relationships are explained on the cards; Flow never points left.
-          if (!source || !target || target.left <= source.right) return [];
-          // A link that skips a lane goes around the cards of the lanes it
-          // skips instead of through them.
-          const skipped = flow.lanes
-            .slice(
-              (laneOf.get(edge.blocker) ?? 0) + 1,
-              laneOf.get(edge.dependent) ?? 0,
-            )
-            .flat();
-          const between = skipped.flatMap((ticket) => {
-            const box = cards.current.get(ticket.reference);
-            return box ? [relative(box.getBoundingClientRect())] : [];
-          });
-          return [
-            {
-              key: `${edge.blocker}:${edge.dependent}`,
-              d: flowLinkPath(relative(source), relative(target), between),
-              hot:
-                edge.blocker === shownSelected ||
-                edge.dependent === shownSelected,
-            },
-          ];
-        }),
-      );
-    }
+    };
+    const schedule = () => {
+      if (pendingFrame === null) pendingFrame = requestAnimationFrame(measure);
+    };
+    // Mount the paths with the cards so their draw delay starts on the first paint.
     measure();
-    // A card still rising into place is painted a few pixels low; measure again
-    // as each one lands, before the lines (which wait for the cards) draw.
-    remeasure.current = measure;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [flow, shownSelected]);
+    const observer = flow.edges.length ? new ResizeObserver(schedule) : null;
+    if (observer) {
+      // Transforms do not report a resize. Measure again as cards finish rising.
+      remeasure.current = schedule;
+      observer.observe(element);
+      for (const card of cards.current.values()) observer.observe(card);
+    }
+    return () => {
+      remeasure.current = null;
+      observer?.disconnect();
+      if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
+    };
+  }, [active, flow, id]);
   if (snapshot?.members.length === 0 && emptyPlan)
     return (
       <section aria-label="Plan Flow" className="overflow-auto">
@@ -285,6 +290,13 @@ export function PlanFlow({
       aria-label="Plan Flow"
       aria-busy={!snapshot && !failure}
     >
+      {snapshot && failure && (
+        <FailureAlert
+          size="compact"
+          failure={failure}
+          onRetry={() => void read.retry()}
+        />
+      )}
       <div
         className="plan-flow-scroll"
         ref={scrollRef}
@@ -327,15 +339,20 @@ export function PlanFlow({
                 <path d="M0 0L6 3L0 6Z" />
               </marker>
             </defs>
-            {lines.map((line) => (
-              <DrawnPath
-                key={line.key}
-                data-edge={line.key}
-                data-hot={line.hot || undefined}
-                d={line.d}
-                markerEnd={`url(#flow-arrow${line.hot ? "-hot" : ""})`}
-              />
-            ))}
+            {lines.map(({ key, d, edge }) => {
+              const hot =
+                edge.blocker === shownSelected ||
+                edge.dependent === shownSelected;
+              return (
+                <DrawnPath
+                  key={key}
+                  data-edge={key}
+                  data-hot={hot || undefined}
+                  d={d}
+                  markerEnd={`url(#flow-arrow${hot ? "-hot" : ""})`}
+                />
+              );
+            })}
           </svg>
           {flow.lanes.slice(0, hasLater ? 3 : 2).map((lane, index) => (
             <GraphFlowLane
@@ -345,15 +362,17 @@ export function PlanFlow({
               caption={`${captions[index]} · ${snapshot ? lane.length : "…"}`}
             >
               {!snapshot && !failure && (
-                <div className="plan-flow-placeholder">
-                  <Skeleton className="h-full w-full" />
-                </div>
+                <WaitingGate when={waiting}>
+                  <div className="plan-flow-placeholder">
+                    <Skeleton className="h-full w-full" />
+                  </div>
+                </WaitingGate>
               )}
               {lane.map((ticket, row) => (
                 <Appear
                   key={ticket.reference}
                   index={index * LANE_STEPS + FIRST_TICKET_STEPS + row}
-                  onAnimationComplete={() => remeasure.current()}
+                  onAnimationComplete={() => remeasure.current?.()}
                 >
                   <Tooltip
                     content={`${ticket.reference}: ${ticket.title}. ${ticket.reason}. Enter to open.`}
@@ -442,15 +461,17 @@ export function PlanFlow({
             </GraphFlowLane>
           ))}
           {!snapshot && !failure && (
-            <span role="status" className="sr-only">
-              Loading Flow…
-            </span>
+            <WaitingGate when={waiting}>
+              <span role="status" className="sr-only">
+                Loading Flow…
+              </span>
+            </WaitingGate>
           )}
-          {failure && (
+          {!snapshot && failure && (
             <div className="plan-flow-notice">
               <FailureState
                 failure={failure}
-                onRetry={() => setAttempt((value) => value + 1)}
+                onRetry={() => void read.retry()}
               />
             </div>
           )}

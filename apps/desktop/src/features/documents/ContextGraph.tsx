@@ -19,17 +19,12 @@ import { Reference } from "@/components/ui/reference";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { DependencyView } from "@/features/tickets/DependencyGraph";
-import {
-  client,
-  type ContextGraph as Graph,
-  type Project,
-} from "@/lib/api/client";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
+import { type ContextGraph as Graph, type Project } from "@/lib/api/client";
+import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { Plan } from "@/lib/api/plans";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { skip, useRead } from "@/lib/workspace-reads";
+import { contextGraphRead } from "./context-graph-read";
 import { ContextGraphCanvas } from "./ContextGraphCanvas";
 import type { Point } from "./context-layout";
 import { layoutFailure } from "./graph-failure";
@@ -117,7 +112,6 @@ export function ContextGraph({
       viewport: Viewport;
     }[]
   >([]);
-  const [graph, setGraph] = useState<Graph | null>(null);
   const [fit, setFit] = useState(true);
   // Set by Center: put this card in the middle of the view at the current zoom.
   const [centerOn, setCenterOn] = useState<string | null>(null);
@@ -126,69 +120,43 @@ export function ContextGraph({
   const previewHeading = useRef<HTMLHeadingElement | null>(null);
   // The item this graph was opened from; centring elsewhere does not change it.
   const [originNode, setOriginNode] = useState<GraphNode | null>(null);
-  const [error, setError] = useState<FailureDescription | null>(null);
-  const [attempt, setAttempt] = useState(0);
   // Bumped by Retry after a layout failure: a new canvas lays the graph out again.
   const [layoutRun, setLayoutRun] = useState(0);
   const [layoutError, setLayoutError] = useState<FailureDescription | null>(
     null,
   );
-  // Every change (token, centre, expansion) starts a request; only the newest
-  // request's answer is applied, so a slow older answer never hides a newer one.
-  const latestRequest = useRef(0);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (!active) return;
-    const request = ++latestRequest.current;
-    void client
-      .contextGraphExpanded(center, includeDetails, expandedIds, pages)
-      .then((value) => {
-        if (!mounted.current || request !== latestRequest.current) return;
-        setGraph(value);
-        if (center === origin)
-          setOriginNode(
-            value.nodes.find((node) => node.id === value.center) ?? null,
-          );
-        // An expansion or page whose item is no longer shown has nothing to expand.
-        const shown = new Set(value.nodes.map((node) => node.id));
-        setExpandedIds((ids) =>
-          ids.every((id) => shown.has(id))
-            ? ids
-            : ids.filter((id) => shown.has(id)),
-        );
-        setPages((items) =>
-          items.every((item) => shown.has(item.anchor))
-            ? items
-            : items.filter((item) => shown.has(item.anchor)),
-        );
-        setSelected((previous) =>
-          previous && value.nodes.some((node) => node.id === previous)
-            ? previous
-            : value.center,
-        );
-        setError(null);
-      })
-      .catch((reason: unknown) => {
-        if (mounted.current && request === latestRequest.current)
-          setError(describeFailure(reason, "load the graph"));
-      });
-    // `attempt` reloads after Retry.
-  }, [
-    attempt,
-    active,
-    center,
-    origin,
-    includeDetails,
-    expandedIds,
-    pages,
-    changeVersion,
-  ]);
+  const graphRead = useRead(
+    contextGraphRead,
+    center ? { center, includeDetails, expandedIds, pages } : skip,
+    { active },
+  );
+  const graph = graphRead.value ?? null;
+  const error = graphRead.failure;
+  const [appliedGraph, setAppliedGraph] = useState<Graph | null>(null);
+  if (graph && appliedGraph !== graph) {
+    setAppliedGraph(graph);
+    if (center === origin)
+      setOriginNode(
+        graph.nodes.find((node) => node.id === graph.center) ?? null,
+      );
+    // An expansion or page whose item is no longer shown has nothing to expand.
+    const shown = new Set(graph.nodes.map((node) => node.id));
+    setExpandedIds((ids) =>
+      ids.every((id) => shown.has(id))
+        ? ids
+        : ids.filter((id) => shown.has(id)),
+    );
+    setPages((items) =>
+      items.every((item) => shown.has(item.anchor))
+        ? items
+        : items.filter((item) => shown.has(item.anchor)),
+    );
+    setSelected((previous) =>
+      previous && graph.nodes.some((node) => node.id === previous)
+        ? previous
+        : graph.center,
+    );
+  }
   useEffect(() => {
     if (graph && restoreFocus.current) {
       restoreFocus.current = false;
@@ -219,7 +187,6 @@ export function ContextGraph({
         viewport,
       },
     ]);
-    setGraph(null);
     setExpandedIds([]);
     setPages([]);
     setPositions({});
@@ -237,7 +204,6 @@ export function ContextGraph({
     setFit(false);
     setCenterOn(null);
     setHistory((entries) => entries.slice(0, -1));
-    setGraph(null);
     setExpandedIds(previous.expandedIds);
     setPages(previous.pages);
     setPositions(previous.positions);
@@ -247,7 +213,27 @@ export function ContextGraph({
     setViewport(previous.viewport);
     setCenter(previous.center);
   }
-  const edges = useMemo(() => flowEdges(graph?.edges ?? []), [graph]);
+  // The canvas routes from these inputs. A pan or selection does not change them.
+  const graphNodes = graph?.nodes;
+  const nodes = useMemo(
+    () =>
+      graphNodes && graphNodes.length > 1
+        ? graphNodes.map((node) => {
+            const card = cardParts(node);
+            return {
+              id: node.id,
+              label: nodeAriaLabel(node),
+              ...card,
+              caption: node.kind === "ticket" ? stateLine(node) : card.caption,
+              kind: node.kind,
+              status: statusOf(node),
+            };
+          })
+        : [],
+    [graphNodes],
+  );
+  const graphEdges = graph?.edges;
+  const edges = useMemo(() => flowEdges(graphEdges ?? []), [graphEdges]);
   const preview = graph?.nodes.find((node) => node.id === selected);
   // A crowded neighbourhood opens as a grouped list; the map is one click away.
   // The choice holds for the whole graph session, whichever item is centred.
@@ -521,146 +507,149 @@ export function ContextGraph({
           }}
           onCenter={focus}
         />
-      ) : error ? (
+      ) : !graph && error ? (
         <div className="cgraph-body" data-state="failed">
           <FailureState
             failure={error}
-            onRetry={() => setAttempt((value) => value + 1)}
+            onRetry={() => void graphRead.retry()}
           />
         </div>
       ) : (
-        <div className="cgraph-body">
-          {view === "graph" ? (
-            active && (
-              <ContextGraphCanvas
-                key={layoutRun}
-                nodes={
-                  isolated
-                    ? []
-                    : (graph?.nodes ?? []).map((node) => ({
-                        id: node.id,
-                        label: nodeAriaLabel(node),
-                        ...cardParts(node),
-                        caption:
-                          node.kind === "ticket"
-                            ? stateLine(node)
-                            : cardParts(node).caption,
-                        kind: node.kind,
-                        status: statusOf(node),
-                      }))
-                }
-                edges={edges}
-                selected={selected}
-                positions={positions}
-                onPositions={(value) => {
-                  setLayoutError(null);
-                  setPositions(value);
-                }}
-                viewport={viewport}
-                onViewport={setViewport}
-                onSelect={setSelected}
-                onError={(details) => setLayoutError(layoutFailure(details))}
-                fit={fit}
-                centerOn={centerOn}
-                centerId={graph?.center}
-                loading={!graph}
-                onFitted={() => {
-                  setFit(false);
-                  setCenterOn(null);
-                }}
-                notice={
-                  layoutError ? (
-                    <FailureAlert
-                      size="compact"
-                      failure={layoutError}
-                      onRetry={() => {
-                        setLayoutError(null);
-                        setLayoutRun((value) => value + 1);
-                      }}
-                    />
-                  ) : (
-                    emptyNotice
-                  )
-                }
-                footnote={!isolated && status}
-                nodeMenu={(id) => {
-                  const node = nodeById.get(id);
-                  if (!node) return null;
-                  const shown = expandedIds.includes(id);
-                  return (
-                    <GraphNodeMenuRows
-                      open={{ onSelect: () => onOpen(node) }}
-                      {...(id !== graph?.center && {
-                        onCenter: () => focus(id),
-                        connections: {
-                          onSelect: () => setExpandedIds((ids) => [...ids, id]),
-                          ...((shown || room === 0) && {
-                            reason: shown
-                              ? "Its connections are shown."
-                              : "View limit reached; center on an item to explore further.",
-                          }),
-                        },
-                      })}
-                      {...nodeCopies(node)}
-                    />
-                  );
-                }}
+        <>
+          {error && (
+            <div className="cgraph-alert">
+              <FailureAlert
+                size="compact"
+                failure={error}
+                onRetry={() => void graphRead.retry()}
               />
-            )
-          ) : (
-            <div className="cgraph-scroll">
-              {graph && !isolated && <p className="cgraph-caption">{status}</p>}
-              {tooDense && (
-                <p className="cgraph-caption">
-                  Too many connections for a map. Focus on an item to see its
-                  own.
-                </p>
-              )}
-              {isolated && (
-                <div className="cgraph-list-empty">{emptyNotice}</div>
-              )}
-              {listGroups.map((group) => {
-                const limit = shownPerKind[group.key] ?? GROUP_PAGE;
-                return (
-                  <section
-                    key={group.key}
-                    className="cgraph-group"
-                    aria-label={group.title}
-                  >
-                    <h3>
-                      {group.title} <Count>{group.nodes.length}</Count>
-                    </h3>
-                    <ul className="cgraph-rows">
-                      {group.nodes.slice(0, limit).map((node) => (
-                        <li key={node.id}>
-                          <GraphItemRow
-                            node={node}
-                            current={selected === node.id}
-                            onSelect={() => setSelected(node.id)}
-                            onFocus={() => focus(node.id)}
-                          />
-                        </li>
-                      ))}
-                    </ul>
-                    {group.nodes.length > limit && (
-                      <Pager
-                        more={Math.min(GROUP_PAGE, group.nodes.length - limit)}
-                        noun={group.title}
-                        onMore={() =>
-                          setShownPerKind((value) => ({
-                            ...value,
-                            [group.key]: limit + GROUP_PAGE,
-                          }))
-                        }
-                      />
-                    )}
-                  </section>
-                );
-              })}
             </div>
           )}
-          {panel}
-        </div>
+          <div className="cgraph-body">
+            {view === "graph" ? (
+              active && (
+                <ContextGraphCanvas
+                  key={layoutRun}
+                  nodes={nodes}
+                  edges={edges}
+                  selected={selected}
+                  positions={positions}
+                  onPositions={(value) => {
+                    setLayoutError(null);
+                    setPositions(value);
+                  }}
+                  viewport={viewport}
+                  onViewport={setViewport}
+                  onSelect={setSelected}
+                  onError={(details) => setLayoutError(layoutFailure(details))}
+                  fit={fit}
+                  centerOn={centerOn}
+                  centerId={graph?.center}
+                  loading={!graph}
+                  onFitted={() => {
+                    setFit(false);
+                    setCenterOn(null);
+                  }}
+                  notice={
+                    layoutError ? (
+                      <FailureAlert
+                        size="compact"
+                        failure={layoutError}
+                        onRetry={() => {
+                          setLayoutError(null);
+                          setLayoutRun((value) => value + 1);
+                        }}
+                      />
+                    ) : (
+                      emptyNotice
+                    )
+                  }
+                  footnote={!isolated && status}
+                  nodeMenu={(id) => {
+                    const node = nodeById.get(id);
+                    if (!node) return null;
+                    const shown = expandedIds.includes(id);
+                    return (
+                      <GraphNodeMenuRows
+                        open={{ onSelect: () => onOpen(node) }}
+                        {...(id !== graph?.center && {
+                          onCenter: () => focus(id),
+                          connections: {
+                            onSelect: () =>
+                              setExpandedIds((ids) => [...ids, id]),
+                            ...((shown || room === 0) && {
+                              reason: shown
+                                ? "Its connections are shown."
+                                : "View limit reached; center on an item to explore further.",
+                            }),
+                          },
+                        })}
+                        {...nodeCopies(node)}
+                      />
+                    );
+                  }}
+                />
+              )
+            ) : (
+              <div className="cgraph-scroll">
+                {graph && !isolated && (
+                  <p className="cgraph-caption">{status}</p>
+                )}
+                {tooDense && (
+                  <p className="cgraph-caption">
+                    Too many connections for a map. Focus on an item to see its
+                    own.
+                  </p>
+                )}
+                {isolated && (
+                  <div className="cgraph-list-empty">{emptyNotice}</div>
+                )}
+                {listGroups.map((group) => {
+                  const limit = shownPerKind[group.key] ?? GROUP_PAGE;
+                  return (
+                    <section
+                      key={group.key}
+                      className="cgraph-group"
+                      aria-label={group.title}
+                    >
+                      <h3>
+                        {group.title} <Count>{group.nodes.length}</Count>
+                      </h3>
+                      <ul className="cgraph-rows">
+                        {group.nodes.slice(0, limit).map((node) => (
+                          <li key={node.id}>
+                            <GraphItemRow
+                              node={node}
+                              current={selected === node.id}
+                              onSelect={() => setSelected(node.id)}
+                              onFocus={() => focus(node.id)}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                      {group.nodes.length > limit && (
+                        <Pager
+                          more={Math.min(
+                            GROUP_PAGE,
+                            group.nodes.length - limit,
+                          )}
+                          noun={group.title}
+                          onMore={() =>
+                            setShownPerKind((value) => ({
+                              ...value,
+                              [group.key]: limit + GROUP_PAGE,
+                            }))
+                          }
+                        />
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+            {panel}
+          </div>
+        </>
       )}
     </section>
   );

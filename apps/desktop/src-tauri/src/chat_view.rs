@@ -935,6 +935,16 @@ pub struct Surroundings {
     pub sub_agent_links: HashMap<String, Vec<SubAgentLinkedTicket>>,
 }
 
+/// A submission waiting for the person's decision about whether it arrived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Uncertain {
+    id: String,
+    position: i64,
+    /// Why the resend they asked for was not accepted, when that is how it came back.
+    refused: Option<String>,
+    text: String,
+}
+
 /// What a view has to remember from the history it has seen, because a change names
 /// one record and says nothing about the others it affects.
 #[derive(Debug, Clone, Default)]
@@ -943,11 +953,11 @@ pub struct Tracker {
     /// The latest note that the person stopped sub-agents with no turn running: where it
     /// stands in the history and how many.
     sub_agents_stopped: Option<(i64, i64)>,
-    /// A submission whose delivery the person has to decide about, and why the resend
-    /// they asked for was not accepted, when that is how it came back to them.
-    uncertain: Option<(String, Option<String>)>,
-    /// The text of that submission.
-    uncertain_text: Option<String>,
+    /// Every submission whose delivery the person has to decide about, in the order this
+    /// view noted them (not necessarily history order).
+    /// Settling one removes only that message; the Chat offers the latest remaining one,
+    /// the same one a fresh read of the history finds.
+    uncertain: Vec<Uncertain>,
     /// Requests stored as pending; whether one can be answered is the host's live state.
     pending: HashMap<String, ChatInteraction>,
     /// What the person decided about the approval asked for each tool call, by tool id.
@@ -1278,6 +1288,11 @@ impl Tracker {
         view.files_changed = files.len();
     }
 
+    /// The decision the Chat offers: the latest message still waiting.
+    fn offered(&self) -> Option<&Uncertain> {
+        self.uncertain.iter().max_by_key(|waiting| waiting.position)
+    }
+
     pub fn note(&mut self, item: &ChatItem) {
         match item {
             ChatItem::Turn(turn) => {
@@ -1294,12 +1309,14 @@ impl Tracker {
             ChatItem::Message(message)
                 if message.role == ChatRole::User && message.owner == ChatOwner::Main =>
             {
+                self.uncertain.retain(|waiting| waiting.id != message.id);
                 if message.awaits_decision() {
-                    self.uncertain = Some((message.id.clone(), refused_resend(message)));
-                    self.uncertain_text = Some(message.text.clone());
-                } else if self.uncertain.as_ref().map(|(id, _)| id) == Some(&message.id) {
-                    self.uncertain = None;
-                    self.uncertain_text = None;
+                    self.uncertain.push(Uncertain {
+                        id: message.id.clone(),
+                        position: message.position,
+                        refused: refused_resend(message),
+                        text: message.text.clone(),
+                    });
                 }
                 self.touch(Some(message.created_at.as_str()));
                 // A steer starts the next segment of the turn it joined.
@@ -2924,7 +2941,12 @@ fn found_problem(
             ..Problem::default()
         });
     }
-    if let Some((message_id, refused)) = &tracker.uncertain {
+    if let Some(Uncertain {
+        id: message_id,
+        refused,
+        ..
+    }) = tracker.offered()
+    {
         return Some(Problem {
             kind: ChatProblemKind::UncertainDelivery,
             message: refused.as_ref().map(|reason| {
@@ -3438,7 +3460,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         harness,
         live,
         last_turn: tracker.last_turn.as_ref(),
-        uncertain: tracker.uncertain_text.as_deref(),
+        uncertain: tracker.offered().map(|waiting| waiting.text.as_str()),
         problem: problem.as_ref().map(|problem| (problem.kind, problem.past)),
         failure: problem
             .as_ref()
@@ -3658,7 +3680,12 @@ mod tests {
     #[test]
     fn storage_failure_remains_visible_beside_uncertain_delivery() {
         let tracker = Tracker {
-            uncertain: Some(("input".into(), None)),
+            uncertain: vec![super::Uncertain {
+                id: "input".into(),
+                position: 1,
+                refused: None,
+                text: String::new(),
+            }],
             ..Tracker::default()
         };
         let live = ChatLive {
@@ -6352,6 +6379,47 @@ mod tests {
         }
     }
 
+    fn unconfirmed(
+        id: &str,
+        position: i64,
+        decision: Option<ticketd_core::ChatDeliveryDecision>,
+    ) -> ChatItem {
+        let attempt = ticketd_core::ChatSubmissionAttempt {
+            id: format!("attempt-{id}"),
+            intent: ticketd_core::ChatSubmissionIntent::Steer,
+            delivery: ticketd_core::ChatDelivery::Uncertain,
+            turn_id: None,
+            detail: None,
+            decision,
+            recorded_at: "2026-11-27T10:00:30.000Z".to_owned(),
+        };
+        ChatItem::Message(ticketd_core::ChatMessage {
+            role: ticketd_core::ChatRole::User,
+            owner: ChatOwner::Main,
+            turn_id: None,
+            attempts: vec![attempt],
+            ..said_by("a", id, position, id)
+        })
+    }
+
+    #[test]
+    fn setting_one_message_aside_leaves_the_other_decision_offered() {
+        use ticketd_core::ChatDeliveryDecision::Discarded;
+        let (one, two) = (unconfirmed("one", 1, None), unconfirmed("two", 2, None));
+        let mut live = Tracker::from_items(&[one.clone(), two.clone()]);
+        assert_eq!(live.offered().map(|w| w.id.as_str()), Some("two"));
+        // The live change names only the settled message.
+        live.note(&unconfirmed("two", 2, Some(Discarded)));
+        assert_eq!(live.offered().map(|w| w.id.as_str()), Some("one"));
+        let fresh = Tracker::from_items(&[one.clone(), unconfirmed("two", 2, Some(Discarded))]);
+        assert_eq!(live.uncertain, fresh.uncertain);
+        // Replaying the old change cannot revive it, and settling the other clears the prompt.
+        live.note(&unconfirmed("two", 2, Some(Discarded)));
+        assert_eq!(live.offered().map(|w| w.id.as_str()), Some("one"));
+        live.note(&unconfirmed("one", 1, Some(Discarded)));
+        assert!(live.offered().is_none());
+    }
+
     #[test]
     fn direct_input_projects_to_its_own_run_even_when_the_message_was_saved_before_it() {
         let mut chat = claude_chat(Some("turn"));
@@ -6378,7 +6446,7 @@ mod tests {
         assert_eq!(view_of(&item, &tracker, &chat)[0]["kind"], "user");
         assert_eq!(view_of(&item, &tracker, &chat)[0]["owner"], "a");
         assert_eq!(view_of(&item, &tracker, &chat)[0]["turn_id"], "a:run-2");
-        assert_eq!(tracker.uncertain, None);
+        assert!(tracker.uncertain.is_empty());
         assert!(
             !tracker.sub_agent_views(&chat, &ChatLive::idle())[0]
                 .capabilities

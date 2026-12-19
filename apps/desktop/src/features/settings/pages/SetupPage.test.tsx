@@ -20,7 +20,11 @@ import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
 import { client } from "@/lib/api/client";
 import { cliClient, type CliStatus } from "@/lib/api/cli";
 import { notificationClient } from "@/lib/api/notifications";
-import { getGithubIntegration } from "@/lib/api/github";
+import {
+  getGithubReadiness,
+  getGithubRepositories,
+  type GithubIntegration,
+} from "@/lib/api/github";
 import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { resetNotificationPermission } from "@/lib/notification-permission";
@@ -29,7 +33,24 @@ import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import type { SyncStatus } from "@/lib/sync-api";
 import { githubSource, githubIntegration } from "@/test/source-fixtures";
 
-vi.mock("@/lib/api/github", () => ({ getGithubIntegration: vi.fn() }));
+vi.mock("@/lib/api/github", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/github")>()),
+  getGithubRepositories: vi.fn(),
+  getGithubReadiness: vi.fn(),
+}));
+
+function mockGithub(integration: GithubIntegration) {
+  vi.mocked(getGithubRepositories).mockResolvedValue({
+    id: integration.id,
+    repositories: integration.repositories,
+    project_sites_without_rules: integration.project_sites_without_rules,
+    has_tracked_tickets: integration.has_tracked_tickets,
+  });
+  vi.mocked(getGithubReadiness).mockResolvedValue({
+    hosts: integration.hosts,
+    migration_notices: integration.migration_notices,
+  });
+}
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockResolvedValue(104857600),
@@ -174,7 +195,7 @@ beforeEach(() => {
     { reference: "T-KQ27" },
   ] as never);
   vi.mocked(sourcesClient.list).mockResolvedValue([]);
-  vi.mocked(getGithubIntegration).mockResolvedValue({
+  mockGithub({
     ...githubIntegration("not_signed_in"),
     repositories: [],
   });
@@ -203,7 +224,7 @@ const settle = () => act(async () => {});
 test("every step ticks from what is true on this computer, and the row counts them", async () => {
   vi.mocked(client.firstAgentUpdate).mockResolvedValue(agentUpdate);
   vi.mocked(sourcesClient.list).mockResolvedValue([githubSource]);
-  vi.mocked(getGithubIntegration).mockResolvedValue(githubIntegration());
+  mockGithub(githubIntegration());
   vi.mocked(notificationClient.permission).mockResolvedValue(allowed);
   render(<Settings sync={synced} />);
   await settle();
@@ -239,7 +260,7 @@ test("every step ticks from what is true on this computer, and the row counts th
 test("the finished line opens the repository and the maintainer's Ko-fi profile", async () => {
   vi.mocked(client.firstAgentUpdate).mockResolvedValue(agentUpdate);
   vi.mocked(sourcesClient.list).mockResolvedValue([githubSource]);
-  vi.mocked(getGithubIntegration).mockResolvedValue(githubIntegration());
+  mockGithub(githubIntegration());
   vi.mocked(notificationClient.permission).mockResolvedValue(allowed);
   render(<Settings sync={synced} />);
   await settle();
@@ -579,7 +600,7 @@ test("a hidden checklist's row is gone the next time Settings opens", async () =
 test("once every step ticked, the row stays until Settings is closed and then leaves for good", async () => {
   vi.mocked(client.firstAgentUpdate).mockResolvedValue(agentUpdate);
   vi.mocked(sourcesClient.list).mockResolvedValue([githubSource]);
-  vi.mocked(getGithubIntegration).mockResolvedValue(githubIntegration());
+  mockGithub(githubIntegration());
   vi.mocked(notificationClient.permission).mockResolvedValue(allowed);
   const first = render(<Settings sync={synced} />);
   await settle();
@@ -596,7 +617,7 @@ test("once every step ticked, the row stays until Settings is closed and then le
 test("after finishing, a broken step goes to the pages that need it and never brings the row back", async () => {
   vi.mocked(client.firstAgentUpdate).mockResolvedValue(agentUpdate);
   vi.mocked(sourcesClient.list).mockResolvedValue([githubSource]);
-  vi.mocked(getGithubIntegration).mockResolvedValue(githubIntegration());
+  mockGithub(githubIntegration());
   vi.mocked(notificationClient.permission).mockResolvedValue(allowed);
   const first = render(<Settings sync={synced} />);
   await settle();

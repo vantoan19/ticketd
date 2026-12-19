@@ -38,6 +38,7 @@ import { Clamp } from "@/components/ui/disclosure";
 import { Time } from "@/components/ui/time";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { useWaitingDelay } from "@/lib/waiting";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import {
   Popover,
@@ -838,6 +839,10 @@ function RecoveredActivity({
     }
     return rows;
   }, []);
+  const waitingActivity = useWaitingDelay(
+    loading && entries.length === 0 && !stub,
+    ticketId,
+  );
   // Rows glide only when this changes, not on every keystroke in the composer.
   const order = entries
     .map((item) => (item.type === "note" ? `n${item.note.id}` : `h${item.id}`))
@@ -1552,9 +1557,11 @@ function RecoveredActivity({
         // A recovered edit of an update not on this page is never lost.
         editForm(edit, edit.original)}
       {loading && entries.length === 0 && !stub ? (
-        <p className="activity-muted" role="status">
-          Loading activity…
-        </p>
+        waitingActivity && (
+          <p className="activity-muted" role="status">
+            Loading activity…
+          </p>
+        )
       ) : entries.length === 0 && !stub && !error && !loadError ? (
         // The filter can hide the history alone: say what is really empty (DB-21).
         view === "updates" && history.length > 0 ? (

@@ -1,31 +1,67 @@
 // @vitest-environment jsdom
-import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FindFilter, Ticket } from "@/lib/api/client";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred, wrap } from "@/lib/workspace-reads/test-support";
 import { useTicketBoard } from "./useTicketBoard";
 
 // A card the board has not shown before, arriving once it has settled, is
 // fresh and enters; a card that moved, a page the person asked for, and the
 // first read are not.
 
-const read = vi.hoisted(() => ({ tickets: [] as Ticket[] }));
+const read = vi.hoisted(() => ({
+  tickets: [] as Ticket[],
+  failNext: false,
+  pending: null as (() => Promise<void>) | null,
+}));
 vi.mock("@/lib/api/client", () => ({
   client: {
-    findTickets: async (filter: FindFilter) =>
-      read.tickets.filter((item) => item.status === filter.status),
-    countTickets: async (filter: FindFilter) => ({
-      total: read.tickets.filter((item) => item.status === filter.status)
-        .length,
-    }),
+    findTickets: async (filter: FindFilter) => {
+      if (read.pending) await read.pending();
+      if (read.failNext) throw new Error("read failed");
+      return read.tickets.filter(
+        (item) =>
+          item.status === filter.status &&
+          (!filter.project || item.project_id === filter.project),
+      );
+    },
+    countTickets: async (filter: FindFilter) => {
+      if (read.pending) await read.pending();
+      if (read.failNext) throw new Error("read failed");
+      return {
+        total: read.tickets.filter(
+          (item) =>
+            item.status === filter.status &&
+            (!filter.project || item.project_id === filter.project),
+        ).length,
+      };
+    },
   },
 }));
 
-const ticket = (n: number, status = "Todo"): Ticket =>
-  ({ id: String(n), local_number: n, reference: `T-${n}`, status }) as Ticket;
-const filter = { tags: [] } as unknown as FindFilter;
+const ticket = (
+  n: number,
+  status = "Todo",
+  project_id: string | null = null,
+): Ticket =>
+  ({
+    id: String(n),
+    local_number: n,
+    reference: `T-${n}`,
+    status,
+    project_id,
+  }) as Ticket;
+const filter = { tags: [], project: null } as unknown as FindFilter;
 
 beforeEach(() => {
   read.tickets = [ticket(1), ticket(2, "In review")];
+  read.failNext = false;
+  read.pending = null;
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 async function settled(view: { current: { columns: { loading: boolean }[] } }) {
@@ -35,24 +71,30 @@ async function settled(view: { current: { columns: { loading: boolean }[] } }) {
 }
 
 it("the first read shows no card as news", async () => {
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
   await settled(result);
   expect(result.current.fresh.size).toBe(0);
 });
 
 it("a card added by a later refresh is fresh; a card that only moved is not", async () => {
-  const { result, rerender } = renderHook(
-    ({ tick }) => useTicketBoard(filter, true, tick),
-    { initialProps: { tick: 0 } },
-  );
+  const signal = fakeChangeSignal();
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(signal),
+  });
   await settled(result);
   read.tickets = [ticket(1, "In review"), ticket(2, "In review"), ticket(3)];
-  rerender({ tick: 1 });
+  await act(async () => {
+    await signal.change();
+  });
   await waitFor(() => expect([...result.current.fresh]).toEqual(["3"]));
 });
 
 it("a drop or status choice ends the news, so a moved card never re-enters", async () => {
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
   await settled(result);
   read.tickets = [...read.tickets, ticket(3)];
   await act(async () => {
@@ -81,7 +123,9 @@ it("a card placed at once takes its slot in the column's order, not the top", as
     ticket(12),
     ticket(1),
   ];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...ticket(5), status: "Done" });
@@ -99,7 +143,9 @@ it("a card placed at once takes its slot in the column's order, not the top", as
 
 it("the slot is the one the core confirms, so a refresh moves nothing", async () => {
   read.tickets = [ticket(10, "Done"), ticket(2, "Done"), ticket(5)];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...ticket(5), status: "Done" });
@@ -114,7 +160,9 @@ it("the slot is the one the core confirms, so a refresh moves nothing", async ()
 
 it("putting a card back uses the place it was given", async () => {
   read.tickets = [ticket(10, "Done"), ticket(2, "Done"), ticket(5)];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...ticket(5), status: "Done" }, 0);
@@ -130,7 +178,9 @@ it("a mixed-device move takes the core slot before confirmation and stays there"
   const older = { ...ticket(34, "Done"), reference: "T-BD34" };
   const moved = { ...ticket(36), reference: "T-ZZ900" };
   read.tickets = [newer, middle, older, moved];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...moved, status: "Done" });
@@ -151,10 +201,99 @@ it("older payloads without local order remain movable without guessing from refe
     ticket(2, "Done"),
     legacy,
   ];
-  const { result } = renderHook(() => useTicketBoard(filter, true, 0));
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
   await settled(result);
   await act(async () => {
     result.current.placeTicket({ ...legacy, status: "Done" });
   });
   expect(done(result)).toEqual(["T-5", "T-10", "T-2"]);
+});
+
+it("switching filters retains previous cards while loading and does not treat settled switch results as fresh", async () => {
+  read.tickets = [ticket(1, "Todo", "proj-a"), ticket(2, "Todo", "proj-b")];
+  const { result, rerender } = renderHook(
+    ({ activeFilter }: { activeFilter: FindFilter }) =>
+      useTicketBoard(activeFilter, true),
+    {
+      initialProps: {
+        activeFilter: { tags: [], project: "proj-a" } as unknown as FindFilter,
+      },
+      wrapper: wrap(),
+    },
+  );
+  await settled(result);
+  expect(
+    result.current.columns
+      .find((c) => c.status === "Todo")
+      ?.tickets.map((t) => t.reference),
+  ).toEqual(["T-1"]);
+
+  const gate = deferred<void>();
+  read.pending = () => gate.promise;
+  rerender({
+    activeFilter: { tags: [], project: "proj-b" } as unknown as FindFilter,
+  });
+
+  // While proj-b is loading, proj-a's cards stay rendered instead of dropping to empty.
+  const todoWhileLoading = result.current.columns.find(
+    (c) => c.status === "Todo",
+  )!;
+  expect(todoWhileLoading.loading).toBe(true);
+  expect(todoWhileLoading.tickets.map((t) => t.reference)).toEqual(["T-1"]);
+  expect(todoWhileLoading.total).toBe(1);
+
+  read.pending = null;
+  await act(async () => {
+    gate.resolve();
+  });
+  await settled(result);
+  expect(
+    result.current.columns
+      .find((c) => c.status === "Todo")
+      ?.tickets.map((t) => t.reference),
+  ).toEqual(["T-2"]);
+  expect(result.current.fresh.size).toBe(0);
+});
+
+it("confirmTicket updates declared column reads and totals directly and survives a failed refresh", async () => {
+  read.tickets = [ticket(1, "Todo"), ticket(2, "Done")];
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
+  await settled(result);
+
+  await act(async () => {
+    result.current.confirmTicket({ ...ticket(1, "Done") });
+  });
+
+  const todoAfterConfirm = result.current.columns.find(
+    (c) => c.status === "Todo",
+  )!;
+  const doneAfterConfirm = result.current.columns.find(
+    (c) => c.status === "Done",
+  )!;
+  expect(todoAfterConfirm.tickets.map((t) => t.reference)).toEqual([]);
+  expect(todoAfterConfirm.total).toBe(0);
+  expect(doneAfterConfirm.tickets.map((t) => t.reference)).toEqual([
+    "T-2",
+    "T-1",
+  ]);
+  expect(doneAfterConfirm.total).toBe(2);
+
+  // Even when a subsequent re-read fails, the declared-read fills remain intact.
+  read.failNext = true;
+  await act(async () => {
+    await result.current.refresh();
+  });
+  const todoAfterFail = result.current.columns.find(
+    (c) => c.status === "Todo",
+  )!;
+  const doneAfterFail = result.current.columns.find(
+    (c) => c.status === "Done",
+  )!;
+  expect(todoAfterFail.failed).toBe(true);
+  expect(todoAfterFail.tickets).toEqual([]);
+  expect(doneAfterFail.tickets.map((t) => t.reference)).toEqual(["T-2", "T-1"]);
 });

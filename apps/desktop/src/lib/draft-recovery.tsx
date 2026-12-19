@@ -17,6 +17,8 @@ import {
   useUpgradeScreen,
   useWorkspaceUpgrade,
 } from "./upgrade-state";
+import type { WorkspaceUpgrade } from "./api/workspace-upgrade";
+import { startupMode } from "./startup-frame";
 import { WindowBar } from "@/components/layout/WindowBar";
 import {
   clearWorkspaceFailure,
@@ -271,7 +273,21 @@ function RecoveryHost({ children }: { children: ReactNode }) {
   const [cutoverFailure, setCutoverFailure] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
   const { upgrade, known: upgradeKnown } = useWorkspaceUpgrade();
-  const upgradeScreen = useUpgradeScreen(upgrade);
+  const [initialStartupMode] = useState(() => startupMode());
+  const startedInUpgrade =
+    initialStartupMode === "upgrade" || initialStartupMode === "waiting";
+  const effectiveUpgrade: WorkspaceUpgrade | null =
+    upgrade ??
+    (startedInUpgrade && !upgradeKnown
+      ? {
+          revision: 0,
+          state:
+            initialStartupMode === "waiting" ? "waiting" : "preparing_backup",
+        }
+      : null);
+  const upgradeScreen = useUpgradeScreen(effectiveUpgrade, {
+    immediate: startedInUpgrade,
+  });
   // The failed upgrade Retry was pressed on; a new failure has a higher revision.
   const [retriedRevision, setRetriedRevision] = useState(-1);
   const [cutoverPending, setCutoverPending] = useState(false);
@@ -455,19 +471,27 @@ function RecoveryHost({ children }: { children: ReactNode }) {
   };
   // An upgrade or backup failure has its own screen; it replaces the generic
   // one, which waits until the upgrade state is known so only one ever shows.
-  if (upgrade?.state === "failed" && upgrade.revision > retriedRevision)
-    return <UpgradeScreen upgrade={upgrade} onRetry={retryOpen} />;
-  if (upgradeScreen.shown && upgrade && isRunning(upgrade))
+  if (
+    effectiveUpgrade?.state === "failed" &&
+    effectiveUpgrade.revision > retriedRevision
+  )
+    return <UpgradeScreen upgrade={effectiveUpgrade} onRetry={retryOpen} />;
+  if (upgradeScreen.shown && effectiveUpgrade && isRunning(effectiveUpgrade))
     return (
       <UpgradeScreen
-        upgrade={upgrade}
+        upgrade={effectiveUpgrade}
         leaving={upgradeScreen.leaving}
         onRetry={retryOpen}
       />
     );
   // Until the screen shows (300 ms), the window is its themed canvas: not the app, which
   // would only be replaced. A finished upgrade that never showed goes straight to the app.
-  if (upgrade && isRunning(upgrade) && upgrade.state !== "done") return null;
+  if (
+    effectiveUpgrade &&
+    isRunning(effectiveUpgrade) &&
+    effectiveUpgrade.state !== "done"
+  )
+    return null;
   if (!recovery.ready && failure !== null && upgradeKnown)
     return <RecoveryScreen reason={failure} onRetry={retryOpen} />;
   // The legacy-draft review is workspace-level and lasting, so it takes the

@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import {
   syncReview,
   type ConflictSummary,
   type Notice,
@@ -154,9 +158,15 @@ function fromNotice(
  */
 export function useSyncEntries(revision: number): {
   entries: SyncEntry[];
+  loading: boolean;
+  failure: FailureDescription | null;
   reload: () => void;
 } {
-  const [entries, setEntries] = useState<SyncEntry[]>([]);
+  const [state, setState] = useState<{
+    entries: SyncEntry[];
+    settled: boolean;
+    failure: FailureDescription | null;
+  }>({ entries: [], settled: false, failure: null });
   const [tick, setTick] = useState(0);
   const change = useWorkspaceChange();
   const provider = useSyncStatus().status?.provider;
@@ -165,15 +175,23 @@ export function useSyncEntries(revision: number): {
     Promise.all([syncReview.conflicts(), syncReview.notices()]).then(
       ([conflicts, notices]) => {
         if (!active) return;
-        setEntries(
-          [
+        setState({
+          entries: [
             ...conflicts.map(fromConflict),
             ...notices.map((notice) => fromNotice(notice, provider)),
           ].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)),
-        );
+          settled: true,
+          failure: null,
+        });
       },
-      () => {
-        if (active) setEntries([]);
+      (reason: unknown) => {
+        if (!active) return;
+        const failure = describeFailure(reason, "load sync review");
+        setState((prev) => ({
+          entries: prev.entries,
+          settled: true,
+          failure,
+        }));
       },
     );
     return () => {
@@ -181,7 +199,12 @@ export function useSyncEntries(revision: number): {
     };
   }, [change, tick, revision, provider]);
   const reload = useCallback(() => setTick((value) => value + 1), []);
-  return { entries, reload };
+  return {
+    entries: state.entries,
+    loading: !state.settled,
+    failure: state.failure,
+    reload,
+  };
 }
 
 /**

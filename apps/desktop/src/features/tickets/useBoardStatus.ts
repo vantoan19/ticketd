@@ -127,8 +127,20 @@ export function useBoardStatus(workspace: {
     }
     return current;
   }
-  async function saved(reference: string, wrote: boolean, previous?: string) {
+  /**
+   * `previous` is the status this person moved the Ticket from and `target`
+   * the one they asked for. A retried move can be a replay of an earlier write
+   * while someone else has since changed the Ticket: then the saved status is
+   * not this person's move, so it is explained and no Undo is offered.
+   */
+  async function saved(
+    reference: string,
+    wrote: boolean,
+    previous?: string,
+    target?: string,
+  ) {
     const current = await reconcile(reference, wrote);
+    const replaced = target !== undefined && current.status !== target;
     for (;;) {
       const board = latest.current.board;
       const matches = await board.matches(current);
@@ -136,12 +148,17 @@ export function useBoardStatus(workspace: {
       // Undo is a move back, offered unless either side needs a review.
       const undoable =
         previous !== undefined &&
+        !replaced &&
         previous !== current.status &&
         previous !== "Duplicate" &&
         current.status !== "Duplicate";
       setNotice({
         scope: board.key,
-        message: `Moved ${reference} to ${current.status}${matches ? "" : ". It no longer matches the filters"}`,
+        message: `${
+          replaced
+            ? `${reference} is now ${current.status}. Your move to ${target} was already saved`
+            : `Moved ${reference} to ${current.status}`
+        }${matches ? "" : ". It no longer matches the filters"}`,
         ...(undoable && { undo: () => choose(current, previous) }),
       });
       return;
@@ -161,7 +178,7 @@ export function useBoardStatus(workspace: {
         { status: attempt.status, expected_status: attempt.ticket.status },
         attempt.id,
       );
-      await saved(reference, true, attempt.ticket.status);
+      await saved(reference, true, attempt.ticket.status, attempt.status);
       attempts.current.delete(reference);
       return true;
     } catch (reason) {

@@ -705,3 +705,23 @@ test("typing a search keeps the rows in place until the new answer arrives", asy
   );
   expect(screen.getByRole("button", { name: "Notes" })).toBeTruthy();
 });
+
+test("a damaged upload names itself in the library instead of an unconfirmed result", async () => {
+  const id = "65a3bce1-9fda-46ba-8624-d37d2cf26ca4";
+  // The exact error the core returns for a malformed recovery record.
+  const message = `attachment: damaged upload ${id} (its recovery record is not valid: key must be a string at line 1 column 2). Its files were kept; repair or remove the folder named ${id} in the Workspace's attachments folder, then try again`;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "browse_attachments" || command === "search_attachments")
+      throw { code: "damaged_upload", message };
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't load Recent files");
+  expect(alert.textContent).toContain(
+    `A damaged upload (ID ${id}) stopped this. Its files were kept; repair or remove its folder in the Workspace's attachments folder, then try again.`,
+  );
+  expect(alert.textContent).not.toContain("couldn't be confirmed");
+  expect(within(alert).getByRole("button", { name: "Retry" })).toBeTruthy();
+});

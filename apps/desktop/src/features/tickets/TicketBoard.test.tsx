@@ -1374,7 +1374,8 @@ test("a lost response reconciles applied state and a historical replay never rep
     screen.getByRole("button", { name: "Retry status change for T-KQ1" }),
   );
   await settle();
-  expect(screen.getByText("Moved T-KQ1 to In review")).toBeTruthy();
+  expect(screen.getByText(/T-KQ1 is now In review/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   expect(
     within(screen.getByRole("region", { name: "In review column" })).getByRole(
       "button",
@@ -1442,6 +1443,139 @@ test("retrying an uncommitted Board move preserves a newer saved status", async 
     patch: { status: "In progress", expected_status: "In review" },
   });
   expect(writes[2]?.requestId).not.toEqual(writes[0]?.requestId);
+});
+
+/** Board, List and the Open Ticket all show the saved status of T-KQ1. */
+async function expectEverywhere(status: string) {
+  expect(
+    within(screen.getByRole("region", { name: `${status} column` })).getByRole(
+      "button",
+      { name: /T-KQ1.*Ticket 1/ },
+    ),
+  ).toBeTruthy();
+  chooseLayout("List");
+  await settle();
+  expect(
+    document
+      .querySelector('[data-ticket-reference="T-KQ1"]')
+      ?.getAttribute("data-status"),
+  ).toBe(status);
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*Ticket 1/ }));
+  await settle();
+  expect(
+    screen.getByRole("button", { name: `Status: ${status}` }),
+  ).toBeTruthy();
+}
+
+test("a retry of a lost reply that no one else changed succeeds with the original request and stays undoable", async () => {
+  let first = true;
+  writeOverride = async ({ status }) => {
+    saved[0] = ticket(1, status);
+    if (first) {
+      first = false;
+      throw new Error("Response lost");
+    }
+    return [saved[0]];
+  };
+  render(<App />);
+  await settle();
+  await showBoard();
+  await chooseStatus("T-KQ1", "In progress");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry status change for T-KQ1" }),
+  );
+  await settle();
+  const writes = bridge.invoke.mock.calls
+    .filter(([command]) => command === "change_ticket")
+    .map(([, args]) => args);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[0]).toMatchObject({
+    patch: { status: "In progress", expected_status: "Todo" },
+  });
+  expect(screen.getByText("Moved T-KQ1 to In progress")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+});
+
+test("a lost reply followed by an external change keeps In review everywhere and offers no stale Undo", async () => {
+  let first = true;
+  writeOverride = async ({ status }) => {
+    if (first) {
+      first = false;
+      saved[0] = ticket(1, status);
+      throw new Error("Response lost");
+    }
+    return [ticket(1, "In progress")];
+  };
+  render(<App />);
+  await settle();
+  await showBoard();
+  await chooseStatus("T-KQ1", "In progress");
+  expect(screen.getByRole("alert").textContent).toContain(
+    "It is now In progress.",
+  );
+  saved[0] = ticket(1, "In review");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry status change for T-KQ1" }),
+  );
+  await settle();
+  expect(saved[0]?.status).toBe("In review");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(screen.queryByText("Moved T-KQ1 to In review")).toBeNull();
+  expect(
+    screen.getByText(/T-KQ1 is now In review.*already saved/),
+  ).toBeTruthy();
+  // Column counts follow the saved status.
+  const count = (column: string, tickets: number) =>
+    within(
+      screen.getByRole("region", { name: `${column} column` }),
+    ).getByLabelText(`${tickets} matching tickets`);
+  expect(count("Todo", 0)).toBeTruthy();
+  expect(count("In review", 2)).toBeTruthy();
+  await settle(20);
+  // Focus stays on the card's status action, not lost to the page.
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(
+    /^Change status of T-KQ1/,
+  );
+  await expectEverywhere("In review");
+  // The status filter matches the reconciled Ticket: both In review rows, no Todo.
+  await chooseFilter("Status", "In review");
+  await settle();
+  expect(
+    [...document.querySelectorAll("[data-ticket-reference]")].map((row) =>
+      row.getAttribute("data-ticket-reference"),
+    ),
+  ).toEqual(["T-KQ1", "T-KQ2"]);
+});
+
+test("a refused move followed by an external change keeps In review everywhere and offers no stale Undo", async () => {
+  const fallback = bridge.invoke.getMockImplementation()!;
+  let first = true;
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "change_ticket" && args?.reference === "T-KQ1") {
+      if (first) {
+        first = false;
+        throw new Error("Database busy");
+      }
+      if (args.patch?.expected_status !== saved[0]?.status)
+        throw { code: "conflict", message: "T-KQ1 changed" };
+    }
+    return fallback(command, args);
+  });
+  render(<App />);
+  await settle();
+  await showBoard();
+  await chooseStatus("T-KQ1", "In progress");
+  saved[0] = ticket(1, "In review");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Retry status change for T-KQ1" }),
+  );
+  await settle();
+  expect(saved[0]?.status).toBe("In review");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain(
+    "It is now In review.",
+  );
+  await expectEverywhere("In review");
 });
 
 test("a successful status save refreshes sidebar counts immediately", async () => {
@@ -2758,4 +2892,72 @@ test("a Type filter carries the same choices from the list into the board column
       ],
     }),
   });
+});
+
+test("manual scrolling on the Board scroll container cancels an in-flight multi-page column jump", async () => {
+  saved = Array.from({ length: 150 }, (_, index) => ticket(index + 1));
+  const requestedOffsets: number[] = [];
+  let resolvePage1!: (rows: { ticket: Ticket; latest_update: null }[]) => void;
+  const page1Pending = new Promise<{ ticket: Ticket; latest_update: null }[]>(
+    (resolve) => {
+      resolvePage1 = resolve;
+    },
+  );
+
+  const defaultInvoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: { filter?: FindFilter; query?: string }) => {
+      if (command === "search_tickets") {
+        const query = args?.query ?? "";
+        return saved.filter(
+          (item) =>
+            item.reference.includes(query) || item.title.includes(query),
+        );
+      }
+      if (
+        command === "find_tickets_with_updates" &&
+        args?.filter?.status === "Todo"
+      ) {
+        requestedOffsets.push(args.filter.offset);
+        if (args.filter.offset === 50) return page1Pending;
+      }
+      return defaultInvoke(command, args as never);
+    },
+  );
+
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  render(<App />);
+  await settle();
+  expect(requestedOffsets).toEqual([0]);
+
+  await import("@/app/CommandPalette");
+  fireEvent.click(screen.getByRole("button", { name: "Search or jump to…" }));
+  await settle(50);
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "Search tickets and destinations" }),
+    { target: { value: "T-KQ120" } },
+  );
+  await settle(200);
+  fireEvent.click(screen.getByRole("option", { name: /T-KQ120/ }));
+  await settle();
+
+  // The jump is actively paging Todo (page 1 in flight); T-KQ120 is not loaded yet.
+  expect(requestedOffsets).toEqual([0, 50]);
+
+  const todoBody = document.querySelector<HTMLElement>(
+    '[data-board-status="Todo"] .board-column-body',
+  )!;
+  fireEvent.wheel(todoBody, { deltaY: 40 });
+  fireEvent.scroll(todoBody);
+  await settle();
+
+  resolvePage1(
+    saved.slice(50, 100).map((item) => ({ ticket: item, latest_update: null })),
+  );
+  await settle();
+
+  expect(requestedOffsets).toEqual([0, 50]);
 });

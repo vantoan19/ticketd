@@ -297,3 +297,29 @@ it("does not outline while editing", () => {
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect(screen.queryByRole("navigation", { name: /On this page/ })).toBeNull();
 });
+
+it("marks the heading at the reading line after Edit interrupts a jump", () => {
+  renderEditor(<DocumentEditor initial={long} onClose={vi.fn()} />);
+  layout()(0);
+  fireEvent.pointerEnter(outline());
+  fireEvent.click(within(outline()).getByRole("link", { name: /^Rejected/ }));
+  expect(
+    within(outline()).getByRole("link", {
+      name: /^Rejected/,
+      current: "location",
+    }),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Your thought" }), {
+    key: "z",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Done editing" }));
+  fireEvent.pointerEnter(outline());
+  expect(
+    within(outline()).getByRole("link", {
+      name: /^Goals/,
+      current: "location",
+    }),
+  ).toBeTruthy();
+});

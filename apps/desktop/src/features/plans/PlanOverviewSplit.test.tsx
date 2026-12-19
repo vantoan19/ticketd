@@ -218,7 +218,7 @@ function Harness() {
   useEffect(() => {
     handle.workspace = workspace;
   }, [workspace]);
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   return (
     <TicketWorkspaceView
       workspace={workspace}
@@ -419,21 +419,44 @@ test("an archived Plan keeps both panes, its title muted, and a loading Plan sho
 });
 
 test("while the Plan loads the rail shows a skeleton and the column its head", async () => {
-  const base = bridge.invoke.getMockImplementation()!;
-  bridge.invoke.mockImplementation(
-    async (command: string, args?: Record<string, unknown>) => {
-      if (command === "show_plan") return new Promise(() => {});
-      return base(command, args);
-    },
-  );
-  render(
-    <TestReads>
-      <Harness />
-    </TestReads>,
-  );
-  await waitFor(() => expect(handle.workspace?.plans).toHaveLength(1));
-  act(() => handle.workspace!.scope("all", "all", plan.id));
-  act(() => handle.workspace!.setPlanView("overview"));
-  await screen.findByRole("status", { name: "Loading tickets" });
-  expect(screen.getByRole("status", { name: "Loading Plan" })).toBeTruthy();
+  vi.useFakeTimers();
+  try {
+    const base = bridge.invoke.getMockImplementation()!;
+    bridge.invoke.mockImplementation(
+      async (command: string, args?: Record<string, unknown>) => {
+        if (command === "show_plan") return new Promise(() => {});
+        return base(command, args);
+      },
+    );
+    render(
+      <TestReads>
+        <Harness />
+      </TestReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(handle.workspace?.plans).toHaveLength(1);
+    act(() => handle.workspace!.scope("all", "all", plan.id));
+    act(() => handle.workspace!.setPlanView("overview"));
+
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByRole("status", { name: "Loading Plan" })).toBeNull();
+    expect(
+      screen.queryByRole("status", { name: "Loading tickets" }),
+    ).toBeNull();
+
+    act(() => void vi.advanceTimersByTime(1));
+    const planLoading = screen.getByRole("status", { name: "Loading Plan" });
+    expect(
+      screen.getByRole("status", { name: "Loading tickets" }),
+    ).toBeTruthy();
+    expect(
+      [...planLoading.querySelectorAll('[data-slot="skeleton"]')].every((el) =>
+        el.hasAttribute("data-immediate"),
+      ),
+    ).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });

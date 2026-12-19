@@ -52,6 +52,8 @@ import {
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { AgentForm } from "@/features/automations/AgentForm";
 import {
   TRIGGER_ID,
@@ -299,6 +301,12 @@ export function AutomationEditor({
   const agentOpener = useRef<HTMLButtonElement>(null);
   const [creatingAgent, setCreatingAgent] = useState<NewAgentOpening | null>(
     null,
+  );
+  const waitingAgentSettings = useWaitingDelay(
+    agentOpen?.kind === "new" &&
+      !("settings" in agentOpen) &&
+      !("failure" in agentOpen),
+    agentOpen?.kind === "new" ? agentOpen.stepId : null,
   );
   const closeAgent = () =>
     setAgentOpen((current) => (current === agentOpen ? null : current));
@@ -1045,9 +1053,11 @@ export function AutomationEditor({
                 }
               />
             ) : (
-              <p className="p-6" role="status">
-                Loading agent settings…
-              </p>
+              <WaitingGate when={waitingAgentSettings}>
+                <p className="p-6" role="status">
+                  Loading agent settings…
+                </p>
+              </WaitingGate>
             )
           ) : null}
         </SheetContent>

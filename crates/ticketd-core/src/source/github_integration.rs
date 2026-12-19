@@ -149,6 +149,20 @@ pub struct GithubIntegration {
     pub has_tracked_tickets: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GithubSavedRepositories {
+    pub id: &'static str,
+    pub repositories: Vec<GithubRepository>,
+    pub project_sites_without_rules: Vec<GithubProjectSite>,
+    pub has_tracked_tickets: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GithubReadinessSnapshot {
+    pub hosts: Vec<GithubHost>,
+    pub migration_notices: Vec<GithubMigrationNotice>,
+}
+
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
         "CREATE TABLE github_repository_rules (
@@ -605,9 +619,120 @@ fn carry_legacy_observations(
     Ok(())
 }
 
+fn host_names(connection: &Connection) -> Result<Vec<String>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT host FROM github_repository_rules UNION SELECT host FROM github_project_logins
+         UNION SELECT host FROM github_legacy_accounts
+         UNION SELECT substr(repository, 1, instr(repository, '/') - 1) FROM github_ticket_bindings
+         UNION SELECT 'github.com' ORDER BY 1",
+    )?;
+    Ok(statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+fn local_saved_repositories(connection: &Connection) -> Result<GithubSavedRepositories, Error> {
+    let hosts = host_names(connection)?;
+    let repositories = repositories(connection)?;
+    let mut project_sites_without_rules = Vec::new();
+    let mut pins =
+        connection.prepare("SELECT host FROM github_project_logins WHERE project_id = ?1")?;
+    for project in projects::list_projects_on(connection)?
+        .into_iter()
+        .filter(|project| !project.archived)
+    {
+        // A device-local pin can still serve a linked PR after editing the
+        // Project remote. Keep its editor reachable even without a rule.
+        let mut sites = pins
+            .query_map([&project.id], |row| row.get::<_, String>(0))?
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        if let Some((hostname, _)) = project
+            .remote
+            .as_deref()
+            .and_then(|remote| remote.split_once('/'))
+        {
+            let mut matching = hosts
+                .iter()
+                .filter(|host| github::site_host(host) == hostname)
+                .peekable();
+            if matching.peek().is_none() {
+                sites.insert(hostname.into());
+            }
+            sites.extend(matching.cloned());
+        }
+        for host in sites {
+            if repositories.iter().any(|entry| {
+                entry
+                    .project
+                    .as_ref()
+                    .is_some_and(|route| route.id == project.id)
+                    && entry
+                        .rule
+                        .repository
+                        .split_once('/')
+                        .is_some_and(|(site, _)| site == host)
+            }) {
+                continue;
+            }
+            project_sites_without_rules.push(GithubProjectSite {
+                login: project_login(connection, Some(&project.id), &host)?,
+                project: SourceRepositoryProject {
+                    id: project.id.clone(),
+                    name: project.name.clone(),
+                },
+                host,
+            });
+        }
+    }
+    let has_tracked_tickets: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM external_identities i
+         JOIN external_ownership o USING(ticket_id)
+         LEFT JOIN source_connection_removals removed USING(ticket_id)
+         WHERE i.provider = 'github' AND o.authority = 'external' AND removed.ticket_id IS NULL
+           AND (EXISTS (SELECT 1 FROM github_ticket_bindings b WHERE b.ticket_id = i.ticket_id)
+             OR EXISTS (SELECT 1 FROM github_legacy_ticket_bindings b WHERE b.ticket_id = i.ticket_id)))",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(GithubSavedRepositories {
+        id: GITHUB_INTEGRATION,
+        repositories,
+        project_sites_without_rules,
+        has_tracked_tickets,
+    })
+}
+
 impl Workspace {
     pub fn github_repositories(&self) -> Result<Vec<GithubRepository>, Error> {
         self.read(|workspace| repositories(&workspace.connection))
+    }
+
+    /// Reads saved GitHub repositories, project sites, and tracked status from SQLite only.
+    pub fn github_saved_repositories(&self) -> Result<GithubSavedRepositories, Error> {
+        self.read(|workspace| local_saved_repositories(&workspace.connection))
+    }
+
+    /// Checks GitHub CLI readiness for configured hosts and reconciles any legacy rules.
+    pub fn github_readiness_with(
+        &mut self,
+        engine: &Engine,
+        mut readiness: impl FnMut(&str) -> Result<GithubHost, Error>,
+    ) -> Result<GithubReadinessSnapshot, Error> {
+        let names = self.read(|workspace| host_names(&workspace.connection))?;
+        let hosts = names
+            .iter()
+            .map(String::as_str)
+            .map(&mut readiness)
+            .collect::<Result<Vec<_>, _>>()?;
+        let migration_notices = self.reconcile_github_migration(|host, login| {
+            checked_host(engine, host, login)
+                .ok()
+                .map(|(_, account)| account.into())
+        })?;
+        Ok(GithubReadinessSnapshot {
+            hosts,
+            migration_notices,
+        })
     }
 
     pub fn github_integration(&mut self, engine: &Engine) -> Result<GithubIntegration, Error> {
@@ -620,96 +745,15 @@ impl Workspace {
         engine: &Engine,
         readiness: impl FnMut(&str) -> Result<GithubHost, Error>,
     ) -> Result<GithubIntegration, Error> {
-        let mut statement = self.connection.prepare(
-            "SELECT host FROM github_repository_rules UNION SELECT host FROM github_project_logins
-             UNION SELECT host FROM github_legacy_accounts
-             UNION SELECT substr(repository, 1, instr(repository, '/') - 1) FROM github_ticket_bindings
-             UNION SELECT 'github.com' ORDER BY 1",
-        )?;
-        let names = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(statement);
-        let hosts = names
-            .iter()
-            .map(String::as_str)
-            .map(readiness)
-            .collect::<Result<Vec<_>, _>>()?;
-        let migration_notices = self.reconcile_github_migration(|host, login| {
-            checked_host(engine, host, login)
-                .ok()
-                .map(|(_, account)| account.into())
-        })?;
-        let repositories = self.github_repositories()?;
-        let mut project_sites_without_rules = Vec::new();
-        let mut pins = self
-            .connection
-            .prepare("SELECT host FROM github_project_logins WHERE project_id = ?1")?;
-        for project in self
-            .list_projects()?
-            .into_iter()
-            .filter(|project| !project.archived)
-        {
-            // A device-local pin can still serve a linked PR after editing the
-            // Project remote. Keep its editor reachable even without a rule.
-            let mut sites = pins
-                .query_map([&project.id], |row| row.get::<_, String>(0))?
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            if let Some((hostname, _)) = project
-                .remote
-                .as_deref()
-                .and_then(|remote| remote.split_once('/'))
-            {
-                let mut matching = hosts
-                    .iter()
-                    .map(|host| &host.host)
-                    .filter(|host| github::site_host(host) == hostname)
-                    .peekable();
-                if matching.peek().is_none() {
-                    sites.insert(hostname.into());
-                }
-                sites.extend(matching.cloned());
-            }
-            for host in sites {
-                if repositories.iter().any(|entry| {
-                    entry
-                        .project
-                        .as_ref()
-                        .is_some_and(|route| route.id == project.id)
-                        && entry
-                            .rule
-                            .repository
-                            .split_once('/')
-                            .is_some_and(|(site, _)| site == host)
-                }) {
-                    continue;
-                }
-                project_sites_without_rules.push(GithubProjectSite {
-                    login: project_login(&self.connection, Some(&project.id), &host)?,
-                    project: SourceRepositoryProject {
-                        id: project.id.clone(),
-                        name: project.name.clone(),
-                    },
-                    host,
-                });
-            }
-        }
-        let has_tracked_tickets: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM external_identities i
-             JOIN external_ownership o USING(ticket_id)
-             LEFT JOIN source_connection_removals removed USING(ticket_id)
-             WHERE i.provider = 'github' AND o.authority = 'external' AND removed.ticket_id IS NULL
-               AND (EXISTS (SELECT 1 FROM github_ticket_bindings b WHERE b.ticket_id = i.ticket_id)
-                 OR EXISTS (SELECT 1 FROM github_legacy_ticket_bindings b WHERE b.ticket_id = i.ticket_id)))",
-            [], |row| row.get(0),
-        )?;
+        let readiness = self.github_readiness_with(engine, readiness)?;
+        let saved = self.github_saved_repositories()?;
         Ok(GithubIntegration {
-            id: GITHUB_INTEGRATION,
-            hosts,
-            repositories,
-            migration_notices,
-            project_sites_without_rules,
-            has_tracked_tickets,
+            id: saved.id,
+            hosts: readiness.hosts,
+            repositories: saved.repositories,
+            migration_notices: readiness.migration_notices,
+            project_sites_without_rules: saved.project_sites_without_rules,
+            has_tracked_tickets: saved.has_tracked_tickets,
         })
     }
 

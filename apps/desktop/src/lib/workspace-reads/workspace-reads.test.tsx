@@ -598,3 +598,80 @@ describe("a failed read", () => {
     expect(latest[1]!.current).toBe(false);
   });
 });
+
+describe("keepPreviousData", () => {
+  it("keeps the previous arguments' value with status loading and current false until new arguments answer", async () => {
+    const second = deferred<string[]>();
+    const call = vi
+      .fn<(scope: string) => Promise<string[]>>()
+      .mockResolvedValueOnce([])
+      .mockReturnValueOnce(second.promise);
+    const spec = read({ key: "keep-prev-read", call, failure: "load items" });
+    const { result, rerender } = renderHook(
+      ({ scope }: { scope: string | Skip }) =>
+        useRead(spec, scope, { keepPreviousData: true }),
+      {
+        wrapper: wrap(),
+        initialProps: { scope: "empty-list" as string | Skip },
+      },
+    );
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.value).toEqual([]);
+    expect(result.current.current).toBe(true);
+
+    rerender({ scope: "all-list" });
+    await waitFor(() => expect(call).toHaveBeenCalledWith("all-list"));
+    expect(result.current.value).toEqual([]);
+    expect(result.current.status).toBe("loading");
+    expect(result.current.current).toBe(false);
+
+    await act(async () => second.resolve(["T-1"]));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.value).toEqual(["T-1"]);
+    expect(result.current.current).toBe(true);
+  });
+
+  it("drops previous data on failure, does not flash it on Retry, and clears across skip", async () => {
+    const retried = deferred<string>();
+    const fourth = deferred<string>();
+    const call = vi
+      .fn<(scope: string) => Promise<string>>()
+      .mockResolvedValueOnce("first")
+      .mockRejectedValueOnce(new Error("locked"))
+      .mockReturnValueOnce(retried.promise)
+      .mockReturnValueOnce(fourth.promise);
+    const spec = read({ key: "keep-prev-fail", call, failure: "load item" });
+    const { result, rerender } = renderHook(
+      ({ scope }: { scope: string | Skip }) =>
+        useRead(spec, scope, { keepPreviousData: true }),
+      { wrapper: wrap(), initialProps: { scope: "a" as string | Skip } },
+    );
+    await waitFor(() => expect(result.current.value).toBe("first"));
+
+    rerender({ scope: "b" });
+    await waitFor(() => expect(result.current.status).toBe("failed"));
+    expect(result.current.value).toBeUndefined();
+    expect(result.current.failure?.title).toBe("Couldn't load item");
+
+    act(() => {
+      void result.current.retry();
+    });
+    await settle();
+    expect(result.current.status).toBe("failed");
+    expect(result.current.value).toBeUndefined();
+
+    await act(async () => retried.resolve("second"));
+    await waitFor(() => expect(result.current.value).toBe("second"));
+
+    rerender({ scope: skip });
+    expect(result.current.status).toBe("idle");
+    expect(result.current.value).toBeUndefined();
+
+    rerender({ scope: "c" });
+    await waitFor(() => expect(call).toHaveBeenCalledWith("c"));
+    expect(result.current.value).toBeUndefined();
+    expect(result.current.status).toBe("loading");
+    await act(async () => fourth.resolve("third"));
+    await waitFor(() => expect(result.current.value).toBe("third"));
+  });
+});

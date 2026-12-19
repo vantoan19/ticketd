@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -384,4 +385,41 @@ test("hideEmpty keeps read failures visible and Retryable", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(linkedSpy.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
+});
+
+test("Loading Chats waits 300 ms before appearing", async () => {
+  vi.useFakeTimers();
+  try {
+    const client = createMockChatClient({ chats: [] });
+    let finish!: (rows: never[]) => void;
+    vi.spyOn(client, "linkedTo").mockImplementation(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    render(
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <Requests />
+          <LinkedChats
+            ticket={{
+              id: "t1",
+              reference: "T-KQ12",
+              title: "Login rate limits",
+              status: "In progress",
+              trashed: false,
+            }}
+            folder="/work/api"
+          />
+        </ChatProvider>
+      </ChatClientContext>,
+    );
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Loading Chats…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByText("Loading Chats…")).toBeTruthy();
+
+    await act(async () => finish([]));
+    expect(screen.queryByText("Loading Chats…")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -4,6 +4,8 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { StatusLineContext } from "@/components/ui/use-status-line";
 import { useStickyGroupHeadings } from "@/components/ui/use-sticky-group-headings";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { onInboxAction } from "./inbox-commands";
 import { useInboxAction } from "./use-inbox-action";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
@@ -647,10 +649,11 @@ function InboxContent({
       activeVisit.current = null;
     };
   }, [active]);
-  const error = navigationError ?? attention.error;
-  const loading = attention.loading;
-  const openRun = useContext(RunNavigation);
   const sync = useSyncEntries(revision);
+  const error = navigationError ?? attention.error ?? sync.failure;
+  const loading = attention.loading;
+  const waitingInbox = useWaitingDelay(loading && !entries.length && !error);
+  const openRun = useContext(RunNavigation);
   const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const openDocument = useContext(DocumentNavigation);
@@ -1049,7 +1052,11 @@ function InboxContent({
           }
         }}
       >
-        {loading && !entries.length && !error && <InboxRowsSkeleton />}
+        {loading && !entries.length && !error && (
+          <WaitingGate when={waitingInbox}>
+            <InboxRowsSkeleton />
+          </WaitingGate>
+        )}
         {error && (
           <FailureAlert
             size="compact"
@@ -1057,10 +1064,12 @@ function InboxContent({
             onRetry={() => {
               setNavigationError(null);
               reload();
+              sync.reload();
             }}
           />
         )}
         {!loading &&
+          !sync.loading &&
           !error &&
           projection.needsCount === 0 &&
           !unreadConflicts && (

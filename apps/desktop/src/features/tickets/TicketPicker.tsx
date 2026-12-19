@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChoiceList } from "@/components/ui/choice-list";
 import type { Ticket } from "@/lib/api/client";
+import { useWaitingDelay } from "@/lib/waiting";
 import { StatusIcon } from "./StatusIcon";
 import { useTicketSearch } from "./useTicketSearch";
 
@@ -50,6 +51,7 @@ export function TicketPicker({
     onQueryChange?.(next);
   };
   const search = useTicketSearch(query, true, accept);
+  const slowSearch = useWaitingDelay(search.pending);
   const typed = query.trim();
   const results = typed ? search.results : [];
   return (
@@ -77,15 +79,19 @@ export function TicketPicker({
         if (ticket) onPick(ticket);
       }}
       {...(search.error && { notice: search.error })}
-      empty={(text) => (
-        <span role="option" aria-disabled="true" aria-selected="false">
-          {search.pending
-            ? "Searching tickets…"
-            : text
-              ? `No tickets match “${text}”`
-              : "Type part of a title, or a reference such as T-KQ12."}
-        </span>
-      )}
+      empty={
+        search.pending && !slowSearch
+          ? null
+          : (text) => (
+              <span role="option" aria-disabled="true" aria-selected="false">
+                {search.pending
+                  ? "Searching tickets…"
+                  : text
+                    ? `No tickets match “${text}”`
+                    : "Type part of a title, or a reference such as T-KQ12."}
+              </span>
+            )
+      }
     />
   );
 }

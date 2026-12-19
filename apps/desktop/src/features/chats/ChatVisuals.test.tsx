@@ -12,6 +12,7 @@ import {
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import {
   ChatClientContext,
   transcriptItemSchema,
@@ -46,6 +47,7 @@ const css = readFileSync(join(__dirname, "chats.css"), "utf8").replace(
 );
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   watching.clear();
 });
@@ -970,6 +972,37 @@ test("suggestions that fail to load say so and try again", async () => {
   client.suggestions = real;
   fireEvent.click(button("Try again"));
   expect(await screen.findByRole("region", { name: "Suggested" })).toBeTruthy();
+});
+
+test("suggestions wait 300 ms before reserving placeholders in one status region and clear immediately", async () => {
+  const client = await show(
+    [{ chat: chatState({ id: "c1", title: "Limiter" }), items: [] }],
+    { suggestions },
+  );
+  const newChat = await screen.findByRole("button", { name: "New Chat" });
+
+  vi.useFakeTimers();
+  const pending = deferred<Suggestion[]>();
+  client.suggestions = () => pending.promise;
+  fireEvent.click(newChat);
+
+  act(() => vi.advanceTimersByTime(299));
+  expect(
+    screen.queryByRole("status", { name: "Loading suggestions" }),
+  ).toBeNull();
+  expect(document.querySelector(".chat-suggestion-skel")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  const status = screen.getByRole("status", { name: "Loading suggestions" });
+  expect(status.querySelectorAll(".chat-suggestion-skel")).toHaveLength(2);
+
+  await act(async () => {
+    pending.resolve(suggestions);
+  });
+  expect(
+    screen.queryByRole("status", { name: "Loading suggestions" }),
+  ).toBeNull();
+  expect(screen.getByRole("region", { name: "Suggested" })).toBeTruthy();
 });
 
 test("New Chat Suggested rows omit relative timestamps and git folders show compact worktree-chip", async () => {

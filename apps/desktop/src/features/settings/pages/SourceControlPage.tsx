@@ -18,20 +18,25 @@ import {
 } from "@/lib/api/github";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { SourceControlTarget } from "@/lib/settings-navigation";
+import { useWaitingDelay } from "@/lib/waiting";
 
 export function SourceControlPage({
   hidden,
   integration,
   failure,
+  readinessFailure = null,
   target,
   onCheck,
+  onRetryLocal,
   onChanged,
 }: {
   hidden: boolean;
   integration: GithubIntegration | null;
   failure: FailureDescription | null;
+  readinessFailure?: FailureDescription | null;
   target: SourceControlTarget | undefined;
   onCheck: () => void;
+  onRetryLocal?: () => void;
   onChanged: () => void;
 }) {
   const hostChecked = useEffectEvent(onCheck);
@@ -57,6 +62,9 @@ export function SourceControlPage({
   const focusHost = hosts.some(
     ({ host }) => host.toLowerCase() === requestedHost,
   );
+  const waiting = useWaitingDelay(
+    !hidden && hosts.length === 0 && !readinessFailure,
+  );
   return (
     <SettingsPage
       {...sectionMeta("source-control")}
@@ -76,7 +84,18 @@ export function SourceControlPage({
           focusTarget
         >
           {failure && (
-            <FailureAlert size="compact" failure={failure} onRetry={onCheck} />
+            <FailureAlert
+              size="compact"
+              failure={failure}
+              onRetry={onRetryLocal ?? onCheck}
+            />
+          )}
+          {readinessFailure && (
+            <FailureAlert
+              size="compact"
+              failure={readinessFailure}
+              onRetry={onCheck}
+            />
           )}
           <SettingsList>
             {hosts.map((host) => (
@@ -92,7 +111,7 @@ export function SourceControlPage({
                 }}
               />
             ))}
-            {!integration && !failure && (
+            {hosts.length === 0 && !readinessFailure && waiting && (
               <p role="status" className="p-4">
                 Checking GitHub CLI sign-in…
               </p>

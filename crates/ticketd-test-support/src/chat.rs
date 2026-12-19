@@ -35,6 +35,10 @@ pub enum SubmitReply {
     Timeout,
     /// The process dies before replying.
     LoseProcess,
+    /// The submit result reports the lost contact, but the loss event itself has not
+    /// been emitted: unlike [`SubmitReply::LoseProcess`], which emits it first. A test
+    /// then chooses when the event arrives, to cover both orders.
+    ReportLossBeforeEvent,
 }
 
 /// A command that passed the local checks and reached the fake harness.
@@ -662,7 +666,9 @@ impl HarnessRuntime for FakeRuntime {
             },
             SubmitReply::Reject(reason) => DispatchOutcome::Rejected { reason },
             SubmitReply::Timeout => DispatchOutcome::Written,
-            SubmitReply::LoseProcess => DispatchOutcome::UnknownAfterLoss,
+            SubmitReply::ReportLossBeforeEvent | SubmitReply::LoseProcess => {
+                DispatchOutcome::UnknownAfterLoss
+            }
         }
     }
 
