@@ -168,6 +168,39 @@ test("the preview of a file that is not downloaded offers Download in place of t
   expect(screen.queryByRole("button", { name: /^Download/ })).toBeNull();
 });
 
+test("a remote File opened by ID retries its metadata before offering Download", async () => {
+  const bridge = vi.mocked(invoke);
+  const serve = bridge.getMockImplementation()!;
+  let attempts = 0;
+  bridge.mockImplementation(async (command, args) => {
+    if (command === "inspect_attachment" && ++attempts === 1)
+      throw new Error("The File record could not be read");
+    return serve(command, args);
+  });
+  render(<AttachmentPreview target={{ id: "a" }} onClose={() => {}} />);
+  const failure = await screen.findByRole("alert", undefined, {
+    timeout: 3000,
+  });
+  expect(failure.textContent).toMatch(/couldn.t load the file/i);
+  expect(screen.queryByRole("button", { name: /^Download/ })).toBeNull();
+  expect(syncReview.download).not.toHaveBeenCalled();
+  expect(bridge).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.anything(),
+  );
+
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Download · 193 B" }),
+  );
+  expect(attempts).toBe(2);
+  expect(syncReview.download).toHaveBeenCalledExactlyOnceWith("a");
+  expect(bridge).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.anything(),
+  );
+});
+
 test("the preview of a file waiting in S3 names S3, not Google Drive", async () => {
   render(
     <SyncStatusContext

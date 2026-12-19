@@ -788,7 +788,7 @@ const workspaceShot = {
 const workspaceShotPreview = {
   attachment: workspaceShot,
   status: "available" as const,
-  media_type: "image/png",
+  media_type: "image/png" as const,
   can_open: true,
   message: null,
   usage: { total: 0, entries: [], legacy_drafts_pending: false },
