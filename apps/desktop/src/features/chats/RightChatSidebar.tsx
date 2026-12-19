@@ -112,6 +112,13 @@ import {
 } from "./chat-file-tabs";
 import { conversationFiles, filterLinkedFiles } from "./files";
 
+/** Design v4 names the folder by its last two path parts: "ticketd-wt/cache-fix". */
+function folderTail(folder: ChatSnapshot["chat"]["folder"]): string {
+  if (folder.managed) return folderLabel(folder);
+  const parts = folder.path.split(/[/\\]/).filter(Boolean);
+  return parts.length > 1 ? parts.slice(-2).join("/") : folderLabel(folder);
+}
+
 function selectedBranch(
   branches: readonly AgentBranch[],
   id: string,
@@ -562,6 +569,11 @@ export function RightChatSidebar({
     plan?.steps.find((step) => step.status === "in_progress") ??
     plan?.steps.find((step) => step.status !== "completed");
   const worker = selected ? selectedBranch(branches, selected) : undefined;
+  // The Plan section above covers a Plan the Chat is running.
+  const contextRecords =
+    plan && hasPlan
+      ? chat.links.filter((record) => record.kind !== "plan")
+      : chat.links;
   const hasContext = !!(
     worker ||
     chat.folder.path ||
@@ -1073,14 +1085,12 @@ export function RightChatSidebar({
                             <span className="rail-row-icon" aria-hidden="true">
                               {chat.folder.missing ? (
                                 <FolderX aria-hidden />
-                              ) : chat.folder.project ? (
-                                <ProjectIcon project={chat.folder.project} />
                               ) : (
                                 <Folder aria-hidden />
                               )}
                             </span>
                             <span className="rail-row-label truncate">
-                              {folderLabel(chat.folder)}
+                              {folderTail(chat.folder)}
                             </span>
                             {/* Design v4: a plain local folder has no note. */}
                             {(copied ||
@@ -1115,9 +1125,7 @@ export function RightChatSidebar({
                         <span className="rail-row-meta">Detached</span>
                       )}
                       {gitStatus?.is_git_repo &&
-                        (gitStatus.ahead > 0 ||
-                          gitStatus.behind > 0 ||
-                          gitStatus.dirty_count > 0) && (
+                        (gitStatus.ahead > 0 || gitStatus.behind > 0) && (
                           <span className="rail-row-meta chat-git-branch-stats">
                             {gitStatus.ahead > 0 && (
                               <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
@@ -1125,23 +1133,18 @@ export function RightChatSidebar({
                             {gitStatus.behind > 0 && (
                               <span className="git-inspect-meta">{`↓${gitStatus.behind}`}</span>
                             )}
-                            {gitStatus.dirty_count > 0 && (
-                              <span className="chat-git-dirty">
-                                {`${gitStatus.dirty_count} changed`}
-                              </span>
-                            )}
                           </span>
                         )}
                     </div>
                   )}
-                  {!!chat.links.length && (
+                  {!!contextRecords.length && (
                     <div
                       ref={contextLinks}
                       role="group"
                       aria-label="Linked records"
                       className="rail-list"
                     >
-                      {chat.links.map((record) => (
+                      {contextRecords.map((record) => (
                         <RailRecordRow
                           key={`${record.kind}:${record.id}`}
                           record={record}

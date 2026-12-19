@@ -1554,6 +1554,11 @@ button.chat-steps:hover .chat-step-command {
   font-variant-numeric: tabular-nums;
 }
 
+/* Design v4: the branch row's ahead count is a plain muted note. */
+[data-chat-rail] .chat-git-ahead {
+  color: var(--muted-foreground);
+}
+
 [data-chat-rail] .rail-diff-add {
   color: var(--icon-positive);
 }
