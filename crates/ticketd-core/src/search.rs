@@ -127,6 +127,7 @@ pub struct TicketMetadata {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TicketRow {
     pub id: String,
+    pub local_number: i64,
     pub reference: String,
     pub title: String,
     pub status: Status,
@@ -136,13 +137,16 @@ pub struct TicketRow {
     pub availability: Option<String>,
     pub updated_at: Option<String>,
     pub tags: Vec<String>,
-    /// The latest Activity, with the start of its brief.
+    /// The latest progress Activity, with a bounded brief.
     pub latest_update: Option<crate::LatestUpdate>,
-    /// Set only while an external source owns the ticket.
+    /// Source labels, ownership and available actions, including retained provenance.
     pub source: Option<SourcePill>,
     pub parent: Option<crate::hierarchy::RelatedTicket>,
     pub duplicate_of: Option<String>,
     pub prerequisites: PrerequisiteCounts,
+    pub first_unresolved: Option<relationships::Prerequisite>,
+    /// An open publication attempt needs to be resolved before another can start.
+    pub publication_pending: bool,
 }
 
 /// A ticket offered to pick up or link: who it is and when it last changed.
@@ -225,7 +229,7 @@ pub(crate) fn suggestion_candidates(
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-/// Who owns an externally owned ticket, as its row names it.
+/// What the row shows about an external source and which actions are available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourcePill {
     pub provider: String,
@@ -236,6 +240,14 @@ pub struct SourcePill {
     /// The provider's short number for the issue, such as "#98".
     pub number: String,
     pub display: String,
+    pub ownership: crate::source::Ownership,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_icon_svg: Option<String>,
+    pub place_label: String,
+    pub unavailable: bool,
+    pub status_choices: Vec<Status>,
+    pub duplicate_target: Option<crate::source::DuplicateTarget>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -509,7 +521,7 @@ impl Workspace {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number FROM tickets t WHERE {trashed} = 0{conditions}",
                 crate::readiness::indicator_sql("t")
             );
             match filter.order {
@@ -541,12 +553,15 @@ impl Workspace {
                         plan_id: row.get(6)?,
                         updated_at: row.get(7)?,
                         availability: row.get(8)?,
+                        local_number: row.get(9)?,
                         tags: Vec::new(),
                         latest_update: None,
                         source: None,
                         parent: None,
                         duplicate_of: None,
                         prerequisites: PrerequisiteCounts::default(),
+                        first_unresolved: None,
+                        publication_pending: false,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -736,5 +751,68 @@ impl Workspace {
             crate::hydrate::hydrate(connection, &mut tickets)?;
             Ok(tickets)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document_links::query_plan_tests::inspect_query_plans;
+
+    #[test]
+    fn fifty_list_rows_keep_progress_and_use_bounded_reads_and_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("rows.sqlite3")).unwrap();
+        let filter = TicketFilter::default();
+        for index in 0..50 {
+            let ticket = workspace.create_ticket(&format!("Ticket {index}")).unwrap();
+            workspace
+                .add_activity(&ticket.reference, "Saved a result", Some("codex"))
+                .unwrap();
+        }
+        for bytes in [0, 8 * 1024, 32 * 1024] {
+            let body = "Body of a ticket. ".repeat(bytes / 18) + &"x".repeat(bytes % 18);
+            if bytes > 0 {
+                for ticket in workspace.find_tickets(&filter).unwrap() {
+                    workspace
+                        .change_ticket(
+                            &ticket.reference,
+                            crate::TicketPatch {
+                                body: Some(body.clone()),
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                }
+            }
+            let (full, full_trace) =
+                inspect_query_plans(&workspace, |w| w.find_tickets_with_updates(&filter)).unwrap();
+            let (rows, rows_trace) =
+                inspect_query_plans(&workspace, |w| w.find_ticket_rows(&filter)).unwrap();
+            assert_eq!(full.len(), 50);
+            assert_eq!(rows.len(), 50);
+            for (full, row) in full.iter().zip(&rows) {
+                assert_eq!(row.reference, full.ticket.reference);
+                assert_eq!(row.latest_update, full.latest_update);
+            }
+            assert!(full_trace.statement_count() >= 50);
+            assert!(rows_trace.statement_count() < 10);
+
+            let full_bytes = serde_json::to_vec(&full).unwrap().len();
+            let row_bytes = serde_json::to_vec(&rows).unwrap().len();
+            #[allow(clippy::print_stdout)]
+            {
+                println!(
+                    "{bytes} description bytes: {full_bytes} -> {row_bytes} encoded bytes, {} -> {} SELECT statements",
+                    full_trace.statement_count(),
+                    rows_trace.statement_count(),
+                );
+            }
+            if bytes > 0 {
+                assert!(row_bytes * 5 <= full_bytes);
+            }
+            let opened = workspace.show_ticket(&rows[0].reference).unwrap();
+            assert_eq!(opened.body, body);
+        }
     }
 }

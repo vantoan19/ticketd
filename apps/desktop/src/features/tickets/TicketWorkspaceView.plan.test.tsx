@@ -26,7 +26,11 @@ import { useTicketWorkspace } from "./useTicketWorkspace";
 // (to the narrow layout) or is left and shown again.
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/core", async () => ({
+  invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
+    bridge.invoke,
+  ),
+}));
 
 const plan = { id: "P-1", name: "Launch", archived: false, purpose: "" };
 const ticket = {

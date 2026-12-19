@@ -22,8 +22,17 @@ import { TicketListPane } from "./TicketListPane";
 import { useBulkEdit } from "./useBulkEdit";
 import { useTicketWorkspace } from "./useTicketWorkspace";
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: bridge.invoke }));
+const bridge = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  directRows: false,
+}));
+vi.mock("@tauri-apps/api/core", async () => ({
+  invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
+    bridge.invoke,
+    () => bridge.directRows,
+  ),
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: bridge.listen }));
 
 beforeEach(() => {
@@ -54,6 +63,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   bridge.invoke.mockReset();
+  bridge.directRows = false;
   bridge.listen.mockReset();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   expect(unknownCommands.splice(0)).toEqual([]);
@@ -174,12 +184,12 @@ test("Projects and Plans stay unknown on initial failure, never show No projects
 
 test("a ticket list read slower than 5 seconds completes and displays its tickets instead of timing out", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const slowList = deferred<{ ticket: unknown; latest_update: null }[]>();
+  bridge.directRows = true;
+  const slowList = deferred<unknown[]>();
   const ticket = {
     id: "t-1",
     reference: "T-KQ1",
     title: "Slow ticket",
-    body: "",
     status: "Todo",
     trashed: false,
     tags: [],
@@ -187,11 +197,16 @@ test("a ticket list read slower than 5 seconds completes and displays its ticket
     plan_id: null,
     availability: "Ready",
     parent: null,
-    children: [],
-    prerequisites: [],
+    latest_update: null,
+    local_number: 1,
+    source: null,
+    duplicate_of: null,
+    prerequisites: { total: 0, unresolved: 0 },
+    publication_pending: false,
+    first_unresolved: null,
   };
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
-    if (command === "find_tickets_with_updates") return slowList.promise;
+    if (command === "find_ticket_rows") return slowList.promise;
     if (command === "count_tickets")
       return {
         total: 1,
@@ -236,7 +251,7 @@ test("a ticket list read slower than 5 seconds completes and displays its ticket
   expect(screen.getByLabelText("failure").textContent).toBe("none");
 
   await act(async () => {
-    slowList.resolve([{ ticket, latest_update: null }]);
+    slowList.resolve([ticket]);
   });
   expect(screen.getByText("Slow ticket")).toBeTruthy();
   expect(screen.getByLabelText("loading").textContent).toBe("false");

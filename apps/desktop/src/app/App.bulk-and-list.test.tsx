@@ -2276,6 +2276,10 @@ test("the ticket detail bounds one document scroller and keeps properties in the
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  expect(bridge.invoke).not.toHaveBeenCalledWith(
+    "show_ticket",
+    expect.objectContaining({ reference: ticket.reference }),
+  );
   fireEvent.click(screen.getByRole("button", { name: /First/ }));
   const panel =
     container.querySelector<HTMLElement>(".ticket-detail")!.parentElement!;
@@ -2290,6 +2294,10 @@ test("the ticket detail bounds one document scroller and keeps properties in the
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "show_ticket",
+    expect.objectContaining({ reference: ticket.reference }),
+  );
   const content = bounded[0]!.querySelector<HTMLElement>(".detail-content")!;
   const reading = content.querySelector<HTMLElement>(
     ":scope > .detail-document",

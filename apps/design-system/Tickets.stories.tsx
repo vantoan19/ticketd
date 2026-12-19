@@ -1,3 +1,4 @@
+import { compactFixture } from "@/test/ticket-row-fixtures";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { useEffect, useLayoutEffect } from "react";
@@ -53,7 +54,9 @@ function installTicketFixture(longDescription: boolean) {
       return tickets.find((ticket) => ticket.reference === reference);
     if (
       filter &&
-      (command === "find_tickets_with_updates" || command === "count_tickets")
+      (command === "find_tickets_with_updates" ||
+        command === "find_ticket_rows" ||
+        command === "count_tickets")
     ) {
       const matches = tickets.filter(
         (ticket) =>
@@ -74,6 +77,8 @@ function installTicketFixture(longDescription: boolean) {
           duplicate: 0,
         };
       }
+      if (command === "find_ticket_rows")
+        return matches.map((ticket) => compactFixture(ticket));
       return projection
         ? { items: matches, omitted: false }
         : matches.map((ticket) => ({ ticket, latest_update: null }));

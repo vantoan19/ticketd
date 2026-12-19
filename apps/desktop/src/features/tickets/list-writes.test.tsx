@@ -26,7 +26,11 @@ import { useOpenTicket } from "./open-ticket";
 import { useTicketWorkspace } from "./useTicketWorkspace";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/core", async () => ({
+  invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
+    bridge.invoke,
+  ),
+}));
 
 beforeEach(() => {
   vi.stubGlobal(

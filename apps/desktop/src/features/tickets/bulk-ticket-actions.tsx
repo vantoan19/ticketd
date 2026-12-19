@@ -15,7 +15,7 @@ import {
   client,
   type BulkChange,
   type Project,
-  type Ticket,
+  type BrowseTicket,
 } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
@@ -32,14 +32,14 @@ import {
 } from "./ticket-actions-support";
 import type { BulkEdit } from "./useBulkEdit";
 
-type Detail = Pick<Ticket, "status" | "project_id" | "plan_id" | "tags">;
+type Detail = Pick<BrowseTicket, "status" | "project_id" | "plan_id" | "tags">;
 
 /**
  * What each selected ticket has now, by reference: the listed copy at once,
  * and a read of any selected ticket the list does not hold (another page, or
  * filtered out), so a count such as "2 of 3" covers the whole selection.
  */
-function useSelectionDetails(selection: string[], listed: Ticket[]) {
+function useSelectionDetails(selection: string[], listed: BrowseTicket[]) {
   const [read, setRead] = useState<Record<string, Detail>>({});
   const known = new Map(listed.map((ticket) => [ticket.reference, ticket]));
   const missing = selection.filter((reference) => !known.has(reference));
@@ -73,7 +73,7 @@ function useSelectionDetails(selection: string[], listed: Ticket[]) {
 export type BulkActionsProps = {
   bulk: BulkEdit;
   /** The tickets the list shows, which stand in for a read of the selection. */
-  listed: Ticket[];
+  listed: BrowseTicket[];
   projects: Project[];
   plans: PlanChoice[];
   /** "All tags…" opens the add-tag dialog, which the host draws. */

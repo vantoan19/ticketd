@@ -1,5 +1,5 @@
 import { externalDuplicateTarget } from "./ticket-source";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket } from "@/lib/api/client";
 
 export type RowScope = {
   /** Show the Plan when the view spans several Plans. */
@@ -16,17 +16,25 @@ export type Readiness =
   | { kind: "status"; status: string };
 
 /** Ready and Blocked apply only to Todo; every other status shows its word. */
-export function readiness(ticket: Ticket): Readiness {
+export function readiness(ticket: BrowseTicket): Readiness {
   if (ticket.status !== "Todo" || !ticket.availability)
     return { kind: "status", status: ticket.status };
   if (ticket.availability === "Ready") return { kind: "ready" };
-  const open = ticket.prerequisites.filter((item) => item.unresolved);
-  const [first] = open;
+  let first: { reference: string; trashed: boolean } | null | undefined;
+  let count: number;
+  if ("body" in ticket) {
+    const blockers = ticket.prerequisites.filter((item) => item.unresolved);
+    first = blockers[0];
+    count = blockers.length;
+  } else {
+    first = ticket.first_unresolved;
+    count = ticket.prerequisites.unresolved;
+  }
   if (!first) return { kind: "status", status: ticket.status };
   return {
     kind: "blocked",
     by: first.reference,
-    more: open.length - 1,
+    more: count - 1,
     ...(first.trashed ? { trashed: true } : {}),
   };
 }
@@ -37,11 +45,15 @@ export function readinessLabel(value: Readiness) {
   return `Blocked by ${value.by}${value.trashed ? " (in Trash)" : ""}${value.more > 0 ? ` and ${value.more} more` : ""}`;
 }
 
-export function readyForReview(ticket: Ticket): boolean {
-  const agent = ticket.progress_summary?.editing_agent;
+export function readyForReview(ticket: BrowseTicket): boolean {
+  const agent = progressSummary(ticket)?.editing_agent;
   return (
     ticket.status === "In review" && Boolean(agent) && agent !== "local-person"
   );
+}
+
+export function progressSummary(ticket: BrowseTicket) {
+  return "body" in ticket ? ticket.progress_summary : ticket.latest_update;
 }
 
 /** Visible form: the count comes right after the first blocker so truncation cannot hide it. */
@@ -55,7 +67,7 @@ export type RowContextKind = "duplicate" | "subticket" | "plan" | "project";
 
 /** At most one context item: duplicate, parent, Plan, then project. */
 export function rowContextItem(
-  ticket: Ticket,
+  ticket: BrowseTicket,
   scope: RowScope,
   includeDuplicate = true,
 ): { kind: RowContextKind; label: string } | null {
