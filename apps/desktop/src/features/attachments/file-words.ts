@@ -3,7 +3,7 @@ import type {
   AttachmentBrowseType,
   AttachmentFamily,
   AttachmentHome,
-  AttachmentUsage,
+  AttachmentProtectionSummary,
 } from "@/lib/api/attachments";
 import { formatSize } from "./format-size";
 
@@ -126,7 +126,7 @@ export function fileHomeLabel(home: AttachmentHome | null): string | null {
  * "Used in 2", or "Kept for recovery" while older recovery drafts may still
  * hold it.
  */
-export function usageWord(usage: AttachmentUsage) {
+export function usageWord(usage: AttachmentProtectionSummary) {
   return usageCountWord(usage.protections.length, usage.legacy_drafts_pending);
 }
 
