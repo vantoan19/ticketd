@@ -4034,11 +4034,19 @@ async fn an_unconfirmed_steer_and_its_notice_are_one_journal_batch() {
             settle().await;
             f.fake.lose_process().await;
         }
-        settle().await;
-        let uncertain: Vec<_> = journal_batches(&f)
-            .into_iter()
-            .filter(|batch| batch.contains("\"submission_uncertain\""))
-            .collect();
+        let mut uncertain = Vec::new();
+        for _ in 0..50 {
+            settle().await;
+            // The journal is written on another thread, in real time.
+            std::thread::sleep(Duration::from_millis(20));
+            uncertain = journal_batches(&f)
+                .into_iter()
+                .filter(|batch| batch.contains("\"submission_uncertain\""))
+                .collect();
+            if !uncertain.is_empty() {
+                break;
+            }
+        }
         assert_eq!(uncertain.len(), 1, "one batch for the unconfirmed steer");
         assert!(
             uncertain[0].contains("\"observation\":\"notice\"")

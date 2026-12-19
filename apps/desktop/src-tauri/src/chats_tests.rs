@@ -9426,7 +9426,11 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
         "the follow-up waits in the queue exactly once"
     );
     let follow_up = queued.iter().find(|m| m.text == "Follow-up").unwrap();
-    assert_eq!(follow_up.attachments.len(), 1, "with exactly one copy of its file");
+    assert_eq!(
+        follow_up.attachments.len(),
+        1,
+        "with exactly one copy of its file"
+    );
     assert_eq!(follow_up.attachments[0].name, "notes.txt");
     let bytes = f
         .core()

@@ -2372,9 +2372,12 @@ for (const layout of ["inline", "maximized"] as const) {
     }
 
     test("a draft with a file sent while the turn is starting queues once with the file", async () => {
-      const { box, queue, send, target } = await openComposer(layout, (demo) => {
-        demo.items = [...(demo.items ?? []), sendingMessage()];
-      });
+      const { box, queue, send, target } = await openComposer(
+        layout,
+        (demo) => {
+          demo.items = [...(demo.items ?? []), sendingMessage()];
+        },
+      );
       const file = new File(["notes"], "notes.txt", { type: "text/plain" });
       fireEvent.paste(box, { clipboardData: { files: [file] } });
       await target.findByRole("button", { name: "Remove notes.txt" });
