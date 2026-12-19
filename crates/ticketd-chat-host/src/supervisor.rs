@@ -4086,10 +4086,11 @@ impl Supervisor {
             return;
         }
         // Only a written steer with no answer stays open; every other outcome settles it.
-        // A lost-contact result is settled below, where it can name the steer.
-        if !(current && matches!(outcome, DispatchOutcome::Written))
-            && !matches!(outcome, DispatchOutcome::UnknownAfterLoss)
-        {
+        // A lost-contact result is the exception: it is settled below, where it can name
+        // the steer, so the entry must still be there when it gets there.
+        let stays_open = (current && matches!(outcome, DispatchOutcome::Written))
+            || matches!(outcome, DispatchOutcome::UnknownAfterLoss);
+        if !stays_open {
             self.steers.remove(&attempt_id);
         }
         match outcome {
@@ -4163,8 +4164,10 @@ impl Supervisor {
                     }]);
                 } else if self.steers.contains_key(&attempt_id) {
                     // One outcome and one notice for this steer, whichever loss signal
-                    // came first. A steer already settled (by the loss event, a receipt
-                    // or a stop) is not settled again.
+                    // came first. While a Turn is active every dispatch that does not
+                    // start one has a `steers` entry; no entry means the loss event, a
+                    // receipt or a stop already settled it, so it is not settled again
+                    // and there is deliberately no `else`.
                     self.settle_unconfirmed_steers(
                         "contact with the harness was lost",
                         Some(&attempt_id),
@@ -4231,15 +4234,22 @@ impl Supervisor {
                 continue;
             };
             let detail = format!("{cause} before the harness confirmed this steer");
-            self.record(vec![ChatObservation::SubmissionUncertain {
-                attempt_id,
-                detail: Some(detail),
-            }]);
             let words = notice_excerpt(&steer.text);
-            self.notice(format!(
-                "The steer \"{words}\" may not have reached the harness when {cause}. It was \
-                 not sent again; send it again if you still want it."
-            ));
+            // The outcome and the notice naming it are one journal entry.
+            self.record(vec![
+                ChatObservation::SubmissionUncertain {
+                    attempt_id,
+                    detail: Some(detail),
+                },
+                ChatObservation::Notice {
+                    notice_id: Uuid::new_v4().to_string(),
+                    text: format!(
+                        "The steer \"{words}\" may not have reached the harness when {cause}. \
+                         It was not sent again; send it again if you still want it."
+                    ),
+                    from_harness: false,
+                },
+            ]);
         }
     }
 
