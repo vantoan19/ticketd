@@ -7,7 +7,7 @@ use super::{
     MAX_CONNECTIONS_PER_ORIGIN, PreviewHost, PreviewSession, authorize_attachment,
     connection_permit,
 };
-use ticketd_core::Workspace;
+use ticketd_core::{AttachmentHtmlBundle, Workspace};
 
 const FIRST: &[u8] = b"\xEF\xBB\xBF<!-- header -->\n<!DOCTYPE html><main>First report</main>";
 const SECOND: &[u8] = b"<!doctype html><main>Second report</main>";
@@ -36,8 +36,10 @@ async fn external_links_require_a_live_preview() {
         .open(
             || {
                 Ok((
-                    "index.html".into(),
-                    Vec::new(),
+                    AttachmentHtmlBundle {
+                        default_entry: "index.html".into(),
+                        pages: Vec::new(),
+                    },
                     std::sync::Arc::new(|_| {
                         unreachable!("link authorization does not read attachments")
                     }),
@@ -620,7 +622,12 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
     use std::sync::{Arc, Mutex};
     use tokio::sync::oneshot;
 
-    for change in ["quarantine", "quarantine and restore", "Workspace switch"] {
+    for change in [
+        "quarantine",
+        "quarantine and restore",
+        "merge and undo",
+        "Workspace switch",
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&db).unwrap();
@@ -656,7 +663,7 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
         let session = host
             .open(
                 move || {
-                    let (entry, pages, read) = authorize_attachment(
+                    let (manifest, read) = authorize_attachment(
                         move || Workspace::open(open_db.lock().unwrap().as_path()).map(Box::new),
                         &identity,
                         &file_id,
@@ -675,7 +682,7 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
                         }
                         Ok(payload)
                     });
-                    Ok((entry, pages, held))
+                    Ok((manifest, held))
                 },
                 "tauri://localhost".into(),
             )
@@ -690,6 +697,14 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
             let replaced = dir.path().join("replacement.sqlite3");
             drop(Workspace::open(&replaced).unwrap());
             *active_db.lock().unwrap() = replaced;
+        } else if change == "merge and undo" {
+            let target = workspace
+                .import_attachment_bytes("target", "target.txt", b"target", |_, _| true)
+                .unwrap();
+            let merge = workspace
+                .merge_attachment(&file.id, &target.id, None)
+                .unwrap();
+            workspace.undo_attachment_merge(&merge).unwrap();
         } else {
             workspace.quarantine_attachment(&file.id).unwrap();
             if change == "quarantine and restore" {
@@ -707,7 +722,7 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
 }
 
 #[tokio::test]
-async fn a_damaged_zip_marker_store_leaves_unrelated_cleanup_usable() {
+async fn a_damaged_zip_marker_store_leaves_file_recovery_usable() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&db).unwrap();
@@ -753,11 +768,18 @@ async fn a_damaged_zip_marker_store_leaves_unrelated_cleanup_usable() {
             .quarantined
     );
     assert!(!workspace.restore_attachment(&note.id).unwrap().quarantined);
-    let (headers, payload) = fetch(&old, "GET", &asset(&old), "").await;
-    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
-    assert!(payload.is_empty());
-    assert!(workspace.quarantine_attachment(&bundle.id).is_err());
-    assert!(!workspace.attachment(&bundle.id).unwrap().quarantined);
+    assert!(
+        workspace
+            .quarantine_attachment(&bundle.id)
+            .unwrap()
+            .quarantined
+    );
+    assert!(
+        !workspace
+            .restore_attachment(&bundle.id)
+            .unwrap()
+            .quarantined
+    );
 
     std::fs::remove_file(&store).unwrap();
     std::fs::rename(saved_store, &store).unwrap();

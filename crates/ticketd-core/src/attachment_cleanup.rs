@@ -157,6 +157,7 @@ impl Workspace {
                         .into(),
                 ));
                 }
+                authorization::revoke(tx, id, true)?;
                 tx.execute(
                     "UPDATE attachments SET purge_state='pending' WHERE id=?1",
                     [id],
@@ -165,7 +166,6 @@ impl Workspace {
             Ok(file)
         })?;
         if file.purge_state == AttachmentPurgeState::Purged {
-            let _ = authorization::revoke(&self.connection, id);
             return Ok(file);
         }
 
@@ -176,9 +176,6 @@ impl Workspace {
             tx.execute("UPDATE attachments SET purge_state='purged' WHERE id=?1", [id])?;
             attachments::read_attachment(tx, id)
         }).map_err(|error: Error| Error::Attachment(format!("Permanent purge is pending: bytes were removed but completion was not recorded: {error}. Retry explicit purge for '{id}' to confirm completion.")))?;
-        // Purged state already rejects every preview. Remove its local marker
-        // without making a completed purge depend on cache cleanup.
-        let _ = authorization::revoke(&self.connection, id);
         Ok(purged)
     }
 
@@ -377,14 +374,14 @@ fn move_bytes(tx: &Connection, file: &Attachment, quarantine: bool) -> Result<()
             .map_err(|error| Error::Attachment(error.message))?;
     }
     if source == destination {
-        return authorization::revoke_for_move(tx, file);
+        return authorization::revoke(tx, &file.id, true);
     }
     if destination.try_exists()? {
         return Err(Error::Attachment("Both retained byte locations exist; preserve both files and review storage before retrying.".into()));
     }
     // A later restore can put these exact bytes back at the same path. Revoke
     // before the move, even if a subsequent sync or commit needs recovery.
-    authorization::revoke_for_move(tx, file)?;
+    authorization::revoke(tx, &file.id, true)?;
     fs::rename(&source, &destination)?;
     crate::backup_archive::sync_directory(parent)?;
     if let Some(parent) = source.parent() {

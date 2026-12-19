@@ -1,27 +1,44 @@
 use std::{
-    fs::{self, File},
-    io::{ErrorKind, Read, Write},
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
+use fs2::FileExt;
 use rusqlite::Connection;
 use uuid::Uuid;
 
-use crate::{Attachment, Error, attachments::attachment_directory};
+use crate::{Error, attachments::attachment_directory};
 
-use super::{is_zip_name, reject_link};
+use super::reject_link;
 
-/// The marker is local to the Workspace and outside the directory scanned for
-/// uploads and backups. There is one marker per File that has opened a ZIP.
-fn marker_path(connection: &Connection, id: &str) -> Result<PathBuf, Error> {
-    let id = Uuid::parse_str(id).map_err(|_| Error::Attachment("Invalid File ID.".into()))?;
-    Ok(marker_directory(attachment_directory(connection)?).join(id.to_string()))
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Generation {
+    workspace: Uuid,
+    target: Uuid,
 }
 
-fn marker_directory(attachment_root: PathBuf) -> PathBuf {
-    let mut directory = attachment_root.into_os_string();
-    directory.push(".preview-revocations");
-    PathBuf::from(directory)
+fn sibling(root: PathBuf, suffix: &str) -> PathBuf {
+    let mut path = root.into_os_string();
+    path.push(suffix);
+    PathBuf::from(path)
+}
+
+fn marker_path(connection: &Connection, id: &str, kept: bool) -> Result<PathBuf, Error> {
+    let id = Uuid::parse_str(id).map_err(|_| Error::Attachment("Invalid File ID.".into()))?;
+    let directory = sibling(attachment_directory(connection)?, ".preview-revocations");
+    Ok(directory.join(if kept {
+        format!("{id}.kept")
+    } else {
+        id.to_string()
+    }))
+}
+
+fn gate_path(connection: &Connection) -> Result<PathBuf, Error> {
+    Ok(sibling(
+        attachment_directory(connection)?,
+        ".preview-delivery",
+    ))
 }
 
 fn checked_metadata(path: &Path) -> Result<Option<fs::Metadata>, Error> {
@@ -39,83 +56,170 @@ fn checked_directory(path: &Path) -> Result<bool, Error> {
     match checked_metadata(path)? {
         Some(metadata) if metadata.is_dir() => Ok(true),
         Some(_) => Err(Error::Attachment(
-            "Invalid HTML preview authorization directory.".into(),
+            "The HTML preview authorization directory is damaged. Repair it and reopen the preview."
+                .into(),
         )),
         None => Ok(false),
     }
 }
 
-fn existing_marker(connection: &Connection, id: &str) -> Result<Option<PathBuf>, Error> {
-    let marker = marker_path(connection, id)?;
-    let directory = marker
+fn directory(marker: &Path) -> Result<&Path, Error> {
+    marker
         .parent()
-        .ok_or_else(|| Error::Attachment("Invalid preview storage.".into()))?;
-    Ok((checked_directory(directory)? && checked_metadata(&marker)?.is_some()).then_some(marker))
+        .ok_or_else(|| Error::Attachment("Invalid preview storage.".into()))
 }
 
-pub(super) fn current(connection: &Connection, id: &str) -> Result<Option<Uuid>, Error> {
-    let Some(marker) = existing_marker(connection, id)? else {
-        return Ok(None);
-    };
-    let mut file = File::open(marker)?;
+fn read_token(mut file: &File) -> Result<Uuid, Error> {
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.len() != 16 {
         return Err(Error::Attachment(
-            "Invalid HTML preview authorization record.".into(),
+            "The HTML preview authorization record is damaged. Repair it and reopen the preview."
+                .into(),
         ));
     }
     let mut bytes = [0; 16];
+    file.rewind()?;
     file.read_exact(&mut bytes)?;
-    Ok(Some(Uuid::from_bytes(bytes)))
+    Ok(Uuid::from_bytes(bytes))
 }
 
-/// The caller holds the SQLite writer lock, as does the File's revocation path.
-pub(super) fn acquire(connection: &Connection, id: &str) -> Result<Uuid, Error> {
-    if let Some(generation) = current(connection, id)? {
-        return Ok(generation);
+fn write_token(mut file: &File) -> Result<Uuid, Error> {
+    let token = Uuid::new_v4();
+    file.rewind()?;
+    file.write_all(token.as_bytes())?;
+    file.set_len(16)?;
+    Ok(token)
+}
+
+fn open_gate(connection: &Connection, create: bool) -> Result<Option<File>, Error> {
+    let path = gate_path(connection)?;
+    match checked_metadata(&path)? {
+        Some(metadata) if metadata.is_file() => {
+            Ok(Some(OpenOptions::new().read(true).write(true).open(path)?))
+        }
+        Some(_) => Err(Error::Attachment(
+            "The HTML preview delivery lock is damaged. Repair it and reopen the preview.".into(),
+        )),
+        None if !create => Ok(None),
+        None => {
+            let gate = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(path)?;
+            write_token(&gate)?;
+            gate.sync_all()?;
+            Ok(Some(gate))
+        }
     }
-    let marker = marker_path(connection, id)?;
-    let directory = marker
-        .parent()
-        .ok_or_else(|| Error::Attachment("Invalid preview storage.".into()))?;
-    if !checked_directory(directory)? {
+}
+
+/// Both lifecycle writes and delivery enter under SQLite's writer lock. Delivery
+/// takes the shared gate before dropping SQLite, so a lifecycle transaction can
+/// drain the current nonblocking send and then change the target.
+pub(super) fn delivery_lock(connection: &Connection) -> Result<Option<File>, Error> {
+    let Some(gate) = open_gate(connection, false)? else {
+        return Ok(None);
+    };
+    FileExt::lock_shared(&gate)?;
+    Ok(Some(gate))
+}
+
+fn current_marker(marker: &Path) -> Result<Option<Uuid>, Error> {
+    if !checked_directory(directory(marker)?)? {
+        return Ok(None);
+    }
+    match checked_metadata(marker)? {
+        Some(metadata) if metadata.is_file() => Ok(Some(read_token(&File::open(marker)?)?)),
+        Some(_) => Err(Error::Attachment(
+            "The HTML preview authorization record is damaged. Repair it and reopen the preview."
+                .into(),
+        )),
+        None => Ok(None),
+    }
+}
+
+pub(super) fn current(
+    connection: &Connection,
+    gate: &File,
+    id: &str,
+    kept: bool,
+) -> Result<Option<Generation>, Error> {
+    let workspace = read_token(gate)?;
+    let target = current_marker(&marker_path(connection, id, kept)?)?;
+    Ok(target.map(|target| Generation { workspace, target }))
+}
+
+/// The caller holds SQLite's writer lock. This also serializes gate creation,
+/// and other processes can only hold the gate while finishing a ready send.
+pub(super) fn acquire(connection: &Connection, id: &str, kept: bool) -> Result<Generation, Error> {
+    let gate = open_gate(connection, true)?
+        .ok_or_else(|| Error::Attachment("Missing HTML preview delivery lock.".into()))?;
+    FileExt::lock_exclusive(&gate)?;
+    let workspace = read_token(&gate)?;
+    let marker = marker_path(connection, id, kept)?;
+    let target = if let Some(token) = current_marker(&marker)? {
+        token
+    } else {
+        let directory = directory(&marker)?;
         fs::create_dir_all(directory)?;
         reject_link(directory).map_err(|failure| Error::Attachment(failure.message))?;
-    }
-    let generation = Uuid::new_v4();
-    let mut staging = tempfile::NamedTempFile::new_in(directory)?;
-    staging.write_all(generation.as_bytes())?;
-    staging.persist(marker).map_err(|error| error.error)?;
-    Ok(generation)
+        let token = Uuid::new_v4();
+        let mut staging = tempfile::NamedTempFile::new_in(directory)?;
+        staging.write_all(token.as_bytes())?;
+        staging.persist(marker).map_err(|error| error.error)?;
+        token
+    };
+    Ok(Generation { workspace, target })
 }
 
-pub(crate) fn revoke(connection: &Connection, id: &str) -> Result<(), Error> {
-    if let Some(marker) = existing_marker(connection, id)? {
-        fs::remove_file(marker)?;
+fn remove_marker(marker: &Path) -> Result<(), Error> {
+    if checked_directory(directory(marker)?)? {
+        match fs::remove_file(marker) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(())
 }
 
-/// A damaged marker store is only relevant to Files with a ZIP to revoke.
-pub(crate) fn revoke_for_move(connection: &Connection, file: &Attachment) -> Result<(), Error> {
-    let Err(error) = revoke(connection, &file.id) else {
+/// The caller holds SQLite's writer lock. The separate gate fences socket
+/// delivery, and generation changes remain effective after a later Undo.
+/// If the marker directory is damaged, invalidate every existing preview using
+/// the gate token. File moves and recovery can then proceed without that store.
+pub(crate) fn revoke(connection: &Connection, id: &str, include_kept: bool) -> Result<(), Error> {
+    let Some(gate) = open_gate(connection, false)? else {
         return Ok(());
     };
-    let has_zip = is_zip_name(&file.original_filename)
-        || connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM attachment_revisions
-              WHERE attachment_id = ?1 AND lower(filename) LIKE '%.zip')",
-            [&file.id],
-            |row| row.get::<_, bool>(0),
-        )?;
-    if has_zip { Err(error) } else { Ok(()) }
+    FileExt::lock_exclusive(&gate)?;
+    let result = remove_marker(&marker_path(connection, id, false)?).and_then(|()| {
+        if include_kept {
+            remove_marker(&marker_path(connection, id, true)?)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        write_token(&gate)?;
+        gate.sync_all()?;
+        tracing::warn!(
+            error_kind = error.kind().code(),
+            "html preview marker store unavailable"
+        );
+    }
+    Ok(())
 }
 
-/// The Workspace's replacement generation already revokes outstanding previews.
-/// Under its exclusive restore lock, drop the old device-local markers as well.
+/// A replaced Workspace already has a new generation. Its exclusive Workspace
+/// lock also lets restore remove device-local authorization bookkeeping.
 pub(crate) fn clear_after_restore(workspace: &Path) {
-    let directory = marker_directory(crate::backup_archive::attachment_root(workspace));
-    if matches!(checked_directory(&directory), Ok(true)) {
-        let _ = fs::remove_dir_all(directory);
+    let root = crate::backup_archive::attachment_root(workspace);
+    let markers = sibling(root.clone(), ".preview-revocations");
+    if matches!(checked_directory(&markers), Ok(true)) {
+        let _ = fs::remove_dir_all(markers);
+    }
+    let gate = sibling(root, ".preview-delivery");
+    if matches!(checked_metadata(&gate), Ok(Some(metadata)) if metadata.is_file()) {
+        let _ = fs::remove_file(gate);
     }
 }

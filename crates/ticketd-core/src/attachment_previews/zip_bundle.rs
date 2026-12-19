@@ -99,6 +99,11 @@ fn checked_archive_size(file: &File) -> Result<u64, SnapshotFailure> {
     Ok(size)
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl ZipBundle {
     pub(super) fn checked_entry(file: &File, path: &str) -> Result<AttachmentHtmlEntry, Error> {
         let directory =
@@ -112,10 +117,10 @@ impl ZipBundle {
     }
 
     pub(super) fn inspect(file: &File) -> Result<Self, SnapshotFailure> {
-        Self::inspect_reader(checked_archive_size(file)?, BufReader::new(file))
-    }
-
-    fn inspect_reader(size: u64, reader: impl Read + Seek) -> Result<Self, SnapshotFailure> {
+        #[cfg(test)]
+        INSPECTIONS.with(|count| count.set(count.get() + 1));
+        let size = checked_archive_size(file)?;
+        let reader = BufReader::new(file);
         // Read entries individually so the count is checked before allocating an index.
         let config = Config {
             archive_offset: ArchiveOffset::Known(0),

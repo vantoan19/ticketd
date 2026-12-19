@@ -341,6 +341,7 @@ const previewSchema = lazySchema(() =>
       .optional(),
     /** A UTF-8 report eligible for the interactive HTML viewer. */
     html: z.boolean().optional(),
+    html_bundle_pending: z.boolean().optional(),
     html_bundle: z
       .object({
         default_entry: z.string().min(1),

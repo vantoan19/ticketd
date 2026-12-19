@@ -913,6 +913,11 @@ fn set_current_at(tx: &Connection, snapshot: &Attachment, now: DateTime<Utc>) ->
     {
         retention::record_replacement(tx, &snapshot.id, &displaced.entry.id, at)?;
     }
+    if previous.locator != snapshot.locator
+        && crate::attachment_previews::is_zip_name(&previous.original_filename)
+    {
+        crate::attachment_previews::authorization::revoke(tx, &snapshot.id, false)?;
+    }
     tx.execute(
         "UPDATE attachments SET original_filename = ?2, size_bytes = ?3, locator = ?4 WHERE id = ?1",
         params![snapshot.id, snapshot.original_filename, snapshot.size_bytes, snapshot.locator],

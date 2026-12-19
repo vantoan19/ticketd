@@ -328,7 +328,7 @@ pub async fn attachment_preview(
                 if static_only.unwrap_or(false) {
                     w.attachment_card_preview(&workspace, &id)
                 } else {
-                    w.attachment_preview(&workspace, &id)
+                    w.attachment_viewer_preview(&workspace, &id)
                 }
             })
             .map_err(BridgeFailure::from)
