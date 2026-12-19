@@ -89,7 +89,7 @@ afterEach(() => {
 
 function Harness() {
   const workspace = useTicketWorkspace(vi.fn(), vi.fn());
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   return (
     <TicketWorkspaceView
       workspace={workspace}
