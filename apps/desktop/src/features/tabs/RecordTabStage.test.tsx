@@ -5,7 +5,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { RecordTabStage } from "@/features/tabs/RecordTabStage";
 import type { Project, Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
-import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
@@ -62,24 +61,40 @@ const doneTicket: Ticket = {
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = () => {};
+  window.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
   bridge.invoke.mockImplementation(
     async (command: string, args?: Record<string, unknown>) => {
       switch (command) {
         case "show_ticket":
           return args?.reference === doneTicket.reference ? doneTicket : ticket;
-        case "ticket_context_links":
         case "ticket_attachments":
-        case "ticket_evidence":
-        case "ticket_activities":
+        case "ticket_documents":
+        case "ticket_activity":
+        case "list_progress":
+        case "ticket_runs":
           return [];
-        case "ticket_chats":
-          return { chats: [] };
-        case "ticket_reminder":
-          return null;
+        case "ticket_evidence":
+          return { total: 0, items: [] };
         case "show_plan":
           return {
             plan: { ...plan, spec_document_id: null },
-            members: [ticket, doneTicket],
+            members: [ticket, doneTicket].map((t) => ({
+              id: t.id,
+              reference: t.reference,
+              title: t.title,
+              status: t.status,
+              project_id: t.project_id,
+              availability: "Ready",
+              parent: null,
+              children: [],
+              prerequisites: [],
+              updated_at: t.updated_at,
+              latest_update: null,
+            })),
             documents: [],
             counts: {
               todo: 0,
@@ -95,9 +110,6 @@ beforeEach(() => {
             work_summary: null,
             pull_request: null,
           };
-        case "plan_files":
-        case "plan_activity":
-          return [];
         default:
           return bridgeDefault(command, args);
       }
@@ -114,27 +126,27 @@ describe("RecordTabStage reader bars and narrow layout", () => {
   test("ticket reader bar uses icon-compact controls and mono reference", async () => {
     render(
       <TooltipProvider>
-        <DraftRecoveryProvider>
-          <TickingChanges>
-            <TestReads>
-              <RecordTabStage
-                recordKind="ticket"
-                id={ticket.reference}
-                reference={ticket.reference}
-                title={ticket.title}
-                active
-                projects={[project]}
-                plans={[plan]}
-                onKeepPreview={vi.fn()}
-                onPromoteRecord={vi.fn()}
-              />
-            </TestReads>
-          </TickingChanges>
-        </DraftRecoveryProvider>
+        <TickingChanges>
+          <TestReads>
+            <RecordTabStage
+              recordKind="ticket"
+              id={ticket.reference}
+              reference={ticket.reference}
+              title={ticket.title}
+              active
+              projects={[project]}
+              plans={[plan]}
+              onKeepPreview={vi.fn()}
+              onPromoteRecord={vi.fn()}
+            />
+          </TestReads>
+        </TickingChanges>
       </TooltipProvider>,
     );
 
-    const bar = document.querySelector<HTMLElement>('[data-reader-bar="ticket"]')!;
+    const bar = document.querySelector<HTMLElement>(
+      '[data-reader-bar="ticket"]',
+    )!;
     expect(bar).toBeTruthy();
     expect(bar.querySelector(".reader-bar-ref")?.textContent).toBe("T-UB412");
 
@@ -157,26 +169,26 @@ describe("RecordTabStage reader bars and narrow layout", () => {
   test("plan reader bar shows static Plan label, 15px Layers icon, icon-compact actions, and narrow done summary", async () => {
     render(
       <TooltipProvider>
-        <DraftRecoveryProvider>
-          <TickingChanges>
-            <TestReads>
-              <RecordTabStage
-                recordKind="plan"
-                id={plan.id}
-                title={plan.name}
-                active
-                projects={[project]}
-                plans={[plan]}
-                onKeepPreview={vi.fn()}
-                onPromoteRecord={vi.fn()}
-              />
-            </TestReads>
-          </TickingChanges>
-        </DraftRecoveryProvider>
+        <TickingChanges>
+          <TestReads>
+            <RecordTabStage
+              recordKind="plan"
+              id={plan.id}
+              title={plan.name}
+              active
+              projects={[project]}
+              plans={[plan]}
+              onKeepPreview={vi.fn()}
+              onPromoteRecord={vi.fn()}
+            />
+          </TestReads>
+        </TickingChanges>
       </TooltipProvider>,
     );
 
-    const bar = document.querySelector<HTMLElement>('[data-reader-bar="plan"]')!;
+    const bar = document.querySelector<HTMLElement>(
+      '[data-reader-bar="plan"]',
+    )!;
     expect(bar).toBeTruthy();
     expect(bar.querySelector(".reader-bar-title")?.textContent).toBe("Plan");
     expect(bar.textContent).not.toContain("Account switching");

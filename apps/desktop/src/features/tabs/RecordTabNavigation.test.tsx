@@ -971,9 +971,9 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
       return el as HTMLElement;
     });
 
-    // Narrow Plan tab shows sticky .reader-bar with Plan title + Open ↗.
+    // Narrow Plan tab shows a sticky .reader-bar labelled "Plan" (the name is the H1).
     const planBar = panel.querySelector('[data-reader-bar="plan"]');
-    expect(planBar?.textContent).toContain("Tabs rollout");
+    expect(planBar?.textContent).toContain("Plan");
 
     // Keep the Plan tab so opening a ticket from it opens alongside it.
     const planTab = within(panel).getByRole("tab", { name: /Tabs rollout/i });
