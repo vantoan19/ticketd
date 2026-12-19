@@ -583,8 +583,8 @@ impl Workspace {
     }
 
     /// The Files on the ticket, including its independent link attribution when known.
+    /// Upload recovery cannot create a saved Ticket link.
     pub fn ticket_files(&self, reference: &str) -> Result<Vec<TicketFile>, Error> {
-        self.recover_uploads()?;
         let ticket_id = relationships::id(&self.connection, reference)?;
         let origin = provenance::projection(Kind::Attachment, "a.id", "NULL");
         let link_origin = provenance::projection(Kind::AttachmentLink, "a.id", "t.ticket_id");
