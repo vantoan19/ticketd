@@ -2240,3 +2240,168 @@ fn nested_read_never_locks_or_writes_for_an_unregistered_file() {
     assert_eq!(workspace.attachment_history(&pending).unwrap().len(), 1);
     assert_eq!(registered_count(&path, &pending), (1, 2));
 }
+
+#[test]
+fn saved_ticket_files_return_before_an_unrelated_copy_resumes() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let empty = workspace.create_ticket("Empty Ticket").unwrap();
+    let linked = workspace.create_ticket("Ticket with saved links").unwrap();
+    let first = workspace
+        .import_attachment_bytes("first", "first.txt", b"first", |_, _| true)
+        .unwrap();
+    let second = workspace
+        .import_attachment_bytes("second", "second.txt", b"second", |_, _| true)
+        .unwrap();
+    workspace
+        .set_ticket_attachment(&linked.reference, &second.id, true)
+        .unwrap();
+    workspace
+        .set_ticket_attachment(&linked.reference, &first.id, true)
+        .unwrap();
+    workspace
+        .set_attachment_tag(&first.id, "saved", true)
+        .unwrap();
+
+    let timeout = Duration::from_secs(10);
+    for complete in [false, true] {
+        let mut uploader = Workspace::open(&path).unwrap();
+        let (paused_tx, paused_rx) = mpsc::channel();
+        let (files_tx, files_rx) = mpsc::channel();
+        let result = thread::scope(|scope| {
+            let (resume_tx, resume_rx) = mpsc::channel();
+            let upload = scope.spawn(move || {
+                let upload_bytes = vec![b'x'; 65_537];
+                let mut paused = false;
+                uploader.import_attachment_bytes(
+                    "unrelated",
+                    "unrelated.txt",
+                    &upload_bytes,
+                    |copied, _| {
+                        if copied > 0 && !paused {
+                            paused = true;
+                            paused_tx.send(()).unwrap();
+                            return resume_rx.recv().unwrap_or(false);
+                        }
+                        true
+                    },
+                )
+            });
+            paused_rx
+                .recv_timeout(timeout)
+                .expect("copy reached the barrier");
+            let reader = &mut workspace;
+            let empty_ref = &empty.reference;
+            let linked_ref = &linked.reference;
+            scope.spawn(move || {
+                let _ = files_tx.send((
+                    reader.ticket_files(empty_ref),
+                    reader.ticket_files(linked_ref),
+                ));
+            });
+            let before_resume = files_rx.recv_timeout(timeout);
+            resume_tx.send(complete).unwrap();
+            let uploaded = upload.join().unwrap();
+            let (empty_files, saved_files) =
+                before_resume.expect("saved Ticket files must return before the copy is released");
+            assert!(empty_files.unwrap().is_empty());
+            assert_eq!(
+                saved_files
+                    .unwrap()
+                    .into_iter()
+                    .map(|file| file.attachment)
+                    .collect::<Vec<_>>(),
+                [first.clone(), second.clone()]
+            );
+            uploaded
+        });
+        assert_eq!(
+            workspace.ticket_attachments(&linked.reference).unwrap(),
+            [first.clone(), second.clone()]
+        );
+        assert_eq!(workspace.attachment_tags(&first.id).unwrap(), ["saved"]);
+        if complete {
+            let uploaded = result.unwrap();
+            workspace
+                .set_ticket_attachment(&linked.reference, &uploaded.id, true)
+                .unwrap();
+            assert_eq!(
+                workspace.ticket_attachments(&linked.reference).unwrap(),
+                [first.clone(), second.clone(), uploaded]
+            );
+        } else {
+            assert!(result.unwrap_err().to_string().contains("canceled"));
+        }
+    }
+}
+
+#[test]
+fn ticket_files_leave_interrupted_imports_for_library_and_direct_plan_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Saved links").unwrap();
+    let plan = workspace.create_plan("Saved direct Plan files").unwrap();
+    let saved = workspace
+        .import_attachment_bytes("saved", "saved.txt", b"saved", |_, _| true)
+        .unwrap();
+    workspace
+        .set_plan_attachment(&plan.id, &saved.id, true)
+        .unwrap();
+
+    let bytes = b"published before registration";
+    let library_id =
+        publish_interrupted_upload(&mut workspace, &path, "library", "library.txt", bytes);
+    assert!(
+        workspace
+            .ticket_files(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        workspace
+            .attachment_availability(std::slice::from_ref(&library_id))
+            .unwrap()
+            .is_empty()
+    );
+    let library_read = workspace.attachments(50, 0).unwrap();
+    assert_eq!(library_read.len(), 2);
+    assert_eq!(library_read[0].id, library_id);
+    assert_eq!(workspace.attachments(50, 0).unwrap(), library_read);
+    let retried = workspace
+        .import_attachment_bytes("library", "library.txt", bytes, |_, _| true)
+        .unwrap();
+    assert_eq!(retried, library_read[0]);
+    assert_eq!(workspace.attachment_history(&library_id).unwrap().len(), 1);
+    assert!(
+        workspace
+            .ticket_files(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
+
+    let plan_id = publish_interrupted_upload(&mut workspace, &path, "plan", "plan.txt", bytes);
+    assert!(
+        workspace
+            .attachment_availability(std::slice::from_ref(&plan_id))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        workspace.plan_attachments(&plan.id).unwrap(),
+        std::slice::from_ref(&saved)
+    );
+    assert_eq!(
+        workspace.attachment_availability(&[plan_id]).unwrap().len(),
+        1
+    );
+    assert!(
+        workspace
+            .ticket_files(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
+}
