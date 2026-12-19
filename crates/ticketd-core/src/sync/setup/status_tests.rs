@@ -93,7 +93,7 @@ fn clean_status_reads_stay_small_with_many_upload_receipts() {
     let (_dir, workspace, remote) = connected(SyncProvider::GoogleDrive);
     let (empty, empty_work) = measured_status(&workspace, &remote);
 
-    // Seed the local catalog and receipts that a completed upload leaves.
+    // Seed the local catalog and receipts after uploads have cleared their dirty marks.
     workspace
         .connection
         .execute_batch(
@@ -108,7 +108,8 @@ fn clean_status_reads_stay_small_with_many_upload_receipts() {
                     id || '/bytes/uploaded.txt'
              FROM fixtures;
              INSERT INTO sync_attachments (id, sha256, version, state)
-             SELECT id, printf('%064d', rowid), 'uploaded', 'downloaded' FROM attachments;",
+             SELECT id, printf('%064d', rowid), 'uploaded', 'downloaded' FROM attachments;
+             DELETE FROM sync_dirty WHERE kind = 'attachment';",
         )
         .unwrap();
 
