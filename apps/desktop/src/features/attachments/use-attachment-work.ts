@@ -21,6 +21,7 @@ export function useAttachmentWork(
     active,
     holdLiveChanges,
     tagFilter,
+    groupedByTag,
   );
   const work = read.value ?? null;
   const folds = useGroupFolds("fileGroups");
@@ -54,12 +55,32 @@ export function useAttachmentWork(
   const groups = (work?.groups ?? []).map((group) => {
     const id = group.plan ? `plan:${group.plan.id}` : "open-tickets";
     const files = applyAttachmentOpens(group.files, openedHere);
+    const entries = attachmentListEntries(
+      files,
+      id,
+      group.stacks.map((stack) => ({
+        ...stack,
+        ids: stack.members.map(({ id }) => id),
+        filtered: Boolean(tagFilter || fileType !== "all"),
+        unread: stack.members.some(
+          ({ id, unread }) => unread && !openedHere.has(id),
+        ),
+      })),
+    );
     return {
       ...group,
       files,
       id,
       open: folds.isOpen(id),
-      entries: attachmentListEntries(files, id),
+      count: entries.reduce(
+        (count, entry) =>
+          count +
+          ("files" in entry
+            ? (entry.compact?.ids.length ?? entry.files.length)
+            : 1),
+        0,
+      ),
+      entries,
     };
   });
   const visibleFiles = [

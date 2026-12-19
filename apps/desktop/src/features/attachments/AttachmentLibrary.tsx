@@ -85,8 +85,10 @@ import { AttachmentLibraryMenu } from "./AttachmentLibraryMenu";
 import { AttachmentPreview, AttachmentPreviewPane } from "./AttachmentPreview";
 import { AttachmentListRows } from "./AttachmentListRows";
 import {
-  attachmentEntryFiles,
+  attachmentEntryAvailabilityIds,
+  localAttachmentIds,
   attachmentEntryIds,
+  attachmentStackIds,
   type AttachmentListEntry,
   type AttachmentStack,
 } from "./attachment-list-entries";
@@ -235,12 +237,12 @@ function Library({
       source: stack.source,
       navigatorFilters: filtersKey,
       ...((tagFilter || fileType !== "all" || searching) && {
-        ids: stack.files.map(({ attachment }) => attachment.id),
+        ids: attachmentStackIds(stack),
       }),
     };
   }
   function selectStack(stack: AttachmentStack) {
-    const anchor = stack.files[0]?.attachment.id;
+    const anchor = stack.compact?.ids[0] ?? stack.files[0]?.attachment.id;
     if (anchor)
       setSelection({
         kind: "sheet",
@@ -582,7 +584,7 @@ function Library({
     currentStack && openedContactSet
       ? {
           ...openedContactSet,
-          ids: currentStack.files.map(({ attachment }) => attachment.id),
+          ids: attachmentStackIds(currentStack),
         }
       : openedContactSet;
   const sheetSet = useAttachmentContactSheet(
@@ -612,8 +614,7 @@ function Library({
     if (!sheet) return;
     const stack = navigatorEntries.find(
       (entry): entry is AttachmentStack =>
-        "files" in entry &&
-        entry.files.some(({ attachment }) => attachment.id === file.id),
+        "files" in entry && attachmentStackIds(entry).includes(file.id),
     );
     const stackId = stack?.id ?? sheet.stackId;
     if (stackId) current.folds.setOpen(stackId, true);
@@ -659,7 +660,12 @@ function Library({
     readNavigator &&
       (groupedByTag ||
         Boolean(tagFilter) ||
-        visibleFiles.some((row) => Boolean(row.tags?.length))),
+        visibleFiles.some((row) => Boolean(row.tags?.length)) ||
+        (showCurrent &&
+          current.groups.some(
+            ({ open, stacks }) =>
+              open && stacks.some(({ has_tags }) => has_tags),
+          ))),
   );
   const tagSections = groupedByTag
     ? groupLibraryRows(
@@ -699,11 +705,11 @@ function Library({
   // pending home read resolves for the file that opened it.
   if (viewer && !viewer.files && previewSet && selected?.id === viewer.file.id)
     setViewer({ ...viewer, files: browseFilesFor(viewer.file) });
-  let availabilityFiles = visibleFiles;
+  let availabilityIds: string[];
   if (tagOccurrences) {
-    availabilityFiles = tagOccurrences.map(({ row }) => row);
+    availabilityIds = localAttachmentIds(tagOccurrences.map(({ row }) => row));
   } else if (showCurrent) {
-    availabilityFiles = attachmentEntryFiles(
+    availabilityIds = attachmentEntryAvailabilityIds(
       [
         ...current.groups.flatMap(({ open, entries }) => (open ? entries : [])),
         ...current.finishedEntries,
@@ -712,21 +718,19 @@ function Library({
       current.folds.isOpen,
     );
   } else if (showRecent && sort === "added") {
-    availabilityFiles = attachmentEntryFiles(
+    availabilityIds = attachmentEntryAvailabilityIds(
       recentGroups.flatMap(({ entries }) => entries),
       current.folds.isOpen,
     );
   } else if (searching && matches) {
-    availabilityFiles = attachmentEntryFiles(
+    availabilityIds = attachmentEntryAvailabilityIds(
       [...searchNames, ...searchWorkEntries],
       searchFolds.isOpen,
     );
+  } else {
+    availabilityIds = localAttachmentIds(visibleFiles);
   }
-  const availability = useAvailability(
-    availabilityFiles
-      .filter(({ attachment }) => attachment.kind === "local_snapshot")
-      .map(({ attachment }) => attachment.id),
-  );
+  const availability = useAvailability(availabilityIds);
   const isThumbnailAvailable = (id: string) => {
     const state = availability.of(id)?.state;
     return (
@@ -1099,6 +1103,9 @@ function Library({
               isThumbnailAvailable={isThumbnailAvailable}
               onSelectStack={selectStack}
               selectedStackId={sheet?.stackId}
+              openedHere={openedHere}
+              defer={holdLiveChanges}
+              onStackSettled={restoreListScroll}
             />
           )}
           onCleanup={() => setCleanup(true)}
@@ -1249,12 +1256,13 @@ function Library({
   // browser clamps a higher one, and the clamped position would then be saved
   // over it. Until then (or the last page is in) the saved offset stays.
   const moreRows = showCurrent ? false : showBrowse ? browse.more > 0 : more;
-  useLayoutEffect(() => {
+  function restoreListScroll() {
     const scroller = list.current;
     if (scrollRestored.current || !listShown || !scopeKnown || !scroller)
       return;
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    if (moreRows && max < scrolled.current) return;
+    const waitingForStack = scroller.querySelector("[data-loading-stack]");
+    if ((moreRows || waitingForStack) && max < scrolled.current) return;
     scrollRestored.current = true;
     const target = scrolled.current;
     restoringScroll.current = true;
@@ -1268,7 +1276,8 @@ function Library({
       !sawRestoreScroll.current && scroller.scrollTop !== target
         ? scroller.scrollTop
         : null;
-  });
+  }
+  useLayoutEffect(restoreListScroll);
   const resultCount =
     showCurrent && current.work
       ? current.work.current + current.finishedCount + current.unusedCount
