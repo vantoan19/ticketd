@@ -30,7 +30,7 @@ export function useStickyRows(
 ) {
   const [previousScope, setPreviousScope] = useState(scopeKey);
   const [allowMissing, setAllowMissing] = useState(true);
-  const [focused, setFocused] = useState<string | null>(null);
+  const focused = useRef<string | null>(null);
   const [source, setSource] = useState(tickets);
   const [held, setHeld] = useState(new Map<string, Placement>());
   const [arrivals, setArrivals] = useState(new Set<string>());
@@ -50,12 +50,13 @@ export function useStickyRows(
   const interacting = useRef(new Set<string>());
   useEffect(() => {
     interacting.current = new Set(
-      [selected, focused, ...bulkSelection].filter(
+      [selected, ...bulkSelection].filter(
         (reference): reference is string => reference !== null,
       ),
     );
-  }, [selected, focused, bulkSelection]);
+  }, [selected, bulkSelection]);
   const release = () => {
+    if (held.size === 0) return;
     setHeld((previous) => {
       if (previous.size) setArrivals(new Set(previous.keys()));
       return previous.size ? new Map() : previous;
@@ -81,12 +82,12 @@ export function useStickyRows(
         ? held
         : undefined,
     );
-    // The row under the pointer is read only when the list changed; pointing alone must not render.
+    // Read the rows under the pointer and focus only when the Ticket data changes.
     // eslint-disable-next-line react-hooks/refs
     source.forEach((before, index) => {
       if (
         before.reference !== selected &&
-        before.reference !== focused &&
+        before.reference !== focused.current &&
         before.id !== hovered.current &&
         !bulkSelection.includes(before.reference)
       )
@@ -125,25 +126,25 @@ export function useStickyRows(
           .closest(".ticket-rows > li")
           ?.querySelector<HTMLElement>("[data-ticket-reference]");
       if (row) {
-        setAllowMissing(true);
+        if (!allowMissing) setAllowMissing(true);
         const reference = row.dataset.ticketReference ?? null;
-        if (reference !== focused) release();
-        setFocused(reference);
+        if (reference !== focused.current) release();
+        focused.current = reference;
       } else if (
         target.closest(".bulk-controls") &&
         !target.closest('[aria-label="Clear selection"]')
       ) {
         // The bulk bar and its pickers still act on the held selection.
-        setAllowMissing(true);
+        if (!allowMissing) setAllowMissing(true);
       } else if (target.closest(".ticket-detail")) {
-        setAllowMissing(true);
+        if (!allowMissing) setAllowMissing(true);
       } else if (
         !target.closest(
           '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]',
         ) &&
         !target.closest(".ticket-detail")
       ) {
-        setFocused(null);
+        focused.current = null;
         release();
       }
     };
@@ -170,6 +171,7 @@ export function useStickyRows(
           for (const [id, placement] of previous) {
             if (
               id === hovered.current ||
+              placement.ticket.reference === focused.current ||
               interacting.current.has(placement.ticket.reference)
             )
               continue;

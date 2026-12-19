@@ -168,12 +168,178 @@ it("removes the picture when its fade ends", () => {
   expect(container.querySelector(".view-departing")).toBeNull();
 });
 
+it.each([50, 500])(
+  "copies only the visible Tickets from %s retained rows",
+  (count) => {
+    layOut();
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(
+      function (this: HTMLElement) {
+        return (this.hidden ? [] : [{}]) as unknown as DOMRectList;
+      },
+    );
+    const ticketList = (page: string) => (
+      <Panel page={page}>
+        <section hidden={page !== "tickets"}>
+          <div className="ticket-list" style={{ overflow: "auto" }}>
+            <ul className="ticket-rows">
+              <li className="ticket-group-header" data-y="0">
+                Group
+              </li>
+              {Array.from({ length: count }, (_, row) => (
+                <li key={row} data-y={(row - 20) * 10} data-ticket={row}>
+                  <button>Ticket {row}</button>
+                  {row === 20 && (
+                    <div
+                      className="nested-scroller"
+                      style={{ overflow: "auto" }}
+                    >
+                      <span />
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+        <section hidden={page === "tickets"}>Plans</section>
+      </Panel>
+    );
+    const { container, rerender } = render(ticketList("tickets"));
+    const retained = container.querySelector<HTMLElement>(".ticket-list")!;
+    Object.defineProperty(retained, "clientHeight", { value: 100 });
+    retained.scrollTop = 200;
+    const inner = retained.querySelector<HTMLElement>(".nested-scroller")!;
+    inner.scrollTop = 7;
+    inner.scrollLeft = 13;
+    const scrollReads = vi.spyOn(Element.prototype, "scrollTop", "get");
+    rerender(ticketList("plans"));
+    const picture = container.querySelector(".view-departing");
+    expect(
+      [...picture!.querySelectorAll("[data-ticket]")].map(
+        (row) => row.textContent,
+      ),
+    ).toEqual(Array.from({ length: 10 }, (_, index) => `Ticket ${index + 20}`));
+    expect(picture!.querySelector(".ticket-group-header")?.textContent).toBe(
+      "Group",
+    );
+    expect(picture!.querySelector(".ticket-list")?.scrollTop).toBe(200);
+    expect(picture!.querySelector(".nested-scroller")).toMatchObject({
+      scrollTop: 7,
+      scrollLeft: 13,
+    });
+    expect(scrollReads.mock.contexts.length).toBeLessThan(40);
+    expect(
+      vi
+        .mocked(HTMLElement.prototype.getBoundingClientRect)
+        .mock.contexts.filter(
+          (element) =>
+            element instanceof HTMLElement &&
+            element.hasAttribute("data-ticket"),
+        ).length,
+    ).toBeLessThan(25);
+    expect(retained.scrollTop).toBe(200);
+  },
+);
+
 it("does not animate when the page stays the same", () => {
   giveBoxes();
   const { rerender } = render(<Panel page="tickets" />);
   rerender(<Panel page="tickets" />);
   expect(animate).not.toHaveBeenCalled();
 });
+
+it("captures painted Tickets in DOM order during a cross-group glide", () => {
+  layOut();
+  const moving = new Map([
+    [22, 200],
+    [249, -20],
+    [250, -20],
+    [251, -20],
+    [430, 25],
+  ]);
+  const { container, rerender } = render(
+    <Panel page="tickets">
+      <ul className="ticket-rows">
+        {Array.from({ length: 500 }, (_, row) => {
+          const position = (row - 20) * 10;
+          if (row === 20 || row === 300)
+            return (
+              <li key={row} className="ticket-group-header" data-y={position}>
+                Group
+              </li>
+            );
+          const painted = moving.get(row);
+          return (
+            <li
+              key={row}
+              data-y={painted ?? position}
+              style={{
+                transform:
+                  painted === undefined
+                    ? "none"
+                    : `translate3d(0px, ${painted - position}px, 0px)`,
+              }}
+            >
+              Ticket {row}
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>,
+  );
+  rerender(<Panel page="plans" />);
+  const picture = container.querySelector(".view-departing")!;
+  expect(
+    [...picture.querySelectorAll<HTMLElement>(".ticket-rows > li")].map(
+      (row) => [row.textContent, row.style.top],
+    ),
+  ).toEqual([
+    ["Group", "0px"],
+    ["Ticket 21", "10px"],
+    ["Ticket 23", "30px"],
+    ["Ticket 24", "40px"],
+    ["Ticket 25", "50px"],
+    ["Ticket 26", "60px"],
+    ["Ticket 27", "70px"],
+    ["Ticket 28", "80px"],
+    ["Ticket 29", "90px"],
+    ["Ticket 430", "25px"],
+  ]);
+  expect(
+    vi
+      .mocked(HTMLElement.prototype.getBoundingClientRect)
+      .mock.contexts.filter((element) => element instanceof HTMLLIElement)
+      .length,
+  ).toBeLessThan(32);
+});
+
+it.each([true, false])(
+  "keeps checkbox visibility when the offscreen Ticket is checked=%s",
+  (checked) => {
+    layOut();
+    const { container, rerender } = render(
+      <Panel page="tickets">
+        <ul className="ticket-rows">
+          <li data-y={0}>
+            <label className="ticket-select">
+              <input type="checkbox" />
+            </label>
+          </li>
+          <li data-y={200}>
+            <label className="ticket-select">
+              <input type="checkbox" defaultChecked={checked} />
+            </label>
+          </li>
+        </ul>
+      </Panel>,
+    );
+    rerender(<Panel page="plans" />);
+    const picture = container.querySelector(".view-departing .ticket-rows")!;
+    expect(picture.querySelectorAll("input")).toHaveLength(1);
+    expect(picture.querySelector("input:checked")).toBeNull();
+    expect(picture.hasAttribute("data-departing-selection")).toBe(checked);
+  },
+);
 
 it.each([
   ["reduced motion", reducedTokens],
@@ -377,13 +543,27 @@ it("the picture keeps its ids as data-view-id: out of getElementById, still in r
     <Panel page="tickets">
       <section id="page">
         <div id="list" />
+        <svg id="diagram">
+          <style>{'#diagram path { marker-end: url("#arrow"); }'}</style>
+          <defs>
+            <marker id="arrow" />
+            <path id="curve" />
+          </defs>
+          <line markerEnd="url(#arrow)" />
+          <use xlinkHref="#curve" />
+        </svg>
+      </section>
+    </Panel>,
+  );
+  rerender(
+    <Panel page="plans">
+      <section>
         <svg>
           <marker id="arrow" />
         </svg>
       </section>
     </Panel>,
   );
-  rerender(<Panel page="plans" />);
   const picture = container.querySelector(".view-departing");
   expect(picture?.querySelector("#list")).toBeNull();
   expect(picture?.querySelector('[data-view-id="list"]')).not.toBeNull();
@@ -391,8 +571,20 @@ it("the picture keeps its ids as data-view-id: out of getElementById, still in r
   // `data-id` already means something else (a row's record), so it is not reused.
   expect(picture?.querySelector("[data-id]")).toBeNull();
   expect(document.getElementById("list")).toBeNull();
-  // SVG references like url(#arrow) must still resolve inside the picture.
-  expect(picture?.querySelector("#arrow")).not.toBeNull();
+  const marker = picture?.querySelector("marker");
+  expect(marker?.id).toBeTruthy();
+  expect(container.querySelectorAll("#arrow")).toHaveLength(1);
+  expect(picture?.querySelector("line")?.getAttribute("marker-end")).toBe(
+    `url(#${marker?.id})`,
+  );
+  expect(
+    picture
+      ?.querySelector("use")
+      ?.getAttributeNS("http://www.w3.org/1999/xlink", "href"),
+  ).toBe(`#${picture?.querySelector("defs path")?.id}`);
+  expect(picture?.querySelector("style")?.textContent).toContain(
+    `#${picture?.querySelector("svg")?.id} path { marker-end: url("#${marker?.id}"); }`,
+  );
 });
 
 const source = join(__dirname, "..", "..");
@@ -540,6 +732,36 @@ it("under reduced motion the region never carries data-departing", () => {
   const { container, rerender } = render(<Panel page="tickets" />);
   rerender(<Panel page="plans" />);
   expect(container.querySelector("[data-departing]")).toBeNull();
+});
+
+it("an instant switch clears a pending picture without stealing live focus", () => {
+  layOut();
+  const panel = (page: string) => (
+    <Panel page={page}>
+      <section>
+        <button>Keep focus</button>
+        <span>{page}</span>
+      </section>
+    </Panel>
+  );
+  const { container, rerender } = render(panel("tickets"));
+  const button = container.querySelector("button")!;
+  button.focus();
+  rerender(panel("plans"));
+  const pending = played[0];
+  expect(container.querySelector(".view-departing")).not.toBeNull();
+
+  useTokens(instantTokens);
+  rerender(panel("settings"));
+  expect(container.querySelector(".view-departing")).toBeNull();
+  expect(container.querySelector("[data-departing]")).toBeNull();
+  expect(document.activeElement).toBe(button);
+
+  useTokens(rootTokens);
+  rerender(panel("tickets"));
+  act(() => pending?.oncancel?.());
+  expect(container.querySelectorAll(".view-departing")).toHaveLength(1);
+  expect(container.querySelector("[data-departing]")).not.toBeNull();
 });
 
 it("a marker that is on its way out does not stop the page that replaces it from arriving", () => {

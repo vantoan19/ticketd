@@ -774,6 +774,7 @@ pub async fn updates_restart_details(app: AppHandle, version: String) -> Result<
         .map_err(|error| error.to_string())
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn request_restart_with(version: &str, elapsed_ms: u64, request: impl FnOnce()) {
     tracing::info!(version, elapsed_ms, "update restart requested");
     request();
@@ -781,6 +782,7 @@ fn request_restart_with(version: &str, elapsed_ms: u64, request: impl FnOnce()) 
 
 #[tauri::command]
 pub async fn updates_install(app: AppHandle, version: String) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
     let started = Instant::now();
     let install_app = app.clone();
     let install_version = version.clone();

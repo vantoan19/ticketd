@@ -156,9 +156,9 @@ export function PlanFlow({
   };
   const frame = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLButtonElement>());
-  const remeasure = useRef(() => {});
+  const remeasure = useRef<(() => void) | null>(null);
   const [lines, setLines] = useState<
-    { key: string; d: string; hot: boolean }[]
+    { key: string; d: string; edge: FlowWork["edges"][number] }[]
   >([]);
   const work = snapshot?.work ?? emptyFlow;
   const flow = useMemo(() => {
@@ -196,62 +196,88 @@ export function PlanFlow({
   }, [active, snapshot, readPlace]);
   useLayoutEffect(() => {
     const element = frame.current;
-    if (!element) return;
-    function measure() {
-      const bounds = element!.getBoundingClientRect();
-      const relative = (rect: DOMRect): FlowBox => ({
-        left: rect.left - bounds.left,
-        right: rect.right - bounds.left,
-        top: rect.top - bounds.top,
-        bottom: rect.bottom - bounds.top,
+    if (!element || !active) return;
+    const laneOf = new Map(
+      flow.lanes.flatMap((lane, index) =>
+        lane.map((ticket) => [ticket.reference, index] as const),
+      ),
+    );
+    let pendingFrame: number | null = null;
+    const measure = () => {
+      pendingFrame = null;
+      if (!flow.edges.length) {
+        setLines((previous) => (previous.length ? [] : previous));
+        return;
+      }
+      const bounds = element.getBoundingClientRect();
+      const boxes = new Map<string, FlowBox>();
+      const boxOf = (reference: string) => {
+        const measured = boxes.get(reference);
+        if (measured) return measured;
+        const rect = cards.current.get(reference)?.getBoundingClientRect();
+        if (!rect) return;
+        const box = {
+          left: rect.left - bounds.left,
+          right: rect.right - bounds.left,
+          top: rect.top - bounds.top,
+          bottom: rect.bottom - bounds.top,
+        };
+        boxes.set(reference, box);
+        return box;
+      };
+      const next = flow.edges.flatMap((edge) => {
+        const source = boxOf(edge.blocker);
+        const target = boxOf(edge.dependent);
+        // Cycles and same-lane relationships are explained on the cards; Flow never points left.
+        if (!source || !target || target.left <= source.right) return [];
+        // A link that skips a lane goes around the cards of the lanes it skips.
+        const between = flow.lanes
+          .slice(
+            (laneOf.get(edge.blocker) ?? 0) + 1,
+            laneOf.get(edge.dependent) ?? 0,
+          )
+          .flatMap((lane) =>
+            lane.flatMap((ticket) => {
+              const box = boxOf(ticket.reference);
+              return box ? [box] : [];
+            }),
+          );
+        return [
+          {
+            key: `${edge.blocker}:${edge.dependent}`,
+            d: flowLinkPath(source, target, between),
+            edge,
+          },
+        ];
       });
-      const laneOf = new Map(
-        flow.lanes.flatMap((lane, index) =>
-          lane.map((ticket) => [ticket.reference, index] as const),
-        ),
+      setLines((previous) =>
+        previous.length === next.length &&
+        previous.every(
+          (line, index) =>
+            line.key === next[index]?.key && line.d === next[index]?.d,
+        )
+          ? previous
+          : next,
       );
-      setLines(
-        flow.edges.flatMap((edge) => {
-          const source = cards.current
-            .get(edge.blocker)
-            ?.getBoundingClientRect();
-          const target = cards.current
-            .get(edge.dependent)
-            ?.getBoundingClientRect();
-          // Cycles and same-lane relationships are explained on the cards; Flow never points left.
-          if (!source || !target || target.left <= source.right) return [];
-          // A link that skips a lane goes around the cards of the lanes it
-          // skips instead of through them.
-          const skipped = flow.lanes
-            .slice(
-              (laneOf.get(edge.blocker) ?? 0) + 1,
-              laneOf.get(edge.dependent) ?? 0,
-            )
-            .flat();
-          const between = skipped.flatMap((ticket) => {
-            const box = cards.current.get(ticket.reference);
-            return box ? [relative(box.getBoundingClientRect())] : [];
-          });
-          return [
-            {
-              key: `${edge.blocker}:${edge.dependent}`,
-              d: flowLinkPath(relative(source), relative(target), between),
-              hot:
-                edge.blocker === shownSelected ||
-                edge.dependent === shownSelected,
-            },
-          ];
-        }),
-      );
-    }
+    };
+    const schedule = () => {
+      if (pendingFrame === null) pendingFrame = requestAnimationFrame(measure);
+    };
+    // Mount the paths with the cards so their draw delay starts on the first paint.
     measure();
-    // A card still rising into place is painted a few pixels low; measure again
-    // as each one lands, before the lines (which wait for the cards) draw.
-    remeasure.current = measure;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [flow, shownSelected]);
+    const observer = flow.edges.length ? new ResizeObserver(schedule) : null;
+    if (observer) {
+      // Transforms do not report a resize. Measure again as cards finish rising.
+      remeasure.current = schedule;
+      observer.observe(element);
+      for (const card of cards.current.values()) observer.observe(card);
+    }
+    return () => {
+      remeasure.current = null;
+      observer?.disconnect();
+      if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
+    };
+  }, [active, flow, id]);
   if (snapshot?.members.length === 0 && emptyPlan)
     return (
       <section aria-label="Plan Flow" className="overflow-auto">
@@ -313,15 +339,20 @@ export function PlanFlow({
                 <path d="M0 0L6 3L0 6Z" />
               </marker>
             </defs>
-            {lines.map((line) => (
-              <DrawnPath
-                key={line.key}
-                data-edge={line.key}
-                data-hot={line.hot || undefined}
-                d={line.d}
-                markerEnd={`url(#flow-arrow${line.hot ? "-hot" : ""})`}
-              />
-            ))}
+            {lines.map(({ key, d, edge }) => {
+              const hot =
+                edge.blocker === shownSelected ||
+                edge.dependent === shownSelected;
+              return (
+                <DrawnPath
+                  key={key}
+                  data-edge={key}
+                  data-hot={hot || undefined}
+                  d={d}
+                  markerEnd={`url(#flow-arrow${hot ? "-hot" : ""})`}
+                />
+              );
+            })}
           </svg>
           {flow.lanes.slice(0, hasLater ? 3 : 2).map((lane, index) => (
             <GraphFlowLane
@@ -341,7 +372,7 @@ export function PlanFlow({
                 <Appear
                   key={ticket.reference}
                   index={index * LANE_STEPS + FIRST_TICKET_STEPS + row}
-                  onAnimationComplete={() => remeasure.current()}
+                  onAnimationComplete={() => remeasure.current?.()}
                 >
                   <Tooltip
                     content={`${ticket.reference}: ${ticket.title}. ${ticket.reason}. Enter to open.`}
