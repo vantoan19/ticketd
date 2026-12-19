@@ -1159,9 +1159,9 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     ticketScroll.scrollTop = 180;
     fireEvent.scroll(ticketScroll);
 
-    // Collapse `Relationships` on Ticket Details before navigating back.
+    // Collapse `Linked` on Ticket Details before navigating back.
     const relToggle = await screen.findByRole("button", {
-      name: /Relationships/i,
+      name: /Linked/i,
     });
     expect(relToggle.getAttribute("aria-expanded")).toBe("true");
     await user.click(relToggle);
@@ -1211,7 +1211,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
       "Unsaved follow-up thought",
     );
 
-    // 4) Forward (`Alt+→`) returns to T-UB412 with its own tab (T-UB413), scroll position, and collapsed `Relationships`!
+    // 4) Forward (`Alt+→`) returns to T-UB412 with its own tab (T-UB413), scroll position, and collapsed `Linked`!
     fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
 
     await waitFor(() => {
@@ -1233,7 +1233,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     });
     expect(
       screen
-        .getByRole("button", { name: /Relationships/i })
+        .getByRole("button", { name: /Linked/i })
         .getAttribute("aria-expanded"),
     ).toBe("false");
     expect(
