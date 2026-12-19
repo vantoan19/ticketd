@@ -71,8 +71,12 @@ export function PreviewFacts({
             {pictureSize &&
               ` · ${pictureSize.width} × ${pictureSize.height} px`}
           </dd>
-          <dt>Stored</dt>
-          <dd>{storageWord(preview.stored)}</dd>
+          {preview.availabilityKnown && (
+            <>
+              <dt>Stored</dt>
+              <dd>{storageWord(preview.stored)}</dd>
+            </>
+          )}
         </>
       )}
       <dt>Original name</dt>

@@ -20,6 +20,7 @@ import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { TicketFiles } from "@/features/tickets/TicketFiles";
 import type { Ticket } from "@/lib/api/client";
 import { TestOpenTicket } from "@/features/tickets/open-ticket/testing";
+import { useReplaced } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { SyncStatusContext } from "@/features/sync/sync-status";
 import { syncStatus } from "@/features/sync/sync-fixtures";
@@ -524,4 +525,79 @@ test("a download in progress reads as one measure and never as fractions of a by
   expect(await screen.findByText("35 of 193 B")).toBeTruthy();
   expect(screen.getByText("Downloading…", { selector: "h3" })).toBeTruthy();
   expect(screen.queryByText(/\.\d+ B/)).toBeNull();
+});
+
+test("Files wait for a successful storage read after failure or Workspace replacement", async () => {
+  const image = file("snapshot", "Reference.png");
+  const reply = (
+    state: Availability["state"],
+    progress: number | null = null,
+  ) => [{ id: image.id, state, progress }];
+  const signal = fakeChangeSignal();
+  function Files() {
+    const replace = useReplaced();
+    return (
+      <>
+        <button onClick={() => void replace()}>Replace Workspace</button>
+        <AttachmentLibrary />
+      </>
+    );
+  }
+  const bridge = vi.mocked(invoke);
+  const served = bridge.getMockImplementation()!;
+  bridge.mockImplementation(async (command, args) =>
+    command === "browse_attachments"
+      ? [attachmentBrowseFixture(image, "file")]
+      : served(command, args),
+  );
+  const storage = vi.mocked(syncReview.availability);
+  const previews = () =>
+    bridge.mock.calls.filter(([command]) => command === "attachment_preview");
+  storage.mockRejectedValue(new Error("unavailable"));
+  render(
+    <TestReads signal={signal}>
+      <Files />
+    </TestReads>,
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("button", { name: image.display_name });
+  await waitFor(() => expect(storage).toHaveBeenCalledWith([image.id]));
+  await act(async () => {});
+  expect(previews()).toEqual([]);
+  expect(syncReview.download).not.toHaveBeenCalled();
+
+  storage.mockResolvedValue(reply("not_downloaded"));
+  act(() => signal.change());
+  await screen.findByText(/Not downloaded/);
+
+  storage.mockResolvedValue(reply("downloading", 32));
+  act(() => signal.change());
+  const progress = await screen.findByRole("progressbar", {
+    name: `Downloading ${image.display_name}`,
+  });
+  expect(progress.getAttribute("aria-valuenow")).toBe("32");
+
+  let resolveOld!: (value: Availability[]) => void;
+  storage.mockImplementationOnce(
+    () => new Promise((resolve) => (resolveOld = resolve)),
+  );
+  const before = storage.mock.calls.length;
+  act(() => signal.change());
+  await waitFor(() => expect(storage).toHaveBeenCalledTimes(before + 1));
+
+  storage.mockRejectedValue(new Error("replacement unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Replace Workspace" }));
+  await waitFor(() =>
+    expect(storage.mock.calls.length).toBeGreaterThan(before + 1),
+  );
+  await screen.findByRole("button", { name: image.display_name });
+  await act(async () => resolveOld(reply("downloaded")));
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(previews()).toEqual([]);
+  expect(syncReview.download).not.toHaveBeenCalled();
+
+  storage.mockResolvedValue(reply("not_downloaded"));
+  act(() => signal.change());
+  await screen.findByText(/Not downloaded/);
+  expect(previews()).toEqual([]);
 });

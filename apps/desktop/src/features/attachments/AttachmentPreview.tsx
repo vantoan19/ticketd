@@ -327,7 +327,7 @@ function useHistoricalPreview(
     file,
     info: info ?? null,
     error: selected?.failure ?? preview.error,
-    availability: { ...preview.availability, known: true },
+    availabilityKnown: true,
     pictureSize: null,
     setPictureSize: () => {},
     retry: reload,
@@ -1349,7 +1349,7 @@ export function AttachmentPreview({
                     shownPreview.missing && (
                       <div className="attachment-version-banner text-sm">
                         <span>Viewing {revisionCaption(historical)}</span>
-                        {preview.availability.known && (
+                        {preview.availabilityKnown && (
                           <Button
                             variant="ghost"
                             size="compact"

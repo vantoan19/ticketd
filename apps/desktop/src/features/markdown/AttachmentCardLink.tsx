@@ -8,7 +8,7 @@ import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
 import { FileCard } from "@/features/attachments/FileCard";
 import { attachments } from "@/lib/api/attachments";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useWorkspaceChange, useWorkspaceScope } from "@/lib/workspace-change";
 import { useAvailability } from "@/features/sync-review/availability";
 
 /**
@@ -26,9 +26,10 @@ export function AttachmentCardLink({
   onReplace?: ReferenceReplacement | undefined;
 }) {
   const change = useWorkspaceChange();
+  const scope = useWorkspaceScope();
   const [found, setFound] = useState<
     | {
-        uri: string;
+        scope: symbol;
         file: Awaited<ReturnType<typeof attachments.resolve>> | null;
       }
     | undefined
@@ -42,22 +43,22 @@ export function AttachmentCardLink({
   const openInPane = useContext(AttachmentOpenInPane);
   const open: MouseEventHandler<HTMLButtonElement> = (event) => {
     if (openInPane)
-      openInPane(uri, label ?? found?.file?.display_name, event.currentTarget);
+      openInPane(uri, label ?? file?.display_name, event.currentTarget);
     else setOpened({ uri, replace: onReplace });
   };
   useEffect(() => {
     let current = true;
     attachments.resolve(uri).then(
-      (file) => current && setFound({ uri, file }),
-      () => current && setFound({ uri, file: null }),
+      (file) => current && setFound({ scope, file }),
+      () => current && setFound({ scope, file: null }),
     );
     return () => {
       current = false;
     };
-  }, [uri, change]);
+  }, [uri, change, scope]);
   // A Replace rewrites the address in place: until the new one answers the card keeps
   // showing the file it had, so it stays one element and focus can come back to it.
-  const file = found?.file;
+  const file = found?.scope === scope ? found.file : undefined;
   const kept = file?.kept_version;
   const availability = useAvailability(
     file && !kept && file.kind === "local_snapshot" ? [file.id] : [],
@@ -76,7 +77,7 @@ export function AttachmentCardLink({
       label={label}
       keptVersionLabel={kept?.label ?? undefined}
       storage={kept ? undefined : availability.of(file.id)}
-      storageKnown={Boolean(kept) || availability.known}
+      storageKnown={Boolean(kept) || availability.knownFor(file.id)}
       showTextExcerpt={Boolean(openInPane)}
       onOpen={open}
     />

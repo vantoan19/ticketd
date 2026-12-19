@@ -335,7 +335,7 @@ export function PreviewStage({
           }
         />
       );
-  } else if (info && !preview.availability.known)
+  } else if (info && !preview.availabilityKnown)
     // Until the storage says where the bytes are, a file read ahead must not
     // be read, nor taken for one with no preview: it may still be in Drive.
     body = <PreviewLoading shape={type.family === "pdf" ? "page" : "block"} />;
