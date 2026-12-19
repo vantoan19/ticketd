@@ -45,7 +45,6 @@ import {
 import {
   PAGE_SIZE,
   githubRepositoriesRead,
-  patchTicketListFill,
   plansRead,
   projectsRead,
   sourceCatalogRead,
@@ -886,13 +885,9 @@ export function useTicketWorkspace(
     { active, keepPreviousData: true },
   );
   const prime = usePrime();
-  const listArgsRef = useRef(listArgs);
-  useLayoutEffect(() => {
-    listArgsRef.current = listArgs;
-  }, [listArgs]);
   const patchTicket = useCallback(
     (updated: Ticket) => {
-      prime({ fills: [patchTicketListFill(listArgsRef.current, updated)] });
+      prime({ ticket: updated });
     },
     [prime],
   );
@@ -1215,11 +1210,7 @@ export function useTicketWorkspace(
   );
   // The write report for the workspace's own writes (see `useTicketChanged`).
   const changed = useCallback(
-    (updated: Ticket) =>
-      wrote({
-        ticket: updated,
-        fills: [patchTicketListFill(listArgsRef.current, updated)],
-      }),
+    (updated: Ticket) => wrote({ ticket: updated }),
     [wrote],
   );
   const statusAction = useBoardStatus({

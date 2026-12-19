@@ -13,8 +13,10 @@ import { deferred, settle, wrap } from "./test-support";
 import { useReads } from "./reads-context";
 import { useKnown } from "./use-known";
 import { usePagedRead } from "./use-paged-read";
+import { usePrime } from "./use-prime";
 import { useRead } from "./use-read";
 import { useWrote } from "./use-wrote";
+import type { Ticket } from "@/lib/api/client";
 
 describe("a fill", () => {
   const title = (call: (reference: string) => Promise<string>, key: string) =>
@@ -208,5 +210,54 @@ describe("a fill of a paged read", () => {
       }),
     );
     expect(result.current.reads.client.getQueryCache().getAll()).toEqual([]);
+  });
+
+  it("leaves a list that a change made stale marked to be read again when a Ticket is primed into it", async () => {
+    const signal = fakeChangeSignal();
+    const call = vi.fn<(args: string, offset: number) => Promise<Page>>(
+      async () => ({ items: [{ id: "a", text: "A" }], next: null }),
+    );
+    const spec = pagedRead({
+      key: "fill-paged-primed",
+      seededBy: {
+        ticket: (ticket: Ticket, page: Page) => ({
+          ...page,
+          items: page.items.map((item) =>
+            item.id === ticket.id ? { ...item, text: ticket.title } : item,
+          ),
+        }),
+      },
+      call,
+      next: (page: Page) => page.next,
+      join: (all: readonly Page[]) => all.flatMap((page) => page.items),
+      failure: "load the list",
+      more: "load more of the list",
+    });
+    const { result, rerender } = renderHook(
+      ({ args }) => ({ read: usePagedRead(spec, args), prime: usePrime() }),
+      { wrapper: wrap(signal), initialProps: { args: "todo" } },
+    );
+    await waitFor(() => expect(result.current.read.value).toHaveLength(1));
+    rerender({ args: "done" });
+    await waitFor(() =>
+      expect(call.mock.calls.filter(([args]) => args === "done")).toHaveLength(
+        1,
+      ),
+    );
+
+    // Something outside changed the Workspace while "todo" was not shown.
+    act(() => signal.change());
+    await settle();
+    act(() =>
+      result.current.prime({
+        ticket: { id: "a", title: "Primed" } as unknown as Ticket,
+      }),
+    );
+
+    const todoReads = () =>
+      call.mock.calls.filter(([args]) => args === "todo").length;
+    expect(todoReads()).toBe(1);
+    rerender({ args: "todo" });
+    await waitFor(() => expect(todoReads()).toBe(2));
   });
 });

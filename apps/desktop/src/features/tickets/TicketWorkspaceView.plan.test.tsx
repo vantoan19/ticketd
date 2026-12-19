@@ -159,7 +159,7 @@ function Harness({ places }: { places: PlaceStore }) {
     handle.replaced = replaced;
     handle.workspace = workspace;
   }, [workspace, replaced]);
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   return (
     <TicketWorkspaceView
       workspace={workspace}

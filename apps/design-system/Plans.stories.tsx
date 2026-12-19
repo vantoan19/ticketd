@@ -143,7 +143,7 @@ function PlanWorkspace() {
     () => {},
     () => {},
   );
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   const started = useRef(false);
   useEffect(() => {
     if (started.current || !workspace.plans.length) return;
