@@ -125,6 +125,15 @@ pub(super) fn delivery_lock(connection: &Connection) -> Result<Option<File>, Err
     Ok(Some(gate))
 }
 
+/// The Workspace writer lock stops new sends. Wait for a send that already
+/// entered the gate before publishing an expiry of an individual revision.
+pub(crate) fn drain_delivery(connection: &Connection) -> Result<(), Error> {
+    if let Some(gate) = open_gate(connection, false)? {
+        FileExt::lock_exclusive(&gate)?;
+    }
+    Ok(())
+}
+
 fn current_marker(marker: &Path) -> Result<Option<Uuid>, Error> {
     if !checked_directory(directory(marker)?)? {
         return Ok(None);

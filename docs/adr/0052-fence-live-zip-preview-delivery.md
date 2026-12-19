@@ -8,8 +8,9 @@ Workspace, selected File bytes and authorization, then uses that index.
 Current and revision-qualified addresses are separate. Replacing a File's
 current payload revokes its current address, including Merge and Undo and
 selection changes received through sync. Quarantine, restore and purge revoke
-both current and retained addresses. These transitions run inside the existing
-File write scope.
+both current and retained addresses. Persisting a revision's expiry drains any
+ready send before publishing the change. These transitions run inside the
+existing File write scope.
 
 The delivery gate and generations live beside the managed attachment root
 outside backup, upload and sync scans, so enabling a preview changes no

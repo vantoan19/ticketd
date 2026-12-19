@@ -626,6 +626,7 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
         "quarantine",
         "quarantine and restore",
         "merge and undo",
+        "revision expiry",
         "Workspace switch",
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -640,7 +641,7 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
                 |_, _| true,
             )
             .unwrap();
-        let file_id = if change == "quarantine and restore" {
+        let file_id = if matches!(change, "quarantine and restore" | "revision expiry") {
             // Quarantine moves the current payload. The kept payload does not
             // move, so even a change-time stamp cannot detect the lifecycle.
             let revision = &workspace.attachment_history(&file.id).unwrap()[0].id;
@@ -697,6 +698,10 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
             let replaced = dir.path().join("replacement.sqlite3");
             drop(Workspace::open(&replaced).unwrap());
             *active_db.lock().unwrap() = replaced;
+        } else if change == "revision expiry" {
+            workspace
+                .expire_attachment_revisions(Some(&file.id), Some("2099-01-01T00:00:00Z"))
+                .unwrap();
         } else if change == "merge and undo" {
             let target = workspace
                 .import_attachment_bytes("target", "target.txt", b"target", |_, _| true)
