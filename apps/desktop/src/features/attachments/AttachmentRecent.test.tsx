@@ -68,9 +68,11 @@ test("Recent puts same-day files from one home in a stack under local day headin
   const weekday = addedOn(2);
   const older = addedOn(12);
   const rows = [
-    ...[1, 2, 3, 4].map((index) =>
-      file(`Screenshot ${index}.pdf`, addedOn(0), true),
-    ),
+    file("Screenshot 1.pdf", addedOn(0), true),
+    ...[2, 3, 4].map((index) => ({
+      ...file(`Screenshot ${index}.png`, addedOn(0), true),
+      family: "image" as const,
+    })),
     file("Older release evidence.pdf", weekday, true),
     file("Manual.pdf", older),
   ];
@@ -107,6 +109,25 @@ test("Recent puts same-day files from one home in a stack under local day headin
       })} 1`,
     }),
   ).toBeTruthy();
+  const availabilityRequests = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.flatMap(([command, args]) =>
+        command === "attachment_availability" ? [args] : [],
+      );
+  await waitFor(() => {
+    expect(availabilityRequests()).toEqual([
+      {
+        ids: [
+          "Screenshot 2.png",
+          "Screenshot 3.png",
+          "Screenshot 4.png",
+          "Older release evidence.pdf",
+          "Manual.pdf",
+        ],
+      },
+    ]);
+  });
   fireEvent.click(stack);
   const tiles = await screen.findByRole("list", {
     name: "Contact sheet files",
@@ -114,6 +135,17 @@ test("Recent puts same-day files from one home in a stack under local day headin
   expect(
     within(tiles).getByRole("button", { name: "Older release evidence.pdf" }),
   ).toBeTruthy();
+  await waitFor(() => {
+    expect(availabilityRequests().at(-1)).toEqual({
+      ids: [
+        "Screenshot 1.pdf",
+        "Screenshot 2.png",
+        "Screenshot 3.png",
+        "Screenshot 4.png",
+        "Older release evidence.pdf",
+      ],
+    });
+  });
   fireEvent.click(
     within(tiles).getByRole("button", { name: "Screenshot 1.pdf" }),
   );
