@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { pdfDocument } from "@/test/pdf-document";
 import type { Attachment } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
@@ -25,10 +26,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 
 // Let the real adapter parse and render through the PDF.js boundary in jsdom.
-const { getPage, getDocument } = vi.hoisted(() => ({
-  getPage: vi.fn(),
-  getDocument: vi.fn(),
-}));
+const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
   VerbosityLevel: { ERRORS: 0 },
@@ -268,18 +266,7 @@ test("oversized and unreadable pictures keep their family glyph", async () => {
 test.each([1, 25, 100, 1000])(
   "a %i-page PDF row loads only page one and shows the full page count",
   async (pages) => {
-    getPage.mockResolvedValue({
-      getViewport: ({ scale }: { scale: number }) => ({
-        width: 612 * scale,
-        height: 792 * scale,
-      }),
-      cleanup: vi.fn(),
-      render: () => ({ promise: Promise.resolve() }),
-    });
-    getDocument.mockReturnValue({
-      promise: Promise.resolve({ numPages: pages, getPage }),
-      destroy: vi.fn().mockResolvedValue(undefined),
-    });
+    const { getPage } = pdfDocument(getDocument, pages);
     const file = {
       ...screenshot(`release-pdf-${pages}`, "Release report"),
       original_filename: "report.pdf",
