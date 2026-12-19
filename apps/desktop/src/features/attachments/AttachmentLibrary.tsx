@@ -242,7 +242,9 @@ function Library({
     };
   }
   function selectStack(stack: AttachmentStack) {
-    const anchor = stack.compact?.ids[0] ?? stack.files[0]?.attachment.id;
+    const anchor = stack.compact
+      ? stack.compact.members[0]?.id
+      : stack.files[0]?.attachment.id;
     if (anchor)
       setSelection({
         kind: "sheet",
@@ -532,7 +534,7 @@ function Library({
     () => (matches ? applyAttachmentOpens(matches.names, openedHere) : []),
     [matches, openedHere],
   );
-  const searchEntries = useMemo<AttachmentStack[]>(
+  const searchEntries = useMemo(
     () =>
       matches?.homes.map(({ source, files }) => ({
         id: `stack:search:${source.kind}:${source.id}`,
@@ -576,7 +578,7 @@ function Library({
   const currentStack = followsStack
     ? navigatorEntries.find(
         (entry): entry is AttachmentStack =>
-          "files" in entry && entry.id === selection?.stackId,
+          "id" in entry && entry.id === selection?.stackId,
       )
     : undefined;
   const missingStack = followsStack && !currentStack;
@@ -614,7 +616,7 @@ function Library({
     if (!sheet) return;
     const stack = navigatorEntries.find(
       (entry): entry is AttachmentStack =>
-        "files" in entry && attachmentStackIds(entry).includes(file.id),
+        "id" in entry && attachmentStackIds(entry).includes(file.id),
     );
     const stackId = stack?.id ?? sheet.stackId;
     if (stackId) current.folds.setOpen(stackId, true);
@@ -712,8 +714,8 @@ function Library({
     availabilityIds = attachmentEntryAvailabilityIds(
       [
         ...current.groups.flatMap(({ open, entries }) => (open ? entries : [])),
-        ...current.finishedEntries,
-        ...current.unused.rows,
+        ...(current.finished.open ? current.finishedEntries : []),
+        ...(current.unused.open ? current.unused.rows : []),
       ],
       current.folds.isOpen,
     );
@@ -730,7 +732,7 @@ function Library({
   } else {
     availabilityIds = localAttachmentIds(visibleFiles);
   }
-  const availability = useAvailability(availabilityIds);
+  const availability = useAvailability(availabilityIds, listShown);
   const isThumbnailAvailable = (id: string) => {
     const state = availability.of(id)?.state;
     return (
@@ -758,13 +760,25 @@ function Library({
               searchFolds.isOpen,
             )
           : visibleFiles.map(({ attachment }) => attachment.id);
+  const selectedRow = selected?.id;
+  const stackFallback =
+    chosenFile?.stackId ??
+    sheet?.stackId ??
+    (selectedRow && !visibleIds.includes(selectedRow)
+      ? navigatorEntries.find(
+          (entry): entry is AttachmentStack =>
+            "id" in entry && attachmentStackIds(entry).includes(selectedRow),
+        )?.id
+      : undefined);
   const roving = useGroupedListFocus(
     list,
     visibleIds,
     "attachments-move",
     tagOccurrences
       ? tagOccurrences.find(({ row }) => row.attachment.id === selected?.id)?.id
-      : (selected?.id ?? sheet?.stackId),
+      : selectedRow && visibleIds.includes(selectedRow)
+        ? selectedRow
+        : stackFallback,
   );
   function restore(file: Attachment) {
     void attachments
@@ -1106,6 +1120,7 @@ function Library({
               openedHere={openedHere}
               defer={holdLiveChanges}
               onStackSettled={restoreListScroll}
+              onStackMembers={current.onStackMembers}
             />
           )}
           onCleanup={() => setCleanup(true)}
