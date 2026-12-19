@@ -719,26 +719,16 @@ export function RightChatSidebar({
         hidden={detailsMode ? false : inspecting}
       >
         {detailsMode === "popover" ? (
-          <div className="pop-heading">
-            <h2
-              id="chat-sidebar-heading"
-              data-chat-sidebar-heading=""
-              className="font-medium"
-              tabIndex={-1}
-            >
-              Details
-            </h2>
-            <IconButton
-              size="icon-compact"
-              label="Close Details"
-              onClick={() => {
-                close();
-                returnFocus.current?.focus({ preventScroll: true });
-              }}
-            >
-              <X aria-hidden="true" />
-            </IconButton>
-          </div>
+          // The popover opens on its first group; the heading names it for
+          // assistive technology and focus only.
+          <h2
+            id="chat-sidebar-heading"
+            data-chat-sidebar-heading=""
+            className="sr-only"
+            tabIndex={-1}
+          >
+            Details
+          </h2>
         ) : (
           <div className="detail-header">
             {drawerHost && !inspecting && !detailsMode ? (

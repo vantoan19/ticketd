@@ -61,7 +61,7 @@
   position: absolute;
   top: 52px;
   right: 44px;
-  width: 310px;
+  width: 320px;
   max-width: calc(100% - 24px);
   max-height: calc(100% - 66px);
   z-index: 30;
@@ -80,29 +80,6 @@
   border: 1px solid var(--border);
 }
 
-.pop-heading {
-  display: flex;
-  flex: none;
-  align-items: center;
-  padding: 12px 12px 8px 16px;
-  color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-  border-bottom: 1px solid var(--group-hairline);
-}
-
-.pop-heading > :is(h2, span) {
-  margin: 0;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-}
-
-.pop-heading > :last-child {
-  margin-left: auto;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .main-details-popover {
     animation: main-details-popover-in var(--dur-lift) var(--ease-out);
@@ -118,6 +95,11 @@
     opacity: 1;
     transform: none;
   }
+}
+
+/* A popover has no height of its own: let the list size it, up to max-height. */
+.main-details-popover > .main-details-scroll {
+  flex: 0 1 auto;
 }
 
 .main-details-scroll {

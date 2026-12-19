@@ -121,6 +121,7 @@ export function TicketWorkspaceView({
   workspace,
   bulk,
   fullWidthRequest = 0,
+  wayBack,
   hidden,
   coldStartSkeleton,
   holdColdSkeleton,
@@ -136,6 +137,8 @@ export function TicketWorkspaceView({
   workspace: TicketWorkspace;
   bulk: BulkEdit;
   fullWidthRequest?: number;
+  /** Where Back goes when a ticket was opened full width from another place (a Chat's tab, a Plan). */
+  wayBack?: { name: string; back: () => void } | undefined;
   hidden: boolean;
   /** True when booted from a static Frame 1 skeleton shell before initial tickets settle. */
   coldStartSkeleton?: boolean;
@@ -972,6 +975,11 @@ export function TicketWorkspaceView({
       controls={
         <PlanListControls workspace={workspace} filtersMenu={filtersMenu} />
       }
+      {...(planMainObjectActive &&
+        wayBack && {
+          backTo: wayBack.name,
+          onBack: wayBack.back,
+        })}
       {...(planMainObjectActive && {
         detailsOpen: planDetailsOpen,
         detailsDocked: planDetailsDocked,
@@ -1026,12 +1034,13 @@ export function TicketWorkspaceView({
         </BesideTicket.Provider>
       </TicketNavigation.Provider>
     ) : null;
+  const detailBackTo = backTo ?? (expanded ? wayBack?.name : undefined);
   const detailPane = (
     <TicketDetailPane
       workspace={workspace}
       hidden={chatOpen && !chatBeside}
       beside={listless}
-      {...(backTo && { backTo })}
+      {...(detailBackTo && { backTo: detailBackTo })}
       leaving={detailLeaving}
       peek={peek}
       {...(inboxMode && { context: "inbox" as const })}
@@ -1051,6 +1060,8 @@ export function TicketWorkspaceView({
       onReturn={() => {
         // A ticket that replaced its Chat goes back to the Chat.
         if (chatBeside && !expanded) return closeBeside();
+        // A ticket promoted from another main object goes back to it.
+        if (expanded && wayBack) return wayBack.back();
         setExpanded(false);
         setNarrowDetail(false);
         focusPane.current = { reference: selected };

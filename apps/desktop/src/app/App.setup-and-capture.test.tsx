@@ -2194,19 +2194,28 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
   expect(
     await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
-  const planViewGroup = screen.getByRole("radiogroup", { name: "Plan view" });
-  const header = planViewGroup.closest("header") as HTMLElement;
+  // With Tabs open the Plan's view switch folds into a menu in the same row.
+  const header = screen
+    .getByRole("button", { name: "Plan actions" })
+    .closest("header") as HTMLElement;
   expect(
     within(header).getByRole("button", { name: "Plan actions" }),
   ).toBeTruthy();
   expect(
     within(header).getByRole("heading", { name: "Beside Plan" }),
   ).toBeTruthy();
-  await user.click(within(header).getByRole("radio", { name: "Board" }));
+  await user.click(
+    within(header).getByRole("button", {
+      name: /^(Overview|List|Board|Flow)$/,
+    }),
+  );
+  await user.click(await screen.findByRole("menuitemradio", { name: "Board" }));
   await vi.waitFor(() =>
     expect(
-      screen.getByRole("radio", { name: "Board" }).getAttribute("aria-checked"),
-    ).toBe("true"),
+      within(header)
+        .getByRole("button", { name: "Board" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false"),
   );
 });
 

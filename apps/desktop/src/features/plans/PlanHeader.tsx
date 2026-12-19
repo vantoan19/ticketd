@@ -31,7 +31,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
+import {
+  PaneHeader,
+  PaneHeaderButton,
+  ReturnCrumb,
+} from "@/components/ui/list-header";
 import {
   Popover,
   PopoverAnchor,
@@ -78,6 +82,8 @@ export function PlanHeader({
   compact = false,
   narrow = false,
   edit,
+  backTo,
+  onBack,
   detailsOpen = false,
   detailsDocked = false,
   detailsId,
@@ -107,6 +113,9 @@ export function PlanHeader({
   narrow?: boolean;
   /** The header's transient state, held by the workspace so it outlives a move. */
   edit: PlanHeaderState;
+  /** The place a Plan promoted from another main object returns to, by name. */
+  backTo?: string | undefined;
+  onBack?: (() => void) | undefined;
   detailsOpen?: boolean | undefined;
   detailsDocked?: boolean | undefined;
   detailsId?: string | undefined;
@@ -238,13 +247,12 @@ export function PlanHeader({
   const total = view
     ? Object.values(view.counts).reduce((sum, n) => sum + n, 0)
     : null;
-  // A Plan that hosts Details and Tabs keeps one 48px row once they, or a narrow
-  // window, take the room: the view switch and Start chat fold into a menu and
-  // an icon, as they do beside a list.
+  // A Plan that hosts Details and Tabs keeps one 48px row once they take the
+  // room: the view switch and Start chat fold into a menu and an icon, as they
+  // do beside a list.
   const hosting = Boolean(onToggleDetails && onToggleTabs);
   const condensed =
-    compact ||
-    (hosting && (narrow || tabsOpen || (detailsOpen && !detailsDocked)));
+    compact || (hosting && (tabsOpen || (detailsOpen && !detailsDocked)));
   const viewSwitch = condensed ? (
     // The same trigger as the Chats list's scope menu ("Chats ⌄").
     <DropdownMenu>
@@ -283,6 +291,17 @@ export function PlanHeader({
         variant={condensed ? "default" : "responsive"}
         title={current.name}
         titleId="tickets-heading"
+        {...(onBack && {
+          leading: (
+            <ReturnCrumb
+              origin="Back"
+              label={`Back to ${backTo ?? "the previous page"}`}
+              separator={false}
+              iconOnly
+              onReturn={onBack}
+            />
+          ),
+        })}
         titleLevel={mode === "overview" ? null : 1}
         icon={
           view ? (

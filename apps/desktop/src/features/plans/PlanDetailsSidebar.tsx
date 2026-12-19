@@ -79,6 +79,9 @@ export function PlanDetailsSidebar({
     (doc) => doc.id !== spec?.id && !doc.trashed,
   );
   const recentEntries = (feed.entries ?? []).slice(0, MAX_RECENT_CHANGES);
+  const latest = (feed.entries ?? []).find(
+    (entry) => entry.type === "authored",
+  );
 
   return (
     <div className="main-details-scroll" data-plan-details-body="">
@@ -179,6 +182,17 @@ export function PlanDetailsSidebar({
           </ul>
         )}
       </MainObjectDetailsSection>
+
+      {latest?.type === "authored" && (
+        <MainObjectDetailsSection title="Latest update">
+          <p className="main-details-note">
+            {progressBrief(latest.update.brief)}
+          </p>
+          <p className="main-details-empty">
+            {agoSentence(latest.update.reported_at, now)}
+          </p>
+        </MainObjectDetailsSection>
+      )}
 
       <MainObjectDetailsSection
         title="Recent changes"

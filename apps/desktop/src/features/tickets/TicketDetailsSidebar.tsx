@@ -1,4 +1,4 @@
-import { Bell, Folder, Layers, MessageSquare, Plus } from "lucide-react";
+import { Bell, Eye, Folder, Layers, MessageSquare, Plus } from "lucide-react";
 import { useContext } from "react";
 import { Button } from "@/components/ui/button";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -16,6 +16,7 @@ import type { Plan } from "@/lib/api/plans";
 import { linkLabel } from "./linked-work";
 import { LinkedWorkDialogs } from "./LinkedWork";
 import { useOpenTicket } from "./open-ticket";
+import { useFollow } from "./use-follow";
 import { reminderSummary } from "./reminder-summary";
 import { StatusIcon } from "./StatusIcon";
 import { useLinkedWork } from "./useLinkedWork";
@@ -48,6 +49,7 @@ export function TicketDetailsSidebar({
 }) {
   const { record: ticket } = useOpenTicket();
   const reminder = useOpenTicket("reminder");
+  const follow = useFollow(ticket.trashed ? null : ticket.reference);
   const work = useLinkedWork();
   const { requestChat } = useChatFeature();
   const openPlan = useContext(PlanNavigation);
@@ -142,15 +144,25 @@ export function TicketDetailsSidebar({
         </div>
       </MainObjectDetailsSection>
 
-      {reminderText && (
+      {(reminderText || follow.following) && (
         <MainObjectDetailsSection title="Attention">
           <ul className="main-details-list" aria-label="Ticket attention">
-            <li className="main-details-row" data-static="">
-              <span className="main-details-row-icon" aria-hidden="true">
-                <Bell size={14} />
-              </span>
-              <span className="main-details-row-label">{reminderText}</span>
-            </li>
+            {reminderText && (
+              <li className="main-details-row" data-static="">
+                <span className="main-details-row-icon" aria-hidden="true">
+                  <Bell size={14} />
+                </span>
+                <span className="main-details-row-label">{reminderText}</span>
+              </li>
+            )}
+            {follow.following && (
+              <li className="main-details-row" data-static="">
+                <span className="main-details-row-icon" aria-hidden="true">
+                  <Eye size={14} />
+                </span>
+                <span className="main-details-row-label">Following</span>
+              </li>
+            )}
           </ul>
         </MainObjectDetailsSection>
       )}
