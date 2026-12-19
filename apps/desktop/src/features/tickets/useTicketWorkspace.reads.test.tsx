@@ -1102,7 +1102,7 @@ test("user filter changes, same-scope reset, or concurrent revision moves cancel
   expect(screen.getByLabelText("reveal-ref").textContent).toBe("none");
 });
 
-test("Board columns read once per visible column without List reads, defer hidden refreshes, and catch up once when shown", async () => {
+test("Board refreshes visible card pages and grouped totals once, defers while hidden, and catches up when shown", async () => {
   setPreference("ticketLayout", "board");
   try {
     const signal = fakeChangeSignal();
@@ -1195,8 +1195,7 @@ test("Board columns read once per visible column without List reads, defer hidde
     );
     expect(listCalls).toHaveLength(6);
     expect(listCalls.every((entry) => entry.status !== null)).toBe(true);
-    expect(countCalls).toHaveLength(6);
-    expect(countCalls.every((status) => status !== null)).toBe(true);
+    expect(countCalls).toEqual([null]);
     expect(sourceCountCalls).toBe(1);
 
     // Workspace change refreshes each visible Board column once (never twice, never List).
@@ -1206,7 +1205,7 @@ test("Board columns read once per visible column without List reads, defer hidde
     });
     expect(listCalls).toHaveLength(6);
     expect(listCalls.every((entry) => entry.status !== null)).toBe(true);
-    expect(countCalls).toHaveLength(6);
+    expect(countCalls).toEqual([null]);
 
     // Explicit refresh / write report also refreshes each column once (no duplicate Board refresh).
     resetCounters();
@@ -1214,7 +1213,7 @@ test("Board columns read once per visible column without List reads, defer hidde
       await workspaceRef!.refresh();
     });
     expect(listCalls).toHaveLength(6);
-    expect(countCalls).toHaveLength(6);
+    expect(countCalls).toEqual([null]);
 
     // When hidden behind Visibility or inactive, workspace changes defer Board reads.
     resetCounters();
@@ -1254,7 +1253,7 @@ test("Board columns read once per visible column without List reads, defer hidde
       </TestReads>,
     );
     await waitFor(() => expect(listCalls).toHaveLength(6));
-    expect(countCalls).toHaveLength(6);
+    expect(countCalls).toEqual([null]);
   } finally {
     setPreference("ticketLayout", "list");
   }
@@ -1282,7 +1281,7 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
       supporting_document_id: null,
     };
     const todoOffsets: number[] = [];
-    const doneCountsCalls: number[] = [];
+    let countCalls = 0;
     let slowTodo = true;
     const pendingSlowTodo =
       deferred<{ ticket: unknown; latest_update: null }[]>();
@@ -1315,11 +1314,10 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
           return [];
         }
         if (command === "count_tickets") {
-          const { filter } = args as { filter: { status: string | null } };
-          if (filter.status === "Done") doneCountsCalls.push(1);
+          countCalls += 1;
           return {
-            total: filter.status === "Todo" ? todoRows.length : 0,
-            todo: filter.status === "Todo" ? todoRows.length : 0,
+            total: todoRows.length,
+            todo: todoRows.length,
             in_progress: 0,
             in_review: 0,
             done: 0,
@@ -1397,16 +1395,13 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
     expect(screen.getByLabelText("todo-error").textContent).not.toBe("none");
     expect(screen.getByLabelText("todo-count").textContent).toBe("200");
 
-    const doneCountBeforeRetry = doneCountsCalls.length;
+    const countBeforeRetry = countCalls;
     failTodoRefresh = false;
-    const todoCol = workspaceRef!.board.columns.find(
-      (c) => c.status === "Todo",
-    )!;
     await act(async () => {
-      await todoCol.retry?.();
+      await workspaceRef!.board.retryFailed();
     });
     expect(screen.getByLabelText("todo-error").textContent).toBe("none");
-    expect(doneCountsCalls.length).toBe(doneCountBeforeRetry);
+    expect(countCalls).toBe(countBeforeRetry);
   } finally {
     setPreference("ticketLayout", "list");
   }

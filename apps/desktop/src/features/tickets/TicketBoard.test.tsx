@@ -2886,7 +2886,7 @@ test("a Type filter carries the same choices from the list into the board column
   expect(screen.queryByRole("button", { name: /Design fixture/ })).toBeNull();
   expect(bridge.invoke).toHaveBeenCalledWith("count_tickets", {
     filter: expect.objectContaining({
-      status: "In review",
+      status: null,
       tag_groups: [
         { group_id: "type", tag_ids: ["bug-id"], include_empty: true },
       ],

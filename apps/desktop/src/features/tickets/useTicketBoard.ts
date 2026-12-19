@@ -6,8 +6,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { client, type FindFilter, type Ticket } from "@/lib/api/client";
-import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
+import {
+  client,
+  type FindFilter,
+  type StatusCounts,
+  type Ticket,
+} from "@/lib/api/client";
+import {
+  statusCountKey,
+  ticketStatuses,
+  type TicketStatus,
+} from "@/lib/statuses";
 import {
   skip,
   updatePagedRead,
@@ -20,8 +29,8 @@ import {
 import {
   PAGE_SIZE,
   boardColumnCardsRead,
-  boardColumnCountRead,
   mergeTicketPreservingSummary,
+  statusCountsRead,
 } from "./ticket-workspace-reads";
 
 const EMPTY_TICKETS: Ticket[] = [];
@@ -35,7 +44,6 @@ export type BoardColumn = {
   error: string;
   current: boolean;
   failed: boolean;
-  retry: () => Promise<void>;
 };
 
 type ColumnWaiter = {
@@ -57,7 +65,8 @@ type ColumnHookResult = {
   current: boolean;
   signature: string;
   loadMore: () => Promise<void>;
-  retry: () => Promise<void>;
+  retryCards: () => Promise<void>;
+  cardsFailed: boolean;
 };
 
 type PendingPlacement = {
@@ -158,9 +167,12 @@ function slotOf(column: readonly Ticket[], ticket: Ticket) {
 
 const noopAsync = async () => {};
 
+type BoardCountsState = ReturnType<typeof useRead<FindFilter, StatusCounts>>;
+
 function useBoardColumnRead(
   status: TicketStatus,
   filter: FindFilter,
+  countsState: BoardCountsState,
   active: boolean,
   desiredLimits?: () => Record<string, number> | undefined,
 ): ColumnHookResult {
@@ -174,14 +186,9 @@ function useBoardColumnRead(
     active,
     keepPreviousData: true,
   });
-  const countState = useRead(boardColumnCountRead, args, {
-    active,
-    keepPreviousData: true,
-  });
-
   const loadedTickets = cardsState.value?.tickets ?? EMPTY_TICKETS;
   const pageCount = cardsState.value?.pageCount ?? 0;
-  const countTotal = countState.value?.total ?? null;
+  const countTotal = countsState.value?.[statusCountKey[status]] ?? null;
   const desiredLimit = desiredLimits?.()?.[status] ?? 0;
   const hydratingLimit =
     !skipped &&
@@ -271,11 +278,6 @@ function useBoardColumnRead(
     pageCount,
   ]);
 
-  const retry = useCallback(async () => {
-    if (skipped) return;
-    await Promise.all([cardsState.retry(), countState.retry()]);
-  }, [skipped, cardsState, countState]);
-
   if (skipped) {
     return {
       status,
@@ -290,11 +292,12 @@ function useBoardColumnRead(
       current: true,
       signature: "skipped",
       loadMore: noopAsync,
-      retry: noopAsync,
+      retryCards: noopAsync,
+      cardsFailed: false,
     };
   }
 
-  const failure = cardsState.failure ?? countState.failure;
+  const failure = cardsState.failure ?? countsState.failure;
   const incompleteLimit =
     desiredLimit > 0 &&
     loadedTickets.length < desiredLimit &&
@@ -307,14 +310,10 @@ function useBoardColumnRead(
     !failure &&
     (cardsState.loadingMore ||
       cardsState.status === "loading" ||
-      countState.status === "loading" ||
+      countsState.status === "loading" ||
       hydratingLimit);
   const total =
-    incompleteLimit ||
-    cardsState.value === undefined ||
-    countState.value === undefined
-      ? null
-      : countTotal;
+    incompleteLimit || cardsState.value === undefined ? null : countTotal;
   const signature = `${pageCount}:${total ?? "x"}:${loadedTickets
     .map(
       (item) =>
@@ -331,7 +330,7 @@ function useBoardColumnRead(
     loading,
     initialSettled:
       (cardsState.status === "ready" &&
-        countState.status === "ready" &&
+        countsState.status === "ready" &&
         !hydratingLimit &&
         !cardsState.loadingMore) ||
       failure !== null,
@@ -339,12 +338,13 @@ function useBoardColumnRead(
     failed: failure !== null,
     current:
       cardsState.value !== undefined &&
-      countState.value !== undefined &&
+      countsState.value !== undefined &&
       cardsState.current &&
-      countState.current,
+      countsState.current,
     signature,
     loadMore,
-    retry,
+    retryCards: cardsState.retry,
+    cardsFailed: cardsState.failure !== null,
   };
 }
 
@@ -381,7 +381,6 @@ function applyColumnPatches(
       error: column.error,
       current: column.current,
       failed: column.failed,
-      retry: column.retry,
     }));
   }
 
@@ -414,7 +413,6 @@ function applyColumnPatches(
       error: column.error,
       current: column.current,
       failed: column.failed,
-      retry: column.retry,
     };
   });
 
@@ -436,8 +434,8 @@ function applyColumnPatches(
 }
 
 /**
- * Independent declared reads per Board column; one refresh owner via workspace
- * reads, core owns matching/ordering, desktop owns pages and optimistic placement.
+ * Card pages are independent per column. One status-count read supplies all
+ * column totals, with the same filter as the Board.
  */
 export function useTicketBoard(
   filter: FindFilter,
@@ -451,40 +449,52 @@ export function useTicketBoard(
     [key],
   );
 
+  const countsState = useRead(statusCountsRead, requestFilter, {
+    active,
+    keepPreviousData: true,
+  });
+  const retryCounts = countsState.retry;
+
   // Fixed six status columns in display order for unconditional hook order.
   const col0 = useBoardColumnRead(
     ticketStatuses[0],
     requestFilter,
+    countsState,
     active,
     desiredLimits,
   );
   const col1 = useBoardColumnRead(
     ticketStatuses[1],
     requestFilter,
+    countsState,
     active,
     desiredLimits,
   );
   const col2 = useBoardColumnRead(
     ticketStatuses[2],
     requestFilter,
+    countsState,
     active,
     desiredLimits,
   );
   const col3 = useBoardColumnRead(
     ticketStatuses[3],
     requestFilter,
+    countsState,
     active,
     desiredLimits,
   );
   const col4 = useBoardColumnRead(
     ticketStatuses[4],
     requestFilter,
+    countsState,
     active,
     desiredLimits,
   );
   const col5 = useBoardColumnRead(
     ticketStatuses[5],
     requestFilter,
+    countsState,
     active,
     desiredLimits,
   );
@@ -532,11 +542,10 @@ export function useTicketBoard(
     if (!active) return;
     const genAtStart = patchGeneration.current;
     setFreshTracker((current) => ({ ...current, fresh: NO_FRESH }));
-    await Promise.all(
-      latestRef.current.rawColumns
-        .filter((column) => !column.skipped)
-        .map((column) => column.retry()),
-    );
+    await Promise.all([
+      retryCounts(),
+      ...latestRef.current.rawColumns.map((column) => column.retryCards()),
+    ]);
     if (patchGeneration.current === genAtStart) {
       setPatchState((current) =>
         current.key === key && current.byId.size > 0
@@ -544,19 +553,22 @@ export function useTicketBoard(
           : current,
       );
     }
-  }, [active, key]);
+  }, [active, key, retryCounts]);
 
   const retryFailed = useCallback(async () => {
     if (!active) return;
     const failedColumns = latestRef.current.rawColumns.filter(
-      (column) => !column.skipped && column.failed,
+      (column) => column.cardsFailed,
     );
-    if (failedColumns.length === 0) {
+    if (failedColumns.length === 0 && !countsState.failure) {
       await refresh();
       return;
     }
-    await Promise.all(failedColumns.map((column) => column.retry()));
-  }, [active, refresh]);
+    await Promise.all([
+      ...(countsState.failure ? [retryCounts()] : []),
+      ...failedColumns.map((column) => column.retryCards()),
+    ]);
+  }, [active, countsState.failure, refresh, retryCounts]);
 
   const loadMore = useCallback(async (status: TicketStatus) => {
     const column = latestRef.current.rawColumns.find(
@@ -599,12 +611,15 @@ export function useTicketBoard(
         : (ticket.status as TicketStatus);
       const existingAt = latestRef.current.patches.get(ticket.id)?.at;
       const fills: Fill[] = [];
+      let departed: TicketStatus | undefined;
+      let arrived: TicketStatus | undefined;
       for (const col of latestRef.current.rawColumns) {
         if (col.skipped) continue;
         const colArgs = { status: col.status, filter: requestFilter };
         const inCol = col.tickets.some((item) => item.id === ticket.id);
         if (col.status !== targetStatus) {
           if (!inCol) continue;
+          if (col.current) departed = col.status;
           fills.push(
             updatePagedRead(boardColumnCardsRead, colArgs, (page) => {
               const rows = page.rows.filter((item) => item.id !== ticket.id);
@@ -612,10 +627,6 @@ export function useTicketBoard(
                 ? page
                 : { ...page, rows };
             }),
-            updateRead(boardColumnCountRead, colArgs, (counts) => ({
-              ...counts,
-              total: Math.max(0, counts.total - 1),
-            })),
           );
         } else if (inCol) {
           fills.push(
@@ -630,6 +641,7 @@ export function useTicketBoard(
             }),
           );
         } else {
+          arrived = col.status;
           const insertAt = existingAt ?? slotOf(col.tickets, ticket);
           let remaining = insertAt;
           let inserted = false;
@@ -651,12 +663,29 @@ export function useTicketBoard(
               remaining -= page.rows.length;
               return page;
             }),
-            updateRead(boardColumnCountRead, colArgs, (counts) => ({
-              ...counts,
-              total: counts.total + 1,
-            })),
           );
         }
+      }
+      // Readiness can change for other tickets after a move. Let the grouped
+      // refresh determine membership when the Board filters on it.
+      if (departed && !requestFilter.availability) {
+        const from = statusCountKey[departed];
+        const to = arrived && statusCountKey[arrived];
+        fills.push(
+          updateRead(statusCountsRead, requestFilter, (counts) => {
+            if (counts[from] === 0) return counts;
+            const next = {
+              ...counts,
+              [from]: counts[from] - 1,
+              total: counts.total - 1,
+            };
+            if (to) {
+              next[to] += 1;
+              next.total += 1;
+            }
+            return next;
+          }),
+        );
       }
       if (fills.length > 0) prime({ fills });
       setPatchState((current) => {

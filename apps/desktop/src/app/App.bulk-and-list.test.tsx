@@ -1909,6 +1909,12 @@ test("Board Retry restores its header total and each well through one shared ref
       (args as { filter?: { status?: string } })?.filter?.status,
   );
   expect(wellReads).toHaveLength(6);
+  const countReads = bridge.invoke.mock.calls.filter(
+    ([command]) => command === "count_tickets",
+  );
+  expect(countReads).toEqual([
+    ["count_tickets", { filter: expect.objectContaining({ status: null }) }],
+  ]);
 });
 
 test("a failed Board status stays on its card with anchored Details and the same Retry intent", async () => {
