@@ -18,10 +18,9 @@ import "./reads";
 notifyManager.setScheduler((callback) => queueMicrotask(callback));
 
 /**
- * The cache and the rules for when it is read. Nothing reads on a timer, on
- * window focus or on reconnect. A read is read when it is first shown, and
- * again when the person presses Retry, when a change or an own write makes it
- * stale while it is visible, or when it is shown after such a change it missed.
+ * The cache and the rules for when it is read. Views never set their own timers
+ * or read on focus or reconnect. Ordinary reads start when shown for the first
+ * time, on Retry, or when shown after a change or a write made them stale.
  * A read that failed is not read again because another view of it mounted or
  * because it was shown again with no change since it failed.
  */
@@ -32,6 +31,8 @@ export type Reads = {
   failure(queryKey: QueryKey): unknown;
   /** The Workspace changed behind our back: make every visible read stale. */
   changed(): void;
+  /** A stable Workspace token can still advance a visible download. */
+  unchanged(): void;
   /** The desktop's own write succeeded; see `useWrote`. */
   wrote(returned?: Returned): Promise<void>;
   /** The whole Workspace was replaced; see `useReplaced`. */
@@ -271,6 +272,22 @@ export function createReads(
       supersede();
       void makeStale(true).catch(() => {});
       moved();
+    },
+    unchanged() {
+      void client.refetchQueries(
+        {
+          type: "active",
+          predicate: (query) => {
+            const pollWhile = query.meta?.pollWhile;
+            return (
+              query.state.fetchStatus === "idle" &&
+              typeof pollWhile === "function" &&
+              pollWhile(query.state.data)
+            );
+          },
+        },
+        { cancelRefetch: false },
+      );
     },
     async reread(queryKey, start) {
       const query = lookup(queryKey);

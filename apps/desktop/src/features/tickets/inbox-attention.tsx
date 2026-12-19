@@ -22,6 +22,7 @@ import {
   useChatFeature,
 } from "@/features/chats/use-chats";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useVisible } from "@/lib/workspace-reads";
 import { useNow } from "@/lib/use-now";
 import {
   describeFailure,
@@ -56,6 +57,7 @@ type AttentionScope = {
 
 type ScopedSnapshot<TScope, TRead> = {
   scope: TScope;
+  trigger: string;
   read: TRead;
 };
 
@@ -187,6 +189,7 @@ function useScopedRead<TScope, TRead>({
   scope,
   empty,
   trigger,
+  visible,
   read,
   failed,
   rethrowError = false,
@@ -194,6 +197,7 @@ function useScopedRead<TScope, TRead>({
   scope: TScope;
   empty: TRead;
   trigger: string;
+  visible: boolean;
   read: (scope: TScope, canCommit: () => boolean) => Promise<TRead>;
   failed: (previous: TRead, reason: unknown) => TRead;
   rethrowError?: boolean;
@@ -209,7 +213,7 @@ function useScopedRead<TScope, TRead>({
   const state = snapshot?.scope === scope ? snapshot.read : empty;
 
   useEffect(() => {
-    void trigger;
+    if (!visible) return;
     let active = true;
     let latest = 0;
     let lastPublished = 0;
@@ -229,7 +233,7 @@ function useScopedRead<TScope, TRead>({
       const publish = (nextRead: TRead) => {
         if (!canPublish()) return;
         lastPublished = request;
-        const next = { scope, read: nextRead };
+        const next = { scope, trigger, read: nextRead };
         published.current = next;
         setSnapshot(next);
       };
@@ -249,16 +253,20 @@ function useScopedRead<TScope, TRead>({
     }
 
     loadLatest.current = load;
-    void load().catch(() => {});
+    const saved = published.current;
+    if (saved?.scope !== scope || saved.trigger !== trigger)
+      void load().catch(() => {});
     return () => {
       active = false;
+      loadLatest.current = null;
     };
-  }, [scope, empty, trigger, read, failed, rethrowError]);
+  }, [scope, empty, trigger, visible, read, failed, rethrowError]);
 
   return {
     state,
     readLatest: (isCurrentVisit: () => boolean) =>
-      loadLatest.current?.(isCurrentVisit) ?? Promise.resolve(state),
+      (visible ? loadLatest.current?.(isCurrentVisit) : null) ??
+      Promise.resolve(state),
   };
 }
 
@@ -271,6 +279,7 @@ export function InboxAttentionProvider({
   revision?: number;
 }) {
   const change = useWorkspaceChange();
+  const visible = useVisible();
   const { revision: chatRevision, workspaceGeneration } = useChatFeature();
   const chats = useChatClient();
   const now = useNow();
@@ -286,6 +295,7 @@ export function InboxAttentionProvider({
     scope,
     empty: emptyTicketRead,
     trigger: ticketTrigger,
+    visible,
     read: readTicket,
     failed: failedTicket,
     rethrowError: true,
@@ -294,6 +304,7 @@ export function InboxAttentionProvider({
     scope,
     empty: emptyChatRead,
     trigger: chatTrigger,
+    visible,
     read: readChat,
     failed: failedChat,
   });

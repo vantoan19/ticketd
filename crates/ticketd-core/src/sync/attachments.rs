@@ -242,7 +242,6 @@ struct Receiving<'a> {
     hash: Sha256,
     received: u64,
     saved: u64,
-    reported_at: Instant,
     connection: &'a Connection,
     receipt: &'a DownloadReceipt<'a>,
     /// Why a write failed here. The storage reports any failed write of its
@@ -270,8 +269,9 @@ impl Receiving<'_> {
         self.received += written as u64;
         if self.received - self.saved >= PROGRESS_STEP {
             self.saved = self.received;
-            let updated = self
-                .connection
+            // The desktop rechecks active downloads on its shared poll. Only
+            // start and completion update the Workspace change token.
+            self.connection
                 .execute(
                     "UPDATE sync_attachments SET progress = ?5
                      WHERE id = ?1 AND sha256 = ?3 AND version = ?4 AND state = 'downloading'
@@ -286,12 +286,6 @@ impl Receiving<'_> {
                     ],
                 )
                 .map_err(std::io::Error::other)?;
-            // The desktop observes progress through the ordinary Workspace poll.
-            // Limit notifications independently of progress saved for other downloads.
-            if updated != 0 && self.reported_at.elapsed() >= Duration::from_secs(1) {
-                touch(self.connection).map_err(std::io::Error::other)?;
-                self.reported_at = Instant::now();
-            }
         }
         Ok(written)
     }
@@ -851,7 +845,6 @@ impl Workspace {
                 hash: Sha256::new(),
                 received: 0,
                 saved: 0,
-                reported_at: Instant::now(),
                 connection: &self.connection,
                 receipt: &receipt,
                 fault: None,
@@ -1059,7 +1052,6 @@ mod tests {
             hash: Sha256::new(),
             received: 0,
             saved: 0,
-            reported_at: Instant::now(),
             connection: &connection,
             receipt: &DownloadReceipt {
                 id: "attachment",

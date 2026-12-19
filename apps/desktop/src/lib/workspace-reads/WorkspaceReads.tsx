@@ -29,7 +29,10 @@ export function WorkspaceReads({
     setVersion((value) => value + 1);
   }, []);
   const [reads] = useState(() => createReads(source, moved));
-  useEffect(() => source.subscribe(reads.changed), [source, reads]);
+  useEffect(
+    () => source.subscribe(reads.changed, reads.unchanged),
+    [source, reads],
+  );
   return (
     <ReadsContext.Provider value={reads}>
       <WorkspaceChangeProvider value={version}>

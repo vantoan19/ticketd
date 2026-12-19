@@ -7,12 +7,20 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
-import { Visibility } from "@/lib/workspace-reads";
+import {
+  pollWorkspaceChanges,
+  read,
+  useRead,
+  Visibility,
+} from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import type { ReactNode } from "react";
 import { useAvailability } from "./availability";
 
+vi.mock("@/lib/api/changes", () => ({
+  changesClient: { token: async () => 1 },
+}));
 vi.mock("@/lib/sync-review-api", () => ({
   syncReview: { availability: vi.fn(), download: vi.fn() },
 }));
@@ -64,6 +72,85 @@ test("cards that ask in the same turn share one availability read, each seeing o
   });
   expect(await screen.findByText("b: downloaded")).toBeTruthy();
   expect(syncReview.availability).toHaveBeenCalledTimes(1);
+});
+
+test("the shared Workspace poll refreshes only visible, downloading Files while the token is unchanged", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let progress = 10;
+  const availability = vi.mocked(syncReview.availability);
+  availability.mockImplementation(async (ids) =>
+    ids.map((id) => ({
+      id,
+      state: id === "local" || progress === 100 ? "downloaded" : "downloading",
+      progress: id === "local" || progress === 100 ? null : progress,
+    })),
+  );
+  const readTickets = vi.fn(async () => "ticket rows");
+  const tickets = read({
+    key: "progress-test-tickets",
+    call: readTickets,
+    failure: "read tickets",
+  });
+  function TicketList() {
+    return <p>{useRead(tickets, "all").value}</p>;
+  }
+  function Progress({ title }: { title: string }) {
+    const result = useAvailability(["download"]);
+    return (
+      <output aria-label={title}>
+        {result.of("download")?.progress ?? result.of("download")?.state}
+      </output>
+    );
+  }
+  const signal = pollWorkspaceChanges();
+  const view = (hidden: boolean) => (
+    <TestReads signal={signal}>
+      <TicketList />
+      <Visibility hidden={hidden}>
+        <Progress title="First reader" />
+        <Progress title="Second reader" />
+      </Visibility>
+      <Names id="local" />
+    </TestReads>
+  );
+  const { rerender } = renderView(view(false));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByLabelText("First reader").textContent).toBe("10");
+  expect(screen.getByText("ticket rows")).toBeTruthy();
+  availability.mockClear();
+  progress = 65;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.getByLabelText("First reader").textContent).toBe("65");
+  expect(screen.getByLabelText("Second reader").textContent).toBe("65");
+  expect(availability.mock.calls).toEqual([[["download"]]]);
+  expect(readTickets).toHaveBeenCalledTimes(1);
+
+  availability.mockClear();
+  rerender(view(true));
+  progress = 100;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(availability).not.toHaveBeenCalled();
+  rerender(view(false));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.getByLabelText("First reader").textContent).toBe("downloaded");
+  availability.mockClear();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(availability).not.toHaveBeenCalled();
 });
 
 test("a failed shared read fails each asker alone and leaves what it knew", async () => {

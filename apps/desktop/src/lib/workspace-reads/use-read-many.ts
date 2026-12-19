@@ -11,6 +11,8 @@ export type BatchedRead<V> = {
   readonly limit: number;
   readonly call: (ids: string[]) => Promise<ReadonlyMap<string, V>>;
   readonly failure: string;
+  /** Recheck this visible value on a poll even when the Workspace token is stable. */
+  readonly pollWhile?: (value: unknown) => boolean;
 };
 
 /** Each ID owns one cache entry. Fetches started together share the native batch. */
@@ -30,7 +32,10 @@ export function useReadMany<V>(
           "limit" in spec ? reads.batch(spec, id, signal) : spec.call(id),
         enabled: (query: Parameters<typeof reads.mayRead>[0]) =>
           shown && reads.mayRead(query),
-        meta: { visible: shown },
+        meta: {
+          visible: shown,
+          ...("pollWhile" in spec && { pollWhile: spec.pollWhile }),
+        },
       })),
     },
     reads.client,

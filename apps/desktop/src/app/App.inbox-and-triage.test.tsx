@@ -476,6 +476,58 @@ test("Inbox and Chats share one fresh summary pass across Files visits", async (
   expect(list).not.toHaveBeenCalled();
 });
 
+test("returning to a minimized window refreshes dirty Chat summaries once", async ({
+  onTestFinished,
+}) => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "minimized", title: "Before minimize" }),
+        items: [],
+      },
+    ],
+  });
+  const signal = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(fakeChangeSignal());
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  onTestFinished(() => {
+    signal.mockRestore();
+    visibility.mockRestore();
+  });
+  const summaries = vi.spyOn(client, "listAttentionChats");
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Chats(?:,|$)/ }));
+  await screen.findByRole("button", { name: /^Before minimize,/ });
+  summaries.mockClear();
+  function setVisibility(state: DocumentVisibilityState) {
+    visibility.mockReturnValue(state);
+    fireEvent(document, new Event("visibilitychange"));
+  }
+  setVisibility("hidden");
+  await act(async () =>
+    client.patch("minimized", { title: "While minimized" }),
+  );
+  await act(async () => client.patch("minimized", { title: "Latest title" }));
+  expect(summaries).not.toHaveBeenCalled();
+  setVisibility("visible");
+  await screen.findByRole("button", { name: /^Latest title,/ });
+  expect(summaries).toHaveBeenCalledTimes(1);
+  setVisibility("hidden");
+  setVisibility("visible");
+  expect(summaries).toHaveBeenCalledTimes(1);
+});
+
 test("a linked Ticket refresh supersedes an in-flight Chat overview read", async ({
   onTestFinished,
 }) => {

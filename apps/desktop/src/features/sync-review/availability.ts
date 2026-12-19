@@ -12,6 +12,11 @@ const availabilityRead: BatchedRead<Availability> = {
       (await syncReview.availability(ids)).map((item) => [item.id, item]),
     ),
   failure: "check where the file is stored",
+  pollWhile: (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    "state" in value &&
+    value.state === "downloading",
 };
 
 export function storageWord(availability: Availability | undefined): string {
