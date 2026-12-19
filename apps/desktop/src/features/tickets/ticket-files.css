@@ -92,6 +92,9 @@
   min-height: 36px;
   padding: 5px 8px;
 }
+.ticket-files-list-icon {
+  display: none;
+}
 .ticket-files-list-badge {
   flex: none;
   min-width: 48px;
