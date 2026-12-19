@@ -13,7 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { pdfDocument } from "@/test/pdf-document";
 import type { Attachment } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
@@ -53,7 +53,8 @@ function screenshot(id: string, name = id, size = 4096): Attachment {
 function library(
   files: Attachment[],
   {
-    availability = () => [],
+    availability = () =>
+      files.map(({ id }) => ({ id, state: "downloaded", progress: null })),
     status = () => "available",
   }: {
     availability?: () => {
@@ -189,16 +190,17 @@ test("pictures wait for the viewport and update when a visible file finishes dow
           state: downloaded ? "downloaded" : "downloading",
           progress: downloaded ? null : 40,
         },
+        { id: "far", state: "downloaded", progress: null },
       ],
       status: (id) =>
         id === "shot" && !downloaded ? "incomplete" : "available",
     },
   );
-  const view = render(
-    <WorkspaceChangeProvider value={0}>
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
       <AttachmentLibrary />
-    </WorkspaceChangeProvider>,
-    { wrapper: TestReads },
+    </TestReads>,
   );
   const row = await screen.findByRole("button", { name: "Screenshot" });
   const offscreen = screen.getByRole("button", {
@@ -209,11 +211,7 @@ test("pictures wait for the viewport and update when a visible file finishes dow
   expect(within(row).queryByRole("presentation", { hidden: true })).toBeNull();
 
   downloaded = true;
-  view.rerender(
-    <WorkspaceChangeProvider value={1}>
-      <AttachmentLibrary />
-    </WorkspaceChangeProvider>,
-  );
+  await act(async () => signal.change());
   const loaded = await within(row).findByRole("presentation", { hidden: true });
   fireEvent.load(loaded);
   expect(loaded.hidden).toBe(false);
@@ -274,6 +272,8 @@ test.each([1, 25, 100, 1000])(
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "attachment_workspace_id") return "workspace";
       if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
+      if (command === "attachment_availability")
+        return [{ id: file.id, state: "downloaded", progress: null }];
       if (command === "current_work_attachments") {
         return {
           groups: [

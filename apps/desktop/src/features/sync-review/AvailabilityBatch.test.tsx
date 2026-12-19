@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render as renderView,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
 import { Visibility } from "@/lib/workspace-reads";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import type { ReactNode } from "react";
 import { useAvailability } from "./availability";
 
 vi.mock("@/lib/sync-review-api", () => ({
@@ -14,16 +21,23 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+const render = (view: ReactNode, signal = fakeChangeSignal()) =>
+  renderView(view, {
+    wrapper: ({ children }) => (
+      <TestReads signal={signal}>{children}</TestReads>
+    ),
+  });
+
 function Names({ id }: { id: string }) {
   const availability = useAvailability([id]);
   return <p>{`${id}: ${availability.of(id)?.state ?? "unknown"}`}</p>;
 }
-const cards = (version: number) => (
-  <WorkspaceChangeProvider value={version}>
+const cards = (
+  <>
     <Names id="a" />
     <Names id="b" />
     <Names id="c" />
-  </WorkspaceChangeProvider>
+  </>
 );
 
 test("cards that ask in the same turn share one availability read, each seeing only its own file", async () => {
@@ -35,7 +49,8 @@ test("cards that ask in the same turn share one availability read, each seeing o
   vi.mocked(syncReview.availability).mockImplementation(async (ids) =>
     states.filter((item) => ids.includes(item.id)),
   );
-  const view = render(cards(1));
+  const signal = fakeChangeSignal();
+  render(cards, signal);
   expect(await screen.findByText("b: not_downloaded")).toBeTruthy();
   expect(screen.getByText("a: downloaded")).toBeTruthy();
   expect(screen.getByText("c: downloading")).toBeTruthy();
@@ -45,7 +60,7 @@ test("cards that ask in the same turn share one availability read, each seeing o
   vi.mocked(syncReview.availability).mockClear();
   states[1] = { id: "b", state: "downloaded", progress: null };
   await act(async () => {
-    view.rerender(cards(2));
+    signal.change();
   });
   expect(await screen.findByText("b: downloaded")).toBeTruthy();
   expect(syncReview.availability).toHaveBeenCalledTimes(1);
@@ -53,7 +68,7 @@ test("cards that ask in the same turn share one availability read, each seeing o
 
 test("a failed shared read fails each asker alone and leaves what it knew", async () => {
   vi.mocked(syncReview.availability).mockRejectedValue(new Error("offline"));
-  render(cards(1));
+  render(cards);
   expect(await screen.findByText("a: unknown")).toBeTruthy();
   expect(syncReview.availability).toHaveBeenCalledTimes(1);
 });
@@ -121,19 +136,12 @@ test("a later partial failure retains the last confirmed state for the failed ID
       </output>
     );
   }
-  const view = render(
-    <WorkspaceChangeProvider value={0}>
-      <Reader />
-    </WorkspaceChangeProvider>,
-  );
+  const signal = fakeChangeSignal();
+  render(<Reader />, signal);
   expect(await screen.findByText("not_downloaded/not_downloaded")).toBeTruthy();
   refreshed = true;
   await act(async () => {
-    view.rerender(
-      <WorkspaceChangeProvider value={1}>
-        <Reader />
-      </WorkspaceChangeProvider>,
-    );
+    signal.change();
   });
   expect(screen.getByText("downloaded/not_downloaded")).toBeTruthy();
 });
@@ -179,20 +187,39 @@ test.each([999, 1000, 1001])(
 );
 
 test("availability waits while its view is hidden and catches up once", async () => {
-  const view = (version: number, hidden: boolean) => (
-    <Visibility hidden={hidden}>{cards(version)}</Visibility>
+  const signal = fakeChangeSignal();
+  const view = (hidden: boolean) => (
+    <Visibility hidden={hidden}>{cards}</Visibility>
   );
   vi.mocked(syncReview.availability).mockResolvedValue([]);
-  const mounted = render(view(1, false));
+  const mounted = render(view(false), signal);
   await act(async () => {});
   expect(syncReview.availability).toHaveBeenCalledOnce();
-  await act(async () => mounted.rerender(view(1, true)));
-  await act(async () => mounted.rerender(view(2, true)));
-  await act(async () => mounted.rerender(view(3, true)));
+  await act(async () => mounted.rerender(view(true)));
+  await act(async () => signal.change());
+  await act(async () => signal.change());
   expect(syncReview.availability).toHaveBeenCalledOnce();
-  await act(async () => mounted.rerender(view(3, false)));
+  await act(async () => mounted.rerender(view(false)));
   expect(syncReview.availability).toHaveBeenCalledTimes(2);
-  await act(async () => mounted.rerender(view(3, true)));
-  await act(async () => mounted.rerender(view(3, false)));
+  await act(async () => mounted.rerender(view(true)));
+  await act(async () => mounted.rerender(view(false)));
   expect(syncReview.availability).toHaveBeenCalledTimes(2);
+});
+
+test("a second reader reuses a File's current storage answer", async () => {
+  vi.mocked(syncReview.availability).mockResolvedValue([
+    { id: "a", state: "downloaded", progress: null },
+  ]);
+  const view = render(<Names id="a" />);
+  expect(await screen.findByText("a: downloaded")).toBeTruthy();
+  await act(async () => {
+    view.rerender(
+      <>
+        <Names id="a" />
+        <Names id="a" />
+      </>,
+    );
+  });
+  expect(screen.getAllByText("a: downloaded")).toHaveLength(2);
+  expect(syncReview.availability).toHaveBeenCalledTimes(1);
 });

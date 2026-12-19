@@ -1,3 +1,7 @@
+import {
+  attachmentListEntries,
+  stackThumbnailFiles,
+} from "./attachment-list-entries";
 // @vitest-environment jsdom
 import {
   act,
@@ -17,7 +21,6 @@ import type {
 } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { setPreference } from "@/lib/preferences";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { useReplaced } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -400,12 +403,12 @@ test.each([4, 1001])(
       }
       return bridgeDefault(command);
     });
-    const library = (change: number) => (
-      <WorkspaceChangeProvider value={change}>
+    const signal = fakeChangeSignal();
+    render(
+      <TestReads signal={signal}>
         <AttachmentLibrary />
-      </WorkspaceChangeProvider>
+      </TestReads>,
     );
-    const view = render(library(0), { wrapper: TestReads });
     const stack = await screen.findByRole("button", {
       name: `Review the release, ${count} files`,
       description: /Not opened yet/,
@@ -431,7 +434,7 @@ test.each([4, 1001])(
     expect(stack.isConnected).toBe(false);
 
     requests.length = 0;
-    view.rerender(library(1));
+    act(() => signal.change());
     await act(async () => {});
     expect(requests).toEqual([]);
     fireEvent.keyDown(group, { key: "ArrowRight" });
@@ -463,12 +466,12 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
     return bridgeDefault(command);
   });
   const stackName = /Review the release.*4 files/;
-  const library = (change: number) => (
-    <WorkspaceChangeProvider value={change}>
+  const signal = fakeChangeSignal();
+  const view = render(
+    <TestReads signal={signal}>
       <AttachmentLibrary />
-    </WorkspaceChangeProvider>
+    </TestReads>,
   );
-  const view = render(library(0), { wrapper: TestReads });
   const stack = await screen.findByRole("button", {
     name: stackName,
     expanded: false,
@@ -506,7 +509,7 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
   expect(stack.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
   progress = 65;
-  view.rerender(library(1));
+  act(() => signal.change());
   await act(async () => {});
   fireEvent.keyDown(stack, { key: "ArrowRight" });
   expect(stack.getAttribute("aria-expanded")).toBe("true");
@@ -1101,3 +1104,23 @@ test.each(["current", "recent"] as const)(
     );
   },
 );
+
+test("a mixed full File stack uses the native navigator's threshold and image order", () => {
+  // Match the four-file boundary in attachment_current_work.rs.
+  const files = [
+    { ...row("note.txt", "note"), family: "text" as const },
+    ...["first", "second", "third"].map((name) => ({
+      ...row(`${name}.png`, name),
+      family: "image" as const,
+    })),
+  ];
+  expect(attachmentListEntries(files.slice(0, 3), "current")).toEqual(
+    files.slice(0, 3),
+  );
+  const [entry] = attachmentListEntries(files, "current");
+  if (!entry || !("files" in entry) || !entry.files)
+    throw new Error("Missing full File stack");
+  expect(
+    stackThumbnailFiles(entry.files).map(({ attachment }) => attachment.id),
+  ).toEqual(["first", "second", "third"]);
+});

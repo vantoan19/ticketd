@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useVisible } from "@/lib/workspace-reads";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import { prepareReport } from "./html-report";
 import { fileType, purged } from "./file-words";
@@ -278,8 +279,9 @@ export function useStill(
     setRequest({ id, kind, locator });
     setStill(null);
   }
+  const visible = useVisible();
   useEffect(() => {
-    if (!id || !kind) return;
+    if (!visible || !id || !kind) return;
     if (kind === "image") return loadPicture(id, locator, setStill);
 
     const controller = new AbortController();
@@ -313,7 +315,7 @@ export function useStill(
     return () => {
       controller.abort();
     };
-  }, [id, kind, locator]);
+  }, [id, kind, locator, visible]);
   return still;
 }
 

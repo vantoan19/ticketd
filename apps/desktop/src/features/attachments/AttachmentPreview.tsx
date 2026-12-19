@@ -1249,19 +1249,7 @@ export function AttachmentPreview({
                           variant="ghost"
                           size="compact"
                           disabled={shownPreview.busy}
-                          onClick={() => {
-                            if (!file) return;
-                            void preview.action(
-                              "download this version",
-                              async () => {
-                                await attachments.downloadRevision(
-                                  file.id,
-                                  historical.id,
-                                );
-                                shownPreview.retry();
-                              },
-                            );
-                          }}
+                          onClick={() => void shownPreview.downloadVersion?.()}
                         >
                           Download version
                         </Button>

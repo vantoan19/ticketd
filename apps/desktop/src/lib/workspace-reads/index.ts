@@ -14,6 +14,7 @@ export {
   updatePagedRead,
 } from "./catalog";
 export type { ReadSpec, PagedReadSpec, Returned, Fill, Skip } from "./catalog";
+export { useReadMany, type BatchedRead } from "./use-read-many";
 export { useRead } from "./use-read";
 export { useKnown } from "./use-known";
 export { usePagedRead } from "./use-paged-read";
@@ -23,6 +24,10 @@ export { withCurrent } from "./read-state";
 export { useWrote } from "./use-wrote";
 export { usePrime } from "./use-prime";
 export { useReplaced } from "./use-replaced";
-export { ticketRead, ticketTagVocabularyRead } from "./reads";
+export {
+  attachmentLinkRead,
+  ticketRead,
+  ticketTagVocabularyRead,
+} from "./reads";
 export { pollWorkspaceChanges } from "./change-signal";
 export type { ChangeSignal } from "./change-signal";

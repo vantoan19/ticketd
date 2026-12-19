@@ -38,7 +38,8 @@ export function PreviewFacts({
   if (!file) return null;
   const type = fileType(file.original_filename, info?.media_type);
   const usage = info?.usage;
-  const pages = info?.html_bundle?.pages.length;
+  const pages =
+    info?.html_bundle?.pages.length ?? preview.bundlePages(file.locator);
   const facts = (
     <dl className="attachment-facts">
       <dt>Added</dt>
@@ -66,7 +67,9 @@ export function PreviewFacts({
           <dt>Type</dt>
           <dd>
             {pages === undefined
-              ? type.word
+              ? info?.html_bundle_pending
+                ? "ZIP archive"
+                : type.word
               : `HTML bundle · ${pages} ${pages === 1 ? "page" : "pages"}`}
             {pictureSize &&
               ` · ${pictureSize.width} × ${pictureSize.height} px`}
@@ -74,14 +77,18 @@ export function PreviewFacts({
           {preview.availabilityKnown && (
             <>
               <dt>Stored</dt>
-              <dd>{storageWord(preview.stored)}</dd>
+              <dd>
+                {preview.availabilityOmitted
+                  ? "Unavailable"
+                  : storageWord(preview.stored)}
+              </dd>
             </>
           )}
         </>
       )}
       <dt>Original name</dt>
       <dd className="attachment-facts-name">{file.original_filename}</dd>
-      {(info?.html || info?.html_bundle) && (
+      {(info?.html || info?.html_bundle || pages !== undefined) && (
         <>
           <dt>Preview</dt>
           <dd>Isolated sandbox · Interactive &amp; online</dd>

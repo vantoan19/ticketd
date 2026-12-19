@@ -344,6 +344,23 @@ export function PreviewStage({
     );
   else if (!preview.availabilityKnown)
     body = <PreviewLoading shape={type.family === "pdf" ? "page" : "block"} />;
+  else if (preview.availabilityOmitted)
+    body = (
+      <PreviewState
+        family={type.family}
+        label={label}
+        title="File unavailable"
+        sentence="This Workspace did not list the file."
+        action={
+          <RetryActions
+            onRetry={() => {
+              void preview.availability.retry();
+              preview.retry();
+            }}
+          />
+        }
+      />
+    );
   else if (failed && file)
     body = (
       <PreviewState
@@ -424,7 +441,10 @@ export function PreviewStage({
         readingPosition={pdfReadingPosition}
       />
     );
-  } else if ((info?.html || info?.html_bundle) && file) {
+  } else if (
+    (info?.html || info?.html_bundle || info?.html_bundle_pending) &&
+    file
+  ) {
     reportShown = htmlPreviewActive;
     body = htmlPreviewActive && (
       <HtmlStage
@@ -433,6 +453,7 @@ export function PreviewStage({
         attempt={preview.attempt}
         onRetry={preview.retry}
         onEscape={onHtmlEscape}
+        onBundlePages={preview.recordBundle}
         commands={htmlStageCommands}
       />
     );

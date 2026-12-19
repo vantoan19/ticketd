@@ -111,10 +111,15 @@ test("a kept link shows its label and opens the pinned byte target", async () =>
       current: false,
     },
   };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "resolve_attachment_uri") return pinned;
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_preview")
       return {
         attachment: log,
@@ -179,7 +184,12 @@ test("mounted Markdown refreshes current files and keeps the pinned report and i
           };
     if (command === "resolve_attachment_uri") return file;
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_html")
       return `<p>${target === "report-1~kept" ? "kept" : generation} report</p>`;
     if (command === "attachment_preview")

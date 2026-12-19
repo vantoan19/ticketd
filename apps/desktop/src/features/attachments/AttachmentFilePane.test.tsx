@@ -86,7 +86,7 @@ function serveFile(
     opened: true,
     last_opened_at: "2026-11-28T00:00:00.000Z",
   };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_tags") return [];
     if (command === "current_work_attachments")
       return {
@@ -101,7 +101,12 @@ function serveFile(
       command === "attachment_contact_sheet"
     )
       return [row];
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "search_attachments")
       return [
         {
@@ -394,9 +399,14 @@ test("a stale row home stops showing once the loaded preview has no home", async
   const pending = new Promise((resolve) => {
     resolvePreview = resolve;
   });
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_preview") return pending;
     return null;
   });
