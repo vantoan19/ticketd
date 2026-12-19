@@ -314,7 +314,7 @@ function DeferredStackRows({
       {rows
         ? rows.map(renderRow)
         : !members.failure && (
-            <li data-loading-stack="">
+            <li data-loading-file-rows="">
               <FilesListLoading label="Loading stack files" count={2} />
             </li>
           )}
