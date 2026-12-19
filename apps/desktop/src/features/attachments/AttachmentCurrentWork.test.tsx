@@ -16,12 +16,14 @@ import type {
   AttachmentHome,
 } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { setPreference } from "@/lib/preferences";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { useReplaced } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPreview } from "./AttachmentPreview";
+import { freshFilesPlace } from "./files-place";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
@@ -373,7 +375,7 @@ test.each([4, 1001])(
   async (count) => {
     const files = Array.from({ length: count }, (_, index) => ({
       ...row(`Screenshot ${index + 1}`, `image-${index + 1}`),
-      family: "image",
+      family: "image" as const,
       opened: index !== count - 1,
     }));
     const requests: string[][] = [];
@@ -916,4 +918,63 @@ test("stack retries stay local and a replaced Workspace discards pending members
   await act(async () => replyToOldWorkspace?.());
   expect(screen.queryByRole("button", { name: "Old trace 4" })).toBeNull();
   expect(screen.getByRole("button", { name: "New trace 4" })).toBeTruthy();
+});
+
+test("the remembered Current work scroll waits for an unfolded stack's rows", async () => {
+  const files = Array.from({ length: 4 }, (_, index) =>
+    row(`Trace ${index + 1}`),
+  );
+  let answer: (() => void) | undefined;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "current_work_attachments")
+      return {
+        groups: [compactGroup(files)],
+        current: files.length,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    if (command === "attachment_contact_sheet")
+      return new Promise((resolve) => {
+        answer = () => resolve(files);
+      });
+    return bridgeDefault(command);
+  });
+  setPreference("fileGroups", {
+    [`stack:plan:${plan.id}:ticket:${home.id}`]: true,
+  });
+  const places = {
+    recall: () => ({ ...freshFilesPlace, scroll: 150 }),
+    remember: vi.fn(),
+    forget: vi.fn(),
+  } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
+  const { container } = render(<AttachmentLibrary places={places} />, {
+    wrapper: TestReads,
+  });
+  const scroller = container.querySelector<HTMLElement>(
+    ".attachment-list-scroll",
+  )!;
+  let top = 0;
+  Object.defineProperties(scroller, {
+    clientHeight: { value: 100 },
+    scrollHeight: {
+      get: () =>
+        screen.queryByRole("button", { name: "Trace 4" }) ? 300 : 100,
+    },
+    scrollTop: {
+      get: () => top,
+      set: (offset: number) => {
+        top = Math.min(offset, scroller.scrollHeight - scroller.clientHeight);
+      },
+    },
+  });
+  await screen.findByRole("button", {
+    name: "Review the release, 4 files",
+    expanded: true,
+  });
+  await waitFor(() => expect(answer).toBeDefined());
+  expect(scroller.scrollTop).toBe(0);
+  await act(async () => answer?.());
+  await screen.findByRole("button", { name: "Trace 4" });
+  expect(scroller.scrollTop).toBe(150);
 });

@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, FileText, Layers } from "lucide-react";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -38,6 +38,7 @@ export function AttachmentListRows({
   query = "",
   openedHere,
   defer = false,
+  onStackSettled,
 }: {
   entries: readonly AttachmentListEntry[];
   label: string;
@@ -54,6 +55,7 @@ export function AttachmentListRows({
   query?: string;
   openedHere?: ReadonlyMap<string, string>;
   defer?: boolean;
+  onStackSettled?: () => void;
 }) {
   return (
     <ul className="attachment-rows" aria-label={label}>
@@ -72,6 +74,7 @@ export function AttachmentListRows({
             query={query}
             openedHere={openedHere}
             defer={defer}
+            onStackSettled={onStackSettled}
           />
         ) : (
           renderRow(entry)
@@ -93,6 +96,7 @@ function AttachmentStackRow({
   query,
   openedHere,
   defer,
+  onStackSettled,
 }: {
   stack: AttachmentStack;
   open: boolean;
@@ -109,6 +113,7 @@ function AttachmentStackRow({
   query: string;
   openedHere: ReadonlyMap<string, string> | undefined;
   defer: boolean;
+  onStackSettled: (() => void) | undefined;
 }) {
   const main = useRef<HTMLButtonElement>(null);
   const listId = useId();
@@ -230,6 +235,7 @@ function AttachmentStackRow({
               ids={compact.ids}
               filtered={compact.filtered}
               defer={defer}
+              onStackSettled={onStackSettled}
               openedHere={openedHere}
               renderRow={renderMember}
             />
@@ -249,6 +255,7 @@ function DeferredStackRows({
   defer,
   openedHere,
   renderRow,
+  onStackSettled,
 }: {
   source: AttachmentStack["source"];
   ids: readonly string[];
@@ -256,6 +263,7 @@ function DeferredStackRows({
   defer: boolean;
   openedHere: ReadonlyMap<string, string> | undefined;
   renderRow: (row: AttachmentBrowseRow) => ReactNode;
+  onStackSettled: (() => void) | undefined;
 }) {
   // The full contact sheet can include more than this navigator stack.
   const members = useAttachmentContactSheet(
@@ -267,6 +275,9 @@ function DeferredStackRows({
   const ordered = members.value && ids.flatMap((id) => byId.get(id) ?? []);
   const rows =
     ordered && openedHere ? applyAttachmentOpens(ordered, openedHere) : ordered;
+  useLayoutEffect(() => {
+    if (members.value || members.failure) onStackSettled?.();
+  });
   return (
     <>
       {members.failure && (
@@ -281,7 +292,7 @@ function DeferredStackRows({
       {rows
         ? rows.map(renderRow)
         : !members.failure && (
-            <li>
+            <li data-loading-stack="">
               <FilesListLoading label="Loading stack files" count={2} />
             </li>
           )}
