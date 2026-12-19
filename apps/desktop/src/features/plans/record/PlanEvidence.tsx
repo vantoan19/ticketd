@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useId, useRef, useState } from "react";
 import {
   ArrowUpRight,
   GitPullRequest,
@@ -67,6 +67,8 @@ import type { PlanRecord } from "@/lib/api/plan-records";
 import { plansClient } from "@/lib/api/plans";
 import { workspaceClient } from "@/lib/api/workspace";
 import { writeClipboard } from "@/lib/clipboard";
+import { skip, useRead } from "@/lib/workspace-reads";
+import { planEvidenceRestRead } from "../plan-reads";
 import "@/features/tickets/evidence.css";
 
 const blank: EvidenceInput = {
@@ -121,51 +123,38 @@ export function PlanEvidence({
   const [seenRequest, setSeenRequest] = useState(addRequest);
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  // The record carries one bounded page; expanding reads the rest.
-  const [rest, setRest] = useState<{
-    source: PlanRecord["evidence"];
+  // The record carries one bounded page; expanding reads the rest and keeps prior rows if a refresh fails.
+  const [keptRest, setKeptRest] = useState<{
+    planId: string;
     items: PlanRecord["evidence"]["items"];
   } | null>(null);
-  // A failed page belongs to the evidence it was read for; fresh evidence drops it.
-  const [failedPage, setFailedPage] = useState<{
-    source: PlanRecord["evidence"];
-    failure: FailureDescription;
-  } | null>(null);
-  const pageFailure =
-    failedPage?.source === evidence ? failedPage.failure : null;
-  const [pageAttempt, setPageAttempt] = useState(0);
-  useEffect(() => {
-    const total = evidence.ordinary_total ?? evidence.items.length;
-    if (!expanded || evidence.items.length >= total) return;
-    let current = true;
-    void (async () => {
-      const more: PlanRecord["evidence"]["items"] = [];
-      while (evidence.items.length + more.length < total) {
-        const page = await plansClient.evidencePage(
-          planId,
-          evidence.items.length + more.length,
-        );
-        if (page.items.length === 0) break;
-        more.push(...page.items);
-      }
-      if (!current) return;
-      setRest({ source: evidence, items: more });
-      setFailedPage(null);
-    })().catch((reason: unknown) => {
-      if (current)
-        setFailedPage({
-          source: evidence,
-          failure: describeFailure(reason, "load the rest of the evidence"),
-        });
-    });
-    return () => {
-      current = false;
-    };
-  }, [expanded, evidence, planId, pageAttempt]);
-  const items =
-    rest?.source === evidence
-      ? [...evidence.items, ...rest.items]
-      : evidence.items;
+  if (keptRest && keptRest.planId !== planId) setKeptRest(null);
+  const totalCount = evidence.ordinary_total ?? evidence.items.length;
+  const needsRest = expanded && evidence.items.length < totalCount;
+  const restRead = useRead(
+    planEvidenceRestRead,
+    needsRest
+      ? { planId, startOffset: evidence.items.length, total: totalCount }
+      : skip,
+    { active: needsRest },
+  );
+  if (
+    needsRest &&
+    restRead.current &&
+    restRead.value !== undefined &&
+    (keptRest?.planId !== planId || keptRest.items !== restRead.value)
+  ) {
+    setKeptRest({ planId, items: restRead.value });
+  }
+  const pageFailure = needsRest ? restRead.failure : null;
+  const retainedRest =
+    restRead.value ?? (keptRest?.planId === planId ? keptRest.items : []);
+  const extraItems = needsRest
+    ? retainedRest.filter(
+        (entry) => !evidence.items.some((known) => known.id === entry.id),
+      )
+    : [];
+  const items = [...evidence.items, ...extraItems];
   const links = evidence.pull_requests;
   const total = evidence.total;
 
@@ -498,10 +487,7 @@ export function PlanEvidence({
                 <FailureAlert
                   size="compact"
                   failure={pageFailure}
-                  onRetry={() => {
-                    setFailedPage(null);
-                    setPageAttempt((count) => count + 1);
-                  }}
+                  onRetry={() => void restRead.retry()}
                 />
               )}
             </Disclosure>

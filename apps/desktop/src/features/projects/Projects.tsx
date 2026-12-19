@@ -26,7 +26,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
-import { FailureAlert } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import { WaitingGate } from "@/components/ui/waiting";
 import { IconButton } from "@/components/ui/icon-button";
 import { enter } from "@/components/ui/enter";
 import { ManagementPage, PageHeader } from "@/components/ui/page-header";
@@ -58,6 +59,7 @@ import { workspaceClient } from "@/lib/api/workspace";
 import { emptyCopy } from "@/lib/empty-copy";
 import { plural } from "@/lib/format";
 import { allowRemoval } from "@/lib/removal-guard";
+import { useWaitingDelay } from "@/lib/waiting";
 import { fileManagerName } from "@/lib/platform";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { useProjectInstructionsSummaries } from "@/features/instructions/api";
@@ -189,6 +191,9 @@ export function Projects({
   archived = false,
   onArchivedChange,
   loading,
+  known,
+  failure = null,
+  retry,
   onChange,
   onProjectCommitted,
   onOpenTickets,
@@ -200,6 +205,9 @@ export function Projects({
   archived?: boolean;
   onArchivedChange?: (archived: boolean) => void;
   loading: boolean;
+  known?: boolean;
+  failure?: FailureDescription | null;
+  retry?: () => Promise<void>;
   onChange: () => Promise<void>;
   onProjectCommitted?: (project: Project) => void;
   /** Shows that project's tickets. */
@@ -517,6 +525,11 @@ export function Projects({
       );
   }
 
+  const projectsKnown = known ?? !loading;
+  const waiting = loading && (!projectsKnown || projects.length === 0);
+  const showPlaceholders = useWaitingDelay(waiting);
+  const retryProjects = () => void (retry ? retry() : onChange());
+
   const newProject = (
     <Button type="button" size="sm" onClick={() => open({ kind: "project" })}>
       <Plus aria-hidden />
@@ -565,16 +578,16 @@ export function Projects({
           })}
         />
       </div>
-      {loading && projects.length === 0 ? (
-        <div
-          className="project-skeleton"
-          role="status"
-          aria-label="Loading projects"
-        >
-          {[0, 1, 2].map((key) => (
-            <Skeleton key={key} className="h-10" />
-          ))}
-        </div>
+      {projects.length === 0 && failure ? (
+        <FailureState failure={failure} onRetry={retryProjects} />
+      ) : !projectsKnown && projects.length === 0 ? (
+        <WaitingGate when={showPlaceholders} label="Loading projects">
+          <div className="project-skeleton">
+            {[0, 1, 2].map((key) => (
+              <Skeleton key={key} className="h-10" />
+            ))}
+          </div>
+        </WaitingGate>
       ) : projects.length === 0 ? (
         <EmptyState
           icon={<Folder aria-hidden />}
@@ -584,6 +597,13 @@ export function Projects({
         />
       ) : (
         <>
+          {failure && (
+            <FailureAlert
+              size="compact"
+              failure={failure}
+              onRetry={retryProjects}
+            />
+          )}
           <ul className="project-list" aria-label="Projects">
             <Presence initial={false}>
               {rows.map((item, index) => {
@@ -812,20 +832,24 @@ export function Projects({
           )}
         </>
       )}
-      {!archived && unassigned > 0 && onShowUnassigned && (
-        <p className="projects-unassigned">
-          {plural(unassigned, "ticket")} {unassigned === 1 ? "has" : "have"} no
-          project.{" "}
-          <Button
-            type="button"
-            variant="link"
-            size="inline"
-            onClick={onShowUnassigned}
-          >
-            Show {unassigned === 1 ? "it" : "them"}
-          </Button>
-        </p>
-      )}
+      {!archived &&
+        projectsKnown &&
+        !failure &&
+        unassigned > 0 &&
+        onShowUnassigned && (
+          <p className="projects-unassigned">
+            {plural(unassigned, "ticket")} {unassigned === 1 ? "has" : "have"}{" "}
+            no project.{" "}
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              onClick={onShowUnassigned}
+            >
+              Show {unassigned === 1 ? "it" : "them"}
+            </Button>
+          </p>
+        )}
       <ProjectFormDialog
         open={
           dialog?.kind === "project" || (dialog?.kind === "edit" && !!editing)

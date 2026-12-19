@@ -101,8 +101,8 @@ mod dev_tests {
 
     use super::*;
     use crate::{
-        FORMAT_VERSION, FailureKind, MIGRATION_WAIT, OPEN_WORKSPACES_WAIT, Workspace,
-        create_workspace_at_format_version, workspace_file,
+        FORMAT_VERSION, FailureKind, OpenOptions, Workspace, create_workspace_at_format_version,
+        workspace_file,
     };
 
     fn read_format_version(path: &Path) -> Option<i64> {
@@ -134,14 +134,12 @@ mod dev_tests {
             allow_dev_migration: false,
         };
         let seen = RefCell::new(Vec::new());
-        let error = match Workspace::open_within(
-            &path,
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            true,
-            Some(&|state| seen.borrow_mut().push(state)),
-            &guard,
-        ) {
+        let observer = |state| seen.borrow_mut().push(state);
+        let options = OpenOptions {
+            observer: Some(&observer),
+            ..OpenOptions::new(&guard)
+        };
+        let error = match Workspace::open_within(&path, options) {
             Ok(_) => unreachable!("debug build must refuse to migrate protected default workspace"),
             Err(error) => error,
         };
@@ -224,14 +222,7 @@ mod dev_tests {
             protected_default: Some(default_path.clone()),
             allow_dev_migration: false,
         };
-        let result = Workspace::open_within(
-            &alias,
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            true,
-            None,
-            &guard,
-        );
+        let result = Workspace::open_within(&alias, OpenOptions::new(&guard));
         assert!(matches!(
             result,
             Err(Error::DevWorkspaceMigrationBlocked { .. })
@@ -249,15 +240,7 @@ mod dev_tests {
             protected_default: Some(path.clone()),
             allow_dev_migration: true,
         };
-        let workspace = Workspace::open_within(
-            &path,
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            true,
-            None,
-            &guard,
-        )
-        .unwrap();
+        let workspace = Workspace::open_within(&path, OpenOptions::new(&guard)).unwrap();
         drop(workspace);
         assert_eq!(read_format_version(&path), Some(FORMAT_VERSION));
     }
@@ -274,15 +257,7 @@ mod dev_tests {
             protected_default: Some(default_path.clone()),
             allow_dev_migration: false,
         };
-        let workspace = Workspace::open_within(
-            &disposable,
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            true,
-            None,
-            &guard,
-        )
-        .unwrap();
+        let workspace = Workspace::open_within(&disposable, OpenOptions::new(&guard)).unwrap();
         drop(workspace);
         assert_eq!(read_format_version(&disposable), Some(FORMAT_VERSION));
         assert_eq!(read_format_version(&default_path), Some(FORMAT_VERSION - 1));
@@ -298,15 +273,7 @@ mod dev_tests {
             protected_default: Some(path.clone()),
             allow_dev_migration: false,
         };
-        let workspace = Workspace::open_within(
-            &path,
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            true,
-            None,
-            &guard,
-        )
-        .unwrap();
+        let workspace = Workspace::open_within(&path, OpenOptions::new(&guard)).unwrap();
         drop(workspace);
         assert_eq!(read_format_version(&path), Some(FORMAT_VERSION));
     }
@@ -320,15 +287,7 @@ mod dev_tests {
             protected_default: Some(path.clone()),
             allow_dev_migration: false,
         };
-        let workspace = Workspace::open_within(
-            &path,
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            true,
-            None,
-            &guard,
-        )
-        .unwrap();
+        let workspace = Workspace::open_within(&path, OpenOptions::new(&guard)).unwrap();
         drop(workspace);
         assert_eq!(read_format_version(&path), Some(FORMAT_VERSION));
     }
@@ -360,6 +319,32 @@ mod dev_tests {
             Some(PathBuf::from("/tmp/dev.sqlite3"))
         );
     }
+
+    #[test]
+    fn upgrade_check_returns_none_when_migration_is_blocked_for_default_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let older = FORMAT_VERSION - 1;
+        create_workspace_at_format_version(&path, older).unwrap();
+
+        let guard = MigrationGuard {
+            protected_default: Some(path.clone()),
+            allow_dev_migration: false,
+        };
+        assert_eq!(
+            Workspace::check_upgrade_needed_with_guard(&path, &guard),
+            crate::WorkspaceUpgradeCheck::None
+        );
+
+        let allowed = MigrationGuard {
+            protected_default: Some(path.clone()),
+            allow_dev_migration: true,
+        };
+        assert_eq!(
+            Workspace::check_upgrade_needed_with_guard(&path, &allowed),
+            crate::WorkspaceUpgradeCheck::NeedsUpgrade
+        );
+    }
 }
 
 #[cfg(all(test, not(debug_assertions)))]
@@ -367,8 +352,7 @@ mod dev_tests {
 mod release_tests {
     use super::*;
     use crate::{
-        FORMAT_VERSION, MIGRATION_WAIT, OPEN_WORKSPACES_WAIT, Workspace,
-        create_workspace_at_format_version, workspace_file,
+        FORMAT_VERSION, OpenOptions, Workspace, create_workspace_at_format_version, workspace_file,
     };
 
     #[test]
@@ -378,15 +362,7 @@ mod release_tests {
         create_workspace_at_format_version(&path, FORMAT_VERSION - 1).unwrap();
         let guard = MigrationGuard::from_environment();
         assert!(guard.check(&path, FORMAT_VERSION - 1).is_ok());
-        let workspace = Workspace::open_within(
-            &path,
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            true,
-            None,
-            &guard,
-        )
-        .unwrap();
+        let workspace = Workspace::open_within(&path, OpenOptions::new(&guard)).unwrap();
         drop(workspace);
         assert_eq!(
             workspace_file(&path).unwrap().format_version,

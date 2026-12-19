@@ -27,7 +27,10 @@ type Options = {
 const seconds = (value: number) => value * 1000;
 
 function canAnimate(element: Element): boolean {
-  return typeof element.animate === "function";
+  return (
+    typeof element.animate === "function" &&
+    document.visibilityState !== "hidden"
+  );
 }
 
 /** Fade up from a soft blur and settle into place. Returns the animations. */
@@ -201,7 +204,20 @@ export function arrivePage(page: HTMLElement, delay = 0): void {
 export function arriveWorkspace(
   sidebar: Element | null,
   pane: HTMLElement | null,
+  { staticShell = false }: { staticShell?: boolean } = {},
 ): void {
+  if (staticShell) {
+    if (sidebar) {
+      for (const part of sidebar.querySelectorAll(
+        ".sidebar-top > :not(.sidebar-wordmark), .sidebar-jump, .sidebar-body, .sidebar-footer",
+      )) {
+        arrive(part, { fade: true, index: 0 });
+      }
+    }
+    if (pane && !shownPages(pane).some(ownsEntrance))
+      holdArriving(pane, cascade(pane, 1, 0));
+    return;
+  }
   if (sidebar) arrive(sidebar, { fade: true });
   if (pane && !shownPages(pane).some(ownsEntrance))
     holdArriving(pane, [...arrive(pane, { index: 1 }), ...cascade(pane, 2, 0)]);

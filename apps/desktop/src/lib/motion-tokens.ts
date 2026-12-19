@@ -144,9 +144,20 @@ export function staggerDelay(index: number): number {
   return Math.min(Math.max(index, 0), last) * seconds("--stagger");
 }
 
+const DEFAULT_LOADING_DELAY_MS = 300;
+
+/** Milliseconds a read is given before any placeholder shows, so a fast one never flashes. */
+export function loadingDelayMs(): number {
+  const value = token("--dur-loading-delay");
+  if (!value) return DEFAULT_LOADING_DELAY_MS;
+  return value.endsWith("ms")
+    ? number("--dur-loading-delay")
+    : number("--dur-loading-delay") * 1000;
+}
+
 /** Seconds a read is given before any placeholder shows, so a fast one never flashes. */
 export function loadingDelay(): number {
-  return seconds("--dur-loading-delay");
+  return loadingDelayMs() / 1000;
 }
 
 /** Seconds the whole window takes to crossfade to another theme. */

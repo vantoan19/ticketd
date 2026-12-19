@@ -655,6 +655,8 @@ test("Capture saves before its exit, retains the closing editor and reopens empt
         return saved
           ? [{ id: saved.id, heading: saved.title ?? "Captured thought" }]
           : [];
+      if (command === "document_version" && saved)
+        return [saved.updated_at, saved.trashed];
       if (command === "save_document") {
         saved = {
           id: "capture-presence",

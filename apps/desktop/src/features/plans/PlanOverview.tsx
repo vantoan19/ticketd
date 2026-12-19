@@ -13,16 +13,19 @@ import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { WaitingGate } from "@/components/ui/waiting";
 import type { Project } from "@/lib/api/client";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import { plansClient, type Plan } from "@/lib/api/plans";
 import { matchesShortcut } from "@/lib/shortcuts";
+import { useWaitingDelay } from "@/lib/waiting";
 import { useVisible } from "@/lib/workspace-reads";
 import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
 import { PlanTicketsRail } from "./PlanTicketsRail";
 import type { ReportPlanActivity } from "./plan-last-look";
 import type { PlanOverviewWork } from "./plan-overview-work";
 import { PlanRecordColumn } from "./record/PlanRecordColumn";
+import { usePlanFeed, usePlanRecord } from "./record/use-plan-record";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
 import "./plan-overview.css";
 import "./plan-overview-split.css";
@@ -72,6 +75,7 @@ export function PlanOverview({
   onScroll?: (top: number) => void;
 }) {
   const { view, loadError, reload } = state;
+  const waitingPlan = useWaitingDelay(!view && !loadError, plan.id);
   const titleId = useId();
   const beside = Boolean(header);
   const layout = beside ? "navigator" : narrow ? "narrow" : "split";
@@ -80,6 +84,17 @@ export function PlanOverview({
   const shown = useVisible() && activityVisible;
   const planShown = !narrow || pane === "plan";
   const ticketsShown = beside || !narrow || pane === "tickets";
+  // Start the record and Activity feed in the same tick as the Plan view so
+  // the column has no multi-round waterfall while `show_plan` settles.
+  const { record: preloadedRecord } = usePlanRecord(plan.id, !beside);
+  const feedNeeded =
+    !beside &&
+    !(
+      preloadedRecord !== null &&
+      preloadedRecord.update_count === 0 &&
+      preloadedRecord.event_count === 0
+    );
+  usePlanFeed(plan.id, false, feedNeeded);
   // The scroller that is remembered: the record column, or the navigator beside a ticket.
   const scrollRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -173,14 +188,16 @@ export function PlanOverview({
                     {loadError ? (
                       <FailureState failure={loadError} onRetry={reload} />
                     ) : (
-                      <div
-                        className="plan-overview-loading"
-                        role="status"
-                        aria-label="Loading Plan"
-                      >
-                        <Skeleton className="h-4 w-3/4" />
-                        <Skeleton className="h-4 w-1/2" />
-                      </div>
+                      <WaitingGate when={waitingPlan}>
+                        <div
+                          className="plan-overview-loading"
+                          role="status"
+                          aria-label="Loading Plan"
+                        >
+                          <Skeleton className="h-4 w-3/4" />
+                          <Skeleton className="h-4 w-1/2" />
+                        </div>
+                      </WaitingGate>
                     )}
                   </>
                 )}

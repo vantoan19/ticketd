@@ -9,7 +9,10 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Pager } from "@/components/ui/pager";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import type { GroupedListItemProps, usePagedGroup } from "./use-grouped-list";
+import { WaitingGate } from "@/components/ui/waiting";
+import type { FailureDescription } from "@/lib/api/describe-failure";
+import { useWaitingDelay } from "@/lib/waiting";
+import type { GroupedListItemProps } from "./use-grouped-list";
 import "./grouped-list.css";
 
 /** A fold button that sits in the same roving order as the rows it heads. */
@@ -61,6 +64,19 @@ export function GroupHeader({
   );
 }
 
+/** Read state shape consumed by `PagedGroupBody`. */
+export interface PagedGroupPage<T> {
+  open: boolean;
+  loaded: boolean;
+  rows: T[];
+  failure: FailureDescription | null;
+  retry: () => void | Promise<void>;
+  more: number;
+  showMore: () => void | Promise<void>;
+  loadingMore?: boolean;
+  retainOnFailure?: boolean;
+}
+
 /** Presents the rows, loading status or failure of one lazy group. */
 export function PagedGroupBody<T>({
   page,
@@ -69,15 +85,13 @@ export function PagedGroupBody<T>({
   noun,
   children,
 }: {
-  page: Pick<
-    ReturnType<typeof usePagedGroup<T>>,
-    "open" | "loaded" | "rows" | "failure" | "retry" | "more" | "showMore"
-  > & { loadingMore?: boolean; retainOnFailure?: boolean };
+  page: PagedGroupPage<T>;
   loadingText?: string;
   loading?: ReactNode;
   noun: string;
   children: (rows: T[]) => ReactNode;
 }) {
+  const waiting = useWaitingDelay(page.open && !page.loaded && !page.failure);
   if (!page.open) return null;
   return (
     <>
@@ -85,25 +99,28 @@ export function PagedGroupBody<T>({
         <FailureAlert
           size="compact"
           failure={page.failure}
-          onRetry={page.retry}
+          onRetry={() => void page.retry()}
         />
       ) : null}
-      {page.loaded && (!page.failure || page.retainOnFailure)
-        ? children(page.rows)
-        : !page.failure &&
-          (loading ??
+      {page.loaded && (!page.failure || page.retainOnFailure !== false) ? (
+        children(page.rows)
+      ) : !page.failure ? (
+        <WaitingGate when={waiting}>
+          {loading ??
             (loadingText && (
               <EmptyState
                 size="inline"
                 role="status"
                 description={loadingText}
               />
-            )))}
+            ))}
+        </WaitingGate>
+      ) : null}
       <Pager
         noun={noun}
         more={page.more}
         loading={page.loadingMore ?? false}
-        onMore={page.showMore}
+        onMore={() => void page.showMore()}
       />
     </>
   );

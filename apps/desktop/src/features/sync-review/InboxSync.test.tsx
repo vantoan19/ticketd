@@ -26,6 +26,7 @@ import {
   triageId,
   useInboxTriage,
 } from "@/features/tickets/inbox-triage-context";
+import { deferred } from "@/lib/workspace-reads/test-support";
 
 const hours = (n: number) => new Date(Date.now() - n * 3600000).toISOString();
 
@@ -500,4 +501,59 @@ test("file notices of an S3 binding name the object and the bucket, not Drive", 
     ),
   ).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/drive/i);
+});
+
+test("pending initial sync review read never flashes caught up before settling", async () => {
+  const conflicts = deferred<ConflictSummary[]>();
+  const noticesDeferred = deferred<Notice[]>();
+  vi.mocked(syncReview.conflicts).mockReturnValue(conflicts.promise);
+  vi.mocked(syncReview.notices).mockReturnValue(noticesDeferred.promise);
+
+  open();
+  await act(async () => {});
+  expect(screen.queryByText("You're all caught up")).toBeNull();
+
+  await act(async () => {
+    conflicts.resolve([]);
+    noticesDeferred.resolve([]);
+  });
+  expect(await screen.findByText("You're all caught up")).toBeTruthy();
+});
+
+test("failed initial sync review read shows failure with Retry, never caught up, and recovers on Retry", async () => {
+  vi.mocked(syncReview.conflicts).mockRejectedValueOnce(
+    new Error("sync offline"),
+  );
+  vi.mocked(syncReview.notices).mockResolvedValueOnce([]);
+
+  open();
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("load sync review");
+  expect(screen.queryByText("You're all caught up")).toBeNull();
+
+  vi.mocked(syncReview.conflicts).mockResolvedValueOnce([conflict]);
+  vi.mocked(syncReview.notices).mockResolvedValueOnce([]);
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByText("Rate-limit failed login attempts"),
+  ).toBeTruthy();
+});
+
+test("failed sync review refresh keeps previously loaded entries with Retry and never shows caught up", async () => {
+  vi.mocked(syncReview.conflicts).mockResolvedValueOnce([conflict]);
+  vi.mocked(syncReview.notices).mockResolvedValueOnce([]);
+
+  const { rerender } = open();
+  expect(
+    await screen.findByText("Rate-limit failed login attempts"),
+  ).toBeTruthy();
+
+  vi.mocked(syncReview.conflicts).mockRejectedValueOnce(new Error("sync busy"));
+  vi.mocked(syncReview.notices).mockResolvedValueOnce([]);
+  rerender(<Inbox revision={1} select={select} onBrowse={vi.fn()} />);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("load sync review");
+  expect(screen.getByText("Rate-limit failed login attempts")).toBeTruthy();
+  expect(screen.queryByText("You're all caught up")).toBeNull();
 });

@@ -254,3 +254,103 @@ it("hides when suppressed or dismissed", () => {
   );
   expect(screen.queryByRole("region", { name: "Update ready" })).toBeNull();
 });
+
+it("stays quiet during background auto-downloads and appears once Ready", () => {
+  const options = {
+    automatic: true,
+    dismissed: false,
+    install_on_quit: true,
+  };
+  const { container, setSnapshot } = renderPrompt({
+    ...options,
+    revision: 1,
+    status: "downloading",
+    update: sampleUpdate,
+    percent: 40,
+    manual: false,
+  } as UpdateSnapshot);
+
+  expect(
+    screen.queryByRole("region", { name: "Downloading update" }),
+  ).toBeNull();
+  const live = container.querySelector('[aria-live="polite"]');
+  expect(live?.textContent).toBe("");
+
+  setSnapshot({
+    ...options,
+    revision: 2,
+    status: "ready",
+    update: sampleUpdate,
+  });
+  expect(screen.getByRole("region", { name: "Update ready" })).toBeTruthy();
+  expect(live?.textContent).toMatch(/^Update ready v0\.3\.0\./);
+});
+
+it("renders manual download progress percentage, indeterminate spinner when unknown, and reappears if Ready", () => {
+  const options = {
+    automatic: true,
+    dismissed: false,
+    install_on_quit: true,
+  };
+  const dismiss = vi.fn(async () => {});
+  const { setSnapshot } = renderPrompt(
+    {
+      ...options,
+      revision: 1,
+      status: "downloading",
+      update: sampleUpdate,
+      percent: null,
+      manual: true,
+    } as UpdateSnapshot,
+    { dismiss },
+  );
+
+  const indeterminate = screen.getByRole("region", {
+    name: "Downloading update",
+  });
+  expect(within(indeterminate).getByText("v0.3.0")).toBeTruthy();
+  expect(indeterminate.querySelector(".animate-spin")).toBeTruthy();
+  expect(within(indeterminate).queryByRole("progressbar")).toBeNull();
+
+  setSnapshot({
+    ...options,
+    revision: 2,
+    status: "downloading",
+    update: sampleUpdate,
+    percent: 45,
+    manual: true,
+  } as UpdateSnapshot);
+  const determinate = screen.getByRole("region", {
+    name: "Downloading update",
+  });
+  const bar = within(determinate).getByRole("progressbar", {
+    name: "Download progress",
+  });
+  expect(bar.getAttribute("aria-valuenow")).toBe("45");
+  expect(within(determinate).getByText("45%")).toBeTruthy();
+
+  fireEvent.click(within(determinate).getByRole("button", { name: "Dismiss" }));
+  expect(dismiss).toHaveBeenCalledWith("0.3.0");
+
+  setSnapshot({
+    ...options,
+    revision: 3,
+    dismissed: true,
+    status: "downloading",
+    update: sampleUpdate,
+    percent: 80,
+    manual: true,
+  } as UpdateSnapshot);
+  expect(
+    screen.queryByRole("region", { name: "Downloading update" }),
+  ).toBeNull();
+
+  setSnapshot({
+    ...options,
+    revision: 4,
+    dismissed: false,
+    status: "ready",
+    update: sampleUpdate,
+  });
+  expect(screen.getByRole("region", { name: "Update ready" })).toBeTruthy();
+});

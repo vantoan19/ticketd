@@ -9,15 +9,18 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import type { PlanUpdate } from "@/lib/api/plan-records";
 import { plansClient, type View } from "@/lib/api/plans";
+import { useWrote } from "@/lib/workspace-reads";
 import type { PlanViewState } from "../usePlanView";
 import { PlanActivity } from "./PlanActivity";
 import { PlanEvidence } from "./PlanEvidence";
 import { PlanFiles } from "./PlanFiles";
 import { PlanLatestCard } from "./PlanLatestCard";
 import { usePlanUpdateShortcut } from "./usePlanUpdateShortcut";
-import { usePlanRecord, useSlow } from "./use-plan-record";
+import { usePlanFeed, usePlanRecord } from "./use-plan-record";
 import "./plan-record.css";
 
 export type PlanRecordColumnProps = {
@@ -49,14 +52,22 @@ export function PlanRecordColumn({
   onUnreadChange,
 }: PlanRecordColumnProps) {
   const planId = view.plan.id;
+  const wrote = useWrote();
+  const [activityAsked, setActivityAsked] = useState<string | null>(null);
   const { record, failure, loading, reload } = usePlanRecord(planId);
-  const slow = useSlow(loading);
+  const activityEmpty =
+    record !== null &&
+    record.update_count === 0 &&
+    record.event_count === 0 &&
+    activityAsked !== planId;
+  // Start the feed together with the record before `record` settles; fold away if empty.
+  usePlanFeed(planId, false, !record || !activityEmpty);
+  const slow = useWaitingDelay(loading, planId);
   const [visit, setVisit] = useState<Visit | null>(null);
   const [cardRead, setCardRead] = useState<string | null>(null);
   const [composeRequest, setComposeRequest] = useState(0);
   const [evidenceRequest, setEvidenceRequest] = useState(0);
   const [fileRequest, setFileRequest] = useState(0);
-  const [activityAsked, setActivityAsked] = useState<string | null>(null);
   // The first read of a visit decides what is new; later reads never move it.
   if (record && visit?.planId !== planId)
     setVisit({
@@ -116,14 +127,11 @@ export function PlanRecordColumn({
   const evidenceEmpty = record !== null && record.evidence.total === 0;
   const filesEmpty =
     record !== null && record.files.length === 0 && view.documents.length === 0;
-  const activityEmpty =
-    record !== null &&
-    record.update_count === 0 &&
-    record.event_count === 0 &&
-    activityAsked !== planId;
   const quiet =
     record !== null && (evidenceEmpty || filesEmpty || activityEmpty);
-  const refresh = () => reload();
+  const refresh = () => {
+    void wrote();
+  };
 
   return (
     <section
@@ -136,7 +144,7 @@ export function PlanRecordColumn({
       {failure && (
         <FailureAlert size="compact" failure={failure} onRetry={reload} />
       )}
-      {loading && slow && (
+      <WaitingGate when={loading && slow}>
         <div
           className="plan-record-loading"
           role="status"
@@ -145,7 +153,7 @@ export function PlanRecordColumn({
           <Skeleton className="h-4 w-1/2" />
           <Skeleton className="h-4 w-5/6" />
         </div>
-      )}
+      </WaitingGate>
       {record && latest && (
         <PlanLatestCard
           update={latest}

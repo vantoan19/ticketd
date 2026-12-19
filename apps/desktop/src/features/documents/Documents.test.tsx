@@ -729,13 +729,15 @@ it("holds the order of matching Documents while the filtered navigator has focus
   const refresh = deferred<(typeof earlier)[]>();
   read.mockClear().mockReturnValue(refresh.promise);
   act(() => signal.change());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(read).not.toHaveBeenCalled();
+  expect(order()).toEqual(["Newer draft", "Earlier draft"]);
+  expect(document.activeElement).toBe(row);
+  act(() => row.blur());
   await waitFor(() =>
     expect(read).toHaveBeenLastCalledWith(0, false, { tag_ids: ["red"] }),
   );
   await act(async () => refresh.resolve([earlier, newer]));
-  expect(order()).toEqual(["Newer draft", "Earlier draft"]);
-  expect(document.activeElement).toBe(row);
-  act(() => row.blur());
   expect(order()).toEqual(["Earlier draft", "Newer draft"]);
 });
 

@@ -431,9 +431,7 @@ test.each(["ready", "trashed"] as const)(
       fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
     else fireEvent.click(screen.getByRole("button", { name: "Trash" }));
     expect(
-      await screen.findByText(
-        kind === "ready" ? "No Ready tickets" : "Trash is empty",
-      ),
+      await screen.findByText(kind === "ready" ? "No Ready tickets" : "First"),
     ).toBeTruthy();
     expect(
       screen.queryByRole("region", { name: "Your workspace is ready" }),
@@ -602,6 +600,7 @@ test("Capture saves a linked Document without changing the thought and keeps it 
       }
       if (command === "recent_documents" && documentBody !== null)
         return [{ id: "capture-1", heading: "Drag idea" }];
+      if (command === "document_version") return ["2026-11-16", false];
       return bridgeDefault(command);
     },
   );
@@ -676,6 +675,7 @@ test("read-only Capture keeps an exact text draft across restart and retries the
           updated_at: "2026-11-16",
           trashed: false,
         };
+      if (command === "document_version") return ["2026-11-16", false];
       return bridgeDefault(command);
     },
   );
@@ -1109,7 +1109,15 @@ test("Inbox loading announces its read without guessing urgency, then retains en
     await vi.advanceTimersByTimeAsync(0);
   });
   fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
-  expect(screen.getByRole("status", { name: "Loading Inbox" })).toBeTruthy();
+  act(() => void vi.advanceTimersByTime(299));
+  expect(screen.queryByRole("status", { name: "Loading Inbox" })).toBeNull();
+  act(() => void vi.advanceTimersByTime(1));
+  const inboxLoading = screen.getByRole("status", { name: "Loading Inbox" });
+  expect(
+    [...inboxLoading.querySelectorAll('[data-slot="skeleton"]')].every((el) =>
+      el.hasAttribute("data-immediate"),
+    ),
+  ).toBe(true);
   expect(screen.queryByRole("heading", { name: /Needs you/ })).toBeNull();
   expect(screen.queryByText("You're all caught up")).toBeNull();
   await act(async () =>
@@ -1710,7 +1718,7 @@ test("an unknown Plan archive failure keeps raw diagnostics behind Details on th
 
 test.each([
   ["All tickets", "find_tickets"],
-  ["Documents", "recent_documents"],
+  ["Documents", "current_work_documents"],
   ["Files", "current_work_attachments"],
 ] as const)(
   "%s keeps its initial count unknown through failure and recovers to known empty",
@@ -1771,6 +1779,7 @@ test("Plans initial read stays unknown, retries its own failure and recovers its
   );
   fireEvent.click(await screen.findByRole("option", { name: /^Plans/ }));
   expect(screen.queryByText("No Plans yet")).toBeNull();
+  expect(screen.queryByRole("status", { name: "Loading Plans" })).toBeNull();
   expect(
     await screen.findByRole("status", { name: "Loading Plans" }),
   ).toBeTruthy();

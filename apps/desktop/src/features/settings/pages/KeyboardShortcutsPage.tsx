@@ -9,6 +9,7 @@ import {
   shortcutTokens,
 } from "@/features/quick-capture/client";
 import { modifierKeyLabel } from "@/lib/platform";
+import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
 import {
   SCOPE_CAPTIONS,
@@ -50,6 +51,9 @@ export function KeyboardShortcutsPage() {
     | { kind: "loaded"; shortcut: string | null }
     | { kind: "error" }
   >({ kind: "loading" });
+  const waitingQuickCapture = useWaitingDelay(
+    quickCaptureState.kind === "loading",
+  );
   useEffect(() => {
     let live = true;
     void defaultQuickCaptureClient
@@ -126,7 +130,9 @@ export function KeyboardShortcutsPage() {
                 trailing={
                   <span className="shortcut-keys">
                     {quickCaptureState.kind === "loading" ? (
-                      <span className="text-muted-foreground">Loading…</span>
+                      waitingQuickCapture ? (
+                        <span className="text-muted-foreground">Loading…</span>
+                      ) : null
                     ) : quickCaptureState.kind === "error" ? (
                       <span className="text-muted-foreground">Unavailable</span>
                     ) : quickCaptureTokens.length > 0 ? (

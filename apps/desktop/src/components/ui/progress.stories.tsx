@@ -7,6 +7,9 @@ import { Skeleton } from "./skeleton";
 import { StatusLabel } from "./status-label";
 import { StatusDot, type StatusDotTone } from "./status-dot";
 import { Count } from "./count";
+import { EmptyState } from "./empty-state";
+import { WaitingGate } from "./waiting";
+import type { WaitingState } from "@/lib/waiting";
 
 function ReviewProgress({
   value,
@@ -62,6 +65,7 @@ const meta = {
     StatusLabel,
     StatusDot,
     Count,
+    WaitingGate,
   },
   tags: ["autodocs"],
   parameters: {
@@ -135,4 +139,77 @@ function LoadingReport() {
 export const Loading: Story = {
   tags: ["canonical", "manifest", "intent-skeleton", "intent-loading"],
   render: () => <LoadingReport />,
+};
+
+function WaitingStates() {
+  const [phase, setPhase] = useState<"waiting" | "ready" | "empty">("waiting");
+  const state: WaitingState<string[]> = {
+    value:
+      phase === "ready"
+        ? ["Weekly release notes"]
+        : phase === "empty"
+          ? []
+          : undefined,
+    ready: phase !== "waiting",
+    waiting: phase === "waiting",
+    placeholder: phase === "waiting",
+    empty: phase === "empty",
+    failure: null,
+    retry: async () => setPhase("ready"),
+    status: phase === "waiting" ? "loading" : "ready",
+    current: true,
+  };
+  return (
+    <div className="grid w-72 max-w-full gap-3">
+      <WaitingGate when={state.placeholder} label="Loading reports">
+        <div className="flex items-center gap-3 text-sm">
+          <Skeleton shape="circle" className="size-8" />
+          <div className="grid gap-1">
+            Loading reports…
+            <Skeleton className="h-3 w-32" />
+          </div>
+        </div>
+      </WaitingGate>
+      {state.empty && (
+        <EmptyState
+          role="status"
+          size="inline"
+          title="No reports yet"
+          description="Reports appear here once published."
+        />
+      )}
+      {state.ready && state.value && state.value.length > 0 && (
+        <WaitingGate when>
+          <div role="status" className="text-sm">
+            {state.value.join(", ")}
+          </div>
+        </WaitingGate>
+      )}
+      <WaitingGate when={false} label="Hidden gate">
+        <span>Hidden placeholder</span>
+      </WaitingGate>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            setPhase((current) =>
+              current === "waiting"
+                ? "ready"
+                : current === "ready"
+                  ? "empty"
+                  : "waiting",
+            )
+          }
+        >
+          Next state
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export const Waiting: Story = {
+  tags: ["canonical", "manifest", "intent-waiting"],
+  render: () => <WaitingStates />,
 };

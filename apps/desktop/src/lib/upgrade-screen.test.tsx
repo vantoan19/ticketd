@@ -60,6 +60,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  delete document.documentElement.dataset.startupFrame;
+  delete window.ticketdStartupMode;
   vi.useRealTimers();
   vi.resetAllMocks();
 });
@@ -101,6 +103,36 @@ test("an upgrade that finishes within 300 ms never shows the screen", async () =
   await send({ revision: 3, state: "done" }, 1000);
   expect(screen.queryByText("Upgrading your workspace")).toBeNull();
   expect(screen.getByText("App content")).toBeTruthy();
+});
+
+test("preparing backup shows Preparing backup with a spinner inside step 1 instead of 0%, then shows percent", async () => {
+  await start();
+  await send({ revision: 2, state: "needs_upgrade" }, 300);
+  expect(screen.getByText("Preparing backup…")).toBeTruthy();
+  expect(screen.queryByText("0%")).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+
+  await send({ revision: 3, state: "preparing_backup" });
+  expect(screen.getByRole("status").textContent).toContain(
+    "Upgrading your workspace",
+  );
+  expect(screen.getByText("Preparing backup…")).toBeTruthy();
+  expect(screen.queryByText("0%")).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  const first = screen.getByText("Back up your workspace").closest("li");
+  expect(first?.getAttribute("aria-current")).toBe("step");
+  expect(first?.querySelector(".chat-spin")).toBeTruthy();
+  const second = screen.getByText("Upgrade your workspace").closest("li");
+  expect(second?.getAttribute("data-state")).toBeNull();
+
+  await send({ revision: 4, state: "backing_up", percent: 25 });
+  expect(screen.queryByText("Preparing backup…")).toBeNull();
+  expect(
+    screen
+      .getByRole("progressbar", { name: "Backup progress" })
+      .getAttribute("aria-valuenow"),
+  ).toBe("25");
+  expect(screen.getByText("25%")).toBeTruthy();
 });
 
 test("backing up shows step 1 with its percent, and replaces the app", async () => {
@@ -225,8 +257,94 @@ test("a failed backup names the workspace file and the full disk", async () => {
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
 
+test("a failed backup from a locked upload names the blocking upload/process and offers Retry", async () => {
+  startupFails = true;
+  await start();
+  await send({
+    revision: 2,
+    state: "failed",
+    failure: {
+      code: "workspace_locked",
+      message:
+        "backup or restore failed: cannot create a pre-migration backup for up.db: another ticketd upload or process is holding the attachment upload lock",
+    },
+    backup_path: null,
+  });
+  expect(screen.getByText("Couldn't back up your workspace")).toBeTruthy();
+  expect(
+    screen.getByText(/Another ticketd upload or process is holding the lock/),
+  ).toBeTruthy();
+  expect(screen.getByText("up.db")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByText(/attachment upload lock/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(screen.getByText(/attachment upload lock/)).toBeTruthy();
+});
+
 test("a startup failure with no upgrade involved still shows the recovery screen", async () => {
   startupFails = true;
   await start();
   expect(screen.getByText("ticketd can't open this workspace")).toBeTruthy();
+});
+
+test("static upgrade launch shows UpgradeScreen immediately without 300 ms blank delay or app flash", async () => {
+  document.documentElement.dataset.startupFrame = "upgrade";
+  window.ticketdStartupMode = "upgrade";
+  let resolveState: (value: Upgrade) => void = () => {};
+  vi.mocked(invoke).mockImplementation((command) => {
+    if (command === "workspace_upgrade_state") {
+      return new Promise((resolve) => {
+        resolveState = resolve;
+      });
+    }
+    if (command === "workspace_location")
+      return Promise.resolve("C:\\data\\up.db");
+    if (command === "draft_cutover_pending") return Promise.resolve(false);
+    if (command === "draft_retentions") return Promise.resolve([]);
+    return Promise.resolve(null);
+  });
+
+  render(
+    <DraftRecoveryProvider>
+      <p>App content</p>
+    </DraftRecoveryProvider>,
+  );
+
+  // Before workspace_upgrade_state even settles (0 ms), UpgradeScreen renders immediately.
+  expect(screen.getByText("Upgrading your workspace")).toBeTruthy();
+  expect(screen.getByText("Preparing backup…")).toBeTruthy();
+  expect(screen.queryByText("App content")).toBeNull();
+
+  await settle();
+  expect(screen.getByText("Preparing backup…")).toBeTruthy();
+
+  await act(async () => {
+    resolveState({ revision: 2, state: "backing_up", percent: 42 });
+  });
+  expect(screen.getByText("42%")).toBeTruthy();
+  expect(screen.queryByText("App content")).toBeNull();
+
+  // Completing the upgrade holds 600 ms + exit duration, then hands off cleanly to the app.
+  await send({ revision: 3, state: "done" }, 1000);
+  expect(screen.queryByText("Upgrading your workspace")).toBeNull();
+  expect(screen.getByText("App content")).toBeTruthy();
+});
+
+test("static waiting launch shows Waiting for it to finish immediately without 300 ms blank delay", async () => {
+  document.documentElement.dataset.startupFrame = "waiting";
+  window.ticketdStartupMode = "waiting";
+  render(
+    <DraftRecoveryProvider>
+      <p>App content</p>
+    </DraftRecoveryProvider>,
+  );
+  // Synchronous first render before initial command resolves.
+  expect(screen.getByText("Upgrading your workspace")).toBeTruthy();
+  expect(screen.getByText("Waiting for it to finish")).toBeTruthy();
+  expect(screen.queryByText("App content")).toBeNull();
+
+  // Once state resolves to idle (CLI finished before React settled), app mounts cleanly.
+  await settle();
+  expect(screen.queryByText("Upgrading your workspace")).toBeNull();
+  expect(screen.getByText("App content")).toBeTruthy();
 });

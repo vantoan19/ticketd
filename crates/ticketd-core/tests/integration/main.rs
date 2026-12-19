@@ -112,6 +112,7 @@ mod ticket_tag_moves;
 mod ticket_tag_sync;
 mod ticket_updates;
 mod upgrade_progress;
+mod upgrade_timing_logs;
 mod versions;
 mod workspace;
 mod workspace_events;

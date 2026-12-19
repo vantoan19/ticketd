@@ -2,6 +2,7 @@ import {
   isBoardColumnUnavailable,
   readBoardScroll,
 } from "./ticket-board-scroll";
+import { revealAfterLayout, watchManualScroll } from "./reveal-after-layout";
 import {
   createContext,
   memo,
@@ -61,6 +62,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useNow } from "@/lib/use-now";
+import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
 import { ticketStatuses } from "@/lib/statuses";
 import type { Project, Ticket } from "@/lib/api/client";
@@ -160,6 +162,11 @@ export function TicketBoard({
     [workspace.board.columns],
   );
   const pullRequestAttention = usePullRequestAttention(boardTickets);
+  const waitingColumns = useWaitingDelay(
+    workspace.board.columns.some(
+      (column) => column.loading && column.total === null,
+    ),
+  );
   const tagDisplay = useTicketTagDisplay(
     workspace.board.columns.some((column) =>
       column.tickets.some((ticket) => ticket.tags.length > 0),
@@ -357,21 +364,54 @@ export function TicketBoard({
     }
     prevUnfolded.current = next;
   }, [unfolded, workspace.board.columns, workspace, boardRef]);
+  const revealColumnFolded = revealColumn
+    ? folded.has(revealColumn.status)
+    : false;
+  const revealCardId =
+    visible && !empty && revealTarget && revealColumn && !revealColumnFolded
+      ? (revealColumn.tickets.find((item) => item.reference === revealTarget)
+          ?.id ?? null)
+      : null;
   useEffect(() => {
-    if (!visible || empty || !revealTarget || !revealColumn) return;
-    if (folded.has(revealColumn.status)) return;
+    if (!visible || empty || !revealTarget) return;
+    if (revealColumnFolded) return;
+    if (!revealCardId) {
+      const boardEl = boardRef.current;
+      if (!boardEl) return;
+      return watchManualScroll(
+        [
+          boardEl,
+          ...[...unfolded].flatMap((status) => {
+            const body = boardEl.querySelector<HTMLElement>(
+              `[data-board-status="${status}"] .board-column-body`,
+            );
+            return body ? [body] : [];
+          }),
+        ],
+        () => onRevealed?.(),
+      );
+    }
     const card = boardRef.current?.querySelector<HTMLElement>(
       `[data-board-reference="${revealTarget}"]`,
     );
     if (!card) return;
-    card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    onRevealed?.();
+    return revealAfterLayout({
+      target: card,
+      scrollers: [
+        card.closest<HTMLElement>(".board-column-body"),
+        boardRef.current,
+      ],
+      inline: true,
+      onDone: () => onRevealed?.(),
+      onCancel: () => onRevealed?.(),
+    });
   }, [
     visible,
     empty,
     revealTarget,
-    revealColumn,
-    folded,
+    revealColumnFolded,
+    revealCardId,
+    unfolded,
     boardRef,
     onRevealed,
   ]);
@@ -570,8 +610,9 @@ export function TicketBoard({
                   agents={agentsFor(ticket)}
                   place={`${status}:${index}`}
                   fresh={
-                    workspace.board.fresh.has(ticket.id) ||
-                    entering.now.has(ticket.reference)
+                    !revealTarget &&
+                    (workspace.board.fresh.has(ticket.id) ||
+                      entering.now.has(ticket.reference))
                   }
                   flying={flights.some((f) => f.reference === ticket.reference)}
                   arrival={arrivals.get(ticket.reference)}
@@ -745,7 +786,10 @@ export function TicketBoard({
                               variant="outline"
                               size="sm"
                               onClick={() =>
-                                void workspace.refresh({ reportFailure: true })
+                                void (
+                                  workspace.board.retryFailed?.() ??
+                                  workspace.refresh({ reportFailure: true })
+                                )
                               }
                             >
                               Retry
@@ -753,27 +797,31 @@ export function TicketBoard({
                           </div>
                         )}
                         {cards}
-                        {loading && total === null && (
+                        {loading && total === null && waitingColumns && (
                           <p
                             className="board-column-note"
                             data-loading=""
+                            data-immediate=""
                             role="status"
                           >
                             Loading tickets…
                           </p>
                         )}
-                        {!loading && !error && items.length === 0 && (
-                          // One muted line; the header holds Add (BD-06).
-                          <p className="board-column-note">
-                            {
-                              emptyCopy(
-                                narrowed
-                                  ? "board-column-filtered"
-                                  : "board-column",
-                              ).title
-                            }
-                          </p>
-                        )}
+                        {!loading &&
+                          !error &&
+                          total !== null &&
+                          items.length === 0 && (
+                            // One muted line; the header holds Add (BD-06).
+                            <p className="board-column-note">
+                              {
+                                emptyCopy(
+                                  narrowed
+                                    ? "board-column-filtered"
+                                    : "board-column",
+                                ).title
+                              }
+                            </p>
+                          )}
                         {total !== null && items.length < total && (
                           <Pager
                             more={Math.min(BOARD_PAGE, total - items.length)}

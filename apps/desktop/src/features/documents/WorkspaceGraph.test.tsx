@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -463,4 +464,28 @@ test("a selected ticket offers Open and, with connections, Center here", async (
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: "one" }));
   fireEvent.click(screen.getByRole("button", { name: "Center here" }));
   expect(focus).not.toHaveBeenCalled();
+});
+
+test("Loading workspace graph waits 300 ms before appearing", () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(client.workspaceGraph).mockImplementation(
+      () => new Promise(() => {}),
+    );
+    render(
+      <WorkspaceGraph
+        active
+        revision={0}
+        onBack={vi.fn()}
+        onFocus={vi.fn()}
+        onOpen={vi.fn()}
+      />,
+    );
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Loading workspace graph…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByText("Loading workspace graph…")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });

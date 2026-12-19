@@ -1,6 +1,5 @@
 import {
   useContext,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,7 +9,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { FailureState } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
   AvailabilityMark,
   GraphNodeCard,
@@ -22,6 +21,7 @@ import { graphMarkdownLink } from "@/lib/record-link";
 import { Appear, DrawnPath } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
+import { WaitingGate } from "@/components/ui/waiting";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import {
   isPromoteClick,
@@ -29,14 +29,13 @@ import {
 } from "@/features/tabs/record-tab-navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { FlowPlace } from "@/features/tickets/tickets-place";
-import { plansClient, type PlanFlowSnapshot } from "@/lib/api/plans";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
+import type { PlanFlowSnapshot } from "@/lib/api/plans";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useWaitingDelay } from "@/lib/waiting";
+import { skip, useRead } from "@/lib/workspace-reads";
+import { planFlowRead } from "./plan-reads";
 import { flowLinkPath, type FlowBox } from "./flow-model";
 import "./plan-flow.css";
 
@@ -100,7 +99,6 @@ const FIRST_TICKET_STEPS = 2;
 
 export function PlanFlow({
   id,
-  revision,
   active = true,
   openTicket = null,
   readPlace,
@@ -109,7 +107,6 @@ export function PlanFlow({
   onOpen,
 }: {
   id: string;
-  revision: number;
   active?: boolean;
   /** The ticket currently open beside Flow, if any; keeps its card highlighted. */
   openTicket?: string | null;
@@ -118,9 +115,6 @@ export function PlanFlow({
   emptyPlan?: ReactNode;
   onOpen: (reference: string, options?: RecordClickOptions) => void;
 }) {
-  const [snapshot, setSnapshot] = useState<PlanFlowSnapshot | null>(null);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string | null>(
     () => openTicket ?? readPlace?.()?.selected ?? null,
   );
@@ -131,10 +125,25 @@ export function PlanFlow({
     setSeenOpenTicket(openTicket);
     if (openTicket) setSelected(openTicket);
   }
-  const version = useWorkspaceChange();
   const graphNavigation = useContext(ContextGraphNavigation);
   const openGraph = workspaceGraphEnabled ? graphNavigation : null;
   const hasFullGraph = openGraph !== null;
+  const read = useRead(planFlowRead, id ? id : skip, { active });
+  const rawSnapshot = read.value ?? null;
+  const omitted = Boolean(rawSnapshot?.omitted);
+  const snapshot = rawSnapshot && !rawSnapshot.omitted ? rawSnapshot : null;
+  const failure = omitted
+    ? {
+        ...describeFailure(
+          new Error("Flow window exceeded"),
+          "load this Plan’s Flow",
+        ),
+        sentence: hasFullGraph
+          ? "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members, or open the full graph."
+          : "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members.",
+      }
+    : read.failure;
+  const waiting = useWaitingDelay(!snapshot && !failure, id);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
   const selectedRef = useRef(selected);
@@ -155,36 +164,6 @@ export function PlanFlow({
   const [lines, setLines] = useState<
     { key: string; d: string; hot: boolean }[]
   >([]);
-  useEffect(() => {
-    let active = true;
-    void plansClient.flow(id).then(
-      (value) => {
-        if (!active) return;
-        setSnapshot(value.omitted ? null : value);
-        setFailure(
-          value.omitted
-            ? {
-                ...describeFailure(
-                  new Error("Flow window exceeded"),
-                  "load this Plan’s Flow",
-                ),
-                sentence: hasFullGraph
-                  ? "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members, or open the full graph."
-                  : "This Plan exceeds the complete Flow window (500 tickets or 50 blockers per ticket). Use List to page its members.",
-              }
-            : null,
-        );
-      },
-      (reason) => {
-        if (!active) return;
-        setSnapshot(null);
-        setFailure(describeFailure(reason, "load this Plan’s Flow"));
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [id, revision, version, attempt, hasFullGraph]);
   const work = snapshot?.work ?? emptyFlow;
   const flow = useMemo(() => {
     const members = new Map(
@@ -289,6 +268,13 @@ export function PlanFlow({
       aria-label="Plan Flow"
       aria-busy={!snapshot && !failure}
     >
+      {snapshot && failure && (
+        <FailureAlert
+          size="compact"
+          failure={failure}
+          onRetry={() => void read.retry()}
+        />
+      )}
       <div
         className="plan-flow-scroll"
         ref={scrollRef}
@@ -349,9 +335,11 @@ export function PlanFlow({
               caption={`${captions[index]} · ${snapshot ? lane.length : "…"}`}
             >
               {!snapshot && !failure && (
-                <div className="plan-flow-placeholder">
-                  <Skeleton className="h-full w-full" />
-                </div>
+                <WaitingGate when={waiting}>
+                  <div className="plan-flow-placeholder">
+                    <Skeleton className="h-full w-full" />
+                  </div>
+                </WaitingGate>
               )}
               {lane.map((ticket, row) => (
                 <Appear
@@ -458,15 +446,17 @@ export function PlanFlow({
             </GraphFlowLane>
           ))}
           {!snapshot && !failure && (
-            <span role="status" className="sr-only">
-              Loading Flow…
-            </span>
+            <WaitingGate when={waiting}>
+              <span role="status" className="sr-only">
+                Loading Flow…
+              </span>
+            </WaitingGate>
           )}
-          {failure && (
+          {!snapshot && failure && (
             <div className="plan-flow-notice">
               <FailureState
                 failure={failure}
-                onRetry={() => setAttempt((value) => value + 1)}
+                onRetry={() => void read.retry()}
               />
             </div>
           )}

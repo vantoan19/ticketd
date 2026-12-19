@@ -124,11 +124,13 @@ test("the Flow's edge-draw timing is named, not a bare multiplier", () => {
 
 function flow() {
   return render(
-    <MotionProvider>
-      <TooltipProvider>
-        <PlanFlow id="p1" revision={0} onOpen={() => {}} />
-      </TooltipProvider>
-    </MotionProvider>,
+    <TestReads>
+      <MotionProvider>
+        <TooltipProvider>
+          <PlanFlow id="p1" onOpen={() => {}} />
+        </TooltipProvider>
+      </MotionProvider>
+    </TestReads>,
   );
 }
 /** Cards one lane apart, so a line runs from each blocker to its dependent. */

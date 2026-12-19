@@ -2,11 +2,13 @@ import type { ReactNode } from "react";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
+import { WaitingGate } from "@/components/ui/waiting";
 import type { Project } from "@/lib/api/client";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import type { Plan, View } from "@/lib/api/plans";
 import { compactAgo, formatDateTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
+import { useWaitingDelay } from "@/lib/waiting";
 import { Visibility } from "@/lib/workspace-reads";
 import { PlanEmptyState } from "./PlanEmptyState";
 import { PlanOverviewChanges } from "./PlanOverviewChanges";
@@ -60,33 +62,36 @@ export function PlanTicketsRail({
     view?.members.length ? plan.id : null,
     work,
   );
+  const waiting = useWaitingDelay(!loadError && (!view || !work), plan.id);
   if (!view || !work)
     return loadError ? (
       failureHere ? (
         <FailureState failure={loadError} onRetry={reload} />
       ) : null
     ) : (
-      <div
-        className="plan-overview-loading"
-        role="status"
-        aria-label="Loading tickets"
-      >
-        <Skeleton className="h-6 w-32" />
-        <div className="plan-overview-strip" aria-hidden="true">
-          <div className="plan-overview-strip-track">
-            <Skeleton className="h-full w-full" />
+      <WaitingGate when={waiting}>
+        <div
+          className="plan-overview-loading"
+          role="status"
+          aria-label="Loading tickets"
+        >
+          <Skeleton className="h-6 w-32" />
+          <div className="plan-overview-strip" aria-hidden="true">
+            <div className="plan-overview-strip-track">
+              <Skeleton className="h-full w-full" />
+            </div>
+          </div>
+          <div className="plan-overview-loading-rows" aria-hidden="true">
+            {[1, 2, 3].map((row) => (
+              <div className="plan-overview-loading-row" key={row}>
+                <Skeleton className="h-4" />
+                <Skeleton className="h-4" />
+                <Skeleton className="h-4" />
+              </div>
+            ))}
           </div>
         </div>
-        <div className="plan-overview-loading-rows" aria-hidden="true">
-          {[1, 2, 3].map((row) => (
-            <div className="plan-overview-loading-row" key={row}>
-              <Skeleton className="h-4" />
-              <Skeleton className="h-4" />
-              <Skeleton className="h-4" />
-            </div>
-          ))}
-        </div>
-      </div>
+      </WaitingGate>
     );
   return (
     <>

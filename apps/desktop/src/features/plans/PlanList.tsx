@@ -15,10 +15,12 @@ import { ManagementPage, PageHeader } from "@/components/ui/page-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
+import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { plansClient, type Plan } from "@/lib/api/plans";
 import { emptyCopy } from "@/lib/empty-copy";
 import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
+import { useWaitingDelay } from "@/lib/waiting";
 import { Tooltip } from "@/components/ui/tooltip";
 import { NewPlanDialog } from "./NewPlanDialog";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
@@ -200,17 +202,20 @@ export function PlanList({
 }
 
 function LoadingPlans({ count }: { count: number }) {
+  const waiting = useWaitingDelay(true);
   return (
-    <div role="status" aria-label="Loading Plans">
-      <span className="sr-only">Loading Plans…</span>
-      <ul className="plan-index-list" aria-hidden="true">
-        {Array.from({ length: count }, (_, index) => (
-          <li key={index}>
-            <PlanIndexRowSkeleton />
-          </li>
-        ))}
-      </ul>
-    </div>
+    <WaitingGate when={waiting}>
+      <div role="status" aria-label="Loading Plans">
+        <span className="sr-only">Loading Plans…</span>
+        <ul className="plan-index-list" aria-hidden="true">
+          {Array.from({ length: count }, (_, index) => (
+            <li key={index}>
+              <PlanIndexRowSkeleton />
+            </li>
+          ))}
+        </ul>
+      </div>
+    </WaitingGate>
   );
 }
 
@@ -343,6 +348,7 @@ function ReadPlanIndexRow({
   children: ReactNode;
 }) {
   const { value, failure, retry, current } = usePlanIndexData(plan.id);
+  const waiting = useWaitingDelay(!value && !failure, plan.id);
   // The page needs enough information to sort a new row and show its Retry.
   // The row itself reads the data from the shared cache.
   useLayoutEffect(() => {
@@ -367,7 +373,9 @@ function ReadPlanIndexRow({
             {children}
           </PlanIndexRow>
         ) : (
-          <PlanIndexRowSkeleton />
+          <WaitingGate when={waiting}>
+            <PlanIndexRowSkeleton />
+          </WaitingGate>
         )}
       </li>
     </PlanRowMenu>

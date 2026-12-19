@@ -2,6 +2,7 @@ import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Bot, ChevronDown, Folder, FolderOpen, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FailureCaption } from "@/components/ui/failure-alert";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -171,6 +172,17 @@ export function RunAgentFields({
           </p>
         )}
         {harnessMissing && <p className="flow-panel-note">{harnessMissing}</p>}
+        {agent && statusOf.failure && (
+          <FailureCaption
+            label={
+              statusOf.kept && statusOf(agent.harness) !== "unknown"
+                ? "Couldn't check again"
+                : "Couldn't check"
+            }
+            failure={statusOf.failure}
+            onRetry={() => void statusOf.retry()}
+          />
+        )}
       </div>
       <div className="flow-panel-section">
         <span aria-hidden="true">Folder</span>

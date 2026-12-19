@@ -2773,3 +2773,71 @@ test("a Type filter carries the same choices from the list into the board column
     }),
   });
 });
+
+test("manual scrolling on the Board scroll container cancels an in-flight multi-page column jump", async () => {
+  saved = Array.from({ length: 150 }, (_, index) => ticket(index + 1));
+  const requestedOffsets: number[] = [];
+  let resolvePage1!: (rows: { ticket: Ticket; latest_update: null }[]) => void;
+  const page1Pending = new Promise<{ ticket: Ticket; latest_update: null }[]>(
+    (resolve) => {
+      resolvePage1 = resolve;
+    },
+  );
+
+  const defaultInvoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: { filter?: FindFilter; query?: string }) => {
+      if (command === "search_tickets") {
+        const query = args?.query ?? "";
+        return saved.filter(
+          (item) =>
+            item.reference.includes(query) || item.title.includes(query),
+        );
+      }
+      if (
+        command === "find_tickets_with_updates" &&
+        args?.filter?.status === "Todo"
+      ) {
+        requestedOffsets.push(args.filter.offset);
+        if (args.filter.offset === 50) return page1Pending;
+      }
+      return defaultInvoke(command, args as never);
+    },
+  );
+
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  render(<App />);
+  await settle();
+  expect(requestedOffsets).toEqual([0]);
+
+  await import("@/app/CommandPalette");
+  fireEvent.click(screen.getByRole("button", { name: "Search or jump to…" }));
+  await settle(50);
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "Search tickets and destinations" }),
+    { target: { value: "T-KQ120" } },
+  );
+  await settle(200);
+  fireEvent.click(screen.getByRole("option", { name: /T-KQ120/ }));
+  await settle();
+
+  // The jump is actively paging Todo (page 1 in flight); T-KQ120 is not loaded yet.
+  expect(requestedOffsets).toEqual([0, 50]);
+
+  const todoBody = document.querySelector<HTMLElement>(
+    '[data-board-status="Todo"] .board-column-body',
+  )!;
+  fireEvent.wheel(todoBody, { deltaY: 40 });
+  fireEvent.scroll(todoBody);
+  await settle();
+
+  resolvePage1(
+    saved.slice(50, 100).map((item) => ({ ticket: item, latest_update: null })),
+  );
+  await settle();
+
+  expect(requestedOffsets).toEqual([0, 50]);
+});

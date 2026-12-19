@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ViewRegion } from "@/components/layout/ViewRegion";
+import { leave } from "@/components/layout/arrive";
 import { launch } from "@/components/layout/launch";
 import {
   applyTokens,
@@ -636,5 +637,85 @@ it("the launch does not start rows that are already animating again (the list's 
   } finally {
     // @ts-expect-error jsdom has no getAnimations; remove the stand-in
     delete Element.prototype.getAnimations;
+  }
+});
+
+it("staticShell handoff keeps outer sidebar, wordmark, and content-panel steady while fading interior controls and pane cascade", async () => {
+  layOut();
+  const root = document.createElement("div");
+  root.innerHTML = `<nav class="sidebar">
+      <div class="sidebar-top">
+        <strong class="sidebar-wordmark">ticketd_</strong>
+        <button type="button" class="collapse"></button>
+        <button type="button" class="new"></button>
+      </div>
+      <div class="sidebar-jump"></div>
+      <div class="sidebar-body"></div>
+      <div class="sidebar-footer"></div>
+    </nav>
+    <main class="content-panel"><div class="ticket-list">
+      <header data-arrive="header"></header>
+      <ul class="ticket-rows">${'<li data-arrive="row"></li>'.repeat(3)}</ul>
+    </div></main>`;
+  launch(root, { staticShell: true });
+
+  const animatedElements = new Set(played.map((one) => one.element));
+  expect(animatedElements.has(root.querySelector(".sidebar")!)).toBe(false);
+  expect(animatedElements.has(root.querySelector(".sidebar-wordmark")!)).toBe(
+    false,
+  );
+  expect(animatedElements.has(root.querySelector(".content-panel")!)).toBe(
+    false,
+  );
+
+  // Interior sidebar controls (2 buttons + jump + body + footer) fade at 0 ms;
+  // header starts at step 1 (24 ms), then rows at 48, 72, 96 ms.
+  expect(arrivals().map(delayOf)).toEqual([0, 0, 0, 0, 0, 24, 48, 72, 96]);
+
+  const pane = root.querySelector(".content-panel");
+  expect(pane?.hasAttribute("data-arriving")).toBe(true);
+  await act(async () => {
+    for (const one of played) one.settle();
+  });
+  expect(pane?.hasAttribute("data-arriving")).toBe(false);
+});
+
+it("staticShell handoff animates nothing under reduced motion", () => {
+  useTokens(reducedTokens);
+  const root = workspace();
+  launch(root, { staticShell: true });
+  expect(animate).not.toHaveBeenCalled();
+  expect(root.querySelector("[data-arriving]")).toBeNull();
+});
+
+it("skips WAAPI arrive and leave animations when document is hidden so occluded elements do not stall at opacity 0", () => {
+  const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+    Document.prototype,
+    "visibilityState",
+  );
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => "hidden" as DocumentVisibilityState,
+  });
+  try {
+    const root = workspace(2);
+    launch(root, { staticShell: true });
+    expect(animate).not.toHaveBeenCalled();
+    expect(root.querySelector("[data-arriving]")).toBeNull();
+
+    const done = vi.fn();
+    leave(root, done);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(animate).not.toHaveBeenCalled();
+  } finally {
+    if (visibilityDescriptor) {
+      Object.defineProperty(
+        Document.prototype,
+        "visibilityState",
+        visibilityDescriptor,
+      );
+    } else {
+      Reflect.deleteProperty(document, "visibilityState");
+    }
   }
 });

@@ -85,6 +85,27 @@ describe("describeFailure", () => {
         .action,
     ).toBeNull();
   });
+
+  it("describes workspace_locked with Retry and preserves raw lock details", () => {
+    expect(
+      describeFailure(
+        {
+          code: "workspace_locked",
+          message:
+            "another ticketd upload or process is holding the attachment upload lock",
+        },
+        "back up your workspace",
+      ),
+    ).toEqual({
+      code: "workspace_locked",
+      title: "Couldn't back up your workspace",
+      sentence:
+        "Another ticketd operation is using the workspace. Nothing changed.",
+      action: "retry",
+      details:
+        "another ticketd upload or process is holding the attachment upload lock",
+    });
+  });
 });
 
 describe("a message written for people", () => {

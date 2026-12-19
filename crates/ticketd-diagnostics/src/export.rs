@@ -34,7 +34,7 @@ const ID_FIELDS: [&str; 5] = [
 /// The other fields a line or span may carry into the bundle: the ones our code emits that
 /// hold no content (error kinds, positions, sizes, durations). Anything else is dropped,
 /// and a field is added here on purpose when code starts emitting it.
-const SAFE_FIELDS: [&str; 15] = [
+const SAFE_FIELDS: [&str; 53] = [
     "error_kind",
     // A panic: where and on which thread, and the message only when the hook judged it a
     // literal. The previous session's start time on an unexpected end.
@@ -57,6 +57,45 @@ const SAFE_FIELDS: [&str; 15] = [
     "version",
     "time.busy",
     "time.idle",
+    // Upgrade, backup, migration, Chat shutdown, and Workspace sync phase timings and counts.
+    "elapsed_ms",
+    "upload_lock_ms",
+    "inventory_ms",
+    "barrier_ms",
+    "copy_ms",
+    "pack_ms",
+    "publish_ms",
+    "migration_wait_ms",
+    "exclusive_wait_ms",
+    "list_ms",
+    "register_ms",
+    "attachment_records_ms",
+    "expire_revisions_ms",
+    "sync_records_ms",
+    "attachment_downloads_ms",
+    "from_version",
+    "to_version",
+    "steps",
+    "upgraded",
+    "initialized",
+    "files",
+    "database_bytes",
+    "retained_bytes",
+    "packing",
+    "restart",
+    "succeeded",
+    "timed_out",
+    "unconfirmed_count",
+    "pass",
+    "first_pass",
+    "first_sync",
+    "first_sync_direction",
+    "run_due",
+    "records",
+    "synced",
+    "uploaded",
+    "pending_uploads",
+    "recovery",
 ];
 
 /// What a line keeps at the top level: when, how serious, where from and what happened.

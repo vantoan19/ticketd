@@ -1193,8 +1193,26 @@ test.each([
           reminders: [],
         };
       }
-      if (command === "get_github_integration")
-        return githubIntegration(signedIn ? "connected" : "not_signed_in");
+      if (command === "get_github_repositories") {
+        const integration = githubIntegration(
+          signedIn ? "connected" : "not_signed_in",
+        );
+        return {
+          id: integration.id,
+          repositories: integration.repositories,
+          project_sites_without_rules: integration.project_sites_without_rules,
+          has_tracked_tickets: integration.has_tracked_tickets,
+        };
+      }
+      if (command === "get_github_readiness") {
+        const integration = githubIntegration(
+          signedIn ? "connected" : "not_signed_in",
+        );
+        return {
+          hosts: integration.hosts,
+          migration_notices: integration.migration_notices,
+        };
+      }
       if (command === "get_github_host_readiness")
         return githubIntegration(signedIn ? "connected" : "not_signed_in")
           .hosts[0];

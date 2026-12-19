@@ -125,7 +125,8 @@ pub(crate) use github::{
 pub(crate) use github_integration::migrate as migrate_github_integration;
 pub use github_integration::{
     GITHUB_INTEGRATION, GithubHost, GithubIntegration, GithubMigrationNotice, GithubProjectSite,
-    GithubReadiness, GithubRepository, GithubRepositoryRule, VerifiedGithubLogin, sign_in_github,
+    GithubReadiness, GithubReadinessSnapshot, GithubRepository, GithubRepositoryRule,
+    GithubSavedRepositories, VerifiedGithubLogin, sign_in_github,
 };
 pub use presentation::{
     ConnectionLink, FieldPresentation, IssueName, PullRequestLink, SignInGuidance,

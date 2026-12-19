@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { WindowBar } from "./WindowBar";
@@ -15,7 +16,29 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => win }));
 
 afterEach(() => {
   cleanup();
+  delete document.documentElement.dataset.windowBar;
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+});
+
+test("keeps a pre-reserved Windows bar immediately on first React render", () => {
+  (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+  document.documentElement.dataset.windowBar = "";
+  const { container } = render(<WindowBar />);
+  expect(container.querySelector(".window-bar")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+});
+
+test("keeps pre-reserved data-window-bar under StrictMode before isDecorated settles", () => {
+  (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+  document.documentElement.dataset.windowBar = "";
+  win.isDecorated.mockImplementationOnce(() => new Promise<boolean>(() => {}));
+  const { container } = render(
+    <StrictMode>
+      <WindowBar />
+    </StrictMode>,
+  );
+  expect(document.documentElement.hasAttribute("data-window-bar")).toBe(true);
+  expect(container.querySelector(".window-bar")).not.toBeNull();
 });
 
 test("an undecorated window gets the app's title bar with its three controls", async () => {

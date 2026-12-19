@@ -70,6 +70,7 @@ import { ReturnCrumb, ShellSlotProvider } from "@/components/ui/list-header";
 import { NarrowNav } from "@/components/layout/NarrowNav";
 import { ViewRegion } from "@/components/layout/ViewRegion";
 import { launch } from "@/components/layout/launch";
+import { hadStaticLaunchFrame } from "@/lib/startup-frame";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { UpdatesProvider } from "@/features/updates/UpdatesProvider";
@@ -518,10 +519,32 @@ function AppContent() {
   // The window opening, and a workspace switch, play the launch cascade; coming
   // back to the window does not.
   const workspaceRoot = useRef<HTMLDivElement>(null);
+  const staticShellOnBoot = useRef(hadStaticLaunchFrame());
   const [launches, setLaunches] = useState(0);
   useEffect(() => {
-    if (workspaceRoot.current) launch(workspaceRoot.current);
+    if (workspaceRoot.current) {
+      launch(workspaceRoot.current, {
+        staticShell: launches === 0 && staticShellOnBoot.current,
+      });
+    }
   }, [launches]);
+  const [coldStartPending, setColdStartPending] = useState(() =>
+    hadStaticLaunchFrame(),
+  );
+  const [initialRecoveryGen] = useState(() => recoveryGeneration);
+  const coldStartTicketSkeleton =
+    coldStartPending &&
+    view === "tickets" &&
+    graphOrigin === null &&
+    launches === 0 &&
+    recoveryGeneration === initialRecoveryGen;
+  if (coldStartPending && !coldStartTicketSkeleton) {
+    setColdStartPending(false);
+  }
+  const clearColdStartTicketSkeleton = useCallback(
+    () => setColdStartPending(false),
+    [],
+  );
   const [counts, setCounts] = useState<SidebarCounts | null>(null);
   const loadCounts = useRef(() => {});
   useEffect(() => {
@@ -679,8 +702,11 @@ function AppContent() {
     githubIntegration,
     sourceCatalogFailure,
     githubCatalogFailure,
+    githubReadinessFailure,
     sourceCatalogLoading,
     readSourceEntries,
+    refreshGithubReadiness,
+    checkGithubReadiness,
     sourceConnectionsChanged,
     sourceRefresh,
     refreshSources,
@@ -761,8 +787,10 @@ function AppContent() {
   // filter that would hide one.
   const nothingElse =
     workspace.listKnown &&
+    workspace.projectsKnown &&
     workspace.plansKnown &&
     !workspace.queryError &&
+    !workspace.projectsFailure &&
     !workspace.plansFailure &&
     workspaceInfo?.documents === 0 &&
     workspaceInfo.projects === 0 &&
@@ -821,14 +849,35 @@ function AppContent() {
     workspaceInfo.documents === 0 &&
     workspaceInfo.projects === 0 &&
     workspaceInfo.active_plans === 0;
+  const firstRunScope =
+    projects.length === 0 &&
+    plans.length === 0 &&
+    navigation.kind === "all" &&
+    navigation.project === "all" &&
+    !navigation.plan &&
+    !workspace.query &&
+    !workspace.status &&
+    !workspace.tags.length &&
+    !workspace.tagGroups.length &&
+    !workspace.availability &&
+    workspace.source === "all";
   const firstRunPending =
     view === "tickets" &&
     graphOrigin === null &&
     !firstRun &&
+    firstRunScope &&
     workspace.tickets.length === 0 &&
     !workspace.queryError &&
+    !workspace.projectsFailure &&
     !workspace.plansFailure &&
-    (!infoRead || (looksNew && !(workspace.listKnown && workspace.plansKnown)));
+    (!infoRead ||
+      (looksNew &&
+        !(
+          workspace.listKnown &&
+          workspace.projectsKnown &&
+          workspace.plansKnown
+        )));
+  const hideForFirstRunPending = firstRunPending && !coldStartTicketSkeleton;
   const goTo = (target: GoTo) => {
     if (target === "all" || target === "ready" || target === "trash") {
       scope(target);
@@ -1316,8 +1365,11 @@ function AppContent() {
                       github: githubIntegration,
                       catalogFailure: sourceCatalogFailure,
                       githubFailure: githubCatalogFailure,
+                      githubReadinessFailure,
                       catalogLoading: sourceCatalogLoading,
                       readCatalog: readSourceEntries,
+                      refreshGithubReadiness,
+                      checkGithubReadiness,
                       intervalSecs: sourceHealth.interval_secs ?? null,
                       openSettings: (connection) => {
                         openView("settings");
@@ -1826,7 +1878,7 @@ function AppContent() {
                                         />
                                       )}
                                     <ViewRegion
-                                      page={`${view}:${graphOrigin ?? ""}:${guideShown ? "first-run" : firstRunPending ? "pending" : ""}`}
+                                      page={`${view}:${graphOrigin ?? ""}:${guideShown ? "first-run" : hideForFirstRunPending ? "pending" : ""}`}
                                     >
                                       {view === "settings" &&
                                         graphOrigin === null && (
@@ -1907,7 +1959,10 @@ function AppContent() {
                                                   : "projects",
                                               )
                                             }
-                                            loading={loading}
+                                            loading={workspace.projectsWaiting}
+                                            known={workspace.projectsKnown}
+                                            failure={workspace.projectsFailure}
+                                            retry={workspace.retryProjects}
                                             onChange={
                                               workspace.refreshCurrentScope
                                             }
@@ -2210,11 +2265,21 @@ function AppContent() {
                                               }
                                               hidden={
                                                 ((firstRun ||
-                                                  firstRunPending) &&
+                                                  hideForFirstRunPending) &&
                                                   view === "tickets") ||
                                                 (view !== "tickets" &&
                                                   view !== "inbox") ||
                                                 graphOrigin !== null
+                                              }
+                                              coldStartSkeleton={
+                                                coldStartTicketSkeleton
+                                              }
+                                              holdColdSkeleton={
+                                                coldStartTicketSkeleton &&
+                                                firstRunPending
+                                              }
+                                              onColdStartSkeletonDone={
+                                                clearColdStartTicketSkeleton
                                               }
                                               inboxTarget={inboxTarget}
                                               {...(view === "inbox" && {

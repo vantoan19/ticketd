@@ -3,11 +3,10 @@ import { Inbox } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Item } from "@/components/ui/item";
 import { Reference } from "@/components/ui/reference";
+import { WaitingGate } from "@/components/ui/waiting";
 import { useChatClient, type Suggestion } from "@/features/chats/client";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-
-/** Placeholders show only when suggestions take longer than this. */
-const SLOW_MS = 300;
+import { useWaitingDelay } from "@/lib/waiting";
 
 function Row({
   suggestion,
@@ -66,15 +65,9 @@ export function Suggestions({
   const [attempt, setAttempt] = useState(0);
   const key = linked.join(" ");
   const request = `${attempt + refresh} ${folder ?? ""} ${key}`;
-  /** The request that has taken longer than SLOW_MS so far. */
-  const [slowFor, setSlowFor] = useState("");
-  const slow = slowFor === request;
+  const slow = useWaitingDelay(!found && !failed, request);
   useEffect(() => {
     let current = true;
-    const timer = window.setTimeout(
-      () => current && setSlowFor(request),
-      SLOW_MS,
-    );
     client.suggestions(folder, key ? key.split(" ") : []).then(
       (list) => {
         if (!current) return;
@@ -89,7 +82,6 @@ export function Suggestions({
     );
     return () => {
       current = false;
-      window.clearTimeout(timer);
     };
   }, [client, folder, key, request]);
   if (failed)
@@ -106,12 +98,18 @@ export function Suggestions({
       </p>
     );
   if (!found)
-    return slow ? (
-      <div className="chat-suggestions" aria-hidden="true">
-        <div className="chat-skel chat-suggestion-skel" />
-        <div className="chat-skel chat-suggestion-skel" />
-      </div>
-    ) : null;
+    return (
+      <WaitingGate when={slow}>
+        <div
+          className="chat-suggestions"
+          role="status"
+          aria-label="Loading suggestions"
+        >
+          <div className="chat-skel chat-suggestion-skel" aria-hidden="true" />
+          <div className="chat-skel chat-suggestion-skel" aria-hidden="true" />
+        </div>
+      </WaitingGate>
+    );
   if (found.length === 0) return null;
   return (
     <section className="chat-suggestions" aria-labelledby="chat-suggested">

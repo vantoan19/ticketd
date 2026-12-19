@@ -5,6 +5,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { PathText } from "@/components/ui/path-text";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLabel } from "@/components/ui/status-label";
+import { WaitingGate } from "@/components/ui/waiting";
 import {
   useChatClient,
   type CodexAccount,
@@ -44,6 +45,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
+import { useWaitingDelay } from "@/lib/waiting";
 import "./agent-settings.css";
 
 /**
@@ -69,6 +71,7 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
   const name = agent?.name ?? info?.name ?? id;
   const markId = agent?.mark_id ?? info?.mark_id;
   const summary = agent && <UsageButton agent={agent} usage={usage} />;
+  const waiting = useWaitingDelay(!agent, id);
   if (id === "codex") {
     return <CodexPage agent={agent} onBack={onBack} checkAgain={checkAgain} />;
   }
@@ -86,16 +89,18 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
       {agent ? (
         <AgentFacts agent={agent} checkAgain={checkAgain} usage={summary} />
       ) : (
-        <div role="status" aria-label={`Checking ${name}`}>
-          <SettingsSection title="Sign-in">
-            <SettingsList>
-              <SettingsRow>
-                <Skeleton className="h-2.5 w-30" />
-                <Skeleton className="mt-2 h-2 w-50" />
-              </SettingsRow>
-            </SettingsList>
-          </SettingsSection>
-        </div>
+        <WaitingGate when={waiting}>
+          <div role="status" aria-label={`Checking ${name}`}>
+            <SettingsSection title="Sign-in">
+              <SettingsList>
+                <SettingsRow>
+                  <Skeleton className="h-2.5 w-30" />
+                  <Skeleton className="mt-2 h-2 w-50" />
+                </SettingsRow>
+              </SettingsList>
+            </SettingsSection>
+          </div>
+        </WaitingGate>
       )}
     </SettingsDrillIn>
   );
@@ -115,6 +120,7 @@ function CodexPage({
   const canStart =
     ready || Boolean(defaultAccount && agent?.status === "not_signed_in");
   const line = agent ? agentLine(agent) : null;
+  const waiting = useWaitingDelay(!agent);
   return (
     <SettingsDrillIn
       parent="agents"
@@ -159,7 +165,9 @@ function CodexPage({
       {agent ? (
         <CodexInstallation agent={agent} checkAgain={checkAgain} />
       ) : (
-        <p role="status">Checking Codex…</p>
+        <WaitingGate when={waiting}>
+          <p role="status">Checking Codex…</p>
+        </WaitingGate>
       )}
     </SettingsDrillIn>
   );
@@ -417,16 +425,19 @@ function OpenNewChat({ harnessId }: { harnessId: string }) {
 function NewChatStart({ agent }: { agent: HarnessStatus }) {
   const options = useNewChatStart(agent);
   const line = options ? startLine(options) : options;
+  const waiting = useWaitingDelay(line === undefined, agent.id);
   return (
     <SettingsSection title="New Chat starts with">
       <SettingsList>
         <SettingsRow
           title={
-            line === undefined ? (
-              <Skeleton className="h-2.5 w-50" />
-            ) : (
-              (line ?? `${agent.name}’s own settings`)
-            )
+            line === undefined
+              ? waiting && (
+                  <WaitingGate when={waiting}>
+                    <Skeleton className="h-2.5 w-50" />
+                  </WaitingGate>
+                )
+              : (line ?? `${agent.name}’s own settings`)
           }
           description={`What you last chose for ${agent.name}. Change it in New Chat.`}
           trailing={<OpenNewChat harnessId={agent.id} />}

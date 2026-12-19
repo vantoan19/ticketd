@@ -61,6 +61,7 @@ import { progressBrief } from "./progress-brief";
 import { ago, externalSource, sourceReference } from "./ticket-source";
 import { useKnownTicket, useTicket } from "./open-ticket";
 import { useStickyRows } from "./use-sticky-rows";
+import { revealAfterLayout } from "./reveal-after-layout";
 import { groupTickets } from "./ticket-groups";
 import {
   readiness,
@@ -114,14 +115,26 @@ function firstScreen(keys: string[]): Mounted {
   };
 }
 
-/** `mounted` without the rows that are no longer listed; the same object if none left. */
-function stillHere(mounted: Mounted, listed: ReadonlySet<string>): Mounted {
+/** `mounted` without rows no longer listed; during a jump, new keys join `still` without height-0 entry animation. */
+function stillHere(
+  mounted: Mounted,
+  listed: ReadonlySet<string>,
+  revealKeys?: readonly string[],
+): Mounted {
   const keep = (keys: ReadonlySet<string>) =>
     keys.size === 0 || [...keys].every((key) => listed.has(key))
       ? keys
       : new Set([...keys].filter((key) => listed.has(key)));
   const cascading = keep(mounted.cascading);
-  const still = keep(mounted.still);
+  let still = keep(mounted.still);
+  if (revealKeys) {
+    const added = revealKeys.filter(
+      (key) => !cascading.has(key) && !still.has(key),
+    );
+    if (added.length > 0) {
+      still = new Set([...still, ...added]);
+    }
+  }
   return cascading === mounted.cascading && still === mounted.still
     ? mounted
     : { cascading, still };
@@ -382,7 +395,7 @@ export function TicketList({
       ? firstScreen(keys)
       : { cascading: new Set(), still: new Set() },
   );
-  const kept = stillHere(mounted, new Set(keys));
+  const kept = stillHere(mounted, new Set(keys), reveal ? keys : undefined);
   if (kept !== mounted) setMounted(kept);
   // A list that is shown again after being hidden (the First-run guide giving
   // way, a page coming back) arrives with its page: the shell cascades it. What
@@ -399,16 +412,22 @@ export function TicketList({
   useEffect(() => {
     if (cascadeRequested) onCascaded?.();
   }, [cascadeRequested, onCascaded]);
-  // A jump brings its row into view. This runs after the scope's remembered
-  // scroll is applied, so the row is not scrolled away again.
+  const revealTicketId = reveal
+    ? (sticky.tickets.find((item) => item.reference === reveal)?.id ?? null)
+    : null;
+  // A jump confirms post-layout row visibility (accounting for sticky headers
+  // and deferred layout sizing) and yields immediately if the user scrolls.
   useEffect(() => {
-    if (!visible || !reveal) return;
-    const ticket = sticky.tickets.find((item) => item.reference === reveal);
-    const row = ticket && rows.current.get(ticket.id);
+    if (!visible || !reveal || !revealTicketId) return;
+    const row = rows.current.get(revealTicketId);
     if (!row) return;
-    row.scrollIntoView?.({ block: "nearest" });
-    onRevealed?.();
-  }, [visible, reveal, sticky.tickets, onRevealed]);
+    return revealAfterLayout({
+      target: row,
+      scrollers: [row.closest<HTMLElement>(".ticket-scroll")],
+      onDone: () => onRevealed?.(),
+      onCancel: () => onRevealed?.(),
+    });
+  }, [visible, reveal, revealTicketId, onRevealed]);
   // The motion tokens, once for every row of this render.
   const tokens = rowTokens();
   return (

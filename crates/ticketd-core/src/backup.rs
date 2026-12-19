@@ -9,11 +9,11 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
 use std::{
     borrow::BorrowMut,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::{
-    ChatJournalCutoff, Error, SettledChatJournalCutoff, Workspace,
+    ChatJournalCutoff, Error, SettledChatJournalCutoff, UpgradeState, Workspace,
     backup_archive::{ExternalFiles, Meter, linked_store, pack, pack_external},
     backup_review::{BackupCheck, Ladder, check_backup},
 };
@@ -214,16 +214,34 @@ impl Workspace {
         }
     }
 
-    /// `report` takes the percent of the backup's work done. That work is reading the database
-    /// once, then each retained file twice: hashed as it is linked, and checked again after.
+    /// `report` receives `PreparingBackup` before acquiring the upload lock and counting
+    /// retained files, then `BackingUp { percent }` from 0 to 100 as bytes are copied and checked.
     pub(crate) fn migration_backup(
         connection: &Connection,
         workspace: &Path,
-        report: &dyn Fn(u8),
+        upload_lock_wait: Duration,
+        report: &dyn Fn(UpgradeState),
     ) -> Result<PathBuf, Error> {
+        let total_started = Instant::now();
+        report(UpgradeState::PreparingBackup);
         let root = crate::backup_archive::attachment_root(workspace);
         std::fs::create_dir_all(&root)?;
-        let _uploads = crate::attachments::lock_uploads(&root)?;
+        let lock_started = Instant::now();
+        tracing::info!("pre-migration backup waiting for upload lock");
+        let _uploads = crate::attachments::lock_uploads_within(&root, upload_lock_wait)
+            .inspect_err(|error| {
+                tracing::warn!(
+                    elapsed_ms = crate::elapsed_ms(lock_started),
+                    error_kind = error.kind().code(),
+                    "pre-migration backup upload lock failed"
+                );
+            })?;
+        let upload_lock_ms = crate::elapsed_ms(lock_started);
+        tracing::info!(
+            elapsed_ms = upload_lock_ms,
+            "pre-migration backup acquired upload lock"
+        );
+        let prep_started = Instant::now();
         remove_stale_link_folders(workspace);
         let mut name = workspace.as_os_str().to_os_string();
         // The version that migrated the file names the update in the list of restore points.
@@ -234,28 +252,57 @@ impl Workspace {
         ));
         let path = PathBuf::from(name);
         let pages: u64 = connection.pragma_query_value(None, "page_count", |row| row.get(0))?;
-        let retained = crate::backup_archive::retained_file_inventory(&root)?
+        let inventory = crate::backup_archive::retained_file_inventory(&root)?;
+        let files = inventory.len() as u64;
+        let retained = inventory
             .iter()
             .map(|(_, file)| std::fs::metadata(file).map_or(0, |metadata| metadata.len()))
             .sum::<u64>();
-        let meter = Meter::new(
-            pages * database_page_size(connection)? + 2 * retained,
-            report,
+        let database_bytes = pages * database_page_size(connection)?;
+        let inventory_ms = crate::elapsed_ms(prep_started);
+        tracing::info!(
+            elapsed_ms = inventory_ms,
+            files,
+            retained_bytes = retained,
+            database_bytes,
+            "pre-migration backup inventory finished"
         );
+        let backing_up = |percent| report(UpgradeState::BackingUp { percent });
+        let meter = Meter::new(database_bytes + 2 * retained, &backing_up);
         let stage = format!(
             "{}{PRE_MIGRATION_MARKER}stage-",
             workspace.file_name().unwrap_or_default().to_string_lossy()
         );
-        save_snapshot_packed(
+        let snapshot_result = save_snapshot_packed(
             connection,
             &root,
             &path,
             false,
             &Packing::Linked(&stage),
             Some(&meter),
-        )?;
-        meter.finish();
-        Ok(path)
+        );
+        match snapshot_result {
+            Ok(()) => {
+                meter.finish();
+                tracing::info!(
+                    elapsed_ms = crate::elapsed_ms(total_started),
+                    upload_lock_ms,
+                    inventory_ms,
+                    "pre-migration backup finished"
+                );
+                Ok(path)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    elapsed_ms = crate::elapsed_ms(total_started),
+                    upload_lock_ms,
+                    inventory_ms,
+                    error_kind = error.kind().code(),
+                    "pre-migration backup failed"
+                );
+                Err(error)
+            }
+        }
     }
 }
 
@@ -349,6 +396,50 @@ pub(crate) fn save_snapshot_packed(
     packing: &Packing<'_>,
     meter: Option<&Meter<'_>>,
 ) -> Result<(), Error> {
+    let started = Instant::now();
+    let packing_kind = match packing {
+        Packing::Embedded => "embedded",
+        Packing::Shared(_) => "shared",
+        Packing::Linked(_) => "linked",
+    };
+    let stats = save_snapshot_packed_inner(source, root, path, check_schema, packing, meter);
+    match &stats {
+        Ok(stats) => tracing::info!(
+            packing = packing_kind,
+            files = stats.files,
+            barrier_ms = stats.barrier_ms,
+            copy_ms = stats.copy_ms,
+            pack_ms = stats.pack_ms,
+            publish_ms = stats.publish_ms,
+            elapsed_ms = crate::elapsed_ms(started),
+            "workspace backup snapshot saved"
+        ),
+        Err(error) => tracing::warn!(
+            packing = packing_kind,
+            elapsed_ms = crate::elapsed_ms(started),
+            error_kind = error.kind().code(),
+            "workspace backup snapshot failed"
+        ),
+    }
+    stats.map(|_| ())
+}
+
+struct SnapshotStats {
+    files: u64,
+    barrier_ms: u64,
+    copy_ms: u64,
+    pack_ms: u64,
+    publish_ms: u64,
+}
+
+fn save_snapshot_packed_inner(
+    source: &Connection,
+    root: &Path,
+    path: &Path,
+    check_schema: bool,
+    packing: &Packing<'_>,
+    meter: Option<&Meter<'_>>,
+) -> Result<SnapshotStats, Error> {
     if path.exists() {
         return Err(Error::FileExists(path.to_path_buf()));
     }
@@ -375,6 +466,7 @@ pub(crate) fn save_snapshot_packed(
     let mut destination = Connection::open(staged.path())?;
     // Byte-restoring reference writes take only the SQLite writer lock. Freeze them
     // while pinning the database snapshot and capturing the matching file inventory.
+    let barrier_started = Instant::now();
     let barrier = if let Some(path) = source.path().filter(|path| !path.is_empty()) {
         let barrier = Connection::open(path)?;
         crate::workspace_storage::configure(&barrier)?;
@@ -383,28 +475,33 @@ pub(crate) fn save_snapshot_packed(
     } else {
         None
     };
-    let files = crate::read_scope::run(source, |snapshot| {
+    let (files, barrier_ms, copy_ms) = crate::read_scope::run(source, |snapshot| {
         // BEGIN DEFERRED alone does not pin a snapshot. Read before letting writers
         // through, then let them commit in WAL mode while copying its older pages.
         snapshot.query_row("SELECT count(*) FROM main.sqlite_schema", [], |_| Ok(()))?;
         let files = crate::backup_archive::retained_file_inventory(root)?;
         drop(barrier);
+        let barrier_ms = crate::elapsed_ms(barrier_started);
         // The copy saved before a migration is made while the migration holds the Workspace
         // exclusively (see `Workspace::open_within`).
+        let copy_started = Instant::now();
         copy_metered(
             snapshot,
             &mut destination,
             meter,
             matches!(packing, Packing::Linked(_)),
         )?;
-        Ok(files)
+        let copy_ms = crate::elapsed_ms(copy_started);
+        Ok((files, barrier_ms, copy_ms))
     })?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
     }
     // Links are made beside the staged file, and move to the final name before the file does.
     let staged_store = linked_store(staged.path());
+    let file_count = files.len() as u64;
     let had_files = !files.is_empty();
+    let pack_started = Instant::now();
     let result = match packing {
         Packing::Embedded => pack(&destination, files),
         Packing::Shared(store) => {
@@ -425,7 +522,9 @@ pub(crate) fn save_snapshot_packed(
         }
         Ok(())
     });
+    let pack_ms = crate::elapsed_ms(pack_started);
     drop(destination);
+    let publish_started = Instant::now();
     let mut published_store = None;
     let published = (|| -> Result<(), Error> {
         result?;
@@ -459,7 +558,15 @@ pub(crate) fn save_snapshot_packed(
         }
     }
     published?;
-    crate::backup_archive::sync_directory(parent)
+    crate::backup_archive::sync_directory(parent)?;
+    let publish_ms = crate::elapsed_ms(publish_started);
+    Ok(SnapshotStats {
+        files: file_count,
+        barrier_ms,
+        copy_ms,
+        pack_ms,
+        publish_ms,
+    })
 }
 
 #[cfg(test)]
@@ -619,7 +726,13 @@ mod tests {
         std::fs::write(dir.path().join(&lookalike), b"backup").unwrap();
         make(&format!("{lookalike}.files"));
 
-        Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
+        Workspace::migration_backup(
+            &workspace.connection,
+            &path,
+            crate::UPLOAD_LOCK_WAIT,
+            &|_| {},
+        )
+        .unwrap();
 
         let exists = |name: &str| dir.path().join(name).exists();
         assert!(!exists(&format!("{own}.files")) && !exists(&own) && !exists(&orphan));
@@ -648,7 +761,13 @@ mod tests {
         let text = import("r1", "note.txt", b"original text");
         let binary = import("r2", "data.bin", b"original bin");
 
-        let backup = Workspace::migration_backup(&workspace.connection, &path, &|_| {}).unwrap();
+        let backup = Workspace::migration_backup(
+            &workspace.connection,
+            &path,
+            crate::UPLOAD_LOCK_WAIT,
+            &|_| {},
+        )
+        .unwrap();
 
         // An editor that saves in place changes the file it was given.
         std::fs::write(&text, b"edited text!").unwrap();
@@ -702,5 +821,35 @@ mod tests {
             .filter(|name| name.ends_with(".files"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn migration_backup_reports_preparing_backup_then_bounds_upload_lock_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&path).unwrap();
+        let root = crate::backup_archive::attachment_root(&path);
+        std::fs::create_dir_all(&root).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(".uploads.lock"))
+            .unwrap();
+        fs2::FileExt::lock_exclusive(&lock).unwrap();
+
+        let seen = std::cell::RefCell::new(Vec::new());
+        let result = Workspace::migration_backup(
+            &workspace.connection,
+            &path,
+            Duration::from_millis(30),
+            &|state| seen.borrow_mut().push(state),
+        );
+        assert_eq!(seen.into_inner(), vec![UpgradeState::PreparingBackup]);
+        assert!(
+            matches!(result, Err(Error::UploadLock { .. })),
+            "{result:?}"
+        );
     }
 }

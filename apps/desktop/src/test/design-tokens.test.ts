@@ -284,17 +284,27 @@ it("component motion utilities use duration tokens", () => {
   expect(offenders).toEqual([]);
 });
 
-it("reduced motion zeroes every duration token, including previews", () => {
+it("reduced motion zeroes every animation and transition duration token except loading delay, including previews", () => {
   const css = readFileSync(join(srcDir, "styles.css"), "utf8");
   const durations = [
-    ...new Set([...css.matchAll(/(--dur-[\w-]+):/g)].map((m) => m[1])),
+    ...new Set(
+      [...css.matchAll(/(--dur-[\w-]+):/g)].flatMap((m) =>
+        m[1] ? [m[1]] : [],
+      ),
+    ),
   ];
   expect(durations).toContain("--dur-1");
+  expect(durations).toContain("--dur-loading-delay");
   const reduced = css.slice(
     css.indexOf("@media (prefers-reduced-motion: reduce)"),
   );
   expect(reduced).toMatch(/:root,\s*\[data-theme-preview\]/);
-  for (const token of durations) expect(reduced).toContain(`${token}: 0ms;`);
+  const keptInReducedMotion = new Set(["--dur-loading-delay"]);
+  for (const token of durations) {
+    if (keptInReducedMotion.has(token))
+      expect(reduced).not.toContain(`${token}: 0ms;`);
+    else expect(reduced).toContain(`${token}: 0ms;`);
+  }
   expect(reduced).toContain("animation: none !important");
 });
 

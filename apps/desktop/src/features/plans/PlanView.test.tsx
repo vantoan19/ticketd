@@ -1250,7 +1250,10 @@ test("keeps the Overview head while the Plan loads and retries in the pane", asy
     within(overview).getByRole("heading", { name: "Launch" }),
   ).toBeTruthy();
   expect(
-    within(overview).getByRole("status", { name: "Loading Plan" }),
+    within(overview).queryByRole("status", { name: "Loading Plan" }),
+  ).toBeNull();
+  expect(
+    await within(overview).findByRole("status", { name: "Loading Plan" }),
   ).toBeTruthy();
   await waitFor(() => expect(finish).toBeDefined());
   finish?.();
@@ -1926,4 +1929,42 @@ test("retrying a large wrap-up move resumes with the batch that failed", async (
     ["T-B100"],
   ]);
   expect(moves[2]?.requestId).toBe(moves[1]?.requestId);
+});
+
+test("opening a Plan starts show_plan, plan_record, and plan_record_feed in the same tick", async () => {
+  const answer = bridge.invoke.getMockImplementation()!;
+  const started: string[] = [];
+  let releaseView!: (value: unknown) => void;
+  let releaseRecord!: (value: unknown) => void;
+  let releaseFeed!: (value: unknown) => void;
+  bridge.invoke.mockImplementation((command: string, args: never) => {
+    if (
+      command === "show_plan" ||
+      command === "plan_record" ||
+      command === "plan_record_feed"
+    ) {
+      started.push(command);
+      return new Promise((resolve) => {
+        if (command === "show_plan") releaseView = resolve;
+        else if (command === "plan_record") releaseRecord = resolve;
+        else releaseFeed = resolve;
+      });
+    }
+    return answer(command, args);
+  });
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
+
+  await waitFor(() => {
+    expect(started).toContain("show_plan");
+    expect(started).toContain("plan_record");
+    expect(started).toContain("plan_record_feed");
+  });
+
+  await act(async () => {
+    releaseView(answer("show_plan", { id: "plan-1" } as never));
+    releaseRecord(answer("plan_record", { planId: "plan-1" } as never));
+    releaseFeed(answer("plan_record_feed", { planId: "plan-1" } as never));
+  });
 });
