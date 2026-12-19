@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::{Attachment, AttachmentHome, AttachmentKind, Error, Workspace};
 
+pub(crate) mod authorization;
 mod zip_bundle;
 use zip_bundle::{CHANGED_ZIP, LiveZipBundle, ZipBundle};
 
@@ -102,6 +103,7 @@ pub struct AttachmentHtmlSession {
     locator: String,
     quarantined: bool,
     workspace_generation: String,
+    authorization: Option<Uuid>,
     revoked: AtomicBool,
 }
 
@@ -112,12 +114,12 @@ impl AttachmentHtmlSession {
             return workspace.attachment_html_entry(&self.workspace, &self.target, path);
         };
         let attachment = workspace.preview_attachment(&self.workspace, &self.target)?;
-        self.check_target(&attachment)?;
+        self.check_target(workspace, &attachment)?;
         let (snapshot_path, file) = open_snapshot(&workspace.connection, &attachment)
             .map_err(|failure| Error::Attachment(failure.message))?;
         let entry = bundle.read(&snapshot_path, &file, path)?;
         // The first read already ran any recovery needed for the current Attachment.
-        self.check_target(&self.current_target(workspace)?)?;
+        self.check_target(workspace, &self.current_target(workspace)?)?;
         Ok(entry)
     }
 
@@ -139,7 +141,7 @@ impl AttachmentHtmlSession {
         let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
         self.check_workspace(workspace)?;
         let attachment = self.current_target(workspace)?;
-        self.check_target(&attachment)?;
+        self.check_target(workspace, &attachment)?;
         let (path, file) = open_retained_snapshot(&workspace.connection, &attachment)
             .map_err(|failure| Error::Attachment(failure.message))?;
         bundle.check(&path, &file)?;
@@ -175,12 +177,13 @@ impl AttachmentHtmlSession {
         })
     }
 
-    fn check_target(&self, attachment: &Attachment) -> Result<(), Error> {
+    fn check_target(&self, workspace: &Workspace, attachment: &Attachment) -> Result<(), Error> {
         if self.revoked.load(Ordering::Acquire)
             || attachment.kind != AttachmentKind::LocalSnapshot
             || attachment.locator != self.locator
             || attachment.quarantined != self.quarantined
             || attachment.purge_state != crate::AttachmentPurgeState::Retained
+            || authorization::current(&workspace.connection, &attachment.id)? != self.authorization
         {
             self.revoked.store(true, Ordering::Release);
             return Err(Error::Attachment(CHANGED_ZIP.into()));
@@ -487,6 +490,15 @@ impl Workspace {
                     .unwrap_or_else(|| "This Attachment has no HTML preview.".into()),
             ));
         };
+        let authorization = if bundle.is_some() {
+            let _guard = crate::write_scope::begin_immediate(&self.connection)?;
+            Some(authorization::acquire(
+                &self.connection,
+                &preview.attachment.id,
+            )?)
+        } else {
+            None
+        };
         Ok((
             pages,
             AttachmentHtmlSession {
@@ -495,6 +507,7 @@ impl Workspace {
                 bundle,
                 locator: preview.attachment.locator,
                 quarantined: preview.attachment.quarantined,
+                authorization,
                 revoked: AtomicBool::new(false),
                 workspace_generation: crate::chats::journal::workspace_generation(
                     &self.connection,

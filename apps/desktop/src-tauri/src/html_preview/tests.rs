@@ -620,7 +620,7 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
     use std::sync::{Arc, Mutex};
     use tokio::sync::oneshot;
 
-    for workspace_switch in [false, true] {
+    for change in ["quarantine", "quarantine and restore", "Workspace switch"] {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&db).unwrap();
@@ -633,9 +633,21 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
                 |_, _| true,
             )
             .unwrap();
+        let file_id = if change == "quarantine and restore" {
+            // Quarantine moves the current payload. The kept payload does not
+            // move, so even a change-time stamp cannot detect the lifecycle.
+            let revision = &workspace.attachment_history(&file.id).unwrap()[0].id;
+            let replacement = dir.path().join("replacement.zip");
+            std::fs::write(&replacement, zip_with_css(b"new current")).unwrap();
+            workspace
+                .update_attachment_content(&file.id, &replacement, None)
+                .unwrap();
+            format!("{}~{revision}", file.id)
+        } else {
+            file.id.clone()
+        };
         let active_db = Arc::new(Mutex::new(db));
         let open_db = active_db.clone();
-        let file_id = file.id.clone();
         let (read_finished, finished_read) = oneshot::channel();
         let (resume_delivery, delivery_resumed) = oneshot::channel();
         let read_finished = Mutex::new(Some(read_finished));
@@ -674,12 +686,15 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
             fetch(&session, "GET", &path, "").await
         });
         finished_read.await.unwrap();
-        if workspace_switch {
+        if change == "Workspace switch" {
             let replaced = dir.path().join("replacement.sqlite3");
             drop(Workspace::open(&replaced).unwrap());
             *active_db.lock().unwrap() = replaced;
         } else {
             workspace.quarantine_attachment(&file.id).unwrap();
+            if change == "quarantine and restore" {
+                workspace.restore_attachment(&file.id).unwrap();
+            }
         }
         resume_delivery.send(()).unwrap();
         let (headers, payload) = fetch_asset.await.unwrap();
