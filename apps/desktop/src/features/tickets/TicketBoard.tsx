@@ -65,7 +65,7 @@ import { useNow } from "@/lib/use-now";
 import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
 import { ticketStatuses } from "@/lib/statuses";
-import type { Project, Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Project } from "@/lib/api/client";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useConflicts } from "@/features/sync-review/use-conflicts";
@@ -86,6 +86,7 @@ import {
   type PullRequestAttention,
 } from "./use-pull-request-attention";
 import {
+  progressSummary,
   readiness,
   readinessLabel,
   readyForReview,
@@ -151,7 +152,7 @@ export function TicketBoard({
 }) {
   const { statusAction } = workspace;
   const digest = useTicketAgentDigest();
-  const agentsFor = (ticket: Ticket) =>
+  const agentsFor = (ticket: BrowseTicket) =>
     digest ? (digest.get(ticket.id) ?? NO_AGENTS) : undefined;
   const boardTickets = useMemo(
     () => workspace.board.columns.flatMap((column) => column.tickets),
@@ -942,13 +943,13 @@ function ContextIcon({ kind }: { kind: RowContextKind }) {
 type CardActions = {
   pointerDown: (
     event: React.PointerEvent<HTMLButtonElement>,
-    ticket: Ticket,
+    ticket: BrowseTicket,
   ) => void;
   click: (
     event: React.MouseEvent<HTMLButtonElement>,
     reference: string,
   ) => void;
-  choose: (ticket: Ticket, status: string) => void;
+  choose: (ticket: BrowseTicket, status: string) => void;
   retry: (reference: string) => void;
   /** Opens the ticket from its menu's Open row. */
   openTicket: (reference: string) => void;
@@ -1041,7 +1042,7 @@ function CardButton({
 }: React.ComponentProps<typeof Button> & {
   card:
     | {
-        ticket: Ticket;
+        ticket: BrowseTicket;
         menu: { projects: Project[]; plans: PlanChoice[] };
         open: boolean;
         onOpen: () => void;
@@ -1087,7 +1088,7 @@ const BoardCard = memo(function BoardCard({
   flying = false,
   arrival,
 }: Parameters<typeof rowContextItem>[1] & {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   agents: readonly TicketAgent[] | undefined;
   /** The smooth spring the board read for this render. */
   smooth: ReturnType<typeof spring>;
@@ -1135,8 +1136,8 @@ const BoardCard = memo(function BoardCard({
     chats?.find((item) => linkedTicketSignal(item) === "question") ??
     chats?.find((item) => linkedTicketSignal(item) === "working");
   const editingHarness = useEditingHarness();
-  const harness =
-    chat?.harness_id ?? editingHarness(ticket.progress_summary?.editing_agent);
+  const editingAgent = progressSummary(ticket)?.editing_agent;
+  const harness = chat?.harness_id ?? editingHarness(editingAgent);
   const live = linkedTicketSignal(chat);
   const source = externalSource(ticket);
   const pullRequestFlag =
@@ -1270,11 +1271,7 @@ const BoardCard = memo(function BoardCard({
                     {harness && (
                       <HarnessMark
                         harness={harness}
-                        name={
-                          chat?.harness_name ??
-                          ticket.progress_summary?.editing_agent ??
-                          "Harness"
-                        }
+                        name={chat?.harness_name ?? editingAgent ?? "Harness"}
                       />
                     )}
                     {live === "working" ? (

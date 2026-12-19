@@ -760,12 +760,28 @@ mod tests {
     use crate::document_links::query_plan_tests::inspect_query_plans;
 
     #[test]
-    fn fifty_list_rows_keep_progress_and_use_bounded_reads_and_bytes() {
+    fn fifty_browse_rows_keep_progress_and_use_bounded_reads_and_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("rows.sqlite3")).unwrap();
-        let filter = TicketFilter::default();
-        for index in 0..50 {
+        let filters =
+            [None, Some(Status::Todo), Some(Status::InReview)].map(|status| TicketFilter {
+                status,
+                order: TicketOrder::Workflow,
+                ..Default::default()
+            });
+        for index in 0..100 {
             let ticket = workspace.create_ticket(&format!("Ticket {index}")).unwrap();
+            if index % 2 == 0 {
+                workspace
+                    .change_ticket(
+                        &ticket.reference,
+                        crate::TicketPatch {
+                            status: Some(Status::InReview),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
             workspace
                 .add_activity(&ticket.reference, "Saved a result", Some("codex"))
                 .unwrap();
@@ -773,7 +789,7 @@ mod tests {
         for bytes in [0, 8 * 1024, 32 * 1024] {
             let body = "Body of a ticket. ".repeat(bytes / 18) + &"x".repeat(bytes % 18);
             if bytes > 0 {
-                for ticket in workspace.find_tickets(&filter).unwrap() {
+                for ticket in workspace.list_tickets().unwrap() {
                     workspace
                         .change_ticket(
                             &ticket.reference,
@@ -785,34 +801,39 @@ mod tests {
                         .unwrap();
                 }
             }
-            let (full, full_trace) =
-                inspect_query_plans(&workspace, |w| w.find_tickets_with_updates(&filter)).unwrap();
-            let (rows, rows_trace) =
-                inspect_query_plans(&workspace, |w| w.find_ticket_rows(&filter)).unwrap();
-            assert_eq!(full.len(), 50);
-            assert_eq!(rows.len(), 50);
-            for (full, row) in full.iter().zip(&rows) {
-                assert_eq!(row.reference, full.ticket.reference);
-                assert_eq!(row.latest_update, full.latest_update);
-            }
-            assert!(full_trace.statement_count() >= 50);
-            assert!(rows_trace.statement_count() < 10);
+            for filter in &filters {
+                let (full, full_trace) =
+                    inspect_query_plans(&workspace, |w| w.find_tickets_with_updates(filter))
+                        .unwrap();
+                let (rows, rows_trace) =
+                    inspect_query_plans(&workspace, |w| w.find_ticket_rows(filter)).unwrap();
+                assert_eq!(full.len(), 50);
+                assert_eq!(rows.len(), 50);
+                for (full, row) in full.iter().zip(&rows) {
+                    assert_eq!(row.reference, full.ticket.reference);
+                    assert_eq!(row.latest_update, full.latest_update);
+                    assert_eq!(row.local_number, full.ticket.local_number.unwrap());
+                }
+                assert!(full_trace.statement_count() >= 50);
+                assert!(rows_trace.statement_count() < 10);
 
-            let full_bytes = serde_json::to_vec(&full).unwrap().len();
-            let row_bytes = serde_json::to_vec(&rows).unwrap().len();
-            #[allow(clippy::print_stdout)]
-            {
-                println!(
-                    "{bytes} description bytes: {full_bytes} -> {row_bytes} encoded bytes, {} -> {} SELECT statements",
-                    full_trace.statement_count(),
-                    rows_trace.statement_count(),
-                );
+                let full_bytes = serde_json::to_vec(&full).unwrap().len();
+                let row_bytes = serde_json::to_vec(&rows).unwrap().len();
+                #[allow(clippy::print_stdout)]
+                {
+                    println!(
+                        "{:?}, {bytes} description bytes: {full_bytes} -> {row_bytes} encoded bytes, {} -> {} SELECT statements",
+                        filter.status,
+                        full_trace.statement_count(),
+                        rows_trace.statement_count(),
+                    );
+                }
+                if bytes > 0 {
+                    assert!(row_bytes * 5 <= full_bytes);
+                }
+                let opened = workspace.show_ticket(&rows[0].reference).unwrap();
+                assert_eq!(opened.body, body);
             }
-            if bytes > 0 {
-                assert!(row_bytes * 5 <= full_bytes);
-            }
-            let opened = workspace.show_ticket(&rows[0].reference).unwrap();
-            assert_eq!(opened.body, body);
         }
     }
 }

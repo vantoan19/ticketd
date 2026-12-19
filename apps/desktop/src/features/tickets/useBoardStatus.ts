@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { client, type Ticket } from "@/lib/api/client";
+import { client, type BrowseTicket, type Ticket } from "@/lib/api/client";
 import {
   describeFailure,
   type FailureDescription,
@@ -8,6 +8,7 @@ import type { useTicketBoard } from "./useTicketBoard";
 import { ticketStatusChoices } from "./ticket-source";
 
 type Attempt = { ticket: Ticket; status: string; id: string };
+type Intent = { ticket: BrowseTicket; status: string };
 type Review = { ticket: Ticket; status: string };
 /** Where a card was before it moved at once, so a failure can put it back. */
 export type BoardMove = { status: string; index: number; height?: number };
@@ -34,7 +35,7 @@ export function useBoardStatus(workspace: {
   });
   const busy = useRef(new Set<string>());
   const attempts = useRef(new Map<string, Attempt>());
-  const intents = useRef(new Map<string, Review>());
+  const intents = useRef(new Map<string, Intent>());
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [moves, setMoves] = useState<ReadonlyMap<string, BoardMove>>(new Map());
   const [failures, setFailures] = useState<
@@ -67,7 +68,7 @@ export function useBoardStatus(workspace: {
     });
   }
   /** Shows the move at once; null when the card was not on the board. */
-  function moveAtOnce(ticket: Ticket, status: string): BoardMove | null {
+  function moveAtOnce(ticket: BrowseTicket, status: string): BoardMove | null {
     const height = document
       .querySelector<HTMLElement>(
         `[data-ticket-reference="${ticket.reference}"]`,
@@ -82,7 +83,7 @@ export function useBoardStatus(workspace: {
     return from;
   }
   /** Puts a card back where it was after a move that did not happen. */
-  function putBack(ticket: Ticket, from: BoardMove | null) {
+  function putBack(ticket: BrowseTicket, from: BoardMove | null) {
     if (from && ticket.status === from.status)
       latest.current.board.placeTicket(ticket, from.index);
   }
@@ -215,7 +216,7 @@ export function useBoardStatus(workspace: {
       restoreFocus(reference);
     }
   }
-  async function choose(ticket: Ticket, status: string) {
+  async function choose(ticket: BrowseTicket, status: string) {
     const reference = ticket.reference;
     if (
       busy.current.has(reference) ||

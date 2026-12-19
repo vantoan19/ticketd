@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   client,
+  type BrowseTicket,
   type FindFilter,
   type StatusCounts,
   type Ticket,
@@ -26,6 +27,7 @@ import {
   useRead,
   type Fill,
 } from "@/lib/workspace-reads";
+import { progressSummary } from "./ticket-row";
 import {
   PAGE_SIZE,
   boardColumnCardsRead,
@@ -33,12 +35,12 @@ import {
   statusCountsRead,
 } from "./ticket-workspace-reads";
 
-const EMPTY_TICKETS: Ticket[] = [];
+const EMPTY_TICKETS: BrowseTicket[] = [];
 const NO_FRESH: ReadonlySet<string> = new Set();
 
 export type BoardColumn = {
   status: TicketStatus;
-  tickets: Ticket[];
+  tickets: BrowseTicket[];
   total: number | null;
   loading: boolean;
   error: string;
@@ -55,7 +57,7 @@ type ColumnWaiter = {
 type ColumnHookResult = {
   status: TicketStatus;
   skipped: boolean;
-  tickets: Ticket[];
+  tickets: BrowseTicket[];
   pageCount: number;
   total: number | null;
   loading: boolean;
@@ -70,7 +72,7 @@ type ColumnHookResult = {
 };
 
 type PendingPlacement = {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   status: TicketStatus;
   at?: number;
   atSignature: string;
@@ -154,7 +156,7 @@ function advanceFreshTracker(
 }
 
 /** The core's immutable local number orders a column, independent of device references. */
-function slotOf(column: readonly Ticket[], ticket: Ticket) {
+function slotOf(column: readonly BrowseTicket[], ticket: BrowseTicket) {
   const number = ticket.local_number;
   // Older saved outcomes carry no order. Do not infer it from their references.
   if (number == null || column.some((item) => item.local_number == null))
@@ -317,7 +319,7 @@ function useBoardColumnRead(
   const signature = `${pageCount}:${total ?? "x"}:${loadedTickets
     .map(
       (item) =>
-        `${item.id}@${item.status}:${item.title}:${item.updated_at ?? ""}:${item.progress_summary?.activity_id ?? ""}`,
+        `${item.id}@${item.status}:${item.title}:${item.updated_at ?? ""}:${progressSummary(item)?.activity_id ?? ""}`,
     )
     .join(",")}`;
 
@@ -394,7 +396,7 @@ function applyColumnPatches(
 
   const result = baseColumns.map((column) => {
     let total = column.total;
-    const kept: Ticket[] = [];
+    const kept: BrowseTicket[] = [];
     for (const item of column.tickets) {
       const patch = activePatches.get(item.id);
       if (!patch) {
@@ -584,7 +586,7 @@ export function useTicketBoard(
         return false;
       // Ask the core with the same filters. A newly moved card can be beyond the loaded prefix.
       for (let offset = 0; ; offset += PAGE_SIZE) {
-        const page = await client.findTickets({
+        const page = await client.findTicketRows({
           ...requestFilter,
           status: ticket.status,
           offset,
@@ -699,7 +701,7 @@ export function useTicketBoard(
   );
 
   const placeTicket = useCallback(
-    (ticket: Ticket, at?: number): { status: string; index: number } => {
+    (ticket: BrowseTicket, at?: number): { status: string; index: number } => {
       let from = { status: "", index: -1 };
       for (const column of latestRef.current.displayed) {
         const index = column.tickets.findIndex((item) => item.id === ticket.id);

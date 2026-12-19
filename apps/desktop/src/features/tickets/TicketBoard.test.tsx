@@ -27,13 +27,22 @@ import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { DraftRetention } from "@/lib/api/attachments";
 import { isMacPlatform } from "@/lib/platform";
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+const bridge = vi.hoisted(() => ({ invoke: vi.fn(), request: vi.fn() }));
 // Counts reads of the spring tokens; each one still reads the real tokens.
 vi.mock("@/lib/motion-tokens", async (original) => {
   const actual = await original<typeof import("@/lib/motion-tokens")>();
   return { ...actual, spring: vi.fn(actual.spring) };
 });
-vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/core", async () => {
+  const { withTicketRowFixtures } = await import("@/test/ticket-row-fixtures");
+  const invoke = withTicketRowFixtures(bridge.invoke);
+  return {
+    invoke: (command: string, args: unknown) => {
+      bridge.request(command, args);
+      return invoke(command, args);
+    },
+  };
+});
 vi.mock("@uiw/react-codemirror", () => ({ default: () => null }));
 window.ResizeObserver = class {
   observe() {}
@@ -249,6 +258,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   bridge.invoke.mockReset();
+  bridge.request.mockClear();
   localStorage.clear();
   expect(unknownCommands.splice(0)).toEqual([]);
 });
@@ -2079,6 +2089,158 @@ test("each status loads a bounded page with accurate totals and its own Load mor
   expect(
     progress.queryByRole("button", { name: /^Show \d+ more In progress$/ }),
   ).toBeNull();
+});
+
+test("a compact Board page keeps context and confirmed local order through moves and refresh", async () => {
+  const moved = {
+    ...ticket(2),
+    reference: "T-ZZ900",
+    body: "Full description from the saved Ticket.",
+  };
+  saved = [
+    {
+      ...ticket(54, "Duplicate"),
+      source: external({
+        state: { category: "duplicate", name: "Duplicate" },
+        status_choices: ["Duplicate"],
+        duplicate_target: {
+          kind: "external",
+          identity: { provider: "github", id: "7" },
+          locator: "sample/repo#7",
+          display: "sample/repo#7",
+        },
+      }),
+    },
+    ...Array.from({ length: 49 }, (_, index) => ticket(53 - index)),
+    ticket(4, "Done"),
+    {
+      ...ticket(3),
+      availability: "Blocked",
+      prerequisites: [
+        {
+          reference: "T-KQ54",
+          title: "Ticket 54",
+          status: "Duplicate",
+          trashed: false,
+          unresolved: true,
+        },
+      ],
+    },
+    moved,
+    ticket(1, "Done"),
+  ];
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  render(<App />);
+  await settle();
+  const region = (status: string) =>
+    screen.getByRole("region", { name: `${status} column` });
+  const column = (status: string) => within(region(status));
+  const card = (status: string, reference: string) =>
+    column(status).getByRole("button", {
+      name: new RegExp(`${reference}\\b.*Ticket`),
+    });
+  const order = (status: string) =>
+    Array.from(
+      region(status).querySelectorAll("[data-board-reference]"),
+      (item) => item.getAttribute("data-board-reference"),
+    );
+  const confirmedOrder = ["T-KQ4", "T-ZZ900", "T-KQ1"];
+
+  expect(column("Duplicate").queryByText("Ticket 54")).toBeNull();
+  expect(
+    bridge.request.mock.calls.filter(([command]) => command === "show_ticket"),
+  ).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: /^Show Duplicate/ }));
+  await settle();
+  expect(
+    within(card("Duplicate", "T-KQ54")).getByText("Duplicate of sample/repo#7"),
+  ).toBeTruthy();
+
+  expect(column("Todo").queryByText("Ticket 2")).toBeNull();
+  fireEvent.click(
+    column("Todo").getByRole("button", { name: "Show 1 more Todo" }),
+  );
+  await settle();
+  expect(
+    within(card("Todo", "T-KQ3")).getByText("Blocked by T-KQ54"),
+  ).toBeTruthy();
+  expect(order("Todo").slice(-2)).toEqual(["T-KQ3", "T-ZZ900"]);
+  const listReads = () =>
+    bridge.request.mock.calls.filter(
+      ([command]) =>
+        command === "find_ticket_rows" ||
+        command === "find_tickets_with_updates",
+    );
+  expect(listReads().at(-1)).toEqual([
+    "find_ticket_rows",
+    {
+      filter: expect.objectContaining({
+        status: "Todo",
+        limit: 50,
+        offset: 50,
+      }),
+    },
+  ]);
+  expect(listReads().every(([command]) => command === "find_ticket_rows")).toBe(
+    true,
+  );
+  expect(bridge.request).not.toHaveBeenCalledWith(
+    "show_ticket",
+    expect.anything(),
+  );
+
+  await chooseStatus("T-ZZ900", "Done");
+  expect(screen.getByText("Moved T-ZZ900 to Done")).toBeTruthy();
+  expect(order("Done")).toEqual(confirmedOrder);
+
+  bridge.request.mockClear();
+  await chooseFilter("Status", "Done");
+  await settle();
+  expect(order("Done")).toEqual(confirmedOrder);
+  expect(column("Todo").queryByText("Ticket 3")).toBeNull();
+  expect(
+    bridge.request.mock.calls.filter(([command]) => command === "show_ticket"),
+  ).toEqual([]);
+  expect(listReads()).toEqual([
+    [
+      "find_ticket_rows",
+      {
+        filter: expect.objectContaining({ status: "Done", offset: 0 }),
+      },
+    ],
+  ]);
+
+  writeOverride = async () => {
+    throw new Error("Database busy");
+  };
+  await chooseStatus("T-ZZ900", "In progress");
+  expect(screen.getByRole("alert").textContent).toContain("It is still Done.");
+  expect(order("Done")).toEqual(confirmedOrder);
+
+  change++;
+  await settle(2000);
+  expect(order("Done")).toEqual(confirmedOrder);
+
+  bridge.request.mockClear();
+  fireEvent.click(card("Done", "T-ZZ900"));
+  await settle();
+  expect(
+    screen.getByRole("heading", { name: "Ticket 2", level: 1 }),
+  ).toBeTruthy();
+  expect(bridge.request).toHaveBeenCalledWith("show_ticket", {
+    reference: "T-ZZ900",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Back to Board" }));
+  await settle();
+  fireEvent.click(card("Done", "T-ZZ900"));
+  await settle();
+  expect(
+    screen.getByRole("heading", { name: "Ticket 2", level: 1 }),
+  ).toBeTruthy();
+  expect(order("Done")).toEqual(confirmedOrder);
 });
 
 test("an obsolete Load more response cannot put tickets back into a different scope", async () => {

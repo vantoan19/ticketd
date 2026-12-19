@@ -22,7 +22,7 @@ const read = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api/client", () => ({
   client: {
-    findTickets: async (filter: FindFilter) => {
+    findTicketRows: async (filter: FindFilter) => {
       if (read.pending) await read.pending();
       if (read.failNext) throw new Error("read failed");
       return read.tickets.filter(

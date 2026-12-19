@@ -38,16 +38,13 @@ export const plansRead = read({
 export type TicketListArgs =
   { trash: true } | { trash: false; filter: FindFilter };
 
-type TicketPage<Row = Ticket> = {
-  rows: Row[];
+type TicketPage = {
+  rows: BrowseTicket[];
   nextOffset: number | null;
 };
 
 /** The page with `updated` over its row of the same id; the same page if none. */
-function withTicket(
-  page: TicketPage<BrowseTicket>,
-  updated: Ticket,
-): TicketPage<BrowseTicket> {
+function withTicket(page: TicketPage, updated: Ticket): TicketPage {
   let changed = false;
   const rows = page.rows.map((item) => {
     if (item.id !== updated.id) return item;
@@ -57,15 +54,15 @@ function withTicket(
   return changed ? { ...page, rows } : page;
 }
 
-type TicketListValue<Row = Ticket> = {
-  tickets: Row[];
+type TicketListValue = {
+  tickets: BrowseTicket[];
   pageCount: number;
 };
 
 export const ticketListRead = pagedRead<
   TicketListArgs,
-  TicketPage<BrowseTicket>,
-  TicketListValue<BrowseTicket>
+  TicketPage,
+  TicketListValue
 >({
   key: "ticket-list",
   call: async (args, offset) => {
@@ -109,10 +106,7 @@ export type BoardColumnArgs = {
   filter: FindFilter;
 };
 
-/**
- * One Board column's card pages. Uses `client.findTickets` (`find_tickets_with_updates`)
- * so latest authored progress (`progress_summary`) stays present on Board cards.
- */
+/** One Board column’s card pages, with the same progress as List rows. */
 export const boardColumnCardsRead = pagedRead<
   BoardColumnArgs,
   TicketPage,
@@ -120,7 +114,7 @@ export const boardColumnCardsRead = pagedRead<
 >({
   key: "board-column-cards",
   call: async ({ status, filter }, offset) => {
-    const rows = await client.findTickets({
+    const rows = await client.findTicketRows({
       ...filter,
       status,
       offset,
