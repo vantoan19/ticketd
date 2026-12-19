@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -15,6 +16,7 @@ import type {
   AttachmentHome,
 } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
+import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPreview } from "./AttachmentPreview";
@@ -342,9 +344,77 @@ test("four files from one home share a row and three files keep their rows", asy
   }
 });
 
+test.each([4, 1001])(
+  "a folded stack of %i images checks just the three thumbnails",
+  async (count) => {
+    const files = Array.from({ length: count }, (_, index) => ({
+      ...row(`Screenshot ${index + 1}`, `image-${index + 1}`),
+      family: "image",
+      opened: index !== count - 1,
+    }));
+    const requests: string[][] = [];
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "current_work_attachments") {
+        return {
+          current: count,
+          groups: [{ plan, files }],
+          finished: 0,
+          unused: 0,
+          unused_size_bytes: 0,
+        };
+      }
+      if (command === "attachment_availability" && args && "ids" in args) {
+        const ids = args.ids as string[];
+        requests.push(ids);
+        return ids.map((id) => ({
+          id,
+          state: "not_downloaded",
+          progress: null,
+        }));
+      }
+      return bridgeDefault(command);
+    });
+    const library = (change: number) => (
+      <WorkspaceChangeProvider value={change}>
+        <AttachmentLibrary />
+      </WorkspaceChangeProvider>
+    );
+    const view = render(library(0), { wrapper: TestReads });
+    const stack = await screen.findByRole("button", {
+      name: `Review the release, ${count} files`,
+      description: /Not opened yet/,
+      expanded: false,
+    });
+    await act(async () => {});
+    expect(requests.map((ids) => ids.length)).toEqual([3]);
+    expect(requests[0]).toEqual(["image-1", "image-2", "image-3"]);
+
+    const group = screen.getByRole("button", { name: `Release ${count}` });
+    group.focus();
+    fireEvent.keyDown(group, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(stack);
+    stack.focus();
+    fireEvent.keyDown(stack, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(group);
+    fireEvent.keyDown(group, { key: "ArrowLeft" });
+    expect(group.getAttribute("aria-expanded")).toBe("false");
+    expect(stack.isConnected).toBe(false);
+
+    requests.length = 0;
+    view.rerender(library(1));
+    await act(async () => {});
+    expect(requests).toEqual([]);
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    await waitFor(() => {
+      expect(requests).toEqual([["image-1", "image-2", "image-3"]]);
+    });
+  },
+);
+
 test("the stack folds by chevron and arrow keys and remembers its open state", async () => {
   const files = ["Before", "After", "Dark", "Light"].map((name) => row(name));
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  let progress = 40;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "current_work_attachments") {
       return {
         current: files.length,
@@ -354,10 +424,21 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
         unused_size_bytes: 0,
       };
     }
+    if (command === "attachment_availability" && args && "ids" in args) {
+      const ids = args.ids as string[];
+      return ids.includes("Light")
+        ? [{ id: "Light", state: "downloading", progress }]
+        : [];
+    }
     return bridgeDefault(command);
   });
   const stackName = /Review the release.*4 files/;
-  const view = render(<AttachmentLibrary />, { wrapper: TestReads });
+  const library = (change: number) => (
+    <WorkspaceChangeProvider value={change}>
+      <AttachmentLibrary />
+    </WorkspaceChangeProvider>
+  );
+  const view = render(library(0), { wrapper: TestReads });
   const stack = await screen.findByRole("button", {
     name: stackName,
     expanded: false,
@@ -371,6 +452,11 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
   expect(within(stack).getByText("T-REVIEW")).toBeTruthy();
   expect(within(stack).getByRole("img", { name: "In review" })).toBeTruthy();
   expect(document.activeElement).toBe(stack);
+  expect(
+    (
+      await screen.findByRole("progressbar", { name: "Downloading Light" })
+    ).getAttribute("aria-valuenow"),
+  ).toBe("40");
   fireEvent.keyDown(stack, { key: "ArrowDown" });
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Before" }),
@@ -389,9 +475,16 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
   expect(document.activeElement).toBe(stack);
   expect(stack.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
+  progress = 65;
+  view.rerender(library(1));
+  await act(async () => {});
   fireEvent.keyDown(stack, { key: "ArrowRight" });
   expect(stack.getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByRole("button", { name: "Light" })).toBeTruthy();
+  expect(
+    (
+      await screen.findByRole("progressbar", { name: "Downloading Light" })
+    ).getAttribute("aria-valuenow"),
+  ).toBe("65");
   view.unmount();
 
   render(<AttachmentLibrary />, { wrapper: TestReads });
