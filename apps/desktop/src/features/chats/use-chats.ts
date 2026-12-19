@@ -184,32 +184,29 @@ export function useChat(id: string) {
   useEffect(() => {
     let pending: AbortController | undefined;
     let stopFeed: (() => void) | undefined;
+    let feedSignal: AbortSignal | undefined;
     let latest: ChatSnapshot | undefined;
+    let page: AbortController | undefined;
+    let waitingForPage = false;
 
-    function open(loadEarlier = false) {
+    function open() {
       const request = new AbortController();
       const { signal } = request;
       pending = request;
-      // An empty snapshot still starts at the beginning of the Chat.
-      const history = latest
-        ? { start: latest.history_start ?? 0, loadEarlier }
-        : undefined;
+      // Reopen the whole visible window after a gap or failed attach.
+      const history = latest ? { start: latest.history_start ?? 0 } : undefined;
       client.openChat(id, signal, history).then(
         (opened) => {
           if (signal.aborted) return;
           pending = undefined;
-          // The previous feed stays readable until the wider snapshot is ready.
           stopFeed?.();
           latest = opened;
           setSnapshot(opened);
           setError(null);
+          waitingForPage = false;
           // A reconnect may finish after a failed page. Keep its Retry visible.
-          // A fresh idle state lets the observer check again after any reconnect.
           setHistory((current) =>
-            !loadEarlier &&
-            opened.earlier &&
-            current?.id === id &&
-            current.error
+            opened.earlier && current?.id === id && current.error
               ? current
               : { id, loading: false },
           );
@@ -221,6 +218,7 @@ export function useChat(id: string) {
             unsubscribe = undefined;
           };
           stopFeed = stop;
+          feedSignal = signal;
           unsubscribe = client.subscribe(
             id,
             opened.cursor,
@@ -229,9 +227,14 @@ export function useChat(id: string) {
               const next = applyChange(latest, change);
               if (next === "resync") {
                 stopFeed = undefined;
+                feedSignal = undefined;
                 stop();
                 if (!pending) open();
                 return;
+              }
+              if (change.kind === "history" && next !== latest) {
+                waitingForPage = false;
+                setHistory({ id, loading: false });
               }
               latest = next;
               setSnapshot(next);
@@ -245,17 +248,7 @@ export function useChat(id: string) {
           if (signal.aborted) return;
           pending = undefined;
           request.abort();
-          if (loadEarlier) {
-            setHistory({
-              id,
-              loading: false,
-              error: describeFailure(reason, "load earlier messages"),
-            });
-            // A resync during the failed read left no feed to keep the Chat current.
-            if (!stopFeed) open();
-          } else {
-            setError(describeFailure(reason, "open this Chat"));
-          }
+          setError(describeFailure(reason, "open this Chat"));
         },
       );
     }
@@ -263,16 +256,46 @@ export function useChat(id: string) {
     open();
     commands.current = {
       loadEarlier() {
-        if (pending || !latest?.earlier) return;
+        if (
+          pending ||
+          page ||
+          waitingForPage ||
+          !latest?.earlier ||
+          latest.history_start == null ||
+          !feedSignal
+        )
+          return;
+        const request = new AbortController();
+        page = request;
+        waitingForPage = true;
         setHistory({ id, loading: true });
-        open(true);
+        function settled() {
+          page = undefined;
+          if (!stopFeed && !pending) open();
+        }
+        client.loadEarlier(id, latest.history_start, feedSignal).then(
+          () => {
+            if (!request.signal.aborted) settled();
+          },
+          (reason: unknown) => {
+            if (request.signal.aborted) return;
+            waitingForPage = false;
+            setHistory({
+              id,
+              loading: false,
+              error: describeFailure(reason, "load earlier messages"),
+            });
+            settled();
+          },
+        );
       },
       retry() {
-        if (!pending) open();
+        if (!pending && !page) open();
       },
     };
     return () => {
       commands.current = null;
+      page?.abort();
       pending?.abort();
       stopFeed?.();
     };
