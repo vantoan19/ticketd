@@ -3,6 +3,8 @@ import { z } from "zod";
 import { guideSourceSchema } from "@/features/instructions/guide-source";
 import { attachmentSchema } from "@/lib/api/attachments";
 import type { ChatFailureCode } from "@/lib/api/bridge-failure";
+import type { ChatHistoryChange as WireChatHistoryChange } from "@/lib/api/bindings/ChatHistoryChange";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import type { ChatOverview } from "./chat-overview";
@@ -1190,6 +1192,28 @@ export type ChatSnapshot = z.infer<typeof chatSnapshotSchema>;
  * One entry of a Chat's ordered change log. `seq` rises by one per change; a
  * subscriber that sees a gap, or a `resync`, reopens the Chat for a snapshot.
  */
+/** A page strictly before the view's previous history start. */
+const chatHistoryChangeSchema = z.object({
+  seq: z.number(),
+  kind: z.literal("history"),
+  history_start: z.number().int(),
+  earlier: z.boolean(),
+  items: z.array(transcriptItemSchema),
+});
+
+// The existing transcript parser narrows strings such as delivery and state
+// to the values emitted by each projected row.
+type HistoryItemOf<Kind extends TranscriptItem["kind"]> = Extract<
+  z.input<typeof transcriptItemSchema>,
+  { kind: Kind }
+>;
+type ChatHistoryChange = ValidatedWire<
+  typeof chatHistoryChangeSchema,
+  Omit<WireChatHistoryChange, "items"> & {
+    items: HistoryItemOf<WireChatHistoryChange["items"][number]["kind"]>[];
+  }
+>;
+
 export const chatChangeSchema = z.discriminatedUnion("kind", [
   /** Adds the item, or replaces the one with the same id. */
   z.object({
@@ -1205,18 +1229,13 @@ export const chatChangeSchema = z.discriminatedUnion("kind", [
     text: z.string(),
   }),
   z.object({ seq: z.number(), kind: z.literal("chat"), chat: chatStateSchema }),
-  /** A page strictly before the view's previous history start. */
-  z.object({
-    seq: z.number(),
-    kind: z.literal("history"),
-    history_start: z.number().int(),
-    earlier: z.boolean(),
-    items: z.array(transcriptItemSchema),
-  }),
+  chatHistoryChangeSchema,
   /** The cursor is older than the kept log, or the subscriber fell behind. */
   z.object({ seq: z.number(), kind: z.literal("resync") }),
 ]);
-export type ChatChange = z.infer<typeof chatChangeSchema>;
+export type ChatChange =
+  | Exclude<z.infer<typeof chatChangeSchema>, { kind: "history" }>
+  | ChatHistoryChange;
 
 export type LinkRef = { kind: LinkedRecord["kind"]; id: string };
 

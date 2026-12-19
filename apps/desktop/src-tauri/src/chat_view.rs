@@ -2547,7 +2547,11 @@ pub(crate) fn depends_on_history(item: &ChatItem) -> bool {
     match item {
         ChatItem::Interaction(_) => true,
         ChatItem::Tool(tool) => tool.name == AGENT_CHANGES_RECORD_NAME,
-        _ => false,
+        ChatItem::Session(_)
+        | ChatItem::Message(_)
+        | ChatItem::Turn(_)
+        | ChatItem::Notice(_)
+        | ChatItem::SubAgentRun(_) => false,
     }
 }
 

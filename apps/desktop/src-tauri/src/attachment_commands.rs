@@ -770,11 +770,13 @@ pub fn unused_attachments(
         .map_err(BridgeFailure::from)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct AttachmentSearchRow {
     #[serde(flatten)]
     result: ticketd_core::AttachmentSearchResult<ticketd_core::AttachmentProtectionSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     owner_label: Option<String>,
 }
 

@@ -13,9 +13,10 @@ use ticketd_core as core;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    BridgeFailure, automation_commands, chat_commands, chat_view, chats, drive_commands,
-    folder_probe, quick_capture, quick_capture_prefs, restore_points, review_commands,
-    screen_capture, source_commands, sync_commands, ticket_agents, upgrade_progress,
+    BridgeFailure, attachment_commands, automation_commands, chat_commands, chat_view, chats,
+    drive_commands, folder_probe, quick_capture, quick_capture_prefs, restore_points,
+    review_commands, screen_capture, source_commands, sync_commands, ticket_agents,
+    upgrade_progress,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -70,6 +71,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::PlanTicketFiles,
         core::AttachmentRevision,
         core::AttachmentContentUpdate,
+        core::AttachmentCurrentWorkNavigator,
+        attachment_commands::AttachmentSearchRow,
         core::Project,
         core::ProjectArchiveOutcome,
         core::ProjectRemoteDetection,
@@ -129,6 +132,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         chats::PreparedWorktree,
         chats::Opened,
         chats::Snapshot,
+        chats::ChatHistoryChange,
         chat_view::Item,
         chat_view::ChatState,
         chat_view::Summary,

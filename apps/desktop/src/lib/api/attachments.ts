@@ -6,6 +6,10 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
+import type { AttachmentCurrentWorkNavigator as WireAttachmentCurrentWork } from "./bindings/AttachmentCurrentWorkNavigator";
+import type { AttachmentProtectionSummary as WireAttachmentProtectionSummary } from "./bindings/AttachmentProtectionSummary";
+import type { AttachmentSearchRow as WireAttachmentSearchResult } from "./bindings/AttachmentSearchRow";
+import type { ValidatedWire } from "./validated-wire";
 
 const htmlPreviewSessionSchema = lazySchema(() =>
   z
@@ -150,8 +154,9 @@ const attachmentProtectionSummarySchema = lazySchema(() =>
     ),
   }),
 );
-export type AttachmentProtectionSummary = z.infer<
-  typeof attachmentProtectionSummarySchema
+export type AttachmentProtectionSummary = ValidatedWire<
+  typeof attachmentProtectionSummarySchema,
+  WireAttachmentProtectionSummary
 >;
 export const attachmentUsageSchema = lazySchema(() =>
   attachmentProtectionSummarySchema.extend({
@@ -185,8 +190,9 @@ const attachmentSearchResultSchema = lazySchema(() =>
     })
     .transform((row) => ({ ...row, opened: row.last_opened_at !== null })),
 );
-export type AttachmentSearchResult = z.infer<
-  typeof attachmentSearchResultSchema
+export type AttachmentSearchResult = ValidatedWire<
+  typeof attachmentSearchResultSchema,
+  WireAttachmentSearchResult
 >;
 const attachmentFamilySchema = lazySchema(() =>
   z.enum([
@@ -289,7 +295,10 @@ const attachmentCurrentWorkSchema = lazySchema(() =>
     unused_size_bytes: z.number().int().nonnegative(),
   }),
 );
-export type AttachmentCurrentWork = z.infer<typeof attachmentCurrentWorkSchema>;
+export type AttachmentCurrentWork = ValidatedWire<
+  typeof attachmentCurrentWorkSchema,
+  WireAttachmentCurrentWork
+>;
 
 const previewSchema = lazySchema(() =>
   z.object({
