@@ -662,8 +662,9 @@ function Library({
         Boolean(tagFilter) ||
         visibleFiles.some((row) => Boolean(row.tags?.length)) ||
         (showCurrent &&
-          current.groups.some(({ stacks }) =>
-            stacks.some(({ has_tags }) => has_tags),
+          current.groups.some(
+            ({ open, stacks }) =>
+              open && stacks.some(({ has_tags }) => has_tags),
           ))),
   );
   const tagSections = groupedByTag
