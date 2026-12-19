@@ -81,7 +81,7 @@ function useInlineImage(uri: string) {
   const sameRetainedVisit =
     retainedVisit?.scope === scope && retainedVisit.key === key;
   const retainedFacts = retained.value;
-  const canDrawRetained = eligible && retained.current;
+  const canDrawRetained = visible && eligible && retained.current;
   const retainedUrl =
     (canDrawRetained || sameRetainedVisit) &&
     retainedFacts?.status === "available" &&

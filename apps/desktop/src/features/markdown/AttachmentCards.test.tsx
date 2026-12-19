@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { Visibility } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { MarkdownDocument } from "./MarkdownDocument";
@@ -518,14 +519,20 @@ test("two pictures and the opened kept viewer share one read of the same revisio
     return null;
   });
   render(
-    <MarkdownDocument
-      source={`![First review](${address})\n\nText between the pictures.\n\n![Second review](${address})`}
-    />,
+    <>
+      <MarkdownDocument
+        source={`![First review](${address})\n\nText between the pictures.\n\n![Second review](${address})`}
+      />
+      <Visibility hidden>
+        <MarkdownDocument source={`![Hidden review](${address})`} />
+      </Visibility>
+    </>,
   );
   expect(await screen.findByRole("img", { name: "First review" })).toBeTruthy();
   expect(
     await screen.findByRole("img", { name: "Second review" }),
   ).toBeTruthy();
+  expect(screen.queryByRole("img", { name: "Hidden review" })).toBeNull();
   const reads = () =>
     bridge.mock.calls.filter(([command]) => command === "attachment_preview");
   expect(reads()).toEqual([
