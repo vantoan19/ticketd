@@ -510,11 +510,13 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
   await act(async () => {});
   fireEvent.keyDown(stack, { key: "ArrowRight" });
   expect(stack.getAttribute("aria-expanded")).toBe("true");
-  expect(
-    (
-      await screen.findByRole("progressbar", { name: "Downloading Light" })
-    ).getAttribute("aria-valuenow"),
-  ).toBe("65");
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("progressbar", { name: "Downloading Light" })
+        .getAttribute("aria-valuenow"),
+    ).toBe("65"),
+  );
   view.unmount();
 
   render(<AttachmentLibrary />, { wrapper: TestReads });
@@ -920,7 +922,7 @@ test("stack retries stay local and a replaced Workspace discards pending members
   expect(screen.getByRole("button", { name: "New trace 4" })).toBeTruthy();
 });
 
-test("the remembered Current work scroll waits for an unfolded stack's rows", async () => {
+test("a remembered stack member preserves the navigator Tab stop and scroll while rows load", async () => {
   const files = Array.from({ length: 4 }, (_, index) =>
     row(`Trace ${index + 1}`),
   );
@@ -940,11 +942,16 @@ test("the remembered Current work scroll waits for an unfolded stack's rows", as
       });
     return bridgeDefault(command);
   });
-  setPreference("fileGroups", {
-    [`stack:plan:${plan.id}:ticket:${home.id}`]: true,
-  });
+  const stackId = `stack:plan:${plan.id}:ticket:${home.id}`;
+  setPreference("fileGroups", { [stackId]: true });
+  setPreference("openFiles", "split");
   const places = {
-    recall: () => ({ ...freshFilesPlace, scroll: 150 }),
+    recall: () => ({
+      ...freshFilesPlace,
+      scroll: 150,
+      open: files.at(-1)!.attachment,
+      openStackId: stackId,
+    }),
     remember: vi.fn(),
     forget: vi.fn(),
   } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
@@ -968,13 +975,75 @@ test("the remembered Current work scroll waits for an unfolded stack's rows", as
       },
     },
   });
-  await screen.findByRole("button", {
+  const stack = await screen.findByRole("button", {
     name: "Review the release, 4 files",
     expanded: true,
   });
   await waitFor(() => expect(answer).toBeDefined());
+  expect(stack.tabIndex).toBe(0);
   expect(scroller.scrollTop).toBe(0);
   await act(async () => answer?.());
-  await screen.findByRole("button", { name: "Trace 4" });
+  const selected = await screen.findByRole("button", { name: "Trace 4" });
+  expect(selected.tabIndex).toBe(0);
+  expect(stack.tabIndex).toBe(-1);
   expect(scroller.scrollTop).toBe(150);
+});
+
+test("a folded stack retains download progress if the next expanded storage read fails", async () => {
+  const files = Array.from({ length: 4 }, (_, index) =>
+    row(`Trace ${index + 1}`),
+  );
+  const requested: unknown[] = [];
+  let failExpanded = false;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "current_work_attachments")
+      return {
+        groups: [compactGroup(files)],
+        current: files.length,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    if (command === "attachment_contact_sheet") return files;
+    if (command === "attachment_availability") {
+      const ids = (args as { ids: string[] }).ids;
+      requested.push(ids);
+      if (!ids.includes("Trace 4")) return [];
+      if (failExpanded) throw new Error("Storage unavailable");
+      return [{ id: "Trace 4", state: "downloading", progress: 43 }];
+    }
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const stack = await screen.findByRole("button", {
+    name: "Review the release, 4 files",
+  });
+  await waitFor(() =>
+    expect(requested).toEqual([["Trace 1", "Trace 2", "Trace 3"]]),
+  );
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  const progress = { name: "Downloading Trace 4" };
+  expect(
+    (await screen.findByRole("progressbar", progress)).getAttribute(
+      "aria-valuenow",
+    ),
+  ).toBe("43");
+  fireEvent.keyDown(stack, { key: "ArrowLeft" });
+  await waitFor(() =>
+    expect(requested.at(-1)).toEqual(["Trace 1", "Trace 2", "Trace 3"]),
+  );
+  expect(screen.queryByRole("progressbar", progress)).toBeNull();
+  failExpanded = true;
+  await act(async () => fireEvent.keyDown(stack, { key: "ArrowRight" }));
+  expect(requested.at(-1)).toEqual([
+    "Trace 1",
+    "Trace 2",
+    "Trace 3",
+    "Trace 4",
+  ]);
+  expect(
+    (await screen.findByRole("progressbar", progress)).getAttribute(
+      "aria-valuenow",
+    ),
+  ).toBe("43");
 });

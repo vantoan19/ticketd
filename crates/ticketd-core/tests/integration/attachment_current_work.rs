@@ -401,7 +401,7 @@ fn contact_sheet_keeps_its_selected_home_when_the_opening_file_moves() {
 #[test]
 fn folded_current_work_returns_three_rows_with_complete_stack_membership() {
     let dir = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(&dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let ticket = workspace.create_ticket("Fold the same Ticket").unwrap();
     let device = workspace.attachment_workspace_id().unwrap();
     let unfiltered = LibraryTagFilter::default();

@@ -7,13 +7,13 @@ import type {
 export type AttachmentStack = {
   id: string;
   source: AttachmentHome | { kind: "plan"; id: string; title: string };
-  files: readonly AttachmentBrowseRow[];
-  compact?: AttachmentCurrentStack & {
-    unread: boolean;
-    ids: string[];
-    filtered: boolean;
-  };
-};
+} & (
+  | { files: readonly AttachmentBrowseRow[]; compact?: undefined }
+  | {
+      thumbnails: readonly AttachmentBrowseRow[];
+      compact: AttachmentCurrentStack & { unread: boolean; filtered: boolean };
+    }
+);
 
 export type AttachmentListEntry = AttachmentBrowseRow | AttachmentStack;
 
@@ -51,7 +51,17 @@ export function attachmentListEntries(
     const id = row.home && stackId(row.home);
     const stack = id ? stacks.get(id) : undefined;
     if (id && stack && (stack.compact || stack.files.length >= 4)) {
-      if (stack.files[0] === row) entries.push({ id, ...stack });
+      if (stack.files[0] === row)
+        entries.push(
+          stack.compact
+            ? {
+                id,
+                source: stack.source,
+                compact: stack.compact,
+                thumbnails: stack.files,
+              }
+            : { id, source: stack.source, files: stack.files },
+        );
     } else {
       entries.push(row);
     }
@@ -63,21 +73,26 @@ export function attachmentListEntries(
 export function attachmentEntryIds(
   entries: readonly AttachmentListEntry[],
   isOpen: (id: string, defaultOpen: boolean) => boolean,
+  renderedMembers?: ReadonlyMap<string, readonly string[]>,
 ): string[] {
   return entries.flatMap((entry) =>
-    "files" in entry
+    "id" in entry
       ? [
           entry.id,
-          ...(isOpen(entry.id, false) ? attachmentStackIds(entry) : []),
+          ...(isOpen(entry.id, false)
+            ? entry.compact
+              ? (renderedMembers?.get(entry.id) ?? [])
+              : attachmentStackIds(entry)
+            : []),
         ]
       : [entry.attachment.id],
   );
 }
 
 export function attachmentStackIds(stack: AttachmentStack): readonly string[] {
-  return (
-    stack.compact?.ids ?? stack.files.map(({ attachment }) => attachment.id)
-  );
+  return stack.compact
+    ? stack.compact.members.map(({ id }) => id)
+    : stack.files.map(({ attachment }) => attachment.id);
 }
 
 /** Prefer image stills, keeping the original File order within each choice. */
@@ -106,15 +121,20 @@ export function localAttachmentIds(
     .map(({ attachment }) => attachment.id);
 }
 
+/** The native navigator has already chosen and ordered compact stack stills. */
+export function attachmentStackThumbnails(stack: AttachmentStack) {
+  return stack.compact ? stack.thumbnails : stackThumbnailFiles(stack.files);
+}
+
 /** Folded stacks only read the Files that can supply their stills. */
 export function attachmentEntryAvailabilityIds(
   entries: readonly AttachmentListEntry[],
   isOpen: (id: string, defaultOpen: boolean) => boolean,
 ): string[] {
   return entries.flatMap((entry) => {
-    if (!("files" in entry)) return localAttachmentIds([entry]);
+    if (!("id" in entry)) return localAttachmentIds([entry]);
     if (!isOpen(entry.id, false))
-      return localAttachmentIds(stackThumbnailFiles(entry.files));
+      return localAttachmentIds(attachmentStackThumbnails(entry));
     return entry.compact
       ? entry.compact.members.filter(({ local }) => local).map(({ id }) => id)
       : localAttachmentIds(entry.files);
