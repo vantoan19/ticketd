@@ -4330,3 +4330,257 @@ fn corrupt_remote_bytes_fail_the_integrity_check_without_installing_a_payload() 
         .unwrap();
     assert_eq!(std::fs::read(current).unwrap(), HISTORY_VERSIONS[2]);
 }
+
+/// Copies every historical payload of A to B as valid local bytes, returning each copy with its
+/// modified time and digest.
+fn install_valid_local_payloads(
+    a_root: &std::path::Path,
+    b_root: &std::path::Path,
+    id: &str,
+    revision_ids: &[String],
+) -> Vec<(PathBuf, std::time::SystemTime, String)> {
+    {
+        let mut installed = Vec::new();
+        for revision_id in revision_ids {
+            let name = if revision_id == id {
+                id.to_owned()
+            } else {
+                format!("revision-{id}-{revision_id}")
+            };
+            let target = b_root.join(&name);
+            std::fs::create_dir_all(target.join("bytes")).unwrap();
+            for entry in std::fs::read_dir(a_root.join(&name).join("bytes")).unwrap() {
+                let entry = entry.unwrap();
+                let copy = target.join("bytes").join(entry.file_name());
+                std::fs::copy(entry.path(), &copy).unwrap();
+                let modified = std::fs::metadata(&copy).unwrap().modified().unwrap();
+                installed.push((
+                    copy.clone(),
+                    modified,
+                    sha256_hex(&std::fs::read(&copy).unwrap()),
+                ));
+            }
+        }
+        assert_eq!(installed.len(), 3);
+        installed
+    }
+}
+
+fn assert_installed_untouched(
+    installed: Vec<(PathBuf, std::time::SystemTime, String)>,
+    case: &str,
+) {
+    for (copy, modified, digest) in installed {
+        assert_eq!(
+            std::fs::metadata(&copy).unwrap().modified().unwrap(),
+            modified,
+            "{case}"
+        );
+        assert_eq!(sha256_hex(&std::fs::read(&copy).unwrap()), digest, "{case}");
+    }
+}
+
+#[test]
+fn corrupt_remote_bytes_never_replace_a_valid_local_payload() {
+    // Present before the sync: the install path may skip the download entirely.
+    // Appearing while the download is paused: the integrity check must still not replace it.
+    for during_pause in [false, true] {
+        let case = format!("during_pause={during_pause}");
+        let mut fixture = history_fixture();
+        let installed = std::sync::Mutex::new(Vec::new());
+        let ids: Vec<String> = fixture.historical.iter().map(|(r, _)| r.clone()).collect();
+        let (a_root, b_root, id) = (
+            fixture.a_root.clone(),
+            fixture.b_root.clone(),
+            fixture.id.clone(),
+        );
+        let early =
+            (!during_pause).then(|| install_valid_local_payloads(&a_root, &b_root, &id, &ids));
+        let remote = fixture.hook(true, || {
+            if during_pause {
+                *installed.lock().unwrap() =
+                    install_valid_local_payloads(&a_root, &b_root, &id, &ids);
+            }
+        });
+        let status = fixture.b.sync_now(&remote).unwrap();
+        assert_eq!(status.recovery, None, "{case}");
+        let downloads = remote
+            .historical_seen
+            .load(std::sync::atomic::Ordering::SeqCst);
+        drop(remote);
+        let installed = early.unwrap_or_else(|| installed.into_inner().unwrap());
+        assert!(staged_uploads(&fixture.b_root).is_empty(), "{case}");
+        assert_installed_untouched(installed, &case);
+        if during_pause {
+            // The first fetch is corrupt. The valid copies it appeared beside make later fetches skip.
+            assert_eq!(downloads, 1, "{case}");
+            let reasons = unreadable_reasons(&fixture.b);
+            assert_eq!(reasons.len(), 1, "{case}: {reasons:?}");
+            for reason in &reasons {
+                assert!(
+                    reason.contains("The retrieved file revision failed its integrity check."),
+                    "{case}: {reason}"
+                );
+            }
+        } else {
+            // The retained bytes are already valid, so nothing is fetched and nothing is reported.
+            assert_eq!(downloads, 0, "{case}");
+            assert_eq!(unreadable(&fixture.b), [] as [&str; 0], "{case}");
+        }
+        fixture.assert_all_payloads_intact(&case);
+    }
+}
+
+fn revision_digests(workspace: &Workspace, id: &str) -> Vec<(String, u64, String)> {
+    workspace
+        .attachment_history(id)
+        .unwrap()
+        .into_iter()
+        .map(|revision| {
+            let bytes = std::fs::read(
+                workspace
+                    .attachment_revision_path(id, &revision.id)
+                    .unwrap(),
+            )
+            .unwrap();
+            (revision.id, bytes.len() as u64, sha256_hex(&bytes))
+        })
+        .collect()
+}
+
+#[test]
+fn backup_and_restore_keep_a_file_with_history_that_arrived_through_sync() {
+    let mut fixture = history_fixture();
+    // Desk A links the File to a Plan too; the Ticket link comes from the fixture.
+    let mut a = Workspace::open(fixture.desks.directory.path().join("Desk A")).unwrap();
+    let reference = a.list_tickets().unwrap()[0].reference.clone();
+    let plan = a.create_plan("Launch").unwrap();
+    a.set_plan_attachment(&plan.id, &fixture.id, true).unwrap();
+    a.sync_now(&fixture.desks.remote).unwrap();
+    drop(a);
+
+    let remote = fixture.hook(false, || {});
+    fixture.b.sync_now(&remote).unwrap();
+    drop(remote);
+    fixture.assert_all_payloads_intact("after sync");
+    let history_before = revision_digests(&fixture.b, &fixture.id);
+    assert_eq!(history_before.len(), 4);
+    assert_eq!(history_before[0].0, fixture.current_payload_id);
+    let ticket_files = |w: &Workspace| -> Vec<String> {
+        w.ticket_attachments(&reference)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.id)
+            .collect()
+    };
+    let plan_files = |w: &Workspace| -> Vec<String> {
+        w.plan_attachments(&plan.id)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.id)
+            .collect()
+    };
+    assert_eq!(ticket_files(&fixture.b), [fixture.id.clone()]);
+    assert_eq!(plan_files(&fixture.b), [fixture.id.clone()]);
+
+    let backup = fixture.desks.directory.path().join("desk-b.backup");
+    fixture.b.backup(&backup).unwrap();
+    let fresh = tempfile::tempdir().unwrap();
+    let target = fresh.path().join("restored");
+    Workspace::restore(&target, &backup).unwrap();
+    let restored = Workspace::open(&target).unwrap();
+
+    assert_eq!(revision_digests(&restored, &fixture.id), history_before);
+    assert_eq!(ticket_files(&restored), [fixture.id.clone()]);
+    assert_eq!(plan_files(&restored), [fixture.id.clone()]);
+    assert_eq!(
+        restored.attachment(&fixture.id).unwrap().locator,
+        fixture.b.attachment(&fixture.id).unwrap().locator
+    );
+    let current = std::fs::read(restored.attachment_open_path(&fixture.id).unwrap()).unwrap();
+    assert_eq!(current, HISTORY_VERSIONS[2]);
+}
+
+#[test]
+fn a_recovered_file_linked_to_a_plan_and_ticket_syncs_to_another_desktop() {
+    let desks = desks();
+    let (mut a, reference, _) = desks.uploaded("Desk A");
+    let plan = a.create_plan("Launch").unwrap();
+    a.sync_now(&desks.remote).unwrap();
+    let a_path = desks.directory.path().join("Desk A");
+    let a_root = PathBuf::from(format!("{}.attachments", a_path.display()));
+
+    // The upload is interrupted after publication and before registration.
+    let id = publish_concurrent_interrupted_upload(&a_path, &a_root, false);
+    let observer = |path: &std::path::Path, sql: &str, id: &str| -> i64 {
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row(sql, [id], |row| row.get(0))
+            .unwrap()
+    };
+    let registered = |path: &std::path::Path, id: &str| {
+        (
+            observer(path, "SELECT COUNT(*) FROM attachments WHERE id = ?1", id),
+            observer(
+                path,
+                "SELECT COUNT(*) FROM record_origins WHERE kind = 'attachment' AND record_id = ?1",
+                id,
+            ),
+        )
+    };
+    assert_eq!(registered(&a_path, &id), (0, 0));
+
+    // An eligible outer read recovers it, and registration alone links nothing.
+    assert_eq!(a.attachment_history(&id).unwrap().len(), 1);
+    assert_eq!(registered(&a_path, &id), (1, 1));
+    assert!(a.plan_attachments(&plan.id).unwrap().is_empty());
+    assert!(
+        a.ticket_attachments(&reference)
+            .unwrap()
+            .iter()
+            .all(|file| file.id != id)
+    );
+    a.set_plan_attachment(&plan.id, &id, true).unwrap();
+    a.set_ticket_attachment(&reference, &id, true).unwrap();
+    a.sync_now(&desks.remote).unwrap();
+    assert_eq!(registered(&a_path, &id), (1, 1));
+
+    let mut b = fresh_automatic_reader(&desks, "Desk B");
+    b.sync_now(&desks.remote).unwrap();
+    let b_path = desks.directory.path().join("Desk B");
+    assert_eq!(registered(&b_path, &id).0, 1);
+
+    let b_files = b.attachments(50, 0).unwrap();
+    assert_eq!(b_files.iter().filter(|file| file.id == id).count(), 1);
+    let on_a = a.attachment(&id).unwrap();
+    let on_b = b.attachment(&id).unwrap();
+    assert_eq!(on_b.original_filename, on_a.original_filename);
+    assert_eq!(on_b.size_bytes, on_a.size_bytes);
+    assert_eq!(on_b.added_at, on_a.added_at);
+    assert_eq!(on_b.uploaded_copy, on_a.uploaded_copy);
+    let bytes = |w: &Workspace| std::fs::read(w.attachment_open_path(&id).unwrap()).unwrap();
+    assert_eq!(bytes(&b), b"concurrent payload");
+    assert_eq!(sha256_hex(&bytes(&b)), sha256_hex(&bytes(&a)));
+    assert_eq!(revision_digests(&b, &id), revision_digests(&a, &id));
+
+    let plan_ids: Vec<String> = b
+        .plan_attachments(&plan.id)
+        .unwrap()
+        .into_iter()
+        .map(|file| file.id)
+        .collect();
+    assert_eq!(plan_ids, std::slice::from_ref(&id));
+    let ticket_file = b
+        .ticket_files(&reference)
+        .unwrap()
+        .into_iter()
+        .find(|file| file.attachment.id == id)
+        .unwrap();
+    let a_ticket_file = a
+        .ticket_files(&reference)
+        .unwrap()
+        .into_iter()
+        .find(|file| file.attachment.id == id)
+        .unwrap();
+    assert_eq!(ticket_file.origin, a_ticket_file.origin);
+}
