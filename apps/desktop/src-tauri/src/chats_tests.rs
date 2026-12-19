@@ -9268,3 +9268,180 @@ async fn list_attention_preserves_dispatch_refused_queue_distinction_and_failed_
         .unwrap();
     assert_eq!(cleared_row.problem, None);
 }
+
+#[tokio::test(start_paused = true)]
+async fn discarding_one_of_two_uncertain_steers_keeps_the_other_offered_live_and_reopened() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    for (n, text) in ["one", "two"].into_iter().enumerate() {
+        f.fake.script_submit(SubmitReply::Timeout);
+        f.chats.send(&id, text, SendMode::Auto).await.unwrap();
+        wait_until("Steer was written", || f.submitted().len() == n + 2).await;
+        settle().await;
+    }
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![],
+    })
+    .await;
+    let waiting = || {
+        messages(&f.core(), &id)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.awaits_decision())
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    };
+    wait_until("both messages need decisions", || waiting().len() == 2).await;
+    let (before, seen) = f.open(&id).await;
+    let first = before
+        .snapshot
+        .chat
+        .problem
+        .as_ref()
+        .unwrap()
+        .message_id
+        .clone()
+        .unwrap();
+    let other = waiting().into_iter().find(|v| v != &first).unwrap();
+    f.chats
+        .resolve_uncertain(&id, &first, UncertainDecision::Discard)
+        .await
+        .unwrap();
+    wait_until("the open view gets the discard", || {
+        let updates = seen.lock().unwrap();
+        updates
+            .iter()
+            .any(|c| c["kind"] == "chat" && c["chat"]["problem"]["message_id"] != json!(first))
+            || updates.iter().any(|c| c["kind"] == "resync")
+    })
+    .await;
+    settle().await;
+    let changes = seen.lock().unwrap().clone();
+    let live = changes
+        .iter()
+        .rev()
+        .find(|c| c["kind"] == "chat")
+        .map(|c| c["chat"]["problem"]["message_id"].clone());
+    let resync = changes.iter().any(|c| c["kind"] == "resync");
+    let (after, _) = f.open(&id).await;
+    let reopened = after
+        .snapshot
+        .chat
+        .problem
+        .as_ref()
+        .and_then(|p| p.message_id.as_ref());
+    assert_eq!(waiting(), std::slice::from_ref(&other));
+    assert_eq!(f.submitted(), ["first", "one", "two"]);
+    assert_eq!(reopened, Some(&other));
+    assert!(
+        live == Some(json!(other)) || resync,
+        "the open Chat must still offer the other decision"
+    );
+    // Sending the remaining one again submits only that message, once, and clears the prompt.
+    let other_text = messages(&f.core(), &id)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == other)
+        .unwrap()
+        .text;
+    f.chats
+        .resolve_uncertain(&id, &first, UncertainDecision::Resend)
+        .await
+        .expect_err("a settled message cannot be decided again");
+    f.chats
+        .resolve_uncertain(&id, &other, UncertainDecision::Resend)
+        .await
+        .unwrap();
+    wait_until("only the chosen message is sent again", || {
+        f.submitted().len() == 4
+    })
+    .await;
+    settle().await;
+    assert_eq!(f.submitted(), ["first", "one", "two", other_text.as_str()]);
+    assert!(waiting().is_empty());
+    let (done, _) = f.open(&id).await;
+    assert!(done.snapshot.chat.problem.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_starts() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(EventKind::SettingsState(HarnessSettings {
+        permission: f.fake.permission_before_session(None, Some("full")),
+        ..HarnessSettings::default()
+    }))
+    .await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![],
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    let answer = f.fake.hold_next_setting();
+    f.chats
+        .change_setting(&id, SettingKey::Permission, "ask")
+        .await
+        .unwrap();
+    wait_until("setting is in flight", || {
+        f.fake
+            .written()
+            .iter()
+            .any(|w| matches!(w, Written::Setting(_)))
+    })
+    .await;
+    f.chats.send(&id, "second", SendMode::Auto).await.unwrap();
+    settle().await;
+
+    // What both composers see: the host reports idle and the saved message is still
+    // sending, so the composer treats the Turn as starting and queues.
+    let (opened, _) = f.open(&id).await;
+    let state = &opened.snapshot.chat;
+    assert_eq!(state.activity, "idle");
+    assert!(state.problem.is_none() && state.has_composer);
+    assert_eq!(user_deliveries(&opened).last(), Some(&"sending"));
+    assert_eq!(f.submitted(), ["first"]);
+
+    // The Turn starts before the composer's command reaches the host.
+    answer.send(SettingOutcome::Applied).unwrap();
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let file = AttachmentInput {
+        name: "notes.txt".to_owned(),
+        data_url: "data:text/plain;base64,bm90ZXM=".to_owned(),
+    };
+    f.chats
+        .send_linking(&id, "Follow-up", SendMode::Queue, &[], vec![file], None)
+        .await
+        .unwrap();
+    settle().await;
+    let queued = f.core().chat_queue(&id).unwrap();
+    assert_eq!(
+        queued.iter().filter(|m| m.text == "Follow-up").count(),
+        1,
+        "the follow-up waits in the queue exactly once"
+    );
+    let follow_up = queued.iter().find(|m| m.text == "Follow-up").unwrap();
+    assert_eq!(
+        follow_up.attachments.len(),
+        1,
+        "with exactly one copy of its file"
+    );
+    assert_eq!(follow_up.attachments[0].name, "notes.txt");
+    let bytes = f
+        .core()
+        .chat_message_attachment_contents(&id, &follow_up.id)
+        .unwrap();
+    assert_eq!(bytes.len(), 1);
+    assert_eq!(bytes[0].bytes(), b"notes");
+    let steered = f.fake.written().iter().any(|w| {
+        matches!(w, Written::Submit(s)
+            if s.text == "Follow-up" && matches!(s.kind, ticketd_chat_host::SubmissionKind::Steer { .. }))
+    });
+    assert!(!steered, "nothing entered the running Turn");
+    assert_eq!(f.submitted(), ["first", "second"]);
+}
