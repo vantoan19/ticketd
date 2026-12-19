@@ -25,20 +25,14 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 
 // Let the real adapter parse and render through the PDF.js boundary in jsdom.
+const { getPage, getDocument } = vi.hoisted(() => ({
+  getPage: vi.fn(),
+  getDocument: vi.fn(),
+}));
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
   VerbosityLevel: { ERRORS: 0 },
-  getDocument: () => ({
-    promise: Promise.resolve({
-      numPages: 25,
-      getPage: () => ({
-        getViewport: () => ({ width: 612, height: 792 }),
-        cleanup: () => {},
-        render: () => ({ promise: Promise.resolve() }),
-      }),
-    }),
-    destroy: () => {},
-  }),
+  getDocument,
 }));
 
 afterEach(() => {
@@ -271,66 +265,82 @@ test("oversized and unreadable pictures keep their family glyph", async () => {
   }
 });
 
-test("a PDF row shows the page count as soon as the first page is available", async () => {
-  const file = {
-    ...screenshot("release-pdf", "Release report"),
-    original_filename: "report.pdf",
-  };
-  vi.mocked(invoke).mockImplementation(async (command) => {
-    if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
-    if (command === "current_work_attachments") {
-      return {
-        groups: [
-          {
-            plan: null,
-            files: [
-              {
-                attachment: file,
-                family: "pdf",
-                home: {
-                  kind: "ticket",
-                  id: "release",
-                  reference: "T-RELEASE",
-                  title: "Release",
-                  status: "Todo",
-                  plan: null,
+test.each([1, 25, 100, 1000])(
+  "a %i-page PDF row loads only page one and shows the full page count",
+  async (pages) => {
+    getPage.mockResolvedValue({
+      getViewport: ({ scale }: { scale: number }) => ({
+        width: 612 * scale,
+        height: 792 * scale,
+      }),
+      cleanup: vi.fn(),
+      render: () => ({ promise: Promise.resolve() }),
+    });
+    getDocument.mockReturnValue({
+      promise: Promise.resolve({ numPages: pages, getPage }),
+      destroy: vi.fn().mockResolvedValue(undefined),
+    });
+    const file = {
+      ...screenshot(`release-pdf-${pages}`, "Release report"),
+      original_filename: "report.pdf",
+    };
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "attachment_workspace_id") return "workspace";
+      if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
+      if (command === "current_work_attachments") {
+        return {
+          groups: [
+            {
+              plan: null,
+              files: [
+                {
+                  attachment: file,
+                  family: "pdf",
+                  home: {
+                    kind: "ticket",
+                    id: "release",
+                    reference: "T-RELEASE",
+                    title: "Release",
+                    status: "Todo",
+                    plan: null,
+                  },
+                  used_in: 1,
+                  legacy_drafts_pending: false,
+                  pdf_pages: null,
+                  missing: false,
+                  opened: true,
+                  last_opened_at: "2026-11-28T00:00:00.000Z",
                 },
-                used_in: 1,
-                legacy_drafts_pending: false,
-                pdf_pages: null,
-                missing: false,
-                opened: true,
-                last_opened_at: "2026-11-28T00:00:00.000Z",
-              },
-            ],
-          },
-        ],
-        current: 1,
-        finished: 0,
-        unused: 0,
-        unused_size_bytes: 0,
-      };
+              ],
+            },
+          ],
+          current: 1,
+          finished: 0,
+          unused: 0,
+          unused_size_bytes: 0,
+        };
+      }
+      return bridgeDefault(command);
+    });
+    const canvas = vi
+      .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+      .mockReturnValue("data:image/png;base64,AAAA");
+    try {
+      render(<AttachmentLibrary />, { wrapper: TestReads });
+      const row = await screen.findByRole("button", {
+        name: "Release report",
+        description: `PDF · ${pages} ${pages === 1 ? "page" : "pages"} · T-RELEASE`,
+      });
+      expect(
+        within(row).getByRole("presentation", { hidden: true }),
+      ).toBeTruthy();
+      expect(invoke).toHaveBeenCalledWith("attachment_pdf", {
+        workspace: "workspace",
+        id: file.id,
+      });
+      expect(getPage.mock.calls).toEqual([[1]]);
+    } finally {
+      canvas.mockRestore();
     }
-    return bridgeDefault(command);
-  });
-  const canvas = vi
-    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
-    .mockReturnValue("data:image/png;base64,AAAA");
-  try {
-    render(<AttachmentLibrary />, { wrapper: TestReads });
-    const row = await screen.findByRole("button", {
-      name: "Release report",
-      description: "PDF · 25 pages · T-RELEASE",
-    });
-    expect(
-      within(row).getByRole("presentation", { hidden: true }),
-    ).toBeTruthy();
-    expect(invoke).toHaveBeenCalledWith("attachment_pdf", {
-      workspace: "workspace",
-      id: file.id,
-    });
-  } finally {
-    canvas.mockRestore();
-  }
-});
+  },
+);
