@@ -34,6 +34,7 @@ import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { ticketExportMarkdown } from "@/lib/api/portable-export";
 import type { MainObjectRecordKind } from "./main-object-tabs";
+import { RecordTabContext } from "./record-tab-context";
 import type {
   RecordClickOptions,
   RecordTabTarget,
@@ -581,20 +582,22 @@ function PlanRecordStage({
         <OverlayBoundary element={boundary}>
           <TicketNavigation.Provider value={handleTicketNavigate}>
             <PlanNavigation.Provider value={handlePlanNavigate}>
-              <PlanOverview
-                key={planId}
-                plan={resolvedPlan}
-                plans={plans}
-                state={state}
-                work={work}
-                projects={projects}
-                selected={null}
-                onOpen={handleTicketOpen}
-                paneRef={paneRef}
-                activityVisible={active}
-                onActivitySeen={noopReportPlanActivity}
-                narrow
-              />
+              <RecordTabContext value={true}>
+                <PlanOverview
+                  key={planId}
+                  plan={resolvedPlan}
+                  plans={plans}
+                  state={state}
+                  work={work}
+                  projects={projects}
+                  selected={null}
+                  onOpen={handleTicketOpen}
+                  paneRef={paneRef}
+                  activityVisible={active}
+                  onActivitySeen={noopReportPlanActivity}
+                  narrow
+                />
+              </RecordTabContext>
             </PlanNavigation.Provider>
           </TicketNavigation.Provider>
         </OverlayBoundary>

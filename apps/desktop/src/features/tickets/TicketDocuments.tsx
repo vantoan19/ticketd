@@ -178,12 +178,16 @@ export function DocumentRow({
             onClick={open}
           >
             <span className="ticket-files-list-badge">DOC</span>
+            <FileText aria-hidden="true" className="ticket-files-list-icon" />
             <Tooltip content={link.target_label} overflowOnly>
               <span className="ticket-files-list-name">
                 {link.target_label}
               </span>
             </Tooltip>
-            <span className="ticket-files-list-meta">Document · {caption}</span>
+            <span className="ticket-files-list-meta">
+              Document
+              <span className="ticket-files-list-caption"> · {caption}</span>
+            </span>
           </button>
           {action && <span className="ticket-files-list-action">{action}</span>}
         </li>

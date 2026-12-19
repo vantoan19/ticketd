@@ -1233,8 +1233,9 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     });
     expect(
       screen
-        .getByRole("button", { name: /Linked/i })
-        .getAttribute("aria-expanded"),
+        .getAllByRole("button", { name: /Linked/i })
+        .find((button) => !button.classList.contains("ticket-tab-linked"))
+        ?.getAttribute("aria-expanded"),
     ).toBe("false");
     expect(
       (container.querySelector(".detail-scroll") as HTMLElement).scrollTop,

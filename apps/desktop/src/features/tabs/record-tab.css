@@ -264,7 +264,568 @@
 }
 .record-tab-ticket-body
   .ticket-description
+  .markdown-document
   li.task-list-item
   > :is(.markdown-check, p:first-of-type > .markdown-check) {
   inset-block-start: calc(3px + (1lh - 14px) / 2);
+}
+
+/* ---- Design v4 `.read.compact` rhythm (record tab, round 3) ---- */
+
+/* Property row: `.prop` is 24px tall; tags are `.tags2` chips (20px, 12px/16, 1px border). */
+.record-tab-ticket-body .ticket-context-line {
+  margin: 14px 0 18px;
+}
+.record-tab-ticket-body
+  .ticket-context-line
+  .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
+  min-height: 20px;
+  padding: 1px 6px;
+  gap: 5px;
+  border-radius: var(--radius);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+/* The reminder is a Details row in the design, not a chip in the Tab. */
+.record-tab-ticket-body
+  .ticket-context-property:has([aria-label^="Manage reminder"]) {
+  display: none;
+}
+
+/* `.rline`: 20px tall, 16px below. */
+.ticket-tab-chat-line {
+  min-height: 20px;
+}
+
+/* `.read p` and `.read h3`: 15/24 reading text, h3 600 with 20px above and 8px below. */
+.record-tab-ticket-body .detail-document .editor-body {
+  margin-block-start: 0;
+}
+.record-tab-ticket-body .ticket-description .markdown-document h3 {
+  margin: 20px 0 8px;
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  font-weight: 600;
+}
+/* `.read label`: 24px rows, 4px apart, box then 9px then text. */
+.record-tab-ticket-body .ticket-description ul.contains-task-list {
+  margin: 0;
+}
+.record-tab-ticket-body
+  .ticket-description
+  .markdown-document
+  li.task-list-item {
+  min-height: 0;
+  margin-block: 4px;
+  padding-block: 0;
+  padding-inline-start: 23px;
+}
+.record-tab-ticket-body
+  .ticket-description
+  .markdown-document
+  li.task-list-item
+  + li {
+  margin-block-start: 4px;
+}
+.record-tab-ticket-body
+  .ticket-description
+  .markdown-document
+  li.task-list-item
+  > :is(.markdown-check, p:first-of-type > .markdown-check) {
+  inset-block-start: calc((1lh - 14px) / 2);
+}
+
+/* `.recordlink`: 32px row, 14px text, 15px icon, 13px meta on the right. */
+.ticket-tab-linked {
+  display: flex;
+  width: 100%;
+  min-height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-doc-line);
+  text-align: start;
+}
+.ticket-tab-linked > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.ticket-tab-linked-action {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.ticket-tab-linked:hover .ticket-tab-linked-action {
+  color: var(--foreground);
+}
+.ticket-tab-linked:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* `.sectionline`: 28px tall, 22px above and 6px below, 14/500 title, 13px muted count. */
+.record-tab-ticket-body .detail-connected {
+  margin-block-start: 0;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  :is(.ticket-files, .activity)
+  > [data-slot="section-header"] {
+  min-height: 28px;
+  margin-block-end: 6px;
+  gap: 6px;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  :is(.ticket-files, .activity)
+  > [data-slot="section-header"]
+  h2 {
+  font-size: var(--text-ui);
+  line-height: var(--text-doc-line);
+  font-weight: 500;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  :is(.ticket-files, .activity)
+  > [data-slot="section-header"]
+  .ui-count {
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  :is(.ticket-files, .activity) {
+  gap: 0;
+  margin-block-start: 22px;
+}
+
+/* Tags row: 20px chips inside the 24px property row. */
+.record-tab-ticket-body
+  .ticket-context-line
+  .rail-row:has(.ticket-context-tags),
+.record-tab-ticket-body .ticket-context-line .ticket-tags-row,
+.record-tab-ticket-body .ticket-context-line .ticket-context-tags {
+  min-height: 0;
+  height: 20px;
+}
+.record-tab-ticket-body .ticket-context-line .ticket-context-tags {
+  gap: 5px;
+}
+
+/* Files: `.recordlink` rows (icon, name, meta), not the Grid/List chrome. */
+.record-tab-ticket-body .ticket-files-list {
+  gap: 0;
+  margin: 0;
+  padding: 0;
+}
+.record-tab-ticket-body .ticket-files-list-row {
+  min-height: 32px;
+  gap: 8px;
+  padding: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-doc-line);
+}
+.record-tab-ticket-body .ticket-files-list-badge,
+.record-tab-ticket-body .ticket-files-list-caption {
+  display: none;
+}
+.record-tab-ticket-body .ticket-files-list-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.record-tab-ticket-body .ticket-files-list-name {
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-doc-line);
+}
+.record-tab-ticket-body .ticket-files-list-meta {
+  max-width: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+/* Activity: All | Updates, the update as a plain line, the composer last. */
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  > [data-slot="section-header"] {
+  margin-block-end: 0;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  > [data-slot="section-header"]
+  .ui-count {
+  display: none;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-segmented
+  > button:nth-child(2) {
+  order: -1;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body) .activity > .ui-timeline {
+  order: 1;
+  margin-block: 12px 0;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  > form.ui-card-composer {
+  order: 2;
+  margin-block-start: 14px;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .activity-composer-idle {
+  height: 40px;
+  padding: 8px 12px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .activity-composer-prompt
+  svg,
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .activity-composer-idle
+  kbd {
+  display: none;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .activity-composer:has(> .activity-composer-idle) {
+  min-height: 40px;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-segmented
+  > button {
+  padding-inline: 10px;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-timeline::before {
+  display: none;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row
+  > .ui-event-row-badge {
+  background: transparent;
+  box-shadow: none;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row-main {
+  gap: 0;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row-header {
+  display: flex;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row-time {
+  margin-inline-start: 0;
+  color: var(--muted-foreground);
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row-header
+  > .ui-comment-row-actions {
+  margin-inline-start: auto;
+  pointer-events: auto;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .activity-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body) .activity .ui-comment-row {
+  column-gap: 8px;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-event-row-badge {
+  width: 15px;
+  height: 24px;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-event-row-badge
+  .harness-mark,
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-event-row-badge
+  svg {
+  width: 15px;
+  height: 15px;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row-header {
+  min-height: 28px;
+  gap: 8px;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row-meta {
+  flex: none;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row-meta
+  .ui-badge {
+  display: none;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row-time {
+  font-size: var(--text-meta);
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body)
+  .activity
+  .ui-comment-row-actions {
+  margin-inline-start: auto;
+}
+:is(.record-tab-ticket-body, .record-tab-plan-body) .activity .activity-note {
+  margin-block-start: 5px;
+  padding-inline-start: 1px;
+}
+
+/* ---- Plan tab: Design v4 `.read.compact` rhythm ---- */
+
+/* `.stepsbar`: a 26px `.rsegment` (12px/500, 22px thumbs, 10px inset) and the done count. */
+.record-tab-plan-body .plan-overview-switch {
+  margin-block-end: 16px;
+}
+.record-tab-plan-body .plan-overview-switch .ui-segmented {
+  height: 26px;
+  padding: 2px;
+  border-radius: var(--radius);
+}
+.record-tab-plan-body .plan-overview-switch .ui-segmented > button {
+  height: 22px;
+  padding-inline: 10px;
+  font-size: var(--text-caption);
+  line-height: 22px;
+  font-weight: 500;
+}
+.record-tab-plan-body .plan-overview-switch .ui-count {
+  display: none;
+}
+
+/* Title 14px above the purpose; the purpose is a 15/24 `.desc` paragraph. */
+.record-tab-plan-body .plan-overview-head {
+  gap: 0;
+}
+.record-tab-plan-body .plan-overview-purpose {
+  margin-block-start: 14px;
+}
+.record-tab-plan-body .plan-overview-purpose-edit,
+.record-tab-plan-body .plan-overview-purpose-text {
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+}
+
+/* Sections stack with `.sectionline`'s 22px above. */
+.record-tab-plan-body .plan-record-column {
+  gap: 0;
+}
+.record-tab-plan-body
+  .plan-record-column
+  > :is(.plan-tab-latest, .plan-record-section, .ticket-add-row) {
+  margin-block: 22px 0;
+}
+.plan-tab-latest-head {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  /* `.sectionline` 6px, then the paragraph's 8px collapse to 8px. */
+  margin-block-end: 8px;
+}
+.plan-tab-latest-head h2 {
+  margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-doc-line);
+  font-weight: 500;
+}
+.plan-tab-latest-head span {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.plan-tab-latest-brief {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  text-align: start;
+}
+.plan-tab-latest-brief:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Quiet "Add" text buttons read as the design's 28px + icon. */
+.record-tab-plan-body
+  .plan-record-section
+  > [data-slot="section-header"]
+  [data-slot="section-header-actions"]
+  .ui-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  font-size: 0;
+}
+.record-tab-plan-body
+  .plan-record-section
+  > [data-slot="section-header"]
+  [data-slot="section-header-actions"]
+  .ui-button
+  svg {
+  width: 16px;
+  height: 16px;
+}
+
+.record-tab-plan-body .plan-record-section > [data-slot="section-header"] {
+  min-height: 28px;
+  margin-block-end: 6px;
+  gap: 6px;
+}
+.record-tab-plan-body .plan-record-section > [data-slot="section-header"] h2 {
+  font-size: var(--text-ui);
+  line-height: var(--text-doc-line);
+  font-weight: 500;
+}
+.record-tab-plan-body
+  .plan-record-section
+  > [data-slot="section-header"]
+  .ui-count {
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+.record-tab-plan-body .plan-record-section {
+  gap: 0;
+}
+
+/* The purpose's edit pencil floats at the end so the text keeps the full column. */
+.record-tab-plan-body .plan-overview-purpose-edit {
+  position: relative;
+  width: 100%;
+  text-align: start;
+}
+.record-tab-plan-body .plan-overview-purpose-edit > svg {
+  position: absolute;
+  inset-inline-end: 0;
+}
+.record-tab-plan-body .plan-overview-purpose-text {
+  color: var(--foreground);
+}
+
+/* Evidence: one 32px `.recordlink` line (icon, name); value and age stay in the row's menu. */
+.record-tab-plan-body .plan-record-column .evidence-item {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  min-height: 32px;
+  margin-inline: 0;
+  padding-inline: 0;
+  gap: 8px;
+}
+.record-tab-plan-body .evidence-item-value,
+.record-tab-plan-body .evidence-item-meta,
+.record-tab-plan-body .evidence-item-name > :not(.evidence-item-title) {
+  display: none;
+}
+.record-tab-plan-body .evidence-item-name {
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-doc-line);
+}
+.record-tab-plan-body .evidence-item-name strong {
+  font-weight: 400;
+}
+.record-tab-plan-body .evidence-item-actions {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+/* Files & Documents: `.recordlink` rows, not preview cards. */
+.record-tab-plan-body .plan-record-column .ticket-files-grid {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+.record-tab-plan-body .ticket-files-grid > .file-card-item {
+  width: 100%;
+  flex: none;
+}
+.record-tab-plan-body .ticket-files-grid .file-card,
+.record-tab-plan-body .ticket-files-grid .file-card-open {
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: start;
+}
+.record-tab-plan-body
+  .ticket-files-grid
+  :is(.file-card-frame, .file-card-badge) {
+  display: none;
+}
+.record-tab-plan-body .ticket-files-grid .file-card-band {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  background: transparent;
+}
+.record-tab-plan-body .ticket-files-grid .file-card-band::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: var(--muted-foreground);
+  /* Lucide `file-text`, as the design's record link icon. */
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M10 9H8'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.record-tab-plan-body .ticket-files-grid .file-card-name {
+  flex: 1 1 auto;
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-doc-line);
+}
+.record-tab-plan-body .ticket-files-grid .file-card-caption {
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
 }

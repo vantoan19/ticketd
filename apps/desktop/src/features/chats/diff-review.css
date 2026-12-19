@@ -324,3 +324,9 @@
     min-height: 44px;
   }
 }
+
+/* Design v4 `.dl`, `.ds-hunk`: 12px mono in the file stage's diff card. */
+.chat-file-stage[data-surface]
+  :is(.diff-line-code, .diff-line-number, .diff-hunk-header) {
+  font-size: var(--text-caption);
+}

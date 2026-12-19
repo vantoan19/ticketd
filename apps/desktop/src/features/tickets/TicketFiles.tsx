@@ -38,7 +38,10 @@ export function TicketFiles({
   hideEmpty = false,
   addRequest,
   addTrigger,
+  compact = false,
 }: {
+  /** In a Tab: plain rows, no view switch, and a quiet + to add. */
+  compact?: boolean;
   /** Shows the update that mentions a Document. */
   onOpenUpdate?: (activityId: string) => void;
   canEditDescription?: boolean;
@@ -54,7 +57,7 @@ export function TicketFiles({
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<Attachment | null>(null);
   const [previewDoc, setPreviewDoc] = useState<DocumentLink | null>(null);
-  const [view, setView] = useState<FilesView>("grid");
+  const [view, setView] = useState<FilesView>(compact ? "list" : "grid");
   const [all, setAll] = useState(false);
   const [lastAddRequest, setLastAddRequest] = useState(addRequest);
   const id = useId();
@@ -158,25 +161,27 @@ export function TicketFiles({
             actions={
               total > 0 ? (
                 <>
-                  <SegmentedControl<FilesView>
-                    value={view}
-                    onValueChange={setView}
-                    iconOnly
-                    aria-label="Files view"
-                    variant="section"
-                    options={[
-                      {
-                        value: "grid",
-                        label: "Grid",
-                        icon: <LayoutGrid aria-hidden="true" />,
-                      },
-                      {
-                        value: "list",
-                        label: "List",
-                        icon: <List aria-hidden="true" />,
-                      },
-                    ]}
-                  />
+                  {!compact && (
+                    <SegmentedControl<FilesView>
+                      value={view}
+                      onValueChange={setView}
+                      iconOnly
+                      aria-label="Files view"
+                      variant="section"
+                      options={[
+                        {
+                          value: "grid",
+                          label: "Grid",
+                          icon: <LayoutGrid aria-hidden="true" />,
+                        },
+                        {
+                          value: "list",
+                          label: "List",
+                          icon: <List aria-hidden="true" />,
+                        },
+                      ]}
+                    />
+                  )}
                   {hasMore && (
                     <Button
                       variant="ghost"
@@ -192,12 +197,12 @@ export function TicketFiles({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="quiet"
+                      size={compact ? "icon-compact" : "quiet"}
                       aria-label="Add files"
                       onClick={() => setPicker(true)}
                     >
                       <Plus aria-hidden="true" data-icon="inline-start" />
-                      Add
+                      {!compact && "Add"}
                     </Button>
                   )}
                 </>
