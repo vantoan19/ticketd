@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
+import { Visibility } from "@/lib/workspace-reads";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { useAvailability } from "./availability";
 
@@ -55,4 +56,143 @@ test("a failed shared read fails each asker alone and leaves what it knew", asyn
   render(cards(1));
   expect(await screen.findByText("a: unknown")).toBeTruthy();
   expect(syncReview.availability).toHaveBeenCalledTimes(1);
+});
+
+function Readers({ ids, name }: { ids: string[]; name: string }) {
+  const result = useAvailability(ids);
+  return (
+    <output aria-label={name}>
+      {ids.map((id) => result.of(id)?.id ?? "?").join(",")}
+    </output>
+  );
+}
+
+test.each([51, 50])(
+  "readers asking for 600 and 451 IDs get their own results with %i shared IDs",
+  async (overlap) => {
+    vi.mocked(syncReview.availability).mockImplementation(async (ids) => {
+      if (ids.length > 1000) throw new Error("invalid Attachments");
+      return ids.map((id) => ({
+        id,
+        state: "not_downloaded",
+        progress: null,
+      }));
+    });
+    const first = Array.from({ length: 600 }, (_, index) => String(index));
+    const second = Array.from({ length: 451 }, (_, index) =>
+      String(600 - overlap + index),
+    );
+    await act(async () => {
+      render(
+        <>
+          <Readers ids={first} name="First reader" />
+          <Readers ids={second} name="Second reader" />
+        </>,
+      );
+    });
+    expect(
+      vi.mocked(syncReview.availability).mock.calls.map(([ids]) => ids.length),
+    ).toEqual(overlap === 51 ? [1000] : [1000, 1]);
+    expect(screen.getByLabelText("First reader").textContent).toBe(
+      first.join(","),
+    );
+    expect(screen.getByLabelText("Second reader").textContent).toBe(
+      second.join(","),
+    );
+  },
+);
+
+test("a later partial failure retains the last confirmed state for the failed IDs", async () => {
+  const ids = Array.from({ length: 1001 }, (_, index) => String(index));
+  let refreshed = false;
+  vi.mocked(syncReview.availability).mockImplementation(async (asked) => {
+    if (refreshed && asked.includes("1000")) throw new Error("unavailable");
+    return asked.map((id) => ({
+      id,
+      state: refreshed ? "downloaded" : "not_downloaded",
+      progress: null,
+    }));
+  });
+  function Reader() {
+    const availability = useAvailability(ids);
+    return (
+      <output>
+        {availability.of("0")?.state}/{availability.of("1000")?.state}
+      </output>
+    );
+  }
+  const view = render(
+    <WorkspaceChangeProvider value={0}>
+      <Reader />
+    </WorkspaceChangeProvider>,
+  );
+  expect(await screen.findByText("not_downloaded/not_downloaded")).toBeTruthy();
+  refreshed = true;
+  await act(async () => {
+    view.rerender(
+      <WorkspaceChangeProvider value={1}>
+        <Reader />
+      </WorkspaceChangeProvider>,
+    );
+  });
+  expect(screen.getByText("downloaded/not_downloaded")).toBeTruthy();
+});
+
+test.each([999, 1000, 1001])(
+  "a sync-disabled Workspace returns local states for %i distinct Attachments",
+  async (count) => {
+    const ids = Array.from({ length: count - 1 }, (_, index) => String(index));
+    const requested = [...ids, "absent", "0", "absent"];
+    vi.mocked(syncReview.availability).mockImplementation(async (ids) => {
+      if (ids.length > 1000) throw new Error("invalid Attachments");
+      return ids
+        .filter((id) => id !== "absent")
+        .map((id) => ({ id, state: "downloaded", progress: null }));
+    });
+    function Reader() {
+      const availability = useAvailability(requested);
+      const local = ids.filter(
+        (id) => availability.of(id)?.state === "downloaded",
+      );
+      return (
+        <output aria-label="Local files">
+          {local.join(",")}/
+          {availability.knownFor("absent") ? "omitted" : "unconfirmed"}/
+          {availability.of("absent")?.state}
+        </output>
+      );
+    }
+    await act(async () => {
+      render(<Reader />);
+    });
+    const calls = vi
+      .mocked(syncReview.availability)
+      .mock.calls.map(([ids]) => ids);
+    expect(calls.map((ids) => ids.length)).toEqual(
+      count === 1001 ? [1000, 1] : [count],
+    );
+    expect(calls.flat()).toEqual([...ids, "absent"]);
+    expect(screen.getByLabelText("Local files").textContent).toBe(
+      `${ids.join(",")}/omitted/`,
+    );
+  },
+);
+
+test("availability waits while its view is hidden and catches up once", async () => {
+  const view = (version: number, hidden: boolean) => (
+    <Visibility hidden={hidden}>{cards(version)}</Visibility>
+  );
+  vi.mocked(syncReview.availability).mockResolvedValue([]);
+  const mounted = render(view(1, false));
+  await act(async () => {});
+  expect(syncReview.availability).toHaveBeenCalledOnce();
+  await act(async () => mounted.rerender(view(1, true)));
+  await act(async () => mounted.rerender(view(2, true)));
+  await act(async () => mounted.rerender(view(3, true)));
+  expect(syncReview.availability).toHaveBeenCalledOnce();
+  await act(async () => mounted.rerender(view(3, false)));
+  expect(syncReview.availability).toHaveBeenCalledTimes(2);
+  await act(async () => mounted.rerender(view(3, true)));
+  await act(async () => mounted.rerender(view(3, false)));
+  expect(syncReview.availability).toHaveBeenCalledTimes(2);
 });

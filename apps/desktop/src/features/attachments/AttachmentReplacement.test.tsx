@@ -41,6 +41,8 @@ function bridge() {
     if (command === "begin_attachment_upload")
       return (args as { explicit?: unknown })?.explicit ?? { kind: "local" };
     if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability")
+      return [{ id: file.id, state: "downloaded", progress: null }];
     if (command === "resolve_attachment_uri") return file;
     if (command === "attachment_preview")
       return {
