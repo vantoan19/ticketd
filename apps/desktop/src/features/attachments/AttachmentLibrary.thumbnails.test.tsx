@@ -71,8 +71,7 @@ function library(
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "workspace_change_token") return 1;
-    if (command === "attachment_browse_counts")
-      return bridgeDefault(command, args);
+    if (command === "attachment_browse_counts") return bridgeDefault(command);
     if (command === "attachment_availability")
       return availability((args as { ids: string[] }).ids);
     if (command === "current_work_attachments")
