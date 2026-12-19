@@ -1,5 +1,7 @@
-import { expect, test } from "vitest";
-import type { Ticket } from "@/lib/api/client";
+import { describe, expect, test } from "vitest";
+import type { BrowseTicket, Ticket } from "@/lib/api/client";
+import { compactFixture } from "@/test/ticket-row-fixtures";
+import { ticketFor } from "./open-ticket/parts/ticket-fixture";
 import {
   fittingTags,
   readiness,
@@ -7,36 +9,56 @@ import {
   readinessShortLabel,
 } from "./ticket-row";
 
-test("a blocker in Trash is named as such", () => {
-  const ticket = {
-    status: "Todo",
-    availability: "Blocked",
-    prerequisites: [
+describe.each(["full Ticket", "compact row"])("%s", (shape) => {
+  function blockedTicket(prerequisites: Ticket["prerequisites"]): BrowseTicket {
+    const state = {
+      status: "Todo",
+      availability: "Blocked",
+      source: null,
+    } as const;
+    const ticket = ticketFor("T-KQ1", { ...state, prerequisites });
+    return shape === "full Ticket"
+      ? ticket
+      : { ...compactFixture(ticket), ...state };
+  }
+
+  test("a blocker in Trash is named as such", () => {
+    const ticket = blockedTicket([
       {
         reference: "T-KQ7",
-        title: "x",
+        title: "Blocker",
         status: "Todo",
         trashed: true,
         unresolved: true,
       },
-    ],
-  } as unknown as Ticket;
-  expect(readinessLabel(readiness(ticket))).toBe("Blocked by T-KQ7 (in Trash)");
-});
+    ]);
+    expect(readinessLabel(readiness(ticket))).toBe(
+      "Blocked by T-KQ7 (in Trash)",
+    );
+  });
 
-test("the visible label keeps the blocker count short", () => {
-  const ticket = {
-    status: "Todo",
-    availability: "Blocked",
-    prerequisites: ["T-KQ2", "T-KQ3", "T-KQ4"].map((reference) => ({
-      reference,
-      title: "x",
-      status: "Todo",
-      unresolved: true,
-    })),
-  } as unknown as Ticket;
-  expect(readinessShortLabel(readiness(ticket))).toBe("Blocked by T-KQ2 +2");
-  expect(readinessLabel(readiness(ticket))).toBe("Blocked by T-KQ2 and 2 more");
+  test("the visible label keeps the blocker count short", () => {
+    const ticket = blockedTicket([
+      {
+        reference: "T-KQ8",
+        title: "Completed prerequisite",
+        status: "Done",
+        trashed: false,
+        unresolved: false,
+      },
+      ...["T-KQ2", "T-KQ3", "T-KQ4"].map((reference) => ({
+        reference,
+        title: "Blocker",
+        status: "Todo",
+        trashed: false,
+        unresolved: true,
+      })),
+    ]);
+    expect(readinessShortLabel(readiness(ticket))).toBe("Blocked by T-KQ2 +2");
+    expect(readinessLabel(readiness(ticket))).toBe(
+      "Blocked by T-KQ2 and 2 more",
+    );
+  });
 });
 
 test("line two shows every tag that fits and counts the rest", () => {
