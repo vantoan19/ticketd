@@ -151,11 +151,10 @@ function activityRowTransform(_values: unknown, transform: string) {
     : transform;
 }
 
-function readActivityView(): ActivityView {
-  return (
-    unsavedActivityView ??
-    (localValue(activityViewKey) === "all" ? "all" : "updates")
-  );
+function readActivityView(fallback: ActivityView = "updates"): ActivityView {
+  if (unsavedActivityView) return unsavedActivityView;
+  const stored = localValue(activityViewKey);
+  return stored === "all" || stored === "updates" ? stored : fallback;
 }
 
 function chooseActivityView(view: ActivityView) {
@@ -224,6 +223,8 @@ const hasDraft = (draft: Draft) =>
 
 type ActivityProps = {
   foldEmpty?: boolean;
+  /** The view shown until the person picks one: a Tab opens on All. */
+  defaultView?: ActivityView;
   composeOnOpen?: boolean;
   sourceName?: string | undefined;
   latestNoteId?: string | undefined;
@@ -266,6 +267,7 @@ function RecoveredActivity({
   seenTime = null,
   foldEmpty = false,
   composeOnOpen = false,
+  defaultView = "updates",
 }: ActivityProps) {
   const editingHarness = useEditingHarness();
   const recovery = useDraftRecovery();
@@ -285,7 +287,9 @@ function RecoveredActivity({
   const { changed, record } = useOpenTicket();
   // Unmigrated readers below (Documents, Markdown) still follow the change signal.
   const revision = useWorkspaceChange();
-  const view = useSyncExternalStore(subscribeActivityView, readActivityView);
+  const view = useSyncExternalStore(subscribeActivityView, () =>
+    readActivityView(defaultView),
+  );
   const updates = useOpenTicket("activity", "updates", view === "updates");
   const readHistory = view === "updates" && updates.value?.length === 0;
   const all = useOpenTicket("activity", "all", view === "all" || readHistory);

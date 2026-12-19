@@ -4,8 +4,9 @@ import { useEditingHarness } from "@/features/chats/editing-harness";
 import { NewUpdateDot } from "@/features/tickets/NewUpdateDot";
 import { progressBrief } from "@/features/tickets/progress-brief";
 import type { LatestUpdate } from "@/lib/api/progress";
-import { formatDateTime, agoSentence, plural } from "@/lib/format";
+import { formatDateTime, agoSentence, compactAgo, plural } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
+import { useInRecordTab } from "@/features/tabs/record-tab-context";
 
 /**
  * The newest Plan update, as one button that jumps to Activity. It is a card
@@ -28,6 +29,26 @@ export function PlanLatestCard({
   const harness = editingHarness(update.editing_agent);
   const Icon = update.editing_agent ? Bot : User;
   const text = `${progressBrief(update.brief.text)}${update.brief.truncated ? "…" : ""}`;
+  const inTab = useInRecordTab();
+  if (inTab)
+    // Design v4 `.sectionline` + paragraph: "Latest update 12m", then the text.
+    return (
+      <section className="plan-tab-latest" aria-label="Latest update">
+        <div className="plan-tab-latest-head">
+          <h2>Latest update</h2>
+          <span>{compactAgo(update.reported_at, now) ?? ""}</span>
+        </div>
+        <button
+          type="button"
+          className="plan-tab-latest-brief"
+          data-unread={unread}
+          aria-description={`${unread ? "New update. " : ""}Reported ${formatDateTime(update.reported_at)}. Go to the latest Plan update`}
+          onClick={onJump}
+        >
+          {text}
+        </button>
+      </section>
+    );
   return (
     <button
       type="button"

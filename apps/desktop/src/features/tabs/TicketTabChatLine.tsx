@@ -21,10 +21,11 @@ export function TicketTabChatLine({
   const chats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const chat = topChat(chats) ?? chats[0];
   if (!chat) return null;
-  // Design v4: a working Chat's line leads with the spinner, not the bubble.
+  // The line's leading icon is the Chat's own spinner while it works.
   const working =
     chat.status.rank === "working" &&
-    (chat.activity === "working" || chat.activity === "waiting");
+    (chat.activity === "working" || chat.activity === "waiting") &&
+    statusLabel(chat.status) === "Working";
   return (
     <button
       type="button"

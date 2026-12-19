@@ -202,14 +202,16 @@
   gap: 3px;
 }
 
-.document-compact-toolbar [data-slot="button"][data-size^="icon"] {
+.document-compact-toolbar [data-slot="button"] {
   width: var(--header-control-height);
   height: var(--header-control-height);
+  padding: 0;
 }
 
+/* Design v4 `.stepsbar.tools .ib`: 28px buttons with 16px glyphs. */
 .document-compact-toolbar [data-slot="button"] > svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 
 .document-tab-loading {
@@ -228,4 +230,33 @@
   .document-body
   .markdown-editor[data-chrome="floating"]:focus-within {
   outline: none;
+}
+
+/* Design v4 `.read.doc-tab`: 14px under the title (not the page's 20px), checklist rows 4px apart. */
+.document-workspace[data-compact] > .document-main {
+  gap: 14px;
+}
+.document-workspace[data-compact]
+  .document-body
+  :is(.markdown-document, .rich-document)
+  li
+  + li {
+  margin-top: 4px;
+}
+
+/* Editing: the tools bar is 39px (28 + 10 + 1) then 12px to the title, the title field is the
+   32px heading, and checklist items sit flush with the text. */
+.document-workspace[data-compact] .document-compact-toolbar {
+  margin-block-end: -2px;
+}
+.document-workspace[data-compact] .document-title [data-slot="input"],
+.document-workspace[data-compact] .document-title [data-slot="textarea"] {
+  height: var(--text-ticket-title-line);
+  min-height: 0;
+}
+.document-workspace[data-compact]
+  .document-body
+  .rich-document
+  li:has(> input[type="checkbox"]) {
+  margin-inline-start: -20px;
 }

@@ -90,6 +90,7 @@ export function TabsPlusMenu({
       </Tooltip>
       <DropdownMenuContent
         align="end"
+        sideOffset={6}
         className="min-w-55"
         onCloseAutoFocus={(event) => {
           if (!keepOpenedFocusRef.current) return;

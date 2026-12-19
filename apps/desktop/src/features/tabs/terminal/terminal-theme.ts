@@ -91,6 +91,45 @@ export function readTerminalTypography(element: Element): {
   return {
     fontFamily,
     fontSize,
-    lineHeight: TARGET_LINE_HEIGHT_PX / fontSize,
+    // A hidden stage measures 0: assume a typical mono `normal` height (1.25 em).
+    lineHeight: terminalLineHeight(
+      measureCellHeight(element, fontFamily, fontSize) || fontSize * 1.25,
+    ),
   };
+}
+
+/**
+ * xterm multiplies its `lineHeight` by the measured cell height (the mono font's
+ * `line-height: normal`, about 17px at 14px), not by the font size, so the
+ * design's 22px rows need 22 / cellHeight. Never below 1: xterm clips glyphs.
+ */
+export function terminalLineHeight(
+  cellHeightPx: number,
+  targetPx = TARGET_LINE_HEIGHT_PX,
+): number {
+  if (!Number.isFinite(cellHeightPx) || cellHeightPx <= 0) return 1;
+  return Math.max(1, targetPx / cellHeightPx);
+}
+
+/** The height xterm's CharSizeService sees: a run of "W" at `line-height: normal`. */
+function measureCellHeight(
+  element: Element,
+  fontFamily: string,
+  fontSize: number,
+): number {
+  const probe = document.createElement("span");
+  probe.textContent = "W".repeat(32);
+  probe.setAttribute("aria-hidden", "true");
+  Object.assign(probe.style, {
+    position: "absolute",
+    visibility: "hidden",
+    whiteSpace: "pre",
+    fontFamily,
+    fontSize: `${fontSize}px`,
+    lineHeight: "normal",
+  });
+  element.appendChild(probe);
+  const height = probe.getBoundingClientRect().height;
+  probe.remove();
+  return height;
 }
