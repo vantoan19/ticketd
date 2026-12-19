@@ -20,17 +20,22 @@ import type { BulkEdit } from "./useBulkEdit";
 const testbed = motionTestbed();
 
 function Bar({ selection }: { selection: string[] }) {
-  const bulk = {
+  const bulk: BulkEdit = {
     selection,
     pending: false,
     failure: null,
-    notice: null,
+    notice: "",
+    bindView: vi.fn(),
+    isCurrentView: () => true,
     retry: vi.fn(),
     clearSelection: vi.fn(),
     selectAll: vi.fn(),
+    captureSelectionGuard: () => () => true,
+    reset: vi.fn(),
     toggle: vi.fn(),
+    applyStatus: vi.fn(),
     applyOrganization: vi.fn(),
-  } as unknown as BulkEdit;
+  };
   return (
     <TestReads>
       <MotionProvider>

@@ -2331,3 +2331,295 @@ test("every icon on the folded rail names itself in a tooltip", async () => {
   act(() => files.focus());
   expect(screen.getByRole("tooltip", { name: "Files" })).toBeTruthy();
 });
+
+// An empty Inbox, so a visit there shows no Retry of its own.
+const emptyInbox = {
+  inbox_attention: () => ({ entries: [], reviews: [], reminders: [] }),
+  chat_list_attention: () => ({ active: [], archived: [] }),
+};
+
+test("switching projects after visiting Inbox drops the earlier project's bulk selection and failure alert", async () => {
+  const projectA = { id: "pa", name: "Alpha", path: "/a", paths: ["/a"] };
+  const projectB = { id: "pb", name: "Beta", path: "/b", paths: ["/b"] };
+  const ticketA = bulkTicket(1, { project_id: "pa", title: "Alpha task" });
+  const ticketB = bulkTicket(2, { project_id: "pb", title: "Beta task" });
+  await renderBulk({
+    ...emptyInbox,
+    list_projects: () => [projectA, projectB],
+    find_tickets: (args: { filter?: { project?: string | null } }) =>
+      args.filter?.project === "pb" ? [ticketB] : [ticketA],
+    bulk_status: () => {
+      throw { code: "unavailable", message: "offline" };
+    },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Alpha" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("Alpha task")).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  expect(screen.getByText("1 selected")).toBeTruthy();
+
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: /Inbox/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByText("1 selected")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Beta" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("Beta task")).toBeTruthy();
+  expect(screen.queryByText("1 selected")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Bulk edit" })).toBeNull();
+});
+
+test("a row still shown from the last scope cannot join the next scope's selection", async () => {
+  const projectA = { id: "pa", name: "Alpha", path: "/a", paths: ["/a"] };
+  const projectB = { id: "pb", name: "Beta", path: "/b", paths: ["/b"] };
+  const ticketA = bulkTicket(1, { project_id: "pa", title: "Alpha task" });
+  const ticketB = bulkTicket(2, { project_id: "pb", title: "Beta task" });
+  let answerBeta = () => {};
+  await renderBulk({
+    list_projects: () => [projectA, projectB],
+    find_tickets: (args: { filter?: { project?: string | null } }) =>
+      args.filter?.project === "pb"
+        ? new Promise((resolve) => {
+            answerBeta = () => resolve([ticketB]);
+          })
+        : [ticketA],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Alpha" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
+  // Beta's rows are not back yet, so Alpha's stay listed for the loading delay.
+  fireEvent.click(screen.getByRole("button", { name: "Beta" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const kept = screen.getByRole("checkbox", { name: "Select T-KQ1" });
+  expect((kept as HTMLInputElement).disabled).toBe(true);
+  // Space and Mod+A on the kept row select nothing either.
+  const row = screen.getByRole("button", { name: /T-KQ1.*Alpha task/ });
+  fireEvent.keyDown(row, { key: " " });
+  fireEvent.keyDown(row, { key: "a", metaKey: true });
+
+  await act(async () => {
+    answerBeta();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("Beta task")).toBeTruthy();
+  expect(screen.queryByText(/selected/)).toBeNull();
+});
+
+test("a late Select all matching response does not land after changing scope", async () => {
+  const projectA = { id: "pa", name: "Alpha", path: "/a", paths: ["/a"] };
+  const projectB = { id: "pb", name: "Beta", path: "/b", paths: ["/b"] };
+  const alphaTickets = matchingTickets(() => ({ project_id: "pa" }));
+  const betaTicket = bulkTicket(99, { project_id: "pb", title: "Beta item" });
+  let deferAlphaReads = false;
+  const pendingAlphaReads: Array<() => void> = [];
+  const alphaOffsetsRead: number[] = [];
+
+  await renderBulk({
+    list_projects: () => [projectA, projectB],
+    find_tickets: (args: {
+      filter?: { project?: string | null; offset?: number };
+      references?: string[];
+    }) => {
+      if (args.references) return alphaTickets;
+      if (args.filter?.project === "pb") return [betaTicket];
+      const offset = args.filter?.offset ?? 0;
+      const page = alphaTickets.slice(offset, offset + 50);
+      if (args.filter?.project === "pa") alphaOffsetsRead.push(offset);
+      if (deferAlphaReads && args.filter?.project === "pa") {
+        return new Promise((resolve) => {
+          pendingAlphaReads.push(() => resolve(page));
+        });
+      }
+      return page;
+    },
+    count_tickets: (args?: { filter?: { project?: string | null } }) =>
+      args?.filter?.project === "pb"
+        ? counted({ todo: 1 })
+        : counted({ todo: 51 }),
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Alpha" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("More selected ticket actions");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Select all 50" }));
+  deferAlphaReads = true;
+  openMenu("More selected ticket actions");
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Select all 51 matching" }),
+  );
+  expect(pendingAlphaReads.length).toBeGreaterThan(0);
+
+  // Switch scope before Alpha's matching read resolves.
+  fireEvent.click(screen.getByRole("button", { name: "Beta" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("Beta item")).toBeTruthy();
+  expect(screen.queryByText(/selected/)).toBeNull();
+
+  // Alpha's matching read now answers in full: its deferred first page, then
+  // the second page it reads after it.
+  deferAlphaReads = false;
+  await act(async () => {
+    while (pendingAlphaReads.length > 0) pendingAlphaReads.shift()?.();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(alphaOffsetsRead).toContain(50);
+  expect(screen.queryByText(/selected/)).toBeNull();
+  expect(screen.queryByRole("region", { name: "Bulk edit" })).toBeNull();
+});
+
+test("a late Select all matching response does not clobber manual toggles, failed bulk edits, or Retry", async () => {
+  const all = matchingTickets();
+  let deferMatching = false;
+  const pendingReads: Array<() => void> = [];
+  let failBulk = true;
+  const applied: string[][] = [];
+
+  await renderBulk({
+    find_tickets: (args: {
+      filter?: { offset?: number };
+      references?: string[];
+    }) => {
+      if (args.references) return all;
+      const offset = args.filter?.offset ?? 0;
+      const page = all.slice(offset, offset + 50);
+      if (deferMatching) {
+        return new Promise((resolve) => {
+          pendingReads.push(() => resolve(page));
+        });
+      }
+      return page;
+    },
+    count_tickets: () => counted({ todo: 51 }),
+    bulk_status: (args: { references: string[] }) => {
+      applied.push(args.references);
+      if (failBulk) throw { code: "unavailable", message: "offline" };
+      return [];
+    },
+  });
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("More selected ticket actions");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Select all 50" }));
+  deferMatching = true;
+  openMenu("More selected ticket actions");
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Select all 51 matching" }),
+  );
+  expect(pendingReads.length).toBeGreaterThan(0);
+
+  // Toggling a ticket while Select all matching is in flight invalidates the late answer.
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  expect(screen.getByText("49 selected")).toBeTruthy();
+  await act(async () => {
+    while (pendingReads.length > 0) pendingReads.shift()?.();
+    await Promise.resolve();
+  });
+  expect(screen.getByText("49 selected")).toBeTruthy();
+
+  // Re-select all 50 visible tickets, start another matching read, submit a failing bulk change, then resolve the late read.
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  expect(screen.getByText("50 selected")).toBeTruthy();
+  openMenu("More selected ticket actions");
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Select all 51 matching" }),
+  );
+  expect(pendingReads.length).toBeGreaterThan(0);
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Done" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+
+  await act(async () => {
+    while (pendingReads.length > 0) pendingReads.shift()?.();
+    await Promise.resolve();
+  });
+  // Neither the selection count (50) nor lastChange (Retry) was cleared by the late answer.
+  expect(screen.getByText("50 selected")).toBeTruthy();
+  failBulk = false;
+  deferMatching = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(applied).toHaveLength(2);
+  expect(applied[1]).toHaveLength(50);
+});
+
+test("leaving to Inbox drops an in-flight Select all matching read even after returning", async () => {
+  const all = matchingTickets();
+  let deferMatching = false;
+  const pendingReads: Array<() => void> = [];
+
+  await renderBulk({
+    ...emptyInbox,
+    find_tickets: (args: {
+      filter?: { offset?: number };
+      references?: string[];
+    }) => {
+      if (args.references) return all;
+      const offset = args.filter?.offset ?? 0;
+      const page = all.slice(offset, offset + 50);
+      if (deferMatching) {
+        return new Promise((resolve) => {
+          pendingReads.push(() => resolve(page));
+        });
+      }
+      return page;
+    },
+    count_tickets: () => counted({ todo: 51 }),
+  });
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  openMenu("More selected ticket actions");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Select all 50" }));
+  deferMatching = true;
+  openMenu("More selected ticket actions");
+  fireEvent.click(
+    screen.getByRole("menuitem", { name: "Select all 51 matching" }),
+  );
+  expect(pendingReads.length).toBeGreaterThan(0);
+
+  fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  deferMatching = false;
+  fireEvent.click(screen.getByRole("button", { name: "All tickets" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("50 selected")).toBeTruthy();
+
+  await act(async () => {
+    while (pendingReads.length > 0) pendingReads.shift()?.();
+    await Promise.resolve();
+  });
+  expect(screen.getByText("50 selected")).toBeTruthy();
+});

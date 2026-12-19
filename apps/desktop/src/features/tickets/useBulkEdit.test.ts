@@ -110,3 +110,88 @@ test("a different change, or the same change after it succeeded, gets a new requ
   await act(() => result.current.applyStatus("Canceled", "Updated"));
   expect(bulkStatus.mock.calls[2]?.[2]).not.toBe(bulkStatus.mock.calls[1]?.[2]);
 });
+
+test("bindView clears selection only when switching to a different view", () => {
+  const { result } = renderHook(() => useBulkEdit(async () => {}));
+  act(() => result.current.bindView("view-a"));
+  act(() => result.current.selectAll(["T-KQ1", "T-KQ2"]));
+  expect(result.current.selection).toEqual(["T-KQ1", "T-KQ2"]);
+  expect(result.current.isCurrentView("view-a")).toBe(true);
+  expect(result.current.isCurrentView("view-b")).toBe(false);
+
+  // Re-binding the same view keeps the selection.
+  act(() => result.current.bindView("view-a"));
+  expect(result.current.selection).toEqual(["T-KQ1", "T-KQ2"]);
+
+  // Binding a different view (including after a list remount) drops it.
+  act(() => result.current.bindView("view-b"));
+  expect(result.current.selection).toEqual([]);
+  expect(result.current.isCurrentView("view-b")).toBe(true);
+});
+
+test("selection guard detects view changes, toggles, and bulk submissions", async () => {
+  vi.spyOn(client, "bulkStatus").mockRejectedValue(new Error("offline"));
+  const { result } = renderHook(() => useBulkEdit(async () => {}));
+  act(() => result.current.bindView("view-a"));
+  act(() => result.current.toggle("T-KQ1"));
+
+  const viewGuard = result.current.captureSelectionGuard();
+  expect(viewGuard()).toBe(true);
+  act(() => result.current.bindView("view-b"));
+  expect(viewGuard()).toBe(false);
+
+  act(() => result.current.toggle("T-KQ2"));
+  const toggleGuard = result.current.captureSelectionGuard();
+  act(() => result.current.toggle("T-KQ3"));
+  expect(toggleGuard()).toBe(false);
+
+  const submitGuard = result.current.captureSelectionGuard();
+  await act(() => result.current.applyStatus("Done", "Done"));
+  expect(submitGuard()).toBe(false);
+});
+
+test("in-flight bulk submit that settles after switching views does not corrupt the new view", async () => {
+  let rejectStatus: (reason?: unknown) => void = () => {};
+  const bulkStatus = vi.spyOn(client, "bulkStatus").mockImplementation(
+    () =>
+      new Promise((_, reject) => {
+        rejectStatus = reject;
+      }),
+  );
+  const { result } = renderHook(() => useBulkEdit(async () => {}));
+  act(() => result.current.bindView("view-a"));
+  act(() => result.current.toggle("T-KQ1"));
+
+  let submitPromise!: Promise<void>;
+  act(() => {
+    submitPromise = result.current.applyStatus("Done", "Marked Done");
+  });
+  expect(result.current.pending).toBe(true);
+
+  act(() => result.current.bindView("view-b"));
+  expect(result.current.pending).toBe(false);
+  expect(result.current.selection).toEqual([]);
+  expect(result.current.failure).toBeNull();
+
+  // Select a ticket in view-b while view-a's request rejects late.
+  act(() => result.current.toggle("T-KQ9"));
+  await act(async () => {
+    rejectStatus(new Error("offline"));
+    await submitPromise;
+  });
+  expect(result.current.selection).toEqual(["T-KQ9"]);
+  expect(result.current.failure).toBeNull();
+  expect(result.current.notice).toBe("");
+
+  // Switching away after a failure also clears request deduplication state and notice.
+  bulkStatus.mockRejectedValueOnce(new Error("still offline"));
+  await act(() => result.current.applyStatus("Done", "Marked Done"));
+  expect(result.current.failure).not.toBeNull();
+  act(() => result.current.clearSelection());
+  expect(result.current.failure).toBeNull();
+  expect(result.current.notice).toBe("");
+  act(() => result.current.toggle("T-KQ9"));
+  bulkStatus.mockResolvedValueOnce([]);
+  await act(() => result.current.applyStatus("Done", "Marked Done"));
+  expect(bulkStatus.mock.calls[2]?.[2]).not.toBe(bulkStatus.mock.calls[1]?.[2]);
+});
