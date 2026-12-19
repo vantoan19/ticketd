@@ -335,9 +335,14 @@ export function PreviewStage({
           }
         />
       );
-  } else if (info && !preview.availabilityKnown)
-    // Until the storage says where the bytes are, a file read ahead must not
-    // be read, nor taken for one with no preview: it may still be in Drive.
+  } else if (preview.availabilityFailure && !preview.availabilityKnown)
+    body = (
+      <FailureState
+        failure={preview.availabilityFailure}
+        onRetry={preview.availability.retry}
+      />
+    );
+  else if (!preview.availabilityKnown)
     body = <PreviewLoading shape={type.family === "pdf" ? "page" : "block"} />;
   else if (failed && file)
     body = (
@@ -504,7 +509,7 @@ export function PreviewStage({
         ? `ticketd can't show what's inside a ${type.word}.`
         : "ticketd can't preview this file.",
     );
-  else if (error && !awaited)
+  else if (error)
     body = <FailureState failure={error} onRetry={preview.retry} />;
   else
     body = <PreviewLoading shape={type.family === "pdf" ? "page" : "block"} />;
@@ -527,6 +532,13 @@ export function PreviewStage({
       data-text={textShown ? "" : undefined}
     >
       {notice}
+      {preview.availabilityKnown && preview.availabilityFailure && (
+        <FailureAlert
+          size="compact"
+          failure={preview.availabilityFailure}
+          onRetry={preview.availability.retry}
+        />
+      )}
       <div
         // Another file is another canvas: it fades in rather than swapping.
         key={place ? (file?.id ?? "") : undefined}

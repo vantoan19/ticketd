@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
+import { Visibility } from "@/lib/workspace-reads";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { useAvailability } from "./availability";
 
@@ -176,3 +177,22 @@ test.each([999, 1000, 1001])(
     );
   },
 );
+
+test("availability waits while its view is hidden and catches up once", async () => {
+  const view = (version: number, hidden: boolean) => (
+    <Visibility hidden={hidden}>{cards(version)}</Visibility>
+  );
+  vi.mocked(syncReview.availability).mockResolvedValue([]);
+  const mounted = render(view(1, false));
+  await act(async () => {});
+  expect(syncReview.availability).toHaveBeenCalledOnce();
+  await act(async () => mounted.rerender(view(1, true)));
+  await act(async () => mounted.rerender(view(2, true)));
+  await act(async () => mounted.rerender(view(3, true)));
+  expect(syncReview.availability).toHaveBeenCalledOnce();
+  await act(async () => mounted.rerender(view(3, false)));
+  expect(syncReview.availability).toHaveBeenCalledTimes(2);
+  await act(async () => mounted.rerender(view(3, true)));
+  await act(async () => mounted.rerender(view(3, false)));
+  expect(syncReview.availability).toHaveBeenCalledTimes(2);
+});

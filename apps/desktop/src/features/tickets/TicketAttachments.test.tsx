@@ -170,6 +170,12 @@ test.each(["Existing files", "Upload", "Upload with a recovered row"] as const)(
       if (command === "attachment_upload_limit") return 104857600;
       if (command === "ticket_attachments")
         return replaced ? [replacement] : [file];
+      if (command === "attachment_availability")
+        return (args as { ids: string[] }).ids.map((id) => ({
+          id,
+          state: "downloaded",
+          progress: null,
+        }));
       if (command === "attachment_preview")
         return {
           attachment: replaced ? replacement : file,
@@ -362,20 +368,37 @@ test("a failed association retains the completed upload and retry links the same
 
 test("metadata offers explicit native open, byte export and reference-only detach", async () => {
   vi.mocked(save).mockResolvedValue("C:/export.log");
-  vi.mocked(invoke).mockImplementation(async (command) =>
-    command === "ticket_attachments"
-      ? [file]
-      : command === "set_ticket_attachment"
-        ? ticket
-        : null,
-  );
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "ticket_attachments") return [file];
+    if (command === "attachment_workspace_id") return "workspace-test";
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        status: "unsupported",
+        media_type: null,
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    if (command === "set_ticket_attachment") return ticket;
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
+    return null;
+  });
   render(
     <TestOpenTicket ticket={ticket}>
       <TicketAttachments expanded />
     </TestOpenTicket>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Trace" }));
-  fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  const openFile = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "Open file" });
+  await waitFor(() => expect(openFile().disabled).toBe(false));
+  fireEvent.click(openFile());
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith("open_attachment", { id: "f1" }),
   );

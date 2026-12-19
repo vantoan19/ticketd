@@ -504,7 +504,11 @@ test("plain text previews as text, and other formats say so once without Retry",
     text_excerpt: { text: "Launch checklist\n- Ship", truncated: true },
   });
   vi.mocked(invoke).mockImplementation(async (command) =>
-    command === "attachment_workspace_id" ? "workspace" : answer,
+    command === "attachment_workspace_id"
+      ? "workspace"
+      : command === "attachment_availability"
+        ? [{ id: notes.id, state: "downloaded", progress: null }]
+        : answer,
   );
   const view = render(
     <AttachmentPreview target={{ id: notes.id }} onClose={() => {}} />,
@@ -573,7 +577,11 @@ const stored = (name: string, size: number) => ({
 });
 function previewing(answer: object) {
   vi.mocked(invoke).mockImplementation(async (command) =>
-    command === "attachment_workspace_id" ? "workspace" : answer,
+    command === "attachment_workspace_id"
+      ? "workspace"
+      : command === "attachment_availability"
+        ? [{ id: notes.id, state: "downloaded", progress: null }]
+        : answer,
   );
   render(<AttachmentPreview target={{ id: notes.id }} onClose={() => {}} />);
 }
@@ -644,4 +652,60 @@ test("Open and Export stay disabled for a stored copy that can't be read", async
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name }).disabled,
     ).toBe(true);
+});
+
+test("a missing kept version can be downloaded when current storage cannot be checked", async () => {
+  const revision = {
+    id: "kept",
+    filename: "kept.txt",
+    size_bytes: 17,
+    first_saved_at: null,
+    saved_at: null,
+    author: null,
+    label: "Reviewed",
+    current: false,
+  };
+  let downloaded = false;
+  const bridge = vi.mocked(invoke);
+  bridge.mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "resolve_attachment_uri")
+      return { ...notes, kept_version: revision };
+    if (command === "attachment_availability")
+      throw new Error("Current storage unavailable");
+    if (command === "sync_settings")
+      return {
+        attachment_download: "automatic",
+        desktop_name: "Laptop",
+        device_code: "LT",
+        poll_interval_secs: 120,
+      };
+    if (command === "download_attachment_revision") {
+      expect(args).toEqual({ id: "notes", revision: "kept" });
+      downloaded = true;
+      return null;
+    }
+    if (command === "attachment_preview") {
+      expect(args).toEqual({ workspace: "workspace", id: "notes~kept" });
+      return downloaded
+        ? preview("unsupported", {
+            text_excerpt: { text: "Kept notes", truncated: false },
+          })
+        : preview("missing");
+    }
+    return null;
+  });
+  render(
+    <AttachmentPreview
+      target={{ uri: "ticketd://attachment/workspace/notes~kept" }}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Download version" }),
+  );
+  expect(await screen.findByText("Kept notes")).toBeTruthy();
+  expect(bridge.mock.calls.map(([command]) => command)).not.toContain(
+    "download_attachment",
+  );
 });
