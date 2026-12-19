@@ -12,7 +12,7 @@ use crate::{Attachment, AttachmentHome, AttachmentKind, Error, Workspace};
 
 pub(crate) mod authorization;
 mod zip_bundle;
-use zip_bundle::{CHANGED_ZIP, LiveZipBundle, ZipBundle};
+use zip_bundle::{BAD_ZIP, CHANGED_ZIP, LiveZipBundle, ZipBundle};
 
 /// Independent of a configurable upload limit: WebViews buffer protocol responses.
 pub const MAX_PREVIEW_BYTES: u64 = 100 * 1024 * 1024;
@@ -446,6 +446,10 @@ impl Workspace {
                     (None, None)
                 }
             }
+        } else if inspect_zip && attachment.size_bytes == Some(0) {
+            status = PreviewStatus::InvalidArchive;
+            message = Some(BAD_ZIP.into());
+            (None, None)
         } else {
             (None, None)
         };
@@ -1455,6 +1459,30 @@ pub(crate) fn reject_link(path: &Path) -> Result<(), SnapshotFailure> {
 mod tests {
     use super::*;
     use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn a_zero_byte_zip_has_the_same_invalid_archive_fallback_in_the_viewer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let identity = workspace.attachment_workspace_id().unwrap();
+        let file = workspace
+            .import_attachment_bytes("empty archive", "empty.zip", &[], |_, _| true)
+            .unwrap();
+
+        let full = workspace.attachment_preview(&identity, &file.id).unwrap();
+        assert_eq!(full.status, PreviewStatus::InvalidArchive);
+        assert_eq!(
+            full.message.as_deref(),
+            Some("This ZIP archive is damaged or uses an unsupported format.")
+        );
+
+        let viewer = workspace
+            .attachment_viewer_preview(&identity, &file.id)
+            .unwrap();
+        assert_eq!(viewer.status, full.status);
+        assert_eq!(viewer.message, full.message);
+        assert!(!viewer.html_bundle_pending);
+    }
 
     #[test]
     fn a_desktop_zip_open_inspects_once_and_delivery_leaves_sqlite_writable() {

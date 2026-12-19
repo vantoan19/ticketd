@@ -24,7 +24,7 @@ const ZIP_ENTRIES: usize = 2_000;
 // Leave room in the preview server's 8 KiB request head for the capability,
 // request line framing, and ordinary WebView headers.
 const ZIP_ENCODED_PATH_BYTES: usize = 4 * 1024;
-const BAD_ZIP: &str = "This ZIP archive is damaged or uses an unsupported format.";
+pub(super) const BAD_ZIP: &str = "This ZIP archive is damaged or uses an unsupported format.";
 pub(super) const CHANGED_ZIP: &str = "This ZIP archive changed. Reopen its HTML preview.";
 const UNSAFE_ZIP: &str = "This ZIP archive contains an unsafe or ambiguous path.";
 
