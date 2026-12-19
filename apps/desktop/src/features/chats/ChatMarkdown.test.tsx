@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -13,11 +14,15 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { attachments } from "@/lib/api/attachments";
-import { syncReview } from "@/lib/sync-review-api";
+import { syncApi } from "@/lib/sync-api";
+import { deferred } from "@/lib/workspace-reads/test-support";
+import { syncReview, type Availability } from "@/lib/sync-review-api";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { useReplaced } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { ChatFileStage } from "./ChatFileStage";
+import type { ChatFileTarget } from "./chat-file-tabs";
 import { ChatMarkdown, ChatSendToChatProvider } from "./ChatMarkdown";
 import { ChatFilesContext, SentLinksContext } from "./files";
 import { ChatClientContext, type ChatClient } from "./client";
@@ -753,4 +758,167 @@ test("rich-blocks CSS keeps paper backdrop for visual frames/PDF stills, footer 
   expect(layoutCss).toMatch(
     /@media \(pointer: coarse\)\s*\{[\s\S]*?\.rich-card-footer-actions button,[\s\S]*?\.rich-card \.markdown-code-block button[\s\S]*?min-width:\s*44px;\s*min-height:\s*44px;/,
   );
+});
+
+function OpenableProof({ uri }: { uri: string }) {
+  const [opened, setOpened] = useState<ChatFileTarget>();
+  const replace = useReplaced();
+  return (
+    <>
+      <button onClick={() => void replace()}>Replace Workspace</button>
+      <ChatMarkdown
+        chatId="c1"
+        folder="/work/project"
+        source={`![Shot](${uri})\n\n[Audit](docs/audit.pdf)`}
+        onOpen={setOpened}
+      />
+      {opened && <ChatFileStage chatId="c1" tab={{ ...opened, key: "shot" }} />}
+    </>
+  );
+}
+
+const workspaceShot = {
+  id: "shot",
+  display_name: "shot.png",
+  original_filename: "shot.png",
+  size_bytes: 100,
+  kind: "local_snapshot" as const,
+  locator: "shot/bytes/shot.png",
+};
+const workspaceShotPreview = {
+  attachment: workspaceShot,
+  status: "available" as const,
+  media_type: "image/png",
+  can_open: true,
+  message: null,
+  usage: { total: 0, entries: [], legacy_drafts_pending: false },
+};
+
+function serveOnDemandSettings() {
+  vi.spyOn(syncApi, "settings").mockResolvedValue({
+    attachment_download: "automatic",
+    desktop_name: "Laptop",
+    device_code: "AB",
+    poll_interval_secs: 30,
+  });
+}
+
+test("opening a linked File retries storage before downloading, then discards an old Workspace answer", async () => {
+  const file = workspaceShot;
+  const uri = "ticketd://attachment/ws/shot";
+  vi.spyOn(attachments, "mediaUrl").mockReturnValue("/shot.png");
+  const resolve = vi.spyOn(attachments, "resolve").mockResolvedValue(file);
+  vi.spyOn(attachments, "workspaceId").mockResolvedValue("ws");
+  const preview = vi
+    .spyOn(attachments, "preview")
+    .mockResolvedValue(workspaceShotPreview);
+  const storage = vi
+    .spyOn(syncReview, "availability")
+    .mockRejectedValue(new Error("Unavailable"));
+  serveOnDemandSettings();
+  const downloaded = deferred<void>();
+  const download = vi
+    .spyOn(syncReview, "download")
+    .mockReturnValue(downloaded.promise);
+  const signal = fakeChangeSignal();
+  const reply = (
+    state: Availability["state"],
+    progress: number | null = null,
+  ) => [{ id: file.id, state, progress }];
+  render(
+    <TestReads signal={signal}>
+      <OpenableProof uri={uri} />
+    </TestReads>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open Shot" }));
+  const failure = await screen.findByRole("alert");
+  expect(failure.textContent).toMatch(/check where the file is stored/i);
+  expect(resolve).toHaveBeenCalledWith(uri);
+  expect(preview).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+
+  storage.mockResolvedValue(reply("not_downloaded"));
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  const downloadButton = await screen.findByRole("button", {
+    name: /^Download ·/,
+  });
+  expect(preview).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+  fireEvent.click(downloadButton);
+  expect(download).toHaveBeenCalledWith(file.id);
+  storage.mockResolvedValue(reply("downloading", 41));
+  await act(async () => signal.change());
+  const progress = await screen.findByRole("progressbar", {
+    name: "Download progress",
+  });
+  expect(progress.getAttribute("aria-valuenow")).toBe("41");
+  expect(preview).not.toHaveBeenCalled();
+
+  storage.mockResolvedValue(reply("downloaded"));
+  await act(async () => downloaded.resolve());
+  expect(
+    await screen.findByRole("img", { name: file.display_name }),
+  ).toBeTruthy();
+  expect(preview).toHaveBeenCalledExactlyOnceWith("ws", file.id);
+
+  const old = deferred<Availability[]>();
+  storage.mockReturnValueOnce(old.promise);
+  await act(async () => signal.change());
+  storage.mockRejectedValue(new Error("Replacement storage unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Replace Workspace" }));
+  await screen.findByRole("alert");
+  await act(async () => old.resolve(reply("downloaded")));
+  expect(screen.queryByRole("img", { name: file.display_name })).toBeNull();
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(download).toHaveBeenCalledTimes(1);
+});
+
+test("a linked kept version can be downloaded independently of current File storage", async () => {
+  const file = workspaceShot;
+  const kept = {
+    id: "kept",
+    filename: "shot.png",
+    size_bytes: 100,
+    first_saved_at: null,
+    saved_at: null,
+    author: null,
+    label: "Reviewed",
+    current: false,
+  };
+  vi.spyOn(attachments, "resolve").mockResolvedValue({
+    ...file,
+    kept_version: kept,
+  });
+  vi.spyOn(attachments, "workspaceId").mockResolvedValue("ws");
+  vi.spyOn(syncReview, "availability").mockRejectedValue(
+    new Error("Current storage unavailable"),
+  );
+  vi.spyOn(attachments, "mediaUrl").mockReturnValue("/kept.png");
+  serveOnDemandSettings();
+  let downloaded = false;
+  const download = vi
+    .spyOn(attachments, "downloadRevision")
+    .mockImplementation(async () => {
+      downloaded = true;
+    });
+  const preview = vi
+    .spyOn(attachments, "preview")
+    .mockImplementation(async (_workspace, id) => {
+      expect(id).toBe("shot~kept");
+      return downloaded
+        ? workspaceShotPreview
+        : { ...workspaceShotPreview, status: "missing" };
+    });
+  render(<OpenableProof uri="ticketd://attachment/ws/shot~kept" />, {
+    wrapper: TestReads,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Open Shot" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Download version" }),
+  );
+  expect(
+    await screen.findByRole("img", { name: file.display_name }),
+  ).toBeTruthy();
+  expect(download).toHaveBeenCalledExactlyOnceWith(file.id, kept.id);
+  expect(preview).toHaveBeenCalledWith("ws", "shot~kept");
 });
