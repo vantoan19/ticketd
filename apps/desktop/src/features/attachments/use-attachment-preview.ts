@@ -10,7 +10,6 @@ import { useSyncStatus } from "@/features/sync/sync-status";
 import {
   attachments,
   type Attachment,
-  type AttachmentRevision,
   type DriveCopyInspection,
   type PreviewInfo,
 } from "@/lib/api/attachments";
@@ -19,13 +18,27 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceScope } from "@/lib/workspace-change";
-import { useVisible } from "@/lib/workspace-reads/visibility-context";
+import {
+  attachmentLinkRead,
+  skip,
+  useRead,
+  useVisible,
+} from "@/lib/workspace-reads";
+import { BridgeFailure } from "@/lib/api/bridge-failure";
 import { syncApi } from "@/lib/sync-api";
 import { purged } from "./file-words";
 import type { Size } from "./image-layout";
 
 export type PreviewTarget =
   { uri: string } | { id: string; initial?: Attachment };
+
+const missingLink = describeFailure(
+  new BridgeFailure(
+    "not_found",
+    "This Workspace did not list the linked file.",
+  ),
+  "find the linked file",
+);
 
 type PreviewError = {
   source: "read" | "action";
@@ -46,10 +59,17 @@ export function usePreview(
   const id = "id" in target ? target.id : undefined;
   const uri = "uri" in target ? target.uri : undefined;
   const initial = "initial" in target ? (target.initial ?? null) : null;
-  const prefetched = id ? (warm?.get(id) ?? null) : null;
-  const initialFile = initial ?? prefetched?.attachment ?? null;
+  const link = useRead(attachmentLinkRead, uri ?? skip, { active });
+  const linkedFile = link.value;
+  const pinned = linkedFile?.kept_version;
+  const neighbor = id ? warm?.get(id) : undefined;
+  const prefetched =
+    neighbor?.attachment.locator === initial?.locator
+      ? (neighbor ?? null)
+      : null;
+  const initialFile = initial ?? linkedFile ?? prefetched?.attachment ?? null;
   const [file, setFile] = useState<Attachment | null>(initialFile);
-  const [pinned, setPinned] = useState<AttachmentRevision>();
+  const [lastLinkedFile, setLastLinkedFile] = useState(linkedFile);
   const [info, setInfo] = useState<PreviewInfo | null>(prefetched);
   const [pictureSize, setPictureSize] = useState<Size | null>(null);
   const [bundle, setBundle] = useState<{
@@ -97,7 +117,7 @@ export function usePreview(
     setShown({ identity, scope });
     setVisit((value) => value + 1);
     setFile(replaced ? null : initialFile);
-    setPinned(undefined);
+    setLastLinkedFile(linkedFile);
     setWorkspace("");
     setInfo(replaced ? null : prefetched);
     setPictureSize(null);
@@ -107,8 +127,18 @@ export function usePreview(
     setInspectError(null);
     setError(null);
     setBusy(false);
+  } else if (lastLinkedFile !== linkedFile) {
+    setLastLinkedFile(linkedFile);
+    if (linkedFile !== undefined) {
+      setFile(linkedFile);
+      if (linkedFile?.locator !== lastLinkedFile?.locator) {
+        setInfo(null);
+        setPictureSize(null);
+        setFailed(false);
+      }
+    }
   }
-  const resolvedId = id ?? (workspace ? file?.id : undefined);
+  const resolvedId = id ?? linkedFile?.id;
   const [confirmedStorageTarget, setConfirmedStorageTarget] =
     useState<string>();
   const availability = useAvailability(
@@ -125,10 +155,10 @@ export function usePreview(
   );
   const storageTarget =
     visible && resolvedId && availability.hereFor(resolvedId)
-      ? `${visit}/${resolvedId}`
+      ? `${visit}/${resolvedId}/${linkedFile?.locator ?? ""}`
       : undefined;
   const storageCurrent = Boolean(
-    resolvedId && availability.currentFor(resolvedId),
+    resolvedId && availability.currentFor(resolvedId) && (!uri || link.current),
   );
   // A new visit waits for any missed storage change. Once confirmed, later
   // background refreshes can keep the running viewer while the answer arrives.
@@ -154,6 +184,8 @@ export function usePreview(
     : ((awaited && previewError?.source === "read"
         ? null
         : previewError?.failure) ??
+      (linkedFile ? null : link.failure) ??
+      (linkedFile === null ? missingLink : null) ??
       resolveError ??
       (file && !availabilityOmitted ? null : inspectError));
   const absent =
@@ -161,6 +193,7 @@ export function usePreview(
     workspace &&
     file &&
     !availabilityFailure &&
+    (!uri || link.current) &&
     (!pinned || currentVisit === visit) &&
     stored?.state === "not_downloaded"
       ? stored.id
@@ -206,18 +239,14 @@ export function usePreview(
           });
       });
   }, [absent, download, visit]);
-  // Resolve the link and the Workspace before probing current payload bytes.
-  // A retained revision can be read independently of current storage.
+  // Identify the owning Workspace before probing payload bytes.
   useEffect(() => {
     if (!visible) return;
     let active = true;
     void (async () => {
       const owningWorkspace = await attachments.workspaceId();
-      const resolvedFile = id ? null : await attachments.resolve(uri ?? "");
       if (!active) return;
       setWorkspace(owningWorkspace);
-      setPinned(resolvedFile?.kept_version);
-      if (resolvedFile) setFile(resolvedFile);
       setResolveError(null);
     })().catch((reason: unknown) => {
       if (active) setResolveError(describeFailure(reason, "load the preview"));
@@ -225,7 +254,9 @@ export function usePreview(
     return () => {
       active = false;
     };
-  }, [id, uri, attempt, scope, visible]);
+  }, [identity, attempt, scope, visible]);
+
+  const linkedLocator = linkedFile?.locator;
 
   // An ID-only caller may need metadata to describe a remote file. This
   // record lookup does not open the payload.
@@ -290,7 +321,16 @@ export function usePreview(
     return () => {
       generation.current += 1;
     };
-  }, [identity, workspace, resolvedId, attempt, canReadBytes, scope, visible]);
+  }, [
+    identity,
+    workspace,
+    resolvedId,
+    linkedLocator,
+    attempt,
+    canReadBytes,
+    scope,
+    visible,
+  ]);
   async function action(verb: string, run: () => Promise<void>) {
     // The same file's metadata may reload while this runs (its download finished);
     // only a new visit (stepping to a file, even back to this one) hands the viewer's
@@ -331,6 +371,7 @@ export function usePreview(
   }
   /** Reads the file again: after a transient failure, or a change elsewhere. */
   function retry() {
+    if (uri) void link.retry();
     setInfo(null);
     setPictureSize(null);
     setFailed(false);
@@ -377,6 +418,10 @@ export function usePreview(
     retryIfShown,
     renamed,
     error,
+    refreshFailure:
+      linkedFile && link.failure
+        ? { failure: link.failure, retry: link.retry }
+        : null,
     busy,
     action,
     downloadManually,

@@ -27,6 +27,11 @@ import {
   type AttachmentStack,
 } from "./attachment-list-entries";
 
+type ThumbnailStorage = (id: string) => {
+  available: boolean;
+  current: boolean;
+};
+
 type StackMembersChanged = (stack: string, members?: readonly string[]) => void;
 
 export function AttachmentListRows({
@@ -35,7 +40,7 @@ export function AttachmentListRows({
   folds,
   item,
   renderRow,
-  isThumbnailAvailable,
+  thumbnailStorage,
   onSelectStack,
   selectedStackId,
   query = "",
@@ -53,7 +58,7 @@ export function AttachmentListRows({
     homeInSet?: boolean,
     stack?: AttachmentStack,
   ) => ReactNode;
-  isThumbnailAvailable: (id: string) => boolean;
+  thumbnailStorage: ThumbnailStorage;
   onSelectStack?: (stack: AttachmentStack) => void;
   selectedStackId?: string | undefined;
   query?: string;
@@ -74,7 +79,7 @@ export function AttachmentListRows({
             onOpenChange={(open) => folds.setOpen(entry.id, open)}
             roving={item(entry.id)}
             renderRow={renderRow}
-            isThumbnailAvailable={isThumbnailAvailable}
+            thumbnailStorage={thumbnailStorage}
             onSelect={onSelectStack}
             query={query}
             openedHere={openedHere}
@@ -97,7 +102,7 @@ function AttachmentStackRow({
   onOpenChange,
   roving,
   renderRow,
-  isThumbnailAvailable,
+  thumbnailStorage,
   onSelect,
   query,
   openedHere,
@@ -115,7 +120,7 @@ function AttachmentStackRow({
     homeInSet?: boolean,
     stack?: AttachmentStack,
   ) => ReactNode;
-  isThumbnailAvailable: (id: string) => boolean;
+  thumbnailStorage: ThumbnailStorage;
   onSelect: ((stack: AttachmentStack) => void) | undefined;
   query: string;
   openedHere: ReadonlyMap<string, string> | undefined;
@@ -210,7 +215,7 @@ function AttachmentStackRow({
                 }
                 captionId={captionId}
                 query={query}
-                isThumbnailAvailable={isThumbnailAvailable}
+                thumbnailStorage={thumbnailStorage}
               />
             )}
           </button>
@@ -329,7 +334,7 @@ function CollapsedStack({
   reference,
   captionId,
   query,
-  isThumbnailAvailable,
+  thumbnailStorage,
 }: {
   stack: AttachmentStack;
   count: string;
@@ -337,7 +342,7 @@ function CollapsedStack({
   reference: string;
   captionId: string;
   query: string;
-  isThumbnailAvailable: (id: string) => boolean;
+  thumbnailStorage: ThumbnailStorage;
 }) {
   const { source } = stack;
   let newest = stack.compact?.newest ?? null;
@@ -362,7 +367,7 @@ function CollapsedStack({
             key={attachment.id}
             file={attachment}
             size="stack"
-            available={isThumbnailAvailable(attachment.id)}
+            {...thumbnailStorage(attachment.id)}
           />
         ))}
       </span>

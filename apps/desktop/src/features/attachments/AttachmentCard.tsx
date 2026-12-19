@@ -72,6 +72,7 @@ export function AttachmentCard({
   meta,
   storage,
   storageKnown = true,
+  storageCurrent = true,
   showTextExcerpt = false,
   onOpen,
   action,
@@ -90,6 +91,7 @@ export function AttachmentCard({
    * storage is not taken for a lost or undrawable one.
    */
   storageKnown?: boolean;
+  storageCurrent?: boolean;
   showTextExcerpt?: boolean;
   onOpen: MouseEventHandler<HTMLButtonElement>;
   action?: ReactNode;
@@ -102,8 +104,9 @@ export function AttachmentCard({
     file,
     near && here,
     showTextExcerpt ? "all-with-text" : "all",
+    storageCurrent,
   );
-  const missing = useMissing(file, near && here);
+  const missing = useMissing(file, near && here && storageCurrent);
   const drive = useDriveType(file, near);
   const [broken, setBroken] = useState<string | null>(null);
   const named = label && label !== file.display_name ? label : undefined;

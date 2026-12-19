@@ -70,6 +70,9 @@ export function AttachmentCardLink({
         Boolean(kept) ||
         (availability.knownFor(file.id) && !availability.omittedFor(file.id))
       }
+      storageCurrent={
+        resolved.current && (Boolean(kept) || availability.currentFor(file.id))
+      }
       showTextExcerpt={Boolean(openInPane)}
       onOpen={open}
     />

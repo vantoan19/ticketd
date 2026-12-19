@@ -157,7 +157,7 @@ test("all 50 picture rows recover after the media protocol is busy", async () =>
   }
 });
 
-test("pictures wait for the viewport and update when a visible file finishes downloading", async () => {
+function watchViewport() {
   const near = new Map<string, () => void>();
   vi.stubGlobal(
     "IntersectionObserver",
@@ -177,6 +177,11 @@ test("pictures wait for the viewport and update when a visible file finishes dow
     },
   );
 
+  return near;
+}
+
+test("pictures wait for the viewport and update when a visible file finishes downloading", async () => {
+  const near = watchViewport();
   let downloaded = false;
   library(
     [
@@ -226,6 +231,66 @@ test("pictures wait for the viewport and update when a visible file finishes dow
   });
   fireEvent.load(next);
   expect(next.hidden).toBe(false);
+});
+
+test("a failed Files storage check keeps the visible thumbnail and leaves a newly visible row unread", async () => {
+  const near = watchViewport();
+  const files = [
+    screenshot("shown", "Visible screenshot"),
+    screenshot("later", "New screenshot"),
+  ];
+  let available = true;
+  library(files, {
+    availability: () => {
+      if (!available) throw new Error("Storage lookup unavailable");
+      return files.map(({ id }) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
+    },
+  });
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  const first = await screen.findByRole("button", {
+    name: "Visible screenshot",
+  });
+  const next = screen.getByRole("button", { name: "New screenshot" });
+  act(() => near.get("Visible screenshot")?.());
+  const rendered = await within(first).findByRole("presentation", {
+    hidden: true,
+  });
+  fireEvent.load(rendered);
+
+  available = false;
+  await act(async () => signal.change());
+  await waitFor(() =>
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(
+          ([command]) => command === "attachment_availability",
+        ),
+    ).toHaveLength(2),
+  );
+  await act(async () => near.get("New screenshot")?.());
+  expect(first.querySelector("img")).toBe(rendered);
+  expect(rendered.hidden).toBe(false);
+  expect(next.querySelector("img")).toBeNull();
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "attachment_preview"),
+  ).toEqual([
+    [
+      "attachment_preview",
+      { workspace: "workspace", id: "shown", staticOnly: true },
+    ],
+  ]);
 });
 
 test("oversized and unreadable pictures keep their family glyph", async () => {

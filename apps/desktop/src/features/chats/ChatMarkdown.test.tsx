@@ -978,3 +978,49 @@ test("a single linked Workspace image stays a label until storage confirms its b
   expect(screen.getByText("Screenshot")).toBeTruthy();
   expect(inspect).toHaveBeenCalledTimes(1);
 });
+
+test("a stale storage answer keeps a rendered Chat thumbnail but doesn't start another", async () => {
+  const signal = fakeChangeSignal();
+  vi.spyOn(attachments, "resolve").mockResolvedValue(workspaceShot);
+  vi.spyOn(attachments, "workspaceId").mockResolvedValue("ws");
+  vi.spyOn(attachments, "mediaUrl").mockReturnValue("/shot.png");
+  const preview = vi
+    .spyOn(attachments, "preview")
+    .mockResolvedValue(workspaceShotPreview);
+  const availability = vi
+    .spyOn(syncReview, "availability")
+    .mockResolvedValue([
+      { id: workspaceShot.id, state: "downloaded", progress: null },
+    ]);
+  const proof = (label: string) => (
+    <ChatMarkdown
+      chatId="c1"
+      folder="/work/project"
+      source={`![${label}](ticketd://attachment/ws/shot)\n\n[Audit](docs/audit.pdf)`}
+      onOpen={vi.fn()}
+    />
+  );
+  const view = (later: boolean) => (
+    <TestReads signal={signal}>
+      {proof("First shot")}
+      {later && proof("Second shot")}
+    </TestReads>
+  );
+  const { rerender } = render(view(false));
+  const first = await screen.findByRole("button", { name: "Open First shot" });
+  await waitFor(() => expect(first.querySelector("img")).toBeTruthy());
+  const shown = first.querySelector("img")!;
+  fireEvent.load(shown);
+  expect(shown.hidden).toBe(false);
+  expect(preview).toHaveBeenCalledTimes(1);
+
+  availability.mockRejectedValue(new Error("Storage check unavailable"));
+  await act(async () => signal.change());
+  await waitFor(() => expect(availability).toHaveBeenCalledTimes(2));
+  rerender(view(true));
+  const second = screen.getByRole("button", { name: "Open Second shot" });
+  await act(async () => {});
+  expect(first.querySelector("img")).toBe(shown);
+  expect(second.querySelector("img")).toBeNull();
+  expect(preview).toHaveBeenCalledTimes(1);
+});

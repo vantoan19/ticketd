@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useVisible } from "@/lib/workspace-reads";
+import { useWorkspaceScope } from "@/lib/workspace-change";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import { prepareReport } from "./html-report";
 import { fileType, purged } from "./file-words";
@@ -178,6 +179,7 @@ function loadPicture(
           if (!active) return;
           const info = await readCardPreview(workspace, id, locator);
           if (
+            info.attachment.locator !== locator ||
             info.status !== "available" ||
             !info.media_type?.startsWith("image/")
           )
@@ -241,12 +243,14 @@ function loadPicture(
 
 /**
  * The still for a card or thumbnail, asked for only when it is near the
- * viewport and the file is here. Leave the family tile on a permanent failure.
+ * viewport and the file is here. During a storage recheck, retain the existing
+ * still and wait for confirmation before asking for bytes again.
  */
 export function useStill(
   file: Attachment | undefined,
   wanted: boolean,
   formats: "all" | "all-with-text" | "picture" | "picture-or-pdf" = "all",
+  current = true,
 ): Still | null {
   const candidate = file ? stillKind(file) : null;
   const canReadExcerpt =
@@ -269,19 +273,22 @@ export function useStill(
       : null) ?? (canReadExcerpt ? "text" : null);
   const id = wanted && kind ? file?.id : null;
   const locator = file?.locator ?? "";
+  const scope = useWorkspaceScope();
   const [still, setStill] = useState<Still | null>(null);
-  const [request, setRequest] = useState({ id, kind, locator });
+  const [request, setRequest] = useState({ scope, id, kind, locator });
   if (
+    request.scope !== scope ||
     request.id !== id ||
     request.kind !== kind ||
     request.locator !== locator
   ) {
-    setRequest({ id, kind, locator });
+    setRequest({ scope, id, kind, locator });
     setStill(null);
   }
   const visible = useVisible();
+  const painted = still?.kind === "image" ? still.loaded : Boolean(still);
   useEffect(() => {
-    if (!visible || !id || !kind) return;
+    if (!visible || !current || !id || !kind || painted) return;
     if (kind === "image") return loadPicture(id, locator, setStill);
 
     const controller = new AbortController();
@@ -315,7 +322,7 @@ export function useStill(
     return () => {
       controller.abort();
     };
-  }, [id, kind, locator, visible]);
+  }, [scope, id, kind, locator, visible, current, painted]);
   return still;
 }
 
@@ -324,8 +331,9 @@ export function useNearStill(
   file: Attachment | undefined,
   available: boolean,
   formats: "picture" | "picture-or-pdf",
+  current = true,
 ) {
   const [ref, near] = useNearViewport<HTMLSpanElement>();
-  const still = useStill(file, near && available, formats);
+  const still = useStill(file, near && available, formats, current);
   return { ref, still };
 }

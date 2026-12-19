@@ -1,11 +1,16 @@
 import { useContext, useEffect, useState } from "react";
 import { ImageIcon } from "lucide-react";
+import { FailureCaption } from "@/components/ui/failure-alert";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import type { ReferenceReplacement } from "@/features/attachments/AttachmentPreview";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
 import { attachments } from "@/lib/api/attachments";
-import { useWorkspaceScope } from "@/lib/workspace-change";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { useWorkspaceChange, useWorkspaceScope } from "@/lib/workspace-change";
 import { useAvailability } from "@/features/sync-review/availability";
 import { attachmentLinkRead, useRead, useVisible } from "@/lib/workspace-reads";
 
@@ -15,6 +20,7 @@ const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
 function useInlineImage(uri: string) {
   const scope = useWorkspaceScope();
+  const change = useWorkspaceChange();
   const visible = useVisible();
   const link = useRead(attachmentLinkRead, uri);
   const file = link.value;
@@ -22,6 +28,7 @@ function useInlineImage(uri: string) {
   const candidate =
     file?.kind === "local_snapshot" &&
     !file.quarantined &&
+    (!file.purge_state || file.purge_state === "retained") &&
     file.size_bytes !== null &&
     file.size_bytes <= INLINE_LIMIT &&
     IMAGE_FILE.test(file.original_filename)
@@ -41,51 +48,87 @@ function useInlineImage(uri: string) {
       (availability.currentFor(candidate.id) &&
         availability.hereFor(candidate.id))),
   );
-  const [image, setImage] = useState<{
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{
     scope: symbol;
+    key: string;
     uri: string;
-    url: string;
+    change: number;
+    attempt: number;
+    url?: string;
+    failure?: FailureDescription;
   }>();
+  const key = JSON.stringify([uri, target, locator]);
+  const selected =
+    result?.scope === scope && result.key === key ? result : undefined;
+  const answered = selected?.change === change && selected.attempt === attempt;
   useEffect(() => {
-    if (!visible || !eligible || !target || !workspace) return;
+    if (!visible || !eligible || !target || !workspace || answered) return;
     let active = true;
     void attachments.preview(workspace, target).then(
       (info) => {
         if (!active) return;
-        setImage(
+        const identity = { scope, key, uri, change, attempt };
+        if (
           info.attachment.locator === locator &&
-            info.status === "available" &&
-            info.media_type?.startsWith("image/")
-            ? {
-                scope,
-                uri,
-                url: attachments.mediaUrl(
-                  workspace,
-                  target,
-                  info.attachment.locator,
-                ),
-              }
-            : undefined,
-        );
+          info.status === "available" &&
+          info.media_type?.startsWith("image/")
+        ) {
+          setResult({
+            ...identity,
+            url: attachments.mediaUrl(workspace, target, locator),
+          });
+        } else setResult(identity);
       },
-      () => {
-        if (active) setImage(undefined);
+      (reason: unknown) => {
+        if (!active) return;
+        setResult((last) => ({
+          ...(last?.scope === scope && last.key === key ? last : {}),
+          scope,
+          key,
+          uri,
+          change,
+          attempt,
+          failure: describeFailure(reason, "load the image"),
+        }));
       },
     );
     return () => {
       active = false;
     };
-  }, [visible, eligible, target, workspace, scope, uri, locator]);
+  }, [
+    visible,
+    eligible,
+    target,
+    workspace,
+    scope,
+    locator,
+    key,
+    uri,
+    change,
+    attempt,
+    answered,
+  ]);
 
-  return candidate &&
-    !link.failure &&
-    (kept ||
-      (!availability.failureFor(candidate.id) &&
-        availability.hereFor(candidate.id))) &&
-    image?.scope === scope &&
-    image.uri === uri
-    ? image.url
-    : null;
+  const storageFailure =
+    candidate && !kept ? availability.failureFor(candidate.id) : undefined;
+  const here = candidate && (kept || availability.hereFor(candidate.id));
+  return {
+    url: here ? selected?.url : undefined,
+    replacing: Boolean(
+      here &&
+      !selected &&
+      result?.scope === scope &&
+      result.uri === uri &&
+      result.url,
+    ),
+    failure: link.failure ?? storageFailure ?? selected?.failure,
+    retry: link.failure
+      ? link.retry
+      : storageFailure && candidate
+        ? () => availability.retryFor(candidate.id)
+        : () => setAttempt((count) => count + 1),
+  };
 }
 
 /**
@@ -103,30 +146,43 @@ export function AttachmentImage({
   alt: string;
   onReplace?: ReferenceReplacement | undefined;
 }) {
-  const url = useInlineImage(uri);
+  const { url, replacing, failure, retry } = useInlineImage(uri);
   const openInPane = useContext(AttachmentOpenInPane);
   const [failed, setFailed] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const label = alt || "Attachment";
-  if (!url || failed === url)
-    return (
-      <AttachmentLink uri={uri} onReplace={onReplace}>
-        {label}
-      </AttachmentLink>
-    );
+  const picture = url && failed !== url;
   return (
     <>
-      <button
-        type="button"
-        className="markdown-image"
-        aria-label={`Open ${label}`}
-        onClick={(event) => {
-          if (openInPane) openInPane(uri, label, event.currentTarget);
-          else setOpen(true);
-        }}
-      >
-        <img src={url} alt={alt} onError={() => setFailed(url)} />
-      </button>
+      {!picture && !replacing ? (
+        <AttachmentLink uri={uri} onReplace={onReplace}>
+          {label}
+        </AttachmentLink>
+      ) : (
+        <button
+          type="button"
+          className="markdown-image"
+          aria-label={`Open ${label}`}
+          onClick={(event) => {
+            if (openInPane) openInPane(uri, label, event.currentTarget);
+            else setOpen(true);
+          }}
+        >
+          {picture ? (
+            <img src={url} alt={alt} onError={() => setFailed(url)} />
+          ) : (
+            label
+          )}
+        </button>
+      )}
+      {failure && (
+        <FailureCaption
+          as="span"
+          failure={failure}
+          onRetry={retry}
+          showSentence
+        />
+      )}
       {open && (
         <PlacePreview
           uri={uri}

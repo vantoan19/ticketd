@@ -49,10 +49,12 @@ export function AttachmentThumbnail({
   file,
   size = "icon",
   available = true,
+  current = true,
 }: {
   file: Attachment;
   size?: ThumbnailSize;
   available?: boolean;
+  current?: boolean;
 }) {
   const thumbnail = useNearStill(
     file,
@@ -63,6 +65,7 @@ export function AttachmentThumbnail({
       size === "contact"
       ? "picture-or-pdf"
       : "picture",
+    current,
   );
   return (
     <AttachmentThumbnailFrame

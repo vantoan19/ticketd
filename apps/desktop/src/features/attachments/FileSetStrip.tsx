@@ -38,6 +38,7 @@ export function FileSetStrip({
                   file={file}
                   size="strip"
                   available={availability.hereFor(file.id)}
+                  current={availability.currentFor(file.id)}
                 />
               </Button>
             </Tooltip>

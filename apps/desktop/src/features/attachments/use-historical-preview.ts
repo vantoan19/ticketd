@@ -1,13 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  attachments,
-  type AttachmentRevision,
-  type PreviewInfo,
-} from "@/lib/api/attachments";
+import { attachments, type AttachmentRevision } from "@/lib/api/attachments";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { syncApi } from "@/lib/sync-api";
 import { useWorkspaceScope } from "@/lib/workspace-change";
-import { useVisible } from "@/lib/workspace-reads/visibility-context";
+import { skip, useRead, useVisible, useWrote } from "@/lib/workspace-reads";
+import { attachmentVersionPreviewRead } from "./file-reads";
 import type { Preview } from "./use-attachment-preview";
 
 export function useHistoricalPreview(
@@ -19,85 +16,72 @@ export function useHistoricalPreview(
   const visible = useVisible() && active;
   const id = preview.file?.id;
   const workspace = preview.workspace;
-  const [retry, setRetry] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   const [mediaError, setMediaError] = useState<{
     scope: symbol;
     key: string;
   }>();
   const autoFetched = useRef(new Set<string>());
   const [fetching, setFetching] = useState<{ scope: symbol; target: string }>();
-  const [loaded, setLoaded] = useState<{
+  const [downloadError, setDownloadError] = useState<{
     scope: symbol;
     target: string;
-    retry: number;
-    info?: PreviewInfo;
-    failure?: ReturnType<typeof describeFailure>;
+    failure: ReturnType<typeof describeFailure>;
   }>();
   const revision = selection?.id;
   const pinned = revision !== undefined && revision === preview.pinned?.id;
   const target = id && revision ? `${id}~${revision}` : undefined;
-  const selected =
-    loaded?.scope === scope &&
-    loaded.target === target &&
-    loaded.retry === retry
-      ? loaded
-      : undefined;
+  const read = useRead(
+    attachmentVersionPreviewRead,
+    target && workspace ? { workspace, target } : skip,
+    { active },
+  );
+  const wrote = useWrote();
+  const info = read.value;
+  const missing = info?.status === "missing" || info?.status === "incomplete";
+  const canDownload = visible && read.current && missing && pinned;
   useLayoutEffect(() => {
     autoFetched.current.clear();
   }, [scope]);
   useEffect(() => {
-    if (!visible || !workspace || !id || !revision || !target) return;
-    let ignore = false;
+    if (
+      !canDownload ||
+      !id ||
+      !revision ||
+      !target ||
+      autoFetched.current.has(target)
+    )
+      return;
+    let active = true;
+    setFetching({ scope, target });
     void (async () => {
-      const info = await attachments.preview(workspace, target);
-      if (ignore) return;
-      setLoaded({ scope, target, retry, info });
-      if (
-        !pinned ||
-        (info.status !== "missing" && info.status !== "incomplete") ||
-        autoFetched.current.has(target)
-      )
-        return;
-      setFetching({ scope, target });
-      try {
-        const settings = await syncApi.settings();
-        if (ignore) return;
-        autoFetched.current.add(target);
-        if (settings.attachment_download !== "on_open") return;
-        await attachments.downloadRevision(id, revision);
-        const downloaded = await attachments.preview(workspace, target);
-        if (!ignore) setLoaded({ scope, target, retry, info: downloaded });
-      } catch (error: unknown) {
-        if (!ignore)
-          setLoaded({
+      const settings = await syncApi.settings();
+      if (!active) return;
+      autoFetched.current.add(target);
+      if (settings.attachment_download !== "on_open") return;
+      await attachments.downloadRevision(id, revision);
+      await wrote();
+    })()
+      .catch((reason: unknown) => {
+        if (active)
+          setDownloadError({
             scope,
             target,
-            retry,
-            info,
-            failure: describeFailure(error, "download this version"),
+            failure: describeFailure(reason, "download this version"),
           });
-      } finally {
-        if (!ignore) setFetching(undefined);
-      }
-    })().catch((error: unknown) => {
-      if (!ignore)
-        setLoaded({
-          scope,
-          target,
-          retry,
-          failure: describeFailure(error, "read this version"),
-        });
-    });
+      })
+      .finally(() => {
+        if (active) setFetching(undefined);
+      });
     return () => {
-      ignore = true;
+      active = false;
       setFetching((current) =>
         current?.scope === scope && current.target === target
           ? undefined
           : current,
       );
     };
-  }, [workspace, id, revision, target, retry, pinned, scope, visible]);
-  const info = selected?.info;
+  }, [canDownload, id, revision, target, scope, wrote]);
   const snapshot = info?.attachment ?? preview.file;
   const filename = selection?.filename;
   const file = useMemo(
@@ -107,23 +91,35 @@ export function useHistoricalPreview(
         : null,
     [snapshot, target, filename],
   );
-  const reload = () => setRetry((count) => count + 1);
+  function reload() {
+    setAttempt((count) => count + 1);
+    void read.retry();
+  }
   const downloadVersion =
     id && revision
       ? () =>
           preview.action("download this version", async () => {
+            setDownloadError(undefined);
             await attachments.downloadRevision(id, revision);
-            reload();
+            await wrote();
           })
       : undefined;
   if (!file) return { ...preview, downloadVersion };
-  const mediaKey = `${target}/${retry}`;
+  const mediaKey = `${target}/${info?.attachment.locator ?? ""}/${attempt}`;
+  const actionFailure =
+    downloadError?.scope === scope && downloadError.target === target && missing
+      ? downloadError.failure
+      : preview.error;
   return {
     ...preview,
     downloadVersion,
     file,
     info: info ?? null,
-    error: selected?.failure ?? preview.error,
+    error: (info ? null : read.failure) ?? actionFailure,
+    refreshFailure:
+      info && read.failure
+        ? { failure: read.failure, retry: read.retry }
+        : null,
     availabilityKnown: true,
     availabilityOmitted: false,
     availabilityFailure: undefined,
@@ -131,13 +127,11 @@ export function useHistoricalPreview(
     setPictureSize: () => {},
     retry: reload,
     mediaFailed: () => setMediaError({ scope, key: mediaKey }),
-    attempt: retry,
-    failed:
-      Boolean(selected?.failure) ||
-      (mediaError?.scope === scope && mediaError.key === mediaKey),
+    attempt,
+    failed: mediaError?.scope === scope && mediaError.key === mediaKey,
     busy:
       preview.busy || (fetching?.scope === scope && fetching.target === target),
-    missing: info?.status === "missing" || info?.status === "incomplete",
+    missing,
     awaited: false,
     stored: undefined,
     link:

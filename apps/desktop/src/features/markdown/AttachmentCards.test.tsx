@@ -84,17 +84,21 @@ test("a link alone on its line becomes a card; one in a sentence stays a link wi
   );
 });
 
-test("a card opens the shared viewer on its exact reference", async () => {
-  bridge();
+test("a card opens its exact reference without resolving the same File again", async () => {
+  walkBridge();
   render(
     <MarkdownDocument source={`[Run log](${uri("log-1")})`} attachmentCards />,
   );
   await screen.findByText("Log · 2.4 MB");
   fireEvent.click(screen.getByRole("button", { name: "Run log" }));
-  await screen.findByRole("dialog");
-  expect(invoke).toHaveBeenCalledWith("resolve_attachment_uri", {
-    uri: uri("log-1"),
-  });
+  expect(
+    await screen.findByRole("dialog", { name: log.display_name }),
+  ).toBeTruthy();
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "resolve_attachment_uri"),
+  ).toEqual([["resolve_attachment_uri", { uri: uri("log-1") }]]);
 });
 
 test("a kept link shows its label and opens the pinned byte target", async () => {
@@ -229,17 +233,71 @@ test("mounted Markdown refreshes current files and keeps the pinned report and i
     expect(still(pinnedCard)).toContain("kept report");
   });
 
+  const opener = screen.getByRole("button", { name: "Open Retry banner" });
+  opener.focus();
   generation = "second";
   act(() => signal.change());
 
   await vi.waitFor(() => {
     expect(still(currentCard)).toContain("second report");
-    expect(inlineImage.getAttribute("src")).toContain(
-      `?payload=${replacement}`,
-    );
+    expect(
+      screen.getByRole("img", { name: "Retry banner" }).getAttribute("src"),
+    ).toContain(`?payload=${replacement}`);
   });
   expect(still(pinnedCard)).toContain("kept report");
+  expect(document.activeElement).toBe(opener);
   expect(within(pinnedCard).getByText("Review round 2")).toBeTruthy();
+});
+
+test("an inline image keeps its last readable payload when the link refresh fails", async () => {
+  const image = {
+    ...log,
+    id: "image-1",
+    original_filename: "report.png",
+    locator: "image-1/bytes/report.png",
+  };
+  const signal = fakeChangeSignal();
+  let linkUnavailable = false;
+  const bridge = vi.mocked(invoke);
+  bridge.mockImplementation(async (command) => {
+    if (command === "resolve_attachment_uri") {
+      if (linkUnavailable) throw new Error("Private native detail");
+      return image;
+    }
+    if (command === "attachment_availability")
+      return [{ id: image.id, state: "downloaded", progress: null }];
+    if (command === "attachment_preview")
+      return {
+        attachment: image,
+        status: "available",
+        media_type: "image/png",
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return null;
+  });
+  render(
+    <TestReads signal={signal}>
+      <MarkdownDocument source={`![Report](${uri(image.id)})`} />
+    </TestReads>,
+  );
+  const shown = await screen.findByRole("img", { name: "Report" });
+
+  linkUnavailable = true;
+  await act(async () => signal.change());
+  expect(screen.getByRole("img", { name: "Report" })).toBe(shown);
+  const failure = await screen.findByRole("alert");
+  expect(failure.textContent).toContain("Couldn't find the linked file");
+  expect(screen.queryByText("Private native detail")).toBeNull();
+  expect(
+    bridge.mock.calls.filter(([command]) => command === "attachment_preview"),
+  ).toHaveLength(1);
+
+  linkUnavailable = false;
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await vi.waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByRole("img", { name: "Report" })).toBe(shown);
 });
 
 test("without cards, a lone link stays an ordinary link and resolves nothing", () => {

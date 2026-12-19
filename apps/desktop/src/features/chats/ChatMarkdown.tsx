@@ -219,6 +219,7 @@ function AttachedProofCard({
   label,
   image = false,
   onOpen,
+  linkCurrent,
   linkFailure,
   onRetryLink,
 }: {
@@ -227,6 +228,7 @@ function AttachedProofCard({
   label: string | undefined;
   image?: boolean;
   onOpen: OpenChatFile;
+  linkCurrent: boolean;
   linkFailure: FailureDescription | undefined;
   onRetryLink: () => void;
 }) {
@@ -241,6 +243,7 @@ function AttachedProofCard({
       : (attachment ?? undefined),
     here,
     "picture-or-pdf",
+    linkCurrent && (!currentLocal || availability.currentFor(attachment.id)),
   );
   const title =
     label ||
@@ -454,6 +457,7 @@ function ChatMarkdownProofGroup({
                     key={`${item.src}-${index}`}
                     uri={item.src}
                     attachment={resolved.value(item.src)}
+                    linkCurrent={resolved.current(item.src)}
                     linkFailure={resolved.failure(item.src)}
                     onRetryLink={() => void resolved.retry(item.src)}
                     label={item.alt || undefined}
@@ -512,6 +516,7 @@ function ChatMarkdownProofGroup({
                 key={`${item.uri}-${index}`}
                 uri={item.uri}
                 attachment={resolved.value(item.uri)}
+                linkCurrent={resolved.current(item.uri)}
                 linkFailure={resolved.failure(item.uri)}
                 onRetryLink={() => void resolved.retry(item.uri)}
                 label={item.label}

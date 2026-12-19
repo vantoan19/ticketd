@@ -733,7 +733,10 @@ function Library({
     availabilityIds = localAttachmentIds(visibleFiles);
   }
   const availability = useAvailability(availabilityIds, listShown);
-  const isThumbnailAvailable = availability.hereFor;
+  const thumbnailStorage = (id: string) => ({
+    available: availability.hereFor(id),
+    current: availability.currentFor(id),
+  });
   const visibleIds = tagSections
     ? tagSections.groups.flatMap(({ key, items }) => [
         `group:${key}`,
@@ -1033,6 +1036,7 @@ function Library({
         availabilityKnown={
           availability.knownFor(file.id) && !availability.omittedFor(file.id)
         }
+        availabilityCurrent={availability.currentFor(file.id)}
         open={selected?.id === file.id}
         roving={roving.item(occurrenceId ?? file.id)}
         onOpen={() => selectFile(file, false, from)}
@@ -1109,7 +1113,7 @@ function Library({
               label={label}
               item={roving.item}
               renderRow={renderRow}
-              isThumbnailAvailable={isThumbnailAvailable}
+              thumbnailStorage={thumbnailStorage}
               onSelectStack={selectStack}
               selectedStackId={sheet?.stackId}
               openedHere={openedHere}
@@ -1141,7 +1145,7 @@ function Library({
                 label={label}
                 item={roving.item}
                 renderRow={renderRow}
-                isThumbnailAvailable={isThumbnailAvailable}
+                thumbnailStorage={thumbnailStorage}
                 onSelectStack={selectStack}
                 selectedStackId={sheet?.stackId}
               />
@@ -1206,7 +1210,7 @@ function Library({
                   label="Name matches"
                   item={roving.item}
                   renderRow={renderRow}
-                  isThumbnailAvailable={isThumbnailAvailable}
+                  thumbnailStorage={thumbnailStorage}
                 />
               </section>
             )}
@@ -1230,7 +1234,7 @@ function Library({
                       stack ?? flattenedSearchStacks.get(row.attachment.id),
                     )
                   }
-                  isThumbnailAvailable={isThumbnailAvailable}
+                  thumbnailStorage={thumbnailStorage}
                   onSelectStack={selectStack}
                   selectedStackId={sheet?.stackId}
                   query={query}

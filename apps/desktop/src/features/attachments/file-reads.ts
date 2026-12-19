@@ -16,6 +16,13 @@ import {
 } from "@/lib/workspace-reads";
 import { ATTACHMENT_PAGE } from "./use-attachment-search";
 
+export const attachmentVersionPreviewRead = read({
+  key: "file-version-preview",
+  call: ({ workspace, target }: { workspace: string; target: string }) =>
+    attachments.preview(workspace, target),
+  failure: "read this version",
+});
+
 const currentWork = read({
   key: "files-current-work",
   call: ({

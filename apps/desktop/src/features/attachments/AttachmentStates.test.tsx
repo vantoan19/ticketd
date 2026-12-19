@@ -2,6 +2,7 @@
 import { IDBFactory } from "fake-indexeddb";
 import { renderWithReads as render } from "@/test/render-with-reads";
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -13,6 +14,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { Visibility } from "@/lib/workspace-reads";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -733,4 +736,64 @@ test("a missing kept version can be downloaded when current storage cannot be ch
   expect(bridge.mock.calls.map(([command]) => command)).not.toContain(
     "download_attachment",
   );
+});
+
+test("a kept version waits for Retry or a Workspace change and keeps readable content during a failed refresh", async () => {
+  const revision = {
+    id: "kept",
+    filename: "kept.txt",
+    size_bytes: 17,
+    first_saved_at: null,
+    saved_at: null,
+    author: null,
+    label: "Reviewed",
+    current: false,
+  };
+  const signal = fakeChangeSignal();
+  let readable = false;
+  let attempts = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "resolve_attachment_uri")
+      return { ...notes, kept_version: revision };
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview") {
+      attempts += 1;
+      if (!readable) throw new Error("The read did not finish.");
+      return preview("unsupported", {
+        text_excerpt: { text: "Kept notes", truncated: false },
+      });
+    }
+    return null;
+  });
+  const view = (shown: boolean) => (
+    <TestReads signal={signal}>
+      <Visibility hidden={!shown}>
+        <AttachmentPreview
+          target={{ uri: "ticketd://attachment/workspace/notes~kept" }}
+          onClose={() => {}}
+        />
+      </Visibility>
+    </TestReads>
+  );
+  const { rerender } = render(view(true));
+  await screen.findByRole("button", { name: "Retry" });
+  expect(attempts).toBe(1);
+
+  rerender(view(false));
+  await act(async () => {});
+  rerender(view(true));
+  await act(async () => {});
+  expect(attempts).toBe(1);
+
+  readable = true;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Kept notes")).toBeTruthy();
+  expect(attempts).toBe(2);
+
+  readable = false;
+  await act(async () => signal.change());
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.getByText("Kept notes")).toBeTruthy();
+  expect(attempts).toBe(3);
 });

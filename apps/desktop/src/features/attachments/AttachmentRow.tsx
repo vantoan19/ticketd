@@ -55,6 +55,7 @@ export function AttachmentRow({
   homeInSet,
   availability,
   availabilityKnown,
+  availabilityCurrent = true,
   open,
   roving,
   onOpen,
@@ -75,6 +76,7 @@ export function AttachmentRow({
   availability: Availability | undefined;
   /** Until the desktop's copies are known, a file in the sync storage is not called missing. */
   availabilityKnown: boolean;
+  availabilityCurrent?: boolean;
   open: boolean;
   roving: GroupedListItemProps;
   onOpen: () => void;
@@ -117,6 +119,7 @@ export function AttachmentRow({
     file,
     availabilityKnown && !notDownloaded && !downloading,
     "picture-or-pdf",
+    availabilityCurrent,
   );
   const pages =
     ("pdf_pages" in row ? row.pdf_pages : null) ??

@@ -303,6 +303,7 @@ export function FailureState({
  * text. Nothing else in the row turns red.
  */
 export function FailureCaption({
+  as: Container = "div",
   failure,
   onRetry,
   label = "Not saved",
@@ -312,6 +313,7 @@ export function FailureCaption({
   detailsIconOnly = false,
   showSentence = false,
 }: {
+  as?: "div" | "span";
   detailsIconOnly?: boolean;
   showSentence?: boolean;
   detailsVariant?: "inline" | "popover";
@@ -322,7 +324,7 @@ export function FailureCaption({
   className?: string;
 }) {
   return (
-    <div
+    <Container
       role="alert"
       data-slot="failure-caption"
       className={cn("ui-failure-inline", className)}
@@ -357,9 +359,9 @@ export function FailureCaption({
       <FailureDetails
         small
         iconOnly={detailsIconOnly}
-        variant={detailsVariant}
+        variant={Container === "span" ? "popover" : detailsVariant}
         details={`${failure.sentence}\n\n${failure.details}`}
       />
-    </div>
+    </Container>
   );
 }

@@ -264,6 +264,7 @@ function ContactSheetTiles({
               <ContactSheetTile
                 row={row}
                 available={availability.hereFor(row.attachment.id)}
+                current={availability.currentFor(row.attachment.id)}
                 onSelect={onSelect}
               />
             </li>
@@ -277,15 +278,17 @@ function ContactSheetTiles({
 function ContactSheetTile({
   row,
   available,
+  current,
   onSelect,
 }: {
   row: AttachmentBrowseRow;
   available: boolean;
+  current: boolean;
   onSelect: (file: Attachment) => void;
 }) {
   const { attachment: file, family } = row;
   const captionId = useId();
-  const thumbnail = useNearStill(file, available, "picture-or-pdf");
+  const thumbnail = useNearStill(file, available, "picture-or-pdf", current);
   const pages =
     row.pdf_pages ??
     (thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null);

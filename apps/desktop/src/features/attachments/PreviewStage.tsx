@@ -577,6 +577,13 @@ export function PreviewStage({
       data-text={textShown ? "" : undefined}
     >
       {notice}
+      {preview.refreshFailure && (
+        <FailureAlert
+          size="compact"
+          failure={preview.refreshFailure.failure}
+          onRetry={preview.refreshFailure.retry}
+        />
+      )}
       {preview.availabilityKnown && preview.availabilityFailure && (
         <FailureAlert
           size="compact"
