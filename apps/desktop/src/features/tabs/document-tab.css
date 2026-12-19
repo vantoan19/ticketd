@@ -202,7 +202,8 @@
   gap: 3px;
 }
 
-.document-compact-toolbar [data-slot="button"] {
+/* `.ui-button` too: the Link button is a popover trigger, so its data-slot differs. */
+.document-compact-toolbar :is([data-slot="button"], .ui-button) {
   width: var(--header-control-height);
   height: var(--header-control-height);
   padding: 0;
@@ -250,7 +251,9 @@
   margin-block-end: -2px;
 }
 .document-workspace[data-compact] .document-title [data-slot="input"],
-.document-workspace[data-compact] .document-title [data-slot="textarea"] {
+.document-workspace[data-compact] .document-title [data-slot="textarea"],
+.document-workspace[data-compact]
+  .document-title:has([data-slot="textarea"])::after {
   height: var(--text-ticket-title-line);
   min-height: 0;
 }
