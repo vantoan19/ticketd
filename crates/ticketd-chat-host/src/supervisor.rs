@@ -1504,14 +1504,21 @@ impl Supervisor {
                 Err(error) => Err(error),
             };
             let result = snapshot.map(|mut snapshot| {
-                self.views
+                let preview_tool_ids = self
+                    .views
                     .overlay(&mut snapshot, self.journal.deferred_batches());
                 if !request.load_earlier {
                     self.restore_streaming_responses(&mut snapshot);
                 }
                 let live = self.live();
-                self.views
-                    .attach(snapshot, live, self.journal.accepted_position())
+                self.views.attach(
+                    ChatView {
+                        snapshot,
+                        live,
+                        preview_tool_ids,
+                    },
+                    self.journal.accepted_position(),
+                )
             });
             let _ = request.reply.send(result);
         }
@@ -6572,7 +6579,12 @@ mod tests {
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let (_, updates) = supervisor.attach(None, false).await.unwrap();
         drop(updates);
-        for (position, id) in [(1, "first"), (2, "second")] {
+        for (position, id, state, output) in [
+            (1, "first", ChatToolState::Completed, "saved"),
+            (2, "first", ChatToolState::Running, "partial"),
+            (3, "first", ChatToolState::Completed, "saved"),
+            (4, "second", ChatToolState::Completed, "pending"),
+        ] {
             let batch = ChatObservationBatch::new(
                 chat.id.clone(),
                 vec![ChatObservation::Tool {
@@ -6581,13 +6593,13 @@ mod tests {
                     owner: ChatOwner::Main,
                     name: id.into(),
                     input: String::new(),
-                    state: ChatToolState::Completed,
-                    output: None,
+                    state,
+                    output: Some(output.into()),
                 }],
             );
             supervisor.views.admitted(position, &batch);
         }
-        supervisor.journal.set_accepted_position(2);
+        supervisor.journal.set_accepted_position(4);
         let (_confirmation, receiver) = watch::channel(Confirmation {
             committed: 1,
             ..Confirmation::default()
@@ -6602,15 +6614,25 @@ mod tests {
                 .items
                 .iter()
                 .filter_map(|item| match item {
-                    ChatItem::Tool(tool) => Some(tool.id.clone()),
+                    ChatItem::Tool(tool) => Some((tool.id.clone(), tool.output.clone())),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
         };
         assert_eq!(snapshot.sequence, cursor);
-        assert_eq!(tools(&snapshot), ["first"]);
-        supervisor.views.overlay(&mut snapshot, std::iter::empty());
-        assert_eq!(tools(&snapshot), ["first", "second"]);
+        assert_eq!(
+            tools(&snapshot),
+            [("first".to_owned(), Some("saved".to_owned()))]
+        );
+        let preview_tool_ids = supervisor.views.overlay(&mut snapshot, std::iter::empty());
+        assert_eq!(
+            tools(&snapshot),
+            [
+                ("first".to_owned(), Some("saved".to_owned())),
+                ("second".to_owned(), Some("pending".to_owned())),
+            ]
+        );
+        assert_eq!(preview_tool_ids, HashSet::from(["second".to_owned()]));
     }
 
     #[tokio::test]
