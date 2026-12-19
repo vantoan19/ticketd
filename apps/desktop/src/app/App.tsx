@@ -2247,6 +2247,14 @@ function AppContent() {
                                               fullWidthRequest={
                                                 fullWidthTicketRequest
                                               }
+                                              wayBack={
+                                                nav.wayBack
+                                                  ? {
+                                                      name: nav.wayBack.name,
+                                                      back: nav.back,
+                                                    }
+                                                  : undefined
+                                              }
                                               projectNotice={
                                                 !scopedProject?.archived && (
                                                   <ProjectRemoteNote

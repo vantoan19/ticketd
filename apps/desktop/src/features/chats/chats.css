@@ -3012,7 +3012,7 @@ button.web-source-pill {
   position: absolute;
   top: 52px;
   right: 44px;
-  width: 310px;
+  width: 320px;
   max-width: calc(100% - 24px);
   max-height: calc(100% - 66px);
   z-index: 30;

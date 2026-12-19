@@ -331,8 +331,12 @@ export function TicketHeader({
             )}
             {selected && expanded && !peek && (
               // The place it came from, by name (P14), not a hard-coded "All tickets".
+              // Design v4 names the control "Back"; its accessible name and
+              // tooltip still say where it goes.
               <ReturnCrumb
-                origin={backTo}
+                origin="Back"
+                label={`Back to ${backTo}`}
+                separator={false}
                 onReturn={onReturn}
                 iconOnly={compact}
               />

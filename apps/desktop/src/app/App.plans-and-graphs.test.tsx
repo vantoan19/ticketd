@@ -1163,7 +1163,7 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
     await screen.findByRole("button", { name: "Open T-KQ14 as main view" }),
   ).toBeTruthy();
   // The Plan stays on Flow with the card selected while T-KQ14 opens in its Tabs panel.
-  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: /^T-KQ14 / })
@@ -1178,7 +1178,7 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   );
   const returned = screen.getByRole("button", { name: /^T-KQ14 / });
   expect(returned.getAttribute("aria-pressed")).toBe("true");
-  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
   const cardBeforeNavigation = await screen.findByRole("button", {
     name: "T-KQ15 Drop indicator",
   });
@@ -1270,7 +1270,7 @@ test("A Flow card opens beside the Flow, and the close button returns to the ful
       screen.queryByRole("button", { name: "Open T-KQ2 as main view" }),
     ).toBeNull(),
   );
-  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: "T-KQ2 Second" })
@@ -1330,8 +1330,8 @@ test("Plan List and Board ticket clicks open preview tabs in the Plan Tabs panel
   expect(
     await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
-  // Plan stays the main object (List radio remains visible, not full ticket detail heading).
-  expect(screen.getByRole("radio", { name: "List" })).toBeTruthy();
+  // Plan stays the main object (the List view menu remains visible, not full ticket detail heading).
+  expect(screen.getByRole("button", { name: "List" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
 
   // Clicking a second ticket row replaces the shared preview tab.

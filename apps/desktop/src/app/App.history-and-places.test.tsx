@@ -833,8 +833,9 @@ test("Escape closes a menu over a ticket beside the Flow first, and the ticket s
   expect(
     screen.getByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
-  // The Plan stays on Flow while the ticket tab remains open beside it.
-  expect(screen.getByRole("radio", { name: "Flow" })).toBeTruthy();
+  // The Plan stays on Flow while the ticket tab remains open beside it; with
+  // Tabs open the view switch folds into a menu showing the current view.
+  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
 });
 
 test("Back to a Documents step shows the Document that step opened", async () => {

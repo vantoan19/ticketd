@@ -607,7 +607,11 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     ).toBeTruthy();
     expect(within(detailsColumn).getByText("Recent changes")).toBeTruthy();
     expect(
-      await within(detailsColumn).findByText("Plan-only checkpoint reached"),
+      (
+        await within(detailsColumn).findAllByText(
+          "Plan-only checkpoint reached",
+        )
+      )[0],
     ).toBeTruthy();
     // ADR 0043 Zero mixing: member ticket files/titles never appear in Plan Details or Plan Files.
     expect(within(detailsColumn).queryByText("ticket-spec.md")).toBeNull();

@@ -1,4 +1,4 @@
-import { ChevronDown, List, PanelRight, X } from "lucide-react";
+import { ChevronDown, List, PanelRight } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -105,19 +105,6 @@ export function MainObjectDetailsPopover({
       data-details-popover=""
       className="main-details-popover"
     >
-      <div className="pop-heading">
-        <span>Details</span>
-        <IconButton
-          size="icon-compact"
-          label="Close Details"
-          onClick={() => {
-            onClose();
-            returnFocus.current?.focus({ preventScroll: true });
-          }}
-        >
-          <X aria-hidden="true" />
-        </IconButton>
-      </div>
       {children}
     </div>
   );
