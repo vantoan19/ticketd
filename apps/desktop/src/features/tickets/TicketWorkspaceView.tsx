@@ -683,7 +683,7 @@ export function TicketWorkspaceView({
         ? listRef.current?.querySelector<HTMLElement>(".ticket-scroll")
         : null;
     const content = rows?.querySelector<HTMLElement>(".ticket-rows");
-    let clamped = false;
+    let clampedTop: number | null = null;
     const restore = () =>
       settleScroll(
         loading || boardLoading,
@@ -691,8 +691,9 @@ export function TicketWorkspaceView({
           ? (top) => {
               rows.scrollTop = top;
               markProgrammaticScroll(rows);
-              clamped = Boolean(content) && Math.abs(rows.scrollTop - top) > 1;
-              return !clamped;
+              clampedTop =
+                content && Math.abs(rows.scrollTop - top) > 1 ? top : null;
+              return clampedTop === null;
             }
           : undefined,
       );
@@ -707,8 +708,9 @@ export function TicketWorkspaceView({
         rememberScroll(rows.scrollTop, true);
         cleanup();
       };
+      const savedTop = clampedTop;
       let observer =
-        content && clamped && typeof ResizeObserver !== "undefined"
+        content && savedTop !== null && typeof ResizeObserver !== "undefined"
           ? new ResizeObserver(() => {
               if (!observer) return;
               const nextContentHeight = content.offsetHeight;
@@ -717,10 +719,14 @@ export function TicketWorkspaceView({
               const viewportChanged = nextViewportHeight !== viewportHeight;
               contentHeight = nextContentHeight;
               viewportHeight = nextViewportHeight;
-              // Expansion can expose the saved offset. Resizing a settled viewport keeps its place.
+              const resizeAloneReachedOffset =
+                viewportChanged &&
+                !grew &&
+                rows.scrollHeight - nextViewportHeight >= savedTop - 1;
+              // A viewport-only change keeps the current position and can leave layout restoration pending.
               if (
                 content.childElementCount !== rowCount ||
-                (!grew && viewportChanged)
+                resizeAloneReachedOffset
               )
                 stopRestoring();
               else if (grew && restore() !== null) cleanup();

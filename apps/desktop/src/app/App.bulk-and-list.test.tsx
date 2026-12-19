@@ -1288,6 +1288,8 @@ test.each([
   "manual scroll",
   "keyboard selection",
   "a shorter result and viewport resize",
+  "a shorter viewport before row layout finishes",
+  "a taller viewport before row layout finishes",
 ])(
   "All tickets keeps its place after visiting a Plan with %s",
   async (delay) => {
@@ -1434,6 +1436,19 @@ test.each([
         viewportResized?.();
         expect(list().scrollTop).toBe(576);
         extraHeight = 200;
+      }
+      if (
+        delay === "a shorter viewport before row layout finishes" ||
+        delay === "a taller viewport before row layout finishes"
+      ) {
+        viewportHeight = delay.startsWith("a shorter viewport") ? 820 : 826;
+        const scroller = list();
+        // The browser clamps the current position if the viewport grows.
+        const beforeResize = scroller.scrollTop;
+        scroller.scrollTop = beforeResize;
+        viewportResized?.();
+        await flush();
+        expect(scroller.scrollTop).toBe(viewportHeight === 820 ? 576 : 574);
       }
       holdRowLayout = false;
       rowsResized?.();
