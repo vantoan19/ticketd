@@ -785,20 +785,18 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
     let (pages, session) = open()?.open_attachment_html_preview(identity, id)?;
     let session = Arc::new(session);
     let open = Arc::new(open);
-    let delivery: Option<Arc<DeliveryGuard>> = session.is_bundle().then(|| {
+    let delivery: Arc<DeliveryGuard> = {
         let session = Arc::clone(&session);
         let open = Arc::clone(&open);
-        let guard: Arc<DeliveryGuard> =
-            Arc::new(move |write| session.with_bundle_delivery(&*open()?, write));
-        guard
-    });
+        Arc::new(move |write| session.with_delivery(&*open()?, write))
+    };
     Ok((
         pages.default_entry,
         pages.pages,
         Arc::new(move |path| {
             Ok(CheckedEntry {
                 entry: session.read(&*open()?, path)?,
-                delivery: delivery.clone(),
+                delivery: Some(Arc::clone(&delivery)),
             })
         }),
     ))

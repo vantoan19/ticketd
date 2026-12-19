@@ -222,6 +222,9 @@ async fn fetch(
         .unwrap();
     let mut bytes = Vec::new();
     stream.read_to_end(&mut bytes).await.unwrap();
+    if bytes.is_empty() {
+        return (String::new(), bytes);
+    }
     let head = bytes.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
     (
         String::from_utf8(bytes[..head].to_vec()).unwrap(),
@@ -616,11 +619,22 @@ async fn a_live_zip_rejects_same_size_edits_and_workspace_switches() {
 }
 
 #[tokio::test]
-async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
+async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocation() {
     use std::sync::{Arc, Mutex};
     use tokio::sync::oneshot;
 
-    for change in ["quarantine", "quarantine and restore", "Workspace switch"] {
+    for (archive, change) in [
+        (true, "quarantine"),
+        (true, "quarantine and restore"),
+        (true, "Workspace switch"),
+        (false, "quarantine"),
+        (false, "quarantine and restore"),
+        (false, "Workspace switch"),
+        (false, "replacement"),
+        (false, "purge"),
+        (false, "close"),
+        (false, "expiry"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&db).unwrap();
@@ -628,8 +642,12 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
         let file = workspace
             .import_attachment_bytes(
                 "zip",
-                "bundle.zip",
-                &zip_with_css(b"old authorization"),
+                if archive { "bundle.zip" } else { "report.html" },
+                &if archive {
+                    zip_with_css(b"old authorization")
+                } else {
+                    FIRST.to_vec()
+                },
                 |_, _| true,
             )
             .unwrap();
@@ -637,8 +655,17 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
             // Quarantine moves the current payload. The kept payload does not
             // move, so even a change-time stamp cannot detect the lifecycle.
             let revision = &workspace.attachment_history(&file.id).unwrap()[0].id;
-            let replacement = dir.path().join("replacement.zip");
-            std::fs::write(&replacement, zip_with_css(b"new current")).unwrap();
+            let replacement = dir.path().join(if archive {
+                "replacement.zip"
+            } else {
+                "replacement.html"
+            });
+            let bytes = if archive {
+                zip_with_css(b"new current")
+            } else {
+                SECOND.to_vec()
+            };
+            std::fs::write(&replacement, bytes).unwrap();
             workspace
                 .update_attachment_content(&file.id, &replacement, None)
                 .unwrap();
@@ -681,26 +708,49 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
             )
             .await
             .unwrap();
+        let token = session.token.clone();
         let fetch_asset = tokio::spawn(async move {
-            let path = format!("/p/{}/style.css", session.token);
+            let path = if archive {
+                format!("/p/{}/style.css", session.token)
+            } else {
+                path(&session.token)
+            };
             fetch(&session, "GET", &path, "").await
         });
-        finished_read.await.unwrap();
+        tokio::time::timeout(super::REQUEST_TIMEOUT, finished_read)
+            .await
+            .unwrap_or_else(|_| panic!("{change}: checked response did not reach the hold point"))
+            .unwrap();
         if change == "Workspace switch" {
             let replaced = dir.path().join("replacement.sqlite3");
             drop(Workspace::open(&replaced).unwrap());
             *active_db.lock().unwrap() = replaced;
+        } else if change == "replacement" {
+            let replacement = dir.path().join("replacement.html");
+            std::fs::write(&replacement, SECOND).unwrap();
+            workspace
+                .update_attachment_content(&file.id, &replacement, None)
+                .unwrap();
+        } else if change == "close" {
+            host.close(&token);
+        } else if change == "expiry" {
+            tokio::time::pause();
+            tokio::time::advance(super::SESSION_IDLE_TIMEOUT).await;
+            tokio::task::yield_now().await;
         } else {
             workspace.quarantine_attachment(&file.id).unwrap();
             if change == "quarantine and restore" {
                 workspace.restore_attachment(&file.id).unwrap();
+            } else if change == "purge" {
+                workspace.purge_attachment(&file.id).unwrap();
             }
         }
         resume_delivery.send(()).unwrap();
         let (headers, payload) = fetch_asset.await.unwrap();
         assert!(
-            headers.starts_with("HTTP/1.1 404 Not Found\r\n"),
-            "{headers}"
+            headers.starts_with("HTTP/1.1 404 Not Found\r\n")
+                || (matches!(change, "close" | "expiry") && headers.is_empty()),
+            "{change}: {headers}"
         );
         assert!(payload.is_empty());
     }
