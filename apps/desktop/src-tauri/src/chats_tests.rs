@@ -9425,7 +9425,10 @@ async fn both_main_chat_composers_queue_while_a_setting_is_pending() {
     let desktop = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap();
-    let proc = std::process::Command::new(desktop.join("../../node_modules/.bin/vitest"))
+    // Run vitest's entry through node: `.bin/vitest` is a shell script, which Windows
+    // cannot execute directly.
+    let proc = std::process::Command::new("node")
+        .arg(desktop.join("../../node_modules/vitest/vitest.mjs"))
         .current_dir(desktop)
         .env("COMPOSER_IO", directory.path())
         .args([
