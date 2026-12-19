@@ -286,7 +286,7 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
     expect.anything(),
   );
   stack.focus();
-  fireEvent.click(stack);
+  await userEvent.setup().keyboard("{Enter}");
   const tiles = await screen.findByRole("list", {
     name: "Contact sheet files",
   });
@@ -309,9 +309,9 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
   fireEvent.click(screen.getByRole("button", { name: "Open ticket" }));
   expect(openTicket).toHaveBeenCalledWith("T-KQ12");
 
-  fireEvent.click(within(tiles).getByRole("button", { name: "Before dark" }));
+  fireEvent.click(within(tiles).getByRole("button", { name: "After dark" }));
   expect(
-    await screen.findByRole("heading", { name: "Before dark" }),
+    await screen.findByRole("heading", { name: "After dark" }),
   ).toBeTruthy();
   expect(stack.getAttribute("aria-expanded")).toBe("true");
   expect(
@@ -321,10 +321,10 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
   ).toHaveLength(1);
   expect(
     screen
-      .getByRole("button", { name: "Before dark" })
+      .getByRole("button", { name: "After dark" })
       .getAttribute("aria-current"),
   ).toBe("true");
-  const selected = screen.getByRole("button", { name: "Before dark" });
+  const selected = screen.getByRole("button", { name: "After dark" });
   act(() => onCommandsChange.mock.lastCall?.[0]?.back?.());
   expect(document.activeElement).toBe(selected);
 });
