@@ -705,3 +705,70 @@ async fn a_zip_read_held_before_delivery_obeys_workspace_and_file_revocation() {
         assert!(payload.is_empty());
     }
 }
+
+#[tokio::test]
+async fn a_damaged_zip_marker_store_leaves_unrelated_cleanup_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let note = workspace
+        .import_attachment_bytes("plain", "not-a-zip.txt", b"plain text", |_, _| true)
+        .unwrap();
+    let bundle = workspace
+        .import_attachment_bytes(
+            "zip",
+            "bundle.zip",
+            &zip_with_css(b"only while authorized"),
+            |_, _| true,
+        )
+        .unwrap();
+    let revision = &workspace.attachment_history(&bundle.id).unwrap()[0].id;
+    let saved_zip = format!("{}~{revision}", bundle.id);
+    let replacement = dir.path().join("new-current.txt");
+    std::fs::write(&replacement, b"plain current bytes").unwrap();
+    workspace
+        .update_attachment_content(&bundle.id, &replacement, None)
+        .unwrap();
+
+    let host = PreviewHost::default();
+    let old = open_attachment(&host, &db, &identity, saved_zip.clone())
+        .await
+        .unwrap();
+    let asset = |session: &PreviewSession| format!("/p/{}/style.css", session.token);
+    assert_eq!(
+        fetch(&old, "GET", &asset(&old), "").await.1,
+        b"only while authorized"
+    );
+    let store = dir
+        .path()
+        .join("workspace.sqlite3.attachments.preview-revocations");
+    let saved_store = dir.path().join("saved-markers");
+    std::fs::rename(&store, &saved_store).unwrap();
+    std::fs::write(&store, b"occupied cache directory path").unwrap();
+    assert!(
+        workspace
+            .quarantine_attachment(&note.id)
+            .unwrap()
+            .quarantined
+    );
+    assert!(!workspace.restore_attachment(&note.id).unwrap().quarantined);
+    let (headers, payload) = fetch(&old, "GET", &asset(&old), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
+    assert!(workspace.quarantine_attachment(&bundle.id).is_err());
+    assert!(!workspace.attachment(&bundle.id).unwrap().quarantined);
+
+    std::fs::remove_file(&store).unwrap();
+    std::fs::rename(saved_store, &store).unwrap();
+    let (headers, payload) = fetch(&old, "GET", &asset(&old), "").await;
+    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    assert!(payload.is_empty());
+    let fresh = open_attachment(&host, &db, &identity, saved_zip)
+        .await
+        .unwrap();
+    assert_eq!(
+        fetch(&fresh, "GET", &asset(&fresh), "").await.1,
+        b"only while authorized"
+    );
+}

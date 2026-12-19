@@ -377,14 +377,14 @@ fn move_bytes(tx: &Connection, file: &Attachment, quarantine: bool) -> Result<()
             .map_err(|error| Error::Attachment(error.message))?;
     }
     if source == destination {
-        return authorization::revoke(tx, &file.id);
+        return authorization::revoke_for_move(tx, file);
     }
     if destination.try_exists()? {
         return Err(Error::Attachment("Both retained byte locations exist; preserve both files and review storage before retrying.".into()));
     }
     // A later restore can put these exact bytes back at the same path. Revoke
     // before the move, even if a subsequent sync or commit needs recovery.
-    authorization::revoke(tx, &file.id)?;
+    authorization::revoke_for_move(tx, file)?;
     fs::rename(&source, &destination)?;
     crate::backup_archive::sync_directory(parent)?;
     if let Some(parent) = source.parent() {

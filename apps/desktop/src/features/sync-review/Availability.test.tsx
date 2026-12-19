@@ -23,6 +23,7 @@ import type { Ticket } from "@/lib/api/client";
 import { TestOpenTicket } from "@/features/tickets/open-ticket/testing";
 import { useReplaced } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { SyncStatusContext } from "@/features/sync/sync-status";
 import { syncStatus } from "@/features/sync/sync-fixtures";
 
@@ -172,8 +173,12 @@ test("a remote File opened by ID retries its metadata before offering Download",
   const bridge = vi.mocked(invoke);
   const serve = bridge.getMockImplementation()!;
   let attempts = 0;
+  let workspaceReads = 0;
+  const heldWorkspace = deferred<string>();
   bridge.mockImplementation(async (command, args) => {
-    if (command === "inspect_attachment" && ++attempts === 1)
+    if (command === "attachment_workspace_id" && ++workspaceReads === 2)
+      return heldWorkspace.promise;
+    if (command === "inspect_attachment" && ++attempts <= 2)
       throw new Error("The File record could not be read");
     return serve(command, args);
   });
@@ -190,10 +195,16 @@ test("a remote File opened by ID retries its metadata before offering Download",
   );
 
   fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(attempts).toBe(2));
+  await screen.findByRole("alert");
+  await act(async () => heldWorkspace.resolve("workspace"));
+  fireEvent.click(
+    within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }),
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: "Download · 193 B" }),
   );
-  expect(attempts).toBe(2);
+  expect(attempts).toBe(3);
   expect(syncReview.download).toHaveBeenCalledExactlyOnceWith("a");
   expect(bridge).not.toHaveBeenCalledWith(
     "attachment_preview",
