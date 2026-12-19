@@ -678,13 +678,14 @@
   li.task-list-item:last-child {
   margin-block-end: 0;
 }
-/* Design v4: a 12px muted chevron after the status, as on the fold rows. */
-.ticket-context-chevron {
-  display: inline-block;
-  flex: none;
-  vertical-align: -1px;
+/* Design v4: a 12px muted chevron 6px after the status (measured on the board),
+   with 8px before the next property. */
+.ticket-context-line .rail-row .ticket-context-chevron {
   width: 12px;
   height: 12px;
-  margin-inline-start: 2px;
+  margin-inline-start: 1px;
   color: var(--muted-foreground);
+}
+.ticket-context-line .rail-row:has(.ticket-context-chevron) {
+  padding-inline-end: 2px;
 }
