@@ -266,7 +266,7 @@ export function TicketPage({
       addRequest={fileAddRequest}
       hideEmpty
       addTrigger={addTrigger}
-      compact={Boolean(tabPlan)}
+      compact={Boolean(tabPlan || detailsHosted)}
     />
   );
   const runs = active && !peeking && (
@@ -350,7 +350,8 @@ export function TicketPage({
   }, [active, leaving]);
   // In a Tab (Design v4) the update reads in Activity; only a ticket waiting
   // for review keeps its card, because the decision lives there.
-  const tabQuiet = Boolean(tabPlan) && ticket.status !== "In review";
+  const tabQuiet =
+    Boolean(tabPlan || detailsHosted) && ticket.status !== "In review";
   const decisionCard =
     suppressDecisionCard || tabQuiet ? null : (
       <TicketDecisionCard
@@ -527,6 +528,7 @@ export function TicketPage({
       addRequest={evidenceRequest}
       showRequest={showEvidenceRequest}
       addTrigger={addTrigger}
+      compact={detailsHosted}
     />
   );
   const beforeTitle = (
@@ -686,7 +688,7 @@ export function TicketPage({
             trashed={ticket.trashed}
             select={select}
             foldEmpty
-            defaultView={tabPlan ? "all" : "updates"}
+            defaultView={tabPlan || detailsHosted ? "all" : "updates"}
             composeOnOpen={composer.requested}
             latestNoteId={ticket.latest_update?.activity_id}
             representedUpdate={

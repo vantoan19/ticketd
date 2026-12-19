@@ -21,6 +21,8 @@ import {
 } from "@/features/tabs/record-tab-navigation";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
+import { acceptanceSection } from "./acceptance-section";
+import { withoutBom } from "./mention-passage";
 import { revealTicketDescription } from "./description-navigation";
 import { scrollDetailToElement } from "./detail-scroll";
 import { linkLabel } from "./linked-work";
@@ -59,14 +61,10 @@ const PAGE_SECTIONS = [
 
 /** The page sections that are on screen now, watched as the page changes. */
 function usePageSections(): {
-  acceptance: boolean;
   files: boolean;
   activity: boolean;
 } {
   const read = () => ({
-    acceptance: Boolean(
-      document.querySelector(".ticket-detail .ticket-acceptance-section"),
-    ),
     files: Boolean(document.querySelector(PAGE_SECTIONS[0].selector)),
     activity: Boolean(document.querySelector(PAGE_SECTIONS[1].selector)),
   });
@@ -77,8 +75,7 @@ function usePageSections(): {
     const update = () =>
       setPresent((previous) => {
         const next = read();
-        return previous.acceptance === next.acceptance &&
-          previous.files === next.files &&
+        return previous.files === next.files &&
           previous.activity === next.activity
           ? previous
           : next;
@@ -122,6 +119,8 @@ export function TicketDetailsSidebar({
 
   const picker = { ticket, projects, plans, refresh: changed };
   const present = usePageSections();
+  const hasAcceptance =
+    (acceptanceSection(withoutBom(ticket.body))?.total ?? 0) > 0;
   const relationships = work.rows;
   const reminderText =
     reminder.value && !ticket.trashed ? reminderSummary(reminder.value) : null;
@@ -375,10 +374,10 @@ export function TicketDetailsSidebar({
         )}
       </MainObjectDetailsSection>
 
-      {(present.acceptance || present.files || present.activity) && (
+      {(hasAcceptance || present.files || present.activity) && (
         <MainObjectDetailsSection title="On this page">
           <ul className="main-details-list" aria-label="On this page">
-            {present.acceptance && (
+            {hasAcceptance && (
               <li>
                 <button
                   type="button"

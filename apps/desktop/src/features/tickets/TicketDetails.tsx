@@ -37,6 +37,7 @@ import {
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
+import "@/features/tabs/record-tab.css";
 import { TicketDetailsSidebar } from "@/features/tickets/TicketDetailsSidebar";
 import { useBackLayer } from "@/lib/back-layers";
 import { attachQuietScroll, attachSmartStickyRail } from "./detail-scroll";
@@ -512,7 +513,7 @@ export function TicketDetails({
                 />
                 <div
                   ref={setScroller}
-                  className="detail-scroll q-scroll"
+                  className={`detail-scroll q-scroll${ticketMainActive && detailsOpen ? " record-tab-ticket-body" : ""}`}
                   onScroll={(event) => {
                     const scroller = event.currentTarget;
                     const title = scroller.querySelector<HTMLElement>(

@@ -102,3 +102,30 @@
     display: none;
   }
 }
+
+/* Design v4 `.go-back`: 28px, 6px sides, 13px muted text, 5px after the arrow,
+   then a 1px 14px divider 8px on, and 4px before the reference. */
+.ticket-detail.main-object-main .detail-header .ui-return-crumb > button {
+  height: 28px;
+  gap: 5px;
+  margin-inline-end: 4px;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.ticket-detail.main-object-main
+  .detail-header
+  .ui-return-crumb
+  > button::after {
+  content: "";
+  width: 1px;
+  height: 14px;
+  margin-inline-start: 8px;
+  background: var(--border);
+}
+/* Design v4: the copy button sits 5px after the reference. */
+.ticket-detail.main-object-main .detail-header .ticket-header-reference {
+  gap: 5px;
+}
