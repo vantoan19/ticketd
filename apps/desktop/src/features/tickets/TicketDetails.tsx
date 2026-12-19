@@ -500,6 +500,7 @@ export function TicketDetails({
                   positionOnly={besidePane}
                   {...(ticketMainActive && {
                     detailsOpen,
+                    detailsDocked,
                     detailsId,
                     detailsToggleRef,
                     onToggleDetails: toggleDetails,
@@ -608,6 +609,7 @@ export function TicketDetails({
             data-details-column=""
             aria-label="Ticket details"
           >
+            <div className="main-details-header">Details</div>
             {detailsSidebar}
           </aside>
         )}

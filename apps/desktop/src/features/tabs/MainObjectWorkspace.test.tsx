@@ -470,22 +470,22 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
       .map((b) => b.getAttribute("aria-label") || b.textContent);
     expect(tailLabels).toEqual(["Ticket actions", "Details", "Tabs"]);
 
-    // Wide (1400px): Details opens inline as 260px column with Properties, Relationships, Chats.
+    // Wide (1400px): Details opens inline as 260px column with Properties, Linked, Chats.
     await user.click(within(header).getByRole("button", { name: "Details" }));
     const detailsColumn = await screen.findByRole("complementary", {
       name: "Ticket details",
     });
     expect(within(detailsColumn).getByText("Properties")).toBeTruthy();
-    expect(within(detailsColumn).getByText("Relationships")).toBeTruthy();
+    expect(within(detailsColumn).getByText("Linked")).toBeTruthy();
     expect(within(detailsColumn).getByText("Chats")).toBeTruthy();
     expect(await within(detailsColumn).findByText(/T-UB413/)).toBeTruthy();
     expect(
       await within(detailsColumn).findByText("Ticket implementation Chat"),
     ).toBeTruthy();
 
-    // Collapse Relationships section and confirm its rows fold cleanly.
+    // Collapse Linked section and confirm its rows fold cleanly.
     const relToggle = within(detailsColumn).getByRole("button", {
-      name: /Relationships/,
+      name: /Linked/,
     });
     expect(relToggle.getAttribute("aria-expanded")).toBe("true");
     await user.click(relToggle);
@@ -531,11 +531,16 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     );
 
     // Resize below 480px remaining main width (920 - 440 - 260 = 220 < 480):
-    // Details switches live into docked role="dialog" aria-label="Details" popover.
+    // Details steps aside quietly (no ambush popover) and opens on demand as a
+    // docked role="dialog" aria-label="Details" popover.
     setElementWidth(workspaceEl, 920);
-    expect(
-      screen.queryByRole("complementary", { name: "Ticket details" }),
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("complementary", { name: "Ticket details" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull();
+    await user.click(within(header).getByRole("button", { name: "Details" }));
     const dialog = await screen.findByRole("dialog", { name: "Details" });
     expect(dialog).toBeTruthy();
 
@@ -623,11 +628,14 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     ).toBeTruthy();
 
     // Narrow canvas (< 800px main column with Tabs open): Plan | Tickets segmented switch stays accessible
-    // and Details docks into role="dialog" popover.
+    // and Details opens on demand as a docked role="dialog" popover.
     setElementWidth(workspaceEl, 920);
     expect(screen.getByRole("radio", { name: "Plan" })).toBeTruthy();
     expect(screen.getByRole("radio", { name: /Tickets/ })).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Details" })).toBeTruthy();
+    await user.click(
+      within(planHeader).getByRole("button", { name: "Details" }),
+    );
+    expect(await screen.findByRole("dialog", { name: "Details" })).toBeTruthy();
   });
 
   test("moving across Chat, Ticket, and Plan keeps Tabs open with independent per-owner tabs; ordinary pages close it; restart restores tabs while ADR 0039 history stays session-only", async () => {

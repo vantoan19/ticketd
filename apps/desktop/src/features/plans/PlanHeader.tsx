@@ -79,6 +79,7 @@ export function PlanHeader({
   narrow = false,
   edit,
   detailsOpen = false,
+  detailsDocked = false,
   detailsId,
   detailsToggleRef,
   detailsAttention = false,
@@ -107,6 +108,7 @@ export function PlanHeader({
   /** The header's transient state, held by the workspace so it outlives a move. */
   edit: PlanHeaderState;
   detailsOpen?: boolean | undefined;
+  detailsDocked?: boolean | undefined;
   detailsId?: string | undefined;
   detailsToggleRef?: RefObject<HTMLButtonElement | null> | undefined;
   detailsAttention?: boolean | undefined;
@@ -236,11 +238,18 @@ export function PlanHeader({
   const total = view
     ? Object.values(view.counts).reduce((sum, n) => sum + n, 0)
     : null;
-  const viewSwitch = compact ? (
+  // A Plan that hosts Details and Tabs keeps one 48px row once they, or a narrow
+  // window, take the room: the view switch and Start chat fold into a menu and
+  // an icon, as they do beside a list.
+  const hosting = Boolean(onToggleDetails && onToggleTabs);
+  const condensed =
+    compact ||
+    (hosting && (narrow || tabsOpen || (detailsOpen && !detailsDocked)));
+  const viewSwitch = condensed ? (
     // The same trigger as the Chats list's scope menu ("Chats ⌄").
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm">
+        <Button variant="ghost" size="compact">
           <span className="truncate">
             {PLAN_VIEWS.find((item) => item.value === mode)?.label}
           </span>
@@ -271,7 +280,7 @@ export function PlanHeader({
   return (
     <div className="plan-header" ref={header}>
       <PaneHeader
-        variant={compact ? "default" : "responsive"}
+        variant={condensed ? "default" : "responsive"}
         title={current.name}
         titleId="tickets-heading"
         titleLevel={mode === "overview" ? null : 1}
@@ -315,13 +324,17 @@ export function PlanHeader({
         }
         actions={
           <>
-            {compact && viewSwitch}
-            {view && !loadError && !current.archived && compact && (
-              <IconButton label="Start chat with this plan" onClick={startChat}>
+            {condensed && viewSwitch}
+            {view && !loadError && !current.archived && condensed && (
+              <IconButton
+                size="icon-compact"
+                label="Start chat with this plan"
+                onClick={startChat}
+              >
                 <MessageCircle />
               </IconButton>
             )}
-            {view && !loadError && !current.archived && !compact && (
+            {view && !loadError && !current.archived && !condensed && (
               <span className="plan-start-chat">
                 <Tooltip content="Start chat with this plan" side="bottom">
                   <Button
@@ -337,22 +350,22 @@ export function PlanHeader({
                 </Tooltip>
               </span>
             )}
-            {!compact && viewSwitch}
+            {!condensed && viewSwitch}
             {current.archived ? (
               <PaneHeaderButton
-                variant={compact ? "ghost" : "outline"}
+                variant={condensed ? "ghost" : "outline"}
                 icon={<ArchiveRestore />}
                 label="Reactivate"
-                iconOnly={compact || narrow}
+                iconOnly={condensed || narrow}
                 disabled={pending}
                 onClick={reactivate}
               />
             ) : (
               <PaneHeaderButton
-                variant={compact ? "ghost" : "outline"}
+                variant={condensed ? "ghost" : "outline"}
                 icon={<Plus />}
                 label="Add tickets"
-                iconOnly={compact || narrow}
+                iconOnly={condensed || narrow}
                 disabled={pending}
                 onClick={() => setAdding(true)}
               />
@@ -454,6 +467,7 @@ export function PlanHeader({
               <MainObjectHeaderControls
                 detailsLabel="Plan details"
                 detailsOpen={detailsOpen}
+                detailsDocked={detailsDocked}
                 detailsId={detailsId}
                 detailsToggleRef={detailsToggleRef}
                 detailsAttention={detailsAttention}
