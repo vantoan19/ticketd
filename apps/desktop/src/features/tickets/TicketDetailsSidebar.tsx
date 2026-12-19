@@ -6,11 +6,11 @@ import {
   Layers,
   List,
   MessageSquare,
+  MessagesSquare,
   Paperclip,
   Plus,
 } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
-import { HarnessMark } from "@/features/chats/HarnessMark";
 import { statusLabel } from "@/features/chats/model";
 import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
 import { PlanNavigation } from "@/features/documents/navigation";
@@ -25,7 +25,7 @@ import { acceptanceSection } from "./acceptance-section";
 import { withoutBom } from "./mention-passage";
 import { revealTicketDescription } from "./description-navigation";
 import { scrollDetailToElement } from "./detail-scroll";
-import { linkLabel } from "./linked-work";
+import { linkLabel, type LinkKind } from "./linked-work";
 import { TicketCommandPicker } from "./TicketCommandPicker";
 import { LinkedWorkDialogs } from "./LinkedWork";
 import { useOpenTicket } from "./open-ticket";
@@ -34,6 +34,11 @@ import { reminderSummary } from "./reminder-summary";
 import { StatusIcon } from "./StatusIcon";
 import { useLinkedWork } from "./useLinkedWork";
 import "./properties.css";
+
+/** Details rows are 30px: a short name for the link, the full one in the Linked section. */
+function detailsLinkLabel(kind: LinkKind): string {
+  return kind === "related" ? "Related" : linkLabel(kind);
+}
 
 const TAG_TONES = ["red", "blue", "teal", "purple", "green", "orange"] as const;
 
@@ -291,6 +296,8 @@ export function TicketDetailsSidebar({
                 <button
                   type="button"
                   className="main-details-row"
+                  // Design v4 shows the reference and a short link name; the title is read out.
+                  aria-label={`${row.reference} ${row.title}, ${detailsLinkLabel(row.kind)}`}
                   onClick={(event) => {
                     onNavigate?.();
                     if (isPromoteClick(event)) {
@@ -304,10 +311,10 @@ export function TicketDetailsSidebar({
                     <StatusIcon status={row.status} size={14} decorative />
                   </span>
                   <span className="main-details-row-label">
-                    {row.reference} · {row.title}
+                    {row.reference}
                   </span>
                   <span className="main-details-row-meta">
-                    {linkLabel(row.kind)}
+                    {detailsLinkLabel(row.kind)}
                   </span>
                 </button>
               </li>
@@ -353,19 +360,13 @@ export function TicketDetailsSidebar({
                   }}
                 >
                   <span className="main-details-row-icon" aria-hidden="true">
-                    {chat.harness_id ? (
-                      <HarnessMark
-                        harness={chat.harness_id}
-                        name={chat.harness_name}
-                        decorative
-                      />
-                    ) : (
-                      <MessageSquare size={14} />
-                    )}
+                    <MessagesSquare size={14} />
                   </span>
-                  <span className="main-details-row-label">{chat.title}</span>
-                  <span className="main-details-row-meta">
-                    {statusLabel(chat.status)}
+                  <span className="main-details-row-label">
+                    {chat.title}
+                    <span className="sr-only">
+                      , {chat.harness_name}, {statusLabel(chat.status)}
+                    </span>
                   </span>
                 </button>
               </li>

@@ -916,6 +916,18 @@
   .ui-count {
   margin-inline-start: 5px;
 }
+/* Design v4 counts are plain caption numbers (`.sectionline .count`), not the well-tray chip. */
+:is(.record-tab-plan-body, .record-tab-ticket-body)
+  .ui-section-header[data-variant="compact"]
+  > :is(h1, h2, h3, h4)
+  > [data-slot="count"] {
+  display: inline;
+  height: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font-weight: 400;
+}
 
 /* Ticket tab Activity: the spine variant's 24px badge pushes the text 9px right of `.activityline`; the
    badge is the generic message-circle (not the agent's mark) and Reply stays in the row's menu. */

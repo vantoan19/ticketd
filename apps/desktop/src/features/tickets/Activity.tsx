@@ -16,7 +16,6 @@ import {
   recordActorName,
   updateAuthor,
 } from "./record-origin";
-import { useInRecordTab } from "@/features/tabs/record-tab-context";
 import { hasVisibleText } from "./brief-text";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DocumentNavigation } from "@/features/documents/navigation";
@@ -291,7 +290,6 @@ function RecoveredActivity({
   const section = useRef<ActivityScrollSection>(null);
   const revealedTarget = useRef<{ id: string; key: number } | null>(null);
   const { changed, record } = useOpenTicket();
-  const inTab = useInRecordTab();
   // Unmigrated readers below (Documents, Markdown) still follow the change signal.
   const revision = useWorkspaceChange();
   const view = useSyncExternalStore(subscribeActivityView, () =>
@@ -1087,10 +1085,11 @@ function RecoveredActivity({
       if (item.note.id === stub?.activity_id) return null;
       const author = updateAuthor(item.note);
       const edited = wasEdited(item.note);
-      // A Tab reads as the design does: "Claude Code  2m".
-      const displayAuthor = inTab
-        ? (recordActorName(author) ?? (author || "You"))
-        : (author ?? (edited || item.note.origin ? "Update" : "You"));
+      // Design v4 reads "Claude Code  2m" on the page and in a Tab.
+      const displayAuthor =
+        recordActorName(author) ??
+        author ??
+        (edited || item.note.origin ? "Update" : "You");
       const origin = originContext(item.note.origin);
       const editedLabel = edited
         ? item.note.editing_agent
@@ -1207,12 +1206,7 @@ function RecoveredActivity({
                   </Presence>
                 </span>
               }
-              time={
-                <Time
-                  value={item.note.reported_at}
-                  format={inTab ? "compact" : "sentence"}
-                />
-              }
+              time={<Time value={item.note.reported_at} format="compact" />}
               actions={
                 !trashed &&
                 edit?.id !== item.note.id && (

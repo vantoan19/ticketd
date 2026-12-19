@@ -86,7 +86,7 @@ test("an update credited to a sub-agent keeps its author and opens the sub-agent
   const credit = await screen.findByRole("button", {
     name: "Check limiter test coverage",
   });
-  const author = screen.getByText("claude-code");
+  const author = screen.getByText("Claude Code");
   expect(author.tagName).toBe("STRONG");
   expect(credit.closest(".activity-author")).toBe(
     author.closest(".activity-author"),
@@ -119,7 +119,7 @@ test("a status change credited to a sub-agent shows it after the author", async 
 
 test("an Activity with no credit shows only its author", async () => {
   show([{ type: "authored", activity: note }, status()]);
-  await screen.findByText("claude-code");
+  await screen.findByText("Claude Code");
   expect(
     screen.queryByRole("button", { name: "Check limiter test coverage" }),
   ).toBeNull();

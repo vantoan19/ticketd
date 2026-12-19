@@ -724,7 +724,7 @@ test("Activity puts the composer before labelled notes and quiet relative histor
   const body = await screen.findByText("Body");
   expect(screen.getByRole("heading", { name: /^Activity/ })).toBeTruthy();
   expect(screen.getByText("Latest")).toBeTruthy();
-  expect(screen.getByText("2 h ago")).toBeTruthy();
+  expect(screen.getByText("2h")).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: "Write an update…" })

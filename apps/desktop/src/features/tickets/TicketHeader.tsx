@@ -493,11 +493,7 @@ export function TicketHeader({
                     disabled={follow.blocked}
                     onClick={() => void follow.toggle()}
                   >
-                    {follow.following ? (
-                      <EyeOff aria-hidden="true" />
-                    ) : (
-                      <Eye aria-hidden="true" />
-                    )}
+                    <Eye aria-hidden="true" />
                   </IconButton>
                 )}
                 <DropdownMenu>

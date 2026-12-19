@@ -895,7 +895,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
 
     // Ticket Details is open by default; click linked T-UB413 into the shared preview tab.
     const relLink = await screen.findByRole("button", {
-      name: /T-UB413 · Reset saved filters/i,
+      name: /T-UB413 Reset saved filters/i,
     });
     await user.click(relLink);
 
@@ -1167,7 +1167,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     await user.click(relToggle);
     await user.click(
       await screen.findByRole("button", {
-        name: /T-UB413 · Reset saved filters/i,
+        name: /T-UB413 Reset saved filters/i,
       }),
     );
     await user.click(relToggle);

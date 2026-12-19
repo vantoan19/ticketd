@@ -11,6 +11,7 @@ import {
   Ban,
   Bell,
   Check,
+  ChevronDown,
   CornerDownRight,
   CornerUpLeft,
   Folder,
@@ -326,6 +327,13 @@ export function TicketContextLine({
           title={`Change status (${shortcutLabel("ticket-status")})`}
         >
           <CrossfadeText>{ticket.status}</CrossfadeText>
+          {/* Design v4: the status chip shows it opens a menu. */}
+          {!rail && (
+            <ChevronDown
+              aria-hidden="true"
+              className="ticket-context-chevron"
+            />
+          )}
         </RailRow>
       }
     />,
