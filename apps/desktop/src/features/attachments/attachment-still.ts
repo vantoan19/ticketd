@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import { prepareReport } from "./html-report";
 import { fileType, purged } from "./file-words";
-import { openPdf } from "./pdf-document";
+import { renderPdfFirstPage } from "./pdf-document";
 import { cardWorkspace, readCardPreview } from "./card-preview";
 import { useNearViewport } from "./use-near-viewport";
 
@@ -118,20 +118,17 @@ async function reportStill(
   return srcdoc;
 }
 
-export async function drawPdfStill(bytes: Uint8Array) {
-  const document = await openPdf(bytes);
-  try {
-    const first = document.pages[0]!;
-    const scale = Math.min(
-      PAPER_WIDTH / first.width,
-      PAPER_MAX_HEIGHT / first.height,
-    );
-    const canvas = window.document.createElement("canvas");
-    await document.render(0, canvas, scale).done;
-    return { url: canvas.toDataURL("image/png"), pages: document.pages.length };
-  } finally {
-    document.destroy();
-  }
+export async function drawPdfStill(bytes: Uint8Array, signal?: AbortSignal) {
+  const canvas = window.document.createElement("canvas");
+  const pages = await renderPdfFirstPage(
+    bytes,
+    canvas,
+    PAPER_WIDTH,
+    PAPER_MAX_HEIGHT,
+    signal,
+  );
+  signal?.throwIfAborted();
+  return { url: canvas.toDataURL("image/png"), pages };
 }
 
 /** The first page of a stored PDF, drawn once as a small image. */
@@ -139,19 +136,23 @@ async function pdfStill(
   workspace: string,
   id: string,
   locator: string,
-  cancelled: () => boolean,
+  signal: AbortSignal,
 ) {
   const key = `${workspace}/${id}/${locator}`;
   const had = keptPages.get(key);
   if (had) return had;
-  const still = await scheduleStillRead(async () => {
-    const page = await drawPdfStill(await attachments.pdf(workspace, id));
-    void attachments.recordPdfPages(workspace, id, page.pages).catch(() => {});
-    return page;
-  }, cancelled);
+  const still = await scheduleStillRead(
+    async () => {
+      const bytes = await attachments.pdf(workspace, id);
+      signal.throwIfAborted();
+      return drawPdfStill(bytes, signal);
+    },
+    () => signal.aborted,
+  );
   // A failure is not kept: it may be only that the file was not here yet, and the
   // card asks again when it is. (`useStill` leaves the tile on a failure.)
-  if (still === undefined) return null;
+  if (signal.aborted || still === undefined) return null;
+  void attachments.recordPdfPages(workspace, id, still.pages).catch(() => {});
   keptPages.set(key, still);
   if (keptPages.size > KEPT) keptPages.delete(keptPages.keys().next().value!);
   return still;
@@ -281,26 +282,36 @@ export function useStill(
     if (!id || !kind) return;
     if (kind === "image") return loadPicture(id, locator, setStill);
 
-    let current = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     void (async () => {
       const workspace = await cardWorkspace();
       if (kind === "pdf") {
-        const page = await pdfStill(workspace, id, locator, () => !current);
-        if (current && page) setStill({ kind, ...page });
+        const page = await pdfStill(workspace, id, locator, signal);
+        if (!signal.aborted && page) setStill({ kind, ...page });
         return;
       }
       if (kind === "text") {
-        if (!current) return;
+        if (signal.aborted) return;
         const info = await readCardPreview(workspace, id, locator);
-        if (current && info.status === "unsupported" && info.text_excerpt)
+        if (
+          !signal.aborted &&
+          info.status === "unsupported" &&
+          info.text_excerpt
+        )
           setStill({ kind, text: info.text_excerpt.text });
         return;
       }
-      const srcdoc = await reportStill(workspace, id, locator, () => !current);
-      if (current && srcdoc) setStill({ kind, srcdoc });
+      const srcdoc = await reportStill(
+        workspace,
+        id,
+        locator,
+        () => signal.aborted,
+      );
+      if (!signal.aborted && srcdoc) setStill({ kind, srcdoc });
     })().catch(() => {});
     return () => {
-      current = false;
+      controller.abort();
     };
   }, [id, kind, locator]);
   return still;
