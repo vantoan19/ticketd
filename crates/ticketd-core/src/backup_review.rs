@@ -211,9 +211,10 @@ pub(crate) enum Ladder {
     /// Every table, column, trigger and unique index of the version must be there: what a
     /// backup needs before it may replace a Workspace.
     Required,
-    /// Only integrity, foreign keys and attachments are checked. Making a backup of the
-    /// live Workspace uses this: a Workspace that earlier builds left without an object is
-    /// still worth saving, and inspecting or restoring the copy reports what is missing.
+    /// Only integrity (full-text indexes included), foreign keys and attachments are checked.
+    /// Making a backup of the live Workspace uses this: a Workspace that earlier builds left
+    /// without an object is still worth saving, and inspecting or restoring the copy reports
+    /// what is missing.
     Unchecked,
 }
 

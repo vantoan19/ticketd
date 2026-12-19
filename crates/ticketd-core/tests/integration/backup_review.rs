@@ -763,6 +763,11 @@ fn a_backup_missing_fts_docsize_table_is_damaged_and_refused_by_restore() {
     drop(workspace);
     let error = Workspace::restore(&path, &backup).unwrap_err();
     assert!(error.to_string().contains("fts5"), "{error}");
+    // Refused before replacing the Workspace, so the write that failed after such a restore works.
+    Workspace::open(&path)
+        .unwrap()
+        .create_ticket("After the refused restore")
+        .unwrap();
 }
 
 #[test]
