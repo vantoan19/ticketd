@@ -682,7 +682,7 @@ export function TicketWorkspaceView({
       ticketPaneVisible && workspace.layout === "list"
         ? listRef.current?.querySelector<HTMLElement>(".ticket-scroll")
         : null;
-    const content = rows?.querySelector(".ticket-rows");
+    const content = rows?.querySelector<HTMLElement>(".ticket-rows");
     let clamped = false;
     const restore = () =>
       settleScroll(
@@ -700,6 +700,8 @@ export function TicketWorkspaceView({
     if (!ticketPaneVisible) return;
     if (rows && top === null) {
       const rowCount = content?.childElementCount;
+      let contentHeight = content?.offsetHeight ?? 0;
+      let viewportHeight = rows.clientHeight;
       markProgrammaticScroll(rows);
       const stopRestoring = () => {
         rememberScroll(rows.scrollTop, true);
@@ -709,12 +711,25 @@ export function TicketWorkspaceView({
         content && clamped && typeof ResizeObserver !== "undefined"
           ? new ResizeObserver(() => {
               if (!observer) return;
-              // A later result can add rows to a list that was genuinely short.
-              if (content.childElementCount !== rowCount) stopRestoring();
-              else if (restore() !== null) cleanup();
+              const nextContentHeight = content.offsetHeight;
+              const nextViewportHeight = rows.clientHeight;
+              const grew = nextContentHeight > contentHeight;
+              const viewportChanged = nextViewportHeight !== viewportHeight;
+              contentHeight = nextContentHeight;
+              viewportHeight = nextViewportHeight;
+              // Expansion can expose the saved offset. Resizing a settled viewport keeps its place.
+              if (
+                content.childElementCount !== rowCount ||
+                (!grew && viewportChanged)
+              )
+                stopRestoring();
+              else if (grew && restore() !== null) cleanup();
             })
           : null;
-      const unwatch = watchManualScroll([rows], stopRestoring);
+      // Ticket rows also use Space and the arrows for selection and focus.
+      const unwatch = watchManualScroll([rows], stopRestoring, {
+        cancelOnScrollKey: false,
+      });
       function cleanup() {
         unwatch();
         observer?.disconnect();

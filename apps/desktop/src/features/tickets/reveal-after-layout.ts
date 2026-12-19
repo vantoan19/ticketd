@@ -64,12 +64,13 @@ const SCROLL_KEYS = new Set([
 
 /**
  * Watch for user scrolling input across `scrollers` and cancel immediately if
- * the reader wheels, touches, drags, presses scroll keys, or scrolls away from
- * the last programmatic position.
+ * the reader wheels, touches, drags, or scrolls away from the last programmatic
+ * position. A scroll key can also cancel before it moves the scroller.
  */
 export function watchManualScroll(
   scrollers: readonly HTMLElement[],
   onManualScroll: () => void,
+  { cancelOnScrollKey = true } = {},
 ): () => void {
   if (scrollers.length === 0) return () => {};
   let active = true;
@@ -119,7 +120,7 @@ export function watchManualScroll(
     scroller.addEventListener("wheel", onWheel, { passive: true });
     scroller.addEventListener("touchmove", onTouchMove, { passive: true });
     scroller.addEventListener("pointerdown", onPointerDown, { passive: true });
-    scroller.addEventListener("keydown", onKeyDown);
+    if (cancelOnScrollKey) scroller.addEventListener("keydown", onKeyDown);
     scroller.addEventListener("scroll", onScroll, { passive: true });
   }
   window.addEventListener("pointerup", onPointerEnd, { passive: true });
