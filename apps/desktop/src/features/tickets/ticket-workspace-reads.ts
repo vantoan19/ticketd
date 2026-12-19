@@ -1,4 +1,9 @@
-import { client, type FindFilter, type Ticket } from "@/lib/api/client";
+import {
+  client,
+  type BrowseTicket,
+  type FindFilter,
+  type Ticket,
+} from "@/lib/api/client";
 import { getGithubRepositories } from "@/lib/api/github";
 import { sourcesClient } from "@/lib/api/sources";
 import type { TicketStatus } from "@/lib/statuses";
@@ -33,13 +38,16 @@ export const plansRead = read({
 export type TicketListArgs =
   { trash: true } | { trash: false; filter: FindFilter };
 
-type TicketPage = {
-  rows: Ticket[];
+type TicketPage<Row = Ticket> = {
+  rows: Row[];
   nextOffset: number | null;
 };
 
 /** The page with `updated` over its row of the same id; the same page if none. */
-function withTicket(page: TicketPage, updated: Ticket): TicketPage {
+function withTicket(
+  page: TicketPage<BrowseTicket>,
+  updated: Ticket,
+): TicketPage<BrowseTicket> {
   let changed = false;
   const rows = page.rows.map((item) => {
     if (item.id !== updated.id) return item;
@@ -49,15 +57,15 @@ function withTicket(page: TicketPage, updated: Ticket): TicketPage {
   return changed ? { ...page, rows } : page;
 }
 
-export type TicketListValue = {
-  tickets: Ticket[];
+type TicketListValue<Row = Ticket> = {
+  tickets: Row[];
   pageCount: number;
 };
 
 export const ticketListRead = pagedRead<
   TicketListArgs,
-  TicketPage,
-  TicketListValue
+  TicketPage<BrowseTicket>,
+  TicketListValue<BrowseTicket>
 >({
   key: "ticket-list",
   call: async (args, offset) => {
@@ -65,7 +73,7 @@ export const ticketListRead = pagedRead<
       const rows = await client.listTrash();
       return { rows, nextOffset: null };
     }
-    const rows = await client.findTickets({
+    const rows = await client.findTicketRows({
       ...args.filter,
       offset,
       limit: PAGE_SIZE,
@@ -156,16 +164,19 @@ export const sourceHealthRead = read({
 });
 
 /**
- * Merges a freshly returned Ticket over a list/board row, keeping the
- * row-only `progress_summary` while it still names the same latest Activity.
+ * Use the returned Ticket for immediate row changes. The next list read
+ * refreshes progress, which has different eligibility from the full Ticket's
+ * latest Activity. A legacy full row can keep its summary when the IDs agree.
  */
 export function mergeTicketPreservingSummary(
-  existing: Ticket,
+  existing: BrowseTicket,
   updated: Ticket,
 ): Ticket {
-  return existing.progress_summary !== undefined &&
-    existing.progress_summary?.activity_id ===
-      updated.latest_update?.activity_id
-    ? { ...updated, progress_summary: existing.progress_summary }
+  const summary =
+    "body" in existing ? existing.progress_summary : existing.latest_update;
+  return summary !== undefined &&
+    (!("body" in existing) ||
+      summary?.activity_id === updated.latest_update?.activity_id)
+    ? { ...updated, progress_summary: summary }
     : updated;
 }

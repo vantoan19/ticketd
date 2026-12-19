@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Ticket } from "@/lib/api/client";
+import { mergeTicketPreservingSummary } from "./ticket-workspace-reads";
 
-type Placement = { status: string; index: number; ticket: Ticket };
+type Placement = { status: string; index: number; ticket: BrowseTicket };
 
-const time = (ticket: Ticket) => {
+const time = (ticket: BrowseTicket) => {
   const at = ticket.updated_at ? Date.parse(ticket.updated_at) : NaN;
   return Number.isNaN(at) ? 0 : at;
 };
@@ -22,7 +23,7 @@ const time = (ticket: Ticket) => {
  * reference whose changes the list has to follow to keep that row current.
  */
 export function useStickyRows(
-  tickets: Ticket[],
+  tickets: BrowseTicket[],
   selected: string | null,
   known: (reference: string) => Ticket | null | undefined,
   bulkSelection: string[],
@@ -35,13 +36,10 @@ export function useStickyRows(
   const [held, setHeld] = useState(new Map<string, Placement>());
   const [arrivals, setArrivals] = useState(new Set<string>());
   const [previousSelected, setPreviousSelected] = useState(selected);
-  const newest = (listed: Ticket): Ticket => {
+  const newest = (listed: BrowseTicket): BrowseTicket => {
     const copy = known(listed.reference);
     if (!copy || time(copy) <= time(listed)) return listed;
-    return listed.progress_summary !== undefined &&
-      listed.progress_summary?.activity_id === copy.latest_update?.activity_id
-      ? { ...copy, progress_summary: listed.progress_summary }
-      : copy;
+    return mergeTicketPreservingSummary(listed, copy);
   };
   const wake = useRef<() => void>(() => {});
   // Pointing at a row re-renders nothing: the row under the pointer is read
@@ -234,7 +232,8 @@ export function useStickyRows(
   return {
     tickets: displayed,
     watching,
-    status: (ticket: Ticket) => held.get(ticket.id)?.status ?? ticket.status,
+    status: (ticket: BrowseTicket) =>
+      held.get(ticket.id)?.status ?? ticket.status,
     arrivals,
     onArrivalEnd: (id: string) =>
       setArrivals(

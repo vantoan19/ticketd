@@ -1,4 +1,5 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { compactFixture } from "../../desktop/src/test/ticket-row-fixtures";
 import { bridgeDefault } from "../../desktop/src/test/bridge-defaults";
 import type {
   AuthoredActivity,
@@ -226,14 +227,9 @@ mockIPC(
       case "search_tickets":
         return page.map((row) => row.ticket);
       case "find_ticket_rows":
-        return page.map(({ ticket, latest_update }) => ({
-          ...ticket,
-          latest_update,
-          prerequisites: {
-            total: ticket.prerequisites.length,
-            unresolved: ticket.prerequisites.filter((p) => p.unresolved).length,
-          },
-        }));
+        return page.map(({ ticket, latest_update }) =>
+          compactFixture(ticket, latest_update),
+        );
       case "get_document":
       case "show_document":
         return workspace.spec;

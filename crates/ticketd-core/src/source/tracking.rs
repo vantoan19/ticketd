@@ -614,6 +614,26 @@ struct SourceRow {
     provider_icon_svg: Option<String>,
 }
 
+pub(crate) fn status_choices(ownership: Ownership, category: StateCategory) -> Vec<Status> {
+    if ownership == Ownership::External {
+        match category {
+            StateCategory::Open => ALL_STATUSES
+                .into_iter()
+                .filter(|status| status.is_local_progress())
+                .collect(),
+            StateCategory::Unknown => ALL_STATUSES
+                .into_iter()
+                .filter(|status| status.ends_work())
+                .collect(),
+            StateCategory::Completed | StateCategory::NotPlanned | StateCategory::Duplicate => {
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    }
+}
+
 pub(crate) fn populate(connection: &Connection, ticket: &mut Ticket) -> Result<(), Error> {
     let row: Option<SourceRow> = connection
         .prepare_cached(
@@ -670,23 +690,7 @@ pub(crate) fn populate(connection: &Connection, ticket: &mut Ticket) -> Result<(
         Ownership::Local
     };
     let external = ownership == Ownership::External;
-    let status_choices: Vec<Status> = if external {
-        match state.category {
-            StateCategory::Open => ALL_STATUSES
-                .into_iter()
-                .filter(|status| status.is_local_progress())
-                .collect(),
-            StateCategory::Unknown => ALL_STATUSES
-                .into_iter()
-                .filter(|status| status.ends_work())
-                .collect(),
-            StateCategory::Completed | StateCategory::NotPlanned | StateCategory::Duplicate => {
-                Vec::new()
-            }
-        }
-    } else {
-        Vec::new()
-    };
+    let status_choices = status_choices(ownership, state.category);
     let duplicate_target = duplicate_target(connection, &ticket.id)?;
     let closed_at = conversation::closed_at(connection, &ticket.id)?;
     let unavailable =

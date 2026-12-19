@@ -42,10 +42,22 @@ test("reads a page of list rows without bodies", async () => {
       place: "owner/repo",
       number: "#98",
       display: "owner/repo#98",
+      ownership: "external",
+      unavailable: false,
+      status_choices: ["Todo", "In progress", "In review"],
+      duplicate_target: null,
     },
     parent: { reference: "T-KQ2", title: "Parent", trashed: false },
     duplicate_of: null,
     prerequisites: { total: 2, unresolved: 1 },
+    publication_pending: false,
+    first_unresolved: {
+      reference: "T-KQ3",
+      title: "Unfinished blocker",
+      status: "Todo",
+      trashed: false,
+      unresolved: true,
+    },
   };
   bridge.invoke.mockResolvedValueOnce([row]);
   await expect(client.findTicketRows(filter)).resolves.toEqual([row]);

@@ -1,3 +1,4 @@
+import { compactFixture } from "@/test/ticket-row-fixtures";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { useEffect, useLayoutEffect, useRef } from "react";
@@ -123,6 +124,8 @@ function installPlan() {
         return members.find((ticket) => ticket.reference === reference);
       case "count_tickets":
         return counts;
+      case "find_ticket_rows":
+        return members.map((ticket) => compactFixture(ticket));
       case "find_tickets_with_updates":
         return projection
           ? { items: members, omitted: false }

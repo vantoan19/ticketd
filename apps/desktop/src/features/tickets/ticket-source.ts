@@ -1,9 +1,13 @@
-import type { DuplicateTarget, Ticket, TicketSource } from "@/lib/api/client";
+import type {
+  BrowseTicket,
+  DuplicateTarget,
+  TicketSource,
+} from "@/lib/api/client";
 import type { SourceEntry } from "@/lib/api/sources";
 import { ticketStatuses } from "@/lib/statuses";
 
 /** External choices come from the core; retained provenance does not imply ownership. */
-export function ticketStatusChoices(ticket: Ticket): readonly string[] {
+export function ticketStatusChoices(ticket: BrowseTicket): readonly string[] {
   return externalSource(ticket)?.status_choices ?? ticketStatuses;
 }
 
@@ -20,12 +24,16 @@ export function attribution(
 }
 
 /** The source of a ticket the provider currently owns; null for local tickets. */
-export function externalSource(ticket: Ticket): TicketSource | null {
+export function externalSource<
+  Source extends Pick<TicketSource, "ownership">,
+>(ticket: { source?: Source | null | undefined }): Source | null {
   return ticket.source?.ownership === "external" ? ticket.source : null;
 }
 
 /** A formatted place can be shown separately. Otherwise show the issue's full reference. */
-export function sourceReference(source: TicketSource): {
+export function sourceReference(
+  source: Pick<TicketSource, "place_label" | "place" | "number" | "display">,
+): {
   place?: string;
   label: string;
 } {
@@ -197,7 +205,7 @@ export function duplicateTargetParts(target: DuplicateTarget): {
  * duplicate keeps the last one as provenance, so ownership is not part of it.
  */
 export function externalDuplicateTarget(
-  ticket: Ticket,
+  ticket: BrowseTicket,
 ): DuplicateTarget | null {
   return ticket.status === "Duplicate" && !ticket.duplicate_of
     ? (ticket.source?.duplicate_target ?? null)

@@ -22,7 +22,11 @@ import { useBulkEdit } from "./useBulkEdit";
 import { useTicketWorkspace } from "./useTicketWorkspace";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: bridge.invoke }));
+vi.mock("@tauri-apps/api/core", async () => ({
+  invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
+    bridge.invoke,
+  ),
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: bridge.listen }));
 
 const ticket = (n: number, overrides: Partial<Ticket> = {}): Ticket => ({

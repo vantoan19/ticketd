@@ -12,6 +12,7 @@ use crate::activities::{LatestUpdate, ReportedUpdate, UpdateBrief};
 use crate::hierarchy::RelatedTicket;
 use crate::relationships::Prerequisite;
 use crate::search::{PrerequisiteCounts, SourcePill, TicketRow};
+use crate::source::{self, Ownership, StateCategory};
 use crate::{Error, Status, Ticket};
 
 /// The ids of a page, as the JSON array the statements below read.
@@ -152,17 +153,27 @@ fn having(connection: &Connection, sql: &str, ids: &Ids) -> Result<Vec<String>, 
         .collect::<Result<_, _>>()?)
 }
 
-/// The latest Activity of each ticket, with its brief cut to what a row shows.
+const PUBLISHING_TICKETS: &str = "SELECT DISTINCT ticket_id FROM publication_attempts WHERE status IN ('in_flight', 'unresolved') AND ticket_id IN (SELECT value FROM json_each(?1))";
+
+/// The latest Activity of each ticket for the Plan overview.
 pub(crate) fn latest_updates(
     connection: &Connection,
     ids: &Ids,
+) -> Result<HashMap<String, Vec<LatestUpdate>>, Error> {
+    updates(connection, ids, "")
+}
+
+fn updates(
+    connection: &Connection,
+    ids: &Ids,
+    eligibility: &str,
 ) -> Result<HashMap<String, Vec<LatestUpdate>>, Error> {
     let origin =
         crate::provenance::projection(crate::provenance::Kind::Activity, "a.id", "a.ticket_id");
     grouped(
         connection,
         &format!("SELECT j.value, a.id, a.brief, a.reported_at, a.updated_at, a.editing_agent, a.supporting_document_id, {origin}
-           FROM json_each(?1) j JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)"),
+           FROM json_each(?1) j JOIN activities a ON a.number = (SELECT number FROM activities a WHERE a.ticket_id = j.value {eligibility} ORDER BY number DESC LIMIT 1)"),
         ids,
         |row| {
             Ok(LatestUpdate {
@@ -229,11 +240,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
         "SELECT ticket_id FROM external_identities WHERE ticket_id IN (SELECT value FROM json_each(?1))",
         &ids,
     )?;
-    let publishing = having(
-        connection,
-        "SELECT DISTINCT ticket_id FROM publication_attempts WHERE status IN ('in_flight', 'unresolved') AND ticket_id IN (SELECT value FROM json_each(?1))",
-        &ids,
-    )?;
+    let publishing = having(connection, PUBLISHING_TICKETS, &ids)?;
     for ticket in tickets.iter_mut() {
         let id = ticket.id.as_str();
         ticket.tags = all(&mut tags, id);
@@ -274,17 +281,33 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
     let mut prerequisites = prerequisites(connection, &ids)?;
     let mut parents = parents(connection, &ids)?;
     let mut duplicate_of = duplicate_of(connection, &ids)?;
-    let mut latest = latest_updates(connection, &ids)?;
+    let mut latest = updates(connection, &ids, crate::activities::PROGRESS_ELIGIBILITY)?;
+    let publishing = having(connection, PUBLISHING_TICKETS, &ids)?;
     let mut pills = grouped(
         connection,
-        "SELECT i.ticket_id, i.provider, i.locator, i.display, i.provider_name FROM external_identities i
+        "SELECT i.ticket_id, i.provider, i.locator, i.display, i.provider_name,
+                i.provider_icon_svg, o.authority, s.state_category
+           FROM external_identities i
            JOIN external_ownership o ON o.ticket_id = i.ticket_id JOIN source_sync s ON s.ticket_id = i.ticket_id
-          WHERE o.authority = 'external' AND i.ticket_id IN (SELECT value FROM json_each(?1))",
+          WHERE i.ticket_id IN (SELECT value FROM json_each(?1))",
         &ids,
         |row| {
             let (provider, locator, display): (String, String, String) =
                 (row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok((provider, locator, display, row.get::<_, Option<String>>(4)?))
+            let ownership = if row.get::<_, String>(6)? == "external" {
+                Ownership::External
+            } else {
+                Ownership::Local
+            };
+            Ok((
+                provider,
+                locator,
+                display,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                ownership,
+                StateCategory::parse(&row.get::<_, String>(7)?),
+            ))
         },
     )?;
     let mut descriptions = HashMap::new();
@@ -296,10 +319,20 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
             total: blockers.len(),
             unresolved: blockers.iter().filter(|blocker| blocker.unresolved).count(),
         };
+        row.first_unresolved = blockers.into_iter().find(|blocker| blocker.unresolved);
         row.parent = first(&mut parents, id);
         row.duplicate_of = first(&mut duplicate_of, id).map(|(_, reference)| reference);
         row.latest_update = first(&mut latest, id);
-        row.source = if let Some((provider, locator, display, cached_name)) = first(&mut pills, id)
+        row.publication_pending = publishing.iter().any(|publishing| publishing == id);
+        row.source = if let Some((
+            provider,
+            locator,
+            display,
+            cached_name,
+            cached_icon,
+            ownership,
+            category,
+        )) = first(&mut pills, id)
         {
             let description = match descriptions.entry(provider.clone()) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -307,14 +340,30 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
                     entry.insert(crate::source::cached_description(connection, &provider)?)
                 }
             };
-            let (provider_name, place, number, _) =
+            let (provider_name, place, number, place_label) =
                 crate::source::display_parts(description.as_deref(), &provider, &locator, &display);
             Some(SourcePill {
                 provider,
                 provider_name: cached_name.unwrap_or(provider_name),
+                provider_icon_svg: cached_icon.or_else(|| {
+                    description
+                        .as_ref()
+                        .and_then(|value| value.presentation.icon_svg.clone())
+                }),
                 place,
+                place_label,
                 number,
                 display,
+                ownership,
+                unavailable: ownership == Ownership::External
+                    && source::availability_projection(connection, id)?
+                        .is_some_and(|value| value.unavailable.is_some()),
+                status_choices: source::tracking::status_choices(ownership, category),
+                duplicate_target: if row.status == Status::Duplicate && row.duplicate_of.is_none() {
+                    source::duplicate_target(connection, id)?
+                } else {
+                    None
+                },
             })
         } else {
             None

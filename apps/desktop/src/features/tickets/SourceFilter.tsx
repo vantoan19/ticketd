@@ -6,7 +6,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { CircleAlert } from "lucide-react";
-import type { SourceCounts, Ticket } from "@/lib/api/client";
+import type { BrowseTicket, SourceCounts } from "@/lib/api/client";
 import { providerName, type RefreshReport } from "@/lib/api/sources";
 import { useSourceActivity } from "./source-activity";
 import { useSources } from "@/features/settings/sources/use-sources";
@@ -71,7 +71,7 @@ export function SourceRefresh({
     errorAt?: string | null;
   };
   /** The listed tickets: a failure about one the source no longer owns is stale. */
-  tickets?: Ticket[];
+  tickets?: BrowseTicket[];
 }) {
   const activity = useSourceActivity();
   const { entries } = useSources();

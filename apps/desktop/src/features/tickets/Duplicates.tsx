@@ -81,7 +81,7 @@ export function Duplicates({
   startSeparate = false,
   initialCanonical = "",
 }: {
-  ticket: Ticket;
+  ticket: Pick<Ticket, "id" | "reference" | "duplicate_of">;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onExitComplete?: () => void;
