@@ -454,9 +454,10 @@ test("a known ticket keeps its saved wrapped title and body while a fresh detail
 });
 
 test("opening a trashed ticket shows its saved title and body while the detail read is pending", async () => {
+  const ticketTitle =
+    "A wrapped title from Trash that needs several lines in a narrow document column";
   const ticket = bulkTicket(1, {
-    title:
-      "A wrapped title from Trash that needs several lines in a narrow document column",
+    title: ticketTitle,
     body: "The archived body remains readable while the detail read is pending.",
     trashed: true,
   });
@@ -471,7 +472,7 @@ test("opening a trashed ticket shows its saved title and body while the detail r
   fireEvent.click(screen.getByRole("button", { name: "Trash" }));
   fireEvent.click(await screen.findByRole("button", { name: /T-KQ1/ }));
 
-  const title = screen.getByRole("heading", { name: ticket.title });
+  const title = screen.getByRole("heading", { name: ticketTitle });
   const document = title.closest(".detail-content")!;
   expect(document.hasAttribute("inert")).toBe(true);
   expect(screen.getByText(ticket.body)).toBeTruthy();
@@ -484,7 +485,7 @@ test("opening a trashed ticket shows its saved title and body while the detail r
     finishRead(ticket);
   });
   await waitFor(() => expect(document.hasAttribute("inert")).toBe(false));
-  expect(screen.getByRole("heading", { name: ticket.title })).toBe(title);
+  expect(screen.getByRole("heading", { name: ticketTitle })).toBe(title);
   expect(screen.getByText(ticket.body)).toBeTruthy();
 });
 
