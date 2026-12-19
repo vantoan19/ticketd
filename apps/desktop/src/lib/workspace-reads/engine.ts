@@ -214,6 +214,7 @@ export function createReads(
   // started after the last `supersede` is reused rather than restarted. A page
   // that was being added is read once the loaded ones are back (`readWanted`).
   const deferred = (query: Query) =>
+    query.state.data !== undefined &&
     shown(query) &&
     !query.observers.some(
       ({ options }) => options.meta?.visible && !options.meta.defer,
