@@ -53,20 +53,183 @@ impl Project {
             .find(|project| {
                 std::iter::once(&project.path)
                     .chain(&project.paths)
-                    .any(|path| !path.is_empty() && folder.starts_with(path))
+                    .any(|path| path_contains_folder(path, &folder))
             })
     }
 }
 
+fn path_contains_folder(stored: &str, folder: &Path) -> bool {
+    path_is_within(folder, Path::new(stored))
+}
+
+pub(crate) fn path_is_within(folder: &Path, root: &Path) -> bool {
+    if root.as_os_str().is_empty() {
+        return false;
+    }
+    if folder.starts_with(root) {
+        return true;
+    }
+    // Pre-existing Windows rows or >MAX_PATH subdirectories under shorter roots
+    // mix `\\?\` verbatim prefixes and ordinary paths. Compare matching forms.
+    if let (Some(folder_str), Some(root_str)) = (folder.to_str(), root.to_str()) {
+        let root_variants = stored_path_variants(root_str);
+        return stored_path_variants(folder_str).iter().any(|folder_var| {
+            let folder_path = Path::new(folder_var);
+            root_variants
+                .iter()
+                .any(|root_var| folder_path.starts_with(root_var))
+        });
+    }
+    false
+}
+
+pub(crate) fn paths_match(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    if let (Some(left_str), Some(right_str)) = (left.to_str(), right.to_str()) {
+        let right_variants = stored_path_variants(right_str);
+        return stored_path_variants(left_str)
+            .iter()
+            .any(|variant| right_variants.contains(variant));
+    }
+    false
+}
+
+fn is_windows_reserved_name(component: &str) -> bool {
+    let stem = component.split('.').next().unwrap_or(component);
+    let mut chars = stem.chars();
+    match (
+        chars.next().map(|c| c.to_ascii_uppercase()),
+        chars.next().map(|c| c.to_ascii_uppercase()),
+        chars.next().map(|c| c.to_ascii_uppercase()),
+        chars.next(),
+        chars.next(),
+    ) {
+        (Some('C'), Some('O'), Some('N'), None, None)
+        | (Some('P'), Some('R'), Some('N'), None, None)
+        | (Some('A'), Some('U'), Some('X'), None, None)
+        | (Some('N'), Some('U'), Some('L'), None, None) => true,
+        (Some('C'), Some('O'), Some('M'), Some(d), None)
+        | (Some('L'), Some('P'), Some('T'), Some(d), None) => {
+            matches!(d, '1'..='9' | '¹' | '²' | '³')
+        }
+        _ => false,
+    }
+}
+
+fn is_safe_win32_component(component: &str) -> bool {
+    !component.is_empty()
+        && component != "."
+        && component != ".."
+        && !component.ends_with(['.', ' '])
+        && !is_windows_reserved_name(component)
+}
+
+/// Simplifies a Windows `\\?\` verbatim path to its ordinary form (`C:\...` or
+/// `\\server\share\...`) when Win32 path parsing preserves the exact same target.
+fn simplify_windows_verbatim_str(text: &str) -> Option<String> {
+    let rest = text.strip_prefix(r"\\?\")?;
+    let (candidate, tail) = if let Some(unc) = rest.strip_prefix(r"UNC\") {
+        let mut parts = unc.splitn(3, '\\');
+        let server = parts
+            .next()
+            .filter(|part| !matches!(*part, "" | "." | "?"))?;
+        let share = parts.next().filter(|part| !part.is_empty())?;
+        if !is_safe_win32_component(server) || !is_safe_win32_component(share) {
+            return None;
+        }
+        let remainder = parts.next().unwrap_or("");
+        let candidate = if remainder.is_empty() {
+            format!(r"\\{server}\{share}")
+        } else {
+            format!(r"\\{server}\{share}\{remainder}")
+        };
+        (candidate, remainder)
+    } else {
+        let mut chars = rest.chars();
+        let drive = chars.next().filter(char::is_ascii_alphabetic)?;
+        if chars.next() != Some(':') || chars.next() != Some('\\') {
+            return None;
+        }
+        let tail = &rest[3..];
+        (format!("{drive}:\\{tail}"), tail)
+    };
+
+    if candidate.contains('/') || candidate.contains('\0') {
+        return None;
+    }
+    // Win32 non-verbatim APIs require length < MAX_PATH (260 UTF-16 code units including NUL).
+    if candidate.encode_utf16().count() > 259 {
+        return None;
+    }
+    let tail_without_trailing_sep = tail.strip_suffix('\\').unwrap_or(tail);
+    if !tail_without_trailing_sep.is_empty()
+        && !tail_without_trailing_sep
+            .split('\\')
+            .all(is_safe_win32_component)
+    {
+        return None;
+    }
+    Some(candidate)
+}
+
+/// Converts an ordinary Windows path (`C:\...` or `\\server\share...`) into its
+/// `\\?\` verbatim counterpart, for matching pre-existing verbatim database rows.
+fn windows_verbatim_alias(text: &str) -> Option<String> {
+    if text.starts_with(r"\\?\") {
+        return None;
+    }
+    if let Some(unc) = text.strip_prefix(r"\\") {
+        let mut parts = unc.splitn(2, '\\');
+        let server = parts
+            .next()
+            .filter(|part| !matches!(*part, "" | "." | "?"))?;
+        let rest = parts.next().filter(|part| !part.is_empty())?;
+        return Some(format!(r"\\?\UNC\{server}\{rest}"));
+    }
+    let mut chars = text.chars();
+    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
+    if chars.next() == Some(':') && chars.next() == Some('\\') {
+        return Some(format!(r"\\?\{drive}:\{}", &text[3..]));
+    }
+    None
+}
+
+fn stored_path_variants(path: &str) -> Vec<String> {
+    let mut variants = vec![path.to_owned()];
+    if let Some(simplified) = simplify_windows_verbatim_str(path)
+        && !variants.contains(&simplified)
+    {
+        variants.push(simplified);
+    }
+    if let Some(verbatim) = windows_verbatim_alias(path)
+        && !variants.contains(&verbatim)
+    {
+        variants.push(verbatim);
+    }
+    variants
+}
+
+pub(crate) fn simplify_path_for_storage(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(text) = path.to_str()
+        && let Some(simplified) = simplify_windows_verbatim_str(text)
+    {
+        return PathBuf::from(simplified);
+    }
+    path
+}
+
 /// Canonicalize `path`, or its deepest existing ancestor when `path` does not exist yet,
-/// so folder prefix matching sees the same canonical root (Windows `\\?\` / 8.3 paths,
-/// Unix symlinks) as stored checkout and worktree paths while normalizing `.` and `..`.
+/// so folder prefix matching sees the same canonical root (Windows ordinary/verbatim / 8.3
+/// paths, Unix symlinks) as stored checkout and worktree paths while normalizing `.` and `..`.
 pub(crate) fn canonicalize_for_matching(path: &Path) -> PathBuf {
     if path.as_os_str().is_empty() {
         return PathBuf::new();
     }
     if let Ok(canonical) = std::fs::canonicalize(path) {
-        return canonical;
+        return simplify_path_for_storage(canonical);
     }
     let mut missing = Vec::new();
     let mut current = path;
@@ -87,7 +250,8 @@ pub(crate) fn canonicalize_for_matching(path: &Path) -> PathBuf {
         } else {
             current
         };
-        if let Ok(mut canonical) = std::fs::canonicalize(probe) {
+        if let Ok(canonical) = std::fs::canonicalize(probe) {
+            let mut canonical = simplify_path_for_storage(canonical);
             for component in missing.into_iter().rev() {
                 match component {
                     Component::Normal(name) => canonical.push(name),
@@ -186,10 +350,36 @@ impl Workspace {
         crate::write_scope::run(&self.connection, |tx| {
             let project = ensure_active(tx, id)?;
             ensure_path_free(tx, path, id)?;
-            tx.execute(
-                "INSERT OR IGNORE INTO project_checkouts (project_id, path) VALUES (?1, ?2)",
-                params![id, path],
-            )?;
+            // Collapse any pre-existing Windows verbatim alias (e.g. `\\?\C:\...`) for this
+            // project instead of registering a second row for the same folder.
+            let already_registered = project.paths.iter().any(|existing| existing == path);
+            if !already_registered {
+                let mut migrated_existing = false;
+                for alias in stored_path_variants(path) {
+                    if alias == path {
+                        continue;
+                    }
+                    let updated = tx.execute(
+                        "UPDATE project_checkouts SET path = ?1 WHERE project_id = ?2 AND path = ?3",
+                        params![path, id, alias],
+                    )?;
+                    if updated > 0 {
+                        migrated_existing = true;
+                        if project.path == alias {
+                            tx.execute(
+                                "UPDATE projects SET path = ?1 WHERE id = ?2",
+                                params![path, id],
+                            )?;
+                        }
+                    }
+                }
+                if !migrated_existing {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO project_checkouts (project_id, path) VALUES (?1, ?2)",
+                        params![id, path],
+                    )?;
+                }
+            }
             // The first checkout registered after the last was removed becomes primary.
             if project.path.is_empty() {
                 tx.execute(
@@ -207,13 +397,17 @@ impl Workspace {
         let project = ensure_active(&tx, id)?;
         // The folder may be gone already, which is why it is being unregistered.
         let normalized = normalize(path).unwrap_or_else(|_| path.trim().to_owned());
-        let removed = tx.execute(
-            "DELETE FROM project_checkouts WHERE project_id = ?1 AND path = ?2",
-            params![id, normalized],
-        )?;
+        let variants = stored_path_variants(&normalized);
+        let mut removed = 0;
+        for variant in &variants {
+            removed += tx.execute(
+                "DELETE FROM project_checkouts WHERE project_id = ?1 AND path = ?2",
+                params![id, variant],
+            )?;
+        }
         // A stale primary path that an older version left behind counts as registered:
         // unregistering it clears it below.
-        if removed == 0 && project.path != normalized {
+        if removed == 0 && !variants.contains(&project.path) {
             return Err(Error::CheckoutNotRegistered(project.name));
         }
         // `path` names the primary checkout and must stay one of `paths`: move it to a
@@ -244,7 +438,7 @@ impl Workspace {
         directory: &Path,
         include_worktrees: bool,
     ) -> Result<Option<Project>, Error> {
-        let directory = std::fs::canonicalize(directory)?;
+        let directory = simplify_path_for_storage(std::fs::canonicalize(directory)?);
         self.read(|workspace| {
             let worktree_projects = if include_worktrees {
                 crate::managed_worktrees::ready_worktree_projects_for_folder(
@@ -260,7 +454,9 @@ impl Workspace {
                 .filter(|project| !project.archived)
             {
                 let in_checkout = project.paths.iter().any(|path| {
-                    std::fs::canonicalize(path).is_ok_and(|root| directory.starts_with(root))
+                    std::fs::canonicalize(path)
+                        .map(simplify_path_for_storage)
+                        .is_ok_and(|root| path_is_within(&directory, &root))
                 });
                 let in_worktree = worktree_projects.iter().any(|pid| pid == &project.id);
                 if in_checkout || in_worktree {
@@ -318,7 +514,12 @@ impl Workspace {
             let target = match normalize(path) {
                 Ok(path) => Some(path),
                 Err(_) if path.is_empty() && old.path.is_empty() => None,
-                Err(Error::NoCheckoutFolder(_)) if !path.is_empty() && path == old.path => None,
+                Err(Error::NoCheckoutFolder(_))
+                    if !path.is_empty()
+                        && stored_path_variants(&old.path).iter().any(|v| v == path) =>
+                {
+                    None
+                }
                 Err(Error::NoCheckoutFolder(_)) if path.is_empty() => {
                     return Err(Error::EmptyProject);
                 }
@@ -345,11 +546,13 @@ impl Workspace {
                     "UPDATE projects SET path = ?1 WHERE id = ?2",
                     params![path, id],
                 )?;
-                if old.path != path {
-                    tx.execute(
-                        "DELETE FROM project_checkouts WHERE project_id = ?1 AND path = ?2",
-                        params![id, old.path],
-                    )?;
+                for old_variant in stored_path_variants(&old.path) {
+                    if old_variant != path {
+                        tx.execute(
+                            "DELETE FROM project_checkouts WHERE project_id = ?1 AND path = ?2",
+                            params![id, old_variant],
+                        )?;
+                    }
                 }
                 // Also when the path is unchanged: a path an older version left behind after
                 // its checkout was unregistered is registered again by naming it.
@@ -484,17 +687,19 @@ pub(crate) fn insert(
 /// Reject a checkout folder already registered to another Project. Checked in code,
 /// not by a UNIQUE index, so existing workspaces that already hold duplicates still open.
 fn ensure_path_free(connection: &Connection, path: &str, project_id: &str) -> Result<(), Error> {
-    let owner: Option<String> = connection
-        .query_row(
-            "SELECT p.name FROM project_checkouts c JOIN projects p ON p.id = c.project_id WHERE c.path = ?1 AND c.project_id <> ?2 ORDER BY p.name LIMIT 1",
-            params![path, project_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    match owner {
-        Some(name) => Err(Error::CheckoutTaken(name)),
-        None => Ok(()),
+    for variant in stored_path_variants(path) {
+        let owner: Option<String> = connection
+            .query_row(
+                "SELECT p.name FROM project_checkouts c JOIN projects p ON p.id = c.project_id WHERE c.path = ?1 AND c.project_id <> ?2 ORDER BY p.name LIMIT 1",
+                params![variant, project_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(name) = owner {
+            return Err(Error::CheckoutTaken(name));
+        }
     }
+    Ok(())
 }
 
 pub(crate) fn link_remote_if_unset(
@@ -606,7 +811,7 @@ fn paths(connection: &Connection, id: &str) -> Result<Vec<String>, Error> {
 
 fn normalize(path: &str) -> Result<String, Error> {
     let canonical = match std::fs::canonicalize(path) {
-        Ok(canonical) if canonical.is_dir() => canonical,
+        Ok(canonical) if canonical.is_dir() => simplify_path_for_storage(canonical),
         // A file is not the folder of a checkout.
         Ok(_) => return Err(Error::NoCheckoutFolder(path.to_owned())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -618,4 +823,119 @@ fn normalize(path: &str) -> Result<String, Error> {
         .to_str()
         .map(str::to_owned)
         .ok_or(Error::InvalidCheckoutPath)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simplifies_ordinary_windows_verbatim_paths_and_preserves_unsafe_ones() {
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\Users\me\code\app").as_deref(),
+            Some(r"C:\Users\me\code\app")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\C:\").as_deref(),
+            Some(r"C:\")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\UNC\server\share\repo").as_deref(),
+            Some(r"\\server\share\repo")
+        );
+        assert_eq!(
+            simplify_windows_verbatim_str(r"\\?\UNC\server\share").as_deref(),
+            Some(r"\\server\share")
+        );
+
+        // Paths that exceed MAX_PATH or contain reserved names / special components stay verbatim.
+        let too_long = format!(r"\\?\C:\{}", "a".repeat(260));
+        assert_eq!(simplify_windows_verbatim_str(&too_long), None);
+        // 259 UTF-16 code units fits (`C:\` = 3 + 256 = 259); adding 1 surrogate pair (2 UTF-16 units) exceeds 259.
+        let fits_utf16 = format!(r"\\?\C:\{}", "a".repeat(256));
+        assert!(simplify_windows_verbatim_str(&fits_utf16).is_some());
+        let surrogate_over_limit = format!(r"\\?\C:\{}😀", "a".repeat(255));
+        assert_eq!(surrogate_over_limit.len(), 4 + 3 + 255 + 4);
+        assert_eq!(simplify_windows_verbatim_str(&surrogate_over_limit), None);
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\C:"), None);
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\UNC\.\pipe\foo"), None);
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\UNC\?\C:\foo"), None);
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\C:\dir\CON"), None);
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\C:\dir\nul.txt"), None);
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\C:\dir\COM1"), None);
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\C:\dir\foo "), None);
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\C:\dir\foo."), None);
+        assert_eq!(simplify_windows_verbatim_str(r"\\?\C:\dir\..\other"), None);
+        assert_eq!(simplify_windows_verbatim_str(r"C:\Users\me"), None);
+    }
+
+    #[test]
+    fn stored_path_variants_pair_ordinary_and_verbatim_forms() {
+        assert_eq!(
+            stored_path_variants(r"C:\Users\me\repo"),
+            vec![r"C:\Users\me\repo", r"\\?\C:\Users\me\repo"]
+        );
+        assert_eq!(
+            stored_path_variants(r"\\?\C:\Users\me\repo"),
+            vec![r"\\?\C:\Users\me\repo", r"C:\Users\me\repo"]
+        );
+        assert_eq!(
+            stored_path_variants(r"\\?\UNC\server\share\repo"),
+            vec![r"\\?\UNC\server\share\repo", r"\\server\share\repo"]
+        );
+        assert_eq!(stored_path_variants(r"\\.\pipe\foo"), vec![r"\\.\pipe\foo"]);
+        assert_eq!(
+            stored_path_variants("/Users/me/repo"),
+            vec!["/Users/me/repo"]
+        );
+    }
+
+    #[test]
+    fn paths_match_and_path_is_within_pair_ordinary_and_verbatim_forms() {
+        let short_root = Path::new(r"C:\Users\me\repo");
+        let verbatim_root = Path::new(r"\\?\C:\Users\me\repo");
+        assert!(paths_match(short_root, verbatim_root));
+        assert!(paths_match(verbatim_root, short_root));
+        let deep = format!(r"\\?\C:\Users\me\repo\{}", "a".repeat(260));
+        assert_eq!(simplify_windows_verbatim_str(&deep), None);
+        assert!(
+            stored_path_variants(r"C:\Users\me\repo").contains(&r"\\?\C:\Users\me\repo".to_owned())
+        );
+        assert!(path_is_within(verbatim_root, short_root));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn path_contains_folder_matches_verbatim_stored_path_with_ordinary_folder() {
+        let verbatim_project_path = r"\\?\C:\Users\me\code\app";
+        assert!(path_contains_folder(
+            verbatim_project_path,
+            Path::new(r"C:\Users\me\code\app\nested")
+        ));
+        assert!(path_contains_folder(
+            r"C:\Users\me\code\app",
+            Path::new(r"\\?\C:\Users\me\code\app\nested")
+        ));
+        let deep = format!(r"\\?\C:\Users\me\repo\{}", "a".repeat(260));
+        assert!(path_is_within(
+            Path::new(&deep),
+            Path::new(r"C:\Users\me\repo")
+        ));
+    }
+
+    #[test]
+    fn path_contains_folder_string_variants_match_across_platforms() {
+        let variants = stored_path_variants(r"\\?\C:\Users\me\code\app");
+        assert!(variants.iter().any(|v| v == r"C:\Users\me\code\app"));
+        // On non-Windows hosts `\` is not a separator, so simulate folder prefixes on Windows
+        // semantics using exact component equality (`folder == variant`) as well.
+        assert!(path_contains_folder(
+            r"\\?\C:\Users\me\code\app",
+            Path::new(r"C:\Users\me\code\app")
+        ));
+        assert!(path_contains_folder(
+            r"C:\Users\me\code\app",
+            Path::new(r"\\?\C:\Users\me\code\app")
+        ));
+    }
 }

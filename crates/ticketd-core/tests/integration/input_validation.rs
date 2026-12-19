@@ -17,7 +17,12 @@ fn open() -> (tempfile::TempDir, Workspace) {
 fn folder(dir: &tempfile::TempDir, name: &str) -> String {
     let path = dir.path().join(name);
     std::fs::create_dir_all(&path).unwrap();
-    path.canonicalize().unwrap().to_str().unwrap().to_owned()
+    let canonical = path.canonicalize().unwrap().to_str().unwrap().to_owned();
+    #[cfg(windows)]
+    if let Some(ordinary) = canonical.strip_prefix(r"\\?\") {
+        return ordinary.to_owned();
+    }
+    canonical
 }
 
 #[test]
@@ -75,8 +80,8 @@ fn a_project_checkout_is_an_existing_folder_stored_as_an_absolute_path() {
     assert_eq!(workspace.list_projects().unwrap().len(), 1);
 
     // A path that reaches the folder another way is stored as the folder's own path.
-    // Built from the temp path rather than `real`: on Windows `real` is a verbatim
-    // (\\?\) path, in which `..` is not resolved.
+    // Built from the temp path rather than `real` so indirect `..` resolution is
+    // still exercised even if a workspace holds a legacy Windows verbatim path.
     let indirect = dir.path().join("real").join("..").join("real");
     let indirect = indirect.to_str().unwrap();
     assert_eq!(
@@ -93,6 +98,76 @@ fn a_project_checkout_is_an_existing_folder_stored_as_an_absolute_path() {
         .edit_project(&project.id, "Renamed", &real)
         .unwrap();
     assert_eq!((renamed.name.as_str(), renamed.path), ("Renamed", real));
+}
+
+#[cfg(windows)]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn windows_projects_strip_verbatim_prefix_and_keep_existing_verbatim_rows_working() {
+    let (dir, mut workspace) = open();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let project = workspace
+        .create_project("Win", repo.to_str().unwrap())
+        .unwrap();
+    assert!(!project.path.starts_with(r"\\?\"), "{project:?}");
+    assert_eq!(project.paths, vec![project.path.clone()]);
+
+    // Simulate a pre-existing workspace row storing the `\\?\` verbatim form.
+    let verbatim = format!(r"\\?\{}", project.path);
+    drop(workspace);
+    let db = dir.path().join("workspace.sqlite3");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE projects SET path = ?1 WHERE id = ?2",
+        rusqlite::params![verbatim, project.id],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE project_checkouts SET path = ?1 WHERE project_id = ?2",
+        rusqlite::params![verbatim, project.id],
+    )
+    .unwrap();
+    drop(conn);
+
+    let mut workspace = Workspace::open(&db).unwrap();
+    assert_eq!(
+        workspace.resolve_project(&repo).unwrap().unwrap().id,
+        project.id
+    );
+    assert_eq!(
+        workspace.project_for_folder(&repo).unwrap().unwrap().id,
+        project.id
+    );
+
+    // Another Project cannot take the ordinary form while the first still holds the verbatim one.
+    let other_dir = dir.path().join("other");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let other = workspace
+        .create_project("Other", other_dir.to_str().unwrap())
+        .unwrap();
+    assert!(matches!(
+        workspace.register_checkout(&other.id, repo.to_str().unwrap()),
+        Err(Error::CheckoutTaken(_))
+    ));
+
+    // Re-registering on the owning Project collapses the verbatim entry without duplicating it.
+    let reregistered = workspace
+        .register_checkout(&project.id, repo.to_str().unwrap())
+        .unwrap();
+    assert_eq!(reregistered.paths, vec![project.path.clone()]);
+    assert_eq!(reregistered.path, project.path);
+
+    let renamed = workspace
+        .edit_project(&project.id, "WinRenamed", repo.to_str().unwrap())
+        .unwrap();
+    assert_eq!(renamed.name, "WinRenamed");
+    assert_eq!(renamed.paths, vec![project.path.clone()]);
+    assert_eq!(renamed.path, project.path);
+
+    let removed = workspace.remove_checkout(&project.id, &verbatim).unwrap();
+    assert!(removed.paths.is_empty());
+    assert!(removed.path.is_empty());
 }
 
 #[test]
