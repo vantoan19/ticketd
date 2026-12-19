@@ -1082,7 +1082,7 @@ test.each(["current", "recent"] as const)(
           progress: null,
         }));
       }
-      return bridgeDefault(command, args);
+      return bridgeDefault(command);
     });
     const places = {
       recall: () => ({ ...freshFilesPlace, view }),

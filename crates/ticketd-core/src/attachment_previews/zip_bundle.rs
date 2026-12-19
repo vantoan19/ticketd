@@ -3,6 +3,7 @@ use std::{
     fs::File,
     io::{BufReader, Read, Seek},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use zip::{
@@ -35,6 +36,7 @@ pub(super) struct LiveZipBundle {
     path: PathBuf,
     stamp: SnapshotStamp,
     directory: ZipBundle,
+    revoked: AtomicBool,
 }
 
 impl LiveZipBundle {
@@ -56,13 +58,18 @@ impl LiveZipBundle {
                 path,
                 stamp,
                 directory,
+                revoked: AtomicBool::new(false),
             },
             pages,
         ))
     }
 
     pub(super) fn check(&self, snapshot_path: &Path, file: &File) -> Result<(), Error> {
-        if snapshot_path != self.path || !self.stamp.matches(file)? {
+        if self.revoked.load(Ordering::Acquire)
+            || snapshot_path != self.path
+            || !self.stamp.matches(file)?
+        {
+            self.revoked.store(true, Ordering::Release);
             return Err(Error::Attachment(CHANGED_ZIP.into()));
         }
         Ok(())

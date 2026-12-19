@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Attachment, AttachmentKind, AttachmentPurgeState, AttachmentUsage, Error, Workspace,
-    attachments,
+    attachment_previews::authorization, attachments,
 };
 
 #[derive(Debug, Serialize)]
@@ -165,16 +165,21 @@ impl Workspace {
             Ok(file)
         })?;
         if file.purge_state == AttachmentPurgeState::Purged {
+            let _ = authorization::revoke(&self.connection, id);
             return Ok(file);
         }
 
         // No writer transaction during filesystem I/O. Committed pending state makes
         // concurrent canonical/draft restoration refuse these bytes without lock inversion.
         self.delete_purged_bytes(&file).map_err(|error| Error::Attachment(format!("Permanent purge is pending, not confirmed: {error}. Retry explicit purge for '{id}' after repairing managed storage; do not restore individual bytes.")))?;
-        crate::write_scope::run(&self.connection, |tx| {
+        let purged = crate::write_scope::run(&self.connection, |tx| {
             tx.execute("UPDATE attachments SET purge_state='purged' WHERE id=?1", [id])?;
             attachments::read_attachment(tx, id)
-        }).map_err(|error: Error| Error::Attachment(format!("Permanent purge is pending: bytes were removed but completion was not recorded: {error}. Retry explicit purge for '{id}' to confirm completion.")))
+        }).map_err(|error: Error| Error::Attachment(format!("Permanent purge is pending: bytes were removed but completion was not recorded: {error}. Retry explicit purge for '{id}' to confirm completion.")))?;
+        // Purged state already rejects every preview. Remove its local marker
+        // without making a completed purge depend on cache cleanup.
+        let _ = authorization::revoke(&self.connection, id);
+        Ok(purged)
     }
 
     fn delete_purged_bytes(&mut self, file: &Attachment) -> Result<(), Error> {
@@ -372,11 +377,14 @@ fn move_bytes(tx: &Connection, file: &Attachment, quarantine: bool) -> Result<()
             .map_err(|error| Error::Attachment(error.message))?;
     }
     if source == destination {
-        return Ok(());
+        return authorization::revoke(tx, &file.id);
     }
     if destination.try_exists()? {
         return Err(Error::Attachment("Both retained byte locations exist; preserve both files and review storage before retrying.".into()));
     }
+    // A later restore can put these exact bytes back at the same path. Revoke
+    // before the move, even if a subsequent sync or commit needs recovery.
+    authorization::revoke(tx, &file.id)?;
     fs::rename(&source, &destination)?;
     crate::backup_archive::sync_directory(parent)?;
     if let Some(parent) = source.parent() {

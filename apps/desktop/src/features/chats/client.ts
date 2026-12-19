@@ -1201,17 +1201,44 @@ const chatHistoryChangeSchema = z.object({
   items: z.array(transcriptItemSchema),
 });
 
-// The existing transcript parser narrows strings such as delivery and state
-// to the values emitted by each projected row.
-type HistoryItemOf<Kind extends TranscriptItem["kind"]> = Extract<
-  z.input<typeof transcriptItemSchema>,
-  { kind: Kind }
->;
+// Some transcript fields use strings in Rust and are checked against their
+// allowed values at runtime. Apply that narrowing only to a broad wire string,
+// keeping the generated fields, optionality, and literal variant tags.
+type NarrowTranscriptStrings<Wire, Input> = Wire extends string
+  ? string extends Wire
+    ? [Extract<Input, string>] extends [never]
+      ? Wire
+      : Extract<Input, string>
+    : Wire
+  : Wire extends readonly unknown[]
+    ? {
+        [K in keyof Wire]: NarrowTranscriptStrings<
+          Wire[K],
+          Extract<Input, readonly unknown[]>[number]
+        >;
+      }
+    : Wire extends { kind: infer Kind extends string }
+      ? NarrowTranscriptFields<
+          Wire,
+          string extends Kind
+            ? NonNullable<Input>
+            : Extract<Input, { kind: Kind }>
+        >
+      : Wire extends object
+        ? NarrowTranscriptFields<Wire, NonNullable<Input>>
+        : Wire;
+type NarrowTranscriptFields<Wire, Input> = {
+  [K in keyof Wire]: NarrowTranscriptStrings<
+    Wire[K],
+    K extends keyof Input ? Input[K] : unknown
+  >;
+};
 type ChatHistoryChange = ValidatedWire<
   typeof chatHistoryChangeSchema,
-  Omit<WireChatHistoryChange, "items"> & {
-    items: HistoryItemOf<WireChatHistoryChange["items"][number]["kind"]>[];
-  }
+  NarrowTranscriptStrings<
+    WireChatHistoryChange,
+    z.input<typeof chatHistoryChangeSchema>
+  >
 >;
 
 export const chatChangeSchema = z.discriminatedUnion("kind", [

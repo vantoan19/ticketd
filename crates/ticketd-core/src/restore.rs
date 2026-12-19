@@ -179,6 +179,7 @@ pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
         if retired.exists() {
             fs::remove_dir_all(&retired)?;
         }
+        crate::attachment_previews::authorization::clear_after_restore(workspace);
     } else if retired.exists() {
         if root.exists() {
             fs::remove_dir_all(&root)?;
