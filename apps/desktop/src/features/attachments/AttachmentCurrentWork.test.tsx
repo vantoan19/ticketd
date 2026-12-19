@@ -1047,3 +1047,57 @@ test("a folded stack retains download progress if the next expanded storage read
     ),
   ).toBe("43");
 });
+
+test.each(["current", "recent"] as const)(
+  "a folded %s stack with mixed Files selects the same three image stills",
+  async (view) => {
+    const files = ["note.txt", "first.png", "second.png", "third.png"].map(
+      (filename): AttachmentBrowseRow => {
+        const file = row(filename);
+        return {
+          ...file,
+          family: filename.endsWith(".png") ? "image" : "text",
+          attachment: { ...file.attachment, original_filename: filename },
+        };
+      },
+    );
+    const group = { ...compactGroup(files), files: files.slice(1) };
+    const reads: string[][] = [];
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "current_work_attachments")
+        return {
+          groups: [group],
+          current: files.length,
+          finished: 0,
+          unused: 0,
+          unused_size_bytes: 0,
+        };
+      if (command === "browse_attachments") return files;
+      if (command === "attachment_availability") {
+        const { ids } = args as { ids: string[] };
+        reads.push(ids);
+        return ids.map((id) => ({
+          id,
+          state: "not_downloaded",
+          progress: null,
+        }));
+      }
+      return bridgeDefault(command, args);
+    });
+    const places = {
+      recall: () => ({ ...freshFilesPlace, view }),
+      remember: vi.fn(),
+      forget: vi.fn(),
+    } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
+    render(<AttachmentLibrary places={places} />, { wrapper: TestReads });
+    expect(
+      await screen.findByRole("button", {
+        name: "Review the release, 4 files",
+        expanded: false,
+      }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(reads).toEqual([["first.png", "second.png", "third.png"]]),
+    );
+  },
+);
