@@ -64,6 +64,13 @@ test("reads a page of list rows without bodies", async () => {
   bridge.invoke.mockResolvedValueOnce([row]);
   await expect(client.findTicketRows(filter)).resolves.toEqual([row]);
   expect(bridge.invoke).toHaveBeenCalledWith("find_ticket_rows", { filter });
+  const page = { rows: [row], next_offset: 50 };
+  bridge.invoke.mockResolvedValueOnce(page);
+  await expect(client.findTicketRowPage(filter)).resolves.toEqual(page);
+  expect(bridge.invoke).toHaveBeenLastCalledWith("find_ticket_rows", {
+    filter,
+    withContinuation: true,
+  });
   bridge.invoke.mockResolvedValueOnce([{ ...row, local_number: undefined }]);
   await expect(client.findTicketRows(filter)).rejects.toThrow(/local_number/);
   bridge.invoke.mockResolvedValueOnce([

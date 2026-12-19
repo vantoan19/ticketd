@@ -23,15 +23,18 @@ const read = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api/client", () => ({
   client: {
-    findTicketRows: async (filter: FindFilter) => {
+    findTicketRowPage: async (filter: FindFilter) => {
       if (read.pendingCards) await read.pendingCards;
       if (read.pending) await read.pending();
       if (read.failNext) throw new Error("read failed");
-      return read.tickets.filter(
-        (item) =>
-          item.status === filter.status &&
-          (!filter.project || item.project_id === filter.project),
-      );
+      return {
+        rows: read.tickets.filter(
+          (item) =>
+            item.status === filter.status &&
+            (!filter.project || item.project_id === filter.project),
+        ),
+        next_offset: null,
+      };
     },
     countTickets: async (filter: FindFilter) => {
       read.countFilters.push(filter);
@@ -426,6 +429,55 @@ it("a grouped refresh that observes the move does not apply it again on confirma
   read.failCounts = false;
   await act(async () => result.current.board.retryFailed());
   expect(totals()).toEqual([1, 0, 0, 2, 0, 0]);
+});
+
+it("a confirmed move preserves unrelated refreshed totals after a failed count", async () => {
+  const moving = ticket(1, "Todo");
+  const moved = { ...moving, status: "Done" };
+  read.tickets = [moving, ticket(2, "Todo"), ticket(3, "Done")];
+  const { result } = renderHook(
+    () => ({ board: useTicketBoard(filter, true), wrote: useWrote() }),
+    { wrapper: wrap() },
+  );
+  const totals = () =>
+    result.current.board.columns.map((column) => column.total);
+  await waitFor(() => expect(totals()).toEqual([2, 0, 0, 1, 0, 0]));
+  const move = result.current.board.beginMove(moving);
+  act(() => result.current.board.placeTicket(moved));
+
+  const cardReads = deferred<void>();
+  const overlappingCount = deferred<void>();
+  read.pendingCards = cardReads.promise;
+  read.pendingCount = overlappingCount.promise;
+  read.tickets = [
+    moving,
+    ticket(2, "Todo"),
+    ticket(3, "Done"),
+    ticket(4, "In review"),
+  ];
+  act(() => void result.current.board.refresh());
+  await waitFor(() => expect(read.countFilters).toHaveLength(2));
+  await act(async () => overlappingCount.resolve());
+  read.tickets = [
+    moved,
+    ticket(2, "Todo"),
+    ticket(3, "Done"),
+    ticket(4, "In review"),
+  ];
+  read.pendingCards = null;
+  read.failCounts = true;
+  await act(async () => {
+    const wrote = result.current.wrote();
+    result.current.board.confirmTicket(moved, move);
+    move.finish();
+    await wrote;
+  });
+  expect(totals()).toEqual([1, 0, 1, 2, 0, 0]);
+  await act(async () => cardReads.resolve());
+  expect(totals()).toEqual([1, 0, 1, 2, 0, 0]);
+  read.failCounts = false;
+  await act(async () => result.current.board.retryFailed());
+  expect(totals()).toEqual([1, 0, 1, 2, 0, 0]);
 });
 
 it("late grouped totals cannot replace the current filter or a replacement Workspace", async () => {

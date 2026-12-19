@@ -148,6 +148,7 @@ beforeEach(() => {
       command: string,
       args?: {
         filter?: FindFilter;
+        withContinuation?: boolean;
         reference?: string;
         references?: string[];
         status?: string;
@@ -173,7 +174,7 @@ beforeEach(() => {
         const override = readOverride?.(args.filter);
         if (override) return override;
         const { offset, limit } = args.filter;
-        if (limit > 50)
+        if (limit > (args.withContinuation ? 51 : 50))
           throw new Error("Desktop search batches must remain bounded");
         return matching(args.filter)
           .slice(offset, offset + limit)
@@ -2120,6 +2121,31 @@ test("each status loads a bounded page with accurate totals and its own Load mor
   ).toBeNull();
 });
 
+test.each([50, 100])(
+  "a Board column stops at the end of exactly %i matching cards",
+  async (size) => {
+    saved = Array.from({ length: size }, (_, index) => ticket(index + 1));
+    localStorage.setItem(
+      "ticketd.preferences",
+      JSON.stringify({ ticketLayout: "board" }),
+    );
+    render(<App />);
+    await settle();
+
+    const todo = within(screen.getByRole("region", { name: "Todo column" }));
+    if (size > 50) {
+      fireEvent.click(todo.getByRole("button", { name: "Show 50 more Todo" }));
+      await settle();
+    }
+    expect(todo.getAllByRole("button", { name: /^T-KQ\d+/ })).toHaveLength(
+      size,
+    );
+    expect(
+      todo.queryByRole("button", { name: /^Show .*more Todo$/ }),
+    ).toBeNull();
+  },
+);
+
 test("a column pages after its grouped count fails and keeps all cards on Retry", async () => {
   saved = Array.from({ length: 51 }, (_, index) => ticket(index + 1));
   countOverride = () => Promise.reject(new Error("count unavailable"));
@@ -2225,6 +2251,7 @@ test("a compact Board page shows blockers and external duplicates without readin
   expect(listReads().at(-1)).toEqual([
     "find_ticket_rows",
     {
+      withContinuation: true,
       filter: expect.objectContaining({
         status: "Todo",
         limit: 50,

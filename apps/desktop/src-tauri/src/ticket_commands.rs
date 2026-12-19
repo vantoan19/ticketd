@@ -58,11 +58,28 @@ fn find_tickets_with_updates(
         .map_err(BridgeFailure::from)
 }
 
-/// A page of list or board rows: what `find_tickets_with_updates` finds, without bodies.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum CompactTicketPage {
+    Rows(Vec<ticketd_core::TicketRow>),
+    WithContinuation(ticketd_core::TicketRowPage),
+}
+
+/// Compact List rows or a Board page with a continuation from the same read.
 #[tauri::command]
-fn find_ticket_rows(filter: TicketFilter) -> Result<Vec<ticketd_core::TicketRow>, BridgeFailure> {
+fn find_ticket_rows(
+    filter: TicketFilter,
+    with_continuation: Option<bool>,
+) -> Result<CompactTicketPage, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.find_ticket_rows(&filter))
+        .and_then(|w| {
+            if with_continuation.unwrap_or(false) {
+                w.find_ticket_row_page(&filter)
+                    .map(CompactTicketPage::WithContinuation)
+            } else {
+                w.find_ticket_rows(&filter).map(CompactTicketPage::Rows)
+            }
+        })
         .map_err(BridgeFailure::from)
 }
 

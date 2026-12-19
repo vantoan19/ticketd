@@ -19,9 +19,9 @@ import {
   type TicketStatus,
 } from "@/lib/statuses";
 import {
-  fillRead,
   skip,
   updatePagedRead,
+  updateRead,
   usePagedRead,
   usePrime,
   useRead,
@@ -728,19 +728,32 @@ export function useTicketBoard(
         !requestFilter.availability
       ) {
         const from = statusCountKey[departed];
-        if (snapshot.counts[from] > 0) {
-          const next = {
-            ...snapshot.counts,
-            [from]: snapshot.counts[from] - 1,
-          };
-          if (
-            targetStatus &&
-            (!requestFilter.status || requestFilter.status === targetStatus)
-          )
-            next[statusCountKey[targetStatus]] += 1;
+        const to =
+          targetStatus &&
+          (!requestFilter.status || requestFilter.status === targetStatus)
+            ? statusCountKey[targetStatus]
+            : undefined;
+        const previous = snapshot.counts;
+        if (previous[from] > 0) {
+          const next = { ...previous, [from]: previous[from] - 1 };
+          if (to) next[to] += 1;
           else next.total -= 1;
           snapshot.counts = next;
-          fills.push(fillRead(statusCountsRead, requestFilter, next));
+          fills.push(
+            updateRead(statusCountsRead, requestFilter, (counts) => {
+              // A newer count on either side may already contain this move.
+              // Other columns can always retain their latest confirmed values.
+              if (
+                counts[from] !== previous[from] ||
+                (to && counts[to] !== previous[to])
+              )
+                return counts;
+              const updated = { ...counts, [from]: next[from] };
+              if (to) updated[to] = next[to];
+              else updated.total -= 1;
+              return updated;
+            }),
+          );
         }
       }
       if (fills.length > 0) prime({ fills });

@@ -1,4 +1,4 @@
-import type { Ticket } from "@/lib/api/client";
+import type { FindFilter, Ticket } from "@/lib/api/client";
 
 /** Project a full Ticket fixture to the wire values of a browse row. */
 export function compactFixture(
@@ -64,16 +64,30 @@ export function withTicketRowFixtures(
   return async (command: string, args?: unknown) => {
     if (command !== "find_ticket_rows" || directRows())
       return invoke(command, args);
-    const page = await invoke("find_tickets_with_updates", args);
-    return Array.isArray(page)
-      ? (
-          page as {
-            ticket: Ticket;
-            latest_update: Ticket["progress_summary"];
-          }[]
-        ).map(({ ticket, latest_update }) =>
-          compactFixture(ticket, latest_update),
-        )
-      : page;
+    const request = args as { filter: FindFilter; withContinuation?: boolean };
+    const { filter } = request;
+    // A fixture stands in for the native read, which inspects one extra row
+    // without including it in the reply.
+    const page = await invoke(
+      "find_tickets_with_updates",
+      request.withContinuation
+        ? { ...request, filter: { ...filter, limit: filter.limit + 1 } }
+        : args,
+    );
+    if (!Array.isArray(page)) return page;
+    const entries = page as {
+      ticket: Ticket;
+      latest_update: Ticket["progress_summary"];
+    }[];
+    const rows = (
+      request.withContinuation ? entries.slice(0, filter.limit) : entries
+    ).map(({ ticket, latest_update }) => compactFixture(ticket, latest_update));
+    return request.withContinuation
+      ? {
+          rows,
+          next_offset:
+            entries.length > filter.limit ? filter.offset + filter.limit : null,
+        }
+      : rows;
   };
 }

@@ -115,16 +115,13 @@ export const boardColumnCardsRead = pagedRead<
 >({
   key: "board-column-cards",
   call: async ({ status, filter }, offset) => {
-    const rows = await client.findTicketRows({
+    const page = await client.findTicketRowPage({
       ...filter,
       status,
       offset,
       limit: PAGE_SIZE,
     });
-    return {
-      rows,
-      nextOffset: rows.length === PAGE_SIZE ? offset + PAGE_SIZE : null,
-    };
+    return { rows: page.rows, nextOffset: page.next_offset };
   },
   next: (page) => page.nextOffset,
   join: (pages) => ({

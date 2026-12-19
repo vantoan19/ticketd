@@ -270,7 +270,12 @@ it.each(["new progress", "removed progress", "work start"] as const)(
       editing_agent: null,
       supporting_document_id: null,
     };
-    const compact = compactFixture({ ...listed, local_number: 1 }, original);
+    const compact = {
+      ...compactFixture({ ...listed, local_number: 1 }, original),
+      status: "In progress" as const,
+      availability: null,
+      source: null,
+    };
     const hook = mount({
       tickets: [compact, other],
       record: undefined,

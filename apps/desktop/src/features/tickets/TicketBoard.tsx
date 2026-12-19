@@ -817,11 +817,13 @@ export function TicketBoard({
                           )}
                         {column.hasNextPage && (
                           <Pager
-                            more={
-                              total !== null && total > items.length
-                                ? Math.min(BOARD_PAGE, total - items.length)
-                                : undefined
-                            }
+                            {...(total !== null &&
+                              total > items.length && {
+                                more: Math.min(
+                                  BOARD_PAGE,
+                                  total - items.length,
+                                ),
+                              })}
                             noun={status}
                             loading={column.paging}
                             onMore={() => {

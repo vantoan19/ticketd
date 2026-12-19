@@ -1387,7 +1387,7 @@ test("Board jump pages each column page once without prefix re-reads, preserves 
     await act(async () => {
       pendingSlowTodo.resolve(
         todoRows
-          .slice(0, 50)
+          .slice(0, 51)
           .map((ticket) => ({ ticket, latest_update: null })),
       );
     });
@@ -1473,6 +1473,7 @@ test("a move from the second Board page keeps the confirmed order after another 
       command: string,
       args?: {
         filter?: FindFilter;
+        withContinuation?: boolean;
         reference?: string;
         patch?: { status: string; expected_status: string };
       },
@@ -1482,9 +1483,13 @@ test("a move from the second Board page keeps the confirmed order after another 
         (item) => !filter?.status || item.status === filter.status,
       );
       if (command === "find_ticket_rows" && filter) {
-        return matches
-          .slice(filter.offset, filter.offset + filter.limit)
+        const end = filter.offset + filter.limit;
+        const rows = matches
+          .slice(filter.offset, end)
           .map((item) => compactFixture(item));
+        return args?.withContinuation
+          ? { rows, next_offset: matches.length > end ? end : null }
+          : rows;
       }
       if (command === "count_tickets") {
         return {
@@ -1578,6 +1583,7 @@ test("a move from the second Board page keeps the confirmed order after another 
         "find_ticket_rows",
         {
           filter: expect.objectContaining({ status: "Done", offset: 0 }),
+          withContinuation: true,
         },
       ],
     ]);

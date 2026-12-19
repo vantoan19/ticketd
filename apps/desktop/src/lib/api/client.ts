@@ -1114,6 +1114,16 @@ export const client = {
       .array(ticketRowSchema)
       .parse(await invoke("find_ticket_rows", { filter }));
   },
+  async findTicketRowPage(filter: FindFilter) {
+    return z
+      .object({
+        rows: z.array(ticketRowSchema),
+        next_offset: z.number().int().nonnegative().nullable(),
+      })
+      .parse(
+        await invoke("find_ticket_rows", { filter, withContinuation: true }),
+      );
+  },
   async findTicketMetadata(filter: FindFilter, ids?: string[]) {
     return z
       .object({ items: z.array(ticketMetadataSchema), omitted: z.boolean() })

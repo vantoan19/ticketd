@@ -29,6 +29,12 @@ pub struct TicketWithUpdate {
     pub latest_update: Option<crate::LatestUpdate>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct TicketRowPage {
+    pub rows: Vec<TicketRow>,
+    pub next_offset: Option<u32>,
+}
+
 use crate::{Error, Ticket, Workspace, listed_ticket_from_row, read_scope, relationships};
 use crate::{Status, StatusCounts};
 use rusqlite::{Connection, params, params_from_iter, types::Value};
@@ -517,6 +523,20 @@ impl Workspace {
     /// The page [`Workspace::find_tickets`] finds, as the rows of a list or board: no
     /// bodies, and each relationship read once for the page.
     pub fn find_ticket_rows(&self, filter: &TicketFilter) -> Result<Vec<TicketRow>, Error> {
+        Ok(self.ticket_row_page(filter, false)?.rows)
+    }
+
+    /// Read at most the requested number of compact rows and say whether more match.
+    pub fn find_ticket_row_page(&self, filter: &TicketFilter) -> Result<TicketRowPage, Error> {
+        self.ticket_row_page(filter, true)
+    }
+
+    fn ticket_row_page(
+        &self,
+        filter: &TicketFilter,
+        look_ahead: bool,
+    ) -> Result<TicketRowPage, Error> {
+        let limit = filter.limit.clamp(1, 100);
         read_scope::run(&self.connection, |connection| {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
@@ -532,7 +552,7 @@ impl Workspace {
                 )),
             }
             sql.push_str(" LIMIT ? OFFSET ?");
-            values.push(i64::from(filter.limit.clamp(1, 100)).into());
+            values.push((i64::from(limit) + i64::from(look_ahead)).into());
             values.push(i64::from(filter.offset).into());
             let mut statement = connection.prepare_cached(&sql)?;
             let mut rows = statement
@@ -566,8 +586,11 @@ impl Workspace {
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
+            let next_offset =
+                (rows.len() > limit as usize).then(|| filter.offset.saturating_add(limit));
+            rows.truncate(limit as usize);
             crate::hydrate::rows(connection, &mut rows)?;
-            Ok(rows)
+            Ok(TicketRowPage { rows, next_offset })
         })
     }
 
@@ -924,6 +947,19 @@ mod tests {
                 .add_activity(&ticket.reference, "Saved a result", Some("codex"))
                 .unwrap();
         }
+        for filter in &filters {
+            let page = workspace.find_ticket_row_page(filter).unwrap();
+            assert_eq!(page.rows.len(), 50);
+            assert_eq!(page.next_offset, filter.status.is_none().then_some(50));
+        }
+        let last_page = workspace
+            .find_ticket_row_page(&TicketFilter {
+                offset: 50,
+                ..filters[0].clone()
+            })
+            .unwrap();
+        assert_eq!(last_page.rows.len(), 50);
+        assert_eq!(last_page.next_offset, None);
         for bytes in [0, 8 * 1024, 32 * 1024] {
             let body = "Body of a ticket. ".repeat(bytes / 18) + &"x".repeat(bytes % 18);
             if bytes > 0 {

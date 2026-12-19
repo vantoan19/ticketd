@@ -484,7 +484,13 @@ function RecoveredTicketEditor({
                 : current.title,
             body: current.body === draft.body ? result.body : current.body,
           }));
-          onSaved(result);
+          // Text saves keep the last verified progress until the next read.
+          onSaved(
+            result.progress_summary === undefined &&
+              ticket.progress_summary !== undefined
+              ? { ...result, progress_summary: ticket.progress_summary }
+              : result,
+          );
           setError(null);
           setState("saved");
         })
@@ -534,6 +540,7 @@ function RecoveredTicketEditor({
     titleInvalid,
     externalChange,
     ticket.reference,
+    ticket.progress_summary,
     onSaved,
     state,
     retry,

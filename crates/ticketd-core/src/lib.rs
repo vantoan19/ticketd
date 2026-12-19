@@ -1,7 +1,9 @@
 //! Shared ticket workflows for the desktop and CLI.
 pub mod agent_skills;
 pub mod harnesses;
-pub use search::{MetadataSelection, TicketMetadata, TicketMetadataPage, TicketWithUpdate};
+pub use search::{
+    MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
+};
 mod backlinks;
 pub use backlinks::{
     Backlink, MentionPassage, MentionPassagePage, MentioningTicket, TicketMentions,
