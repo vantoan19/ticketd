@@ -2392,6 +2392,7 @@ test("a late Select all matching response does not land after changing scope", a
   const betaTicket = bulkTicket(99, { project_id: "pb", title: "Beta item" });
   let deferAlphaReads = false;
   const pendingAlphaReads: Array<() => void> = [];
+  const alphaOffsetsRead: number[] = [];
 
   await renderBulk({
     list_projects: () => [projectA, projectB],
@@ -2403,6 +2404,7 @@ test("a late Select all matching response does not land after changing scope", a
       if (args.filter?.project === "pb") return [betaTicket];
       const offset = args.filter?.offset ?? 0;
       const page = alphaTickets.slice(offset, offset + 50);
+      if (args.filter?.project === "pa") alphaOffsetsRead.push(offset);
       if (deferAlphaReads && args.filter?.project === "pa") {
         return new Promise((resolve) => {
           pendingAlphaReads.push(() => resolve(page));
@@ -2438,10 +2440,14 @@ test("a late Select all matching response does not land after changing scope", a
   expect(screen.getByText("Beta item")).toBeTruthy();
   expect(screen.queryByText(/selected/)).toBeNull();
 
+  // Alpha's matching read now answers in full: its deferred first page, then
+  // the second page it reads after it.
+  deferAlphaReads = false;
   await act(async () => {
     while (pendingAlphaReads.length > 0) pendingAlphaReads.shift()?.();
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
   });
+  expect(alphaOffsetsRead).toContain(50);
   expect(screen.queryByText(/selected/)).toBeNull();
   expect(screen.queryByRole("region", { name: "Bulk edit" })).toBeNull();
 });
