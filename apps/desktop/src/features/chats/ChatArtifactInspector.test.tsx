@@ -533,7 +533,7 @@ test("Tabs panel keeps center stream and inline Chat details live at >=480px rem
   expect(screen.getByRole("textbox")).toBeTruthy();
 
   const storageTab = within(panel).getByRole("tab", {
-    name: "src/storage.rs",
+    name: "storage.rs",
     selected: true,
   });
   await user.dblClick(storageTab);
@@ -636,7 +636,7 @@ test("Maximize hides center stream with inert, shares live draft in floating com
     name: "Inspector conversation",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
 
   const layout = document.querySelector(".chat-layout")!;
@@ -703,9 +703,7 @@ test.each([false, true])(
     const inspector = within(
       await screen.findByRole("complementary", { name: "Tabs" }),
     );
-    await user.click(
-      inspector.getByRole("button", { name: "Expand Tabs panel" }),
-    );
+    await user.click(inspector.getByRole("button", { name: "Expand Tabs" }));
     const floatingBox = inspector.getByRole("textbox");
     expect(inspector.getByRole("button", { name: "Send" })).toHaveProperty(
       "disabled",
@@ -760,7 +758,7 @@ test("a maximized Artifact inspector offers skills from its Chat's named Codex a
     name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const box = within(inspector).getByRole<HTMLTextAreaElement>("textbox");
   expect(within(inspector).getByText("Account: Work")).toBeTruthy();
@@ -892,7 +890,7 @@ test("maximized Escape does not cancel a running turn until inspector is restore
     name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const pillBox = within(
     inspector.querySelector(".floating-composer-pill") as HTMLElement,
@@ -935,7 +933,7 @@ test("modified Enter in the empty floating composer steers the first eligible qu
     name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const composer = within(inspector).getByRole("textbox");
   fireEvent.keyDown(composer, { key: "Enter", ctrlKey: true });
@@ -1114,7 +1112,7 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
     name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
 
   // Dock sits outside tabpanel stage so pill never overlaps stage content.
@@ -1156,7 +1154,7 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
 
   // Un-maximize, navigate into a sub-agent, then re-maximize: Main Chat floating composer must stay hidden.
   await user.click(
-    within(inspector).getByRole("button", { name: "Restore Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Restore layout" }),
   );
   const railAgain = await screen.findByRole("complementary", {
     name: "Chat details",
@@ -1179,7 +1177,7 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
     name: "Tabs",
   });
   await user.click(
-    within(subInspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(subInspector).getByRole("button", { name: "Expand Tabs" }),
   );
   expect(subInspector.querySelector(".floating-composer-pill")).toBeNull();
 });
@@ -1202,7 +1200,7 @@ test("desktop Escape steps cleanly through maximize and exempts editable inputs 
 
   // Escape inside an editable input inside Tabs must NOT un-maximize or close.
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const editable = document.createElement("input");
   within(inspector)
@@ -1219,7 +1217,7 @@ test("desktop Escape steps cleanly through maximize and exempts editable inputs 
 
   // Press Escape from inside Tabs: restores expand while keeping Tabs open and inline Chat details mounted.
   const storageTab = within(inspector).getByRole("tab", {
-    name: "src/storage.rs",
+    name: "storage.rs",
   });
   storageTab.focus();
   fireEvent.keyDown(storageTab, { key: "Escape" });
@@ -1290,9 +1288,7 @@ test.each(["notes.txt", "T-KQ29"])(
       within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
     );
     const panel = await screen.findByRole("complementary", { name: "Tabs" });
-    await user.dblClick(
-      within(panel).getByRole("tab", { name: "src/storage.rs" }),
-    );
+    await user.dblClick(within(panel).getByRole("tab", { name: "storage.rs" }));
 
     resize(workspace, 784);
     if (layout) resize(layout, 736);
@@ -1329,9 +1325,7 @@ test.each(["notes.txt", "T-KQ29"])(
       });
     }
 
-    await user.click(
-      within(panel).getByRole("tab", { name: "src/storage.rs" }),
-    );
+    await user.click(within(panel).getByRole("tab", { name: "storage.rs" }));
     const input = await within(panel).findByRole<HTMLTextAreaElement>(
       "textbox",
       { name },
@@ -1362,7 +1356,7 @@ test("batched diff review comments persist across file/tab switches and Send rev
     name: "Tabs",
   });
   await user.dblClick(
-    within(inspector).getByRole("tab", { name: "src/storage.rs" }),
+    within(inspector).getByRole("tab", { name: "storage.rs" }),
   );
   expect(inspector.querySelector(".inspect-footer")).toBeNull();
 
@@ -1397,7 +1391,7 @@ test("batched diff review comments persist across file/tab switches and Send rev
     within(rail).getByRole("button", { name: /Open src\/workspace\.rs/i }),
   );
   await user.dblClick(
-    within(inspector).getByRole("tab", { name: "src/workspace.rs" }),
+    within(inspector).getByRole("tab", { name: "workspace.rs" }),
   );
   const workspaceGutter = await within(inspector).findByRole("button", {
     name: "Add review comment on line 1",
@@ -1420,9 +1414,7 @@ test("batched diff review comments persist across file/tab switches and Send rev
     ).getByRole("button", { name: "notes.txt" }),
   );
   expect(within(batchBar).getByText("2 review comments")).toBeTruthy();
-  await user.click(
-    within(inspector).getByRole("tab", { name: "src/storage.rs" }),
-  );
+  await user.click(within(inspector).getByRole("tab", { name: "storage.rs" }));
   expect(
     await within(inspector).findByText("Check WAL pragma error handling."),
   ).toBeTruthy();
@@ -1492,9 +1484,9 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
   expect(inspector.querySelector(".inspect-footer")).toBeNull();
   expect(inspector.querySelector(".diff-review-thread")).toBeNull();
 
-  // Expand Tabs panel, open a draft, press Escape -> keeps expanded; then add comment and Send review -> focuses floating pill.
+  // Expand Tabs, open a draft, press Escape -> keeps expanded; then add comment and Send review -> focuses floating pill.
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const layoutEl = document.querySelector(".chat-layout")!;
   expect(layoutEl.hasAttribute("data-inspector-maximized")).toBe(true);
@@ -1534,7 +1526,7 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
 
   // Restore expand and resize to narrow width (784px): Escape on open draft keeps Tabs open!
   await user.click(
-    within(inspector).getByRole("button", { name: "Restore Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Restore layout" }),
   );
   resize(workspace, 784);
   if (layout) resize(layout, 736);
@@ -1694,7 +1686,7 @@ test("maximized FloatingComposerPill renders quotes, focuses floating input inst
   });
 
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   expect(mainPane.hasAttribute("inert")).toBe(true);
 
@@ -1775,7 +1767,7 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
 
   // Expand mode: open commit drawer first, type draft, then open diff draft, then press Escape on FloatingComposerPill.
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const commitToggle = await within(inspector).findByRole("button", {
     name: "Commit…",
@@ -2047,7 +2039,7 @@ test("useBackLayer steps back while linked ticket is open in Tabs and Escape clo
 
   // Expand Tabs while besideTicket is active -> closeBackLayer() restores expand instead of bypassing Tabs.
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const layout = document.querySelector(".chat-layout")!;
   expect(layout.hasAttribute("data-inspector-maximized")).toBe(true);
@@ -2136,7 +2128,7 @@ test("unfocused Escape on document.body or outer shell landmark cascades from ma
     name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Expand Tabs panel" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   expect(layout!.hasAttribute("data-inspector-maximized")).toBe(true);
 

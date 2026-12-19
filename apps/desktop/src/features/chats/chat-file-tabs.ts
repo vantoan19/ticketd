@@ -110,6 +110,11 @@ export type OpenChatFile = (
   options?: { keep?: boolean },
 ) => void;
 
+/** A file tab is titled with the file name; the full path lives in its tooltip. */
+export function fileTabTitle(path: string): string {
+  return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
+}
+
 export function openFileLineTarget(
   path: string,
   line: number | undefined,
@@ -117,7 +122,7 @@ export function openFileLineTarget(
   opener?: HTMLElement,
 ) {
   if (!open) return;
-  const title = path.split(/[/\\]/).filter(Boolean).pop() ?? path;
+  const title = fileTabTitle(path);
   open(
     { kind: "diff", title, path, ...(line !== undefined && { line }) },
     opener,
@@ -504,7 +509,18 @@ function createTabStore(objectKey: string, storage?: Storage) {
         );
         return reopen(open, key, files, true);
       }
-      return reopen([...state.open, nextTab], key, files, true);
+      const activeIndex = state.open.findIndex(
+        (tab) => tab.key === state.active,
+      );
+      const next =
+        activeIndex < 0
+          ? [...state.open, nextTab]
+          : [
+              ...state.open.slice(0, activeIndex + 1),
+              nextTab,
+              ...state.open.slice(activeIndex + 1),
+            ];
+      return reopen(next, key, files, true);
     },
     keep(key: string) {
       const target = state.open.find((tab) => tab.key === key);

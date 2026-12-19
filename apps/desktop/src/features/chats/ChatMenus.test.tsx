@@ -641,7 +641,7 @@ test("RightChatSidebar offers right-click menus on changed files, folder and lin
     {
       kind: "diff",
       path: "/wt/feat/src/app.ts",
-      title: "src/app.ts",
+      title: "app.ts",
       toolId: "f1",
     },
     undefined,

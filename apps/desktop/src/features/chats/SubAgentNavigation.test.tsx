@@ -898,7 +898,7 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
   expect(
     panel.getByRole("tab", { name: "Child notes.txt", selected: true }),
   ).toBeTruthy();
-  await user.click(panel.getByRole("button", { name: "Expand Tabs panel" }));
+  await user.click(panel.getByRole("button", { name: "Expand Tabs" }));
   await user.keyboard("{Escape}");
   expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
   await user.keyboard("{Escape}");

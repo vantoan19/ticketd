@@ -154,6 +154,17 @@ const EMPTY_TABS: MainObjectTabSnapshot = {
   selectionVersion: 0,
 };
 
+/** A new preview tab opens right after the active tab, not at the end. */
+function insertAfterActive(
+  open: readonly MainObjectTab[],
+  active: string | null,
+  tab: MainObjectTab,
+): MainObjectTab[] {
+  const index = open.findIndex((item) => item.key === active);
+  if (index < 0) return [...open, tab];
+  return [...open.slice(0, index + 1), tab, ...open.slice(index + 1)];
+}
+
 function targetIdentity(target: MainObjectTabTarget): string {
   switch (target.kind) {
     case "attachment":
@@ -411,7 +422,7 @@ function createObjectTabStore(
           ? state.open.map((tab, index) =>
               index === previewIndex ? nextTab : tab,
             )
-          : [...state.open, nextTab];
+          : insertAfterActive(state.open, state.active, nextTab);
       publish({
         open,
         active: key,
